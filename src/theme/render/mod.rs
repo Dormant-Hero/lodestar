@@ -22,11 +22,13 @@ mod motion;
 mod prefetch;
 mod prepare;
 mod rows;
+mod scene;
 mod stack;
 mod video;
 
 pub use bind::{Binder, CollectionItem};
-pub use rows::{RailScene, RowScene, SceneExtra, pick_rows, rail_entries};
+pub use rows::{pick_rows, rail_entries};
+pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_table, merge_element, prepare_view.
 pub use prepare::*;
 
@@ -44,51 +46,6 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The focusable items a view shows.
-#[derive(Clone, Copy)]
-pub enum Items<'a> {
-    Collections(&'a [CollectionItem]),
-    Games { games: &'a [Game], indices: &'a [usize] },
-}
-
-impl<'a> Items<'a> {
-    pub fn len(&self) -> usize {
-        match self {
-            Items::Collections(c) => c.len(),
-            Items::Games { indices, .. } => indices.len(),
-        }
-    }
-    fn binder(&self, i: usize, base: Binder<'a>) -> Binder<'a> {
-        match self {
-            Items::Collections(c) => base.with_collection(c.get(i)),
-            Items::Games { games, indices } => base.with_game(indices.get(i).and_then(|&gi| games.get(gi))),
-        }
-    }
-}
-
-/// Everything a view needs for one frame.
-pub struct Scene<'a> {
-    pub kind: ViewKind,
-    /// Selected game (games view) or the game shown (details).
-    pub game: Option<&'a Game>,
-    /// Current collection (games view) or selected collection (collections view).
-    pub collection: Option<&'a CollectionItem>,
-    pub items: Items<'a>,
-    pub selected: usize,
-    /// Changes whenever the item list is replaced (other collection, search, sort): the
-    /// focused element then jumps to the selection instead of animating through the list.
-    pub list_id: u64,
-    pub hints: &'a [Hint],
-    /// Which controller's labels the hints show.
-    pub prompts: crate::input::Prompts,
-    /// Whole-view opacity (screen transitions).
-    pub opacity: f32,
-    /// Mouse clicks / wheel are reported (false while an overlay is open).
-    pub interactive: bool,
-    /// Navigation rail and cover rows (Playnite Fullscreen-style views); empty otherwise.
-    pub extra: SceneExtra<'a>,
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Output {

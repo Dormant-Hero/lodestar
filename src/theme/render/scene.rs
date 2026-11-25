@@ -1,0 +1,90 @@
+//! What a view is drawn with for one frame: the items, the selection and the data the rail
+//! and cover rows need (`Scene`, `Items`, `SceneExtra`). The UI builds one per frame; the
+//! renderer only reads it.
+
+use super::draw::Hint;
+use super::{Binder, CollectionItem};
+use crate::model::Game;
+use crate::theme::ViewKind;
+
+/// The focusable items a view shows.
+#[derive(Clone, Copy)]
+pub enum Items<'a> {
+    Collections(&'a [CollectionItem]),
+    Games { games: &'a [Game], indices: &'a [usize] },
+}
+
+impl<'a> Items<'a> {
+    pub fn len(&self) -> usize {
+        match self {
+            Items::Collections(c) => c.len(),
+            Items::Games { indices, .. } => indices.len(),
+        }
+    }
+    pub(super) fn binder(&self, i: usize, base: Binder<'a>) -> Binder<'a> {
+        match self {
+            Items::Collections(c) => base.with_collection(c.get(i)),
+            Items::Games { games, indices } => base.with_game(indices.get(i).and_then(|&gi| games.get(gi))),
+        }
+    }
+}
+
+/// Everything a view needs for one frame.
+pub struct Scene<'a> {
+    pub kind: ViewKind,
+    /// Selected game (games view) or the game shown (details).
+    pub game: Option<&'a Game>,
+    /// Current collection (games view) or selected collection (collections view).
+    pub collection: Option<&'a CollectionItem>,
+    pub items: Items<'a>,
+    pub selected: usize,
+    /// Changes whenever the item list is replaced (other collection, search, sort): the
+    /// focused element then jumps to the selection instead of animating through the list.
+    pub list_id: u64,
+    pub hints: &'a [Hint],
+    /// Which controller's labels the hints show.
+    pub prompts: crate::input::Prompts,
+    /// Whole-view opacity (screen transitions).
+    pub opacity: f32,
+    /// Mouse clicks / wheel are reported (false while an overlay is open).
+    pub interactive: bool,
+    /// Navigation rail and cover rows (Playnite Fullscreen-style views); empty otherwise.
+    pub extra: SceneExtra<'a>,
+}
+
+/// One cover row of a `rows` element.
+#[derive(Clone, Copy)]
+pub struct RowScene<'a> {
+    pub collection: &'a CollectionItem,
+    /// Indices into `SceneExtra::games`.
+    pub indices: &'a [usize],
+    /// Selected item of the row (kept per row, so coming back to a row returns to it).
+    pub selected: usize,
+}
+
+/// What a `rail` element shows this frame.
+#[derive(Clone, Copy, Default)]
+pub struct RailScene<'a> {
+    /// Indices into the element's entries, in order (sections without games are left out).
+    /// Empty = every entry.
+    pub shown: &'a [usize],
+    /// The open section (index into `shown`).
+    pub current: Option<usize>,
+    /// The highlighted section while the rail has the focus (index into `shown`).
+    pub selected: usize,
+    /// The rail has the focus (D-pad moves through its sections).
+    pub focused: bool,
+}
+
+/// Data for the rail / rows elements (all empty for views that don't use them).
+#[derive(Clone, Copy, Default)]
+pub struct SceneExtra<'a> {
+    /// The library's games (`RowScene::indices` point into it).
+    pub games: &'a [Game],
+    pub rows: &'a [RowScene<'a>],
+    /// The focused row.
+    pub row: usize,
+    pub rail: Option<RailScene<'a>>,
+    /// Name of the open rail section, for `{section.name}`.
+    pub section: Option<&'a str>,
+}

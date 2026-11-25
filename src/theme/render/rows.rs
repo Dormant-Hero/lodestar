@@ -9,43 +9,6 @@ use crate::library::CollectionKind;
 use crate::theme::model::RailEntry;
 use std::sync::OnceLock;
 
-/// One cover row of a `rows` element.
-#[derive(Clone, Copy)]
-pub struct RowScene<'a> {
-    pub collection: &'a CollectionItem,
-    /// Indices into `SceneExtra::games`.
-    pub indices: &'a [usize],
-    /// Selected item of the row (kept per row, so coming back to a row returns to it).
-    pub selected: usize,
-}
-
-/// What a `rail` element shows this frame.
-#[derive(Clone, Copy, Default)]
-pub struct RailScene<'a> {
-    /// Indices into the element's entries, in order (sections without games are left out).
-    /// Empty = every entry.
-    pub shown: &'a [usize],
-    /// The open section (index into `shown`).
-    pub current: Option<usize>,
-    /// The highlighted section while the rail has the focus (index into `shown`).
-    pub selected: usize,
-    /// The rail has the focus (D-pad moves through its sections).
-    pub focused: bool,
-}
-
-/// Data for the rail / rows elements (all empty for views that don't use them).
-#[derive(Clone, Copy, Default)]
-pub struct SceneExtra<'a> {
-    /// The library's games (`RowScene::indices` point into it).
-    pub games: &'a [Game],
-    pub rows: &'a [RowScene<'a>],
-    /// The focused row.
-    pub row: usize,
-    pub rail: Option<RailScene<'a>>,
-    /// Name of the open rail section, for `{section.name}`.
-    pub section: Option<&'a str>,
-}
-
 /// A rail's entries: its own, or the default set when it lists none.
 pub fn rail_entries(entries: &[RailEntry]) -> &[RailEntry] {
     static DEFAULTS: OnceLock<Vec<RailEntry>> = OnceLock::new();
