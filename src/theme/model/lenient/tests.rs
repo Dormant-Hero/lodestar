@@ -243,6 +243,17 @@ sparkle = true
     let back: Table = toml::from_str(&t.to_theme_toml(Some(&raw)).unwrap()).unwrap();
     assert!(back["collection_art"]["ps2"].get("glow").is_none(), "{back:?}");
 }
+
+#[test]
+fn an_untouched_unknown_part_is_written_back_byte_for_byte() {
+    let src = "type = \"sparkles\"\nid = \"fx\"\nvisible = true\ndensity = 3\nmood = \"calm\"\n";
+    let raw: Table = toml::from_str(src).unwrap();
+    let e = Element::from_table(raw.clone());
+    assert_eq!(e.to_table().unwrap(), raw, "nothing is added, nothing is dropped");
+    // What the part holds and this Lodestar couldn't read as an id or a flag stays as it is.
+    let odd: Table = toml::from_str("type = \"sparkles\"\nid = 5\nvisible = \"sometimes\"\n").unwrap();
+    assert_eq!(Element::from_table(odd.clone()).to_table().unwrap(), odd);
+}
 #[test]
 fn a_style_table_keeps_its_own_unread_keys() {
     let src = "type = \"text\"\ntext = \"x\"\nstyle = { font_size = \"big\", align = \"center\" }";

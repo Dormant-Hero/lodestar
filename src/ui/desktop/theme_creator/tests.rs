@@ -621,6 +621,33 @@ fn an_edit_of_a_section_the_theme_couldnt_read_reaches_the_file() {
 }
 
 #[test]
+fn duplicating_a_part_the_theme_cant_read_gives_the_copy_its_own_id_and_name() {
+    let src =
+        "[[games.elements]]\ntype = \"sparkles\"\nid = \"fx\"\nname = \"Sparkles\"\ndensity = 3\nmood = \"calm\"\n";
+    let mut d = Doc::new("t".into(), "/nonexistent".into(), src).unwrap();
+    assert!(d.change("Duplicate", |f| {
+        ops::duplicate(&mut f.games.elements, &ElPath::top(0)).unwrap();
+    }));
+    assert!(ident::duplicate_ids(&d.file.games.elements).is_empty(), "the copy has an id of its own");
+    let back = ThemeFile::parse(&d.text().unwrap()).unwrap();
+    let els = &back.games.elements;
+    assert_eq!(els.len(), 2);
+    let parts: Vec<(&str, &str, i64)> = els
+        .iter()
+        .map(|e| match e {
+            Element::Unknown { common, raw, .. } => {
+                assert_eq!(raw["mood"].as_str(), Some("calm"), "the part keeps its own keys");
+                (common.id.as_str(), common.name.as_str(), raw["density"].as_integer().unwrap())
+            }
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_ne!(parts[0].0, parts[1].0, "{parts:?}");
+    assert_ne!(parts[0].1, parts[1].1, "{parts:?}");
+    assert_eq!(parts[0].2, 3);
+    assert_eq!(parts[1].2, 3);
+}
+#[test]
 fn the_check_walks_past_an_unknown_element_without_entering_it() {
     let src = r##"
 [[games.elements]]

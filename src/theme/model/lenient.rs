@@ -362,8 +362,25 @@ impl Element {
                 Element::serialize(self.0, s)
             }
         }
-        if let Element::Unknown { raw, .. } = self {
-            return Ok(raw.clone());
+        if let Element::Unknown { common, raw, .. } = self {
+            // A part of a kind this Lodestar can't read is written back from its own table, but
+            // the creator can still rename it, duplicate it (which gives the copy a name and an
+            // id) and hide it with the layer panel's eye. Those three keys therefore come from
+            // `common`; everything else is the part's own. A value the part holds that isn't of
+            // the key's type is one Lodestar couldn't read as a name, id or flag, so it stays
+            // as it is, and a key the part never had stays away.
+            let mut t = raw.clone();
+            for (key, set) in [("id", &common.id), ("name", &common.name)] {
+                if !set.is_empty() {
+                    t.insert(key.to_string(), Value::String(set.clone()));
+                } else if t.get(key).is_some_and(Value::is_str) {
+                    t.remove(key);
+                }
+            }
+            if !common.visible || t.get("visible").is_some_and(Value::is_bool) {
+                t.insert("visible".into(), Value::Boolean(common.visible));
+            }
+            return Ok(t);
         }
         let mut v = Value::try_from(Fields(self))?;
         shorten_floats(&mut v);
