@@ -279,6 +279,15 @@ fn installs_a_playnite_theme_package_and_detects_updates() {
     assert!(!themes.join("pack/night").exists() && themes.join("pack").is_dir());
     installed::remove(&themes, "pack").unwrap();
     assert!(!themes.join("pack").exists());
+    // A repository linked from elsewhere: nothing in it is deleted from here.
+    let elsewhere = tmp.path().join("my-themes");
+    std::fs::create_dir_all(elsewhere.join("night")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, themes.join("linked")).unwrap();
+    let e = installed::remove(&themes, "linked/night").unwrap_err();
+    assert!(e.to_string().contains("link"), "{e}");
+    assert!(elsewhere.join("night").is_dir());
+    installed::remove(&themes, "linked").unwrap();
+    assert!(elsewhere.join("night").is_dir() && !themes.join("linked").exists());
     for odd in ["a/b/c", "pack/..", "../x", "/etc", "pack/.git", ""] {
         assert!(installed::remove(&themes, odd).is_err(), "{odd}");
     }

@@ -138,12 +138,19 @@ fn origin_of(dir: &Path, origin: &str) -> From {
 /// Delete an installed theme's folder (`<themes_dir>/<key>`), also one that can't be read.
 /// The key is a folder name, or two joined by `/` (a theme in a repository of several);
 /// anything else, built-ins and paths out of the themes folder included, is refused. A
-/// symlinked theme only loses the link.
+/// symlinked theme only loses the link. A theme inside a linked repository is refused: the
+/// repository is the player's own folder elsewhere, and deleting in it would surprise them.
 pub fn remove(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
     let plain = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains('\\');
     let parts: Vec<&str> = key.split('/').collect();
     if parts.len() > 2 || !parts.iter().all(|p| plain(p)) {
         anyhow::bail!("not a theme folder name: {key}");
+    }
+    if parts.len() == 2 && std::fs::symlink_metadata(themes_dir.join(parts[0])).is_ok_and(|m| m.is_symlink()) {
+        anyhow::bail!(
+            "“{}” is a link to a folder elsewhere: remove the theme there, or remove the link from the themes folder",
+            parts[0]
+        );
     }
     let dir = themes_dir.join(key);
     let meta = std::fs::symlink_metadata(&dir).map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
