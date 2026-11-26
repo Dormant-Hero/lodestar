@@ -51,7 +51,7 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
     let k = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap();
     let new = dir.path().join(&k);
     assert!(new.join("pictures/bg.png").is_file());
-    for name in crate::theme::catalog::LODESTAR_RECORDS {
+    for name in [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-import.toml"] {
         assert!(!new.join(name).exists(), "{name}");
     }
     let t = ThemeFile::parse(&std::fs::read_to_string(new.join("theme.toml")).unwrap()).unwrap();
