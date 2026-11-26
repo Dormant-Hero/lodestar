@@ -92,6 +92,9 @@ pub fn assign_scanned(themes_dir: &Path, found: &[folders::Found], unreadable: &
 
 /// Decide the identity of every folder found (`folders`), keeping the entries of folders that
 /// can't be read at the moment (`unreadable`). Writes the record when an entry changed.
+///
+/// Only ever called with a listing that succeeded: a folder the scan doesn't show is taken to be
+/// gone and its entry is dropped.
 pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> Assigned {
     let _guard = LOCK.lock();
     let path = record_path(themes_dir);
@@ -149,6 +152,18 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
     Assigned { by_key, rebuilt }
 }
 
+/// There is no themes folder, so nothing is installed. The record is written when it is missing:
+/// it is also the mark that the first run — the one that grants the folders older versions
+/// imported — is behind us, so a folder copied in later is nobody's import. A record that is
+/// already there is left exactly as it is, because the folder may have been renamed aside or be
+/// on a drive that isn't mounted, and nothing in it may lose its identity meanwhile.
+pub fn note_no_themes_folder(themes_dir: &Path) {
+    let path = record_path(themes_dir);
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        assign(themes_dir, &[], &[]);
+    }
+}
+
 /// The identities a folder asks for, best first: its import's, then its own claim.
 fn wanted(f: &Folder, grant: &str) -> Vec<String> {
     let mut out = vec![];
@@ -194,9 +209,12 @@ pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
     let path = record_path(themes_dir);
     if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         // No scan has run yet (an import from the command line): it grants the folders older
-        // versions imported only on the first run, so that has to come before this grant.
-        let (found, unreadable) = folders::scan(themes_dir);
-        assign_scanned(themes_dir, &found, &unreadable);
+        // versions imported only on the first run, so that has to come before this grant. A
+        // themes folder that can't be listed decides nothing, so the record stays missing and
+        // the next scan that succeeds still makes the first run.
+        if let Ok((found, unreadable)) = folders::scan(themes_dir) {
+            assign_scanned(themes_dir, &found, &unreadable);
+        }
     }
     let _guard = LOCK.lock();
     let mut rec = match std::fs::read_to_string(&path) {

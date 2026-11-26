@@ -10,7 +10,9 @@
 //! for a moment while it replaces a theme). A symlink is followed at the top only: that is the
 //! player's own doing, while one inside a repository came with it and could make any folder
 //! on the disk a "theme". What can't be listed is kept with the reason, so the theme lists can
-//! say why a theme is missing instead of leaving it out.
+//! say why a theme is missing instead of leaving it out. A themes folder that can't be listed
+//! at all is an error and not an empty folder: nothing may be decided from it, because what the
+//! scan doesn't show is taken to be gone (identities.rs).
 
 use super::model::ThemeMeta;
 use super::model::load::{THEME_FILE_LIMIT, header, read_text};
@@ -34,10 +36,14 @@ pub struct Unreadable {
 }
 
 /// Every theme under `themes_dir`, and what couldn't be read.
-pub fn scan(themes_dir: &Path) -> (Vec<Found>, Vec<Unreadable>) {
+///
+/// `Err` means the themes folder itself couldn't be listed, which is not "there are no themes":
+/// nothing may be decided from it, because a folder this scan doesn't show is taken to be gone
+/// and loses its entry in the identity record (identities.rs).
+pub fn scan(themes_dir: &Path) -> std::io::Result<(Vec<Found>, Vec<Unreadable>)> {
     let mut found = vec![];
     let mut unreadable = vec![];
-    for (name, path) in entries(themes_dir, &mut unreadable) {
+    for (name, path) in entries(themes_dir, &mut unreadable)? {
         if !path.is_dir() {
             continue;
         }
@@ -46,7 +52,20 @@ pub fn scan(themes_dir: &Path) -> (Vec<Found>, Vec<Unreadable>) {
             continue;
         }
         let before = (found.len(), unreadable.len());
-        for (sub, sub_path) in entries(&path, &mut unreadable) {
+        let subs = match entries(&path, &mut unreadable) {
+            Ok(subs) => subs,
+            // A repository folder that can't be listed: say that, rather than the untrue "no
+            // theme.toml here or in its subfolders" below.
+            Err(e) => {
+                unreadable.push(Unreadable {
+                    key: Some(name.clone()),
+                    name,
+                    reason: format!("this folder can't be read ({e})"),
+                });
+                continue;
+            }
+        };
+        for (sub, sub_path) in subs {
             let key = format!("{name}/{sub}");
             let is_link = std::fs::symlink_metadata(&sub_path).is_ok_and(|m| m.file_type().is_symlink());
             if is_link && sub_path.is_dir() {
@@ -67,13 +86,13 @@ pub fn scan(themes_dir: &Path) -> (Vec<Found>, Vec<Unreadable>) {
             });
         }
     }
-    (found, unreadable)
+    Ok((found, unreadable))
 }
 
 /// The entries of `dir` that could be themes, by name: hidden ones left out, and names that
-/// aren't text listed as unreadable.
-fn entries(dir: &Path, unreadable: &mut Vec<Unreadable>) -> Vec<(String, PathBuf)> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+/// aren't text listed as unreadable. `Err` when `dir` itself couldn't be listed.
+fn entries(dir: &Path, unreadable: &mut Vec<Unreadable>) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let rd = std::fs::read_dir(dir)?;
     let mut out = vec![];
     for e in rd.flatten() {
         let raw = e.file_name();
@@ -94,7 +113,7 @@ fn entries(dir: &Path, unreadable: &mut Vec<Unreadable>) -> Vec<(String, PathBuf
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 /// Whether `dir` has a `theme.toml` of any kind (a link or a special file included: reading it

@@ -113,7 +113,33 @@ impl ThemeManager {
                 identity_note: None,
             })
             .collect();
-        let (found, unreadable) = folders::scan(&self.themes_dir);
+        let (found, unreadable) = match folders::scan(&self.themes_dir) {
+            Ok(both) => both,
+            // No themes folder yet, or not any more: nothing is installed, and there is nothing
+            // to say about it beyond that. identities.rs decides whether that is a first run
+            // over an empty folder or a folder that has gone away with its themes in it.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                identities::note_no_themes_folder(&self.themes_dir);
+                self.infos = infos;
+                self.unreadable = vec![];
+                return;
+            }
+            // The folder is there and couldn't be listed, so nothing is known about the themes
+            // in it. The identities are not decided again and the record is left exactly as it
+            // is, so no theme loses its identity or its import grant while the folder is away.
+            Err(e) => {
+                log::warn!("listing {}: {e}", self.themes_dir.display());
+                self.infos = infos;
+                self.unreadable = vec![folders::Unreadable {
+                    key: None,
+                    name: self.themes_dir.display().to_string(),
+                    reason: format!(
+                        "this folder can't be read ({e}); the themes in it and their settings are untouched"
+                    ),
+                }];
+                return;
+            }
+        };
         let mut assigned = identities::assign_scanned(&self.themes_dir, &found, &unreadable);
         self.identities_rebuilt |= assigned.rebuilt;
         let mut user: Vec<ThemeInfo> = found

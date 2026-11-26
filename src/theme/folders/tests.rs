@@ -21,7 +21,7 @@ fn one_theme_per_folder_or_several_in_a_repository() {
     std::fs::write(d.join("pack/README.md"), "two themes").unwrap();
     // Never deeper than one level.
     theme(&d.join("deep/a/b"), "Too deep");
-    let (found, unreadable) = scan(d);
+    let (found, unreadable) = scan(d).unwrap();
     assert_eq!(keys(&found), ["pack/day", "pack/night", "single"]);
     assert_eq!(found[0].dir, d.join("pack/day"));
     assert_eq!(found[0].meta.name, "Day");
@@ -37,7 +37,7 @@ fn hidden_folders_are_never_themes() {
     theme(&dir.path().join(".git"), "Git");
     theme(&dir.path().join("repo/.hidden"), "Hidden");
     theme(&dir.path().join("repo/shown"), "Shown");
-    let (found, unreadable) = scan(dir.path());
+    let (found, unreadable) = scan(dir.path()).unwrap();
     assert_eq!(keys(&found), ["repo/shown"]);
     assert!(unreadable.is_empty());
 }
@@ -52,7 +52,7 @@ fn links_are_followed_at_the_top_only() {
     std::os::unix::fs::symlink(elsewhere.path().join("mine"), themes.join("mine")).unwrap();
     std::fs::create_dir(themes.join("repo")).unwrap();
     std::os::unix::fs::symlink(elsewhere.path(), themes.join("repo/sneaky")).unwrap();
-    let (found, unreadable) = scan(&themes);
+    let (found, unreadable) = scan(&themes).unwrap();
     assert_eq!(keys(&found), ["mine"]);
     assert_eq!(unreadable.len(), 1, "{unreadable:?}");
     assert_eq!(unreadable[0].key.as_deref(), Some("repo/sneaky"));
@@ -69,7 +69,7 @@ fn what_cant_be_read_is_listed_with_its_reason() {
     std::fs::write(d.join("broken/theme.toml"), "this is = = not toml").unwrap();
     let bad = std::ffi::OsStr::from_bytes(b"night\xff");
     theme(&d.join(bad), "Bad name");
-    let (found, unreadable) = scan(d);
+    let (found, unreadable) = scan(d).unwrap();
     assert!(found.is_empty());
     let by_name = |n: &str| unreadable.iter().find(|u| u.name.starts_with(n)).unwrap();
     assert!(by_name("zero").reason.contains("outside the theme's folder"));
@@ -89,7 +89,36 @@ fn a_theme_whose_desktop_views_are_broken_is_still_listed() {
         "[theme]\nname = \"Desk\"\n[[desktop.views.page.elements]]\ntype = \"hologram\"\n[desktop.views.row]\nelements = 5\n",
     )
     .unwrap();
-    let (found, unreadable) = scan(dir.path());
+    let (found, unreadable) = scan(dir.path()).unwrap();
     assert_eq!(keys(&found), ["desk"]);
     assert!(unreadable.is_empty());
+}
+
+#[test]
+fn a_themes_folder_that_cant_be_listed_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    // Gone: the data folder is there but the themes folder in it isn't.
+    assert!(scan(&dir.path().join("missing")).is_err());
+    // Not a folder at all.
+    std::fs::write(dir.path().join("file"), "not a folder").unwrap();
+    assert!(scan(&dir.path().join("file")).is_err());
+}
+
+#[test]
+fn a_repository_folder_that_cant_be_listed_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let pack = dir.path().join("pack");
+    theme(&pack.join("night"), "Night");
+    std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&pack).is_ok() {
+        return; // the mode doesn't bind this user, so there is nothing to see
+    }
+    let scanned = scan(dir.path());
+    std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (found, unreadable) = scanned.unwrap();
+    assert!(found.is_empty());
+    assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+    assert_eq!(unreadable[0].key.as_deref(), Some("pack"));
+    assert!(unreadable[0].reason.contains("can't be read"), "{}", unreadable[0].reason);
 }
