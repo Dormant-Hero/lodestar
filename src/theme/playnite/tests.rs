@@ -284,7 +284,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
 /// A PS5-style fullscreen theme folder: one fixed-size row, its own sounds, music and a
 /// background video, logos through Extra Metadata Loader.
 fn row_theme(dir: &Path) {
-    write(dir, "theme.yaml", b"Name: Console Row\nMode: Fullscreen\nThemeApiVersion: 2.3.0\n");
+    write(dir, "theme.yaml", b"Id: Console_Row_1\nName: Console Row\nMode: Fullscreen\nThemeApiVersion: 2.3.0\n");
     write(
         dir,
         "Constants.xaml",
@@ -688,4 +688,38 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
     assert_eq!(classic.suggested, Some(Family::Translated));
     assert!(Family::ALL.contains(&Family::Translated));
     assert_eq!(Family::parse("translated"), Some(Family::Translated));
+}
+
+#[test]
+fn a_clone_carrying_import_records_is_never_treated_as_an_import() {
+    let home = tempfile::tempdir().unwrap();
+    let themes = home.path().join("themes");
+    let src = tempfile::tempdir().unwrap();
+    row_theme(src.path());
+    // Lodestar's first run with its identity record is behind us.
+    ThemeManager::new(themes.clone());
+    // A clone named like the import would be, with every record an import has and a record
+    // pointing at a folder elsewhere on the disk.
+    let clone = themes.join("console-row");
+    let elsewhere = home.path().join("private");
+    write(&elsewhere, "theme.yaml", b"Id: Private_1\nName: Private\n");
+    write(&clone, "theme.toml", b"[theme]\nname = \"Console Row\"\norigin = \"playnite\"\n");
+    let record =
+        format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Console_Row_1\"\n", elsewhere.display());
+    write(&clone, RECORD, record.as_bytes());
+    write(&clone, options::FILE, b"[[options]]\nkey = \"x\"\neffect = true\n");
+    let e = apply_options(&themes, "console-row", &BTreeMap::new()).unwrap_err();
+    assert!(format!("{e:#}").contains("wasn't made by Lodestar's importer"), "{e:#}");
+    assert!(refresh_option_effects(&themes, "console-row").is_err());
+    let m = ThemeManager::new(themes.clone());
+    let info = m.list().iter().find(|i| i.key == "console-row").unwrap();
+    assert!(!info.imported && info.identity == "dir.console-row", "{info:?}");
+    // Importing the real theme leaves the clone alone.
+    let rep = import(src.path(), &themes).unwrap();
+    assert_eq!(rep.key, "console-row-playnite-fullscreen");
+    assert!(clone.join("theme.toml").is_file());
+    let m = ThemeManager::new(themes.clone());
+    let imported = m.list().iter().find(|i| i.key == rep.key).unwrap();
+    assert!(imported.imported);
+    assert_eq!(imported.identity, "playnite.console-row-1");
 }

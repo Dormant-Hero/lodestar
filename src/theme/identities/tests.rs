@@ -88,11 +88,13 @@ fn after_the_first_run_records_in_a_folder_grant_nothing() {
     h.folder("clone", &[IMPORT]);
     let m = h.assign(&[("clone", "", "playnite")]);
     assert_eq!(id(&m, "clone"), "dir.clone");
+    assert_eq!(import_grant(&h.themes, "clone"), None);
     // Only Lodestar's importer grants.
     h.folder("real", &[IMPORT]);
     grant_import(&h.themes, "real", "Aniki_Lite_1f2e");
     let m = h.assign(&[("clone", "", "playnite"), ("real", "", "playnite")]);
     assert_eq!(id(&m, "real"), "playnite.aniki-lite-1f2e");
+    assert_eq!(import_grant(&h.themes, "real").as_deref(), Some("aniki-lite-1f2e"));
     // Importing the held package again into a second folder: the first keeps it.
     h.folder("real-2", &[IMPORT]);
     grant_import(&h.themes, "real-2", "Aniki_Lite_1f2e");
@@ -101,6 +103,7 @@ fn after_the_first_run_records_in_a_folder_grant_nothing() {
     assert_eq!(id(&m, "real-2"), "dir.real-2");
     // A grant holds only while the folder's record names the package.
     std::fs::write(h.themes.join("real").join(IMPORT_RECORD), "playnite_id = \"Something_Else\"\n").unwrap();
+    assert_eq!(import_grant(&h.themes, "real"), None);
     let m = h.assign(&[("real", "", "playnite")]);
     assert_eq!(id(&m, "real"), "dir.real");
 }

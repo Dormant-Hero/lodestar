@@ -197,6 +197,16 @@ pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
     write(&path, &rec);
 }
 
+/// The package folder `key` was imported from, when Lodestar's importer wrote it and its
+/// records still say so. Lodestar treats a folder as its own import only then: a clone can
+/// carry every record file an import has.
+pub fn import_grant(themes_dir: &Path, key: &str) -> Option<String> {
+    let _guard = LOCK.lock();
+    let rec = parse(&std::fs::read_to_string(record_path(themes_dir)).ok()?)?;
+    let raw = rec.grants.get(key)?;
+    (package_of(&themes_dir.join(key)).as_deref() == Some(raw.as_str())).then(|| raw.clone())
+}
+
 /// The package a folder's import records name: `playnite_id` of its import record, else the
 /// id of a Playnite list install. A record that can't be read counts as none.
 fn package_of(dir: &Path) -> Option<String> {
