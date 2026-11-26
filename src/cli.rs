@@ -379,6 +379,9 @@ fn import_playnite_theme(paths: &Paths, src: &std::path::Path, opts: &theme::pla
 /// about what the theme is.
 fn no_theme_options(dir: &Path) -> String {
     match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && dir.parent().is_some_and(Path::is_dir) => {
+            "there is no theme folder by that name".into()
+        }
         Err(e) => format!("its folder can't be read ({e})"),
         Ok(_) => {
             "no theme options Lodestar can apply (not an imported Playnite theme, or none change what Lodestar draws)"
@@ -629,6 +632,7 @@ mod tests {
         let themes = home.path().join("themes");
         std::fs::create_dir_all(themes.join("plain")).unwrap();
         assert!(no_theme_options(&themes.join("plain")).contains("not an imported Playnite theme"));
+        assert_eq!(no_theme_options(&themes.join("plian")), "there is no theme folder by that name");
         // The themes folder replaced by a file: nothing is known about the theme.
         std::fs::remove_dir_all(&themes).unwrap();
         std::fs::write(&themes, "not a folder").unwrap();
