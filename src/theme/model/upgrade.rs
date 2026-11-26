@@ -10,9 +10,9 @@
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::element_id`, the same function the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
-//!   A patch key that names elements and is no element's id becomes one entry per top-level
+//!   A patch key that is no id the file had and names elements becomes one entry per top-level
 //!   element that had that name, which are the elements it reached before. A patch key that
-//!   matches nothing is kept as it is.
+//!   matches nothing is kept as it is, and no new id takes it, so it still reaches nothing.
 
 use super::{FORMAT, ident};
 use std::collections::{HashMap, HashSet};
@@ -39,46 +39,70 @@ pub fn theme_table(theme: &mut Table) {
     theme.insert("format".into(), Value::Integer(FORMAT.into()));
 }
 
-/// What the id rule learnt about one view: its ids, and the ids of its top-level elements by
-/// their name.
+/// What the id rule learnt about one view: the ids it had before, and the ids of its top-level
+/// elements by their name.
 #[derive(Default)]
 struct ViewIds {
-    ids: HashSet<String>,
+    before: HashSet<String>,
     by_name: HashMap<String, Vec<String>>,
 }
 
 fn element_ids(t: &mut Table) {
     let mut views = HashMap::new();
     for view in VIEWS {
+        let inert = inert_patch_keys(t, view);
         if let Some(Value::Array(els)) =
             t.get_mut(view).and_then(Value::as_table_mut).and_then(|v| v.get_mut("elements"))
         {
-            views.insert(view, give_ids(els));
+            views.insert(view, give_ids(els, inert));
         }
     }
-    for set in PATCH_SETS {
-        let Some(Value::Table(entries)) = t.get_mut(set) else { continue };
-        for (_, entry) in entries.iter_mut() {
-            let Some(entry) = entry.as_table_mut() else { continue };
-            for (view, ids) in &views {
-                if let Some(Value::Table(patches)) = entry.get_mut(*view) {
-                    rename_patch_keys(patches, ids);
-                }
+    for entry in patch_entries(t) {
+        for (view, ids) in &views {
+            if let Some(Value::Table(patches)) = entry.get_mut(*view) {
+                rename_patch_keys(patches, ids);
             }
         }
     }
 }
 
-/// Give ids in one scope (and, separately, in every item template inside it).
-fn give_ids(els: &mut [Value]) -> ViewIds {
+/// Every entry of the patch sets (`[overrides.<key>]`, `[variants.<name>]` …).
+fn patch_entries(t: &mut Table) -> impl Iterator<Item = &mut Table> {
+    t.iter_mut()
+        .filter(|(k, _)| PATCH_SETS.contains(&k.as_str()))
+        .filter_map(|(_, v)| v.as_table_mut())
+        .flat_map(|set| set.iter_mut().filter_map(|(_, v)| v.as_table_mut()))
+}
+
+/// The patch keys of `view` that reach no element: no id in its scope, no top-level name.
+fn inert_patch_keys(t: &Table, view: &str) -> HashSet<String> {
+    let mut known = HashSet::new();
+    if let Some(Value::Array(els)) = t.get(view).and_then(|v| v.get("elements")) {
+        each_in_scope(els, &mut |e| known.extend(e.get("id").and_then(Value::as_str).map(str::to_string)));
+        known.extend(els.iter().filter_map(|e| e.get("name")?.as_str()).map(str::to_string));
+    }
+    PATCH_SETS
+        .iter()
+        .filter_map(|set| t.get(*set)?.as_table())
+        .flat_map(|set| set.values())
+        .filter_map(|entry| entry.get(view)?.as_table())
+        .flat_map(|patches| patches.keys())
+        .filter(|k| !known.contains(*k))
+        .cloned()
+        .collect()
+}
+
+/// Give ids in one scope (and, separately, in every item template inside it), none of them one
+/// of `reserved`.
+fn give_ids(els: &mut [Value], reserved: HashSet<String>) -> ViewIds {
     // Both walks go in file order, so the n-th element of one is the n-th of the other.
-    let mut seen = HashSet::new();
+    let mut before = HashSet::new();
     let mut repeated = Vec::new();
     each_in_scope(els, &mut |e| {
         let id = e.get("id").and_then(Value::as_str);
-        repeated.push(id.is_some_and(|id| !seen.insert(id.to_string())));
+        repeated.push(id.is_some_and(|id| !before.insert(id.to_string())));
     });
-    let mut taken = seen;
+    let mut taken: HashSet<String> = before.union(&reserved).cloned().collect();
     let mut n = 0;
     each_in_scope_mut(els, &mut |e| {
         let has_id = e.get("id").and_then(Value::as_str).is_some();
@@ -91,7 +115,7 @@ fn give_ids(els: &mut [Value]) -> ViewIds {
         }
         n += 1;
         if let Some(Value::Array(items)) = e.get_mut("item_elements") {
-            give_ids(items);
+            give_ids(items, HashSet::new());
         }
     });
     let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
@@ -100,7 +124,7 @@ fn give_ids(els: &mut [Value]) -> ViewIds {
             by_name.entry(name.to_string()).or_default().push(id.to_string());
         }
     }
-    ViewIds { ids: taken, by_name }
+    ViewIds { before, by_name }
 }
 
 /// The element tables of a scope in file order: each element, then its stack children.
@@ -123,14 +147,19 @@ fn each_in_scope_mut(els: &mut [Value], f: &mut dyn FnMut(&mut Table)) {
 }
 
 fn rename_patch_keys(patches: &mut Table, view: &ViewIds) {
-    let by_name: Vec<String> =
-        patches.keys().filter(|k| !view.ids.contains(*k) && view.by_name.contains_key(*k)).cloned().collect();
-    for name in by_name {
-        let Some(patch) = patches.remove(&name) else { continue };
+    // All taken out before any goes back, so a name and an id that are the same word can't
+    // meet half way ("title" the name of one element, `title` the new id of another).
+    let by_name: Vec<(String, Value)> = patches
+        .keys()
+        .filter(|k| !view.before.contains(*k) && view.by_name.contains_key(*k))
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|k| patches.remove_entry(&k))
+        .collect();
+    for (name, patch) in by_name {
         for id in &view.by_name[&name] {
-            if !patches.contains_key(id) {
-                patches.insert(id.clone(), patch.clone());
-            }
+            patches.entry(id.clone()).or_insert_with(|| patch.clone());
         }
     }
 }

@@ -109,3 +109,45 @@ fn ids_stay_the_same_for_an_unchanged_file() {
     assert_eq!(ids(&saved), ids(&a));
     assert!(matches!(&saved.games.elements[1], Element::Text { common, .. } if common.id == "title"));
 }
+
+#[test]
+fn a_patch_by_name_goes_to_the_element_of_that_name_not_to_a_new_id() {
+    // "Title" becomes `title` and "title" `title-2`: the patch named "title" reached the
+    // second element and still does, whichever key is renamed first.
+    let src = r##"
+[[games.elements]]
+type = "text"
+name = "Title"
+[[games.elements]]
+type = "text"
+name = "title"
+[variants.Big.games.title]
+opacity = 0.5
+[variants.Small.games.Title]
+opacity = 0.2
+[variants.Small.games.title]
+opacity = 0.7
+"##;
+    let t = upgraded(src);
+    assert_eq!(ids(&t, "games"), ["title", "title-2"]);
+    let big = t["variants"]["Big"]["games"].as_table().unwrap();
+    assert_eq!(big.keys().collect::<Vec<_>>(), ["title-2"]);
+    let small = &t["variants"]["Small"]["games"];
+    assert_eq!(small["title"]["opacity"].as_float(), Some(0.2));
+    assert_eq!(small["title-2"]["opacity"].as_float(), Some(0.7));
+}
+
+#[test]
+fn a_patch_that_reached_nothing_still_reaches_nothing() {
+    // `cover-art` named no element before, so the id "Cover Art" gets can't be that.
+    let src = r##"
+[[games.elements]]
+type = "image"
+name = "Cover Art"
+[overrides.steam.games.cover-art]
+opacity = 0.5
+"##;
+    let t = upgraded(src);
+    assert_eq!(ids(&t, "games"), ["cover-art-2"]);
+    assert!(t["overrides"]["steam"]["games"].as_table().unwrap().contains_key("cover-art"));
+}
