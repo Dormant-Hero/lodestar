@@ -276,10 +276,29 @@ id = "caption"
 name = "Caption"
 "##;
     let mut view = ThemeFile::parse(src).unwrap().games;
+    // Boxes are for desktop views, so this one is made the way the creator holds it.
+    let genres = "type = \"box\"\nid = \"genres\"\nname = \"Genres\"\nrepeat = \"{game.genres}\"\n\
+                  [[children]]\ntype = \"text\"\nid = \"title\"\nname = \"Chip\"\n";
+    let genres = Element::from_table(toml::from_str(genres).unwrap());
+    assert!(genres.repeats());
+    let Element::Stack { children, .. } = &mut view.elements[0] else { panic!() };
+    children.push(genres);
     let np = ops::duplicate(&mut view.elements, &ElPath::top(0)).unwrap();
-    let mut ids = vec![];
-    ops::get(&view.elements, &np).unwrap().for_each_nested(&mut |e| ids.push(e.common().id.clone()));
-    assert_eq!(ids, ["info_copy", "title-2", "meta-2", "year-2", "shots-2", "caption"]);
+    let ids_in = |view: &crate::theme::View, p: &ElPath| {
+        let mut ids = vec![];
+        ops::get(&view.elements, p).unwrap().for_each_nested(&mut |e| ids.push(e.common().id.clone()));
+        ids
+    };
+    assert_eq!(
+        ids_in(&view, &np),
+        ["info_copy", "title-2", "meta-2", "year-2", "shots-2", "caption", "genres-2", "title"]
+    );
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
+    // A repeated box is a scope of its own too, whether it is copied or inside the copy: its
+    // `title` is not the screen's.
+    let genres = ElPath::top(0).child(ops::Nest::Children, 3);
+    let np = ops::duplicate(&mut view.elements, &genres).unwrap();
+    assert_eq!(ids_in(&view, &np), ["genres_copy", "title"]);
     assert!(ident::duplicate_ids(&view.elements).is_empty());
 }
 
