@@ -254,6 +254,7 @@ fn an_untouched_unknown_part_is_written_back_unchanged() {
     let odd: Table = toml::from_str("type = \"sparkles\"\nid = 5\nvisible = \"sometimes\"\n").unwrap();
     assert_eq!(Element::from_table(odd.clone()).to_table().unwrap(), odd);
 }
+
 #[test]
 fn an_unknown_part_hidden_in_the_creator_stays_hidden() {
     // The layer panel's eye works on a part Lodestar can't read too.
