@@ -29,3 +29,13 @@ pub(crate) fn write_exe(p: &Path, body: impl AsRef<[u8]>) {
     write_file(p, body);
     chmod_exe(p);
 }
+
+/// Run `f` on its own thread; it must finish within `secs` seconds (work that blocks or never
+/// ends fails the test instead of hanging the suite).
+pub(crate) fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(secs)).expect("the work finished in time")
+}

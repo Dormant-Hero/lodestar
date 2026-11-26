@@ -1,20 +1,9 @@
 use super::*;
-use std::sync::mpsc;
-use std::time::Duration;
-
-/// Run `f` on its own thread; it must finish within 5 s (a read that blocks or never ends
-/// fails the test instead of hanging it).
-fn within_5s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(f());
-    });
-    rx.recv_timeout(Duration::from_secs(5)).expect("the read finished in time")
-}
+use crate::test_support::within;
 
 fn refused(root: &Path, rel: &str, limit: u64) -> String {
     let (root, rel) = (root.to_path_buf(), rel.to_string());
-    within_5s(move || read_text(&root, &rel, limit)).expect_err("refused").to_string()
+    within(5, move || read_text(&root, &rel, limit)).expect_err("refused").to_string()
 }
 
 #[test]
@@ -84,7 +73,7 @@ fn deep_nesting_fails_to_parse_without_a_crash() {
     let tables = format!("a = {}{}", "{ b = ".repeat(10_000), "}".repeat(10_000));
     let dotted = format!("{} = 1", vec!["k"; 10_000].join("."));
     for text in [arrays, tables, dotted] {
-        assert!(within_5s(move || read_table(&text).is_err()));
+        assert!(within(5, move || read_table(&text).is_err()));
     }
     // And ours, below it.
     let deep = format!("a = {}1{}", "[".repeat(70), "]".repeat(70));
