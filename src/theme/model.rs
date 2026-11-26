@@ -103,7 +103,7 @@ pub use element::*;
 pub mod ident;
 mod lenient;
 pub use lenient::Unread;
-mod load;
+pub mod load;
 mod look;
 pub use look::*;
 mod motion;

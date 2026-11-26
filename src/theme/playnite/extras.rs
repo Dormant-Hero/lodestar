@@ -83,7 +83,7 @@ pub struct Banners {
 
 impl Banners {
     pub fn load(theme_dir: &Path) -> Option<Banners> {
-        toml::from_str(&std::fs::read_to_string(theme_dir.join(BANNERS)).ok()?).ok()
+        toml::from_str(&crate::theme::load::read_text(theme_dir, BANNERS, crate::theme::load::RECORD_LIMIT).ok()?).ok()
     }
 
     /// The banner for a game (theme-relative path), as ThemeExtras picks it: its store's,

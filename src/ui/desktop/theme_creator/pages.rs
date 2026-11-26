@@ -1138,8 +1138,8 @@ fn file_page(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         d.file_text = None;
     } else if apply {
         let t = text.clone();
-        match toml::from_str::<toml::Table>(&t)
-            .map_err(|e| e.to_string())
+        match crate::theme::load::read_table(&t)
+            .map_err(|e| format!("{e:#}"))
             .and_then(|raw| ThemeFile::deserialize_table(&raw).map(|f| (raw, f)).map_err(|e| e.to_string()))
         {
             Ok((raw, f)) => {

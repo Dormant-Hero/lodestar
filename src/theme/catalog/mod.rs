@@ -278,7 +278,7 @@ pub struct Record {
 pub const RECORD: &str = "install.toml";
 
 pub fn read_record(theme_dir: &Path) -> Option<Record> {
-    let text = std::fs::read_to_string(theme_dir.join(RECORD)).ok()?;
+    let text = crate::theme::load::read_text(theme_dir, RECORD, crate::theme::load::RECORD_LIMIT).ok()?;
     toml::from_str(&text).ok()
 }
 

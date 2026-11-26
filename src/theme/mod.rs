@@ -94,7 +94,7 @@ impl ThemeManager {
                 .flatten()
                 .filter_map(|e| {
                     let dir = e.path();
-                    let text = std::fs::read_to_string(dir.join("theme.toml")).ok()?;
+                    let text = load::read_text(&dir, "theme.toml", load::THEME_FILE_LIMIT).ok()?;
                     let file = match ThemeFile::parse(&text) {
                         Ok(f) => f,
                         Err(err) => {
@@ -155,11 +155,11 @@ impl ThemeManager {
                         return (Arc::new(Theme { key: k.to_string(), file, dir: None }), None);
                     }
                 }
-                Some(dir) => match std::fs::read_to_string(dir.join("theme.toml"))
-                    .map_err(anyhow::Error::from)
+                Some(dir) => match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT)
                     .and_then(|t| ThemeFile::parse(&t))
                 {
                     Ok(file) => {
+                        log_unread(&info.key, &file);
                         return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
                     }
                     Err(e) => {
@@ -175,6 +175,22 @@ impl ThemeManager {
             log::warn!("{p}");
         }
         (Arc::new(Theme { key: k.to_string(), file, dir: None }), problem)
+    }
+}
+
+/// One log line per theme for what it couldn't read (the creator's Check page lists each).
+fn log_unread(key: &str, file: &ThemeFile) {
+    let mut keys = file.unread_sections().iter().map(|(_, u)| u.iter().count()).sum::<usize>();
+    let mut unknown = 0;
+    let views = [Some(&file.collections), Some(&file.games), file.details.as_ref(), file.home.as_ref()];
+    for e in views.into_iter().flatten().flat_map(|v| &v.elements) {
+        e.for_each_nested(&mut |x| {
+            keys += x.common().unread.iter().count();
+            unknown += usize::from(matches!(x, Element::Unknown { .. }));
+        });
+    }
+    if keys + unknown > 0 {
+        log::warn!("theme {key}: {unknown} part(s) and {keys} value(s) couldn't be read and are not used");
     }
 }
 

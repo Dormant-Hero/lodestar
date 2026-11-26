@@ -245,14 +245,17 @@ static OPTIONS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, String>) -> anyhow::Result<ImportReport> {
     let _guard = OPTIONS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = themes_dir.join(key);
-    let rec: ImportReport = toml::from_str(&std::fs::read_to_string(dir.join(RECORD))?)?;
+    let rec: ImportReport =
+        toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
     let kept = dir.join(options::SNAPSHOT);
     let src = if kept.join("theme.yaml").is_file() { kept } else { PathBuf::from(&rec.source) };
     if !src.exists() {
         anyhow::bail!("the theme's files aren't there any more; import the theme again");
     }
     let opts = ImportOptions { family: rec.family, media: Some(rec.media_included) };
-    let known = std::fs::read_to_string(dir.join(options::FILE)).ok().and_then(|t| toml::from_str(&t).ok());
+    let known = crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT)
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok());
     let rep = import_inner(&src, themes_dir, &opts, Some(values), known.as_ref())?;
     if rep.key != key {
         log::warn!("theme options: {key} was imported again as {}", rep.key);
@@ -266,9 +269,10 @@ pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, Str
 /// true when the list of options to show changed.
 pub fn refresh_option_effects(themes_dir: &Path, key: &str) -> anyhow::Result<bool> {
     let dir = themes_dir.join(key);
-    let old_text = std::fs::read_to_string(dir.join(options::FILE))?;
+    let old_text = crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT)?;
     let old: options::OptionsSpec = toml::from_str(&old_text)?;
-    let rec: ImportReport = toml::from_str(&std::fs::read_to_string(dir.join(RECORD))?)?;
+    let rec: ImportReport =
+        toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
     let source = Source::open(&dir.join(options::SNAPSHOT))?;
     let Some((spec, _)) = options::prepare(&source, rec.mode, &old.values, None) else { return Ok(false) };
     let changed = spec.options.iter().map(|o| o.effect).ne(old.options.iter().map(|o| o.effect));
@@ -277,7 +281,9 @@ pub fn refresh_option_effects(themes_dir: &Path, key: &str) -> anyhow::Result<bo
     }
     // Only over the options this was worked out from (not a newer rebuild's).
     let _guard = OPTIONS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if std::fs::read_to_string(dir.join(options::FILE)).ok().as_deref() != Some(old_text.as_str()) {
+    if crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT).ok().as_deref()
+        != Some(old_text.as_str())
+    {
         return Ok(false);
     }
     spec.write(&dir)?;
@@ -334,7 +340,9 @@ fn import_inner(
     let key = pick_key(themes_dir, &super::sanitize_key(&name), mode)?;
     let earlier_dir = themes_dir.join(&key);
     let earlier: Option<ImportReport> =
-        std::fs::read_to_string(earlier_dir.join(RECORD)).ok().and_then(|t| toml::from_str(&t).ok());
+        crate::theme::load::read_text(&earlier_dir, RECORD, crate::theme::load::RECORD_LIMIT)
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok());
 
     let xaml = xaml_files(&files);
     if xaml.is_empty() && manifest.is_empty() {
@@ -1243,11 +1251,11 @@ fn pick_key(themes_dir: &Path, key: &str, mode: Mode) -> anyhow::Result<String> 
         if !meta.is_dir() {
             return false;
         }
-        let origin_ok = std::fs::read_to_string(dir.join("theme.toml"))
+        let origin_ok = crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)
             .ok()
             .and_then(|t| ThemeFile::parse(&t).ok())
             .is_some_and(|f| f.theme.origin == "playnite");
-        let mode_ok = std::fs::read_to_string(dir.join(RECORD))
+        let mode_ok = crate::theme::load::read_text(dir, RECORD, crate::theme::load::RECORD_LIMIT)
             .ok()
             .and_then(|t| toml::from_str::<ImportReport>(&t).ok())
             .is_some_and(|r| r.mode == mode);

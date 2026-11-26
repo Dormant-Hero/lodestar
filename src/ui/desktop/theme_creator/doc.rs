@@ -31,13 +31,13 @@ pub(crate) struct Doc {
 
 impl Doc {
     pub fn new(key: String, dir: PathBuf, text: &str) -> anyhow::Result<Doc> {
-        let raw: toml::Table = toml::from_str(text)?;
+        let raw = crate::theme::load::read_table(text)?;
         let file = ThemeFile::deserialize_table(&raw)?;
         Ok(Doc { key, dir, saved: file.clone(), file, raw, undo: vec![], redo: vec![], last_tag: None, rev: 1 })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {
-        let text = std::fs::read_to_string(dir.join("theme.toml"))
+        let text = crate::theme::load::read_text(&dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)
             .map_err(|e| anyhow::anyhow!("couldn't read its theme.toml ({e})"))?;
         Doc::new(key.to_string(), dir, &text).map_err(|e| anyhow::anyhow!("its theme.toml has a mistake: {e:#}"))
     }

@@ -185,7 +185,7 @@ pub fn import(zip: &Path, themes_dir: &Path) -> anyhow::Result<Imported> {
         } else {
             anyhow::bail!("the theme.toml isn't at the top of the .zip (or of its only folder)");
         };
-        let text = std::fs::read_to_string(root.join("theme.toml"))?;
+        let text = crate::theme::load::read_text(&root, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)?;
         let file = crate::theme::ThemeFile::parse(&text)
             .map_err(|e| anyhow::anyhow!("its theme.toml has a mistake Lodestar can't read past: {e:#}"))?;
         let files = no_exec(&root)?;

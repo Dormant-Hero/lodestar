@@ -84,14 +84,14 @@ pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) 
                     .map(|(_, s)| *s)
                     .ok_or_else(|| anyhow::anyhow!("there is no built-in theme called {k}"))?;
                 std::fs::create_dir_all(&work)?;
-                (ThemeFile::parse(src)?, toml::from_str::<toml::Table>(src)?, k.clone())
+                (ThemeFile::parse(src)?, crate::theme::load::read_table(src)?, k.clone())
             }
             Template::Folder(dir) => {
-                let text = std::fs::read_to_string(dir.join("theme.toml"))?;
+                let text = crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)?;
                 copy_dir(dir, &work, &NOT_COPIED)?;
                 let f = ThemeFile::parse(&text)?;
                 let n = f.theme.name.clone();
-                (f, toml::from_str::<toml::Table>(&text)?, n)
+                (f, crate::theme::load::read_table(&text)?, n)
             }
         };
         file.theme.name = name.trim().to_string();
