@@ -281,7 +281,49 @@ pub struct Inset {
 /// `[desktop.controls]`: how each kind of control looks, by its name (`button`, `play`,
 /// `play_menu`, `field`, `combo`, `check`, `slider`, `tab`, `list_item`, `scrollbar`, `menu`,
 /// `tooltip`, `strip_item`, `bar_item`). A control left out looks as Lodestar draws it.
-pub type ControlLooks = BTreeMap<String, ControlLook>;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControlLooks {
+    pub looks: BTreeMap<String, ControlLook>,
+    /// Entries that couldn't be read, by name.
+    pub unread: Unread,
+}
+
+impl ControlLooks {
+    pub fn is_empty(&self) -> bool {
+        self.looks.is_empty() && self.unread.is_empty()
+    }
+}
+
+impl<'de> Deserialize<'de> for ControlLooks {
+    /// Read entry by entry, so one control of the wrong shape costs only itself. Fails only
+    /// when `[desktop.controls]` isn't a table at all: there is nothing to salvage then, and
+    /// `[desktop]` keeps the whole value.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut out = ControlLooks::default();
+        for (k, v) in Table::deserialize(d)? {
+            // Read leniently (the trait, not the strict reader the remote derive gives
+            // `ControlLook`), so a key it can't read costs only that key.
+            match <ControlLook as Deserialize>::deserialize(v.clone()) {
+                Ok(look) => {
+                    out.looks.insert(k, look);
+                }
+                Err(e) => out.unread.insert(k, v, e.message().trim().to_string()),
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Serialize for ControlLooks {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut t = Table::new();
+        for (name, look) in &self.looks {
+            t.insert(name.clone(), Value::try_from(look).map_err(serde::ser::Error::custom)?);
+        }
+        self.unread.write_into(&mut t);
+        t.serialize(s)
+    }
+}
 
 /// The look of one kind of control. Every key is optional.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

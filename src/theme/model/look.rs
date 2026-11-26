@@ -522,7 +522,7 @@ impl Default for DesktopStyle {
             details_background_fade: None,
             font_scale: None,
             frame: DesktopFrame::default(),
-            controls: ControlLooks::new(),
+            controls: ControlLooks::default(),
             views: DesktopViews::default(),
             unread: Unread::default(),
         }

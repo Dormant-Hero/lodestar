@@ -418,7 +418,11 @@ impl ThemeFile {
         self.fonts.drop_edited_unread();
         self.desktop.drop_edited_unread();
         self.desktop.frame.drop_edited_unread();
-        self.desktop.controls.values_mut().for_each(|c| c.drop_edited_unread());
+        let super::ControlLooks { looks, unread } = &mut self.desktop.controls;
+        looks.values_mut().for_each(|c| c.drop_edited_unread());
+        // A control whose whole entry couldn't be read is edited once the map has it again
+        // (the rule the root's map sections follow, one level down).
+        unread.0.retain(|k, _| !looks.contains_key(k));
         let views = [Some(&mut self.collections), Some(&mut self.games), self.details.as_mut(), self.home.as_mut()];
         for view in views.into_iter().flatten() {
             view.drop_edited_unread();
@@ -488,7 +492,8 @@ impl ThemeFile {
         for (set, map) in [("overrides", &self.overrides), ("variants", &self.variants), ("aspects", &self.aspects)] {
             out.extend(map.iter().map(|(k, o)| (format!("[{set}.{k}]"), &o.unread)));
         }
-        out.extend(self.desktop.controls.iter().map(|(k, c)| (format!("[desktop.controls.{k}]"), &c.unread)));
+        out.push(("[desktop.controls]".into(), &self.desktop.controls.unread));
+        out.extend(self.desktop.controls.looks.iter().map(|(k, c)| (format!("[desktop.controls.{k}]"), &c.unread)));
         out.extend(self.color_schemes.iter().map(|(k, c)| (format!("[color_schemes.{k}]"), &c.unread)));
         out.extend(self.collection_art.iter().map(|(k, c)| (format!("[collection_art.{k}]"), &c.unread)));
         out.retain(|(_, u)| !u.is_empty());

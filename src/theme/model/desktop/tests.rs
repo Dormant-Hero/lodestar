@@ -76,8 +76,8 @@ fn every_desktop_key_reads_and_survives_a_save() {
     assert!(d.background_image);
     assert_eq!(d.frame.strip.as_ref().and_then(|s| s.width), Some(44.0));
     assert_eq!(d.frame.topbar.as_ref().and_then(|s| s.overlay), Some(true));
-    assert_eq!(d.controls["button"].corner_radius, Some(4.0));
-    assert!(d.controls["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
+    assert_eq!(d.controls.looks["button"].corner_radius, Some(4.0));
+    assert!(d.controls.looks["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
     let page = d.views.get(DeskPart::Page).expect("the page reads");
     let Element::Box { keys, children, .. } = &page.elements[0] else { panic!("{:?}", page.elements[0]) };
     assert_eq!(keys.layout, BoxLayout::Grid);
@@ -121,6 +121,33 @@ fn what_the_new_desktop_sections_couldnt_read_is_named_and_written_back() {
     assert_eq!(back["desktop"]["frame"]["zoom_row"].as_str(), Some("sometimes"));
     assert_eq!(back["desktop"]["controls"]["button"]["height"].as_str(), Some("tall"));
     assert_eq!(back["desktop"]["views"]["row"]["elements"][0]["max_lines"].as_str(), Some("two"));
+}
+
+#[test]
+fn one_control_of_the_wrong_shape_costs_only_itself() {
+    let src = "[theme]\nformat = 2\n\n[desktop.controls]\nbutton = 3\nscrollbar = { width = 8 }\n";
+    let t = ThemeFile::parse(src).unwrap();
+    assert_eq!(t.desktop.controls.looks["scrollbar"].width, Some(8.0), "the other controls still read");
+    assert!(t.desktop.unread.is_empty(), "the section itself read");
+    let named = t.unread_sections();
+    assert!(named.iter().any(|(s, u)| s == "[desktop.controls]" && u.contains("button")), "{named:?}");
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["desktop"]["controls"]["button"].as_integer(), Some(3), "the entry is written back as it was");
+    assert_eq!(back["desktop"]["controls"]["scrollbar"]["width"].as_float(), Some(8.0));
+
+    // Giving the button a look in the creator replaces what couldn't be read.
+    let mut t = ThemeFile::parse(src).unwrap();
+    t.desktop.controls.looks.insert("button".into(), ControlLook { height: Some(30.0), ..Default::default() });
+    t.drop_edited_unread();
+    let text = t.to_theme_toml(None).unwrap();
+    assert!(!text.contains("button = 3") && text.contains("height = 30"), "{text}");
+
+    // A value that isn't a table at all: nothing to salvage, so [desktop] keeps the whole key.
+    let t = ThemeFile::parse("[theme]\nformat = 2\n\n[desktop]\ncontrols = 5\n").unwrap();
+    assert!(t.desktop.unread.contains("controls"));
+    assert!(t.desktop.controls.is_empty());
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["desktop"]["controls"].as_integer(), Some(5));
 }
 #[test]
 fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
