@@ -113,7 +113,7 @@ pub fn header(text: &str) -> anyhow::Result<ThemeMeta> {
         Some(Value::Table(th)) => th,
         _ => Table::new(),
     };
-    if !theme.contains_key("format") {
+    if upgrade::theme_needed(&theme) {
         upgrade::theme_table(&mut theme);
     }
     // The trait, not the strict reader the remote derive gives `ThemeMeta` itself.

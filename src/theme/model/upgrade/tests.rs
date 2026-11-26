@@ -154,6 +154,37 @@ opacity = 0.5
 }
 
 #[test]
+fn a_marker_that_is_no_number_or_an_older_one_means_an_older_file() {
+    for (src, want) in [
+        ("[games]\n", true),
+        ("[theme]\nname = \"T\"\n", true),
+        ("[theme]\nformat = 1\n", true),
+        ("[theme]\nformat = \"2\"\n", true),
+        ("[theme]\nformat = 0\n", true),
+        ("[theme]\nformat = 2\n", false),
+        ("[theme]\nformat = 3\n", false),
+    ] {
+        assert_eq!(needed(&toml::from_str(src).unwrap()), want, "{src}");
+    }
+}
+
+#[test]
+fn the_marker_decides_whether_the_loader_rewrites_a_file() {
+    let loaded = |src: &str| crate::theme::model::load::upgraded(&toml::from_str(src).unwrap());
+    // A 0.18 file names no format, so its elements are given ids and the patch that went by
+    // name goes by id.
+    let old = "[[games.elements]]\ntype = \"text\"\nname = \"Title\"\n[variants.Big.games.Title]\nopacity = 0.5\n";
+    let t = loaded(old);
+    assert_eq!(ids(&t, "games"), ["title"]);
+    assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
+    // A file this build saved names the current format, so the id rule leaves it alone: a
+    // repeated id stays as the file wrote it and the creator's Check page reports it.
+    let current = "[theme]\nformat = 2\n[[games.elements]]\ntype = \"text\"\nid = \"title\"\n\
+                   [[games.elements]]\ntype = \"text\"\nid = \"title\"\n";
+    assert_eq!(ids(&loaded(current), "games"), ["title", "title"]);
+}
+
+#[test]
 fn a_file_of_same_named_elements_upgrades_without_stalling() {
     // What a stranger's theme can look like: one name on every part of a view. A search
     // restarting at `-2` each time took about 76 s for this file (2.2 MB, inside the 4 MB

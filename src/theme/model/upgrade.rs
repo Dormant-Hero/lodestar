@@ -21,9 +21,16 @@ use toml::{Table, Value};
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
 
-/// Whether the loader must upgrade `t`: files of the current format say so in `[theme]`.
+/// Whether the loader must upgrade `t`: files of the current format name it in `[theme]`.
 pub fn needed(t: &Table) -> bool {
-    t.get("theme").and_then(Value::as_table).is_none_or(|th| !th.contains_key("format"))
+    t.get("theme").and_then(Value::as_table).is_none_or(theme_needed)
+}
+
+/// `needed` for a `[theme]` table alone (the theme lists read only that). A marker that isn't
+/// a number, or names an older format, means an older file; a higher number is a newer
+/// Lodestar's and is left alone, since every rule here only rewrites older keys.
+pub fn theme_needed(theme: &Table) -> bool {
+    theme.get("format").and_then(Value::as_integer).is_none_or(|n| n < i64::from(FORMAT))
 }
 
 /// Apply every rule to `t`.

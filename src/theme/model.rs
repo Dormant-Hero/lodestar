@@ -118,7 +118,9 @@ pub use schemes::*;
 mod upgrade;
 mod write;
 
-/// The theme format this Lodestar reads and writes (`[theme] format`).
+/// The theme format this Lodestar reads and writes (`[theme] format`). A build that changes
+/// the shape of any key raises this number, so a file an earlier build saved is upgraded by
+/// the later one (upgrade.rs reads the marker, it doesn't just look for it).
 pub const FORMAT: u32 = 2;
 
 /// RGBA colour. Serialised as "#RRGGBB" or "#RRGGBBAA" (the same hex forms without
