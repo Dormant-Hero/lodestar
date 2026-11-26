@@ -6,8 +6,11 @@
 //! their shortest form ("0.05", not "0.05000000074505806").
 //!
 //! Guarantees:
-//!   * `ThemeFile::parse(&file.to_theme_toml(None)?) == file` — checked on every write; when the
-//!     tidy form wouldn't parse back the same, the complete form is written instead.
+//!   * `ThemeFile::parse(&file.to_theme_toml(None)?) == file`, but for `[theme] format`, which
+//!     the writer stamps: the file says the format it is written in. Checked on every write;
+//!     when the tidy form wouldn't parse back the same, the complete form is written instead,
+//!     and if even that doesn't, it is written anyway and the mismatch logged — a save that
+//!     writes a bloated file is better than one that drops the creator's work.
 //!   * Keys Lodestar doesn't know survive: inside elements through `Common::extra`; elsewhere
 //!     (`[theme]`, `[palette]`, a view, an unknown section) `original` — the table the theme was
 //!     read from — gives them back.
@@ -73,17 +76,24 @@ impl ThemeFile {
     /// The theme as `theme.toml` text (see the module docs). `original`: the table the theme
     /// was read from, for keys Lodestar doesn't know outside elements.
     pub fn to_theme_toml(&self, original: Option<&Table>) -> anyhow::Result<String> {
-        let Value::Table(mut full) = Value::try_from(self)? else {
+        // The writer writes this format, or a newer one the file already named and whose keys
+        // it kept. The theme the forms below are compared against must say the same: a file
+        // that named another number (or no number) matches no form, and every save of it would
+        // take the unchecked last resort.
+        let mut want = self.clone();
+        want.theme.format = self.theme.format.max(super::FORMAT);
+        want.theme.unread.remove("format");
+        let Value::Table(mut full) = Value::try_from(&want)? else {
             anyhow::bail!("theme did not serialise to a table");
         };
         // Set in the table every form below is made from, the last resort included, so it says
-        // what the writer wrote, whatever the model was read from.
+        // what the writer wrote, whatever the model was read from (`format` isn't serialised).
         if let Some(Value::Table(theme)) = full.get_mut("theme") {
-            theme.insert("format".into(), Value::Integer(super::FORMAT.into()));
+            theme.insert("format".into(), Value::Integer(want.theme.format.into()));
         }
         let mut tidy = full.clone();
         tidy_root(&mut tidy);
-        let mut tried = vec![tidy, full.clone()];
+        let mut tried = vec![tidy, full];
         if let Some(orig) = original {
             // Compared in the current format, so a key an older file spelt another way (a patch
             // keyed by an element's name) isn't taken for one the model doesn't know.
@@ -96,13 +106,19 @@ impl ThemeFile {
         }
         for t in &tried {
             let text = emit_root(t);
-            if ThemeFile::parse(&text).is_ok_and(|back| back == *self) {
+            if ThemeFile::parse(&text).is_ok_and(|back| back == want) {
                 return Ok(text);
             }
         }
-        // Last resort: the serializer's own layout of the complete table (parses back the same
-        // for every theme the tests know).
-        Ok(toml::to_string_pretty(&full)?)
+        // Last resort: the serializer's own layout of the complete form, which carries the keys
+        // only `original` knew (it parses back the same for every theme the tests know). It is
+        // written even when it doesn't read back: `save_now` on quit drops a text it can't get,
+        // so an error here would lose the creator's work, and a bloated file loses nothing.
+        let text = toml::to_string_pretty(tried.last().expect("the complete form"))?;
+        if !ThemeFile::parse(&text).is_ok_and(|back| back == want) {
+            log::warn!("theme “{}”: saved, but the file doesn't read back as the theme in hand", want.theme.name);
+        }
+        Ok(text)
     }
 }
 
@@ -529,6 +545,44 @@ opacity = 0.5
         // The tidy form, not the serializer's fallback.
         assert!(!text.contains("rotation = "), "{text}");
         assert_eq!(ThemeFile::parse(&text).unwrap(), t);
+    }
+
+    /// A theme written by a newer Lodestar: `format` holds `marker`, and the file has a section
+    /// and a `[palette]` key this Lodestar doesn't know.
+    fn newer_file(marker: &str) -> String {
+        format!(
+            "[theme]\nname = \"Newer\"\nformat = {marker}\n\n[palette]\nglow = \"#00ff00\"\n\n\
+             [[games.elements]]\ntype = \"image\"\nid = \"bg\"\n\n[future_section]\na = 1\n"
+        )
+    }
+
+    #[test]
+    fn a_newer_formats_file_is_saved_tidy_and_keeps_its_marker() {
+        let src = newer_file("3");
+        let raw: Table = toml::from_str(&src).unwrap();
+        let t = ThemeFile::parse(&src).unwrap();
+        assert_eq!(t.theme.format, 3);
+        let text = t.to_theme_toml(Some(&raw)).unwrap();
+        // The tidy form, not the serializer's fallback.
+        assert!(!text.contains("rotation = "), "{text}");
+        let back: Table = toml::from_str(&text).unwrap();
+        assert_eq!(back["theme"]["format"].as_integer(), Some(3), "the newer format is kept: {text}");
+        assert_eq!(back["palette"]["glow"].as_str(), Some("#00ff00"), "{text}");
+        assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
+        assert_eq!(ThemeFile::parse(&text).unwrap(), t);
+    }
+
+    #[test]
+    fn a_format_marker_that_isnt_a_number_is_written_as_this_format() {
+        let src = newer_file("\"2\"");
+        let raw: Table = toml::from_str(&src).unwrap();
+        let t = ThemeFile::parse(&src).unwrap();
+        let text = t.to_theme_toml(Some(&raw)).unwrap();
+        assert!(!text.contains("rotation = "), "{text}");
+        assert!(!text.contains("format = \"2\""), "the string the model kept is gone: {text}");
+        let back: Table = toml::from_str(&text).unwrap();
+        assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
+        assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
     }
 
     #[test]
