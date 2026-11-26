@@ -115,11 +115,10 @@ impl ThemeManager {
             .collect();
         let (found, unreadable) = match folders::scan(&self.themes_dir) {
             Ok(both) => both,
-            // No themes folder yet, or not any more: nothing is installed, and there is nothing
-            // to say about it beyond that. identities.rs decides whether that is a first run
-            // over an empty folder or a folder that has gone away with its themes in it.
+            // No themes folder yet, or not any more: nothing is installed, and nothing is
+            // decided. A fresh install and a folder that has gone away with its themes in it look
+            // alike here, so even the first run waits for a listing that has the folder.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                identities::note_no_themes_folder(&self.themes_dir);
                 self.infos = infos;
                 self.unreadable = vec![];
                 return;
@@ -162,6 +161,15 @@ impl ThemeManager {
         infos.extend(user);
         self.infos = infos;
         self.unreadable = unreadable;
+    }
+
+    /// Make the themes folder and list it (Add-ons → Open the themes folder), so the first run
+    /// is behind us before the player puts anything in it: a folder copied in afterwards is
+    /// nobody's import, whatever records it carries.
+    pub fn create_folder(&mut self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.themes_dir)?;
+        self.refresh();
+        Ok(())
     }
 
     pub fn list(&self) -> &[ThemeInfo] {

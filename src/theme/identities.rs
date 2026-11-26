@@ -152,18 +152,6 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
     Assigned { by_key, rebuilt }
 }
 
-/// There is no themes folder, so nothing is installed. The record is written when it is missing:
-/// it is also the mark that the first run — the one that grants the folders older versions
-/// imported — is behind us, so a folder copied in later is nobody's import. A record that is
-/// already there is left exactly as it is, because the folder may have been renamed aside or be
-/// on a drive that isn't mounted, and nothing in it may lose its identity meanwhile.
-pub fn note_no_themes_folder(themes_dir: &Path) {
-    let path = record_path(themes_dir);
-    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        assign(themes_dir, &[], &[]);
-    }
-}
-
 /// The identities a folder asks for, best first: its import's, then its own claim.
 fn wanted(f: &Folder, grant: &str) -> Vec<String> {
     let mut out = vec![];

@@ -136,6 +136,21 @@ fn a_grant_asked_for_before_any_scan_is_the_first_runs() {
 }
 
 #[test]
+fn the_first_run_waits_for_the_themes_folder() {
+    // Updated from 0.18 on a day the themes folder was away: that start has nothing to list,
+    // and the folders 0.18 imported still get their grants when it is back.
+    let h = Home::new();
+    h.folder("aniki", &[IMPORT, ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n")]);
+    let away = h.themes.with_file_name("themes-away");
+    std::fs::rename(&h.themes, &away).unwrap();
+    crate::theme::ThemeManager::new(h.themes.clone());
+    assert!(!record_path(&h.themes).exists(), "a start without the folder decides nothing");
+    std::fs::rename(&away, &h.themes).unwrap();
+    let m = crate::theme::ThemeManager::new(h.themes.clone());
+    assert!(m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-lite-1f2e"));
+}
+
+#[test]
 fn a_record_that_cant_be_read_is_not_written_over() {
     use std::os::unix::fs::PermissionsExt;
     let h = Home::new();

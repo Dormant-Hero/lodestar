@@ -427,7 +427,7 @@ pub(super) fn page(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Folder, false, 28.0, "Open the themes folder").clicked() {
                 let dir = st.themes.themes_dir().to_path_buf();
-                if let Err(e) = std::fs::create_dir_all(&dir) {
+                if let Err(e) = st.themes.create_folder() {
                     st.notify_error(format!("Couldn't create {}: {e}", dir.display()));
                 } else {
                     st.open_path(&dir);

@@ -708,8 +708,8 @@ fn a_clone_carrying_import_records_is_never_treated_as_an_import() {
     let themes = home.path().join("themes");
     let src = tempfile::tempdir().unwrap();
     row_theme(src.path());
-    // Lodestar's first run with its identity record is behind us.
-    ThemeManager::new(themes.clone());
+    // A fresh install whose player opened the themes folder from Add-ons to put a theme in.
+    ThemeManager::new(themes.clone()).create_folder().unwrap();
     // A clone named like the import would be, with every record an import has and a record
     // pointing at a folder elsewhere on the disk.
     let clone = themes.join("console-row");
