@@ -12,7 +12,9 @@
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
 //!   A patch key that is no id the file had and names elements becomes one entry per top-level
 //!   element that had that name, which are the elements it reached before. A patch key that
-//!   matches nothing is kept as it is, and no new id takes it, so it still reaches nothing.
+//!   matches nothing is kept as it is, and no new id takes it, so it still reaches nothing. So
+//!   is every key naming several elements when placing them all would copy more than
+//!   `NAME_PATCH_BUDGET` values.
 
 use super::{FORMAT, ident};
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,24 @@ use toml::{Table, Value};
 
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
+
+/// Most values the id rule copies to place the patches by name of one file. A key naming n
+/// elements becomes n patches, so without a bound a file of 100 KB could ask for millions of
+/// them, and a save would then write a file too large to load.
+pub const NAME_PATCH_BUDGET: usize = 100_000;
+
+/// The values copied to place `patch`, keyed by a name `n` top-level elements have: all of
+/// it, once for each element after the first.
+pub fn name_patch_copies(n: usize, patch: &Value) -> usize {
+    fn values(v: &Value) -> usize {
+        1 + match v {
+            Value::Table(t) => t.values().map(values).sum::<usize>(),
+            Value::Array(a) => a.iter().map(values).sum::<usize>(),
+            _ => 0,
+        }
+    }
+    n.saturating_sub(1).saturating_mul(values(patch))
+}
 
 /// Whether the loader must upgrade `t`: files of the current format name it in `[theme]`.
 pub fn needed(t: &Table) -> bool {
@@ -55,13 +75,18 @@ struct ViewIds {
 }
 
 fn element_ids(t: &mut Table) {
+    let mut unplaced = over_budget(t);
     let mut views = HashMap::new();
     for view in VIEWS {
-        let inert = inert_patch_keys(t, view);
+        let left = unplaced.remove(view).unwrap_or_default();
+        let mut reserved = inert_patch_keys(t, view);
+        reserved.extend(left.iter().cloned());
         if let Some(Value::Array(els)) =
             t.get_mut(view).and_then(Value::as_table_mut).and_then(|v| v.get_mut("elements"))
         {
-            views.insert(view, give_ids(els, inert));
+            let mut ids = give_ids(els, reserved);
+            ids.by_name.retain(|name, _| !left.contains(name));
+            views.insert(view, ids);
         }
     }
     for entry in patch_entries(t) {
@@ -81,6 +106,15 @@ fn patch_entries(t: &mut Table) -> impl Iterator<Item = &mut Table> {
         .flat_map(|set| set.iter_mut().filter_map(|(_, v)| v.as_table_mut()))
 }
 
+/// The patches of `view` in every entry of the patch sets.
+fn view_patches<'a>(t: &'a Table, view: &'a str) -> impl Iterator<Item = &'a Table> {
+    PATCH_SETS
+        .iter()
+        .filter_map(|set| t.get(*set)?.as_table())
+        .flat_map(|set| set.values())
+        .filter_map(move |entry| entry.get(view)?.as_table())
+}
+
 /// The patch keys of `view` that reach no element: no id in its scope, no top-level name.
 fn inert_patch_keys(t: &Table, view: &str) -> HashSet<String> {
     let mut known = HashSet::new();
@@ -88,15 +122,43 @@ fn inert_patch_keys(t: &Table, view: &str) -> HashSet<String> {
         each_in_scope(els, &mut |e| known.extend(e.get("id").and_then(Value::as_str).map(str::to_string)));
         known.extend(els.iter().filter_map(|e| e.get("name")?.as_str()).map(str::to_string));
     }
-    PATCH_SETS
-        .iter()
-        .filter_map(|set| t.get(*set)?.as_table())
-        .flat_map(|set| set.values())
-        .filter_map(|entry| entry.get(view)?.as_table())
-        .flat_map(|patches| patches.keys())
-        .filter(|k| !known.contains(*k))
-        .cloned()
-        .collect()
+    view_patches(t, view).flat_map(|patches| patches.keys()).filter(|k| !known.contains(*k)).cloned().collect()
+}
+
+/// Per view, the patch keys that name several top-level elements and are no id, when placing
+/// them all would copy more than `NAME_PATCH_BUDGET` values in the whole file; none when it
+/// wouldn't.
+fn over_budget(t: &Table) -> HashMap<&'static str, HashSet<String>> {
+    let mut copies = 0usize;
+    let mut shared = HashMap::new();
+    for view in VIEWS {
+        let Some(Value::Array(els)) = t.get(view).and_then(|v| v.get("elements")) else { continue };
+        let mut ids = HashSet::new();
+        each_in_scope(els, &mut |e| ids.extend(e.get("id").and_then(Value::as_str).map(str::to_string)));
+        // The elements that will have that name and an id, as `give_ids` counts them.
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for e in els.iter().filter_map(Value::as_table) {
+            if let Some(name) = e.get("name").and_then(Value::as_str)
+                && (!name.is_empty() || e.get("id").is_some_and(Value::is_str))
+            {
+                *named.entry(name).or_default() += 1;
+            }
+        }
+        let keys: &mut HashSet<String> = shared.entry(view).or_default();
+        for (k, patch) in view_patches(t, view).flatten() {
+            if let Some(&n) = named.get(k.as_str())
+                && n > 1
+                && !ids.contains(k)
+            {
+                copies = copies.saturating_add(name_patch_copies(n, patch));
+                keys.insert(k.clone());
+            }
+        }
+    }
+    if copies <= NAME_PATCH_BUDGET {
+        shared.clear();
+    }
+    shared
 }
 
 /// Give ids in one scope (and, separately, in every scope inside it: item templates, repeated

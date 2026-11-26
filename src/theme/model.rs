@@ -116,6 +116,7 @@ pub use motion::*;
 mod schemes;
 pub use schemes::*;
 mod upgrade;
+pub use upgrade::{NAME_PATCH_BUDGET, name_patch_copies};
 mod write;
 
 /// The theme format this Lodestar reads and writes (`[theme] format`). A build that changes

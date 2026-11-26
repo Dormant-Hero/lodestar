@@ -308,6 +308,38 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
             }
         }
     }
+    // The loader leaves patches by a name several elements share where they are when placing
+    // them would copy too much (upgrade.rs); the lines above name each one.
+    let mut copies = 0usize;
+    for (kind, _) in VIEW_NAMES {
+        let Some(view) = file.view(kind) else { continue };
+        let ids = ident::scope_ids(&view.elements);
+        let mut named = std::collections::HashMap::new();
+        for c in view.elements.iter().map(Element::common).filter(|c| !c.id.is_empty()) {
+            *named.entry(c.name.as_str()).or_insert(0) += 1;
+        }
+        for o in file.variants.values().chain(file.aspects.values()).chain(file.overrides.values()) {
+            for (k, patch) in super::ops::tables(o, kind) {
+                if let Some(&n) = named.get(k.as_str())
+                    && n > 1
+                    && !ids.contains(k)
+                {
+                    copies = copies.saturating_add(name_patch_copies(n, &toml::Value::Table(patch.clone())));
+                }
+            }
+        }
+    }
+    if copies > NAME_PATCH_BUDGET {
+        add(
+            Level::Warning,
+            format!(
+                "This theme changes elements by their name, and moving those changes onto ids would copy {copies} \
+                 values, more than the {NAME_PATCH_BUDGET} Lodestar does for a theme. They are kept as they are \
+                 and change nothing: give each change the id of the element it is for."
+            ),
+            None,
+        );
+    }
     for k in file.aspects.keys() {
         if aspect_ratio(k).is_none() {
             add(Level::Warning, format!("The screen shape “{k}” isn't a shape like 16:10 or 4:3."), None);

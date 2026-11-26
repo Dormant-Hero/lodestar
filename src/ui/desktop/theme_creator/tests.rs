@@ -284,6 +284,24 @@ name = "Caption"
 }
 
 #[test]
+fn the_check_page_says_why_patches_by_name_were_left_by_name() {
+    let theme = |parts: usize, variants: usize| {
+        let mut src = String::new();
+        for _ in 0..parts {
+            src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"title\"\n");
+        }
+        for i in 0..variants {
+            src.push_str(&format!("[variants.v{i}.games.title]\nopacity = 0.5\n"));
+        }
+        validate::check(&ThemeFile::parse(&src).unwrap(), None)
+    };
+    let says = |found: &[validate::Finding]| found.iter().any(|f| f.text.contains("by their name"));
+    assert!(says(&theme(1000, 1000)));
+    // Placed: nothing to say.
+    assert!(!says(&theme(2, 1)));
+}
+
+#[test]
 fn changes_for_a_variant_shape_or_console_are_stored_as_small_patches() {
     let src = r##"
 [theme]

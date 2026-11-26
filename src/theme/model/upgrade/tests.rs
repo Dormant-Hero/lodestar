@@ -221,3 +221,39 @@ name = "Chip"
 "##;
     assert_eq!(ids(&upgraded(src), "games"), ["chip", "facts", "chip-2", "genres", "chip"]);
 }
+
+#[test]
+fn patches_by_a_name_many_elements_share_are_placed_only_within_a_budget() {
+    // 1000 parts of one name and 1000 variants changing that name: 90 KB that, with every
+    // patch placed on every part, are a million patches, gigabytes to hold, and a file of
+    // 47 MB once saved, which the loader then refuses.
+    let mut src = String::new();
+    for _ in 0..1000 {
+        src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"title\"\n");
+    }
+    for i in 0..1000 {
+        src.push_str(&format!("[variants.v{i}.games.title]\nopacity = 0.5\n"));
+    }
+    let (file, raw, took) = within(1, move || {
+        let t0 = std::time::Instant::now();
+        let raw = crate::theme::model::load::read_table(&src).unwrap();
+        let file = ThemeFile::deserialize_table(&raw).unwrap();
+        (file, raw, t0.elapsed())
+    });
+    // About 8 ms in a release build; placing every patch took 0.7 s.
+    assert!(took < std::time::Duration::from_millis(300), "{took:?}");
+    // Left by name, and no part took the name as its id, so they still reach nothing.
+    assert!(file.variants.values().all(|v| v.games.len() == 1 && v.games.contains_key("title")));
+    assert_eq!(file.games.elements[0].common().id, "title-2");
+    let text = within(5, move || file.to_theme_toml(Some(&raw)).unwrap());
+    assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    assert_eq!(ThemeFile::parse(&text).unwrap().variants.len(), 1000);
+
+    // Within the budget a patch by name still reaches every part of that name.
+    let small = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n\
+                 [[games.elements]]\ntype = \"text\"\nname = \"title\"\n\
+                 [variants.Big.games.title]\nopacity = 0.5\n";
+    let t = upgraded(small);
+    let keys: Vec<&String> = t["variants"]["Big"]["games"].as_table().unwrap().keys().collect();
+    assert_eq!(keys, ["title", "title-2"]);
+}
