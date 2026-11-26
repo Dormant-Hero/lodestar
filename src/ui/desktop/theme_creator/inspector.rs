@@ -1142,6 +1142,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                 );
             });
         }
+        unread_keys(ui, &mut el, pal);
         kind_settings(ui, &mut ed, &mut el, id);
         place(ui, &mut ed, el.common_mut(), nested, id.with("place"));
         heading(ui, "When it shows", pal);
@@ -1218,6 +1219,26 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     let _ = ElPath::top;
     let _ = Nest::Children;
+}
+
+/// The keys of this element that couldn't be read: their value and why, kept as they are until
+/// changed here.
+fn unread_keys(ui: &mut Ui, el: &mut Element, pal: &Pal) {
+    let keys: Vec<(String, String, String)> =
+        el.common().unread.iter().map(|(k, u)| (k.clone(), u.raw.to_string(), u.reason.clone())).collect();
+    if keys.is_empty() {
+        return;
+    }
+    heading(ui, "Couldn't be read", pal);
+    for (key, raw, why) in keys {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{key} = {raw}")).monospace().size(12.0).color(pal.text));
+            if ui.small_button("Use the default").on_hover_text(&why).clicked() {
+                el.common_mut().unread.remove(&key);
+            }
+        });
+        note(ui, &format!("{why}. It is kept and saved as it is until you change it."), pal);
+    }
 }
 
 fn base_top_name(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {

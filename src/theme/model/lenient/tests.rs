@@ -104,6 +104,18 @@ fn a_moved_element_takes_its_unread_value_along() {
 }
 
 #[test]
+fn an_edit_of_the_key_replaces_the_raw_value() {
+    let mut t = ThemeFile::parse(VIEW).unwrap();
+    if let Element::Stack { gap, .. } = &mut t.games.elements[2] {
+        *gap = 0.02;
+    }
+    t.games.elements[2].drop_edited_unread();
+    let text = t.to_theme_toml(None).unwrap();
+    assert!(text.contains("gap = 0.02"), "{text}");
+    assert!(!text.contains("wide"), "{text}");
+}
+
+#[test]
 fn an_element_without_a_type_or_with_a_number_for_one_is_unknown() {
     for src in ["id = \"x\"", "type = 3"] {
         let e = Element::from_table(toml::from_str(src).unwrap());

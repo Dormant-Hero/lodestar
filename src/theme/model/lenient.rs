@@ -12,7 +12,7 @@
 //! An element whose kind can't be read becomes `Element::Unknown`, which keeps its whole table
 //! and is written back from it.
 
-use super::{Common, Element};
+use super::{Common, Element, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -40,6 +40,11 @@ impl Unread {
     #[cfg(test)]
     pub fn contains(&self, key: &str) -> bool {
         self.0.contains_key(key)
+    }
+
+    /// Forget the raw value of `key` (the creator's "Use the default", or an edit of it).
+    pub fn remove(&mut self, key: &str) -> bool {
+        self.0.remove(key).is_some()
     }
 
     pub(super) fn insert(&mut self, key: String, raw: Value, reason: String) {
@@ -179,9 +184,31 @@ macro_rules! lenient_section {
                 v.serialize(s)
             }
         }
+
+        impl $t {
+            /// Forget the unread values of keys the creator has set since (see lenient.rs).
+            pub fn drop_edited_unread(&mut self) {
+                if self.unread.is_empty() {
+                    return;
+                }
+                let mut bare = self.clone();
+                bare.unread = Default::default();
+                if let (Ok(toml::Value::Table(now)), Ok(toml::Value::Table(default))) =
+                    (toml::Value::try_from(&bare), toml::Value::try_from(<$t>::default()))
+                {
+                    $crate::theme::model::lenient::drop_edited(&mut self.unread, &now, &default);
+                }
+            }
+        }
     };
 }
 
+/// Drop the entries of `unread` whose key no longer holds what the loader left in it: the
+/// field differs from the default, so it was set on purpose. (Setting it back to the default
+/// changes nothing; that is what the creator's "Use the default" is for.)
+pub(super) fn drop_edited(unread: &mut Unread, now: &Table, default: &Table) {
+    unread.0.retain(|k, _| now.get(k) == default.get(k));
+}
 pub(super) use lenient_section;
 
 /// The kinds a theme can name in `type`.
@@ -249,6 +276,104 @@ impl Element {
         };
         self.common().unread.write_into(&mut t);
         Ok(t)
+    }
+
+    /// Drop the unread values whose keys the creator has edited, in this element and its
+    /// text styles: a key whose field no longer holds the default the loader left in it was
+    /// set on purpose.
+    pub fn drop_edited_unread(&mut self) {
+        for style in self.text_styles_mut() {
+            style.drop_edited_unread();
+        }
+        if self.common().unread.is_empty() || matches!(self, Element::Unknown { .. }) {
+            return;
+        }
+        if let (Ok(now), Some(default)) = (self.without_unread(), super::write::default_element_table(self.kind())) {
+            drop_edited(&mut self.common_mut().unread, &now, default);
+        }
+    }
+
+    fn text_styles_mut(&mut self) -> Vec<&mut TextStyle> {
+        match self {
+            Element::Image { fallback_style, .. } => fallback_style.iter_mut().collect(),
+            Element::Text { style, .. }
+            | Element::TextList { style, .. }
+            | Element::DateTime { style, .. }
+            | Element::Rail { style, .. }
+            | Element::HelpBar { style, .. } => vec![style],
+            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => vec![item_text_style],
+            Element::Rows { title_style, item_text_style, .. } => vec![title_style, item_text_style],
+            _ => vec![],
+        }
+    }
+
+    fn without_unread(&self) -> Result<Table, toml::ser::Error> {
+        let mut bare = self.clone();
+        bare.common_mut().unread = Unread::default();
+        bare.to_table()
+    }
+}
+
+impl ThemeFile {
+    /// After a change in the creator: forget the unread values of every key it has set.
+    pub fn drop_edited_unread(&mut self) {
+        self.theme.drop_edited_unread();
+        self.palette.drop_edited_unread();
+        self.fonts.drop_edited_unread();
+        self.desktop.drop_edited_unread();
+        let views = [Some(&mut self.collections), Some(&mut self.games), self.details.as_mut(), self.home.as_mut()];
+        for view in views.into_iter().flatten() {
+            view.drop_edited_unread();
+            each_element_mut(&mut view.elements, &mut Element::drop_edited_unread);
+        }
+        for o in self.overrides.values_mut().chain(self.variants.values_mut()).chain(self.aspects.values_mut()) {
+            o.drop_edited_unread();
+        }
+        self.color_schemes.values_mut().for_each(|c| c.drop_edited_unread());
+        self.collection_art.values_mut().for_each(|c| c.drop_edited_unread());
+        // A map entry that couldn't be read is edited once the map has that entry again.
+        let (sounds, art) = (&self.sounds, &self.collection_art);
+        self.unread.0.retain(|k, _| match k.split_once('.') {
+            Some(("sounds", e)) => !sounds.contains_key(e),
+            Some(("collection_art", e)) => !art.contains_key(e),
+            _ => true,
+        });
+    }
+}
+
+impl ThemeFile {
+    /// What couldn't be read outside elements, by the section it is in (`[palette]`,
+    /// `[overrides.steam]` …; the file's own top level is `""`).
+    pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
+        let mut out = vec![
+            (String::new(), &self.unread),
+            ("[theme]".into(), &self.theme.unread),
+            ("[palette]".into(), &self.palette.unread),
+            ("[fonts]".into(), &self.fonts.unread),
+            ("[desktop]".into(), &self.desktop.unread),
+            ("[collections]".into(), &self.collections.unread),
+            ("[games]".into(), &self.games.unread),
+        ];
+        out.extend(self.details.as_ref().map(|v| ("[details]".into(), &v.unread)));
+        out.extend(self.home.as_ref().map(|v| ("[home]".into(), &v.unread)));
+        for (set, map) in [("overrides", &self.overrides), ("variants", &self.variants), ("aspects", &self.aspects)] {
+            out.extend(map.iter().map(|(k, o)| (format!("[{set}.{k}]"), &o.unread)));
+        }
+        out.extend(self.color_schemes.iter().map(|(k, c)| (format!("[color_schemes.{k}]"), &c.unread)));
+        out.extend(self.collection_art.iter().map(|(k, c)| (format!("[collection_art.{k}]"), &c.unread)));
+        out.retain(|(_, u)| !u.is_empty());
+        out
+    }
+}
+
+/// Every element of `els` and the elements nested in them (stack children, item templates).
+fn each_element_mut(els: &mut [Element], f: &mut dyn FnMut(&mut Element)) {
+    for e in els {
+        f(e);
+        if let Element::Stack { children, .. } = e {
+            each_element_mut(children, f);
+        }
+        each_element_mut(&mut e.common_mut().item_elements, f);
     }
 }
 

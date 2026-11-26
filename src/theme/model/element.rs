@@ -644,6 +644,26 @@ impl Element {
         }
     }
 
+    /// The element's kind as the file names it (`type = "…"`).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Element::Image { .. } => "image",
+            Element::Text { .. } => "text",
+            Element::Rect { .. } => "rect",
+            Element::Carousel { .. } => "carousel",
+            Element::Grid { .. } => "grid",
+            Element::TextList { .. } => "textlist",
+            Element::Rating { .. } => "rating",
+            Element::DateTime { .. } => "datetime",
+            Element::Rail { .. } => "rail",
+            Element::Rows { .. } => "rows",
+            Element::Badges { .. } => "badges",
+            Element::Stack { .. } => "stack",
+            Element::HelpBar { .. } => "helpbar",
+            Element::Unknown { .. } => "unknown",
+        }
+    }
+
     /// This element and every element nested in it (a stack's children, item templates),
     /// depth first.
     pub fn for_each_nested(&self, f: &mut dyn FnMut(&Element)) {

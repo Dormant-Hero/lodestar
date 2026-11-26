@@ -542,3 +542,33 @@ fn new_theme_names_never_pile_up_my() {
     assert_eq!(new_theme_name("My Northline 2", &["My Northline", "My Northline 2"]), "My Northline 3");
     assert_eq!(new_theme_name("My Northline", &[]), "My Northline", "a free name is kept as it is");
 }
+
+#[test]
+fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo() {
+    let src = "[[games.elements]]\ntype = \"stack\"\nname = \"row1\"\ngap = \"wide\"\n\
+               [[games.elements]]\ntype = \"stack\"\nname = \"row2\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let gap_of = |d: &Doc, name: &str| -> Option<String> {
+        let t: toml::Table = toml::from_str(&d.text().unwrap()).unwrap();
+        let els = t["games"]["elements"].as_array().unwrap().clone();
+        let e = els.into_iter().find(|e| e["name"].as_str() == Some(name))?;
+        e.get("gap").map(|g| g.to_string())
+    };
+    assert!(d.change("Move", |f| f.games.elements.swap(0, 1)));
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("\"wide\""));
+    assert_eq!(gap_of(&d, "row2"), None, "the element now at its old place doesn't get it");
+    assert!(d.change("Copy", |f| {
+        let mut c = f.games.elements[1].clone();
+        c.common_mut().name = "row3".into();
+        f.games.elements.push(c);
+    }));
+    assert_eq!(gap_of(&d, "row3").as_deref(), Some("\"wide\""));
+    assert!(d.undo() && d.undo());
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("\"wide\""));
+    // Editing the key writes the new value; the Check page named it before.
+    assert!(validate::check(&d.file, None).iter().any(|f| f.text.contains("“gap” can't be read")));
+    assert!(d.change("Gap", |f| if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
+        *gap = 0.01;
+    }));
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("0.01"));
+}

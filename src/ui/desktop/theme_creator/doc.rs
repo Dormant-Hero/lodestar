@@ -56,6 +56,7 @@ impl Doc {
     fn change_tagged(&mut self, tag: Option<&str>, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {
         let before = self.file.clone();
         f(&mut self.file);
+        self.file.drop_edited_unread();
         if self.file == before {
             return false;
         }

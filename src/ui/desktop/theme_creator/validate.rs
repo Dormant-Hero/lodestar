@@ -241,6 +241,27 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                         at.clone(),
                     );
                 }
+                if let Element::Unknown { reason, .. } = e {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}) can't be read ({reason}): it isn't drawn, and is kept in the file.",
+                            label(e)
+                        ),
+                        at.clone(),
+                    );
+                }
+                for (k, u) in c.unread.iter() {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}): “{k}” can't be read ({}); it is kept in the file as it is.",
+                            label(e),
+                            u.reason
+                        ),
+                        at.clone(),
+                    );
+                }
                 if let Element::Stack { children, .. } = e {
                     for (j, ch) in children.iter().enumerate() {
                         stack.push((p.child(super::ops::Nest::Children, j), ch));
@@ -259,6 +280,16 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 format!(
                     "Two elements on the {vname} screen are called “{n}”: changes for one variant, screen shape or console reach both."
                 ),
+                None,
+            );
+        }
+    }
+    for (place, unread) in file.unread_sections() {
+        let place = if place.is_empty() { "The theme file".to_string() } else { place };
+        for (k, u) in unread.iter() {
+            add(
+                Level::Warning,
+                format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
                 None,
             );
         }
