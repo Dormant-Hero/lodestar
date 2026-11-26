@@ -78,11 +78,6 @@ impl ThemeFile {
         // tests know).
         Ok(toml::to_string_pretty(self)?)
     }
-
-    /// Parse an already-read table.
-    pub fn deserialize_table(t: &Table) -> anyhow::Result<ThemeFile> {
-        Ok(Value::Table(t.clone()).try_into()?)
-    }
 }
 
 /// Numbers in their shortest form as f32 (every number of the format is an f32 or an integer),

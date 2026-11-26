@@ -99,6 +99,7 @@ use std::collections::BTreeMap;
 
 mod element;
 pub use element::*;
+mod load;
 mod look;
 pub use look::*;
 mod motion;
@@ -744,10 +745,6 @@ impl ThemeFile {
             ViewKind::Details => self.details.as_ref(),
             ViewKind::Home => self.home.as_ref(),
         }
-    }
-
-    pub fn parse(text: &str) -> anyhow::Result<ThemeFile> {
-        Ok(toml::from_str(text)?)
     }
 
     /// The `aspects` layout that suits a screen of `screen` (width / height) best; None when
