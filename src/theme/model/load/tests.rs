@@ -98,3 +98,14 @@ fn the_header_reads_an_older_file_and_skips_what_it_cant_read() {
     assert_eq!(meta.format, crate::theme::model::FORMAT);
     assert_eq!(meta.unread.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["aspect"]);
 }
+
+#[test]
+fn a_table_built_elsewhere_is_held_to_the_depth_limit_too() {
+    let mut v = toml::Value::Integer(1);
+    for _ in 0..70 {
+        v = toml::Value::Array(vec![v]);
+    }
+    let mut t = Table::new();
+    t.insert("a".into(), v);
+    assert!(ThemeFile::deserialize_table(&t).unwrap_err().to_string().contains("64 deep"));
+}

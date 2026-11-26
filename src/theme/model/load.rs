@@ -77,10 +77,15 @@ pub fn read_table(text: &str) -> anyhow::Result<Table> {
         bail!("the theme file is larger than {} MB", THEME_FILE_LIMIT >> 20);
     }
     let t: Table = toml::from_str(text)?;
+    check_depth(&t)?;
+    Ok(t)
+}
+
+fn check_depth(t: &Table) -> anyhow::Result<()> {
     if 1 + t.values().map(depth).max().unwrap_or(0) > MAX_DEPTH {
         bail!("the theme file nests tables more than {MAX_DEPTH} deep");
     }
-    Ok(t)
+    Ok(())
 }
 
 fn depth(v: &Value) -> usize {
@@ -111,8 +116,10 @@ impl ThemeFile {
         ThemeFile::deserialize_table(&read_table(text)?)
     }
 
-    /// Parse an already-read table.
+    /// Parse an already-read table. Its depth is checked again: it may not have come from
+    /// `read_table` (a table built from several files).
     pub fn deserialize_table(t: &Table) -> anyhow::Result<ThemeFile> {
+        check_depth(t)?;
         Ok(ThemeFile::from_root(upgraded(t)))
     }
 
