@@ -98,6 +98,9 @@ use lenient::lenient_section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
+pub mod allow;
+mod boxes;
+pub use boxes::*;
 mod desktop;
 pub use desktop::*;
 mod element;
@@ -522,6 +525,37 @@ pub struct Common {
     /// Image / carousel / grid pictures: colour saturation (0 = grey, 1 = unchanged).
     #[serde(skip_serializing_if = "is_one")]
     pub saturation: f32,
+    /// What clicking the element does (desktop views).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
+    /// Shown when the pointer rests on the element (desktop views).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<Tooltip>,
+    /// Inside a box (boxes.rs): the edge it is pinned to (`layout = "dock"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Dock>,
+    /// Inside a grid box: [row, column] or [row, column, row span, column span].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<Vec<u32>>,
+    /// Inside a box: its size (`pos` and `size` count only in a canvas box).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<Length>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<Length>,
+    /// Inside a box: the smallest and largest [width, height] it takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<[f32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<[f32; 2]>,
+    /// Inside a box: where it sits across its cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halign: Option<HPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valign: Option<VPlace>,
+    /// Inside a box with round corners: whether it takes the box's corners where it touches
+    /// them (default yes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inherit_corners: Option<bool>,
     /// Inside a `stack`: this child gets only the room the children after it leave (a long
     /// title gives way to the badge next to it instead of pushing it off its line). Ignored
     /// elsewhere.
@@ -618,6 +652,17 @@ impl Default for Common {
             brightness: 0.0,
             saturation: 1.0,
             shrink: false,
+            action: None,
+            tooltip: None,
+            dock: None,
+            cell: None,
+            width: None,
+            height: None,
+            min: None,
+            max: None,
+            halign: None,
+            valign: None,
+            inherit_corners: None,
             extra: toml::Table::new(),
             unread: Unread::default(),
         }

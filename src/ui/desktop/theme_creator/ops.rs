@@ -235,6 +235,9 @@ pub fn kind_word(e: &Element) -> &'static str {
         Element::Stack { .. } => "Stack",
         Element::HelpBar { .. } => "Hints",
         Element::Unknown { .. } => "Unknown part",
+        Element::Box { .. } => "Box",
+        Element::Scroll { .. } => "Scrolling box",
+        Element::Slot { .. } => "Lodestar control",
     }
 }
 

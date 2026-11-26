@@ -212,9 +212,9 @@ pub(super) fn drop_edited(unread: &mut Unread, now: &Table, default: &Table) {
 pub(super) use lenient_section;
 
 /// The kinds a theme can name in `type`.
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 16] = [
     "image", "text", "rect", "carousel", "grid", "textlist", "rows", "rail", "rating", "datetime", "badges", "stack",
-    "helpbar",
+    "helpbar", "box", "scroll", "slot",
 ];
 
 impl<'de> Deserialize<'de> for Element {
@@ -372,7 +372,7 @@ impl ThemeFile {
 fn each_element_mut(els: &mut [Element], f: &mut dyn FnMut(&mut Element)) {
     for e in els {
         f(e);
-        if let Element::Stack { children, .. } = e {
+        if let Element::Stack { children, .. } | Element::Box { children, .. } | Element::Scroll { children, .. } = e {
             each_element_mut(children, f);
         }
         each_element_mut(&mut e.common_mut().item_elements, f);

@@ -1,4 +1,5 @@
-use crate::theme::model::ThemeFile;
+use crate::theme::model::{Element, ThemeFile};
+use toml::Table;
 
 const FRAME: &str = r##"
 [theme]
@@ -40,4 +41,20 @@ fn every_frame_and_control_key_reads_and_survives_a_save() {
     assert!(d.controls["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
     let back = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(back, t);
+}
+
+#[test]
+fn boxes_stay_out_of_controller_screens_for_now() {
+    let src =
+        "[theme]\nformat = 2\n[[games.elements]]\ntype = \"box\"\nid = \"b\"\n[[games.elements]]\ntype = \"text\"\n";
+    let t = ThemeFile::parse(src).unwrap();
+    match &t.games.elements[0] {
+        Element::Unknown { reason, raw, .. } => {
+            assert!(reason.contains("controller screen"), "{reason}");
+            assert_eq!(raw["id"].as_str(), Some("b"));
+        }
+        e => panic!("{e:?}"),
+    }
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["games"]["elements"][0]["type"].as_str(), Some("box"));
 }

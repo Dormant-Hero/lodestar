@@ -392,6 +392,8 @@ impl Renderer {
             }
             // Not drawn, so it takes no room either.
             Element::Unknown { .. } => None,
+            // Desktop views only, never inside a controller stack.
+            Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => None,
             _ => both(con.own),
         }
     }

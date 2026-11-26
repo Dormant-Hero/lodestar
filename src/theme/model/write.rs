@@ -301,10 +301,11 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
     if ctx == Ctx::Element {
         keys.sort_by_key(|k| (ELEMENT_FIRST.iter().position(|r| r == k).unwrap_or(ELEMENT_FIRST.len()), (*k).clone()));
     }
+    let leaf_box = ctx == Ctx::Element && is_box(t) && t.get("children").is_some_and(only_leaves);
     let own_section = |k: &str, v: &Value| -> bool {
         match ctx {
             Ctx::View => k == "elements" && is_table_array(v),
-            Ctx::Element => NESTED.contains(&k) && is_table_array(v),
+            Ctx::Element => NESTED.contains(&k) && is_table_array(v) && !(leaf_box && k == "children"),
             Ctx::PatchSet | Ctx::Entries => matches!(v, Value::Table(_)),
             Ctx::Patch => VIEWS.contains(&k) && matches!(v, Value::Table(_)),
             Ctx::Desktop => matches!(k, "frame" | "controls") && matches!(v, Value::Table(_)),
@@ -313,7 +314,9 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
     };
     for k in &keys {
         let v = &t[k.as_str()];
-        if !own_section(k, v) {
+        if leaf_box && k.as_str() == "children" {
+            inline_list(out, k, v);
+        } else if !own_section(k, v) {
             inline(out, k, v);
         }
     }
@@ -348,6 +351,25 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
             _ => {}
         }
     }
+}
+
+/// A box's children that are all leaves are written in its own table, one per line; a child
+/// box or scroll gets a block of its own, so header depth is the depth of boxes.
+fn inline_list(out: &mut String, k: &str, v: &Value) {
+    let Value::Array(items) = v else { return inline(out, k, v) };
+    let _ = writeln!(out, "{} = [", toml_key(k));
+    for item in items {
+        let _ = writeln!(out, "    {item},");
+    }
+    out.push_str("]\n");
+}
+
+fn is_box(t: &Table) -> bool {
+    matches!(t.get("type").and_then(Value::as_str), Some("box" | "scroll"))
+}
+
+fn only_leaves(v: &Value) -> bool {
+    matches!(v, Value::Array(a) if a.iter().all(|c| c.as_table().is_some_and(|ct| !is_box(ct))))
 }
 
 fn is_table_array(v: &Value) -> bool {

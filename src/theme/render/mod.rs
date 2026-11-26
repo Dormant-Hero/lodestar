@@ -820,6 +820,8 @@ impl Renderer {
             Element::TextList { .. } => self.draw_textlist(f, idx, el, focused),
             // Not drawn: the creator's Check page names it.
             Element::Unknown { .. } => {}
+            // Desktop views only: a controller view reads them as unknown parts.
+            Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
         }
     }
 }

@@ -1027,8 +1027,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             ed.style(ui, style, id.with("style"));
         }
-        // `show` returns before the settings for a part it can't read.
-        Element::Unknown { .. } => {}
+        // `show` returns before the settings for a part it can't read, and the desktop-only
+        // kinds never reach a controller view (they load as unknown parts there).
+        Element::Unknown { .. } | Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
     }
 }
 

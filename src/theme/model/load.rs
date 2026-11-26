@@ -14,7 +14,7 @@
 //! carries them over from the table the theme was read from.
 
 use super::lenient::{Unread, read_map};
-use super::{ThemeFile, ThemeMeta, upgrade};
+use super::{ThemeFile, ThemeMeta, allow, upgrade};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -144,6 +144,11 @@ impl ThemeFile {
             }
         }
         f.unread = unread;
+        for view in
+            [Some(&mut f.collections), Some(&mut f.games), f.details.as_mut(), f.home.as_mut()].into_iter().flatten()
+        {
+            allow::keep_out(&mut view.elements);
+        }
         f
     }
 }

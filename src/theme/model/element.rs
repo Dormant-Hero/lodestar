@@ -2,7 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, StackAlign, TextStyle, is_false, is_zero,
+    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, StackAlign, TextStyle, is_false,
+    is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -451,6 +452,33 @@ pub enum Element {
         #[serde(default, skip_serializing_if = "is_false")]
         glyphs: bool,
     },
+    /// Lays out its children (boxes.rs). Desktop views only, for now.
+    Box {
+        // Before `common`, so its keys are taken before Common's catch-all for unknown keys.
+        #[serde(flatten)]
+        keys: BoxKeys,
+        #[serde(flatten)]
+        common: Common,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        children: Vec<Element>,
+    },
+    /// A box whose content scrolls.
+    Scroll {
+        #[serde(flatten)]
+        keys: BoxKeys,
+        #[serde(flatten)]
+        common: Common,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        children: Vec<Element>,
+    },
+    /// A place where Lodestar draws one of its own controls (`slot = "play"`, `"search"` …),
+    /// in desktop views.
+    Slot {
+        #[serde(flatten)]
+        common: Common,
+        #[serde(default)]
+        slot: String,
+    },
     /// An element this Lodestar can't read: a kind it doesn't know, or none (lenient.rs). It
     /// isn't drawn and is written back from `raw` exactly as it was; `common` holds the keys
     /// every element has, as far as they read, so it keeps its place in the draw order and
@@ -621,6 +649,9 @@ impl Element {
             | Element::Badges { common, .. }
             | Element::Stack { common, .. }
             | Element::HelpBar { common, .. }
+            | Element::Box { common, .. }
+            | Element::Scroll { common, .. }
+            | Element::Slot { common, .. }
             | Element::Unknown { common, .. } => common,
         }
     }
@@ -640,6 +671,9 @@ impl Element {
             | Element::Badges { common, .. }
             | Element::Stack { common, .. }
             | Element::HelpBar { common, .. }
+            | Element::Box { common, .. }
+            | Element::Scroll { common, .. }
+            | Element::Slot { common, .. }
             | Element::Unknown { common, .. } => common,
         }
     }
@@ -660,18 +694,28 @@ impl Element {
             Element::Badges { .. } => "badges",
             Element::Stack { .. } => "stack",
             Element::HelpBar { .. } => "helpbar",
+            Element::Box { .. } => "box",
+            Element::Scroll { .. } => "scroll",
+            Element::Slot { .. } => "slot",
             Element::Unknown { .. } => "unknown",
         }
     }
 
-    /// This element and every element nested in it (a stack's children, item templates),
-    /// depth first.
+    /// The elements laid out inside this one (a stack's or a box's).
+    pub fn children(&self) -> &[Element] {
+        match self {
+            Element::Stack { children, .. } | Element::Box { children, .. } | Element::Scroll { children, .. } => {
+                children
+            }
+            _ => &[],
+        }
+    }
+
+    /// This element and every element nested in it (children, item templates), depth first.
     pub fn for_each_nested(&self, f: &mut dyn FnMut(&Element)) {
         f(self);
-        if let Element::Stack { children, .. } = self {
-            for c in children {
-                c.for_each_nested(f);
-            }
+        for c in self.children() {
+            c.for_each_nested(f);
         }
         for c in &self.common().item_elements {
             c.for_each_nested(f);
@@ -681,7 +725,7 @@ impl Element {
     /// `pred` holds for this element or one nested in it (`for_each_nested`).
     pub fn any_nested(&self, pred: &dyn Fn(&Element) -> bool) -> bool {
         pred(self)
-            || matches!(self, Element::Stack { children, .. } if children.iter().any(|c| c.any_nested(pred)))
+            || self.children().iter().any(|c| c.any_nested(pred))
             || self.common().item_elements.iter().any(|c| c.any_nested(pred))
     }
 
