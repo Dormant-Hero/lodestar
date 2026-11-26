@@ -138,10 +138,10 @@ these alone:
 name = "Night Shelf"
 author = "Marko"
 version = "1.2.0"            # major.minor.patch
-id = "marko-night-shelf"     # stable: lower-case letters, digits, dashes
+id = "marko.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once (see themes/loading.md)
 summary = "Big covers on a dark wall"
 description = "A longer text…"
-license = "CC-BY-4.0"        # or "All rights reserved", "MIT" … (`licence` works too)
+license = "CC-BY-4.0"        # or "All rights reserved", "MIT" …
 tags = ["dark", "grid", "handheld"]
 previews = ["previews/games.png", "previews/collections.png"]
 made_with = "0.17.0"         # written by the creator on every save

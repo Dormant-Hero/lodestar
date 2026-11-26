@@ -83,7 +83,7 @@ license = "CC-BY-4.0"
 summary = "Big covers on a dark wall"
 previews = ["previews/games.png"]
 homepage = "https://example.org/night-shelf"
-repository = "https://github.com/marko/night-shelf"
+repository = "https://example.org/git/night-shelf"
 port_of = ""                      # a port of someone else's design: the original's name and author
 permission = ""                   # with port_of: where its author allowed it
 ```
@@ -92,5 +92,7 @@ Links must start with `https://` or `http://`; Lodestar opens them only when you
 
 ## Safe by design
 
-A theme is data: it has no scripts, plugins or commands, nothing in it is run, and nothing it names can lead
-out of its folder.
+A theme is data: it has no scripts, plugins or commands, and nothing in it is run. Its `theme.toml` is read only
+from inside its folder: a link out of it, a device and a file over 4 MB are refused. The fonts, sounds, music and
+background picture it names must be paths inside its folder, without `..`. (Element pictures can still name an
+absolute path; they are only ever shown.)

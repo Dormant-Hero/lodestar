@@ -53,7 +53,6 @@ pub const TAGS: [&str; 14] = [
     "per-console",
 ];
 
-/// A catalogue id from author and name ("Marko", "Night Shelf" → "marko-night-shelf").
 /// A new id for the theme: `<author>.<name>.<random tag>` (ident.rs).
 pub fn suggest_id(author: &str, name: &str) -> String {
     crate::theme::ident::creator_id(author, name, &crate::theme::ident::random_tag())
