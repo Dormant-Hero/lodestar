@@ -151,3 +151,26 @@ opacity = 0.5
     assert_eq!(ids(&t, "games"), ["cover-art-2"]);
     assert!(t["overrides"]["steam"]["games"].as_table().unwrap().contains_key("cover-art"));
 }
+
+#[test]
+fn box_children_get_ids_in_their_screens_scope_unless_the_box_repeats() {
+    let src = r##"
+[[games.elements]]
+type = "text"
+name = "Chip"
+[[games.elements]]
+type = "box"
+name = "Facts"
+[[games.elements.children]]
+type = "text"
+name = "Chip"
+[[games.elements]]
+type = "box"
+name = "Genres"
+repeat = "{game.genres}"
+[[games.elements.children]]
+type = "text"
+name = "Chip"
+"##;
+    assert_eq!(ids(&upgraded(src), "games"), ["chip", "facts", "chip-2", "genres", "chip"]);
+}

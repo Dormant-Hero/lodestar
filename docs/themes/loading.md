@@ -45,8 +45,9 @@ name = "Game title"     # free text, the creator's label
 style = { font_size = 0.06 }
 ```
 
-An id is unique within its scope: a screen, or a list's item template. The children of a stack or a box share
-their screen's scope, so moving an element into a box keeps its address. The creator gives every element it
+An id is unique within its scope: a screen, a list's item template, or the children of a box that repeats over a
+list (`repeat`). The children of a stack or any other box share their screen's scope, so moving an element into
+a box keeps its address. The creator gives every element it
 adds an id.
 
 ## The format marker

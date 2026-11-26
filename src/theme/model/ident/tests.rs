@@ -101,3 +101,32 @@ fn claims_are_well_formed_and_outside_lodestars_namespaces() {
     assert_eq!(builtin_identity("Lodestar Ambient"), "lodestar.lodestar-ambient");
     assert_eq!(playnite_identity("AllyNite_e1f711b2"), "playnite.allynite-e1f711b2");
 }
+
+#[test]
+fn box_children_share_their_screens_scope_and_a_repeated_box_has_its_own() {
+    let src = r##"
+[[desktop.views.page.elements]]
+type = "text"
+id = "title"
+[[desktop.views.page.elements]]
+type = "box"
+id = "facts"
+[[desktop.views.page.elements.children]]
+type = "text"
+id = "title"
+[[desktop.views.page.elements]]
+type = "box"
+id = "genres"
+repeat = "{game.genres}"
+[[desktop.views.page.elements.children]]
+type = "text"
+id = "chip"
+[[desktop.views.page.elements.children]]
+type = "text"
+id = "chip"
+"##;
+    let t = ThemeFile::parse(src).unwrap();
+    let els = &t.desktop.views.get(crate::theme::model::DeskPart::Page).unwrap().elements;
+    assert_eq!(duplicate_ids(els), vec!["title".to_string(), "chip".to_string()]);
+    assert_eq!(scope_ids(els), taken(&["title", "facts", "genres"]));
+}

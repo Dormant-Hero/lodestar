@@ -711,6 +711,12 @@ impl Element {
         }
     }
 
+    /// A box or scroll whose children are laid out once per item of a list (`repeat`). Its
+    /// children are a scope of their own (ident.rs), like an item template.
+    pub fn repeats(&self) -> bool {
+        matches!(self, Element::Box { keys, .. } | Element::Scroll { keys, .. } if keys.repeat.is_some())
+    }
+
     /// This element and every element nested in it (children, item templates), depth first.
     pub fn for_each_nested(&self, f: &mut dyn FnMut(&Element)) {
         f(self);

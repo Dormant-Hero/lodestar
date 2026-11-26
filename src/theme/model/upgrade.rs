@@ -92,8 +92,8 @@ fn inert_patch_keys(t: &Table, view: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Give ids in one scope (and, separately, in every item template inside it), none of them one
-/// of `reserved`.
+/// Give ids in one scope (and, separately, in every scope inside it: item templates, repeated
+/// boxes), none of them one of `reserved`.
 fn give_ids(els: &mut [Value], reserved: HashSet<String>) -> ViewIds {
     // Both walks go in file order, so the n-th element of one is the n-th of the other.
     let mut before = HashSet::new();
@@ -117,6 +117,11 @@ fn give_ids(els: &mut [Value], reserved: HashSet<String>) -> ViewIds {
         if let Some(Value::Array(items)) = e.get_mut("item_elements") {
             give_ids(items, HashSet::new());
         }
+        if repeats(e)
+            && let Some(Value::Array(children)) = e.get_mut("children")
+        {
+            give_ids(children, HashSet::new());
+        }
     });
     let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
     for e in els.iter().filter_map(Value::as_table) {
@@ -127,11 +132,14 @@ fn give_ids(els: &mut [Value], reserved: HashSet<String>) -> ViewIds {
     ViewIds { before, by_name }
 }
 
-/// The element tables of a scope in file order: each element, then its stack children.
+/// The element tables of a scope in file order: each element, then its children, unless they
+/// are a scope of their own.
 fn each_in_scope(els: &[Value], f: &mut dyn FnMut(&Table)) {
     for e in els.iter().filter_map(Value::as_table) {
         f(e);
-        if let Some(Value::Array(children)) = e.get("children") {
+        if let Some(Value::Array(children)) = e.get("children")
+            && !repeats(e)
+        {
             each_in_scope(children, f);
         }
     }
@@ -140,10 +148,18 @@ fn each_in_scope(els: &[Value], f: &mut dyn FnMut(&Table)) {
 fn each_in_scope_mut(els: &mut [Value], f: &mut dyn FnMut(&mut Table)) {
     for e in els.iter_mut().filter_map(Value::as_table_mut) {
         f(e);
-        if let Some(Value::Array(children)) = e.get_mut("children") {
+        let own_scope = repeats(e);
+        if let Some(Value::Array(children)) = e.get_mut("children")
+            && !own_scope
+        {
             each_in_scope_mut(children, f);
         }
     }
+}
+
+/// A box or scroll repeated over a list (`Element::repeats`).
+fn repeats(e: &Table) -> bool {
+    matches!(e.get("type").and_then(Value::as_str), Some("box" | "scroll")) && e.contains_key("repeat")
 }
 
 fn rename_patch_keys(patches: &mut Table, view: &ViewIds) {

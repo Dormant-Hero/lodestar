@@ -8,9 +8,10 @@
 //! (theme/identities.rs); a file only claims one. `lodestar.`, `playnite.` and `dir.` are
 //! Lodestar's: the built-ins, imports and folders without an id of their own.
 //!
-//! An element's `id` is unique within its scope. A scope is a view, or a list's item template
-//! (`item_elements`), whose elements are drawn once per item. A stack's children are in their
-//! stack's scope, so moving an element into or out of a stack keeps its address. Only explicit
+//! An element's `id` is unique within its scope. A scope is a view, a list's item template
+//! (`item_elements`) or a repeated box's children (`repeat`), which are drawn once per item.
+//! The children of a stack, a box or a scroll are in their container's scope, so moving an
+//! element into or out of one keeps its address. Only explicit
 //! ids are addresses: an element without one can't be patched.
 
 use super::Element;
@@ -140,8 +141,8 @@ fn slug(name: &str) -> String {
     cut.rfind('-').map_or(cut, |i| &cut[..i]).trim_end_matches('-').to_string()
 }
 
-/// The ids already used in the scope of `els` (their stack children included, item templates
-/// not: those are scopes of their own).
+/// The ids already used in the scope of `els` (their containers' children included, item
+/// templates and repeated boxes not: those are scopes of their own).
 pub fn scope_ids(els: &[Element]) -> HashSet<String> {
     let mut ids = HashSet::new();
     each_in_scope(els, &mut |e| {
@@ -153,30 +154,33 @@ pub fn scope_ids(els: &[Element]) -> HashSet<String> {
     ids
 }
 
-/// Every element in the scope of `els`, in file order (a stack before its children).
+/// Every element in the scope of `els`, in file order (a container before its children).
 pub fn each_in_scope<'a>(els: &'a [Element], f: &mut dyn FnMut(&'a Element)) {
     for e in els {
         f(e);
-        if let Element::Stack { children, .. } = e {
-            each_in_scope(children, f);
+        if !e.repeats() {
+            each_in_scope(e.children(), f);
         }
     }
 }
 
-/// Ids used twice in one scope: this one, or an item template anywhere in it.
+/// Ids used twice in one scope: this one, or one that starts anywhere in it.
 pub fn duplicate_ids(els: &[Element]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut twice = Vec::new();
-    let mut templates = Vec::new();
+    let mut inner = Vec::new();
     each_in_scope(els, &mut |e| {
         let id = &e.common().id;
         if !id.is_empty() && !seen.insert(id.clone()) && !twice.contains(id) {
             twice.push(id.clone());
         }
-        templates.push(&e.common().item_elements);
+        inner.push(e.common().item_elements.as_slice());
+        if e.repeats() {
+            inner.push(e.children());
+        }
     });
-    for t in templates {
-        for id in duplicate_ids(t) {
+    for scope in inner {
+        for id in duplicate_ids(scope) {
             if !twice.contains(&id) {
                 twice.push(id);
             }
