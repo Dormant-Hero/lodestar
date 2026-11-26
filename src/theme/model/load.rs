@@ -179,7 +179,8 @@ pub(super) fn upgraded(t: &Table) -> Table {
 }
 
 /// Read one top-level value into `slot`; a value that can't be read leaves the default and is
-/// kept in `unread`.
+/// kept in `unread`. `slot` is written only on success, and `ThemeFile::drop_edited_unread`
+/// rests on that: a section still holding the default is one the creator hasn't set.
 fn read_into<T: DeserializeOwned>(slot: &mut T, key: String, v: Value, unread: &mut Unread) {
     match T::deserialize(v.clone()) {
         Ok(x) => *slot = x,

@@ -117,6 +117,27 @@ fn an_edit_of_the_key_replaces_the_raw_value() {
 }
 
 #[test]
+fn an_edit_replaces_a_kept_section_and_a_kept_named_entry() {
+    let src = "palette = 5\nfonts = 9\n[overrides]\nsteam = 7\n";
+    let mut t = ThemeFile::parse(src).unwrap();
+    assert!(t.unread.contains("palette") && t.unread.contains("fonts") && t.unread.contains("overrides.steam"));
+    t.palette.accent = crate::theme::model::Color::parse("#ff0000").unwrap();
+    t.overrides.insert(
+        "steam".into(),
+        crate::theme::model::CollectionOverride { display_name: Some("Steam".into()), ..Default::default() },
+    );
+    t.drop_edited_unread();
+    assert!(!t.unread.contains("palette"), "the edited section's raw value is forgotten");
+    assert!(!t.unread.contains("overrides.steam"), "the entry the map has again is forgotten");
+    assert!(t.unread.contains("fonts"), "a section nobody touched keeps what couldn't be read");
+    let text = t.to_theme_toml(None).unwrap();
+    assert!(text.contains("accent = \"#ff0000\"") && !text.contains("palette = 5"), "{text}");
+    assert!(text.contains("display_name = \"Steam\"") && !text.contains("steam = 7"), "{text}");
+    assert!(text.contains("fonts = 9"), "{text}");
+    assert_eq!(ThemeFile::parse(&text).unwrap(), t, "the file says what the model holds");
+}
+
+#[test]
 fn an_element_without_a_type_or_with_a_number_for_one_is_unknown() {
     for src in ["id = \"x\"", "type = 3"] {
         let e = Element::from_table(toml::from_str(src).unwrap());

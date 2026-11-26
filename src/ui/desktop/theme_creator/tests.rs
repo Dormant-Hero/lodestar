@@ -613,6 +613,14 @@ fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo()
 }
 
 #[test]
+fn an_edit_of_a_section_the_theme_couldnt_read_reaches_the_file() {
+    let mut d = Doc::new("t".into(), "/nonexistent".into(), "palette = 5\n").unwrap();
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff0000").unwrap()));
+    let t: toml::Table = toml::from_str(&d.text().unwrap()).unwrap();
+    assert_eq!(t["palette"]["accent"].as_str(), Some("#ff0000"), "{t:?}");
+}
+
+#[test]
 fn the_check_walks_past_an_unknown_element_without_entering_it() {
     let src = r##"
 [[games.elements]]

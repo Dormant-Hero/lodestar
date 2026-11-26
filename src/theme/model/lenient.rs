@@ -429,13 +429,41 @@ impl ThemeFile {
         }
         self.color_schemes.values_mut().for_each(|c| c.drop_edited_unread());
         self.collection_art.values_mut().for_each(|c| c.drop_edited_unread());
-        // A map entry that couldn't be read is edited once the map has that entry again.
-        let (sounds, art) = (&self.sounds, &self.collection_art);
-        self.unread.0.retain(|k, _| match k.split_once('.') {
-            Some(("sounds", e)) => !sounds.contains_key(e),
-            Some(("collection_art", e)) => !art.contains_key(e),
-            _ => true,
-        });
+        self.drop_edited_root_unread();
+    }
+
+    /// The top-level values the loader kept (a whole section, or `<section>.<entry>` of a map
+    /// section), forgotten once the creator has set what they held: a section that no longer
+    /// holds the default the loader left in it, or a map entry the map has again.
+    fn drop_edited_root_unread(&mut self) {
+        // `drop_edited_unread` runs on every change in the creator, so don't clone and
+        // serialise the whole theme when there is nothing to drop (as the sections do).
+        if self.unread.is_empty() {
+            return;
+        }
+        if let (Ok(Value::Table(now)), Ok(Value::Table(default))) =
+            (self.without_root_unread(), Value::try_from(ThemeFile::default()))
+        {
+            self.unread.0.retain(|k, _| match k.split_once('.') {
+                // An entry of a map section: kept until the map has that entry again. Not the
+                // comparison below — the default theme's maps are empty, so any other entry
+                // added to the map would drop this one.
+                Some((section, entry)) => !matches!(now.get(section), Some(Value::Table(t)) if t.contains_key(entry)),
+                // A whole section, which the loader left holding the default (`read_into`), so
+                // anything else in that slot is the creator's own: the same test as `drop_edited`.
+                None => now.get(k) == default.get(k),
+            });
+        }
+        // Either serialisation failing leaves the kept values alone, which loses nothing.
+    }
+
+    /// The theme as a table without the top-level values the loader kept, so what the model
+    /// itself holds can be compared with the default: `ThemeFile`'s own `Serialize` puts those
+    /// values back (`write_root_unread`), which would compare them with themselves.
+    fn without_root_unread(&self) -> Result<Value, toml::ser::Error> {
+        let mut bare = self.clone();
+        bare.unread = Unread::default();
+        Value::try_from(&bare)
     }
 }
 
