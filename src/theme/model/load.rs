@@ -99,8 +99,17 @@ fn depth(v: &Value) -> usize {
 /// What the theme lists show of a theme, without reading its views: its `[theme]` table, read
 /// leniently and upgraded like the whole file would be.
 pub fn header(text: &str) -> anyhow::Result<ThemeMeta> {
-    let mut t = read_table(text)?;
-    let mut theme = match t.remove("theme") {
+    if text.len() as u64 > THEME_FILE_LIMIT {
+        bail!("the theme file is larger than {} MB", THEME_FILE_LIMIT >> 20);
+    }
+    /// The file with only `[theme]` kept: serde skips the rest without building it, which is
+    /// most of the work of a theme list.
+    #[derive(Deserialize)]
+    struct Head {
+        theme: Option<Value>,
+    }
+    let head: Head = toml::from_str(text)?;
+    let mut theme = match head.theme {
         Some(Value::Table(th)) => th,
         _ => Table::new(),
     };

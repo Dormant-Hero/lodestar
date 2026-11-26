@@ -109,3 +109,13 @@ fn a_table_built_elsewhere_is_held_to_the_depth_limit_too() {
     t.insert("a".into(), v);
     assert!(ThemeFile::deserialize_table(&t).unwrap_err().to_string().contains("64 deep"));
 }
+
+#[test]
+fn the_header_reads_only_the_theme_table() {
+    // The views are left to the full load, which holds them to the limits.
+    let deep = format!("[theme]\nname = \"Deep\"\n[games]\nnote = {}1{}\n", "[".repeat(70), "]".repeat(70));
+    assert_eq!(header(&deep).unwrap().name, "Deep");
+    assert!(ThemeFile::parse(&deep).is_err());
+    let big = format!("[theme]\nname = \"Big\"\n# {}\n", "x".repeat(THEME_FILE_LIMIT as usize));
+    assert!(header(&big).unwrap_err().to_string().contains("larger than"));
+}
