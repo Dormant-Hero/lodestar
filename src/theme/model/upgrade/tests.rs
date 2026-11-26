@@ -261,3 +261,21 @@ fn patches_by_a_name_many_elements_share_are_placed_only_within_a_budget() {
     let keys: Vec<&String> = t["variants"]["Big"]["games"].as_table().unwrap().keys().collect();
     assert_eq!(keys, ["title", "title-2"]);
 }
+
+#[test]
+fn a_long_text_or_key_in_a_patch_by_name_counts_in_full() {
+    // 300 parts of one name and one patch by that name holding 1 MB: a file of 1 MB, but 300 MB
+    // with the patch placed on every part, and a save that size.
+    let long = "x".repeat(1 << 20);
+    let parts = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(300);
+    for patch in [format!("text = \"{long}\""), format!("\"{long}\" = 1")] {
+        let src = format!("{parts}[variants.Big.games.title]\n{patch}\n");
+        let (file, raw) = within(1, move || {
+            let raw = crate::theme::model::load::read_table(&src).unwrap();
+            (ThemeFile::deserialize_table(&raw).unwrap(), raw)
+        });
+        assert_eq!(file.variants["Big"].games.keys().collect::<Vec<_>>(), ["title"]);
+        let text = within(1, move || file.to_theme_toml(Some(&raw)).unwrap());
+        assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    }
+}

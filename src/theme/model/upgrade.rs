@@ -14,7 +14,9 @@
 //!   element that had that name, which are the elements it reached before. A patch key that
 //!   matches nothing is kept as it is, and no new id takes it, so it still reaches nothing. So
 //!   is every key naming several elements when placing them all would copy more than
-//!   `NAME_PATCH_BUDGET` values.
+//!   `NAME_PATCH_BUDGET` bytes in the file. That is all or nothing: past the budget the small
+//!   patches by name are left too, and their elements are given ids beside the name (`title-2`
+//!   …). A key left so wakes up if an edit later gives some element that id.
 
 use super::{FORMAT, ident};
 use std::collections::{HashMap, HashSet};
@@ -23,22 +25,25 @@ use toml::{Table, Value};
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
 
-/// Most values the id rule copies to place the patches by name of one file. A key naming n
+/// Most bytes the id rule copies to place the patches by name of one file. A key naming n
 /// elements becomes n patches, so without a bound a file of 100 KB could ask for millions of
-/// them, and a save would then write a file too large to load.
-pub const NAME_PATCH_BUDGET: usize = 100_000;
+/// them, or for hundreds of copies of one long text, and a save would then write a file too
+/// large to load.
+pub const NAME_PATCH_BUDGET: usize = 1 << 20;
 
-/// The values copied to place `patch`, keyed by a name `n` top-level elements have: all of
-/// it, once for each element after the first.
-pub fn name_patch_copies(n: usize, patch: &Value) -> usize {
-    fn values(v: &Value) -> usize {
-        1 + match v {
-            Value::Table(t) => t.values().map(values).sum::<usize>(),
-            Value::Array(a) => a.iter().map(values).sum::<usize>(),
+/// The bytes copied to place `patch`, keyed by `name`, which `n` top-level elements have: all
+/// of it, once for each element after the first. Keys and texts count in full, and every
+/// value a little more, for what holding and writing it takes.
+pub fn name_patch_copies(n: usize, name: &str, patch: &Value) -> usize {
+    fn size(v: &Value) -> usize {
+        16 + match v {
+            Value::String(s) => s.len(),
+            Value::Table(t) => t.iter().map(|(k, v)| k.len() + size(v)).sum(),
+            Value::Array(a) => a.iter().map(size).sum(),
             _ => 0,
         }
     }
-    n.saturating_sub(1).saturating_mul(values(patch))
+    n.saturating_sub(1).saturating_mul(name.len() + size(patch))
 }
 
 /// Whether the loader must upgrade `t`: files of the current format name it in `[theme]`.
@@ -126,7 +131,7 @@ fn inert_patch_keys(t: &Table, view: &str) -> HashSet<String> {
 }
 
 /// Per view, the patch keys that name several top-level elements and are no id, when placing
-/// them all would copy more than `NAME_PATCH_BUDGET` values in the whole file; none when it
+/// them all would copy more than `NAME_PATCH_BUDGET` bytes in the whole file; none when it
 /// wouldn't.
 fn over_budget(t: &Table) -> HashMap<&'static str, HashSet<String>> {
     let mut copies = 0usize;
@@ -150,7 +155,7 @@ fn over_budget(t: &Table) -> HashMap<&'static str, HashSet<String>> {
                 && n > 1
                 && !ids.contains(k)
             {
-                copies = copies.saturating_add(name_patch_copies(n, patch));
+                copies = copies.saturating_add(name_patch_copies(n, k, patch));
                 keys.insert(k.clone());
             }
         }

@@ -324,18 +324,21 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                     && n > 1
                     && !ids.contains(k)
                 {
-                    copies = copies.saturating_add(name_patch_copies(n, &toml::Value::Table(patch.clone())));
+                    copies = copies.saturating_add(name_patch_copies(n, k, &toml::Value::Table(patch.clone())));
                 }
             }
         }
     }
     if copies > NAME_PATCH_BUDGET {
+        let size = |b: usize| crate::theme::playnite::report::size_text(b as u64);
         add(
             Level::Warning,
             format!(
-                "This theme changes elements by their name, and moving those changes onto ids would copy {copies} \
-                 values, more than the {NAME_PATCH_BUDGET} Lodestar does for a theme. They are kept as they are \
-                 and change nothing: give each change the id of the element it is for."
+                "Some changes go by a name several elements share, not by an id, so they change nothing. \
+                 Lodestar moves such changes onto ids only in a theme made for an older version, and only up to \
+                 {}; here that would copy {}. Give each change the id of the element it is for.",
+                size(NAME_PATCH_BUDGET),
+                size(copies)
             ),
             None,
         );

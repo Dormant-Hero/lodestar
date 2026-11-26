@@ -295,10 +295,14 @@ fn the_check_page_says_why_patches_by_name_were_left_by_name() {
         }
         validate::check(&ThemeFile::parse(&src).unwrap(), None)
     };
-    let says = |found: &[validate::Finding]| found.iter().any(|f| f.text.contains("by their name"));
+    let says = |found: &[validate::Finding]| found.iter().any(|f| f.text.contains("go by a name"));
     assert!(says(&theme(1000, 1000)));
     // Placed: nothing to say.
     assert!(!says(&theme(2, 1)));
+    // A long text counts in full.
+    let mut src = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(200);
+    src.push_str(&format!("[variants.Big.games.title]\ntext = \"{}\"\n", "x".repeat(100_000)));
+    assert!(says(&validate::check(&ThemeFile::parse(&src).unwrap(), None)));
 }
 
 #[test]
