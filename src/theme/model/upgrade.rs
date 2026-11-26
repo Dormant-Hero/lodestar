@@ -247,8 +247,11 @@ fn rename_patch_keys(patches: &mut Table, view: &ViewIds) {
         .filter_map(|k| patches.remove_entry(&k))
         .collect();
     for (name, patch) in by_name {
-        for id in &view.by_name[&name] {
-            patches.entry(id.clone()).or_insert_with(|| patch.clone());
+        if let Some((last, rest)) = view.by_name[&name].split_last() {
+            for id in rest {
+                patches.entry(id.clone()).or_insert_with(|| patch.clone());
+            }
+            patches.entry(last.clone()).or_insert(patch);
         }
     }
 }
