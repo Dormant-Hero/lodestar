@@ -347,6 +347,9 @@ fn import_playnite_theme(paths: &Paths, src: &std::path::Path, opts: &theme::pla
         }
     };
     println!("imported Playnite {} theme “{}” -> {}", r.mode.label().to_lowercase(), r.name, r.dir.display());
+    if theme::identities::take_away_notice(&paths.themes_dir()) {
+        println!("note: {}", theme::identities::AWAY_NOTICE);
+    }
     println!("theme key: {}", r.key);
     if let Some(f) = r.family {
         let suggested = r.suggested.map(|s| s.key()).unwrap_or("");

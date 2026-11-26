@@ -537,12 +537,13 @@ fn writing_a_theme_while_the_themes_folder_is_away_keeps_the_themes_it_had() {
         let away = root.path().join("themes-away");
         std::fs::rename(&themes, &away).unwrap();
         write(&mut m);
+        assert!(crate::theme::identities::take_away_notice(&themes), "{what}: the player is told");
         m.refresh();
         std::fs::rename(away.join("aniki"), &aniki).unwrap();
         m.refresh();
         assert!(held(&m), "after {what}: {:?}", m.list().iter().find(|i| i.key == "aniki"));
     }
-    keeps("Open the themes folder", |m| assert!(m.create_folder().unwrap(), "the player is told"));
+    keeps("Open the themes folder", |m| m.create_folder().unwrap());
     keeps("a new theme", |m| {
         files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
     });
@@ -586,6 +587,7 @@ fn an_upgrade_while_the_themes_folder_is_away_keeps_the_older_imports() {
         crate::theme::identities::start(&paths);
         let mut m = ThemeManager::new(themes.clone());
         write(&mut m);
+        assert!(crate::theme::identities::take_away_notice(&themes), "{what}: the player is told");
         m.refresh();
         std::fs::rename(away.join("aniki"), &aniki).unwrap();
         let held = |m: &ThemeManager| {
@@ -604,9 +606,7 @@ fn an_upgrade_while_the_themes_folder_is_away_keeps_the_older_imports() {
         assert!(!record.contains("first_run_pending"), "{at}: {record}");
     }
     for back in [false, true] {
-        keeps("Open the themes folder", back, |m| {
-            m.create_folder().unwrap();
-        });
+        keeps("Open the themes folder", back, |m| m.create_folder().unwrap());
         keeps("a new theme", back, |m| {
             files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
         });
@@ -654,6 +654,8 @@ fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
             ],
         );
         let imp = super::zip::import(&zip, &themes).unwrap();
+        // Only an older install may have themes away.
+        assert_eq!(crate::theme::identities::take_away_notice(&themes), older);
         for name in crate::theme::catalog::LODESTAR_RECORDS {
             assert!(!themes.join(&imp.key).join(name).exists(), "{name}");
         }

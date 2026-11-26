@@ -196,3 +196,14 @@ fn an_unknown_focus_counts_as_left_for_the_game() {
     assert!(!focus_left_for_game(true, None, Some(false)), "never had it");
     assert!(!focus_left_for_game(false, Some(true), Some(false)), "no game: nothing to protect");
 }
+
+#[test]
+fn the_player_is_told_when_a_themes_folder_is_made_while_themes_may_be_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::theme::identities::make_themes_folder(st.themes.themes_dir()).unwrap();
+    st.poll_background();
+    st.poll_background();
+    let told = st.toasts.iter().filter(|t| t.text == crate::theme::identities::AWAY_NOTICE).count();
+    assert_eq!(told, 1);
+}

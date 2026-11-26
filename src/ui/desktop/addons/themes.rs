@@ -429,16 +429,7 @@ pub(super) fn page(
                 let dir = st.themes.themes_dir().to_path_buf();
                 match st.themes.create_folder() {
                     Err(e) => st.notify_error(format!("Couldn't create {}: {e}", dir.display())),
-                    Ok(away) => {
-                        if away {
-                            st.notify(
-                                "Your themes folder wasn't there, so Lodestar made an empty one. If your themes are \
-                                 only away (moved, or on a drive that isn't connected), put them back in it before \
-                                 Lodestar starts again, so they keep their settings.",
-                            );
-                        }
-                        st.open_path(&dir);
-                    }
+                    Ok(()) => st.open_path(&dir),
                 }
             }
             if page == Page::Controller

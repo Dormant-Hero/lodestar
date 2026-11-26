@@ -165,12 +165,11 @@ impl ThemeManager {
     }
 
     /// Make the themes folder when it isn't there, and list it (Add-ons → Open the themes
-    /// folder). Returns whether it had to be made while themes Lodestar knew were in it
-    /// (`identities::make_themes_folder`).
-    pub fn create_folder(&mut self) -> std::io::Result<bool> {
-        let away = identities::make_themes_folder(&self.themes_dir)?;
+    /// folder; `identities::make_themes_folder`).
+    pub fn create_folder(&mut self) -> std::io::Result<()> {
+        identities::make_themes_folder(&self.themes_dir)?;
         self.refresh();
-        Ok(away)
+        Ok(())
     }
 
     pub fn list(&self) -> &[ThemeInfo] {

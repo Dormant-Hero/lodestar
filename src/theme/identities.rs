@@ -96,15 +96,23 @@ pub fn assign_scanned(themes_dir: &Path, found: &[folders::Found], unreadable: &
 
 /// Themes folders this run of Lodestar made (`make_themes_folder`).
 static MADE: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+/// Those of them the player hasn't been told about yet (`take_away_notice`).
+static UNTOLD: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// What the player is told when a themes folder had to be made while themes may be away.
+pub const AWAY_NOTICE: &str = "Your themes folder wasn't there, so Lodestar made an empty one. If you didn't remove \
+     it yourself, your themes may only be away (moved, or on a drive that isn't connected): put them back in it \
+     before Lodestar starts again, so they keep their settings.";
 
 /// Make the themes folder, when it isn't there, for a theme about to be written into it.
 ///
 /// A folder that is missing may only be away (on a drive that isn't connected, or moved aside
 /// for a restore), so until Lodestar starts again a listing of the folder made here says nothing
 /// about the folders the record names: their entries and grants are kept, and the first run
-/// waits for a listing of a folder that was there at start. Returns whether the record named
-/// themes when the folder had to be made.
-pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<bool> {
+/// waits for a listing of a folder that was there at start. That lasts until Lodestar starts
+/// again, so the player is told (`AWAY_NOTICE`) when the record named themes or its first run
+/// isn't over.
+pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<()> {
     if let Some(parent) = themes_dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -113,11 +121,23 @@ pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<bool> {
             MADE.lock().push(themes_dir.to_path_buf());
             let _guard = LOCK.lock();
             let rec = std::fs::read_to_string(record_path(themes_dir)).ok().and_then(|t| parse(&t));
-            Ok(rec.is_some_and(|r| !r.folders.is_empty()))
+            if rec.is_none_or(|r| !r.folders.is_empty() || r.first_run_pending) {
+                UNTOLD.lock().push(themes_dir.to_path_buf());
+            }
+            Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && themes_dir.is_dir() => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && themes_dir.is_dir() => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+/// Whether `themes_dir` was made while themes may be away and the player hasn't been told
+/// yet (`AWAY_NOTICE`); true once.
+pub fn take_away_notice(themes_dir: &Path) -> bool {
+    let mut untold = UNTOLD.lock();
+    let before = untold.len();
+    untold.retain(|d| d != themes_dir);
+    untold.len() != before
 }
 
 /// A new start of Lodestar, for tests: one that didn't make `themes_dir`.
