@@ -14,10 +14,6 @@ pub enum Template {
     Folder(PathBuf),
 }
 
-/// Files a copy of a theme leaves behind: where a downloaded theme came from (it is the user's
-/// own now) and a Playnite import's options (they would re-import over the user's changes).
-const NOT_COPIED: [&str; 3] = [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-source"];
-
 /// Files bigger than this aren't brought into a theme (videos fit).
 pub const MAX_FILE: u64 = 256 << 20;
 
@@ -88,7 +84,7 @@ pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) 
             }
             Template::Folder(dir) => {
                 let text = crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)?;
-                copy_dir(dir, &work, &NOT_COPIED)?;
+                copy_dir(dir, &work, &crate::theme::catalog::LODESTAR_RECORDS)?;
                 let f = ThemeFile::parse(&text)?;
                 let n = f.theme.name.clone();
                 (f, crate::theme::load::read_table(&text)?, n)

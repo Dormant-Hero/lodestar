@@ -185,6 +185,7 @@ pub fn import(zip: &Path, themes_dir: &Path) -> anyhow::Result<Imported> {
         } else {
             anyhow::bail!("the theme.toml isn't at the top of the .zip (or of its only folder)");
         };
+        drop_records(&root)?;
         let text = crate::theme::load::read_text(&root, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)?;
         let file = crate::theme::ThemeFile::parse(&text)
             .map_err(|e| anyhow::anyhow!("its theme.toml has a mistake Lodestar can't read past: {e:#}"))?;
@@ -197,6 +198,19 @@ pub fn import(zip: &Path, themes_dir: &Path) -> anyhow::Result<Imported> {
     })();
     let _ = std::fs::remove_dir_all(&work);
     r
+}
+
+/// Lodestar's records that came with the theme: they are the sender's, and would pass the theme
+/// off as one this Lodestar imported.
+fn drop_records(root: &Path) -> std::io::Result<()> {
+    for name in crate::theme::catalog::LODESTAR_RECORDS {
+        let p = root.join(name);
+        match if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) } {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Files bigger than this are left out of an import (theme videos fit).

@@ -47,11 +47,13 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
     std::fs::write(src.join("pictures/bg.png"), b"png").unwrap();
     std::fs::write(src.join(crate::theme::catalog::RECORD), "index = 1").unwrap();
     std::fs::write(src.join("playnite-options.toml"), "x").unwrap();
+    std::fs::write(src.join("playnite-import.toml"), "playnite_id = \"Orig_1\"\n").unwrap();
     let k = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap();
     let new = dir.path().join(&k);
     assert!(new.join("pictures/bg.png").is_file());
-    assert!(!new.join(crate::theme::catalog::RECORD).exists());
-    assert!(!new.join("playnite-options.toml").exists());
+    for name in crate::theme::catalog::LODESTAR_RECORDS {
+        assert!(!new.join(name).exists(), "{name}");
+    }
     let t = ThemeFile::parse(&std::fs::read_to_string(new.join("theme.toml")).unwrap()).unwrap();
     assert_eq!((t.theme.name.as_str(), t.theme.origin.as_str()), ("Mine", "lodestar"));
     // The original is untouched.
@@ -554,8 +556,9 @@ fn writing_a_theme_while_the_themes_folder_is_away_keeps_the_themes_it_had() {
 
 #[test]
 fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
-    // On a new install, and on an older one whose themes folder is away (it has a library but no
-    // record yet): either way the folder is made for the zip, so nothing in it is an import.
+    // A shared .zip is never an import, whatever records it carries: they are left out when it
+    // is added. On a new install, and on an older one whose themes folder is away (it has a
+    // library but no record yet, so its first run is still to come).
     for older in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let paths = crate::config::Paths {
@@ -586,11 +589,55 @@ fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
             ],
         );
         let imp = super::zip::import(&zip, &themes).unwrap();
+        for name in crate::theme::catalog::LODESTAR_RECORDS {
+            assert!(!themes.join(&imp.key).join(name).exists(), "{name}");
+        }
         list.refresh();
         let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
         assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "older {older}: {info:?}");
         assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
     }
+}
+
+#[test]
+fn a_zip_added_while_the_themes_folder_is_away_never_takes_an_imports_grant() {
+    // The folder made meanwhile keeps the record's grants, for when the themes come back. A zip
+    // unpacked under an import's folder name, carrying a record of that import, stays a theme
+    // of its own.
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::config::Paths {
+        home: root.path().join("home"),
+        config_dir: root.path().join("config"),
+        data_dir: root.path().join("data"),
+        cache_dir: root.path().join("cache"),
+    };
+    let themes = paths.themes_dir();
+    let aniki = themes.join("aniki");
+    std::fs::create_dir_all(&aniki).unwrap();
+    std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"aniki\"\norigin = \"playnite\"\n").unwrap();
+    std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+    std::fs::write(paths.db_file(), b"").unwrap();
+    paths.ensure();
+    crate::theme::identities::start(&paths);
+    let mut m = ThemeManager::new(themes.clone());
+    assert!(m.list().iter().any(|i| i.key == "aniki" && i.imported));
+    std::fs::rename(&themes, root.path().join("themes-away")).unwrap();
+    let elsewhere = root.path().join("private");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Aniki_1\"\n", elsewhere.display());
+    let zip = root.path().join("aniki.zip");
+    write_zip(
+        &zip,
+        &[
+            ("aniki/theme.toml", b"[theme]\nname = \"aniki\"\norigin = \"playnite\"\n", true),
+            ("aniki/playnite-import.toml", record.as_bytes(), true),
+        ],
+    );
+    assert_eq!(super::zip::import(&zip, &themes).unwrap().key, "aniki");
+    m.refresh();
+    let info = m.list().iter().find(|i| i.key == "aniki").unwrap();
+    assert!(!info.imported, "{info:?}");
+    assert!(crate::theme::playnite::apply_options(&themes, "aniki", &Default::default()).is_err());
 }
 
 #[test]
