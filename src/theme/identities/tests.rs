@@ -122,6 +122,20 @@ fn an_import_before_any_scan_keeps_the_first_runs_grants() {
 }
 
 #[test]
+fn a_grant_asked_for_before_any_scan_is_the_first_runs() {
+    // Same machine, updated from 0.18, but the command line only asks a question —
+    // `--theme-options --set` on a theme 0.18 imported. Reading the record has to make it too,
+    // or the answer is "this theme wasn't made by Lodestar's importer".
+    let h = Home::new();
+    h.folder("aniki", &[IMPORT, ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n")]);
+    assert_eq!(import_grant(&h.themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
+    // And the grant is in the record, not just in that one answer.
+    let m = h.assign(&[("aniki", "", "playnite")]);
+    assert_eq!(id(&m, "aniki"), "playnite.aniki-lite-1f2e");
+    assert!(m["aniki"].imported);
+}
+
+#[test]
 fn a_record_that_cant_be_read_is_not_written_over() {
     let h = Home::new();
     h.assign(&[]);

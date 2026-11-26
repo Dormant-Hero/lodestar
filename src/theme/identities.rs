@@ -200,22 +200,27 @@ fn note(rec: &Record, f: &Folder, e: &Entry) -> Option<String> {
     })
 }
 
+/// No record yet (an import or a query from the command line before the window ever opened): the
+/// grants older versions' imports get on the first run have to be written before anything reads
+/// or adds to them. A themes folder that can't be listed decides nothing, so the record stays
+/// missing and the next scan that succeeds still makes the first run.
+fn ensure_record(themes_dir: &Path) {
+    let path = record_path(themes_dir);
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && let Ok((found, unreadable)) = folders::scan(themes_dir)
+    {
+        assign_scanned(themes_dir, &found, &unreadable);
+    }
+}
+
 /// Record that Lodestar's importer wrote folder `key` from the package `raw` (its `Id`).
 pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
     let raw = ident::norm(raw);
     if raw.is_empty() {
         return;
     }
+    ensure_record(themes_dir);
     let path = record_path(themes_dir);
-    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        // No scan has run yet (an import from the command line): it grants the folders older
-        // versions imported only on the first run, so that has to come before this grant. A
-        // themes folder that can't be listed decides nothing, so the record stays missing and
-        // the next scan that succeeds still makes the first run.
-        if let Ok((found, unreadable)) = folders::scan(themes_dir) {
-            assign_scanned(themes_dir, &found, &unreadable);
-        }
-    }
     let _guard = LOCK.lock();
     let mut rec = match std::fs::read_to_string(&path) {
         Ok(text) => match parse(&text) {
@@ -234,6 +239,7 @@ pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
 /// records still say so. Lodestar treats a folder as its own import only then: a clone can
 /// carry every record file an import has.
 pub fn import_grant(themes_dir: &Path, key: &str) -> Option<String> {
+    ensure_record(themes_dir);
     let _guard = LOCK.lock();
     let rec = parse(&std::fs::read_to_string(record_path(themes_dir)).ok()?)?;
     let raw = rec.grants.get(key)?;
