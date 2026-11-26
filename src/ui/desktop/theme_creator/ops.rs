@@ -1,6 +1,6 @@
 //! Editing operations on a theme's elements: the palette of element kinds with good starting
 //! values, finding nested elements, adding / duplicating / deleting / reordering, and changes
-//! that apply to one variant, screen shape or console only (patches by element name).
+//! that apply to one variant, screen shape or console only (patches by element id).
 
 use crate::theme::*;
 use egui::Rect;
@@ -267,6 +267,15 @@ pub fn summary(e: &Element) -> String {
     };
     let s = s.replace('\n', " ");
     if s.chars().count() > 40 { format!("{}…", s.chars().take(39).collect::<String>()) } else { s }
+}
+
+/// Give `e` an id free in the scope of `els` when it has none (from its name, ident.rs), so
+/// patches can reach it.
+pub fn give_id(els: &[Element], e: &mut Element) {
+    if e.common().id.is_empty() {
+        let id = ident::element_id(&e.common().name, e.kind(), &ident::scope_ids(els));
+        e.common_mut().id = id;
+    }
 }
 
 /// A name no other element of `els` (nested ones too) has: `base`, `base2`, `base3` …
@@ -674,10 +683,12 @@ pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
     {
         let c = copy.common_mut();
         c.name = name;
+        c.id.clear();
         if p.sub.is_empty() {
             c.pos = [super::geom::tidy(c.pos[0] + 0.02), super::geom::tidy(c.pos[1] + 0.02)];
         }
     }
+    give_id(els, &mut copy);
     let (list, i) = siblings_mut(els, p)?;
     list.insert(i + 1, copy);
     let mut np = p.clone();
@@ -798,7 +809,7 @@ fn to_table(e: &Element) -> toml::Table {
 
 /// Change the element `p` of view `kind` for `layer` only: `f` edits the element as that
 /// layer shows it, and the difference from the theme's own element is stored as the layer's
-/// patch for it (by name: an element without one is named first). Returns the settings the
+/// patch for it (by id: an element without one is given one first). Returns the settings the
 /// layer couldn't take away (plain words for the user), or Err when the element is missing.
 pub fn edit_in_layer(
     file: &mut ThemeFile,
@@ -818,16 +829,12 @@ pub fn edit_in_layer(
         f(e);
         return Ok(vec![]);
     }
-    // Patches go by the top element's name.
-    if view.elements.get(p.top).is_none() {
-        return Err(());
-    }
-    if view.elements[p.top].common().name.trim().is_empty() {
-        let n = unique_name(&view.elements, kind_word(&view.elements[p.top]).to_lowercase().as_str());
-        view.elements[p.top].common_mut().name = n;
-    }
+    // Patches go by the top element's id.
+    let mut top = view.elements.get(p.top).ok_or(())?.clone();
+    give_id(&view.elements, &mut top);
+    view.elements[p.top] = top;
     let base = view.elements[p.top].clone();
-    let name = base.common().name.clone();
+    let name = base.common().id.clone();
     let set = layer.set_mut(file).ok_or(())?;
     let tables = tables_mut(set, kind);
     let shown = match tables.get(&name) {
@@ -848,9 +855,9 @@ pub fn edit_in_layer(
 }
 
 /// Remove the layer's change of one element (back to the theme's own).
-pub fn reset_in_layer(file: &mut ThemeFile, layer: &Layer, kind: ViewKind, name: &str) -> bool {
+pub fn reset_in_layer(file: &mut ThemeFile, layer: &Layer, kind: ViewKind, id: &str) -> bool {
     let Some(set) = layer.set_mut(file) else { return false };
-    tables_mut(set, kind).remove(name).is_some()
+    tables_mut(set, kind).remove(id).is_some()
 }
 
 /// The boxes of `els` (top level, drawing order) for snapping and outlines, with `natural`

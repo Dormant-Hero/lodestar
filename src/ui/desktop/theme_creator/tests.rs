@@ -260,12 +260,12 @@ size = [1.0, 0.7]
     // Editing again builds on the variant's version.
     ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity = 0.5).unwrap();
     assert_eq!(f.variants["Big"].games["title"].len(), 3);
-    // An element without a name is named for its patch.
+    // An element without an id is given one for its patch.
     ops::edit_in_layer(&mut f, &Layer::Aspect("4:3".into()), ViewKind::Games, &ElPath::top(1), |e| {
         e.common_mut().size[1] = 0.6
     })
     .unwrap();
-    assert_eq!(f.games.elements[1].common().name, "grid");
+    assert_eq!(f.games.elements[1].common().id, "grid");
     assert!(f.aspects["4:3"].games.contains_key("grid"));
     // Taking a value away can't be a patch: it is reported.
     let lost = ops::edit_in_layer(&mut f, &Layer::Console("steam".into()), ViewKind::Games, &ElPath::top(0), |e| {
@@ -450,15 +450,16 @@ fn the_check_explains_problems_in_plain_words() {
     let src = r##"
 [theme]
 name = ""
+format = 2
 [games]
 [[games.elements]]
 type = "text"
-name = "t"
+id = "t"
 text = "{gmae.name}"
 style = { font = "fancy" }
 [[games.elements]]
 type = "image"
-name = "t"
+id = "t"
 path = "pictures/missing.png"
 pos = [1.5, 0.0]
 size = [0.2, 0.2]
@@ -480,9 +481,9 @@ opacity = 0.5
     assert!(has("font “fancy”"));
     assert!(has("missing.png"));
     assert!(has("outside the screen"));
-    assert!(has("called “t”"));
+    assert!(has("have the id “t”"));
     assert!(has("sparkle"));
-    assert!(has("no element with that name"));
+    assert!(has("no element there has that id"));
     assert!(has("“wide” isn't a shape"));
     // Problems come first.
     assert_eq!(found[0].level, Level::Problem);

@@ -1,0 +1,99 @@
+//! Element ids: the addresses patches, states and options use.
+//!
+//! An element's `id` is unique within its scope. A scope is a view, or a list's item template
+//! (`item_elements`), whose elements are drawn once per item. A stack's children are in their
+//! stack's scope, so moving an element into or out of a stack keeps its address. Only explicit
+//! ids are addresses: an element without one can't be patched.
+
+use super::Element;
+use std::collections::HashSet;
+
+/// Longest element id.
+const MAX_ID: usize = 64;
+/// Longest slug of a name, leaving room for a `-<n>` suffix within `MAX_ID`.
+const MAX_SLUG: usize = 56;
+
+/// `A–Z a–z 0–9 _ -`, 1 to 64 characters. (`/` separates scopes in a path, so it can't be part
+/// of an id.)
+pub fn is_element_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= MAX_ID && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The id for an element called `name` of kind `kind`, free in a scope whose ids are `taken`:
+/// the slug of the name (or the kind when the slug is empty), then `-2`, `-3` … until free.
+/// The creator and the upgrader both use this, so they give an element the same id.
+pub fn element_id(name: &str, kind: &str, taken: &HashSet<String>) -> String {
+    let slug = slug(name);
+    let base = if slug.is_empty() { kind.to_string() } else { slug };
+    if !taken.contains(&base) {
+        return base;
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|id| !taken.contains(id)).expect("a free id")
+}
+
+/// `name` as an id: lower case, every run of other characters one `-`, trimmed, at most 56
+/// characters (cut at the last `-` within them when there is one).
+fn slug(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            s.push(c.to_ascii_lowercase());
+        } else if !s.ends_with('-') {
+            s.push('-');
+        }
+    }
+    let s = s.trim_matches('-');
+    if s.len() <= MAX_SLUG {
+        return s.to_string();
+    }
+    let cut = &s[..MAX_SLUG];
+    cut.rfind('-').map_or(cut, |i| &cut[..i]).trim_end_matches('-').to_string()
+}
+
+/// The ids already used in the scope of `els` (their stack children included, item templates
+/// not: those are scopes of their own).
+pub fn scope_ids(els: &[Element]) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    each_in_scope(els, &mut |e| {
+        let id = &e.common().id;
+        if !id.is_empty() {
+            ids.insert(id.clone());
+        }
+    });
+    ids
+}
+
+/// Every element in the scope of `els`, in file order (a stack before its children).
+pub fn each_in_scope<'a>(els: &'a [Element], f: &mut dyn FnMut(&'a Element)) {
+    for e in els {
+        f(e);
+        if let Element::Stack { children, .. } = e {
+            each_in_scope(children, f);
+        }
+    }
+}
+
+/// Ids used twice in one scope: this one, or an item template anywhere in it.
+pub fn duplicate_ids(els: &[Element]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut twice = Vec::new();
+    let mut templates = Vec::new();
+    each_in_scope(els, &mut |e| {
+        let id = &e.common().id;
+        if !id.is_empty() && !seen.insert(id.clone()) && !twice.contains(id) {
+            twice.push(id.clone());
+        }
+        templates.push(&e.common().item_elements);
+    });
+    for t in templates {
+        for id in duplicate_ids(t) {
+            if !twice.contains(&id) {
+                twice.push(id);
+            }
+        }
+    }
+    twice
+}
+
+#[cfg(test)]
+mod tests;

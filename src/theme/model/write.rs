@@ -41,8 +41,9 @@ const ROOT_ORDER: [&str; 15] = [
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 /// Sections whose entries are `CollectionOverride`s.
 const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
-/// Element keys written first, in this order (after `type` and `name`).
-const ELEMENT_FIRST: [&str; 9] = ["type", "name", "visible", "visible_if", "hidden_if", "z", "pos", "size", "origin"];
+/// Element keys written first, in this order.
+const ELEMENT_FIRST: [&str; 10] =
+    ["type", "name", "id", "visible", "visible_if", "hidden_if", "z", "pos", "size", "origin"];
 /// Element keys holding nested elements (written as their own blocks).
 const NESTED: [&str; 2] = ["children", "item_elements"];
 
@@ -54,6 +55,11 @@ impl ThemeFile {
             Value::Table(t) => t,
             _ => anyhow::bail!("theme did not serialise to a table"),
         };
+        let mut full = full;
+        // Written last, so it says what the writer wrote, whatever the model was read from.
+        if let Some(Value::Table(theme)) = full.get_mut("theme") {
+            theme.insert("format".into(), Value::Integer(super::FORMAT.into()));
+        }
         let mut tidy = full.clone();
         tidy_root(&mut tidy);
         let mut tried = vec![tidy, full];

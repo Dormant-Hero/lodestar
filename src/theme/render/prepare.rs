@@ -89,14 +89,14 @@ pub(super) fn apply_tables(view: &mut View, tables: &std::collections::BTreeMap<
         return;
     }
     for el in view.elements.iter_mut() {
-        let name = &el.common().name;
-        if name.is_empty() {
+        let id = &el.common().id;
+        if id.is_empty() {
             continue;
         }
-        if let Some(t) = tables.get(name) {
+        if let Some(t) = tables.get(id) {
             match merge_element(el, t) {
                 Ok(e) => *el = e,
-                Err(err) => log::warn!("theme override for element {name:?} ignored: {err:#}"),
+                Err(err) => log::warn!("theme patch for element {id:?} ignored: {err:#}"),
             }
         }
     }

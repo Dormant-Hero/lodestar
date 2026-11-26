@@ -36,8 +36,9 @@ mode) or Settings → Appearance (desktop). Paths inside the file are relative t
 [[home.elements]]          # optional: a start page with cover rows and a navigation rail
 ```
 
-Each **view** is a list of **elements** drawn back to front by `z` (ties: file order). An element has a `type`, a
-`name` (used by variants, overrides and the creator), and a place on screen:
+Each **view** is a list of **elements** drawn back to front by `z` (ties: file order). An element has a `type`, an
+`id` (its address for variants, screen shapes and consoles: letters, digits, `_` and `-`, unique on its screen), a
+`name` (free text, the creator's label for it), and a place on screen:
 
 - `pos` and `size` are fractions of the screen: `pos = [0.05, 0.1]` is 5 % from the left, 10 % from the top. A size
   of `0` means "automatic" (keep the picture's shape, or fit the text).
@@ -142,7 +143,7 @@ after the usual short console names (`ps2.png`, `snes.png`, `megadrive.png` …)
 All optional; the player picks them in Settings without touching the file.
 
 - **Colour schemes**: `[color_schemes.<name>]` change palette colours; elements using those colours follow.
-- **Variants**: `[variants.<name>]` change elements by name, for example a "Grid" and a "Wheel" games screen. A
+- **Variants**: `[variants.<name>]` change elements by id, for example a "Grid" and a "Wheel" games screen. A
   variant can show elements the main layout keeps hidden (`visible = false`).
 - **Screen shapes**: `[aspects."16:10"]` (Steam Deck), `"4:3"`, `"21:9"` adjust the layout for other screens and
   are chosen automatically.

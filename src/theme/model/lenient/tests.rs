@@ -8,6 +8,7 @@ aspect = 1.7777778
 author = ""
 controller = true
 description = ""
+format = 2
 name = "Lenient"
 origin = "lodestar"
 version = "1"
@@ -35,22 +36,22 @@ elements = []
 
 [[games.elements]]
 type = "image"
-size = [1.0, 1.0]
 id = "bg"
+size = [1.0, 1.0]
 path = "{art.hero}"
 
 [[games.elements]]
 type = "sparkles"
+id = "fx"
 pos = [0.1, 0.2]
 density = 3
-id = "fx"
 
 [[games.elements]]
 type = "stack"
+id = "row1"
 pos = [0.1, 0.8]
 size = [0.8, 0.1]
 gap = "wide"
-id = "row1"
 
 [[games.elements.children]]
 type = "text"

@@ -82,7 +82,7 @@
 //!
 //! Choices for the player (all optional):
 //!   * `[variants.<name>]`: alternative layouts ("Grid", "Wheel" …), patches of the views'
-//!     elements by name (same shape as `overrides`); Settings → Visuals → Theme variant. A
+//!     elements by id (same shape as `overrides`); Settings → Visuals → Theme variant. A
 //!     variant can't add elements: the base view holds them hidden (`visible = false`) and the
 //!     variant shows them.
 //!   * `[color_schemes.<name>]`: palette changes; element colours equal to a palette colour
@@ -100,6 +100,7 @@ use std::collections::BTreeMap;
 
 mod element;
 pub use element::*;
+pub mod ident;
 mod lenient;
 pub use lenient::Unread;
 mod load;
@@ -109,7 +110,11 @@ mod motion;
 pub use motion::*;
 mod schemes;
 pub use schemes::*;
+mod upgrade;
 mod write;
+
+/// The theme format this Lodestar reads and writes (`[theme] format`).
+pub const FORMAT: u32 = 2;
 
 /// RGBA colour. Serialised as "#RRGGBB" or "#RRGGBBAA" (the same hex forms without
 /// '#' are accepted when parsing).
@@ -229,6 +234,10 @@ lenient_section!(Fonts);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default)]
 pub struct ThemeMeta {
+    /// The format the file is written in (`FORMAT` for every file the writer writes; a file
+    /// without it was written for an older Lodestar and is upgraded when it is read).
+    #[serde(skip_serializing)]
+    pub format: u32,
     pub name: String,
     pub author: String,
     pub version: String,
@@ -276,6 +285,7 @@ lenient_section!(ThemeMeta);
 impl Default for ThemeMeta {
     fn default() -> Self {
         ThemeMeta {
+            format: FORMAT,
             name: "Untitled".into(),
             author: String::new(),
             version: "1".into(),
@@ -366,8 +376,12 @@ impl Orientation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Common {
-    /// Name (used by overrides and for debugging). Imported element names are kept.
+    /// Free text: the creator's label for the element. Nothing matches it.
     pub name: String,
+    /// The element's address for patches (variants, screen shapes, consoles): unique within
+    /// its scope (ident.rs). Empty: it can't be patched.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "read_element_id")]
+    pub id: String,
     pub pos: [f32; 2],
     pub size: [f32; 2],
     pub origin: [f32; 2],
@@ -521,6 +535,15 @@ impl Common {
     }
 }
 
+fn read_element_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let id = String::deserialize(d)?;
+    if id.is_empty() || ident::is_element_id(&id) {
+        Ok(id)
+    } else {
+        Err(serde::de::Error::custom(format!("“{id}” isn't an id: use letters, digits, _ and - (at most 64)")))
+    }
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -537,6 +560,7 @@ impl Default for Common {
     fn default() -> Self {
         Common {
             name: String::new(),
+            id: String::new(),
             pos: [0.0, 0.0],
             size: [0.0, 0.0],
             origin: [0.0, 0.0],
@@ -659,7 +683,7 @@ impl View {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default)]
 pub struct CollectionOverride {
-    /// Element name -> replacement fields (a partial TOML table merged over the element).
+    /// Element id -> replacement fields (a partial TOML table merged over the element).
     pub collections: BTreeMap<String, toml::Table>,
     pub games: BTreeMap<String, toml::Table>,
     pub details: BTreeMap<String, toml::Table>,

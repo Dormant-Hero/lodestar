@@ -178,15 +178,11 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 None,
             );
         }
-        let mut names = std::collections::HashMap::<String, usize>::new();
         for (i, top) in view.elements.iter().enumerate() {
             let mut stack: Vec<(ElPath, &Element)> = vec![(ElPath::top(i), top)];
             while let Some((p, e)) = stack.pop() {
                 let c = e.common();
                 let at = Some((kind, p.clone()));
-                if !c.name.trim().is_empty() && p.sub.is_empty() {
-                    *names.entry(c.name.trim().to_string()).or_default() += 1;
-                }
                 for t in texts(e) {
                     for k in bindings::unknown_in(t) {
                         add(
@@ -272,14 +268,10 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 }
             }
         }
-        let mut dups: Vec<&String> = names.iter().filter(|(_, n)| **n > 1).map(|(k, _)| k).collect();
-        dups.sort();
-        for n in dups {
+        for id in ident::duplicate_ids(&view.elements) {
             add(
-                Level::Warning,
-                format!(
-                    "Two elements on the {vname} screen are called “{n}”: changes for one variant, screen shape or console reach both."
-                ),
+                Level::Problem,
+                format!("Two elements on the {vname} screen have the id “{id}”: give one of them another."),
                 None,
             );
         }
@@ -301,12 +293,12 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
             for (kind, _) in VIEW_NAMES {
                 let tables = super::ops::tables(o, kind);
                 let Some(view) = file.view(kind) else { continue };
-                for name in tables.keys() {
-                    if !view.elements.iter().any(|e| e.common().name == *name) {
+                for id in tables.keys() {
+                    if !view.elements.iter().any(|e| e.common().id == *id) {
                         add(
                             Level::Warning,
                             format!(
-                                "The {set_name} “{k}” changes “{name}” on the {} screen, but there is no element with that name.",
+                                "The {set_name} “{k}” changes “{id}” on the {} screen, but no element there has that id.",
                                 view_name(kind)
                             ),
                             None,

@@ -1,23 +1,28 @@
 //! Reading a theme: the one way text from a `theme.toml` becomes a `ThemeFile`.
 //!
-//! Every section is read leniently (lenient.rs): a value that can't be read costs that value,
+//! A file written for an older Lodestar is upgraded first (upgrade.rs). Every section is read
+//! leniently (lenient.rs): a value that can't be read costs that value,
 //! never the theme. Top-level keys this Lodestar doesn't know are left to the writer, which
 //! carries them over from the table the theme was read from.
 
-use super::ThemeFile;
 use super::lenient::{Unread, read_map};
+use super::{ThemeFile, upgrade};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
 impl ThemeFile {
     pub fn parse(text: &str) -> anyhow::Result<ThemeFile> {
-        Ok(toml::from_str(text)?)
+        ThemeFile::deserialize_table(&toml::from_str(text)?)
     }
 
     /// Parse an already-read table.
     pub fn deserialize_table(t: &Table) -> anyhow::Result<ThemeFile> {
-        Ok(ThemeFile::from_root(t.clone()))
+        let mut t = t.clone();
+        if upgrade::needed(&t) {
+            upgrade::upgrade(&mut t);
+        }
+        Ok(ThemeFile::from_root(t))
     }
 
     fn from_root(t: Table) -> ThemeFile {

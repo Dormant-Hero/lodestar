@@ -1050,7 +1050,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     };
     // The element as the current layer has it.
-    let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().name)).cloned();
+    let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().id)).cloned();
     let shown_top = match &patch {
         Some(t) => crate::theme::render::merge_element(base_top, t).unwrap_or_else(|_| base_top.clone()),
         None => base_top.clone(),
@@ -1200,9 +1200,9 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         && ui.button(format!("Undo the changes for {}", super::preview::layer_label(&d.layer, st))).clicked()
         && let Some(doc) = d.doc.as_mut()
     {
-        let (layer, view, name) = (d.layer.clone(), d.view, base_top_name(doc, d.view, p.top));
+        let (layer, view, id) = (d.layer.clone(), d.view, base_top_id(doc, d.view, p.top));
         doc.change("Reset an element", |f| {
-            ops::reset_in_layer(f, &layer, view, &name);
+            ops::reset_in_layer(f, &layer, view, &id);
         });
         return;
     }
@@ -1241,8 +1241,8 @@ fn unread_keys(ui: &mut Ui, el: &mut Element, pal: &Pal) {
     }
 }
 
-fn base_top_name(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {
-    doc.file.view(view).and_then(|v| v.elements.get(top)).map(|e| e.common().name.clone()).unwrap_or_default()
+fn base_top_id(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {
+    doc.file.view(view).and_then(|v| v.elements.get(top)).map(|e| e.common().id.clone()).unwrap_or_default()
 }
 
 fn shift(d: &mut CreatorDlg, p: &ElPath, by: isize) -> Option<ElPath> {
@@ -1403,7 +1403,8 @@ pub fn parse_element(t: &str) -> Result<Element, String> {
         "[[games.elements]]\n{}",
         t.replace("\n[[", "\n[[games.elements.").replace("[[games.elements.games.elements]]", "[[games.elements]]")
     );
-    let mut f: ThemeFile = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
+    // Text typed here is in the current format: it is read as it is, never upgraded.
+    let mut f: ThemeFile = toml::from_str(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
     if f.games.elements.len() != 1 {
         return Err("Write one element (it starts with type = \"…\").".into());
     }
