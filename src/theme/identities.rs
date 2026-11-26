@@ -47,6 +47,10 @@ struct Entry {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 struct Record {
+    /// The first run (`assign`) isn't over: every listing so far was of a themes folder that run
+    /// made, and an older Lodestar's imports may still be put back into it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    first_run_pending: bool,
     folders: BTreeMap<String, Entry>,
     /// Folders Lodestar's importer wrote: folder key → the package's id, normalised.
     grants: BTreeMap<String, String>,
@@ -97,9 +101,9 @@ static MADE: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new
 ///
 /// A folder that is missing may only be away (on a drive that isn't connected, or moved aside
 /// for a restore), so until Lodestar starts again a listing of the folder made here says nothing
-/// about the folders the record names: their entries and grants are kept. Nor can it hold
-/// anything an older Lodestar imported. Returns whether the record named themes when the folder
-/// had to be made.
+/// about the folders the record names: their entries and grants are kept, and the first run
+/// waits for a listing of a folder that was there at start. Returns whether the record named
+/// themes when the folder had to be made.
 pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<bool> {
     if let Some(parent) = themes_dir.parent() {
         std::fs::create_dir_all(parent)?;
@@ -116,6 +120,12 @@ pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// A new start of Lodestar, for tests: one that didn't make `themes_dir`.
+#[cfg(test)]
+pub fn restart(themes_dir: &Path) {
+    MADE.lock().retain(|d| d != themes_dir);
+}
+
 /// Decide the identity of every folder found (`folders`), keeping the entries of folders that
 /// can't be read at the moment (`unreadable`). Writes the record when an entry changed.
 ///
@@ -125,7 +135,7 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
     let made = MADE.lock().iter().any(|d| d == themes_dir);
     let _guard = LOCK.lock();
     let path = record_path(themes_dir);
-    let (mut rec, first_run, rebuilt) = match std::fs::read_to_string(&path) {
+    let (mut rec, missing, rebuilt) = match std::fs::read_to_string(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Record::default(), true, false),
         Ok(text) => match parse(&text) {
             Some(r) => (r, false, false),
@@ -136,18 +146,22 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
             (set_aside(&path), false, true)
         }
     };
+    let first_run = missing || rec.first_run_pending;
     let before = rec.clone();
     let present = |k: &str| made || folders.iter().any(|f| f.key == k) || unreadable.iter().any(|u| u == k);
     rec.folders.retain(|k, _| present(k));
     rec.grants.retain(|k, _| present(k));
-    if first_run && !made {
-        // Themes imported before this record existed: the folders 0.18's importer wrote, which
-        // a themes folder this run made can't hold.
+    if first_run {
+        // Themes imported before this record existed: the folders 0.18's importer wrote. A
+        // themes folder this run made holds only what was put back or written since (a .zip
+        // comes without import records), so there the first run goes on until a listing of a
+        // folder that was there at start.
         for f in folders.iter().filter(|f| f.origin == "playnite") {
             if let Some(raw) = package_of(&themes_dir.join(f.key)) {
                 rec.grants.insert(f.key.to_string(), raw);
             }
         }
+        rec.first_run_pending = made;
     }
     // A grant holds only while the folder's own records still name the same package.
     let found_keys: Vec<&str> = folders.iter().map(|f| f.key).collect();
@@ -166,7 +180,7 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
             wanted(f, &grant).into_iter().find(|id| free(id)).unwrap_or_else(|| ident::folder_identity(f.key));
         rec.folders.insert(f.key.to_string(), Entry { identity, claim: f.claim.to_string(), grant });
     }
-    if rec != before || first_run || rebuilt {
+    if rec != before || missing || rebuilt {
         write(&path, &rec);
     }
     let by_key = folders
@@ -230,15 +244,17 @@ pub fn start(paths: &crate::config::Paths) {
     }
 }
 
-/// No record yet (an import or a query from the command line before the window ever opened): the
-/// grants older versions' imports get on the first run have to be written before anything reads
-/// or adds to them. A themes folder that can't be listed decides nothing, so the record stays
-/// missing and the next scan that succeeds still makes the first run.
+/// No record yet, or its first run isn't over (an import or a query from the command line
+/// before the window listed the themes): the grants older versions' imports get on the first run
+/// have to be written before anything reads or adds to them. A themes folder that can't be
+/// listed decides nothing, so the next scan that succeeds still makes the first run.
 fn ensure_record(themes_dir: &Path) {
     let path = record_path(themes_dir);
-    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && let Ok((found, unreadable)) = folders::scan(themes_dir)
-    {
+    let first_run = match std::fs::symlink_metadata(&path) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(_) => std::fs::read_to_string(&path).ok().and_then(|t| parse(&t)).is_some_and(|r| r.first_run_pending),
+    };
+    if first_run && let Ok((found, unreadable)) = folders::scan(themes_dir) {
         assign_scanned(themes_dir, &found, &unreadable);
     }
 }
@@ -293,7 +309,10 @@ fn package_of(dir: &Path) -> Option<String> {
 /// again). None when the file isn't TOML at all.
 fn parse(text: &str) -> Option<Record> {
     let t: Table = toml::from_str(text).ok()?;
-    let mut rec = Record::default();
+    let mut rec = Record {
+        first_run_pending: t.get("first_run_pending").and_then(Value::as_bool).unwrap_or(false),
+        ..Record::default()
+    };
     if let Some(Value::Table(folders)) = t.get("folders") {
         for (k, v) in folders {
             if let Ok(e) = Entry::deserialize(v.clone()) {

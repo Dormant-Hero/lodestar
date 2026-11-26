@@ -555,6 +555,71 @@ fn writing_a_theme_while_the_themes_folder_is_away_keeps_the_themes_it_had() {
 }
 
 #[test]
+fn an_upgrade_while_the_themes_folder_is_away_keeps_the_older_imports() {
+    // An older Lodestar's imports get their grants on the first run, which waits for the themes
+    // folder. When it is away at the first start and a theme is written meanwhile, the folder
+    // made for it holds none of them: the first run goes on until they are back, in this run or
+    // at the next start.
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("theme.yaml"), b"Id: Other_1\nName: Other\nMode: Fullscreen\n").unwrap();
+    let elsewhere = themes_dir();
+    let k = files::create(elsewhere.path(), &Template::Builtin("Shelf".into()), "Zipped", "").unwrap();
+    let zip = elsewhere.path().join("zipped.zip");
+    super::zip::export(&elsewhere.path().join(&k), &k, &zip).unwrap();
+    fn keeps(what: &str, back_in_this_run: bool, write: impl FnOnce(&mut ThemeManager)) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: root.path().join("home"),
+            config_dir: root.path().join("config"),
+            data_dir: root.path().join("data"),
+            cache_dir: root.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        let aniki = themes.join("aniki");
+        std::fs::create_dir_all(&aniki).unwrap();
+        std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+        std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+        std::fs::write(paths.db_file(), b"").unwrap();
+        let away = root.path().join("themes-away");
+        std::fs::rename(&themes, &away).unwrap();
+        paths.ensure();
+        crate::theme::identities::start(&paths);
+        let mut m = ThemeManager::new(themes.clone());
+        write(&mut m);
+        m.refresh();
+        std::fs::rename(away.join("aniki"), &aniki).unwrap();
+        let held = |m: &ThemeManager| {
+            m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-1")
+        };
+        if back_in_this_run {
+            m.refresh();
+            assert!(held(&m), "after {what}: {:?}", m.list().iter().find(|i| i.key == "aniki"));
+        }
+        // The next start, asked from the command line before anything lists the themes.
+        crate::theme::identities::restart(&themes);
+        let at = format!("after {what}, back in this run: {back_in_this_run}");
+        assert!(crate::theme::identities::import_grant(&themes, "aniki").is_some(), "{at}");
+        assert!(held(&ThemeManager::new(themes.clone())), "{at}");
+        let record = std::fs::read_to_string(themes.with_file_name("theme-identities.toml")).unwrap();
+        assert!(!record.contains("first_run_pending"), "{at}: {record}");
+    }
+    for back in [false, true] {
+        keeps("Open the themes folder", back, |m| {
+            m.create_folder().unwrap();
+        });
+        keeps("a new theme", back, |m| {
+            files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
+        });
+        keeps("an added .zip", back, |m| {
+            super::zip::import(&zip, m.themes_dir()).unwrap();
+        });
+        keeps("an import", back, |m| {
+            crate::theme::playnite::import(source.path(), m.themes_dir()).unwrap();
+        });
+    }
+}
+
+#[test]
 fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
     // A shared .zip is never an import, whatever records it carries: they are left out when it
     // is added. On a new install, and on an older one whose themes folder is away (it has a
@@ -596,6 +661,11 @@ fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
         let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
         assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "older {older}: {info:?}");
         assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
+        // Nor at the next start, which ends an older install's first run.
+        crate::theme::identities::restart(&themes);
+        let list = ThemeManager::new(themes.clone());
+        let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
+        assert!(!info.imported, "older {older}, next start: {info:?}");
     }
 }
 
