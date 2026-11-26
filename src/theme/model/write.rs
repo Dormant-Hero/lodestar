@@ -589,6 +589,23 @@ opacity = 0.5
     }
 
     #[test]
+    fn the_last_resort_keeps_what_only_the_original_knew() {
+        // A box on a controller screen reads back as a part Lodestar can't use there, so no
+        // form reads back as the theme in hand and the save takes the last resort.
+        let src = "[theme]\nname = \"Odd\"\n\n[[desktop.views.page.elements]]\ntype = \"box\"\nid = \"b\"\n\n\
+                   [future_section]\na = 1\n";
+        let raw: Table = toml::from_str(src).unwrap();
+        let mut t = ThemeFile::parse(src).unwrap();
+        let b = t.desktop.views.get(crate::theme::model::DeskPart::Page).unwrap().elements[0].clone();
+        t.games.elements.push(b);
+        let text = t.to_theme_toml(Some(&raw)).unwrap();
+        assert!(text.contains("rotation = "), "the last resort: {text}");
+        let back: Table = toml::from_str(&text).unwrap();
+        assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
+        assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
+    }
+
+    #[test]
     fn sections_a_later_lodestar_adds_are_written_in_their_place_and_shape() {
         // This Lodestar's model doesn't hold these yet; they are carried over, and laid out the
         // way the format writes them.

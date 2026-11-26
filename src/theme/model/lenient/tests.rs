@@ -245,7 +245,7 @@ sparkle = true
 }
 
 #[test]
-fn an_untouched_unknown_part_is_written_back_byte_for_byte() {
+fn an_untouched_unknown_part_is_written_back_unchanged() {
     let src = "type = \"sparkles\"\nid = \"fx\"\nvisible = true\ndensity = 3\nmood = \"calm\"\n";
     let raw: Table = toml::from_str(src).unwrap();
     let e = Element::from_table(raw.clone());
@@ -254,6 +254,16 @@ fn an_untouched_unknown_part_is_written_back_byte_for_byte() {
     let odd: Table = toml::from_str("type = \"sparkles\"\nid = 5\nvisible = \"sometimes\"\n").unwrap();
     assert_eq!(Element::from_table(odd.clone()).to_table().unwrap(), odd);
 }
+#[test]
+fn an_unknown_part_hidden_in_the_creator_stays_hidden() {
+    // The layer panel's eye works on a part Lodestar can't read too.
+    let mut e = Element::from_table(toml::from_str("type = \"sparkles\"\nid = \"fx\"\n").unwrap());
+    e.common_mut().visible = false;
+    let t = e.to_table().unwrap();
+    assert_eq!(t["visible"].as_bool(), Some(false));
+    assert!(!Element::from_table(t).common().visible);
+}
+
 #[test]
 fn a_style_table_keeps_its_own_unread_keys() {
     let src = "type = \"text\"\ntext = \"x\"\nstyle = { font_size = \"big\", align = \"center\" }";
