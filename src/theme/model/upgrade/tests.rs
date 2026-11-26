@@ -278,4 +278,16 @@ fn a_long_text_or_key_in_a_patch_by_name_counts_in_full() {
         let text = within(1, move || file.to_theme_toml(Some(&raw)).unwrap());
         assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
     }
+    // A control character is one byte held, but six in the file (`\u0001`): seven parts and a
+    // patch of 140,000 of them are a file of 840 KB that would save at 5.9 MB.
+    let escaped = "\\u0001".repeat(140_000);
+    let parts = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(7);
+    for patch in [format!("text = \"{escaped}\""), format!("\"{escaped}\" = 1")] {
+        let src = format!("{parts}[variants.Big.games.title]\n{patch}\n");
+        let raw = crate::theme::model::load::read_table(&src).unwrap();
+        let file = ThemeFile::deserialize_table(&raw).unwrap();
+        assert_eq!(file.variants["Big"].games.keys().collect::<Vec<_>>(), ["title"]);
+        let text = file.to_theme_toml(Some(&raw)).unwrap();
+        assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    }
 }

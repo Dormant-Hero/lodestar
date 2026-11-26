@@ -32,18 +32,32 @@ const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
 pub const NAME_PATCH_BUDGET: usize = 1 << 20;
 
 /// The bytes copied to place `patch`, keyed by `name`, which `n` top-level elements have: all
-/// of it, once for each element after the first. Keys and texts count in full, and every
-/// value a little more, for what holding and writing it takes.
+/// of it, once for each element after the first. Keys and texts count as the file writes them,
+/// escapes and all, and every value a little more, for what holding and writing it takes.
 pub fn name_patch_copies(n: usize, name: &str, patch: &Value) -> usize {
     fn size(v: &Value) -> usize {
         16 + match v {
-            Value::String(s) => s.len(),
-            Value::Table(t) => t.iter().map(|(k, v)| k.len() + size(v)).sum(),
+            Value::String(s) => written(s),
+            Value::Table(t) => t.iter().map(|(k, v)| written(k) + size(v)).sum(),
             Value::Array(a) => a.iter().map(size).sum(),
             _ => 0,
         }
     }
-    n.saturating_sub(1).saturating_mul(name.len() + size(patch))
+    n.saturating_sub(1).saturating_mul(written(name) + size(patch))
+}
+
+/// The most bytes a text or key takes in the file: a control character is written as `\u0001`,
+/// a quote or backslash with a backslash before it.
+fn written(s: &str) -> usize {
+    let escapes: usize = s
+        .bytes()
+        .map(|b| match b {
+            0..=0x1f | 0x7f => 5,
+            b'"' | b'\\' => 1,
+            _ => 0,
+        })
+        .sum();
+    s.len() + escapes
 }
 
 /// Whether the loader must upgrade `t`: files of the current format name it in `[theme]`.
