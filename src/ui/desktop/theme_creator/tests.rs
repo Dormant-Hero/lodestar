@@ -59,6 +59,31 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
 }
 
 #[test]
+fn a_theme_too_large_to_open_again_is_never_written() {
+    // Under the load limit, but its patch by name placed on both parts takes it over: copied
+    // or saved, the theme would be one Lodestar can't open.
+    let dir = themes_dir();
+    let src = dir.path().join("shared");
+    std::fs::create_dir_all(&src).unwrap();
+    let text = format!(
+        "[theme]\nname = \"Shared\"\n[[games.elements]]\ntype = \"text\"\nid = \"note\"\ntext = \"{}\"\n\
+         {}[variants.Big.games.title]\ntext = \"{}\"\n",
+        "x".repeat(3_000_000),
+        "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(2),
+        "y".repeat(1_000_000)
+    );
+    assert!((text.len() as u64) < crate::theme::load::THEME_FILE_LIMIT);
+    std::fs::write(src.join("theme.toml"), &text).unwrap();
+    let e = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap_err();
+    assert!(format!("{e:#}").contains("too large for Lodestar to open"), "{e:#}");
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["shared"]);
+    let doc = Doc::open("shared", src.clone()).unwrap();
+    assert!(files::save(&doc.dir, &doc.text().unwrap()).is_err());
+    assert_eq!(std::fs::read_to_string(src.join("theme.toml")).unwrap(), text);
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));

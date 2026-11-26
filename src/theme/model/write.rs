@@ -115,7 +115,8 @@ impl ThemeFile {
         // Last resort: the serializer's own layout of the complete form, which carries the keys
         // only `original` knew (it parses back the same for every theme the tests know). It is
         // written even when it doesn't read back: `save_now` on quit drops a text it can't get,
-        // so an error here would lose the creator's work, and a bloated file loses nothing.
+        // so an error here would lose the creator's work, and a bloated file loses nothing (one
+        // too large to load is refused by `files::save`, which keeps the last good file).
         let text = toml::to_string_pretty(tried.last().expect("the complete form"))?;
         if !ThemeFile::parse(&text).is_ok_and(|back| back == want) {
             log::warn!("theme “{}”: saved, but the file doesn't read back as the theme in hand", want.theme.name);

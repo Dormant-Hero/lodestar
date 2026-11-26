@@ -27,8 +27,9 @@ const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
 
 /// Most bytes the id rule copies to place the patches by name of one file. A key naming n
 /// elements becomes n patches, so without a bound a file of 100 KB could ask for millions of
-/// them, or for hundreds of copies of one long text, and a save would then write a file too
-/// large to load.
+/// them, or for hundreds of copies of one long text. It bounds what loading holds, not what a
+/// save writes: a file close to the load limit can still grow past it, and the creator's save
+/// (`theme_creator::files::save`) refuses such a text and keeps the file it had.
 pub const NAME_PATCH_BUDGET: usize = 1 << 20;
 
 /// The bytes copied to place `patch`, keyed by `name`, which `n` top-level elements have: all

@@ -104,8 +104,7 @@ pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) 
         if !based_on.is_empty() {
             file.theme.description = format!("Based on “{based_on}”.");
         }
-        let text = file.to_theme_toml(Some(&raw))?;
-        crate::fsutil::write_atomic(&work.join("theme.toml"), text.as_bytes())?;
+        save(&work, &file.to_theme_toml(Some(&raw))?)?;
         std::fs::rename(&work, themes_dir.join(&key))?;
         Ok(())
     })();
@@ -269,8 +268,18 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
-/// Save the theme's text (temporary file, fsync, rename: a crash never leaves half a file).
+/// Save the theme's text (temporary file, fsync, rename: a crash never leaves half a file). A
+/// text larger than the loader reads is refused and the file on disk kept: written, the theme
+/// could never be opened again.
 pub fn save(dir: &Path, text: &str) -> anyhow::Result<()> {
+    let limit = crate::theme::load::THEME_FILE_LIMIT;
+    if text.len() as u64 > limit {
+        anyhow::bail!(
+            "the theme would be {}, too large for Lodestar to open (the most is {})",
+            crate::theme::playnite::report::size_text(text.len() as u64),
+            crate::theme::playnite::report::size_text(limit)
+        );
+    }
     crate::fsutil::write_atomic(&dir.join("theme.toml"), text.as_bytes())?;
     Ok(())
 }
