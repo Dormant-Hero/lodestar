@@ -113,14 +113,11 @@ impl ThemeFile {
 
     /// Parse an already-read table.
     pub fn deserialize_table(t: &Table) -> anyhow::Result<ThemeFile> {
-        let mut t = t.clone();
-        if upgrade::needed(&t) {
-            upgrade::upgrade(&mut t);
-        }
-        Ok(ThemeFile::from_root(t))
+        Ok(ThemeFile::from_root(upgraded(t)))
     }
 
-    fn from_root(t: Table) -> ThemeFile {
+    /// Read a table of the current format.
+    pub(super) fn from_root(t: Table) -> ThemeFile {
         let mut f = ThemeFile::default();
         let mut unread = Unread::default();
         for (k, v) in t {
@@ -154,6 +151,15 @@ impl ThemeFile {
         }
         f
     }
+}
+
+/// `t` in the current format: upgraded when it was written for an older Lodestar.
+pub(super) fn upgraded(t: &Table) -> Table {
+    let mut t = t.clone();
+    if upgrade::needed(&t) {
+        upgrade::upgrade(&mut t);
+    }
+    t
 }
 
 /// Read one top-level value into `slot`; a value that can't be read leaves the default and is

@@ -64,13 +64,12 @@ impl ThemeFile {
         tidy_root(&mut tidy);
         let mut tried = vec![tidy, full];
         if let Some(orig) = original {
-            let known = ThemeFile::deserialize_table(orig).ok().and_then(|f| match Value::try_from(f).ok()? {
-                Value::Table(t) => Some(t),
-                _ => None,
-            });
-            if let Some(known) = known {
+            // Compared in the current format, so a key an older file spelt another way (a patch
+            // keyed by an element's name) isn't taken for one the model doesn't know.
+            let orig = super::load::upgraded(orig);
+            if let Ok(Value::Table(known)) = Value::try_from(ThemeFile::from_root(orig.clone())) {
                 for t in &mut tried {
-                    carry_unknown(orig, &known, t);
+                    carry_unknown(&orig, &known, t);
                 }
             }
         }
@@ -458,6 +457,29 @@ a = 1
         assert_eq!(ThemeFile::parse(&text).unwrap(), t);
         // The element's unknown key is in the model (the creator shows it).
         assert!(t.games.elements[0].common().extra.contains_key("future_effect"));
+    }
+
+    #[test]
+    fn an_older_files_patch_keys_are_not_carried_back_as_unknown() {
+        // Read, the patch goes by the element's new id; the name it was keyed by is the older
+        // file's spelling of the same patch, not a key to keep.
+        let src = r##"
+[theme]
+name = "Old"
+[[games.elements]]
+type = "image"
+name = "Cover Art"
+[variants.Big.games."Cover Art"]
+opacity = 0.5
+"##;
+        let raw: Table = toml::from_str(src).unwrap();
+        let t = ThemeFile::parse(src).unwrap();
+        let text = t.to_theme_toml(Some(&raw)).unwrap();
+        assert!(text.contains("[variants.Big.games]\ncover-art = "), "{text}");
+        assert!(!text.contains("Cover Art\" ="), "{text}");
+        // The tidy form, not the serializer's fallback.
+        assert!(!text.contains("rotation = "), "{text}");
+        assert_eq!(ThemeFile::parse(&text).unwrap(), t);
     }
 
     #[test]
