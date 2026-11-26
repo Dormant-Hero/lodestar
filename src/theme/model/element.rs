@@ -7,8 +7,9 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Read and written through lenient.rs, which wraps these derived (de)serializers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(remote = "Self", tag = "type", rename_all = "lowercase")]
 pub enum Element {
     /// A picture. `path` may be a binding (`{art.cover}`) or a theme file.
     Image {
@@ -450,6 +451,12 @@ pub enum Element {
         #[serde(default, skip_serializing_if = "is_false")]
         glyphs: bool,
     },
+    /// An element this Lodestar can't read: a kind it doesn't know, or none (lenient.rs). It
+    /// isn't drawn and is written back from `raw` exactly as it was; `common` holds the keys
+    /// every element has, as far as they read, so it keeps its place in the draw order and
+    /// its outline in the creator. Never read from a file by this name.
+    #[serde(skip)]
+    Unknown { common: Common, raw: toml::Table, reason: String },
 }
 
 fn stack_start() -> StackAlign {
@@ -613,7 +620,8 @@ impl Element {
             | Element::Rows { common, .. }
             | Element::Badges { common, .. }
             | Element::Stack { common, .. }
-            | Element::HelpBar { common, .. } => common,
+            | Element::HelpBar { common, .. }
+            | Element::Unknown { common, .. } => common,
         }
     }
 
@@ -631,7 +639,8 @@ impl Element {
             | Element::Rows { common, .. }
             | Element::Badges { common, .. }
             | Element::Stack { common, .. }
-            | Element::HelpBar { common, .. } => common,
+            | Element::HelpBar { common, .. }
+            | Element::Unknown { common, .. } => common,
         }
     }
 

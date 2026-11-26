@@ -1027,6 +1027,8 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             ed.style(ui, style, id.with("style"));
         }
+        // `show` returns before the settings for a part it can't read.
+        Element::Unknown { .. } => {}
     }
 }
 
@@ -1088,6 +1090,15 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     if dup {
         super::panel::duplicate_selected(d);
+        return;
+    }
+    if let Element::Unknown { reason, raw, .. } = &el {
+        note(
+            ui,
+            &format!("Lodestar can't read this part ({reason}), so it isn't drawn. It is saved exactly as it is."),
+            pal,
+        );
+        ui.label(RichText::new(toml::to_string(raw).unwrap_or_default()).monospace().size(12.0).color(pal.dim));
         return;
     }
     let mut requests: Vec<(Asset, Slot, &'static str)> = vec![];
@@ -1372,8 +1383,16 @@ pub fn parse_element(t: &str) -> Result<Element, String> {
         t.replace("\n[[", "\n[[games.elements.").replace("[[games.elements.games.elements]]", "[[games.elements]]")
     );
     let mut f: ThemeFile = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
-    match f.games.elements.len() {
-        1 => Ok(f.games.elements.remove(0)),
-        _ => Err("Write one element (it starts with type = \"…\").".into()),
+    if f.games.elements.len() != 1 {
+        return Err("Write one element (it starts with type = \"…\").".into());
     }
+    let e = f.games.elements.remove(0);
+    // A theme file may hold what this Lodestar can't read; text typed here should be right.
+    if let Element::Unknown { reason, .. } = &e {
+        return Err(format!("Not quite right: {reason}."));
+    }
+    if let Some((k, u)) = e.common().unread.iter().next() {
+        return Err(format!("Not quite right: “{k}”: {}.", u.reason));
+    }
+    Ok(e)
 }

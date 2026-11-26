@@ -390,6 +390,8 @@ impl Renderer {
                 let need = hints_width(&f.painter, f.scene.hints, f.scene.prompts, fam, px);
                 Some(Sized::of(vec2(con.own[0].unwrap_or(need + px * 1.6), con.own[1].unwrap_or(px * 2.0))))
             }
+            // Not drawn, so it takes no room either.
+            Element::Unknown { .. } => None,
             _ => both(con.own),
         }
     }

@@ -818,6 +818,8 @@ impl Renderer {
             Element::Carousel { .. } => self.draw_carousel(f, idx, el, focused),
             Element::Grid { .. } => self.draw_grid(f, idx, el, focused),
             Element::TextList { .. } => self.draw_textlist(f, idx, el, focused),
+            // Not drawn: the creator's Check page names it.
+            Element::Unknown { .. } => {}
         }
     }
 }

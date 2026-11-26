@@ -94,11 +94,14 @@
 //! a whole theme (`ThemeFile::to_theme_toml`, the theme creator's save) so that it parses back
 //! to the same `ThemeFile`.
 
+use lenient::lenient_section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 mod element;
 pub use element::*;
+mod lenient;
+pub use lenient::Unread;
 mod load;
 mod look;
 pub use look::*;
@@ -163,7 +166,7 @@ impl<'de> Deserialize<'de> for Color {
 
 /// Colours used by the desktop UI and by controller-mode fallbacks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct Palette {
     pub dark: bool,
     pub background: Color,
@@ -181,7 +184,10 @@ pub struct Palette {
     pub border: Color,
     pub favorite: Color,
     pub danger: Color,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(Palette);
 
 impl Default for Palette {
     fn default() -> Self {
@@ -198,6 +204,7 @@ impl Default for Palette {
             border: Color::parse("#2a3240").unwrap(),
             favorite: Color::parse("#ffc857").unwrap(),
             danger: Color::parse("#ff5d5d").unwrap(),
+            unread: Unread::default(),
         }
     }
 }
@@ -206,7 +213,7 @@ impl Default for Palette {
 /// font by name (`font = "title"`) or by relative path (`font = "fonts/Foo.ttf"`).
 /// Missing/invalid fonts fall back to the built-in font.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct Fonts {
     pub regular: Option<String>,
     pub bold: Option<String>,
@@ -214,10 +221,13 @@ pub struct Fonts {
     /// Additional named fonts.
     #[serde(flatten)]
     pub extra: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(Fonts);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct ThemeMeta {
     pub name: String,
     pub author: String,
@@ -258,7 +268,10 @@ pub struct ThemeMeta {
     /// The oldest Lodestar version it works with ("0.17").
     #[serde(skip_serializing_if = "String::is_empty")]
     pub needs: String,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(ThemeMeta);
 
 impl Default for ThemeMeta {
     fn default() -> Self {
@@ -278,6 +291,7 @@ impl Default for ThemeMeta {
             previews: Vec::new(),
             made_with: String::new(),
             needs: String::new(),
+            unread: Unread::default(),
         }
     }
 }
@@ -484,6 +498,10 @@ pub struct Common {
     /// kept as they are, so opening and saving a theme (the theme creator) never loses them.
     #[serde(flatten)]
     pub extra: toml::Table,
+    /// Keys of this element's table that couldn't be read (see lenient.rs), its kind's keys
+    /// included: Common is flattened into every kind, so this is the whole element's.
+    #[serde(skip)]
+    pub unread: Unread,
 }
 
 impl Common {
@@ -558,13 +576,14 @@ impl Default for Common {
             saturation: 1.0,
             shrink: false,
             extra: toml::Table::new(),
+            unread: Unread::default(),
         }
     }
 }
 
 /// Text styling shared by text-bearing elements.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct TextStyle {
     /// Font name from `[fonts]` or a relative font path. None = theme regular font.
     pub font: Option<String>,
@@ -581,7 +600,10 @@ pub struct TextStyle {
     /// Soft drop shadow behind the glyphs (legibility over artwork).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Color>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(TextStyle);
 
 impl Default for TextStyle {
     fn default() -> Self {
@@ -595,12 +617,13 @@ impl Default for TextStyle {
             line_spacing: 1.2,
             letter_spacing: 0.0,
             shadow: None,
+            unread: Unread::default(),
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct View {
     /// Background colour drawn before any element.
     pub background: Option<Color>,
@@ -612,7 +635,10 @@ pub struct View {
     /// spare room at the edges. None: positions and sizes stretch with the screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewbox: Option<[f32; 2]>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(View);
 
 impl View {
     /// The element that receives navigation: the first focusable one.
@@ -631,7 +657,7 @@ impl View {
 /// "platform:sony_playstation2", "tag:RPG" …); the renderer applies the one whose key matches
 /// the collection's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct CollectionOverride {
     /// Element name -> replacement fields (a partial TOML table merged over the element).
     pub collections: BTreeMap<String, toml::Table>,
@@ -641,7 +667,10 @@ pub struct CollectionOverride {
     pub home: BTreeMap<String, toml::Table>,
     /// Display name for the collection.
     pub display_name: Option<String>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(CollectionOverride);
 
 /// A theme's own pictures for one collection, replacing Lodestar's console artwork in the
 /// `{collection.art.*}` / `{game.consoleart.*}` bindings. Keyed in `ThemeFile::collection_art`
@@ -656,8 +685,8 @@ pub struct CollectionOverride {
 /// card = "images/ps2-card.png"
 /// hero = "images/ps2-wide.jpg"
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", default)]
 pub struct CollectionArt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<String>,
@@ -667,7 +696,10 @@ pub struct CollectionArt {
     pub mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+lenient_section!(CollectionArt);
 
 impl CollectionArt {
     /// The picture for `kind` ("card", "hero", "mark", "device"), if this theme sets one.
@@ -697,9 +729,9 @@ pub fn aspect_ratio(name: &str) -> Option<f32> {
     (r.is_finite() && r > 0.1 && r < 10.0).then_some(r)
 }
 
-/// A whole theme as stored in `theme.toml`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// A whole theme as stored in `theme.toml`. Read by load.rs, written by write.rs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(remote = "Self")]
 pub struct ThemeFile {
     pub theme: ThemeMeta,
     pub palette: Palette,
@@ -735,6 +767,10 @@ pub struct ThemeFile {
     /// The theme's own pictures per collection (see `CollectionArt`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub collection_art: BTreeMap<String, CollectionArt>,
+    /// Top-level values that couldn't be read: a whole section by its name, or one entry of a
+    /// map section (`[sounds]`, `[collection_art]` …) as `<section>.<entry>`.
+    #[serde(skip)]
+    pub unread: Unread,
 }
 
 impl ThemeFile {

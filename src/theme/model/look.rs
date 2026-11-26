@@ -12,7 +12,7 @@
 //!     the GradientOrigin at the centre): offset 0 at the centre, 1 on the ellipse, the last
 //!     colour beyond it. Replaces `angle`.
 
-use super::{Color, Fit, is_false};
+use super::{Color, Fit, Unread, is_false};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One colour stop: `[colour, offset]` in TOML.
@@ -354,7 +354,7 @@ impl FontScale {
 /// How the desktop UI uses a theme beyond its palette. Every field beyond the first three is
 /// optional; unset = Lodestar's own look.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct DesktopStyle {
     /// Show the selected game's background art, blurred, behind the whole window (Playnite's
     /// "background image" look). The user can force it on/off in settings.
@@ -466,7 +466,10 @@ pub struct DesktopStyle {
     /// Text sizes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<FontScale>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(DesktopStyle);
 
 impl Default for DesktopStyle {
     fn default() -> Self {
@@ -505,6 +508,7 @@ impl Default for DesktopStyle {
             details_background_dim: None,
             details_background_fade: None,
             font_scale: None,
+            unread: Unread::default(),
         }
     }
 }

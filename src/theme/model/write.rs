@@ -80,26 +80,43 @@ impl ThemeFile {
     }
 }
 
-/// Numbers in their shortest form as f32 (every number of the format is an f32 or an integer),
-/// recursively.
-fn shorten_floats(v: &mut Value) {
-    match v {
-        Value::Float(f) => {
-            let s = format!("{}", *f as f32);
-            if let Ok(x) = s.parse::<f64>()
-                && (x as f32) == (*f as f32)
-            {
-                *f = x;
+impl serde::Serialize for ThemeFile {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        struct Fields<'a>(&'a ThemeFile);
+        impl serde::Serialize for Fields<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                ThemeFile::serialize(self.0, s)
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(shorten_floats),
-        Value::Table(t) => t.iter_mut().map(|(_, v)| v).for_each(shorten_floats),
-        _ => {}
+        let mut v = Value::try_from(Fields(self)).map_err(serde::ser::Error::custom)?;
+        super::lenient::shorten_floats(&mut v);
+        if let Value::Table(t) = &mut v {
+            write_root_unread(self, t);
+        }
+        v.serialize(s)
+    }
+}
+
+/// The top-level values the loader couldn't read, back in place: a whole section, or one
+/// entry of a map section (`<section>.<entry>`, see `ThemeFile::unread`).
+fn write_root_unread(file: &ThemeFile, t: &mut Table) {
+    for (k, u) in file.unread.iter() {
+        match k.split_once('.') {
+            Some((section, entry)) => {
+                let slot = t.entry(section).or_insert_with(|| Value::Table(Table::new()));
+                if let Value::Table(st) = slot {
+                    st.insert(entry.to_string(), u.raw.clone());
+                }
+            }
+            None => {
+                t.insert(k.clone(), u.raw.clone());
+            }
+        }
     }
 }
 
 /// The table an element of `kind` gets when it sets nothing (its defaults), cached.
-fn default_element(kind: &str) -> Option<&'static Table> {
+pub(super) fn default_element_table(kind: &str) -> Option<&'static Table> {
     static CACHE: OnceLock<parking_lot::Mutex<HashMap<String, Option<&'static Table>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let mut c = cache.lock();
@@ -111,7 +128,7 @@ fn default_element(kind: &str) -> Option<&'static Table> {
     let made = Value::Table(src).try_into::<super::Element>().ok().and_then(|e| Value::try_from(e).ok()).and_then(
         |v| match v {
             Value::Table(mut t) => {
-                t.iter_mut().map(|(_, v)| v).for_each(shorten_floats);
+                t.iter_mut().map(|(_, v)| v).for_each(super::lenient::shorten_floats);
                 Some(&*Box::leak(Box::new(t)))
             }
             _ => None,
@@ -133,7 +150,7 @@ fn prune_element(t: &mut Table) {
         }
     }
     let Some(kind) = t.get("type").and_then(Value::as_str).map(str::to_string) else { return };
-    let Some(def) = default_element(&kind) else { return };
+    let Some(def) = default_element_table(&kind) else { return };
     prune_against(t, def, true);
 }
 
@@ -159,7 +176,7 @@ fn prune_against(t: &mut Table, def: &Table, top: bool) {
 }
 
 fn tidy_root(t: &mut Table) {
-    t.iter_mut().map(|(_, v)| v).for_each(shorten_floats);
+    t.iter_mut().map(|(_, v)| v).for_each(super::lenient::shorten_floats);
     for view in VIEWS {
         if let Some(Value::Table(vt)) = t.get_mut(view)
             && let Some(Value::Array(els)) = vt.get_mut("elements")

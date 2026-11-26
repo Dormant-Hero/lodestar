@@ -59,13 +59,29 @@ pub fn merge_table(base: &mut toml::Table, patch: &toml::Table) {
     }
 }
 
-/// Apply a partial table to an element (serialize → merge → deserialize).
+/// Apply a partial table to an element (serialize → merge → deserialize). A patch value that
+/// can't be read is left out, so the element keeps its own value for that key.
 pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Element> {
-    let toml::Value::Table(mut base) = toml::Value::try_from(el)? else {
-        anyhow::bail!("element did not serialise to a table");
-    };
-    merge_table(&mut base, patch);
-    Ok(toml::Value::Table(base).try_into()?)
+    let own = el.to_table()?;
+    let mut merged = own.clone();
+    merge_table(&mut merged, patch);
+    let mut out = Element::from_table(merged.clone());
+    let bad: Vec<String> =
+        out.common().unread.iter().map(|(k, _)| k.clone()).filter(|k| patch.contains_key(k)).collect();
+    if !bad.is_empty() {
+        log::warn!("theme patch values that can't be read were left out: {}", bad.join(", "));
+        for k in &bad {
+            match own.get(k) {
+                Some(v) => merged.insert(k.clone(), v.clone()),
+                None => merged.remove(k),
+            };
+        }
+        out = Element::from_table(merged);
+    }
+    if let Element::Unknown { reason, .. } = &out {
+        anyhow::bail!("{reason}");
+    }
+    Ok(out)
 }
 
 pub(super) fn apply_tables(view: &mut View, tables: &std::collections::BTreeMap<String, toml::Table>) {
