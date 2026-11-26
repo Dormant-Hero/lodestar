@@ -51,18 +51,17 @@ impl ThemeFile {
     /// The theme as `theme.toml` text (see the module docs). `original`: the table the theme
     /// was read from, for keys Lodestar doesn't know outside elements.
     pub fn to_theme_toml(&self, original: Option<&Table>) -> anyhow::Result<String> {
-        let full = match Value::try_from(self)? {
-            Value::Table(t) => t,
-            _ => anyhow::bail!("theme did not serialise to a table"),
+        let Value::Table(mut full) = Value::try_from(self)? else {
+            anyhow::bail!("theme did not serialise to a table");
         };
-        let mut full = full;
-        // Written last, so it says what the writer wrote, whatever the model was read from.
+        // Set in the table every form below is made from, the last resort included, so it says
+        // what the writer wrote, whatever the model was read from.
         if let Some(Value::Table(theme)) = full.get_mut("theme") {
             theme.insert("format".into(), Value::Integer(super::FORMAT.into()));
         }
         let mut tidy = full.clone();
         tidy_root(&mut tidy);
-        let mut tried = vec![tidy, full];
+        let mut tried = vec![tidy, full.clone()];
         if let Some(orig) = original {
             // Compared in the current format, so a key an older file spelt another way (a patch
             // keyed by an element's name) isn't taken for one the model doesn't know.
@@ -79,9 +78,9 @@ impl ThemeFile {
                 return Ok(text);
             }
         }
-        // Last resort: the serializer's own output (parses back the same for every theme the
-        // tests know).
-        Ok(toml::to_string_pretty(self)?)
+        // Last resort: the serializer's own layout of the complete table (parses back the same
+        // for every theme the tests know).
+        Ok(toml::to_string_pretty(&full)?)
     }
 }
 
