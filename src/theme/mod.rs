@@ -45,18 +45,19 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Resolve a theme-relative path ("art/bg.png", "./_inc/x.svg") to an absolute path.
-    /// Absolute paths are returned unchanged. Built-ins have no files, so relative paths → None.
+    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") inside its folder. A path
+    /// that would lead out of it (absolute, starting with `~`, holding `..` or a backslash) gives
+    /// None: a theme can come from anyone. Built-ins have no files, so every path gives None.
     pub fn resolve(&self, p: &str) -> Option<PathBuf> {
         let p = p.trim();
-        if p.is_empty() {
+        let rel = p.strip_prefix("./").unwrap_or(p);
+        let inside = !rel.is_empty()
+            && !rel.starts_with('~')
+            && !rel.contains('\\')
+            && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
             return None;
         }
-        let path = Path::new(p);
-        if path.is_absolute() {
-            return Some(path.to_path_buf());
-        }
-        let rel = p.strip_prefix("./").unwrap_or(p);
         self.dir.as_ref().map(|d| d.join(rel))
     }
 }
@@ -304,6 +305,16 @@ mod tests {
             let (t, msg) = m.load_checked("broken");
             assert_eq!(t.key, default);
             assert!(msg.is_some_and(|m| m.contains("couldn't be loaded")));
+        }
+    }
+
+    #[test]
+    fn paths_a_theme_writes_stay_in_its_folder() {
+        let t = Theme { key: "t".into(), file: ThemeFile::default(), dir: Some(PathBuf::from("/themes/t")) };
+        assert_eq!(t.resolve("art/bg.png"), Some(PathBuf::from("/themes/t/art/bg.png")));
+        assert_eq!(t.resolve("./fonts/a.ttf"), Some(PathBuf::from("/themes/t/fonts/a.ttf")));
+        for out in ["/etc/passwd", "~/x.png", "../other/x.png", "art/../../x.png", "art\\x.png", ""] {
+            assert_eq!(t.resolve(out), None, "{out}");
         }
     }
 
