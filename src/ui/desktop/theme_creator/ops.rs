@@ -82,6 +82,24 @@ fn siblings_mut<'a>(els: &'a mut Vec<Element>, p: &ElPath) -> Option<(&'a mut Ve
     }
 }
 
+/// The element list that decides which ids are taken at `p`: the view's, or the nearest item
+/// template or repeated box above it, each a scope of its own (ident.rs).
+fn scope_list<'a>(els: &'a [Element], p: &ElPath) -> &'a [Element] {
+    let mut scope = els;
+    let Some(mut e) = els.get(p.top) else { return scope };
+    for (n, i) in &p.sub {
+        let Some(list) = nested(e, *n) else { return scope };
+        // An item template is a scope of its own, as are the children of a box repeated over
+        // a list; the children of a plain container share their view's scope.
+        if *n == Nest::Items || e.repeats() {
+            scope = list;
+        }
+        let Some(next) = list.get(*i) else { return scope };
+        e = next;
+    }
+    scope
+}
+
 /// What the palette offers to add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -691,7 +709,8 @@ pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
             c.pos = [super::geom::tidy(c.pos[0] + 0.02), super::geom::tidy(c.pos[1] + 0.02)];
         }
     }
-    give_id(els, &mut copy);
+    // The copy lands beside the original, so its id must be free in the original's scope.
+    give_id(scope_list(els, p), &mut copy);
     let (list, i) = siblings_mut(els, p)?;
     list.insert(i + 1, copy);
     let mut np = p.clone();

@@ -219,6 +219,31 @@ fn duplicate_delete_and_nested_parts() {
     let top = ops::duplicate(&mut els, &ElPath::top(0)).unwrap();
     assert_eq!(top, ElPath::top(1));
     assert_eq!(els[1].common().pos, [0.07, 0.32]);
+
+    // A copy made inside an item template needs an id free in the template, which is a scope
+    // of its own: `title_copy` is taken there, while the view around it knows nothing of it.
+    let src = r##"
+[theme]
+format = 2
+[[games.elements]]
+type = "grid"
+id = "grid"
+name = "Covers"
+[[games.elements.item_elements]]
+type = "text"
+id = "title"
+name = "Title"
+[[games.elements.item_elements]]
+type = "text"
+id = "title_copy"
+name = "Spare"
+"##;
+    let mut view = ThemeFile::parse(src).unwrap().games;
+    let p = ElPath::top(0).child(ops::Nest::Items, 0);
+    let np = ops::duplicate(&mut view.elements, &p).unwrap();
+    let copy = ops::get(&view.elements, &np).unwrap().common();
+    assert_eq!((copy.name.as_str(), copy.id.as_str()), ("Title_copy", "title_copy-2"));
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
 }
 
 #[test]
