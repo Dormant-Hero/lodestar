@@ -256,7 +256,7 @@ fn installs_a_playnite_theme_package_and_detects_updates() {
     assert_eq!((ups[0].installed.as_str(), ups[0].latest.as_str()), ("1.1.0", "1.2.0"));
 
     // A theme imported by hand (not from the list) is matched by its Playnite id.
-    let hand = tempfile::tempdir().unwrap();
+    let hand = crate::theme::TempThemes::new();
     let rep3 = install::import_playnite(&pkg, hand.path(), &p).unwrap();
     assert!(!rep3.community);
     let mgr = crate::theme::ThemeManager::new(hand.path().to_path_buf());

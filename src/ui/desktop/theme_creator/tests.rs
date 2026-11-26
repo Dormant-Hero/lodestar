@@ -7,8 +7,8 @@ use crate::emulation::zipread::tests::write_zip;
 use crate::theme::*;
 use egui::{Rect, pos2, vec2};
 
-fn themes_dir() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
+fn themes_dir() -> crate::theme::TempThemes {
+    crate::theme::TempThemes::new()
 }
 
 #[test]

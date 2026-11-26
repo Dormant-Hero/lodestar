@@ -59,7 +59,7 @@ fn desktop_theme(dir: &Path) {
 #[test]
 fn desktop_theme_folder_becomes_a_desktop_palette() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     desktop_theme(src.path());
     // The picker may hand us theme.yaml itself.
     let rep = import(&src.path().join("theme.yaml"), themes.path()).unwrap();
@@ -113,7 +113,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
 #[test]
 fn light_window_fades_the_game_art_towards_its_background() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     desktop_theme(src.path());
     // The same theme in light colours: black text on a pale window.
     let light = dict(
@@ -134,7 +134,7 @@ fn light_window_fades_the_game_art_towards_its_background() {
 #[test]
 fn a_textured_desktop_window_gives_the_background_colour() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Id: Grain_1\nName: Grain\nThemeApiVersion: 2.6.0\n");
     write(src.path(), "Constants.xaml", dict(r##"<ImageBrush x:Key="WindowBackgourndBrush" ImageSource="{ThemeFile 'Images/grain.png'}" TileMode="Tile" Opacity="0.5" />"##).as_bytes());
     let grain = image::RgbImage::from_pixel(4, 4, image::Rgb([0x40, 0x40, 0x40]));
@@ -470,7 +470,7 @@ fn reimport_replaces_its_own_theme_but_never_someone_elses() {
 #[test]
 fn colours_the_theme_leaves_out_come_from_playnites_defaults() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Only Text\n");
     write(src.path(), "Constants.xaml", dict(r#"<Color x:Key="TextColor">#FFFFEEDD</Color>"#).as_bytes());
     let rep = import(src.path(), themes.path()).unwrap();
@@ -484,7 +484,7 @@ fn colours_the_theme_leaves_out_come_from_playnites_defaults() {
 #[test]
 fn light_themes_stay_readable() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Paper\n");
     // Dark text, light popups, but the (inherited) window background is Playnite's dark blue.
     write(
@@ -618,7 +618,7 @@ fn classic_imports_open_on_all_games_over_the_games_picture() {
 #[test]
 fn desktop_panels_stay_quiet_and_tiles_are_not_the_window_picture() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Tiles\nThemeApiVersion: 2.6.0\n");
     write(
         src.path(),

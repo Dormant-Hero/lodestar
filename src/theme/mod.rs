@@ -249,6 +249,29 @@ pub(crate) fn replace_dir(new: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A themes folder for a test, inside a temporary folder of its own as in a real data folder:
+/// Lodestar keeps its identity record beside the themes folder (identities.rs), so a test that
+/// used a bare temporary folder would share one record with every other test.
+#[cfg(test)]
+pub(crate) struct TempThemes {
+    _root: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+#[cfg(test)]
+impl TempThemes {
+    pub(crate) fn new() -> TempThemes {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("themes");
+        std::fs::create_dir(&dir).unwrap();
+        TempThemes { _root: root, dir }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +302,7 @@ mod tests {
 
     #[test]
     fn theme_keys_match_case_insensitively_and_report_fallbacks() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempThemes::new();
         let m = ThemeManager::new(dir.path().to_path_buf());
         let builtins: Vec<String> = m.list().iter().map(|i| i.key.clone()).collect();
         let default = builtins[0].clone();
