@@ -32,6 +32,9 @@ pub struct ColorScheme {
     /// More colours to replace: "#rrggbb" → new colour.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub swap: BTreeMap<String, Color>,
+    /// Kept as they are: keys of a newer Lodestar.
+    #[serde(flatten)]
+    pub extra: toml::Table,
     #[serde(skip)]
     pub unread: Unread,
 }

@@ -757,6 +757,9 @@ pub struct CollectionOverride {
     pub home: BTreeMap<String, toml::Table>,
     /// Display name for the collection.
     pub display_name: Option<String>,
+    /// Kept as they are: keys of a newer Lodestar.
+    #[serde(flatten)]
+    pub extra: toml::Table,
     #[serde(skip)]
     pub unread: Unread,
 }
@@ -786,6 +789,9 @@ pub struct CollectionArt {
     pub mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Kept as they are: keys of a newer Lodestar.
+    #[serde(flatten)]
+    pub extra: toml::Table,
     #[serde(skip)]
     pub unread: Unread,
 }

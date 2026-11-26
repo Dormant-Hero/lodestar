@@ -205,6 +205,45 @@ snes = "snes.png"
 }
 
 #[test]
+fn a_named_entrys_newer_keys_follow_it_when_it_is_renamed() {
+    let src = r##"
+[overrides.steam]
+display_name = "Steam"
+mood = "calm"
+
+[collection_art.ps2]
+hero = "ps2.png"
+glow = "soon"
+
+[color_schemes.light]
+label = "Light"
+sparkle = true
+"##;
+    let raw: Table = toml::from_str(src).unwrap();
+    let mut t = ThemeFile::parse(src).unwrap();
+    assert_eq!(t.overrides["steam"].extra["mood"].as_str(), Some("calm"), "the key is in the entry");
+    let steam = t.overrides.remove("steam").unwrap();
+    t.overrides.insert("valve".into(), steam);
+    let ps2 = t.collection_art.remove("ps2").unwrap();
+    t.collection_art.insert("playstation2".into(), ps2);
+    let light = t.color_schemes.remove("light").unwrap();
+    t.color_schemes.insert("day".into(), light);
+    let back: Table = toml::from_str(&t.to_theme_toml(Some(&raw)).unwrap()).unwrap();
+    assert_eq!(back["overrides"]["valve"]["mood"].as_str(), Some("calm"));
+    assert!(back["overrides"].get("steam").is_none(), "{back:?}");
+    assert_eq!(back["collection_art"]["playstation2"]["glow"].as_str(), Some("soon"));
+    assert_eq!(back["color_schemes"]["day"]["sparkle"].as_bool(), Some(true));
+
+    // A new entry under a dead one's name is its own: it doesn't inherit the keys.
+    let mut t = ThemeFile::parse(src).unwrap();
+    t.collection_art.insert(
+        "ps2".into(),
+        crate::theme::model::CollectionArt { card: Some("card.png".into()), ..Default::default() },
+    );
+    let back: Table = toml::from_str(&t.to_theme_toml(Some(&raw)).unwrap()).unwrap();
+    assert!(back["collection_art"]["ps2"].get("glow").is_none(), "{back:?}");
+}
+#[test]
 fn a_style_table_keeps_its_own_unread_keys() {
     let src = "type = \"text\"\ntext = \"x\"\nstyle = { font_size = \"big\", align = \"center\" }";
     let e = Element::from_table(toml::from_str(src).unwrap());
