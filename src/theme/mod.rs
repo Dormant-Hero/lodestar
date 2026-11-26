@@ -68,7 +68,10 @@ pub struct ThemeInfo {
     pub meta: ThemeMeta,
     /// None = built-in.
     pub dir: Option<PathBuf>,
-    /// What Lodestar keeps per theme is keyed by this (identities.rs).
+    /// What Lodestar keeps per theme is keyed by this (identities.rs). The loader reads it once
+    /// the stored theme choice is an identity; nothing looks a theme up by it before then,
+    /// because a folder key is itself a valid id (see `load_checked`).
+    #[allow(dead_code)]
     pub identity: String,
     /// Lodestar's importer made the folder (its options can be rebuilt).
     pub imported: bool,
@@ -162,13 +165,15 @@ impl ThemeManager {
     /// built-in was loaded instead ("Theme “x” not found, using Lodestar"). An empty key quietly
     /// means the default. Keys match case-insensitively when there is no exact match (config
     /// files say `theme = "shelf"` for the built-in "Shelf").
+    ///
+    /// A theme's own `[theme] id` is never matched here: config holds folder keys, a folder
+    /// key is itself a valid id, and a theme folder can come from anyone.
     pub fn load_checked(&self, key: &str) -> (Arc<Theme>, Option<String>) {
         let key = builtin::current_key(key.trim());
         let info = self
             .infos
             .iter()
-            .find(|i| i.identity == key)
-            .or_else(|| self.infos.iter().find(|i| i.key == key))
+            .find(|i| i.key == key)
             .or_else(|| self.infos.iter().find(|i| i.key.eq_ignore_ascii_case(key)))
             .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)));
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };
@@ -324,6 +329,36 @@ mod tests {
             assert_eq!(t.key, default);
             assert!(msg.is_some_and(|m| m.contains("couldn't be loaded")));
         }
+    }
+
+    #[test]
+    fn a_shared_themes_id_never_decides_which_folder_a_key_loads() {
+        let dir = TempThemes::new();
+        let write = |key: &str, text: &str| {
+            std::fs::create_dir_all(dir.path().join(key)).unwrap();
+            std::fs::write(dir.path().join(key).join("theme.toml"), text).unwrap();
+        };
+        // The theme the player picked, in folder "night", with no id of its own.
+        write("night", "[theme]\nname = \"Night\"\n");
+        // A theme from someone else claims that folder's name as its id. Its display name
+        // sorts after "Night", so only the id can put it first.
+        write("stranger", "[theme]\nname = \"Stranger\"\nid = \"night\"\n");
+        let mut m = ThemeManager::new(dir.path().to_path_buf());
+        let identity = |m: &ThemeManager, key: &str| {
+            m.list().iter().find(|i| i.key == key).map(|i| i.identity.clone()).unwrap_or_default()
+        };
+        // The claim is valid and free, so the stranger really does hold that identity.
+        assert_eq!(identity(&m, "stranger"), "night");
+        assert_eq!(identity(&m, "night"), "dir.night");
+        // desktop_theme = "night" is a folder key and loads that folder.
+        let (t, problem) = m.load_checked("night");
+        assert_eq!((t.key.as_str(), t.file.theme.name.as_str(), problem), ("night", "Night", None));
+        // With that folder gone it falls back to the default, not to the claim.
+        std::fs::remove_dir_all(dir.path().join("night")).unwrap();
+        m.refresh();
+        let (t, problem) = m.load_checked("night");
+        assert_eq!(t.key, builtin::all()[0].0);
+        assert!(problem.is_some_and(|p| p.contains("night")), "the fallback is reported");
     }
 
     #[test]
