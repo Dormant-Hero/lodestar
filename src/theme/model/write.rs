@@ -15,7 +15,9 @@
 //!     (`[theme]`, `[palette]`, a view, an unknown section) `original` — the table the theme was
 //!     read from — gives them back.
 //!
-//! Comments of a hand-written file are not kept.
+//! Comments of a hand-written file are not kept. A theme a newer Lodestar wrote keeps its newer
+//! format number, while what the creator adds to it is written in this version's shapes, so
+//! editing such a theme here is best-effort.
 
 use super::ThemeFile;
 use std::collections::HashMap;
