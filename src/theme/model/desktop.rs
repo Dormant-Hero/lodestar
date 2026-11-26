@@ -1,11 +1,176 @@
 //! The desktop window's theme parts, under `[desktop]`: where its regions go
-//! (`[desktop.frame]`) and how its controls look (`[desktop.controls]`). Everything is
-//! optional; a region the theme says nothing about is drawn by Lodestar as it always was.
+//! (`[desktop.frame]`), how its controls look (`[desktop.controls]`) and the parts a theme
+//! draws itself (`[desktop.views.<part>]`). Everything is optional; a region the theme says
+//! nothing about is drawn by Lodestar as it always was.
+//!
+//! Each part view is read on its own. One that can't be used as a whole (an element this
+//! Lodestar can't read or that doesn't belong in a desktop view, a value of the wrong type) is
+//! kept as it was, with the reason: its region falls back to Lodestar's own drawing, the rest
+//! of the theme is unaffected, and saving the theme writes it back unchanged. Part names this
+//! Lodestar doesn't know are kept the same way, so a theme made for a newer Lodestar survives
+//! being opened and saved by an older one.
 
-use super::{Brush, Color, Unread};
+use super::allow;
+use super::{Brush, Color, Element, Unread, View, ViewKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use toml::Table;
+use toml::{Table, Value};
+
+/// A part of the desktop window a theme can draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DeskPart {
+    /// Extra background layers over the game art.
+    Backdrop,
+    Topbar,
+    /// The icon strip.
+    Strip,
+    /// One grid tile.
+    Tile,
+    /// One list row.
+    Row,
+    /// One group header.
+    Group,
+    /// The details view's game page.
+    Page,
+    /// The game panel beside the grid or list.
+    Panel,
+}
+
+impl DeskPart {
+    pub const ALL: [DeskPart; 8] = [
+        DeskPart::Backdrop,
+        DeskPart::Topbar,
+        DeskPart::Strip,
+        DeskPart::Tile,
+        DeskPart::Row,
+        DeskPart::Group,
+        DeskPart::Page,
+        DeskPart::Panel,
+    ];
+
+    /// Its name under `[desktop.views]`.
+    pub fn key(self) -> &'static str {
+        match self {
+            DeskPart::Backdrop => "backdrop",
+            DeskPart::Topbar => "topbar",
+            DeskPart::Strip => "strip",
+            DeskPart::Tile => "tile",
+            DeskPart::Row => "row",
+            DeskPart::Group => "group",
+            DeskPart::Page => "page",
+            DeskPart::Panel => "panel",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<DeskPart> {
+        DeskPart::ALL.into_iter().find(|p| p.key() == key)
+    }
+}
+
+/// Which view: one of the controller screens, or a part of the desktop window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ViewRef {
+    Controller(ViewKind),
+    Desktop(DeskPart),
+}
+
+/// One `[desktop.views.<part>]` as it was read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeskView {
+    Ok(View),
+    /// Not used: its region falls back. Written back from `raw`.
+    Broken {
+        raw: Value,
+        reason: String,
+    },
+}
+
+/// `[desktop.views]`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DesktopViews {
+    pub parts: BTreeMap<DeskPart, DeskView>,
+    /// Parts this Lodestar doesn't know, kept as they were.
+    pub unknown: Table,
+}
+
+impl DesktopViews {
+    pub fn is_empty(&self) -> bool {
+        self.parts.is_empty() && self.unknown.is_empty()
+    }
+
+    /// The part's view, when the theme has one Lodestar can use.
+    pub fn get(&self, part: DeskPart) -> Option<&View> {
+        match self.parts.get(&part)? {
+            DeskView::Ok(v) => Some(v),
+            DeskView::Broken { .. } => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DesktopViews {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let t = Table::deserialize(d)?;
+        let mut out = DesktopViews::default();
+        for (k, v) in t {
+            match DeskPart::from_key(&k) {
+                Some(part) => {
+                    out.parts.insert(part, read_part(part, v));
+                }
+                None => {
+                    out.unknown.insert(k, v);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Serialize for DesktopViews {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut t = self.unknown.clone();
+        for (part, view) in &self.parts {
+            let v = match view {
+                DeskView::Ok(v) => Value::try_from(v).map_err(serde::ser::Error::custom)?,
+                DeskView::Broken { raw, .. } => raw.clone(),
+            };
+            t.insert(part.key().to_string(), v);
+        }
+        t.serialize(s)
+    }
+}
+
+/// A part view, or why it can't be used.
+fn read_part(part: DeskPart, raw: Value) -> DeskView {
+    let broken = |reason: String| DeskView::Broken { raw: raw.clone(), reason };
+    // Read leniently (the trait, not the strict reader the remote derive gives `View`), so the
+    // reason can name the key at fault.
+    let view = match <View as Deserialize>::deserialize(raw.clone()) {
+        Ok(v) => v,
+        Err(e) => return broken(e.message().trim().to_string()),
+    };
+    if let Some((k, u)) = view.unread.iter().next() {
+        return broken(format!("“{k}”: {}", u.reason));
+    }
+    let mut problem = None;
+    for e in &view.elements {
+        e.for_each_nested(&mut |x| {
+            if problem.is_some() {
+                return;
+            }
+            problem = match x {
+                Element::Unknown { reason, .. } => Some(reason.clone()),
+                _ if !allow::allowed(ViewRef::Desktop(part), x.kind()) => {
+                    Some(format!("a {} can't be used in a desktop view", x.kind()))
+                }
+                _ => x.common().unread.iter().next().map(|(k, u)| format!("“{k}” on a {}: {}", x.kind(), u.reason)),
+            };
+        });
+    }
+    match problem {
+        Some(reason) => broken(reason),
+        None => DeskView::Ok(view),
+    }
+}
 
 /// `[desktop.frame]`: where the window's regions are. A region left out is where Lodestar
 /// puts it; sizes are in points.

@@ -78,3 +78,18 @@ fn what_cant_be_read_is_listed_with_its_reason() {
     assert_eq!(named.key, None);
     assert!(named.reason.contains("isn't valid text"));
 }
+
+#[test]
+fn a_theme_whose_desktop_views_are_broken_is_still_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("desk");
+    std::fs::create_dir(&d).unwrap();
+    std::fs::write(
+        d.join("theme.toml"),
+        "[theme]\nname = \"Desk\"\n[[desktop.views.page.elements]]\ntype = \"hologram\"\n[desktop.views.row]\nelements = 5\n",
+    )
+    .unwrap();
+    let (found, unreadable) = scan(dir.path());
+    assert_eq!(keys(&found), ["desk"]);
+    assert!(unreadable.is_empty());
+}

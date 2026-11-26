@@ -29,7 +29,7 @@
 
 pub mod bundled;
 
-use super::{Element, TextStyle, Theme, View};
+use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{FontData, FontDefinitions, FontFamily};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -414,6 +414,11 @@ fn theme_element_fonts(t: &Theme, out: &mut Vec<String>) {
     view_fonts(&f.games, out);
     for d in f.details.iter().chain(&f.home) {
         view_fonts(d, out);
+    }
+    for part in DeskPart::ALL {
+        if let Some(v) = f.desktop.views.get(part) {
+            view_fonts(v, out);
+        }
     }
     for o in f.overrides.values().chain(f.variants.values()) {
         for m in [&o.collections, &o.games, &o.details, &o.home] {
@@ -874,6 +879,25 @@ style = { font = "fonts/nested.ttf" }
         let mut out = vec![];
         table_fonts(&tbl, &mut out);
         assert_eq!(out, ["o.ttf"]);
+    }
+
+    #[test]
+    fn a_font_named_only_in_a_desktop_view_is_found() {
+        let file = ThemeFile::parse(
+            r#"
+[theme]
+format = 2
+[[desktop.views.page.elements]]
+type = "box"
+children = [
+    { type = "text", text = "x", style = { font = "fonts/page.ttf" } },
+]
+"#,
+        )
+        .unwrap();
+        let mut out = vec![];
+        theme_element_fonts(&theme("t", file, None), &mut out);
+        assert_eq!(out, ["fonts/page.ttf"]);
     }
 
     #[test]

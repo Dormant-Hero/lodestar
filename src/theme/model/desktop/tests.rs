@@ -1,7 +1,7 @@
-use crate::theme::model::{Element, ThemeFile};
-use toml::Table;
+use super::*;
+use crate::theme::model::{BoxLayout, ThemeFile};
 
-const FRAME: &str = r##"
+const DESK: &str = r##"
 [theme]
 name = "Desk"
 format = 2
@@ -28,19 +28,95 @@ hover = { fill = "#3a3a3a" }
 width = 8
 thumb = "#ffffff40"
 glimmer = "soon"
+
+[desktop.views.page]
+
+[[desktop.views.page.elements]]
+type = "box"
+id = "page"
+layout = "grid"
+row_sizes = ["auto", "*", { size = "*", min = 200, max = 600, share = "facts" }]
+column_sizes = [120, "2*"]
+gap = 8
+background = "#00000080"
+shadow = { color = "#00000088", blur = 18, offset = [0, 4] }
+clip = true
+
+[[desktop.views.page.elements.children]]
+type = "scroll"
+id = "body"
+cell = [1, 0, 1, 2]
+children = [
+    { type = "text", id = "title", text = "{game.name}", halign = "stretch" },
+    { type = "slot", id = "play", slot = "play", width = "auto" },
+]
+
+[[desktop.views.page.elements.children]]
+type = "box"
+id = "genres"
+layout = "wrap"
+repeat = "{game.genres}"
+children = [
+    { type = "text", id = "chip", text = "{each}", action = "filter:genre:{each}", tooltip = "Show {each} games" },
+]
+
+[desktop.views.tile]
+
+[[desktop.views.tile.elements]]
+type = "hologram"
+
+[desktop.views.title_bar]
+note = "a part of a newer Lodestar"
 "##;
 
 #[test]
-fn every_frame_and_control_key_reads_and_survives_a_save() {
-    let t = ThemeFile::parse(FRAME).unwrap();
+fn every_desktop_key_reads_and_survives_a_save() {
+    let t = ThemeFile::parse(DESK).unwrap();
     let d = &t.desktop;
     assert!(d.background_image);
     assert_eq!(d.frame.strip.as_ref().and_then(|s| s.width), Some(44.0));
     assert_eq!(d.frame.topbar.as_ref().and_then(|s| s.overlay), Some(true));
     assert_eq!(d.controls["button"].corner_radius, Some(4.0));
     assert!(d.controls["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
+    let page = d.views.get(DeskPart::Page).expect("the page reads");
+    let Element::Box { keys, children, .. } = &page.elements[0] else { panic!("{:?}", page.elements[0]) };
+    assert_eq!(keys.layout, BoxLayout::Grid);
+    assert_eq!(keys.row_sizes.len(), 3);
+    assert!(matches!(&children[0], Element::Scroll { children, .. } if children.len() == 2));
+    assert!(matches!(&children[1], Element::Box { keys, .. } if keys.repeat.as_deref() == Some("{game.genres}")));
     let back = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(back, t);
+}
+
+#[test]
+fn a_broken_part_falls_back_alone_and_is_written_back_as_it_was() {
+    let t = ThemeFile::parse(DESK).unwrap();
+    match &t.desktop.views.parts[&DeskPart::Tile] {
+        DeskView::Broken { reason, .. } => assert!(reason.contains("hologram"), "{reason}"),
+        v => panic!("{v:?}"),
+    }
+    assert!(t.desktop.views.get(DeskPart::Tile).is_none());
+    assert!(t.desktop.views.get(DeskPart::Page).is_some(), "the other parts are used");
+    let text = t.to_theme_toml(None).unwrap();
+    let back: Table = toml::from_str(&text).unwrap();
+    let views = &back["desktop"]["views"];
+    assert_eq!(views["tile"]["elements"][0]["type"].as_str(), Some("hologram"));
+    assert_eq!(views["title_bar"]["note"].as_str(), Some("a part of a newer Lodestar"));
+}
+
+#[test]
+fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
+    for (part, reason) in [
+        ("[[desktop.views.row.elements]]\ntype = \"text\"\nmax_lines = \"two\"\n", "max_lines"),
+        ("[[desktop.views.row.elements]]\ntype = \"carousel\"\n", "carousel"),
+        ("[desktop.views.row]\nviewbox = \"wide\"\n", "viewbox"),
+    ] {
+        let t = ThemeFile::parse(&format!("[theme]\nformat = 2\n{part}")).unwrap();
+        match &t.desktop.views.parts[&DeskPart::Row] {
+            DeskView::Broken { reason: r, .. } => assert!(r.contains(reason), "{r}"),
+            v => panic!("{v:?}"),
+        }
+    }
 }
 
 #[test]
@@ -57,4 +133,69 @@ fn boxes_stay_out_of_controller_screens_for_now() {
     }
     let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(back["games"]["elements"][0]["type"].as_str(), Some("box"));
+}
+
+/// A box tree `depth` boxes deep, each box holding one text and the next box.
+fn deep_page(depth: usize) -> String {
+    let mut s = String::from("[theme]\nformat = 2\n");
+    let mut path = String::from("desktop.views.page.elements");
+    for d in 0..depth {
+        s.push_str(&format!("\n[[{path}]]\ntype = \"box\"\nid = \"b{d}\"\n"));
+        path.push_str(".children");
+        s.push_str(&format!("\n[[{path}]]\ntype = \"text\"\nid = \"t{d}\"\ntext = \"level {d}\"\n"));
+    }
+    s
+}
+
+#[test]
+fn a_twenty_deep_box_tree_round_trips() {
+    let t = ThemeFile::parse(&deep_page(20)).unwrap();
+    let mut depth = 0;
+    let mut el = &t.desktop.views.get(DeskPart::Page).unwrap().elements[0];
+    while let Element::Box { children, .. } = el {
+        depth += 1;
+        match children.iter().find(|c| matches!(c, Element::Box { .. })) {
+            Some(next) => el = next,
+            None => break,
+        }
+    }
+    assert_eq!(depth, 20);
+    let text = t.to_theme_toml(None).unwrap();
+    assert_eq!(ThemeFile::parse(&text).unwrap(), t);
+    // One header level per box.
+    let deepest = text.lines().filter(|l| l.starts_with("[[")).map(|l| l.matches(".children").count()).max();
+    assert_eq!(deepest, Some(19));
+}
+
+#[test]
+fn a_page_the_size_of_a_rich_theme_stays_readable() {
+    // About 300 nodes: 30 sections, each a box with a title row and a wrap of eight chips.
+    let mut s =
+        String::from("[theme]\nformat = 2\n\n[[desktop.views.page.elements]]\ntype = \"scroll\"\nid = \"page\"\n");
+    for i in 0..30 {
+        s.push_str(&format!(
+            "\n[[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"section{i}\"\nlayout = \"stack\"\n"
+        ));
+        s.push_str(&format!(
+            "\n[[desktop.views.page.elements.children.children]]\ntype = \"text\"\nid = \"head{i}\"\ntext = \"Section {i}\"\n"
+        ));
+        s.push_str(&format!("\n[[desktop.views.page.elements.children.children]]\ntype = \"box\"\nid = \"chips{i}\"\nlayout = \"wrap\"\nchildren = [\n"));
+        for c in 0..8 {
+            s.push_str(&format!("    {{ type = \"text\", id = \"c{i}-{c}\", text = \"{{game.name}} {c}\" }},\n"));
+        }
+        s.push_str("]\n");
+    }
+    let t = ThemeFile::parse(&s).unwrap();
+    let mut nodes = 0;
+    t.desktop.views.get(DeskPart::Page).unwrap().elements[0].for_each_nested(&mut |_| nodes += 1);
+    assert_eq!(nodes, 1 + 30 * 11);
+    let text = t.to_theme_toml(None).unwrap();
+    assert_eq!(ThemeFile::parse(&text).unwrap(), t);
+    let deepest = text.lines().filter(|l| l.starts_with("[[")).map(|l| l.matches('.').count()).max().unwrap_or(0);
+    eprintln!(
+        "rich page: {nodes} nodes, {} bytes, {} lines, deepest header {deepest} parts",
+        text.len(),
+        text.lines().count()
+    );
+    assert!(deepest <= 6, "{deepest}");
 }

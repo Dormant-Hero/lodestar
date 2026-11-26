@@ -183,15 +183,25 @@ fn prune_against(t: &mut Table, def: &Table, top: bool) {
 
 fn tidy_root(t: &mut Table) {
     t.iter_mut().map(|(_, v)| v).for_each(super::lenient::shorten_floats);
-    for view in VIEWS {
-        if let Some(Value::Table(vt)) = t.get_mut(view)
-            && let Some(Value::Array(els)) = vt.get_mut("elements")
-        {
+    let prune_view = |vt: &mut Table| {
+        if let Some(Value::Array(els)) = vt.get_mut("elements") {
             for e in els.iter_mut() {
                 if let Value::Table(et) = e {
                     prune_element(et);
                 }
             }
+        }
+    };
+    for view in VIEWS {
+        if let Some(Value::Table(vt)) = t.get_mut(view) {
+            prune_view(vt);
+        }
+    }
+    if let Some(Value::Table(parts)) =
+        t.get_mut("desktop").and_then(Value::as_table_mut).and_then(|d| d.get_mut("views"))
+    {
+        for vt in parts.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
+            prune_view(vt);
         }
     }
     // Empty per-view tables of overrides / variants / layouts, and empty sets.
@@ -253,10 +263,12 @@ enum Ctx {
     Element,
     PatchSet,
     Patch,
-    /// `[desktop]`: its `frame` and `controls` get sections of their own.
+    /// `[desktop]`: its `frame`, `controls` and `views` get sections of their own.
     Desktop,
     /// A table whose every entry is a section of plain keys (`[desktop.controls.<name>]`).
     Entries,
+    /// `[desktop.views]`: every part is a view.
+    DeskViews,
     /// Everything inline.
     Flat,
 }
@@ -306,9 +318,9 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
         match ctx {
             Ctx::View => k == "elements" && is_table_array(v),
             Ctx::Element => NESTED.contains(&k) && is_table_array(v) && !(leaf_box && k == "children"),
-            Ctx::PatchSet | Ctx::Entries => matches!(v, Value::Table(_)),
+            Ctx::PatchSet | Ctx::Entries | Ctx::DeskViews => matches!(v, Value::Table(_)),
             Ctx::Patch => VIEWS.contains(&k) && matches!(v, Value::Table(_)),
-            Ctx::Desktop => matches!(k, "frame" | "controls") && matches!(v, Value::Table(_)),
+            Ctx::Desktop => matches!(k, "frame" | "controls" | "views") && matches!(v, Value::Table(_)),
             Ctx::Flat => false,
         }
     };
@@ -344,8 +356,13 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
                 emit_section(out, &p, sub, next, false);
             }
             (Ctx::Patch | Ctx::Entries, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Flat, false),
+            (Ctx::DeskViews, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::View, false),
             (Ctx::Desktop, Value::Table(sub)) => {
-                let next = if k.as_str() == "controls" { Ctx::Entries } else { Ctx::Flat };
+                let next = match k.as_str() {
+                    "controls" => Ctx::Entries,
+                    "views" => Ctx::DeskViews,
+                    _ => Ctx::Flat,
+                };
                 emit_section(out, &p, sub, next, false);
             }
             _ => {}
