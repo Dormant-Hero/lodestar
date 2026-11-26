@@ -20,7 +20,9 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 use toml::{Table, Value};
 
-const ROOT_ORDER: [&str; 15] = [
+/// Every section of the format, in the order they are written. Sections a later Lodestar adds
+/// to the model already have their place, so they never change where the others go.
+const ROOT_ORDER: [&str; 32] = [
     "theme",
     "palette",
     "fonts",
@@ -28,19 +30,39 @@ const ROOT_ORDER: [&str; 15] = [
     "collection_art",
     "sounds",
     "music",
+    "sound_effects",
+    "music_level",
+    "vars",
+    "options",
+    "strings",
+    "picks",
+    "console_data",
+    "components",
+    "element_styles",
+    "text_styles",
+    "motions",
+    "screen_transitions",
+    "transition_profiles",
     "desktop",
+    "controller",
     "collections",
     "games",
     "details",
     "home",
+    "status",
     "variants",
     "aspects",
     "overrides",
+    "layers",
+    "text_sizes",
 ];
 
-const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
-/// Sections whose entries are `CollectionOverride`s.
-const PATCH_SETS: [&str; 3] = ["overrides", "variants", "aspects"];
+const VIEWS: [&str; 5] = ["collections", "games", "details", "home", "status"];
+/// Sections whose entries patch views (`[<set>.<name>.<view>]`).
+const PATCH_SETS: [&str; 5] = ["overrides", "variants", "aspects", "layers", "text_sizes"];
+/// Sections whose entries are tables of plain keys, each written as its own section.
+const ENTRY_SETS: [&str; 8] =
+    ["color_schemes", "collection_art", "strings", "console_data", "picks", "motions", "element_styles", "text_styles"];
 /// Element keys written first, in this order.
 const ELEMENT_FIRST: [&str; 10] =
     ["type", "name", "id", "visible", "visible_if", "hidden_if", "z", "pos", "size", "origin"];
@@ -267,6 +289,14 @@ enum Ctx {
     Entries,
     /// `[desktop.views]`: every part is a view.
     DeskViews,
+    /// `[options]`: every entry a section, its `patch` a set of patches by choice.
+    Options,
+    OptionEntry,
+    /// `[components]`: every entry an element.
+    Components,
+    /// `[transition_profiles]`: every entry a section, then its `moments` table.
+    Profiles,
+    Profile,
     /// Everything inline.
     Flat,
 }
@@ -276,26 +306,43 @@ fn emit_root(t: &Table) -> String {
     // Plain values first: they belong to the root only before any [section].
     let mut keys: Vec<&String> = t.keys().collect();
     keys.sort_by_key(|k| (ROOT_ORDER.iter().position(|r| r == k).unwrap_or(ROOT_ORDER.len()), (*k).clone()));
+    let blocks = |k: &str| k == "music_level" && is_table_array(&t[k]);
     for k in &keys {
-        if !matches!(t[k.as_str()], Value::Table(_)) {
+        if !matches!(t[k.as_str()], Value::Table(_)) && !blocks(k) {
             inline(&mut out, k, &t[k.as_str()]);
         }
     }
     for k in &keys {
-        if let Value::Table(sub) = &t[k.as_str()] {
-            let ctx = if VIEWS.contains(&k.as_str()) {
-                Ctx::View
-            } else if PATCH_SETS.contains(&k.as_str()) || matches!(k.as_str(), "color_schemes" | "collection_art") {
-                Ctx::PatchSet
-            } else if k.as_str() == "desktop" {
-                Ctx::Desktop
-            } else {
-                Ctx::Flat
-            };
-            emit_section(&mut out, &[k.as_str()], sub, ctx, false);
+        match &t[k.as_str()] {
+            Value::Table(sub) => emit_section(&mut out, &[k.as_str()], sub, root_ctx(k), false),
+            Value::Array(a) if blocks(k) => {
+                for b in a.iter().filter_map(Value::as_table) {
+                    emit_section(&mut out, &[k.as_str()], b, Ctx::Flat, true);
+                }
+            }
+            _ => {}
         }
     }
     out
+}
+
+/// How a top-level section is laid out.
+fn root_ctx(k: &str) -> Ctx {
+    if VIEWS.contains(&k) {
+        Ctx::View
+    } else if PATCH_SETS.contains(&k) {
+        Ctx::PatchSet
+    } else if ENTRY_SETS.contains(&k) {
+        Ctx::Entries
+    } else {
+        match k {
+            "desktop" | "controller" => Ctx::Desktop,
+            "options" => Ctx::Options,
+            "components" => Ctx::Components,
+            "transition_profiles" => Ctx::Profiles,
+            _ => Ctx::Flat,
+        }
+    }
 }
 
 fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: bool) {
@@ -316,7 +363,11 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
         match ctx {
             Ctx::View => k == "elements" && is_table_array(v),
             Ctx::Element => NESTED.contains(&k) && is_table_array(v) && !(leaf_box && k == "children"),
-            Ctx::PatchSet | Ctx::Entries | Ctx::DeskViews => matches!(v, Value::Table(_)),
+            Ctx::PatchSet | Ctx::Entries | Ctx::DeskViews | Ctx::Options | Ctx::Components | Ctx::Profiles => {
+                matches!(v, Value::Table(_))
+            }
+            Ctx::OptionEntry => k == "patch" && matches!(v, Value::Table(_)),
+            Ctx::Profile => k == "moments" && matches!(v, Value::Table(_)),
             Ctx::Patch => VIEWS.contains(&k) && matches!(v, Value::Table(_)),
             Ctx::Desktop => matches!(k, "frame" | "controls" | "views") && matches!(v, Value::Table(_)),
             Ctx::Flat => false,
@@ -345,15 +396,14 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
                     }
                 }
             }
-            (Ctx::PatchSet, Value::Table(sub)) => {
-                let next = if matches!(path.first(), Some(&"color_schemes" | &"collection_art")) {
-                    Ctx::Flat
-                } else {
-                    Ctx::Patch
-                };
-                emit_section(out, &p, sub, next, false);
+            (Ctx::PatchSet, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Patch, false),
+            (Ctx::Patch | Ctx::Entries | Ctx::Profile, Value::Table(sub)) => {
+                emit_section(out, &p, sub, Ctx::Flat, false)
             }
-            (Ctx::Patch | Ctx::Entries, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Flat, false),
+            (Ctx::Options, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::OptionEntry, false),
+            (Ctx::OptionEntry, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::PatchSet, false),
+            (Ctx::Components, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Element, false),
+            (Ctx::Profiles, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Profile, false),
             (Ctx::DeskViews, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::View, false),
             (Ctx::Desktop, Value::Table(sub)) => {
                 let next = match k.as_str() {
@@ -479,6 +529,63 @@ opacity = 0.5
         // The tidy form, not the serializer's fallback.
         assert!(!text.contains("rotation = "), "{text}");
         assert_eq!(ThemeFile::parse(&text).unwrap(), t);
+    }
+
+    #[test]
+    fn sections_a_later_lodestar_adds_are_written_in_their_place_and_shape() {
+        // This Lodestar's model doesn't hold these yet; they are carried over, and laid out the
+        // way the format writes them.
+        let src = r##"
+[[music_level]]
+at = 0.5
+[text_sizes.Large.games.title]
+style = { font_size = 0.07 }
+[transition_profiles.soft]
+ms = 300
+moments = { enter = "fade" }
+[components.hdr]
+type = "box"
+children = [{ type = "text", text = "{game.name}" }]
+[options.blur]
+type = "choice"
+patch = { on = { games = { bg = { blur = 8 } } } }
+[strings.de]
+play = "Spielen"
+[vars]
+gap = 12
+[[games.elements]]
+type = "image"
+id = "bg"
+[theme]
+name = "Later"
+"##;
+        let raw: Table = toml::from_str(src).unwrap();
+        let t = ThemeFile::parse(src).unwrap();
+        let text = t.to_theme_toml(Some(&raw)).unwrap();
+        let headers: Vec<&str> = text.lines().filter(|l| l.starts_with('[')).collect();
+        let order = |h: &str| headers.iter().position(|x| *x == h).unwrap_or_else(|| panic!("{h}\n{text}"));
+        let expected = [
+            "[theme]",
+            "[[music_level]]",
+            "[vars]",
+            "[options.blur]",
+            "[options.blur.patch.on.games]",
+            "[strings.de]",
+            "[components.hdr]",
+            "[transition_profiles.soft]",
+            "[transition_profiles.soft.moments]",
+            "[[games.elements]]",
+            "[text_sizes.Large.games]",
+        ];
+        for pair in expected.windows(2) {
+            assert!(order(pair[0]) < order(pair[1]), "{} before {}\n{text}", pair[0], pair[1]);
+        }
+        assert!(text.contains("[strings.de]\nplay = \"Spielen\""), "{text}");
+        assert!(text.contains("[components.hdr]\ntype = \"box\"\nchildren = [\n"), "{text}");
+        let back: Table = toml::from_str(&text).unwrap();
+        for k in ["music_level", "text_sizes", "transition_profiles", "components", "options", "strings", "vars"] {
+            assert_eq!(back[k], raw[k], "{k}");
+        }
     }
 
     #[test]
