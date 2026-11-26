@@ -137,14 +137,28 @@ fn a_grant_asked_for_before_any_scan_is_the_first_runs() {
 
 #[test]
 fn a_record_that_cant_be_read_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
     let h = Home::new();
     h.assign(&[]);
     let path = record_path(&h.themes);
-    std::fs::remove_file(&path).unwrap();
-    std::fs::create_dir(&path).unwrap();
     h.folder("row", &[(IMPORT_RECORD, "playnite_id = \"Row_1\"\n")]);
+    // Damaged: the next scan sets it aside for the player, so a grant written into it now
+    // would be lost with it.
+    let damaged = "this is = = not toml";
+    std::fs::write(&path, damaged).unwrap();
     grant_import(&h.themes, "row", "Row_1");
-    assert!(path.is_dir());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+    // Unreadable: it holds grants we can't see, and writing what we can see over them would
+    // lose the rest.
+    let held = "[folders]\n\n[grants]\nother = \"other-1\"\n";
+    std::fs::write(&path, held).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_to_string(&path).is_ok() {
+        return; // this user reads it whatever the mode says, so there is nothing to try
+    }
+    grant_import(&h.themes, "row", "Row_1");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), held);
 }
 
 #[test]
