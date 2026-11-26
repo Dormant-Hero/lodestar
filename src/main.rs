@@ -71,6 +71,7 @@ fn main() {
 
     let paths = Paths::detect();
     paths.ensure();
+    theme::identities::start(&paths);
     let config = Config::load(&paths.config_file());
     // Session-only overrides: never written back to config.toml.
     opts.windowed = windowed || opts.screenshot.is_some();

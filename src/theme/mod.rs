@@ -116,8 +116,9 @@ impl ThemeManager {
         let (found, unreadable) = match folders::scan(&self.themes_dir) {
             Ok(both) => both,
             // No themes folder yet, or not any more: nothing is installed, and nothing is
-            // decided. A fresh install and a folder that has gone away with its themes in it look
-            // alike here, so even the first run waits for a listing that has the folder.
+            // decided. A folder that has gone away with its themes in it looks like none at all,
+            // so an older install's first run waits for a listing that has the folder (a new
+            // install's record was written at start).
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.infos = infos;
                 self.unreadable = vec![];

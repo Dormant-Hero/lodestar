@@ -188,6 +188,20 @@ fn note(rec: &Record, f: &Folder, e: &Entry) -> Option<String> {
     })
 }
 
+/// Run at every start, before any theme folder is listed. A new install (Lodestar has no library
+/// here yet) starts its record empty at once: only an older Lodestar that ran here can have
+/// left imports without grants, and whatever is put into the themes folder from now on, a
+/// shared .zip or a folder copied in by hand, is nobody's import, whatever records it carries.
+pub fn start(paths: &crate::config::Paths) {
+    let path = record_path(&paths.themes_dir());
+    let _guard = LOCK.lock();
+    if !paths.db_file().exists()
+        && std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        write(&path, &Record::default());
+    }
+}
+
 /// No record yet (an import or a query from the command line before the window ever opened): the
 /// grants older versions' imports get on the first run have to be written before anything reads
 /// or adds to them. A themes folder that can't be listed decides nothing, so the record stays

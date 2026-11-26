@@ -457,6 +457,40 @@ fn a_new_theme_or_an_added_zip_makes_the_themes_folder() {
 }
 
 #[test]
+fn a_zip_added_on_a_new_install_is_never_taken_for_an_import() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::config::Paths {
+        home: home.path().join("home"),
+        config_dir: home.path().join("config"),
+        data_dir: home.path().join("data"),
+        cache_dir: home.path().join("cache"),
+    };
+    let themes = paths.themes_dir();
+    paths.ensure();
+    crate::theme::identities::start(&paths);
+    let mut list = ThemeManager::new(themes.clone());
+    // A shared theme carrying every record an import has, one naming a folder elsewhere.
+    let elsewhere = home.path().join("private");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("theme.yaml"), b"Id: Private_1\nName: Private\n").unwrap();
+    let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Row_1\"\n", elsewhere.display());
+    let zip = home.path().join("row.zip");
+    write_zip(
+        &zip,
+        &[
+            ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
+            ("row/playnite-import.toml", record.as_bytes(), true),
+            ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+        ],
+    );
+    let imp = super::zip::import(&zip, &themes).unwrap();
+    list.refresh();
+    let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
+    assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "{info:?}");
+    assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
+}
+
+#[test]
 fn a_theme_exported_as_zip_imports_as_a_new_theme() {
     let dir = themes_dir();
     let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "Zip me", "").unwrap();

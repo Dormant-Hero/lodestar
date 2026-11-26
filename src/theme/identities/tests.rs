@@ -29,6 +29,23 @@ impl Home {
     }
 }
 
+/// Folders laid out as the app's, for tests that start the way the app does.
+fn app_paths(root: &Path) -> crate::config::Paths {
+    crate::config::Paths {
+        home: root.join("home"),
+        config_dir: root.join("config"),
+        data_dir: root.join("data"),
+        cache_dir: root.join("cache"),
+    }
+}
+
+/// One start of the app: the folders it makes, the record, then the theme list.
+fn app_start(paths: &crate::config::Paths) -> crate::theme::ThemeManager {
+    paths.ensure();
+    start(paths);
+    crate::theme::ThemeManager::new(paths.themes_dir())
+}
+
 fn id(m: &HashMap<String, Decided>, key: &str) -> String {
     m[key].identity.clone()
 }
@@ -137,16 +154,21 @@ fn a_grant_asked_for_before_any_scan_is_the_first_runs() {
 
 #[test]
 fn the_first_run_waits_for_the_themes_folder() {
-    // Updated from 0.18 on a day the themes folder was away: that start has nothing to list,
-    // and the folders 0.18 imported still get their grants when it is back.
-    let h = Home::new();
-    h.folder("aniki", &[IMPORT, ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n")]);
-    let away = h.themes.with_file_name("themes-away");
-    std::fs::rename(&h.themes, &away).unwrap();
-    crate::theme::ThemeManager::new(h.themes.clone());
-    assert!(!record_path(&h.themes).exists(), "a start without the folder decides nothing");
-    std::fs::rename(&away, &h.themes).unwrap();
-    let m = crate::theme::ThemeManager::new(h.themes.clone());
+    // Updated from 0.18, which had a library, on a day the themes folder was away: that start
+    // has nothing to list, and the folders 0.18 imported still get their grants when it is back.
+    let root = tempfile::tempdir().unwrap();
+    let paths = app_paths(root.path());
+    let themes = paths.themes_dir();
+    std::fs::create_dir_all(themes.join("aniki")).unwrap();
+    std::fs::write(themes.join("aniki").join(IMPORT.0), IMPORT.1).unwrap();
+    std::fs::write(themes.join("aniki/theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+    std::fs::write(paths.db_file(), b"").unwrap();
+    let away = themes.with_file_name("themes-away");
+    std::fs::rename(&themes, &away).unwrap();
+    app_start(&paths);
+    assert!(!record_path(&themes).exists(), "a start without the folder decides nothing");
+    std::fs::rename(&away, &themes).unwrap();
+    let m = app_start(&paths);
     assert!(m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-lite-1f2e"));
 }
 
@@ -231,24 +253,17 @@ fn a_damaged_record_is_set_aside_without_first_run_grants() {
 #[test]
 fn a_themes_folder_that_cant_be_read_leaves_the_record_alone() {
     // A themes folder that can't be listed says nothing about the themes in it, so every
-    // identity and every import grant has to survive it. Each start is the app's own: the
-    // folders it makes, then the theme list.
+    // identity and every import grant has to survive it. Each start is the app's own, on a
+    // home 0.18 left (a library and an import).
     let root = tempfile::tempdir().unwrap();
-    let paths = crate::config::Paths {
-        home: root.path().join("home"),
-        config_dir: root.path().join("config"),
-        data_dir: root.path().join("data"),
-        cache_dir: root.path().join("cache"),
-    };
-    let start = || {
-        paths.ensure();
-        crate::theme::ThemeManager::new(paths.themes_dir())
-    };
+    let paths = app_paths(root.path());
+    let start = || app_start(&paths);
     let themes = paths.themes_dir();
     let aniki = themes.join("aniki");
     std::fs::create_dir_all(&aniki).unwrap();
     std::fs::write(aniki.join(IMPORT.0), IMPORT.1).unwrap();
     std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+    std::fs::write(paths.db_file(), b"").unwrap();
     start();
     let record = record_path(&themes);
     let written = std::fs::read(&record).unwrap();

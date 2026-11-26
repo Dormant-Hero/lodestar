@@ -705,13 +705,21 @@ fn an_import_makes_the_themes_folder() {
 #[test]
 fn a_clone_carrying_import_records_is_never_treated_as_an_import() {
     let home = tempfile::tempdir().unwrap();
-    let themes = home.path().join("themes");
+    let paths = crate::config::Paths {
+        home: home.path().join("home"),
+        config_dir: home.path().join("config"),
+        data_dir: home.path().join("data"),
+        cache_dir: home.path().join("cache"),
+    };
+    let themes = paths.themes_dir();
     let src = tempfile::tempdir().unwrap();
     row_theme(src.path());
-    // A fresh install whose player opened the themes folder from Add-ons to put a theme in.
-    ThemeManager::new(themes.clone()).create_folder().unwrap();
-    // A clone named like the import would be, with every record an import has and a record
-    // pointing at a folder elsewhere on the disk.
+    // A fresh install's first start, which makes no themes folder.
+    paths.ensure();
+    crate::theme::identities::start(&paths);
+    ThemeManager::new(themes.clone());
+    // Then the player makes the folder by hand and puts a clone in, named like the import would
+    // be, with every record an import has and a record pointing at a folder elsewhere on the disk.
     let clone = themes.join("console-row");
     let elsewhere = home.path().join("private");
     write(&elsewhere, "theme.yaml", b"Id: Private_1\nName: Private\n");
