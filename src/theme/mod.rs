@@ -111,12 +111,7 @@ impl ThemeManager {
             })
             .collect();
         let (found, unreadable) = folders::scan(&self.themes_dir);
-        let list: Vec<identities::Folder> = found
-            .iter()
-            .map(|f| identities::Folder { key: &f.key, claim: &f.meta.id, origin: &f.meta.origin })
-            .collect();
-        let keep: Vec<String> = unreadable.iter().filter_map(|u| u.key.clone()).collect();
-        let mut assigned = identities::assign(&self.themes_dir, &list, &keep);
+        let mut assigned = identities::assign_scanned(&self.themes_dir, &found, &unreadable);
         self.identities_rebuilt |= assigned.rebuilt;
         let mut user: Vec<ThemeInfo> = found
             .into_iter()

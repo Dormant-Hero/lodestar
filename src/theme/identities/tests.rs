@@ -109,6 +109,31 @@ fn after_the_first_run_records_in_a_folder_grant_nothing() {
 }
 
 #[test]
+fn an_import_before_any_scan_keeps_the_first_runs_grants() {
+    // Updated from 0.18 and importing from the command line before the app ever ran: the
+    // themes 0.18 imported must still get their grants.
+    let h = Home::new();
+    let header = ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n");
+    h.folder("aniki", &[IMPORT, header]);
+    h.folder("row", &[(IMPORT_RECORD, "playnite_id = \"Row_1\"\n"), header]);
+    grant_import(&h.themes, "row", "Row_1");
+    assert_eq!(import_grant(&h.themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
+    assert_eq!(import_grant(&h.themes, "row").as_deref(), Some("row-1"));
+}
+
+#[test]
+fn a_record_that_cant_be_read_is_not_written_over() {
+    let h = Home::new();
+    h.assign(&[]);
+    let path = record_path(&h.themes);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    h.folder("row", &[(IMPORT_RECORD, "playnite_id = \"Row_1\"\n")]);
+    grant_import(&h.themes, "row", "Row_1");
+    assert!(path.is_dir());
+}
+
+#[test]
 fn a_claim_is_held_by_one_folder_and_follows_a_rename() {
     let h = Home::new();
     let night = "marko.night-shelf.k3v9qa";

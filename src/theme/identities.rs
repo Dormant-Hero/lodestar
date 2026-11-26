@@ -18,8 +18,8 @@
 //! folder is gone, so a renamed or reinstalled theme claims its id again. A folder whose
 //! theme.toml can't be read keeps its entry, so nobody else takes its identity meanwhile.
 
-use super::ident;
 use super::load::{RECORD_LIMIT, read_text};
+use super::{folders, ident};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -80,6 +80,14 @@ pub struct Assigned {
 
 fn record_path(themes_dir: &Path) -> PathBuf {
     themes_dir.parent().unwrap_or(themes_dir).join(FILE)
+}
+
+/// `assign` for what the scan of the themes folder found (folders.rs).
+pub fn assign_scanned(themes_dir: &Path, found: &[folders::Found], unreadable: &[folders::Unreadable]) -> Assigned {
+    let list: Vec<Folder> =
+        found.iter().map(|f| Folder { key: &f.key, claim: &f.meta.id, origin: &f.meta.origin }).collect();
+    let keep: Vec<String> = unreadable.iter().filter_map(|u| u.key.clone()).collect();
+    assign(themes_dir, &list, &keep)
 }
 
 /// Decide the identity of every folder found (`folders`), keeping the entries of folders that
@@ -183,15 +191,22 @@ pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
     if raw.is_empty() {
         return;
     }
-    let _guard = LOCK.lock();
     let path = record_path(themes_dir);
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        // No scan has run yet (an import from the command line): it grants the folders older
+        // versions imported only on the first run, so that has to come before this grant.
+        let (found, unreadable) = folders::scan(themes_dir);
+        assign_scanned(themes_dir, &found, &unreadable);
+    }
+    let _guard = LOCK.lock();
     let mut rec = match std::fs::read_to_string(&path) {
         Ok(text) => match parse(&text) {
             Some(r) => r,
             // The next scan sets it aside; a grant written into it now would be lost anyway.
             None => return,
         },
-        Err(_) => Record::default(),
+        // Never written over: the grants it holds would be lost.
+        Err(e) => return log::warn!("{}: {e}", path.display()),
     };
     rec.grants.insert(key.to_string(), raw);
     write(&path, &rec);
