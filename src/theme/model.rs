@@ -862,6 +862,14 @@ pub struct ThemeFile {
 }
 
 impl ThemeFile {
+    /// A controller screen's view, or a desktop part's when the theme has one it can use.
+    pub fn view_ref(&self, view: ViewRef) -> Option<&View> {
+        match view {
+            ViewRef::Controller(kind) => self.view(kind),
+            ViewRef::Desktop(part) => self.desktop.views.get(part),
+        }
+    }
+
     pub fn view(&self, kind: ViewKind) -> Option<&View> {
         match kind {
             ViewKind::Collections => Some(&self.collections),

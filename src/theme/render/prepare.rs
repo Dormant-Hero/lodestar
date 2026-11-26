@@ -122,18 +122,22 @@ pub fn prepare_view(
     coll: Option<&Collection>,
     variant: Option<&str>,
 ) -> Option<Prepared> {
-    prepare_view_for(file, kind, coll, variant, None)
+    prepare_view_for(file, kind.into(), coll, variant, None)
 }
 
 /// `prepare_view` with the layout for a screen shape (`ThemeFile::aspects` key) applied after
 /// the variant.
 pub fn prepare_view_for(
     file: &ThemeFile,
-    kind: ViewKind,
+    view: ViewRef,
     coll: Option<&Collection>,
     variant: Option<&str>,
     aspect: Option<&str>,
 ) -> Option<Prepared> {
+    // Variants, screen shapes and console looks patch the controller screens only, for now.
+    let ViewRef::Controller(kind) = view else {
+        return Some(Prepared::from_view(file.view_ref(view)?.clone(), None));
+    };
     let mut view = file.view(kind)?.clone();
     if let Some(v) = variant.and_then(|v| file.variants.get(v)) {
         apply_tables(&mut view, override_tables(v, kind));

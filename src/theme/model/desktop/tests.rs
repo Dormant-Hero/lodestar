@@ -199,3 +199,14 @@ fn a_page_the_size_of_a_rich_theme_stays_readable() {
     );
     assert!(deepest <= 6, "{deepest}");
 }
+
+#[test]
+fn view_refs_tell_game_pages_apart() {
+    assert!(ViewRef::Controller(ViewKind::Details).is_game_page());
+    assert!(ViewRef::Desktop(DeskPart::Panel).is_game_page());
+    assert!(!ViewRef::Desktop(DeskPart::Tile).is_game_page());
+    let t = ThemeFile::parse(DESK).unwrap();
+    assert!(t.view_ref(ViewRef::Desktop(DeskPart::Page)).is_some());
+    assert!(t.view_ref(ViewRef::Desktop(DeskPart::Tile)).is_none());
+    assert!(t.view_ref(ViewKind::Games.into()).is_some());
+}

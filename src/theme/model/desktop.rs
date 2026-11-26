@@ -74,6 +74,19 @@ pub enum ViewRef {
     Desktop(DeskPart),
 }
 
+impl From<ViewKind> for ViewRef {
+    fn from(k: ViewKind) -> ViewRef {
+        ViewRef::Controller(k)
+    }
+}
+
+impl ViewRef {
+    /// A view about one game, whose bindings show the game page's own answers.
+    pub fn is_game_page(self) -> bool {
+        matches!(self, ViewRef::Controller(ViewKind::Details) | ViewRef::Desktop(DeskPart::Page | DeskPart::Panel))
+    }
+}
+
 /// One `[desktop.views.<part>]` as it was read.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeskView {

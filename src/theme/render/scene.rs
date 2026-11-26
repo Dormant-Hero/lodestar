@@ -5,7 +5,7 @@
 use super::draw::Hint;
 use super::{Binder, CollectionItem};
 use crate::model::Game;
-use crate::theme::ViewKind;
+use crate::theme::{DeskPart, ViewKind, ViewRef};
 
 /// The focusable items a view shows.
 #[derive(Clone, Copy)]
@@ -87,4 +87,16 @@ pub struct SceneExtra<'a> {
     pub rail: Option<RailScene<'a>>,
     /// Name of the open rail section, for `{section.name}`.
     pub section: Option<&'a str>,
+    /// Drawing a part of the desktop window, not the controller screen `Scene::kind`.
+    pub desk: Option<DeskPart>,
+}
+
+impl Scene<'_> {
+    /// Which view is drawn.
+    pub fn view_ref(&self) -> ViewRef {
+        match self.extra.desk {
+            Some(part) => ViewRef::Desktop(part),
+            None => ViewRef::Controller(self.kind),
+        }
+    }
 }

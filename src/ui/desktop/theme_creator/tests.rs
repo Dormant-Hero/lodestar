@@ -255,7 +255,7 @@ size = [1.0, 0.7]
     assert_eq!(patch.len(), 2, "{patch:?}");
     assert_eq!(patch["style"]["font_size"].as_float().map(|v| v as f32), Some(0.08));
     // The renderer shows it with the variant.
-    let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games, None, Some("Big"), None).unwrap();
+    let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games.into(), None, Some("Big"), None).unwrap();
     assert_eq!(p.view.elements[0].common().pos, [0.1, 0.2]);
     // Editing again builds on the variant's version.
     ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity = 0.5).unwrap();

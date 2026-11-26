@@ -166,7 +166,7 @@ const SCROLL_CYCLES: f64 = 3.0;
 
 pub struct Renderer {
     sig: Option<(String, usize, Option<String>)>,
-    prepared: HashMap<(ViewKind, String), Arc<Prepared>>,
+    prepared: HashMap<(ViewRef, String), Arc<Prepared>>,
     exists: HashMap<PathBuf, bool>,
     states: HashMap<(ViewKind, usize), ElemState>,
     /// `rows` elements: horizontal scroll per row (keyed by the row's collection).
@@ -464,21 +464,22 @@ impl Renderer {
         }
     }
 
-    /// The view for (kind, collection), with overrides merged. None when the theme has no such
-    /// view (only `details` is optional).
+    /// The view for (view, collection), with overrides merged. None when the theme has no such
+    /// view (`details`, `home` and every desktop part are optional).
     pub fn prepare(
         &mut self,
         theme: &Theme,
-        kind: ViewKind,
+        view: impl Into<ViewRef>,
         coll: Option<&Collection>,
         variant: Option<&str>,
     ) -> Option<Arc<Prepared>> {
         self.check_sig(theme, variant);
-        let key = (kind, coll.map(Collection::key).unwrap_or_default());
+        let view = view.into();
+        let key = (view, coll.map(Collection::key).unwrap_or_default());
         if let Some(p) = self.prepared.get(&key) {
             return Some(p.clone());
         }
-        let p = Arc::new(prepare_view_for(&theme.file, kind, coll, variant, self.aspect_key.as_deref())?);
+        let p = Arc::new(prepare_view_for(&theme.file, view, coll, variant, self.aspect_key.as_deref())?);
         self.prepared.insert(key, p.clone());
         Some(p)
     }
@@ -549,7 +550,7 @@ impl Renderer {
             list: Some((scene.selected, scene.items.len())),
             section: scene.extra.section,
             focused: false,
-            page: scene.kind == ViewKind::Details,
+            page: scene.view_ref().is_game_page(),
             collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
         };
         let mut f = Frame {

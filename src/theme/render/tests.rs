@@ -189,6 +189,7 @@ fn renders_all_builtin_views_headless() {
                         focused: frame % 2 == 1,
                     }),
                     section: Some("Platforms"),
+                    desk: None,
                 };
                 let items = match kind {
                     ViewKind::Collections => Items::Collections(&colls),
