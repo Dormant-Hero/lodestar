@@ -573,16 +573,19 @@ opacity = 0.5
     }
 
     #[test]
-    fn a_format_marker_that_isnt_a_number_is_written_as_this_format() {
-        let src = newer_file("\"2\"");
-        let raw: Table = toml::from_str(&src).unwrap();
-        let t = ThemeFile::parse(&src).unwrap();
-        let text = t.to_theme_toml(Some(&raw)).unwrap();
-        assert!(!text.contains("rotation = "), "{text}");
-        assert!(!text.contains("format = \"2\""), "the string the model kept is gone: {text}");
-        let back: Table = toml::from_str(&text).unwrap();
-        assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
-        assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
+    fn a_format_marker_this_lodestar_cant_hold_is_written_as_this_format() {
+        // A string is an older file, which the upgrader stamps; a number too big for the model
+        // is left to the writer, which mustn't compare the save with the marker it couldn't read.
+        for marker in ["\"2\"", "4294967296"] {
+            let src = newer_file(marker);
+            let raw: Table = toml::from_str(&src).unwrap();
+            let t = ThemeFile::parse(&src).unwrap();
+            let text = t.to_theme_toml(Some(&raw)).unwrap();
+            assert!(!text.contains("rotation = "), "{text}");
+            let back: Table = toml::from_str(&text).unwrap();
+            assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
+            assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
+        }
     }
 
     #[test]

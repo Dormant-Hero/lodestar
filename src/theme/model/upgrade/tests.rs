@@ -177,6 +177,10 @@ fn the_marker_decides_whether_the_loader_rewrites_a_file() {
     let t = loaded(old);
     assert_eq!(ids(&t, "games"), ["title"]);
     assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
+    // So is a file that names an older format: the number decides, not whether it is there.
+    let t = loaded(&format!("[theme]\nformat = 1\n{old}"));
+    assert_eq!(ids(&t, "games"), ["title"]);
+    assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
     // A file this build saved names the current format, so the id rule leaves it alone: a
     // repeated id stays as the file wrote it and the creator's Check page reports it.
     let current = "[theme]\nformat = 2\n[[games.elements]]\ntype = \"text\"\nid = \"title\"\n\
