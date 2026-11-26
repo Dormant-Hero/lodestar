@@ -586,3 +586,28 @@ fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo()
     }));
     assert_eq!(gap_of(&d, "row1").as_deref(), Some("0.01"));
 }
+
+#[test]
+fn the_check_walks_past_an_unknown_element_without_entering_it() {
+    let src = r##"
+[[games.elements]]
+type = "stack"
+id = "tabs"
+[[games.elements.children]]
+type = "hologram"
+id = "future"
+visible_if = "{collection.key} == steam"
+[[games.elements.children.children]]
+type = "text"
+visible_if = "{collection.key} == gog"
+[[games.elements.children]]
+type = "text"
+id = "all"
+visible_if = "{collection.key} == all"
+"##;
+    let f = ThemeFile::parse(src).unwrap();
+    let found = validate::check(&f, None);
+    let unknown: Vec<_> = found.iter().filter(|x| x.text.contains("can't be read")).collect();
+    assert_eq!(unknown.len(), 1, "{found:#?}");
+    assert_eq!(unknown[0].at.as_ref().map(|(_, p)| p.clone()), Some(ElPath::top(0).child(ops::Nest::Children, 0)));
+}

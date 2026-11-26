@@ -514,3 +514,31 @@ fn the_hint_bar_names_the_tab_buttons_unless_the_theme_draws_them() {
     let (_d, st, ui) = tabs_setup(prompts);
     assert_eq!(lb(&ui, &st), None);
 }
+
+/// A game list whose stack holds an element of a kind this Lodestar doesn't know, with
+/// children of its own, beside a tab.
+const UNKNOWN_IN_A_STACK: &str = r##"
+[[games.elements]]
+type = "stack"
+id = "tabs"
+[[games.elements.children]]
+type = "hologram"
+id = "future"
+visible_if = "{collection.key} == steam"
+[[games.elements.children.children]]
+type = "text"
+visible_if = "{collection.key} == gog"
+[[games.elements.children]]
+type = "text"
+id = "all"
+visible_if = "{collection.key} == all"
+"##;
+
+#[test]
+fn an_unknown_element_is_a_leaf_to_the_tab_walker() {
+    let theme = crate::theme::ThemeFile::parse(UNKNOWN_IN_A_STACK).unwrap();
+    // What the unknown element holds isn't read, so its rule is no tab.
+    let keys = lists::theme_tab_keys(&theme);
+    assert!(keys.contains(&"all".to_string()) && !keys.contains(&"gog".to_string()), "{keys:?}");
+    assert!(!lists::theme_prompts_shoulders(&theme));
+}

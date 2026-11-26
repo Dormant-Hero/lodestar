@@ -407,3 +407,6 @@ fn nested_rows(
         element_row(ui, ch, &cp, sel, false, depth, pal, toggle, select);
     }
 }
+
+#[cfg(test)]
+mod tests;
