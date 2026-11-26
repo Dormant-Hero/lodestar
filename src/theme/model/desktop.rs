@@ -120,20 +120,33 @@ impl DesktopViews {
     }
 }
 
-impl<'de> Deserialize<'de> for DesktopViews {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let t = Table::deserialize(d)?;
-        let mut out = DesktopViews::default();
+impl DesktopViews {
+    /// Read `[desktop.views]` part by part (`read_part`). Fails only when it isn't a table,
+    /// handing the value back with the reason.
+    pub(super) fn read(&mut self, v: Value) -> Result<(), (Value, String)> {
+        let Value::Table(t) = v else {
+            let why = format!("expected a table, found {}", v.type_str());
+            return Err((v, why));
+        };
+        *self = DesktopViews::default();
         for (k, v) in t {
             match DeskPart::from_key(&k) {
                 Some(part) => {
-                    out.parts.insert(part, read_part(part, v));
+                    self.parts.insert(part, read_part(part, v));
                 }
                 None => {
-                    out.unknown.insert(k, v);
+                    self.unknown.insert(k, v);
                 }
             }
         }
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for DesktopViews {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut out = DesktopViews::default();
+        out.read(Value::Table(Table::deserialize(d)?)).map_err(|(_, why)| serde::de::Error::custom(why))?;
         Ok(out)
     }
 }

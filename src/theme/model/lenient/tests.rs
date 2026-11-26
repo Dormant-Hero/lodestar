@@ -202,3 +202,61 @@ fn numbers_keep_their_short_form_through_the_lenient_writers() {
     let text = toml::to_string(&t).unwrap();
     assert!(text.contains("blur = 0.022") && text.contains("opacity = 0.6"), "{text}");
 }
+
+/// `depth` containers of `kind`, each inside the one before and each with the line `bad`,
+/// under `[[<at>]]`.
+fn nested(at: &str, kind: &str, bad: &str, depth: usize) -> String {
+    let mut src = String::new();
+    let mut path = at.to_string();
+    for d in 0..depth {
+        src.push_str(&format!("[[{path}]]\ntype = \"{kind}\"\nid = \"c{d}\"\n{bad}\n\n"));
+        path.push_str(".children");
+    }
+    src
+}
+
+/// Parse `src` on a thread that must finish within a second.
+fn parse_in_time(src: String) -> ThemeFile {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(ThemeFile::parse(&src));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(1)).expect("read in time").unwrap()
+}
+
+#[test]
+fn a_deep_tree_with_a_wrong_key_at_every_level_reads_in_time() {
+    // 30 levels is about as deep as the nesting limit lets elements go. Each level's table is
+    // read key by key, and the children must not be read again for that.
+    let t = parse_in_time(nested("games.elements", "stack", "gap = \"wide\"", 30));
+    let mut levels = 0;
+    let mut el = t.games.elements.first();
+    while let Some(Element::Stack { children, common, .. }) = el {
+        assert!(common.unread.contains("gap"), "level {levels}");
+        levels += 1;
+        el = children.first();
+    }
+    assert_eq!(levels, 30);
+    assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);
+
+    // A desktop page from a newer Lodestar whose boxes all have a key this one reads as the
+    // wrong type: the part falls back as a whole, but just as quickly.
+    let src = nested("desktop.views.page.elements", "box", "corner_radius = [4, 4, 0, 0]", 20);
+    let t = parse_in_time(src);
+    assert!(t.desktop.views.get(crate::theme::model::DeskPart::Page).is_none());
+    assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);
+}
+
+#[test]
+fn children_of_the_wrong_shape_are_one_unread_key() {
+    let src = "[[games.elements]]\ntype = \"stack\"\nchildren = 5\n\n[[games.elements]]\ntype = \"grid\"\nitem_elements = [1]\n";
+    let t = ThemeFile::parse(src).unwrap();
+    assert!(t.games.elements[0].common().unread.contains("children"));
+    assert!(t.games.elements[1].common().unread.contains("item_elements"));
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["games"]["elements"][0]["children"].as_integer(), Some(5));
+    assert_eq!(back["games"]["elements"][1]["item_elements"][0].as_integer(), Some(1));
+    // On a kind without children, `children` is an unknown key like any other.
+    let t = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\nchildren = []\n").unwrap();
+    assert!(t.games.elements[0].common().extra.contains_key("children"));
+}

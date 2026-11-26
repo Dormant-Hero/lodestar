@@ -81,8 +81,13 @@ pub(super) fn shorten_floats(v: &mut Value) {
 /// Read `table` with `strict`, which reads it as one value. When that fails, each key is tried
 /// alone (with the `fixed` keys every probe needs, such as an element's `type`), the keys that
 /// fail are set aside, and the rest is read. Fails only when no single key is to blame.
+///
+/// A table is read up to three times here, so the keys that hold other tables read this way
+/// (an element's children, a view's elements) must be taken out first and read once on their
+/// own (`read_apart`): left in, a tree whose tables each hold one wrong key would cost three
+/// reads per level, and a stranger's theme could keep Lodestar busy for hours.
 pub(super) fn isolate<T>(
-    table: Table,
+    table: &Table,
     fixed: &[&str],
     strict: impl Fn(Value) -> Result<T, toml::de::Error>,
 ) -> Result<(T, Unread), toml::de::Error> {
@@ -95,21 +100,40 @@ pub(super) fn isolate<T>(
     let mut rest = Table::new();
     for (k, v) in table {
         if fixed.contains(&k.as_str()) {
-            rest.insert(k, v);
+            rest.insert(k.clone(), v.clone());
             continue;
         }
         let mut one = base.clone();
         one.insert(k.clone(), v.clone());
         match strict(Value::Table(one)) {
             Ok(_) => {
-                rest.insert(k, v);
+                rest.insert(k.clone(), v.clone());
             }
-            Err(e) => unread.insert(k, v, reason(&e)),
+            Err(e) => unread.insert(k.clone(), v.clone(), reason(&e)),
         }
     }
     match strict(Value::Table(rest)) {
         Ok(t) if !unread.is_empty() => Ok((t, unread)),
         _ => Err(err),
+    }
+}
+
+/// An array of element tables, each read leniently. Never fails on its elements, only when
+/// the value isn't an array of tables; the value comes back with the reason then.
+fn elements_of(v: Value) -> Result<Vec<Element>, (Value, String)> {
+    match v {
+        Value::Array(a) if a.iter().all(Value::is_table) => Ok(a
+            .into_iter()
+            .map(|e| match e {
+                Value::Table(t) => Element::from_table(t),
+                _ => unreachable!("checked above"),
+            })
+            .collect()),
+        Value::Array(_) => Err((v, "expected an array of element tables".into())),
+        other => {
+            let why = format!("expected an array of element tables, found {}", other.type_str());
+            Err((other, why))
+        }
     }
 }
 
@@ -127,9 +151,38 @@ pub(super) fn read_section<T>(
     let Value::Table(t) = v else {
         return Err(format!("expected a table, found {}", v.type_str()));
     };
-    let (mut out, bad) = isolate(t, &[], strict).map_err(|e| reason(&e))?;
+    let (mut out, bad) = isolate(&t, &[], strict).map_err(|e| reason(&e))?;
     *unread(&mut out) = bad;
     Ok(out)
+}
+
+/// `read_section` for a section whose `key` holds tables that are read leniently themselves
+/// (see `isolate`): the rest is read first, then `key` once, by `set`, which hands the value
+/// back with the reason when it has the wrong shape.
+pub(super) fn read_apart<T>(
+    v: Value,
+    strict: impl Fn(Value) -> Result<T, toml::de::Error>,
+    unread: impl Fn(&mut T) -> &mut Unread,
+    key: &str,
+    set: impl FnOnce(&mut T, Value) -> Result<(), (Value, String)>,
+) -> Result<T, String> {
+    let Value::Table(mut t) = v else {
+        return Err(format!("expected a table, found {}", v.type_str()));
+    };
+    let apart = t.remove(key);
+    let mut out = read_section(Value::Table(t), strict, &unread)?;
+    if let Some(v) = apart
+        && let Err((raw, why)) = set(&mut out, v)
+    {
+        unread(&mut out).insert(key.to_string(), raw, why);
+    }
+    Ok(out)
+}
+
+/// `[…views]`' elements, for `read_apart`.
+pub(super) fn set_elements(slot: &mut Vec<Element>, v: Value) -> Result<(), (Value, String)> {
+    *slot = elements_of(v)?;
+    Ok(())
 }
 
 /// Read a map section (`[sounds]`, `[collection_art]` …) entry by entry. An entry that can't
@@ -157,7 +210,8 @@ pub(super) fn read_map<V: serde::de::DeserializeOwned>(
 
 /// Implements `Serialize` and `Deserialize` for a section type whose serde derive is
 /// `#[serde(remote = "Self")]` and which has an `unread: Unread` field: reading is lenient
-/// (`read_section`), writing puts the unread values back.
+/// (`read_section`), writing puts the unread values back. `lenient_section!(T, "key" => set)`
+/// reads `key` apart from the rest (`read_apart`).
 macro_rules! lenient_section {
     ($t:ty) => {
         impl<'de> serde::Deserialize<'de> for $t {
@@ -167,7 +221,19 @@ macro_rules! lenient_section {
                     .map_err(serde::de::Error::custom)
             }
         }
-
+        $crate::theme::model::lenient::lenient_section!(@write $t);
+    };
+    ($t:ty, $key:literal => $set:expr) => {
+        impl<'de> serde::Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let v = <toml::Value as serde::Deserialize>::deserialize(d)?;
+                $crate::theme::model::lenient::read_apart(v, |v| <$t>::deserialize(v), |s| &mut s.unread, $key, $set)
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+        $crate::theme::model::lenient::lenient_section!(@write $t);
+    };
+    (@write $t:ty) => {
         impl serde::Serialize for $t {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $t);
@@ -235,15 +301,27 @@ impl Serialize for Element {
 impl Element {
     /// The element a table describes. A kind this Lodestar knows always reads, setting aside
     /// the keys it can't read; anything else is `Unknown`, with the reason.
-    pub fn from_table(t: Table) -> Element {
+    pub fn from_table(mut t: Table) -> Element {
+        // Read once each, after the rest (see `isolate`).
+        let children = t.remove("children");
+        let items = t.remove("item_elements");
         let reason = match t.get("type") {
             None => "it has no type".to_string(),
             Some(Value::String(k)) if !KINDS.contains(&k.as_str()) => {
                 format!("this version of Lodestar has no element type “{k}”")
             }
-            Some(Value::String(_)) => match isolate(t.clone(), &["type"], Element::deserialize) {
+            Some(Value::String(_)) => match isolate(&t, &["type"], Element::deserialize) {
                 Ok((mut e, unread)) => {
                     e.common_mut().unread = unread;
+                    if let Some(v) = children {
+                        e.set_children(v);
+                    }
+                    if let Some(v) = items {
+                        let common = e.common_mut();
+                        if let Err((raw, why)) = set_elements(&mut common.item_elements, v) {
+                            common.unread.insert("item_elements".into(), raw, why);
+                        }
+                    }
                     return e;
                 }
                 Err(e) => reason(&e),
@@ -252,10 +330,28 @@ impl Element {
         };
         // The keys every element has, for its place in the draw order and its outline in the
         // creator. It has no children: what it holds is written back from `raw` only.
-        let mut common = isolate(t.clone(), &[], Common::deserialize).map(|(c, _)| c).unwrap_or_default();
+        let mut common = isolate(&t, &[], Common::deserialize).map(|(c, _)| c).unwrap_or_default();
         common.extra.clear();
-        common.item_elements.clear();
+        t.extend(children.map(|v| ("children".to_string(), v)));
+        t.extend(items.map(|v| ("item_elements".to_string(), v)));
         Element::Unknown { common, raw: t, reason }
+    }
+
+    /// Put a table's `children` value in place: the children of a kind that has them, an
+    /// unknown key of any other.
+    fn set_children(&mut self, v: Value) {
+        let (common, slot) = match self {
+            Element::Stack { common, children, .. }
+            | Element::Box { common, children, .. }
+            | Element::Scroll { common, children, .. } => (common, children),
+            _ => {
+                self.common_mut().extra.insert("children".into(), v);
+                return;
+            }
+        };
+        if let Err((raw, why)) = set_elements(slot, v) {
+            common.unread.insert("children".into(), raw, why);
+        }
     }
 
     /// The element as the table the file holds: its keys, with the unread values back in place.

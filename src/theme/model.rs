@@ -726,7 +726,7 @@ pub struct View {
     #[serde(skip)]
     pub unread: Unread,
 }
-lenient_section!(View);
+lenient_section!(View, "elements" => |v: &mut View, raw| lenient::set_elements(&mut v.elements, raw));
 
 impl View {
     /// The element that receives navigation: the first focusable one.
