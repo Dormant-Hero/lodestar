@@ -8,7 +8,7 @@
 //!
 //! Rules (and `[theme] format`, which marks the result as current):
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
-//!   with a name and no id gets one (`ident::element_id`, the same function the creator uses);
+//!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
 //!   A patch key that is no id the file had and names elements becomes one entry per top-level
 //!   element that had that name, which are the elements it reached before. A patch key that
@@ -102,15 +102,14 @@ fn give_ids(els: &mut [Value], reserved: HashSet<String>) -> ViewIds {
         let id = e.get("id").and_then(Value::as_str);
         repeated.push(id.is_some_and(|id| !before.insert(id.to_string())));
     });
-    let mut taken: HashSet<String> = before.union(&reserved).cloned().collect();
+    let mut taken = ident::IdScope::new(before.union(&reserved).cloned().collect());
     let mut n = 0;
     each_in_scope_mut(els, &mut |e| {
         let has_id = e.get("id").and_then(Value::as_str).is_some();
         let name = e.get("name").and_then(Value::as_str).unwrap_or("").to_string();
         if repeated[n] || (!has_id && !name.is_empty()) {
             let kind = e.get("type").and_then(Value::as_str).unwrap_or("element");
-            let id = ident::element_id(&name, kind, &taken);
-            taken.insert(id.clone());
+            let id = taken.claim(&name, kind);
             e.insert("id".into(), Value::String(id));
         }
         n += 1;

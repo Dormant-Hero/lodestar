@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::within;
 use crate::theme::model::{Element, ThemeFile};
 
 fn upgraded(src: &str) -> Table {
@@ -150,6 +151,21 @@ opacity = 0.5
     let t = upgraded(src);
     assert_eq!(ids(&t, "games"), ["cover-art-2"]);
     assert!(t["overrides"]["steam"]["games"].as_table().unwrap().contains_key("cover-art"));
+}
+
+#[test]
+fn a_file_of_same_named_elements_upgrades_without_stalling() {
+    // What a stranger's theme can look like: one name on every part of a view. A search
+    // restarting at `-2` each time took about 76 s for this file (2.2 MB, inside the 4 MB
+    // the loader allows), on the UI thread, once per load and once per save.
+    let mut src = String::new();
+    for _ in 0..50_000 {
+        src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"Title\"\n");
+    }
+    let t = within(5, move || upgraded(&src));
+    let ids = ids(&t, "games");
+    assert_eq!(ids.first().map(String::as_str), Some("title"));
+    assert_eq!(ids.last().map(String::as_str), Some("title-50000"));
 }
 
 #[test]

@@ -1,30 +1,61 @@
 use super::*;
+use crate::test_support::within;
 use crate::theme::model::ThemeFile;
 
 fn taken(ids: &[&str]) -> HashSet<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
+/// One id from a scope that holds `ids`.
+fn id(name: &str, kind: &str, ids: &[&str]) -> String {
+    IdScope::new(taken(ids)).claim(name, kind)
+}
+
 #[test]
 fn an_id_is_the_slug_of_the_name_made_free_in_its_scope() {
-    assert_eq!(element_id("Cover Art", "image", &taken(&[])), "cover-art");
-    assert_eq!(element_id("Cover Art", "image", &taken(&["cover-art"])), "cover-art-2");
-    assert_eq!(element_id("Cover Art", "image", &taken(&["cover-art", "cover-art-2"])), "cover-art-3");
-    assert_eq!(element_id("  __Title__ ", "text", &taken(&[])), "__title__");
-    assert_eq!(element_id("幻想乡", "text", &taken(&[])), "text");
-    assert_eq!(element_id("幻想乡", "text", &taken(&["text"])), "text-2");
-    assert_eq!(element_id("", "box", &taken(&[])), "box");
+    assert_eq!(id("Cover Art", "image", &[]), "cover-art");
+    assert_eq!(id("Cover Art", "image", &["cover-art"]), "cover-art-2");
+    assert_eq!(id("Cover Art", "image", &["cover-art", "cover-art-2"]), "cover-art-3");
+    assert_eq!(id("  __Title__ ", "text", &[]), "__title__");
+    assert_eq!(id("幻想乡", "text", &[]), "text");
+    assert_eq!(id("幻想乡", "text", &["text"]), "text-2");
+    assert_eq!(id("", "box", &[]), "box");
 }
 
 #[test]
 fn a_long_name_is_cut_so_the_suffix_still_fits() {
     let name = "word ".repeat(30);
-    let id = element_id(&name, "text", &taken(&[]));
-    assert!(id.len() <= 56 && !id.ends_with('-'), "{id}");
-    let second = element_id(&name, "text", &taken(&[&id]));
+    let first = id(&name, "text", &[]);
+    assert!(first.len() <= 56 && !first.ends_with('-'), "{first}");
+    let second = id(&name, "text", &[&first]);
     assert!(is_element_id(&second), "{second}");
     let unbroken = "x".repeat(100);
-    assert_eq!(element_id(&unbroken, "text", &taken(&[])).len(), 56);
+    assert_eq!(id(&unbroken, "text", &[]).len(), 56);
+}
+
+#[test]
+fn one_name_on_fifty_thousand_elements_does_not_restart_the_search() {
+    // A search that starts at `-2` on every claim costs k²/2 probes: 50,000 same-named
+    // elements took about 76 s, so the deadline fires long before a fast machine could
+    // pass this by accident. The ids themselves are the second half of the test: a search
+    // that guesses (doubling, then bisecting) is quick but hands out other ids.
+    let ids = within(5, || {
+        let mut scope = IdScope::new(HashSet::new());
+        (0..50_000).map(|_| scope.claim("Title", "text")).collect::<Vec<_>>()
+    });
+    assert_eq!(ids[0], "title");
+    assert_eq!(ids[1], "title-2");
+    assert_eq!(ids[49_999], "title-50000");
+}
+
+#[test]
+fn a_free_suffix_the_search_passed_is_still_taken_afterwards() {
+    // The memo may not skip a suffix the file itself holds: `title-2` is taken, so the
+    // names after the first get `title-3`, `title-4` … and `title-9`, taken as well, is
+    // stepped over rather than handed out twice.
+    let mut scope = IdScope::new(taken(&["title", "title-2", "title-9"]));
+    let ids: Vec<String> = (0..8).map(|_| scope.claim("Title", "text")).collect();
+    assert_eq!(ids, ["title-3", "title-4", "title-5", "title-6", "title-7", "title-8", "title-10", "title-11"]);
 }
 
 #[test]

@@ -15,7 +15,7 @@
 //! ids are addresses: an element without one can't be patched.
 
 use super::Element;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Longest theme id a file may claim.
 const MAX_THEME_ID: usize = 96;
@@ -110,16 +110,44 @@ pub fn is_element_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_ID && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// The id for an element called `name` of kind `kind`, free in a scope whose ids are `taken`:
-/// the slug of the name (or the kind when the slug is empty), then `-2`, `-3` … until free.
-/// The creator and the upgrader both use this, so they give an element the same id.
-pub fn element_id(name: &str, kind: &str, taken: &HashSet<String>) -> String {
-    let slug = slug(name);
-    let base = if slug.is_empty() { kind.to_string() } else { slug };
-    if !taken.contains(&base) {
-        return base;
+/// The ids in use in one scope, and how far the search for a free `-<n>` suffix got for each
+/// base, so giving k elements one name costs k probes in all and not k²/2.
+pub struct IdScope {
+    taken: HashSet<String>,
+    /// Per base, the lowest suffix that may still be free: every lower one is taken.
+    next: HashMap<String, u32>,
+}
+
+impl IdScope {
+    /// A scope whose ids are `taken` (`scope_ids`, or the upgrader's own walk).
+    pub fn new(taken: HashSet<String>) -> IdScope {
+        IdScope { taken, next: HashMap::new() }
     }
-    (2..).map(|n| format!("{base}-{n}")).find(|id| !taken.contains(id)).expect("a free id")
+
+    /// The id for an element called `name` of kind `kind`, free in this scope and in use from
+    /// now on: the slug of the name (or the kind when the slug is empty), then `-2`, `-3` …
+    /// until free. The creator and the upgrader both use this, so they give an element the
+    /// same id.
+    pub fn claim(&mut self, name: &str, kind: &str) -> String {
+        let slug = slug(name);
+        let base = if slug.is_empty() { kind.to_string() } else { slug };
+        let id = if self.taken.contains(&base) {
+            // An id is never given back, so every suffix the search has already passed for
+            // this base stays taken: go on from there, not from `-2` again.
+            let mut n = self.next.get(&base).copied().unwrap_or(2);
+            let mut id = format!("{base}-{n}");
+            while self.taken.contains(&id) {
+                n += 1;
+                id = format!("{base}-{n}");
+            }
+            self.next.insert(base, n + 1);
+            id
+        } else {
+            base
+        };
+        self.taken.insert(id.clone());
+        id
+    }
 }
 
 /// `name` as an id: lower case, every run of other characters one `-`, trimmed, at most 56

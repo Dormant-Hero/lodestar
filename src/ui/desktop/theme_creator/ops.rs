@@ -276,7 +276,7 @@ pub fn summary(e: &Element) -> String {
 /// patches can reach it.
 pub fn give_id(els: &[Element], e: &mut Element) {
     if e.common().id.is_empty() {
-        let id = ident::element_id(&e.common().name, e.kind(), &ident::scope_ids(els));
+        let id = ident::IdScope::new(ident::scope_ids(els)).claim(&e.common().name, e.kind());
         e.common_mut().id = id;
     }
 }
