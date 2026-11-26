@@ -88,7 +88,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
         .map(|i| {
             let palette = match &i.dir {
                 None => builtins.iter().find(|(k, _)| *k == i.key).map(|(_, f)| f.palette.clone()),
-                Some(dir) => std::fs::read_to_string(dir.join("theme.toml"))
+                Some(dir) => crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)
                     .ok()
                     .and_then(|t| ThemeFile::parse(&t).ok())
                     .map(|f| f.palette),
@@ -121,20 +121,25 @@ fn origin_of(dir: &Path, origin: &str) -> From {
     }
     match origin {
         "playnite" => {
-            let p: PlayniteRecord = std::fs::read_to_string(dir.join("playnite-import.toml"))
-                .ok()
-                .and_then(|t| toml::from_str(&t).ok())
-                .unwrap_or_default();
+            let p: PlayniteRecord =
+                crate::theme::load::read_text(dir, "playnite-import.toml", crate::theme::load::RECORD_LIMIT)
+                    .ok()
+                    .and_then(|t| toml::from_str(&t).ok())
+                    .unwrap_or_default();
             From::Playnite { source: p.source, playnite_id: p.playnite_id }
         }
         _ => From::Own,
     }
 }
 
-/// Delete an installed theme's folder (`<themes_dir>/<key>`). Refuses built-ins, odd keys and
-/// anything outside the themes folder; a symlinked theme only loses the link.
+/// Delete an installed theme's folder (`<themes_dir>/<key>`), also one that can't be read.
+/// The key is a folder name, or two joined by `/` (a theme in a repository of several);
+/// anything else, built-ins and paths out of the themes folder included, is refused. A
+/// symlinked theme only loses the link.
 pub fn remove(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
-    if key.is_empty() || key.starts_with('.') || key.contains('/') || key.contains('\\') || key == ".." {
+    let plain = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains('\\');
+    let parts: Vec<&str> = key.split('/').collect();
+    if parts.len() > 2 || !parts.iter().all(|p| plain(p)) {
         anyhow::bail!("not a theme folder name: {key}");
     }
     let dir = themes_dir.join(key);
@@ -143,7 +148,7 @@ pub fn remove(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
         std::fs::remove_file(&dir)?;
         return Ok(());
     }
-    if !meta.is_dir() || !dir.join("theme.toml").is_file() {
+    if !meta.is_dir() {
         anyhow::bail!("{} isn't a theme folder", dir.display());
     }
     std::fs::remove_dir_all(&dir)?;

@@ -30,8 +30,13 @@ pub fn needed(t: &Table) -> bool {
 pub fn upgrade(t: &mut Table) {
     element_ids(t);
     if let Value::Table(theme) = t.entry("theme").or_insert_with(|| Value::Table(Table::new())) {
-        theme.insert("format".into(), Value::Integer(FORMAT.into()));
+        theme_table(theme);
     }
+}
+
+/// The rules for `[theme]` alone, which the theme lists read without the rest of the file.
+pub fn theme_table(theme: &mut Table) {
+    theme.insert("format".into(), Value::Integer(FORMAT.into()));
 }
 
 /// What the id rule learnt about one view: its ids, and the ids of its top-level elements by

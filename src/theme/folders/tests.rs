@@ -1,0 +1,80 @@
+use super::*;
+use std::os::unix::ffi::OsStrExt;
+
+fn theme(dir: &Path, name: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("theme.toml"), format!("[theme]\nname = \"{name}\"\n")).unwrap();
+}
+
+fn keys(found: &[Found]) -> Vec<&str> {
+    found.iter().map(|f| f.key.as_str()).collect()
+}
+
+#[test]
+fn one_theme_per_folder_or_several_in_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    theme(&d.join("single"), "Single");
+    theme(&d.join("pack/night"), "Night");
+    theme(&d.join("pack/day"), "Day");
+    std::fs::create_dir_all(d.join("pack/previews")).unwrap();
+    std::fs::write(d.join("pack/README.md"), "two themes").unwrap();
+    // Never deeper than one level.
+    theme(&d.join("deep/a/b"), "Too deep");
+    let (found, unreadable) = scan(d);
+    assert_eq!(keys(&found), ["pack/day", "pack/night", "single"]);
+    assert_eq!(found[0].dir, d.join("pack/day"));
+    assert_eq!(found[0].meta.name, "Day");
+    assert_eq!(unreadable.len(), 1);
+    assert_eq!(unreadable[0].key.as_deref(), Some("deep"));
+    assert!(unreadable[0].reason.contains("no theme.toml"));
+}
+
+#[test]
+fn hidden_folders_are_never_themes() {
+    let dir = tempfile::tempdir().unwrap();
+    theme(&dir.path().join(".shelf.old-1-2"), "Aside");
+    theme(&dir.path().join(".git"), "Git");
+    theme(&dir.path().join("repo/.hidden"), "Hidden");
+    theme(&dir.path().join("repo/shown"), "Shown");
+    let (found, unreadable) = scan(dir.path());
+    assert_eq!(keys(&found), ["repo/shown"]);
+    assert!(unreadable.is_empty());
+}
+
+#[test]
+fn links_are_followed_at_the_top_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    theme(&elsewhere.path().join("mine"), "Mine");
+    let themes = dir.path().join("themes");
+    std::fs::create_dir(&themes).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path().join("mine"), themes.join("mine")).unwrap();
+    std::fs::create_dir(themes.join("repo")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), themes.join("repo/sneaky")).unwrap();
+    let (found, unreadable) = scan(&themes);
+    assert_eq!(keys(&found), ["mine"]);
+    assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+    assert_eq!(unreadable[0].key.as_deref(), Some("repo/sneaky"));
+    assert!(unreadable[0].reason.contains("is a link"), "{}", unreadable[0].reason);
+}
+
+#[test]
+fn what_cant_be_read_is_listed_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir(d.join("zero")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", d.join("zero/theme.toml")).unwrap();
+    std::fs::create_dir(d.join("broken")).unwrap();
+    std::fs::write(d.join("broken/theme.toml"), "this is = = not toml").unwrap();
+    let bad = std::ffi::OsStr::from_bytes(b"night\xff");
+    theme(&d.join(bad), "Bad name");
+    let (found, unreadable) = scan(d);
+    assert!(found.is_empty());
+    let by_name = |n: &str| unreadable.iter().find(|u| u.name.starts_with(n)).unwrap();
+    assert!(by_name("zero").reason.contains("outside the theme's folder"));
+    assert_eq!(by_name("broken").key.as_deref(), Some("broken"));
+    let named = by_name("night");
+    assert_eq!(named.key, None);
+    assert!(named.reason.contains("isn't valid text"));
+}

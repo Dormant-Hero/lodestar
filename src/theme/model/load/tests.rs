@@ -74,7 +74,7 @@ fn a_theme_folder_that_is_itself_a_link_reads() {
     std::fs::write(real.join("theme.toml"), "[theme]\nname = \"Linked\"\n").unwrap();
     std::os::unix::fs::symlink(&real, dir.path().join("linked")).unwrap();
     let text = read_text(&dir.path().join("linked"), "theme.toml", THEME_FILE_LIMIT).unwrap();
-    assert_eq!(ThemeFile::parse(&text).unwrap().theme.name, "Linked");
+    assert_eq!(header(&text).unwrap().name, "Linked");
 }
 
 #[test]
@@ -89,4 +89,12 @@ fn deep_nesting_fails_to_parse_without_a_crash() {
     // And ours, below it.
     let deep = format!("a = {}1{}", "[".repeat(70), "]".repeat(70));
     assert!(read_table(&deep).unwrap_err().to_string().contains("64 deep"));
+}
+
+#[test]
+fn the_header_reads_an_older_file_and_skips_what_it_cant_read() {
+    let meta = header("[theme]\nname = \"Old\"\naspect = \"wide\"\n[games]\nelements = 5\n").unwrap();
+    assert_eq!(meta.name, "Old");
+    assert_eq!(meta.format, crate::theme::model::FORMAT);
+    assert_eq!(meta.unread.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["aspect"]);
 }

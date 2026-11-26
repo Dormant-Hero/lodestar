@@ -502,6 +502,7 @@ pub(super) fn page(
                     }
                 });
             }
+            unreadable_section(ui, st, t, pal);
             ui.add_space(8.0);
             found_section(ui, st, t, page, pal, &mut go);
         });
@@ -661,6 +662,44 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
             }
         }
     });
+}
+
+/// Folders in the themes folder that can't be read, each with the reason and Remove (asked
+/// first: it deletes the folder and everything in it).
+fn unreadable_section(ui: &mut Ui, st: &mut AppState, t: &mut Themes, pal: &Pal) {
+    let list = st.themes.unreadable().to_vec();
+    if list.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new("Themes that can't be read").strong().color(pal.text));
+    let busy = t.busy();
+    for u in list {
+        card_frame(pal, false).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&u.name).color(pal.text));
+                if let Some(key) = &u.key {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(!busy, egui::Button::new("Remove")).clicked() {
+                            t.confirm_remove = Some(key.clone());
+                        }
+                    });
+                }
+            });
+            hint_text(ui, &u.reason, pal);
+            if let Some(key) = u.key.as_ref().filter(|k| t.confirm_remove.as_deref() == Some(k.as_str())) {
+                hint_text(ui, &format!("Delete the folder “{key}” and everything in it?"), pal);
+                let f = button_row(ui, pal, Buttons::primary("Delete", !busy).danger().cancel("Cancel"), |_| {});
+                if f.primary {
+                    t.start_remove(st, key.clone(), u.name.clone());
+                }
+                if f.primary || f.cancel {
+                    t.confirm_remove = None;
+                }
+            }
+        });
+    }
 }
 
 /// A built-in theme's line on a page. The built-ins are controller layouts; on the desktop only

@@ -6,7 +6,7 @@
 //!   inside the folder, and at most `limit` bytes are read whatever its size claims: a
 //!   `theme.toml` that links to `/dev/zero`, a FIFO or a private file is refused, never read.
 //! * `read_table` parses text within the size and nesting limits.
-//! * `ThemeFile::parse` reads a whole theme.
+//! * `ThemeFile::parse` reads a whole theme, `header` only what the theme lists show.
 //!
 //! A file written for an older Lodestar is upgraded first (upgrade.rs). Every section is read
 //! leniently (lenient.rs): a value that can't be read costs that value,
@@ -14,7 +14,7 @@
 //! carries them over from the table the theme was read from.
 
 use super::lenient::{Unread, read_map};
-use super::{ThemeFile, upgrade};
+use super::{ThemeFile, ThemeMeta, upgrade};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -89,6 +89,21 @@ fn depth(v: &Value) -> usize {
         Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
         _ => 0,
     }
+}
+
+/// What the theme lists show of a theme, without reading its views: its `[theme]` table, read
+/// leniently and upgraded like the whole file would be.
+pub fn header(text: &str) -> anyhow::Result<ThemeMeta> {
+    let mut t = read_table(text)?;
+    let mut theme = match t.remove("theme") {
+        Some(Value::Table(th)) => th,
+        _ => Table::new(),
+    };
+    if !theme.contains_key("format") {
+        upgrade::theme_table(&mut theme);
+    }
+    // The trait, not the strict reader the remote derive gives `ThemeMeta` itself.
+    Ok(<ThemeMeta as Deserialize>::deserialize(Value::Table(theme))?)
 }
 
 impl ThemeFile {

@@ -273,6 +273,15 @@ fn installs_a_playnite_theme_package_and_detects_updates() {
     assert!(!dir.exists());
     assert!(installed::remove(&themes, "..").is_err());
     assert!(installed::remove(&themes, "Lodestar").is_err(), "nothing there / built-in");
+    // A theme of a repository of several, and a folder that isn't a readable theme.
+    std::fs::create_dir_all(themes.join("pack/night")).unwrap();
+    installed::remove(&themes, "pack/night").unwrap();
+    assert!(!themes.join("pack/night").exists() && themes.join("pack").is_dir());
+    installed::remove(&themes, "pack").unwrap();
+    assert!(!themes.join("pack").exists());
+    for odd in ["a/b/c", "pack/..", "../x", "/etc", "pack/.git", ""] {
+        assert!(installed::remove(&themes, odd).is_err(), "{odd}");
+    }
 }
 
 #[test]

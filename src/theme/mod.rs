@@ -5,6 +5,7 @@
 pub mod builtin;
 pub mod catalog;
 pub mod console_art;
+pub mod folders;
 pub mod fonts;
 mod layout;
 pub mod model;
@@ -70,11 +71,13 @@ pub struct ThemeInfo {
 pub struct ThemeManager {
     themes_dir: PathBuf,
     infos: Vec<ThemeInfo>,
+    /// Folders in the themes folder that look like themes but can't be read, with the reason.
+    unreadable: Vec<folders::Unreadable>,
 }
 
 impl ThemeManager {
     pub fn new(themes_dir: PathBuf) -> ThemeManager {
-        let mut m = ThemeManager { themes_dir, infos: vec![] };
+        let mut m = ThemeManager { themes_dir, infos: vec![], unreadable: vec![] };
         m.refresh();
         m
     }
@@ -83,40 +86,29 @@ impl ThemeManager {
         &self.themes_dir
     }
 
-    /// Re-discover built-in and user themes (`<themes_dir>/<key>/theme.toml`).
+    /// Re-discover built-in and user themes (folders.rs). Only each theme's `[theme]` table is
+    /// read here; the rest is read when the theme is loaded.
     pub fn refresh(&mut self) {
         let mut infos: Vec<ThemeInfo> = builtin::all()
             .into_iter()
             .map(|(key, file)| ThemeInfo { key: key.to_string(), meta: file.theme, dir: None })
             .collect();
-        if let Ok(rd) = std::fs::read_dir(&self.themes_dir) {
-            let mut user: Vec<ThemeInfo> = rd
-                .flatten()
-                .filter_map(|e| {
-                    let dir = e.path();
-                    let text = load::read_text(&dir, "theme.toml", load::THEME_FILE_LIMIT).ok()?;
-                    let file = match ThemeFile::parse(&text) {
-                        Ok(f) => f,
-                        Err(err) => {
-                            log::warn!("theme {}: {err:#}", dir.display());
-                            return None;
-                        }
-                    };
-                    Some(ThemeInfo {
-                        key: e.file_name().to_string_lossy().into_owned(),
-                        meta: file.theme,
-                        dir: Some(dir),
-                    })
-                })
-                .collect();
-            user.sort_by_key(|i| i.meta.name.to_lowercase());
-            infos.extend(user);
-        }
+        let (found, unreadable) = folders::scan(&self.themes_dir);
+        let mut user: Vec<ThemeInfo> =
+            found.into_iter().map(|f| ThemeInfo { key: f.key, meta: f.meta, dir: Some(f.dir) }).collect();
+        user.sort_by_key(|i| i.meta.name.to_lowercase());
+        infos.extend(user);
         self.infos = infos;
+        self.unreadable = unreadable;
     }
 
     pub fn list(&self) -> &[ThemeInfo] {
         &self.infos
+    }
+
+    /// Theme folders that can't be read, with the reason (Add-ons lists them with Remove).
+    pub fn unreadable(&self) -> &[folders::Unreadable] {
+        &self.unreadable
     }
 
     /// Load a theme by key. Never fails: unknown/broken themes fall back to the default built-in.
