@@ -54,13 +54,9 @@ pub const TAGS: [&str; 14] = [
 ];
 
 /// A catalogue id from author and name ("Marko", "Night Shelf" → "marko-night-shelf").
+/// A new id for the theme: `<author>.<name>.<random tag>` (ident.rs).
 pub fn suggest_id(author: &str, name: &str) -> String {
-    let s: String = format!("{author} {name}")
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+    crate::theme::ident::creator_id(author, name, &crate::theme::ident::random_tag())
 }
 
 pub fn is_semver(v: &str) -> bool {
@@ -75,9 +71,8 @@ pub fn sharing_gaps(f: &ThemeFile) -> Vec<String> {
     if m.author.trim().is_empty() {
         v.push("Who made it (Author)".to_string());
     }
-    let id_ok = !m.id.is_empty() && m.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !id_ok {
-        v.push("An id of lower-case letters, digits and dashes".into());
+    if !crate::theme::ident::is_claim(&m.id) {
+        v.push("An id of lower-case letters, digits, dots and dashes (“Suggest” makes one)".into());
     }
     if !is_semver(&m.version) {
         v.push("A version like 1.0.0".into());
@@ -121,7 +116,7 @@ fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     heading(ui, "Sharing", pal);
     note(ui, "Optional — what a theme catalogue shows. It goes into the .zip with the theme.", pal);
     row(ui, "Id", pal, |ui| {
-        widgets::line(ui, &mut m.id, "author-theme-name", 240.0);
+        widgets::line(ui, &mut m.id, "author.theme-name.tag", 240.0);
         if ui.small_button("Suggest").clicked() {
             m.id = suggest_id(&m.author, &m.name);
         }

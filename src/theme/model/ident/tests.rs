@@ -66,3 +66,36 @@ id = "badge"
     assert_eq!(duplicate_ids(&t.games.elements), vec!["title".to_string(), "badge".to_string()]);
     assert_eq!(scope_ids(&t.games.elements), taken(&["title", "row", "grid"]));
 }
+
+#[test]
+fn norm_keeps_letters_and_digits() {
+    assert_eq!(norm("AllyNite_e1f711b2-77"), "allynite-e1f711b2-77");
+    assert_eq!(norm("Aniki_Lite"), "aniki-lite");
+    assert_eq!(norm("  Top Bar  "), "top-bar");
+    assert_eq!(norm("幻想乡"), "");
+}
+
+#[test]
+fn creator_ids_fit_whatever_the_names() {
+    assert_eq!(creator_id("Marko", "Night Shelf", "k3v9qa"), "marko.night-shelf.k3v9qa");
+    assert_eq!(creator_id("", "Night Shelf", "k3v9qa"), "local.night-shelf.k3v9qa");
+    assert_eq!(creator_id("Marko", "幻想乡·太阳花田", "k3v9qa"), "marko.theme.k3v9qa");
+    assert_eq!(creator_id("幻想乡", "", "k3v9qa"), "local.theme.k3v9qa");
+    let long = "word ".repeat(20);
+    let id = creator_id(&long, &long, "k3v9qa");
+    assert!(id.len() <= 88 && is_claim(&id), "{id}");
+    let tag = random_tag();
+    assert!(tag.len() == 6 && tag.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{tag}");
+}
+
+#[test]
+fn claims_are_well_formed_and_outside_lodestars_namespaces() {
+    for ok in ["marko.night-shelf.k3v9qa", "marko-night-shelf", "a_b"] {
+        assert!(is_claim(ok), "{ok}");
+    }
+    for bad in ["", ".a", "a.", "a..b", "A.b", "a b", "lodestar.shelf", "playnite.aniki-lite", "dir.shelf"] {
+        assert!(!is_claim(bad), "{bad}");
+    }
+    assert!(is_theme_id("lodestar.shelf"));
+    assert!(!is_claim(&"x".repeat(97)));
+}

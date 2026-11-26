@@ -1,4 +1,11 @@
-//! Element ids: the addresses patches, states and options use.
+//! Ids: a theme's identity, and the element ids patches, states and options use.
+//!
+//! **Theme ids** (`[theme] id`) are what a theme claims to be: `a–z 0–9 . _ -`, at most 96
+//! characters, one or more non-empty parts separated by single dots. The creator writes
+//! `<author>.<name>.<tag>` on a theme's first save, with a random tag that keeps two authors
+//! with the same handle and theme name apart, and never changes it, so renames, reinstalls and
+//! sharing keep it. `lodestar.`, `playnite.` and `dir.` are Lodestar's own namespaces, for the
+//! built-ins, imports and folders without an id of their own.
 //!
 //! An element's `id` is unique within its scope. A scope is a view, or a list's item template
 //! (`item_elements`), whose elements are drawn once per item. A stack's children are in their
@@ -7,6 +14,72 @@
 
 use super::Element;
 use std::collections::HashSet;
+
+/// Longest theme id a file may claim.
+const MAX_THEME_ID: usize = 96;
+/// Each name in a creator id is cut to this, so the id fits whatever the names.
+const MAX_CREATOR_PART: usize = 40;
+/// Namespaces only Lodestar gives out.
+const RESERVED: [&str; 3] = ["lodestar", "playnite", "dir"];
+
+/// `s` lower-cased, every run of other characters than `a–z 0–9` one `-`, trimmed.
+pub fn norm(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// A well-formed theme id.
+pub fn is_theme_id(s: &str) -> bool {
+    s.len() <= MAX_THEME_ID
+        && s.split('.').all(|part| {
+            !part.is_empty()
+                && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        })
+}
+
+/// An id a theme file may claim: well formed, and not in one of Lodestar's namespaces.
+pub fn is_claim(s: &str) -> bool {
+    is_theme_id(s) && s.split_once('.').is_none_or(|(ns, _)| !RESERVED.contains(&ns))
+}
+
+/// The id the creator writes on a theme's first save: `<author>.<name>.<tag>`.
+pub fn creator_id(author: &str, name: &str, tag: &str) -> String {
+    let part = |s: &str, empty: &str| {
+        let n = norm(s);
+        let cut = if n.len() <= MAX_CREATOR_PART {
+            n.as_str()
+        } else {
+            let head = &n[..MAX_CREATOR_PART];
+            head.rfind('-').map_or(head, |i| &head[..i])
+        };
+        let cut = cut.trim_end_matches('-');
+        if cut.is_empty() { empty.to_string() } else { cut.to_string() }
+    };
+    format!("{}.{}.{tag}", part(author, "local"), part(name, "theme"))
+}
+
+/// Six random characters from `a–z 0–9`, for `creator_id`.
+pub fn random_tag() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let mut n = h.finish();
+    let chars = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    (0..6)
+        .map(|_| {
+            let c = chars[(n % 36) as usize] as char;
+            n /= 36;
+            c
+        })
+        .collect()
+}
 
 /// Longest element id.
 const MAX_ID: usize = 64;
