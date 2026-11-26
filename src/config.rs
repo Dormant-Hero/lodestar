@@ -127,10 +127,10 @@ impl Paths {
         self.cache_dir.join("thumbs")
     }
 
+    /// The folders every start needs. Not the themes folder: what writes a theme makes it, and
+    /// one that has gone away has to stay missing, or the theme list takes it for an empty one.
     pub fn ensure(&self) {
-        for d in
-            [&self.config_dir, &self.data_dir, &self.cache_dir, &self.themes_dir(), &self.art_dir(), &self.thumbs_dir()]
-        {
+        for d in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
             let _ = std::fs::create_dir_all(d);
         }
     }

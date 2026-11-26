@@ -140,6 +140,8 @@ impl ThemeManager {
                 return;
             }
         };
+        // A themes folder that is an unmounted mount point lists as an empty folder, which no
+        // listing can tell from one whose themes were all deleted, so their identities go.
         let mut assigned = identities::assign_scanned(&self.themes_dir, &found, &unreadable);
         self.identities_rebuilt |= assigned.rebuilt;
         let mut user: Vec<ThemeInfo> = found

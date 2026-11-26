@@ -216,18 +216,34 @@ fn a_damaged_record_is_set_aside_without_first_run_grants() {
 #[test]
 fn a_themes_folder_that_cant_be_read_leaves_the_record_alone() {
     // A themes folder that can't be listed says nothing about the themes in it, so every
-    // identity and every import grant has to survive it.
-    let h = Home::new();
-    h.folder("aniki", &[IMPORT, ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n")]);
-    let mut m = crate::theme::ThemeManager::new(h.themes.clone());
-    let record = record_path(&h.themes);
+    // identity and every import grant has to survive it. Each start is the app's own: the
+    // folders it makes, then the theme list.
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::config::Paths {
+        home: root.path().join("home"),
+        config_dir: root.path().join("config"),
+        data_dir: root.path().join("data"),
+        cache_dir: root.path().join("cache"),
+    };
+    let start = || {
+        paths.ensure();
+        crate::theme::ThemeManager::new(paths.themes_dir())
+    };
+    let themes = paths.themes_dir();
+    let aniki = themes.join("aniki");
+    std::fs::create_dir_all(&aniki).unwrap();
+    std::fs::write(aniki.join(IMPORT.0), IMPORT.1).unwrap();
+    std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+    start();
+    let record = record_path(&themes);
     let written = std::fs::read(&record).unwrap();
-    assert_eq!(import_grant(&h.themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
+    assert_eq!(import_grant(&themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
 
     // Moved aside: a rename works whoever the test runs as, unlike a mode change.
-    let away = h.themes.with_file_name("themes-away");
-    std::fs::rename(&h.themes, &away).unwrap();
-    m.refresh();
+    let away = themes.with_file_name("themes-away");
+    std::fs::rename(&themes, &away).unwrap();
+    let m = start();
+    assert!(!themes.exists(), "starting doesn't make the folder again");
     assert!(!m.list().is_empty() && m.list().iter().all(|i| i.dir.is_none()), "only the built-ins are listed");
     assert!(m.unreadable().is_empty(), "a themes folder that isn't there is just no themes");
     assert!(!m.identities_rebuilt, "the record was never damaged");
@@ -235,23 +251,23 @@ fn a_themes_folder_that_cant_be_read_leaves_the_record_alone() {
 
     // There but unlistable — here a file in its place, which no mode change can fake away under
     // root: the player is told, and the record still isn't touched.
-    std::fs::write(&h.themes, "not a folder").unwrap();
-    m.refresh();
+    std::fs::write(&themes, "not a folder").unwrap();
+    let m = start();
     assert_eq!(m.unreadable().len(), 1, "{:?}", m.unreadable());
     assert_eq!(m.unreadable()[0].key, None, "there is no folder for Remove to delete");
     assert!(m.unreadable()[0].reason.contains("can't be read"), "{}", m.unreadable()[0].reason);
     assert_eq!(std::fs::read(&record).unwrap(), written, "the record is untouched");
 
     // Back again: the grant is still there and the theme is still Lodestar's own import.
-    std::fs::remove_file(&h.themes).unwrap();
-    std::fs::rename(&away, &h.themes).unwrap();
-    m.refresh();
-    assert_eq!(import_grant(&h.themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
+    std::fs::remove_file(&themes).unwrap();
+    std::fs::rename(&away, &themes).unwrap();
+    let m = start();
+    assert_eq!(import_grant(&themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
     assert!(m.list().iter().any(|i| i.key == "aniki" && i.imported));
 
     // A folder that is really gone is a different thing: a listing that succeeded without it is
     // evidence, and the grant goes with it.
-    std::fs::remove_dir_all(h.themes.join("aniki")).unwrap();
-    m.refresh();
-    assert_eq!(import_grant(&h.themes, "aniki"), None);
+    std::fs::remove_dir_all(&aniki).unwrap();
+    start();
+    assert_eq!(import_grant(&themes, "aniki"), None);
 }

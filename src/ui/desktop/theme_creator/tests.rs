@@ -385,6 +385,19 @@ fn console_pictures_are_matched_by_the_usual_file_names() {
 }
 
 #[test]
+fn a_new_theme_or_an_added_zip_makes_the_themes_folder() {
+    // Nothing makes the themes folder at start (`Paths::ensure`), so whatever writes a theme does.
+    let dir = themes_dir();
+    std::fs::remove_dir(dir.path()).unwrap();
+    let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "First", "").unwrap();
+    let zip = dir.path().with_file_name("first.zip");
+    super::zip::export(&dir.path().join(&k), &k, &zip).unwrap();
+    std::fs::remove_dir_all(dir.path()).unwrap();
+    let imp = super::zip::import(&zip, dir.path()).unwrap();
+    assert!(dir.path().join(&imp.key).join("theme.toml").is_file());
+}
+
+#[test]
 fn a_theme_exported_as_zip_imports_as_a_new_theme() {
     let dir = themes_dir();
     let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "Zip me", "").unwrap();

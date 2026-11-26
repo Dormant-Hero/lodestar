@@ -691,6 +691,18 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
 }
 
 #[test]
+fn an_import_makes_the_themes_folder() {
+    // Nothing makes the themes folder at start (`Paths::ensure`), so the importer does (a theme
+    // installed from a list is imported too).
+    let home = tempfile::tempdir().unwrap();
+    let themes = home.path().join("themes");
+    let src = tempfile::tempdir().unwrap();
+    row_theme(src.path());
+    let rep = import(src.path(), &themes).unwrap();
+    assert!(themes.join(&rep.key).join("theme.toml").is_file());
+}
+
+#[test]
 fn a_clone_carrying_import_records_is_never_treated_as_an_import() {
     let home = tempfile::tempdir().unwrap();
     let themes = home.path().join("themes");
