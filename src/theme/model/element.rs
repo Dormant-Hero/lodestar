@@ -711,6 +711,15 @@ impl Element {
         }
     }
 
+    pub fn children_mut(&mut self) -> &mut [Element] {
+        match self {
+            Element::Stack { children, .. } | Element::Box { children, .. } | Element::Scroll { children, .. } => {
+                children
+            }
+            _ => &mut [],
+        }
+    }
+
     /// A box or scroll whose children are laid out once per item of a list (`repeat`). Its
     /// children are a scope of their own (ident.rs), like an item template.
     pub fn repeats(&self) -> bool {

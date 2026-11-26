@@ -701,16 +701,23 @@ pub fn move_in_draw_order(els: &mut Vec<Element>, from: usize, to: usize) -> usi
 pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
     let mut copy = get(els, p)?.clone();
     let name = unique_name(els, &format!("{}_copy", copy.common().name.trim().trim_end_matches("_copy")));
+    // The copy lands beside the original, so its id, and those of the parts inside it that
+    // share its scope, must be free in the original's scope.
+    let mut ids = ident::IdScope::new(ident::scope_ids(scope_list(els, p)));
+    let kind = copy.kind();
     {
         let c = copy.common_mut();
         c.name = name;
-        c.id.clear();
+        c.id = ids.claim(&c.name, kind);
         if p.sub.is_empty() {
             c.pos = [super::geom::tidy(c.pos[0] + 0.02), super::geom::tidy(c.pos[1] + 0.02)];
         }
     }
-    // The copy lands beside the original, so its id must be free in the original's scope.
-    give_id(scope_list(els, p), &mut copy);
+    if !copy.repeats() {
+        for child in copy.children_mut() {
+            give_new_ids(&mut ids, child);
+        }
+    }
     let (list, i) = siblings_mut(els, p)?;
     list.insert(i + 1, copy);
     let mut np = p.clone();
@@ -719,6 +726,21 @@ pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
         None => np.top = i + 1,
     }
     Some(np)
+}
+
+/// A new id in `ids` for `e` and for each part inside it in the same scope, made from the id
+/// it had (`title` → `title-2`). Parts without an id keep none.
+fn give_new_ids(ids: &mut ident::IdScope, e: &mut Element) {
+    let kind = e.kind();
+    let c = e.common_mut();
+    if !c.id.is_empty() {
+        c.id = ids.claim(&c.id, kind);
+    }
+    if !e.repeats() {
+        for child in e.children_mut() {
+            give_new_ids(ids, child);
+        }
+    }
 }
 
 pub fn delete(els: &mut Vec<Element>, p: &ElPath) -> Option<Element> {

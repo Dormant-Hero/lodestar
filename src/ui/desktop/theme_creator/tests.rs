@@ -244,6 +244,43 @@ name = "Spare"
     let copy = ops::get(&view.elements, &np).unwrap().common();
     assert_eq!((copy.name.as_str(), copy.id.as_str()), ("Title_copy", "title_copy-2"));
     assert!(ident::duplicate_ids(&view.elements).is_empty());
+
+    // The parts inside a copied group share the screen's scope with the originals, so they get
+    // new ids too; an item template inside is a scope of its own and keeps its ids.
+    let src = r##"
+[theme]
+format = 2
+[[games.elements]]
+type = "stack"
+id = "info"
+name = "Info"
+[[games.elements.children]]
+type = "text"
+id = "title"
+name = "Title"
+[[games.elements.children]]
+type = "stack"
+id = "meta"
+name = "Meta"
+[[games.elements.children.children]]
+type = "text"
+id = "year"
+name = "Year"
+[[games.elements.children]]
+type = "grid"
+id = "shots"
+name = "Shots"
+[[games.elements.children.item_elements]]
+type = "text"
+id = "caption"
+name = "Caption"
+"##;
+    let mut view = ThemeFile::parse(src).unwrap().games;
+    let np = ops::duplicate(&mut view.elements, &ElPath::top(0)).unwrap();
+    let mut ids = vec![];
+    ops::get(&view.elements, &np).unwrap().for_each_nested(&mut |e| ids.push(e.common().id.clone()));
+    assert_eq!(ids, ["info_copy", "title-2", "meta-2", "year-2", "shots-2", "caption"]);
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
 }
 
 #[test]
