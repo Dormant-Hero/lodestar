@@ -1,0 +1,158 @@
+use super::*;
+
+/// A data folder with a themes folder in it.
+struct Home {
+    _dir: tempfile::TempDir,
+    themes: PathBuf,
+}
+
+impl Home {
+    fn new() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        std::fs::create_dir(&themes).unwrap();
+        Home { _dir: dir, themes }
+    }
+
+    fn folder(&self, key: &str, records: &[(&str, &str)]) {
+        let d = self.themes.join(key);
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, text) in records {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+    }
+
+    /// Scan these folders: (key, claim, origin).
+    fn assign(&self, folders: &[(&str, &str, &str)]) -> HashMap<String, Decided> {
+        let list: Vec<Folder> = folders.iter().map(|(key, claim, origin)| Folder { key, claim, origin }).collect();
+        assign(&self.themes, &list, &[]).by_key
+    }
+}
+
+fn id(m: &HashMap<String, Decided>, key: &str) -> String {
+    m[key].identity.clone()
+}
+
+const IMPORT: (&str, &str) = (IMPORT_RECORD, "playnite_id = \"Aniki_Lite_1f2e\"\nmode = \"desktop\"\n");
+
+#[test]
+fn the_first_run_grants_only_folders_lodestars_importer_wrote() {
+    let h = Home::new();
+    h.folder("aniki", &[IMPORT]);
+    h.folder(
+        "both",
+        &[
+            (IMPORT_RECORD, "playnite_id = \"MiXeD_Case\"\n"),
+            (INSTALL_RECORD, "index = \"playnite\"\nid = \"other\"\n"),
+        ],
+    );
+    h.folder(
+        "browse",
+        &[(IMPORT_RECORD, "playnite_id = \"\"\n"), (INSTALL_RECORD, "index = \"playnite\"\nid = \"From-List\"\n")],
+    );
+    h.folder("neither", &[]);
+    // 0.18's "Edit a copy" kept the import record but wrote origin = "lodestar".
+    h.folder("aniki-copy", &[IMPORT]);
+    let m = h.assign(&[
+        ("aniki", "", "playnite"),
+        ("both", "", "playnite"),
+        ("browse", "", "playnite"),
+        ("neither", "", "playnite"),
+        ("aniki-copy", "", "lodestar"),
+    ]);
+    assert_eq!(id(&m, "aniki"), "playnite.aniki-lite-1f2e");
+    assert!(m["aniki"].imported);
+    assert_eq!(id(&m, "both"), "playnite.mixed-case");
+    assert_eq!(id(&m, "browse"), "playnite.from-list");
+    assert_eq!(id(&m, "neither"), "dir.neither");
+    assert_eq!(id(&m, "aniki-copy"), "dir.aniki-copy");
+    assert!(!m["aniki-copy"].imported);
+}
+
+#[test]
+fn of_two_folders_for_one_package_the_lower_key_holds_it() {
+    let h = Home::new();
+    h.folder("b-second", &[IMPORT]);
+    h.folder("a-first", &[IMPORT]);
+    let m = h.assign(&[("b-second", "", "playnite"), ("a-first", "", "playnite")]);
+    assert_eq!(id(&m, "a-first"), "playnite.aniki-lite-1f2e");
+    assert_eq!(id(&m, "b-second"), "dir.b-second");
+    assert!(m["b-second"].note.as_deref().is_some_and(|n| n.contains("a-first")));
+}
+
+#[test]
+fn after_the_first_run_records_in_a_folder_grant_nothing() {
+    let h = Home::new();
+    h.assign(&[]);
+    // A clone that carries an import record.
+    h.folder("clone", &[IMPORT]);
+    let m = h.assign(&[("clone", "", "playnite")]);
+    assert_eq!(id(&m, "clone"), "dir.clone");
+    // Only Lodestar's importer grants.
+    h.folder("real", &[IMPORT]);
+    grant_import(&h.themes, "real", "Aniki_Lite_1f2e");
+    let m = h.assign(&[("clone", "", "playnite"), ("real", "", "playnite")]);
+    assert_eq!(id(&m, "real"), "playnite.aniki-lite-1f2e");
+    // Importing the held package again into a second folder: the first keeps it.
+    h.folder("real-2", &[IMPORT]);
+    grant_import(&h.themes, "real-2", "Aniki_Lite_1f2e");
+    let m = h.assign(&[("clone", "", "playnite"), ("real", "", "playnite"), ("real-2", "", "playnite")]);
+    assert_eq!(id(&m, "real"), "playnite.aniki-lite-1f2e");
+    assert_eq!(id(&m, "real-2"), "dir.real-2");
+    // A grant holds only while the folder's record names the package.
+    std::fs::write(h.themes.join("real").join(IMPORT_RECORD), "playnite_id = \"Something_Else\"\n").unwrap();
+    let m = h.assign(&[("real", "", "playnite")]);
+    assert_eq!(id(&m, "real"), "dir.real");
+}
+
+#[test]
+fn a_claim_is_held_by_one_folder_and_follows_a_rename() {
+    let h = Home::new();
+    let night = "marko.night-shelf.k3v9qa";
+    let m = h.assign(&[("night", night, "lodestar")]);
+    assert_eq!(id(&m, "night"), night);
+    // A fork with the same id, in a folder that sorts first, doesn't take it.
+    let m = h.assign(&[("night", night, "lodestar"), ("a-fork", night, "lodestar")]);
+    assert_eq!((id(&m, "night"), id(&m, "a-fork")), (night.to_string(), "dir.a-fork".to_string()));
+    // The original's folder renamed: it claims its id again, and the fork keeps what it has.
+    let m = h.assign(&[("night-renamed", night, "lodestar"), ("a-fork", night, "lodestar")]);
+    assert_eq!(id(&m, "a-fork"), "dir.a-fork");
+    assert_eq!(id(&m, "night-renamed"), night);
+    // Reserved namespaces can't be claimed.
+    let m = h.assign(&[("sneaky", "lodestar.shelf", "lodestar"), ("imp", "playnite.aniki-lite", "lodestar")]);
+    assert_eq!((id(&m, "sneaky"), id(&m, "imp")), ("dir.sneaky".to_string(), "dir.imp".to_string()));
+    assert!(m["sneaky"].note.is_some());
+}
+
+#[test]
+fn a_folder_that_cant_be_read_keeps_its_identity() {
+    let h = Home::new();
+    let night = "marko.night.k3v9qa";
+    h.assign(&[("night", night, "lodestar")]);
+    let list = [Folder { key: "other", claim: night, origin: "lodestar" }];
+    let a = assign(&h.themes, &list, &["night".to_string()]);
+    assert_eq!(a.by_key["other"].identity, "dir.other");
+    let m = h.assign(&[("night", night, "lodestar"), ("other", night, "lodestar")]);
+    assert_eq!(id(&m, "night"), night);
+}
+
+#[test]
+fn a_damaged_record_is_set_aside_without_first_run_grants() {
+    let h = Home::new();
+    h.folder("aniki", &[IMPORT]);
+    let file = record_path(&h.themes);
+    std::fs::write(&file, "this is = = not toml").unwrap();
+    let list = [Folder { key: "aniki", claim: "", origin: "playnite" }];
+    let a = assign(&h.themes, &list, &[]);
+    assert!(a.rebuilt);
+    assert_eq!(a.by_key["aniki"].identity, "dir.aniki");
+    let kept = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("theme-identities.toml.damaged-"));
+    assert!(kept, "the damaged file is kept for the player");
+    // An entry of the wrong shape costs only that entry.
+    std::fs::write(&file, "[folders.aniki]\nidentity = 5\n[folders.ok]\nidentity = \"dir.ok\"\n").unwrap();
+    let a = assign(&h.themes, &[Folder { key: "ok", claim: "", origin: "lodestar" }], &[]);
+    assert!(!a.rebuilt);
+}

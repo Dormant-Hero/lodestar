@@ -478,6 +478,7 @@ fn import_inner(
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e.into());
     }
+    crate::theme::identities::grant_import(themes_dir, &key, &rep.playnite_id);
     rep.dir = dest;
     Ok(rep)
 }

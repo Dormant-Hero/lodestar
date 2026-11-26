@@ -596,6 +596,16 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                 ui.add(egui::Label::new(job)).on_hover_text(
                     th.dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "Part of Lodestar".into()),
                 );
+                if let Some(note) = &th.identity_note {
+                    let mut job = egui::text::LayoutJob::simple(
+                        format!("{note}."),
+                        egui::FontId::proportional(12.0),
+                        pal.dim,
+                        text_w,
+                    );
+                    job.wrap.max_rows = 3;
+                    ui.add(egui::Label::new(job));
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 ui.add_space(0.0);
@@ -667,6 +677,13 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
 /// Folders in the themes folder that can't be read, each with the reason and Remove (asked
 /// first: it deletes the folder and everything in it).
 fn unreadable_section(ui: &mut Ui, st: &mut AppState, t: &mut Themes, pal: &Pal) {
+    if st.themes.identities_rebuilt {
+        hint_text(
+            ui,
+            "Lodestar's list of theme identities was damaged and has been rebuilt. Import your Playnite themes again to get their choices back.",
+            pal,
+        );
+    }
     let list = st.themes.unreadable().to_vec();
     if list.is_empty() {
         return;

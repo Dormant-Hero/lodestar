@@ -4,8 +4,9 @@
 //! characters, one or more non-empty parts separated by single dots. The creator writes
 //! `<author>.<name>.<tag>` on a theme's first save, with a random tag that keeps two authors
 //! with the same handle and theme name apart, and never changes it, so renames, reinstalls and
-//! sharing keep it. `lodestar.`, `playnite.` and `dir.` are Lodestar's own namespaces, for the
-//! built-ins, imports and folders without an id of their own.
+//! sharing keep it. Which folder holds which identity is Lodestar's own record
+//! (theme/identities.rs); a file only claims one. `lodestar.`, `playnite.` and `dir.` are
+//! Lodestar's: the built-ins, imports and folders without an id of their own.
 //!
 //! An element's `id` is unique within its scope. A scope is a view, or a list's item template
 //! (`item_elements`), whose elements are drawn once per item. A stack's children are in their
@@ -47,6 +48,22 @@ pub fn is_theme_id(s: &str) -> bool {
 /// An id a theme file may claim: well formed, and not in one of Lodestar's namespaces.
 pub fn is_claim(s: &str) -> bool {
     is_theme_id(s) && s.split_once('.').is_none_or(|(ns, _)| !RESERVED.contains(&ns))
+}
+
+/// The identity of a built-in theme, from its key.
+pub fn builtin_identity(key: &str) -> String {
+    format!("lodestar.{}", norm(key))
+}
+
+/// The identity of an import of the Playnite package `raw` (never cut: a package id is often
+/// a name plus a GUID, and cutting could make two packages one).
+pub fn playnite_identity(raw: &str) -> String {
+    format!("playnite.{}", norm(raw))
+}
+
+/// The identity of a folder with no id of its own, from its key.
+pub fn folder_identity(key: &str) -> String {
+    format!("dir.{key}")
 }
 
 /// The id the creator writes on a theme's first save: `<author>.<name>.<tag>`.

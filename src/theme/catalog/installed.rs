@@ -33,6 +33,8 @@ pub struct InstalledTheme {
     pub from: From,
     /// Background, surface, accent and text colours (for a small preview).
     pub swatch: [Color; 4],
+    /// Why it doesn't have the identity it claims (`ThemeInfo::identity_note`).
+    pub identity_note: Option<String>,
 }
 
 impl InstalledTheme {
@@ -108,6 +110,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
                 dir: i.dir.clone(),
                 from,
                 swatch: swatch_of(&palette),
+                identity_note: i.identity_note.clone(),
             }
         })
         .collect()

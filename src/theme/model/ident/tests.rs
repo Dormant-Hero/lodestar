@@ -98,4 +98,6 @@ fn claims_are_well_formed_and_outside_lodestars_namespaces() {
     }
     assert!(is_theme_id("lodestar.shelf"));
     assert!(!is_claim(&"x".repeat(97)));
+    assert_eq!(builtin_identity("Lodestar Ambient"), "lodestar.lodestar-ambient");
+    assert_eq!(playnite_identity("AllyNite_e1f711b2"), "playnite.allynite-e1f711b2");
 }

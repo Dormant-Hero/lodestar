@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod console_art;
 pub mod folders;
 pub mod fonts;
+pub mod identities;
 mod layout;
 pub mod model;
 pub mod playnite;
@@ -66,6 +67,12 @@ pub struct ThemeInfo {
     pub meta: ThemeMeta,
     /// None = built-in.
     pub dir: Option<PathBuf>,
+    /// What Lodestar keeps per theme is keyed by this (identities.rs).
+    pub identity: String,
+    /// Lodestar's importer made the folder (its options can be rebuilt).
+    pub imported: bool,
+    /// Why the theme didn't get the identity it claims (another folder holds it).
+    pub identity_note: Option<String>,
 }
 
 pub struct ThemeManager {
@@ -73,11 +80,13 @@ pub struct ThemeManager {
     infos: Vec<ThemeInfo>,
     /// Folders in the themes folder that look like themes but can't be read, with the reason.
     unreadable: Vec<folders::Unreadable>,
+    /// The identity record was damaged and has been rebuilt (Add-ons says so once).
+    pub identities_rebuilt: bool,
 }
 
 impl ThemeManager {
     pub fn new(themes_dir: PathBuf) -> ThemeManager {
-        let mut m = ThemeManager { themes_dir, infos: vec![], unreadable: vec![] };
+        let mut m = ThemeManager { themes_dir, infos: vec![], unreadable: vec![], identities_rebuilt: false };
         m.refresh();
         m
     }
@@ -91,11 +100,37 @@ impl ThemeManager {
     pub fn refresh(&mut self) {
         let mut infos: Vec<ThemeInfo> = builtin::all()
             .into_iter()
-            .map(|(key, file)| ThemeInfo { key: key.to_string(), meta: file.theme, dir: None })
+            .map(|(key, file)| ThemeInfo {
+                identity: ident::builtin_identity(key),
+                key: key.to_string(),
+                meta: file.theme,
+                dir: None,
+                imported: false,
+                identity_note: None,
+            })
             .collect();
         let (found, unreadable) = folders::scan(&self.themes_dir);
-        let mut user: Vec<ThemeInfo> =
-            found.into_iter().map(|f| ThemeInfo { key: f.key, meta: f.meta, dir: Some(f.dir) }).collect();
+        let list: Vec<identities::Folder> = found
+            .iter()
+            .map(|f| identities::Folder { key: &f.key, claim: &f.meta.id, origin: &f.meta.origin })
+            .collect();
+        let keep: Vec<String> = unreadable.iter().filter_map(|u| u.key.clone()).collect();
+        let mut assigned = identities::assign(&self.themes_dir, &list, &keep);
+        self.identities_rebuilt |= assigned.rebuilt;
+        let mut user: Vec<ThemeInfo> = found
+            .into_iter()
+            .map(|f| {
+                let d = assigned.by_key.remove(&f.key);
+                ThemeInfo {
+                    identity: d.as_ref().map_or_else(|| ident::folder_identity(&f.key), |d| d.identity.clone()),
+                    imported: d.as_ref().is_some_and(|d| d.imported),
+                    identity_note: d.and_then(|d| d.note),
+                    key: f.key,
+                    meta: f.meta,
+                    dir: Some(f.dir),
+                }
+            })
+            .collect();
         user.sort_by_key(|i| i.meta.name.to_lowercase());
         infos.extend(user);
         self.infos = infos;
@@ -136,7 +171,8 @@ impl ThemeManager {
         let info = self
             .infos
             .iter()
-            .find(|i| i.key == key)
+            .find(|i| i.identity == key)
+            .or_else(|| self.infos.iter().find(|i| i.key == key))
             .or_else(|| self.infos.iter().find(|i| i.key.eq_ignore_ascii_case(key)))
             .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)));
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };

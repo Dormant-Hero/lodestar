@@ -248,6 +248,10 @@ pub fn install(entry: &Entry, themes_dir: &Path, work_dir: &Path, p: &Progress) 
                     installed: super::now(),
                 },
             )?;
+            // A package without an id of its own is known by the list's.
+            if rep.playnite_id.trim().is_empty() {
+                crate::theme::identities::grant_import(themes_dir, &rep.key, &entry.id);
+            }
             let mut r = playnite_report(&rep, true, temporary);
             if !pkg.version.is_empty() {
                 r.version = pkg.version;
