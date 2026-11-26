@@ -256,14 +256,15 @@ pub struct ThemeMeta {
 
     // ---- Sharing (all optional; the theme creator fills them in, a theme catalogue reads
     // them). See docs/theme-creator.md "Sharing a theme". ----
-    /// Stable id for catalogues: "author-name" in lower case ("marko-night-shelf").
+    /// The identity the theme claims (ident.rs): written once, as `<author>.<name>.<tag>`, and
+    /// never changed, so choices stored for it survive renames, reinstalls and sharing.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     /// One line for lists ("Big covers on a dark wall"); `description` is the long text.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub summary: String,
     /// "CC-BY-4.0", "All rights reserved" … (SPDX ids where there is one).
-    #[serde(skip_serializing_if = "String::is_empty", alias = "licence")]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub license: String,
     /// Words for finding it: "dark", "light", "carousel", "grid", "wheel", "minimal" …
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -277,6 +278,18 @@ pub struct ThemeMeta {
     /// The oldest Lodestar version it works with ("0.17").
     #[serde(skip_serializing_if = "String::is_empty")]
     pub needs: String,
+    /// A page about the theme for people (`https://…`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub homepage: String,
+    /// The repository the theme is published in (`https://…`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub repository: String,
+    /// For a port of someone else's design: the original's name and author.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub port_of: String,
+    /// With `port_of`: where the original's author allowed it (a link or a note).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub permission: String,
     #[serde(skip)]
     pub unread: Unread,
 }
@@ -288,7 +301,7 @@ impl Default for ThemeMeta {
             format: FORMAT,
             name: "Untitled".into(),
             author: String::new(),
-            version: "1".into(),
+            version: "1.0.0".into(),
             description: String::new(),
             origin: "lodestar".into(),
             aspect: 16.0 / 9.0,
@@ -301,6 +314,10 @@ impl Default for ThemeMeta {
             previews: Vec::new(),
             made_with: String::new(),
             needs: String::new(),
+            homepage: String::new(),
+            repository: String::new(),
+            port_of: String::new(),
+            permission: String::new(),
             unread: Unread::default(),
         }
     }

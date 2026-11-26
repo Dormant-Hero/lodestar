@@ -508,7 +508,8 @@ fn sharing_details_are_checked_and_suggested() {
     assert!(super::pages::is_semver("1.10.0"));
     assert!(!super::pages::is_semver("1.0"));
     let mut f = ThemeFile::default();
-    assert_eq!(super::pages::sharing_gaps(&f).len(), 6);
+    // A new theme already has a version in three parts.
+    assert_eq!(super::pages::sharing_gaps(&f).len(), 5);
     f.theme.author = "Me".into();
     f.theme.id = "me-theme".into();
     f.theme.version = "1.0.0".into();
@@ -516,12 +517,18 @@ fn sharing_details_are_checked_and_suggested() {
     f.theme.summary = "Nice".into();
     f.theme.previews = vec!["previews/games.png".into()];
     assert!(super::pages::sharing_gaps(&f).is_empty());
+    f.theme.repository = "file:///etc".into();
+    f.theme.port_of = "Someone's design".into();
+    assert_eq!(super::pages::sharing_gaps(&f).len(), 2);
+    f.theme.repository = "https://example.org/me/theme".into();
+    f.theme.permission = "https://example.org/allowed".into();
+    assert!(super::pages::sharing_gaps(&f).is_empty());
     // The details are part of the format and survive a save.
     let back = ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(back.theme, f.theme);
-    // `licence` is read too.
+    // One spelling only: `licence` is a key Lodestar doesn't know.
     let t = ThemeFile::parse("[theme]\nlicence = \"MIT\"\n").unwrap();
-    assert_eq!(t.theme.license, "MIT");
+    assert_eq!(t.theme.license, "");
 }
 
 #[test]

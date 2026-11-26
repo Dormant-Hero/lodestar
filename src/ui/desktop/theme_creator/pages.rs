@@ -86,7 +86,22 @@ pub fn sharing_gaps(f: &ThemeFile) -> Vec<String> {
     if m.previews.is_empty() {
         v.push("At least one preview picture (“Snapshot” on the Layout page)".into());
     }
+    for (what, url) in [("homepage", &m.homepage), ("repository", &m.repository)] {
+        if !url.is_empty() && !is_web_link(url) {
+            v.push(format!("A {what} link starting with https:// (or http://)"));
+        }
+    }
+    if !m.port_of.trim().is_empty() && m.permission.trim().is_empty() {
+        v.push("For a port of someone else's design: where its author allowed it (permission)".into());
+    }
     v
+}
+
+/// Links a theme may carry: plain web addresses only, never anything Lodestar would run.
+fn is_web_link(url: &str) -> bool {
+    url.len() <= 512
+        && (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
