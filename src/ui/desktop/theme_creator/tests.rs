@@ -499,6 +499,11 @@ fn an_element_edited_as_toml_reads_back() {
         assert_eq!(super::inspector::parse_element(&t).unwrap(), e, "{t}");
     }
     assert!(super::inspector::parse_element("type = \"nonsense\"").is_err());
+    // Typed text is held to the theme file's limits, and never upgraded.
+    let deep = format!("type = \"text\"\nnote = {}1{}", "[".repeat(70), "]".repeat(70));
+    assert!(super::inspector::parse_element(&deep).unwrap_err().contains("deep"));
+    let named = super::inspector::parse_element("type = \"text\"\nname = \"Title\"").unwrap();
+    assert_eq!(named.common().id, "");
 }
 
 #[test]

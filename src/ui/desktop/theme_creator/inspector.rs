@@ -1400,12 +1400,14 @@ pub fn element_toml(e: &Element) -> String {
 
 /// Parse what `element_toml` wrote (or the user typed).
 pub fn parse_element(t: &str) -> Result<Element, String> {
+    // Text typed here is in the current format, so it says so: the loader reads it within its
+    // limits and never upgrades it.
     let wrapped = format!(
-        "[[games.elements]]\n{}",
+        "[theme]\nformat = {}\n\n[[games.elements]]\n{}",
+        crate::theme::model::FORMAT,
         t.replace("\n[[", "\n[[games.elements.").replace("[[games.elements.games.elements]]", "[[games.elements]]")
     );
-    // Text typed here is in the current format: it is read as it is, never upgraded.
-    let mut f: ThemeFile = toml::from_str(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
+    let mut f = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
     if f.games.elements.len() != 1 {
         return Err("Write one element (it starts with type = \"…\").".into());
     }
