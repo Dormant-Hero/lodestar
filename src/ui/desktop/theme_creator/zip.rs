@@ -171,7 +171,7 @@ pub fn import(zip: &Path, themes_dir: &Path) -> anyhow::Result<Imported> {
         }
         anyhow::bail!("this .zip has no theme.toml, so it isn't a Lodestar theme");
     }
-    std::fs::create_dir_all(themes_dir)?;
+    crate::theme::identities::make_themes_folder(themes_dir)?;
     let work = themes_dir.join(format!(
         ".import-{}-{}",
         std::process::id(),

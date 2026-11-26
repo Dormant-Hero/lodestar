@@ -90,12 +90,39 @@ pub fn assign_scanned(themes_dir: &Path, found: &[folders::Found], unreadable: &
     assign(themes_dir, &list, &keep)
 }
 
+/// Themes folders this run of Lodestar made (`make_themes_folder`).
+static MADE: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// Make the themes folder, when it isn't there, for a theme about to be written into it.
+///
+/// A folder that is missing may only be away (on a drive that isn't connected, or moved aside
+/// for a restore), so until Lodestar starts again a listing of the folder made here says nothing
+/// about the folders the record names: their entries and grants are kept. Nor can it hold
+/// anything an older Lodestar imported. Returns whether the record named themes when the folder
+/// had to be made.
+pub fn make_themes_folder(themes_dir: &Path) -> std::io::Result<bool> {
+    if let Some(parent) = themes_dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::create_dir(themes_dir) {
+        Ok(()) => {
+            MADE.lock().push(themes_dir.to_path_buf());
+            let _guard = LOCK.lock();
+            let rec = std::fs::read_to_string(record_path(themes_dir)).ok().and_then(|t| parse(&t));
+            Ok(rec.is_some_and(|r| !r.folders.is_empty()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && themes_dir.is_dir() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Decide the identity of every folder found (`folders`), keeping the entries of folders that
 /// can't be read at the moment (`unreadable`). Writes the record when an entry changed.
 ///
 /// Only ever called with a listing that succeeded: a folder the scan doesn't show is taken to be
-/// gone and its entry is dropped.
+/// gone and its entry is dropped, unless this run made the themes folder.
 pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> Assigned {
+    let made = MADE.lock().iter().any(|d| d == themes_dir);
     let _guard = LOCK.lock();
     let path = record_path(themes_dir);
     let (mut rec, first_run, rebuilt) = match std::fs::read_to_string(&path) {
@@ -110,11 +137,12 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
         }
     };
     let before = rec.clone();
-    let present = |k: &str| folders.iter().any(|f| f.key == k) || unreadable.iter().any(|u| u == k);
+    let present = |k: &str| made || folders.iter().any(|f| f.key == k) || unreadable.iter().any(|u| u == k);
     rec.folders.retain(|k, _| present(k));
     rec.grants.retain(|k, _| present(k));
-    if first_run {
-        // Themes imported before this record existed: the folders 0.18's importer wrote.
+    if first_run && !made {
+        // Themes imported before this record existed: the folders 0.18's importer wrote, which
+        // a themes folder this run made can't hold.
         for f in folders.iter().filter(|f| f.origin == "playnite") {
             if let Some(raw) = package_of(&themes_dir.join(f.key)) {
                 rec.grants.insert(f.key.to_string(), raw);

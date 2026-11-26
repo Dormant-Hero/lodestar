@@ -164,13 +164,13 @@ impl ThemeManager {
         self.unreadable = unreadable;
     }
 
-    /// Make the themes folder and list it (Add-ons → Open the themes folder), so the first run
-    /// is behind us before the player puts anything in it: a folder copied in afterwards is
-    /// nobody's import, whatever records it carries.
-    pub fn create_folder(&mut self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.themes_dir)?;
+    /// Make the themes folder when it isn't there, and list it (Add-ons → Open the themes
+    /// folder). Returns whether it had to be made while themes Lodestar knew were in it
+    /// (`identities::make_themes_folder`).
+    pub fn create_folder(&mut self) -> std::io::Result<bool> {
+        let away = identities::make_themes_folder(&self.themes_dir)?;
         self.refresh();
-        Ok(())
+        Ok(away)
     }
 
     pub fn list(&self) -> &[ThemeInfo] {

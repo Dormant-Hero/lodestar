@@ -71,7 +71,7 @@ pub fn copy_dir(from: &Path, to: &Path, skip: &[&str]) -> anyhow::Result<u64> {
 /// Make a new theme called `name` in `themes_dir` from `template`; returns its key. The
 /// template is never changed.
 pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) -> anyhow::Result<String> {
-    std::fs::create_dir_all(themes_dir)?;
+    crate::theme::identities::make_themes_folder(themes_dir)?;
     let key = free_key(themes_dir, name);
     let work = themes_dir.join(format!(".new-{}-{}", std::process::id(), unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);

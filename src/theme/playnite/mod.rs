@@ -347,7 +347,7 @@ fn import_inner(
         ..Default::default()
     };
     let mut out = report::Builder::default();
-    std::fs::create_dir_all(themes_dir)?;
+    crate::theme::identities::make_themes_folder(themes_dir)?;
     let key = pick_key(themes_dir, &super::sanitize_key(&name), mode)?;
     let earlier_dir = themes_dir.join(&key);
     let earlier: Option<ImportReport> =

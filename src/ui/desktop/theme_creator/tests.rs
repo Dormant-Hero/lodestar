@@ -457,37 +457,96 @@ fn a_new_theme_or_an_added_zip_makes_the_themes_folder() {
 }
 
 #[test]
-fn a_zip_added_on_a_new_install_is_never_taken_for_an_import() {
-    let home = tempfile::tempdir().unwrap();
-    let paths = crate::config::Paths {
-        home: home.path().join("home"),
-        config_dir: home.path().join("config"),
-        data_dir: home.path().join("data"),
-        cache_dir: home.path().join("cache"),
-    };
-    let themes = paths.themes_dir();
-    paths.ensure();
-    crate::theme::identities::start(&paths);
-    let mut list = ThemeManager::new(themes.clone());
-    // A shared theme carrying every record an import has, one naming a folder elsewhere.
-    let elsewhere = home.path().join("private");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::write(elsewhere.join("theme.yaml"), b"Id: Private_1\nName: Private\n").unwrap();
-    let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Row_1\"\n", elsewhere.display());
-    let zip = home.path().join("row.zip");
-    write_zip(
-        &zip,
-        &[
-            ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
-            ("row/playnite-import.toml", record.as_bytes(), true),
-            ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
-        ],
-    );
-    let imp = super::zip::import(&zip, &themes).unwrap();
-    list.refresh();
-    let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
-    assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "{info:?}");
-    assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
+fn writing_a_theme_while_the_themes_folder_is_away_keeps_the_themes_it_had() {
+    // A themes folder that isn't there may only be away: moved aside, or on a drive that isn't
+    // connected. Whatever writes a theme meanwhile makes a new one, and the themes Lodestar knew
+    // keep their identity and import grant, so they are as they were once put back.
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("theme.yaml"), b"Id: Other_1\nName: Other\nMode: Fullscreen\n").unwrap();
+    let elsewhere = themes_dir();
+    let k = files::create(elsewhere.path(), &Template::Builtin("Shelf".into()), "Zipped", "").unwrap();
+    let zip = elsewhere.path().join("zipped.zip");
+    super::zip::export(&elsewhere.path().join(&k), &k, &zip).unwrap();
+    fn keeps(what: &str, write: impl FnOnce(&mut ThemeManager)) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: root.path().join("home"),
+            config_dir: root.path().join("config"),
+            data_dir: root.path().join("data"),
+            cache_dir: root.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        let aniki = themes.join("aniki");
+        std::fs::create_dir_all(&aniki).unwrap();
+        std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+        std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+        std::fs::write(paths.db_file(), b"").unwrap();
+        paths.ensure();
+        crate::theme::identities::start(&paths);
+        let mut m = ThemeManager::new(themes.clone());
+        let held = |m: &ThemeManager| {
+            m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-1")
+        };
+        assert!(held(&m));
+        let away = root.path().join("themes-away");
+        std::fs::rename(&themes, &away).unwrap();
+        write(&mut m);
+        m.refresh();
+        std::fs::rename(away.join("aniki"), &aniki).unwrap();
+        m.refresh();
+        assert!(held(&m), "after {what}: {:?}", m.list().iter().find(|i| i.key == "aniki"));
+    }
+    keeps("Open the themes folder", |m| assert!(m.create_folder().unwrap(), "the player is told"));
+    keeps("a new theme", |m| {
+        files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
+    });
+    keeps("an added .zip", |m| {
+        super::zip::import(&zip, m.themes_dir()).unwrap();
+    });
+    keeps("an import", |m| {
+        crate::theme::playnite::import(source.path(), m.themes_dir()).unwrap();
+    });
+}
+
+#[test]
+fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
+    // On a new install, and on an older one whose themes folder is away (it has a library but no
+    // record yet): either way the folder is made for the zip, so nothing in it is an import.
+    for older in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: home.path().join("home"),
+            config_dir: home.path().join("config"),
+            data_dir: home.path().join("data"),
+            cache_dir: home.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        paths.ensure();
+        if older {
+            std::fs::write(paths.db_file(), b"").unwrap();
+        }
+        crate::theme::identities::start(&paths);
+        let mut list = ThemeManager::new(themes.clone());
+        // A shared theme carrying every record an import has, one naming a folder elsewhere.
+        let elsewhere = home.path().join("private");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("theme.yaml"), b"Id: Private_1\nName: Private\n").unwrap();
+        let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Row_1\"\n", elsewhere.display());
+        let zip = home.path().join("row.zip");
+        write_zip(
+            &zip,
+            &[
+                ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
+                ("row/playnite-import.toml", record.as_bytes(), true),
+                ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+            ],
+        );
+        let imp = super::zip::import(&zip, &themes).unwrap();
+        list.refresh();
+        let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
+        assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "older {older}: {info:?}");
+        assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
+    }
 }
 
 #[test]
