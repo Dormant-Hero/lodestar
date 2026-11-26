@@ -105,6 +105,24 @@ fn a_broken_part_falls_back_alone_and_is_written_back_as_it_was() {
 }
 
 #[test]
+fn what_the_new_desktop_sections_couldnt_read_is_named_and_written_back() {
+    let src = "[theme]\nformat = 2\n\n[desktop.frame]\nzoom_row = \"sometimes\"\n\n\
+               [desktop.controls.button]\nheight = \"tall\"\n\n\
+               [[desktop.views.row.elements]]\ntype = \"text\"\nmax_lines = \"two\"\n";
+    let t = ThemeFile::parse(src).unwrap();
+    let named: Vec<(String, Vec<&String>)> =
+        t.unread_sections().into_iter().map(|(s, u)| (s, u.iter().map(|(k, _)| k).collect())).collect();
+    assert!(named.contains(&("[desktop.frame]".to_string(), vec![&"zoom_row".to_string()])), "{named:?}");
+    assert!(named.contains(&("[desktop.controls.button]".to_string(), vec![&"height".to_string()])), "{named:?}");
+    // An element key it can't read makes the whole part fall back, so that one is named by its
+    // part being unusable, and the part is written back as it was.
+    assert!(t.desktop.views.get(DeskPart::Row).is_none());
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["desktop"]["frame"]["zoom_row"].as_str(), Some("sometimes"));
+    assert_eq!(back["desktop"]["controls"]["button"]["height"].as_str(), Some("tall"));
+    assert_eq!(back["desktop"]["views"]["row"]["elements"][0]["max_lines"].as_str(), Some("two"));
+}
+#[test]
 fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
     for (part, reason) in [
         ("[[desktop.views.row.elements]]\ntype = \"text\"\nmax_lines = \"two\"\n", "max_lines"),

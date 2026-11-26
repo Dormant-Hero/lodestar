@@ -469,7 +469,9 @@ impl ThemeFile {
 
 impl ThemeFile {
     /// What couldn't be read outside elements, by the section it is in (`[palette]`,
-    /// `[overrides.steam]` …; the file's own top level is `""`).
+    /// `[overrides.steam]` …; the file's own top level is `""`). Every lenient value of the
+    /// model has its place here, as it does in `drop_edited_unread` above: one left out is
+    /// dropped on edit but never named to the creator (the Check page, and the log line).
     pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
         let mut out = vec![
             (String::new(), &self.unread),
@@ -477,6 +479,7 @@ impl ThemeFile {
             ("[palette]".into(), &self.palette.unread),
             ("[fonts]".into(), &self.fonts.unread),
             ("[desktop]".into(), &self.desktop.unread),
+            ("[desktop.frame]".into(), &self.desktop.frame.unread),
             ("[collections]".into(), &self.collections.unread),
             ("[games]".into(), &self.games.unread),
         ];
@@ -485,6 +488,7 @@ impl ThemeFile {
         for (set, map) in [("overrides", &self.overrides), ("variants", &self.variants), ("aspects", &self.aspects)] {
             out.extend(map.iter().map(|(k, o)| (format!("[{set}.{k}]"), &o.unread)));
         }
+        out.extend(self.desktop.controls.iter().map(|(k, c)| (format!("[desktop.controls.{k}]"), &c.unread)));
         out.extend(self.color_schemes.iter().map(|(k, c)| (format!("[color_schemes.{k}]"), &c.unread)));
         out.extend(self.collection_art.iter().map(|(k, c)| (format!("[collection_art.{k}]"), &c.unread)));
         out.retain(|(_, u)| !u.is_empty());
