@@ -253,6 +253,10 @@ enum Ctx {
     Element,
     PatchSet,
     Patch,
+    /// `[desktop]`: its `frame` and `controls` get sections of their own.
+    Desktop,
+    /// A table whose every entry is a section of plain keys (`[desktop.controls.<name>]`).
+    Entries,
     /// Everything inline.
     Flat,
 }
@@ -273,6 +277,8 @@ fn emit_root(t: &Table) -> String {
                 Ctx::View
             } else if PATCH_SETS.contains(&k.as_str()) || matches!(k.as_str(), "color_schemes" | "collection_art") {
                 Ctx::PatchSet
+            } else if k.as_str() == "desktop" {
+                Ctx::Desktop
             } else {
                 Ctx::Flat
             };
@@ -299,8 +305,9 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
         match ctx {
             Ctx::View => k == "elements" && is_table_array(v),
             Ctx::Element => NESTED.contains(&k) && is_table_array(v),
-            Ctx::PatchSet => matches!(v, Value::Table(_)),
+            Ctx::PatchSet | Ctx::Entries => matches!(v, Value::Table(_)),
             Ctx::Patch => VIEWS.contains(&k) && matches!(v, Value::Table(_)),
+            Ctx::Desktop => matches!(k, "frame" | "controls") && matches!(v, Value::Table(_)),
             Ctx::Flat => false,
         }
     };
@@ -333,7 +340,11 @@ fn emit_section(out: &mut String, path: &[&str], t: &Table, ctx: Ctx, array: boo
                 };
                 emit_section(out, &p, sub, next, false);
             }
-            (Ctx::Patch, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Flat, false),
+            (Ctx::Patch | Ctx::Entries, Value::Table(sub)) => emit_section(out, &p, sub, Ctx::Flat, false),
+            (Ctx::Desktop, Value::Table(sub)) => {
+                let next = if k.as_str() == "controls" { Ctx::Entries } else { Ctx::Flat };
+                emit_section(out, &p, sub, next, false);
+            }
             _ => {}
         }
     }

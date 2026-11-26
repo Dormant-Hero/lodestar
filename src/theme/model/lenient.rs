@@ -321,6 +321,8 @@ impl ThemeFile {
         self.palette.drop_edited_unread();
         self.fonts.drop_edited_unread();
         self.desktop.drop_edited_unread();
+        self.desktop.frame.drop_edited_unread();
+        self.desktop.controls.values_mut().for_each(|c| c.drop_edited_unread());
         let views = [Some(&mut self.collections), Some(&mut self.games), self.details.as_mut(), self.home.as_mut()];
         for view in views.into_iter().flatten() {
             view.drop_edited_unread();

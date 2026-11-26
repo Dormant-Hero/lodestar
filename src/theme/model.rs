@@ -98,6 +98,8 @@ use lenient::lenient_section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
+mod desktop;
+pub use desktop::*;
 mod element;
 pub use element::*;
 pub mod ident;

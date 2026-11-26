@@ -12,7 +12,7 @@
 //!     the GradientOrigin at the centre): offset 0 at the centre, 1 on the ellipse, the last
 //!     colour beyond it. Replaces `angle`.
 
-use super::{Color, Fit, Unread, is_false};
+use super::{Color, ControlLooks, DesktopFrame, Fit, Unread, is_false};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One colour stop: `[colour, offset]` in TOML.
@@ -466,8 +466,18 @@ pub struct DesktopStyle {
     /// Text sizes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<FontScale>,
+    /// Where the window's regions are (desktop.rs).
+    #[serde(skip_serializing_if = "is_default_frame")]
+    pub frame: DesktopFrame,
+    /// How the window's controls look, by kind of control.
+    #[serde(skip_serializing_if = "ControlLooks::is_empty")]
+    pub controls: ControlLooks,
     #[serde(skip)]
     pub unread: Unread,
+}
+
+fn is_default_frame(f: &DesktopFrame) -> bool {
+    *f == DesktopFrame::default()
 }
 super::lenient_section!(DesktopStyle);
 
@@ -508,6 +518,8 @@ impl Default for DesktopStyle {
             details_background_dim: None,
             details_background_fade: None,
             font_scale: None,
+            frame: DesktopFrame::default(),
+            controls: ControlLooks::new(),
             unread: Unread::default(),
         }
     }
