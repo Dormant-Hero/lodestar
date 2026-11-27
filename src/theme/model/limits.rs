@@ -7,9 +7,9 @@
 //! depends on the view's unit has a `ByUnit`: screen views size in fractions of the screen
 //! height, desktop parts in points.
 //!
-//! `hold` runs on the loaded table, before it is read: so the elements of every view and the
-//! patches of every variant, screen shape and console look are held to the same ranges, and a
-//! count past its most never reaches the model.
+//! `hold` runs on the loaded table, before it is read: so the elements of every view, the
+//! patches of every variant, screen shape and console look, and the elements a patch brings are
+//! held to the same ranges, and a count past its most never reaches the model.
 
 use super::notes::{Note, NoteKind};
 use std::collections::HashMap;
@@ -115,10 +115,12 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
             all.extend(parts.iter_mut().map(|(p, v)| (format!("[desktop.views.{p}]"), v)));
         }
     }
+    let mut left_in: HashMap<String, usize> = HashMap::new();
     for (view, v) in all {
         if let Some(els) = elements_mut(Some(v)) {
             let mut left = ELEMENTS_PER_VIEW;
             keep_elements(&format!("{view} elements"), els, &mut left, &mut theme_left, &mut out);
+            left_in.insert(view, left);
         }
     }
     let mut kinds = HashMap::new();
@@ -139,16 +141,29 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
             }
         }
     }
-    for set in ["variants", "aspects", "overrides"] {
+    for set in PATCH_SETS {
         let Some(Value::Table(sets)) = t.get_mut(set) else { continue };
         for (name, s) in sets.iter_mut() {
             for view in VIEWS {
                 let Some(Value::Table(patches)) = s.get_mut(view) else { continue };
+                let place = format!("[{set}.{name}.{view}]");
+                // A patch brings its children to the view it names, beside the view's own
+                // elements, so they are drawn together and count together. The patches of one
+                // entry share what the view has left; each entry is a layout of its own.
+                let mut left = left_in.get(&format!("[{view}]")).copied().unwrap_or(ELEMENTS_PER_VIEW);
                 for (id, p) in patches.iter_mut() {
-                    if let Value::Table(p) = p {
-                        let kind = kinds.get(&(view, id.clone())).map(String::as_str);
-                        let place = format!("[{set}.{name}.{view}] {id}");
-                        element(&place, p, kind, Unit::Screen, &mut out);
+                    let Value::Table(p) = p else { continue };
+                    for n in NESTED {
+                        if let Some(Value::Array(a)) = p.get_mut(n) {
+                            keep_elements(&format!("{place} {id}.{n}"), a, &mut left, &mut theme_left, &mut out);
+                        }
+                    }
+                    let kind = kinds.get(&(view, id.clone())).map(String::as_str);
+                    element(&format!("{place} {id}"), p, kind, Unit::Screen, &mut out);
+                    for n in NESTED {
+                        if let Some(Value::Array(a)) = p.get_mut(n) {
+                            elements(&place, id, a, Unit::Screen, &mut out);
+                        }
                     }
                 }
             }
@@ -159,6 +174,7 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
 
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const NESTED: [&str; 2] = ["children", "item_elements"];
+const PATCH_SETS: [&str; 3] = ["variants", "aspects", "overrides"];
 const TEXT_STYLES: [&str; 4] = ["style", "item_text_style", "title_style", "fallback_style"];
 
 /// Cut every text in `t` past `STRING_BYTES` at a character boundary.
@@ -612,5 +628,47 @@ mod tests {
         let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["[variants.V.games] e.visible_items", "[aspects.4:3.games] e.style.font_size"]);
         assert_eq!(f.variants["V"].games["e"]["visible_items"].as_integer(), Some(50));
+    }
+
+    #[test]
+    fn the_elements_a_patch_brings_count_for_the_screen_it_reaches() {
+        small_stack(|| {
+            let kids = "{ type = \"rect\" },".repeat(ELEMENTS_PER_VIEW);
+            let src = format!("{}[variants.V.games.e]\nchildren = [{kids}]\n", el("stack", ""));
+            let (f, notes) = limited(&src);
+            // The view's own stack counts first, so the patch keeps one child fewer.
+            let kept = ELEMENTS_PER_VIEW - 1;
+            assert_eq!(f.variants["V"].games["e"]["children"].as_array().map(Vec::len), Some(kept));
+            assert_eq!(
+                notes,
+                [Note {
+                    key: "[variants.V.games] e.children".into(),
+                    kind: NoteKind::Trimmed { count: ELEMENTS_PER_VIEW, kept }
+                }]
+            );
+        });
+    }
+
+    #[test]
+    fn an_element_a_patch_brings_is_held_like_the_views_own() {
+        let stops = (0..1000).map(|i| format!("[\"#000000\", {}]", i as f32 / 1e3)).collect::<Vec<_>>().join(",");
+        let src = format!(
+            "{}[variants.V.games.e]\nchildren = [{{ type = \"text\", id = \"t\", max_lines = 900, opacity = nan }}, \
+             {{ type = \"rect\", id = \"r\", color = {{ stops = [{stops}] }} }}]\n",
+            el("stack", "")
+        );
+        let (f, notes) = limited(&src);
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "[variants.V.games] e/t.opacity",
+                "[variants.V.games] e/t.max_lines",
+                "[variants.V.games] e/r.color.stops"
+            ]
+        );
+        let kids = f.variants["V"].games["e"]["children"].as_array().unwrap();
+        assert_eq!(kids[0]["max_lines"].as_integer(), Some(500));
+        assert_eq!(kids[1]["color"]["stops"].as_array().map(Vec::len), Some(STOPS));
     }
 }
