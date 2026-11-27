@@ -1,0 +1,293 @@
+use super::*;
+use crate::test_support::within;
+use crate::theme::model::{Element, ThemeFile};
+
+fn upgraded(src: &str) -> Table {
+    let mut t: Table = toml::from_str(src).unwrap();
+    upgrade(&mut t);
+    t
+}
+
+fn ids(t: &Table, view: &str) -> Vec<String> {
+    let mut out = vec![];
+    fn walk(els: &[Value], out: &mut Vec<String>) {
+        for e in els.iter().filter_map(Value::as_table) {
+            out.push(e.get("id").and_then(Value::as_str).unwrap_or("-").to_string());
+            if let Some(Value::Array(c)) = e.get("children") {
+                walk(c, out);
+            }
+        }
+    }
+    walk(t[view]["elements"].as_array().unwrap(), &mut out);
+    out
+}
+
+const NAMED: &str = r##"
+[[games.elements]]
+type = "image"
+name = "Background"
+[[games.elements]]
+type = "text"
+name = "Title"
+[[games.elements]]
+type = "stack"
+name = "Facts"
+[[games.elements.children]]
+type = "text"
+name = "Title"
+[[games.elements]]
+type = "text"
+[[games.elements]]
+type = "text"
+name = "Title"
+[[games.elements]]
+type = "grid"
+name = "List"
+[[games.elements.item_elements]]
+type = "text"
+name = "Title"
+
+[overrides.steam.games.Title]
+style = { font_size = 0.08 }
+[overrides.steam.games.Ghost]
+opacity = 0.5
+[variants.Big.games.List]
+columns = 3
+"##;
+
+#[test]
+fn named_elements_get_ids_free_in_their_scope() {
+    let t = upgraded(NAMED);
+    // The stack's child shares the view's scope; an unnamed element gets none.
+    assert_eq!(ids(&t, "games"), ["background", "title", "facts", "title-2", "-", "title-3", "list"]);
+    let item = &t["games"]["elements"][5]["item_elements"][0];
+    assert_eq!(item["id"].as_str(), Some("title"), "an item template is a scope of its own");
+}
+
+#[test]
+fn a_patch_by_name_reaches_the_same_elements_by_id() {
+    let t = upgraded(NAMED);
+    let steam = t["overrides"]["steam"]["games"].as_table().unwrap();
+    // Master patched every top-level element called "Title": now one entry per id.
+    let mut keys: Vec<&str> = steam.keys().map(String::as_str).collect();
+    keys.sort();
+    assert_eq!(keys, ["Ghost", "title", "title-3"]);
+    assert_eq!(steam["title"], steam["title-3"]);
+    assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("list"));
+}
+
+#[test]
+fn a_repeated_id_is_replaced_after_the_first() {
+    let src = r##"
+[[games.elements]]
+type = "rect"
+id = "bar"
+name = "Bar"
+[[games.elements]]
+type = "rect"
+id = "bar"
+name = "Bar left"
+"##;
+    assert_eq!(ids(&upgraded(src), "games"), ["bar", "bar-left"]);
+}
+
+#[test]
+fn upgrading_twice_changes_nothing_more() {
+    let once = upgraded(NAMED);
+    let mut twice = once.clone();
+    upgrade(&mut twice);
+    assert_eq!(once, twice);
+}
+
+#[test]
+fn ids_stay_the_same_for_an_unchanged_file() {
+    let a = ThemeFile::parse(NAMED).unwrap();
+    let b = ThemeFile::parse(NAMED).unwrap();
+    let ids = |f: &ThemeFile| f.games.elements.iter().map(|e| e.common().id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&a), ids(&b));
+    // And the creator's save writes them, so they stay put from then on.
+    let saved = ThemeFile::parse(&a.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(ids(&saved), ids(&a));
+    assert!(matches!(&saved.games.elements[1], Element::Text { common, .. } if common.id == "title"));
+}
+
+#[test]
+fn a_patch_by_name_goes_to_the_element_of_that_name_not_to_a_new_id() {
+    // "Title" becomes `title` and "title" `title-2`: the patch named "title" reached the
+    // second element and still does, whichever key is renamed first.
+    let src = r##"
+[[games.elements]]
+type = "text"
+name = "Title"
+[[games.elements]]
+type = "text"
+name = "title"
+[variants.Big.games.title]
+opacity = 0.5
+[variants.Small.games.Title]
+opacity = 0.2
+[variants.Small.games.title]
+opacity = 0.7
+"##;
+    let t = upgraded(src);
+    assert_eq!(ids(&t, "games"), ["title", "title-2"]);
+    let big = t["variants"]["Big"]["games"].as_table().unwrap();
+    assert_eq!(big.keys().collect::<Vec<_>>(), ["title-2"]);
+    let small = &t["variants"]["Small"]["games"];
+    assert_eq!(small["title"]["opacity"].as_float(), Some(0.2));
+    assert_eq!(small["title-2"]["opacity"].as_float(), Some(0.7));
+}
+
+#[test]
+fn a_patch_that_reached_nothing_still_reaches_nothing() {
+    // `cover-art` named no element before, so the id "Cover Art" gets can't be that.
+    let src = r##"
+[[games.elements]]
+type = "image"
+name = "Cover Art"
+[overrides.steam.games.cover-art]
+opacity = 0.5
+"##;
+    let t = upgraded(src);
+    assert_eq!(ids(&t, "games"), ["cover-art-2"]);
+    assert!(t["overrides"]["steam"]["games"].as_table().unwrap().contains_key("cover-art"));
+}
+
+#[test]
+fn a_marker_that_is_no_number_or_an_older_one_means_an_older_file() {
+    for (src, want) in [
+        ("[games]\n", true),
+        ("[theme]\nname = \"T\"\n", true),
+        ("[theme]\nformat = 1\n", true),
+        ("[theme]\nformat = \"2\"\n", true),
+        ("[theme]\nformat = 0\n", true),
+        ("[theme]\nformat = 2\n", false),
+        ("[theme]\nformat = 3\n", false),
+    ] {
+        assert_eq!(needed(&toml::from_str(src).unwrap()), want, "{src}");
+    }
+}
+
+#[test]
+fn the_marker_decides_whether_the_loader_rewrites_a_file() {
+    let loaded = |src: &str| crate::theme::model::load::upgraded(&toml::from_str(src).unwrap());
+    // A 0.18 file names no format, so its elements are given ids and the patch that went by
+    // name goes by id.
+    let old = "[[games.elements]]\ntype = \"text\"\nname = \"Title\"\n[variants.Big.games.Title]\nopacity = 0.5\n";
+    let t = loaded(old);
+    assert_eq!(ids(&t, "games"), ["title"]);
+    assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
+    // So is a file that names an older format: the number decides, not whether it is there.
+    let t = loaded(&format!("[theme]\nformat = 1\n{old}"));
+    assert_eq!(ids(&t, "games"), ["title"]);
+    assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
+    // A file this build saved names the current format, so the id rule leaves it alone: a
+    // repeated id stays as the file wrote it and the creator's Check page reports it.
+    let current = "[theme]\nformat = 2\n[[games.elements]]\ntype = \"text\"\nid = \"title\"\n\
+                   [[games.elements]]\ntype = \"text\"\nid = \"title\"\n";
+    assert_eq!(ids(&loaded(current), "games"), ["title", "title"]);
+}
+
+#[test]
+fn a_file_of_same_named_elements_upgrades_without_stalling() {
+    // What a stranger's theme can look like: one name on every part of a view. A search
+    // restarting at `-2` each time took about 76 s for this file (2.2 MB, inside the 4 MB
+    // the loader allows), on the UI thread, once per load and once per save.
+    let mut src = String::new();
+    for _ in 0..50_000 {
+        src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"Title\"\n");
+    }
+    let t = within(5, move || upgraded(&src));
+    let ids = ids(&t, "games");
+    assert_eq!(ids.first().map(String::as_str), Some("title"));
+    assert_eq!(ids.last().map(String::as_str), Some("title-50000"));
+}
+
+#[test]
+fn box_children_get_ids_in_their_screens_scope_unless_the_box_repeats() {
+    let src = r##"
+[[games.elements]]
+type = "text"
+name = "Chip"
+[[games.elements]]
+type = "box"
+name = "Facts"
+[[games.elements.children]]
+type = "text"
+name = "Chip"
+[[games.elements]]
+type = "box"
+name = "Genres"
+repeat = "{game.genres}"
+[[games.elements.children]]
+type = "text"
+name = "Chip"
+"##;
+    assert_eq!(ids(&upgraded(src), "games"), ["chip", "facts", "chip-2", "genres", "chip"]);
+}
+
+#[test]
+fn patches_by_a_name_many_elements_share_are_placed_only_within_a_budget() {
+    // 1000 parts of one name and 1000 variants changing that name: 90 KB that, with every
+    // patch placed on every part, are a million patches, gigabytes to hold, and a file of
+    // 47 MB once saved, which the loader then refuses.
+    let mut src = String::new();
+    for _ in 0..1000 {
+        src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"title\"\n");
+    }
+    for i in 0..1000 {
+        src.push_str(&format!("[variants.v{i}.games.title]\nopacity = 0.5\n"));
+    }
+    let (file, raw, took) = within(1, move || {
+        let t0 = std::time::Instant::now();
+        let raw = crate::theme::model::load::read_table(&src).unwrap();
+        let file = ThemeFile::deserialize_table(&raw).unwrap();
+        (file, raw, t0.elapsed())
+    });
+    // About 8 ms in a release build; placing every patch took 0.7 s.
+    assert!(took < std::time::Duration::from_millis(300), "{took:?}");
+    // Left by name, and no part took the name as its id, so they still reach nothing.
+    assert!(file.variants.values().all(|v| v.games.len() == 1 && v.games.contains_key("title")));
+    assert_eq!(file.games.elements[0].common().id, "title-2");
+    let text = within(5, move || file.to_theme_toml(Some(&raw)).unwrap());
+    assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    assert_eq!(ThemeFile::parse(&text).unwrap().variants.len(), 1000);
+
+    // Within the budget a patch by name still reaches every part of that name.
+    let small = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n\
+                 [[games.elements]]\ntype = \"text\"\nname = \"title\"\n\
+                 [variants.Big.games.title]\nopacity = 0.5\n";
+    let t = upgraded(small);
+    let keys: Vec<&String> = t["variants"]["Big"]["games"].as_table().unwrap().keys().collect();
+    assert_eq!(keys, ["title", "title-2"]);
+}
+
+#[test]
+fn a_long_text_or_key_in_a_patch_by_name_counts_in_full() {
+    // 300 parts of one name and one patch by that name holding 1 MB: a file of 1 MB, but 300 MB
+    // with the patch placed on every part, and a save that size.
+    let long = "x".repeat(1 << 20);
+    let parts = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(300);
+    for patch in [format!("text = \"{long}\""), format!("\"{long}\" = 1")] {
+        let src = format!("{parts}[variants.Big.games.title]\n{patch}\n");
+        let (file, raw) = within(1, move || {
+            let raw = crate::theme::model::load::read_table(&src).unwrap();
+            (ThemeFile::deserialize_table(&raw).unwrap(), raw)
+        });
+        assert_eq!(file.variants["Big"].games.keys().collect::<Vec<_>>(), ["title"]);
+        let text = within(1, move || file.to_theme_toml(Some(&raw)).unwrap());
+        assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    }
+    // A control character is one byte held, but six in the file (`\u0001`): seven parts and a
+    // patch of 140,000 of them are a file of 840 KB that would save at 5.9 MB.
+    let escaped = "\\u0001".repeat(140_000);
+    let parts = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(7);
+    for patch in [format!("text = \"{escaped}\""), format!("\"{escaped}\" = 1")] {
+        let src = format!("{parts}[variants.Big.games.title]\n{patch}\n");
+        let raw = crate::theme::model::load::read_table(&src).unwrap();
+        let file = ThemeFile::deserialize_table(&raw).unwrap();
+        assert_eq!(file.variants["Big"].games.keys().collect::<Vec<_>>(), ["title"]);
+        let text = file.to_theme_toml(Some(&raw)).unwrap();
+        assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
+    }
+}

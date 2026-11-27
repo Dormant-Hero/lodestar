@@ -242,8 +242,8 @@ pub(crate) fn palette(
         accent_text,
         selection,
         border,
-        favorite: Palette::default().favorite,
         danger,
+        ..Palette::default()
     };
     Mapped { palette, from_theme: b.from_theme, worked_out: b.worked_out, background, gradient }
 }

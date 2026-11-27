@@ -79,7 +79,8 @@ mod tests {
         assert_eq!(current_key("Playnite Classic"), "Top Bar");
         assert_eq!(current_key("playnite classic"), "Top Bar");
         assert_eq!(current_key("Shelf"), "Shelf");
-        let m = crate::theme::ThemeManager::new(std::path::PathBuf::from("/nonexistent-themes"));
+        let themes = crate::theme::TempThemes::new();
+        let m = crate::theme::ThemeManager::new(themes.path().to_path_buf());
         let (t, problem) = m.load_checked("Playnite Classic");
         assert_eq!((t.key.as_str(), problem), ("Top Bar", None));
     }

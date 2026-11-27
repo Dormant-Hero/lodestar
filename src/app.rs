@@ -698,6 +698,9 @@ impl AppState {
     // ----- per-frame plumbing -----
 
     fn poll_background(&mut self) {
+        if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
+            self.notify_long(crate::theme::identities::AWAY_NOTICE);
+        }
         self.achievements.poll();
         self.sync_achievement_counts();
         self.poll_art();

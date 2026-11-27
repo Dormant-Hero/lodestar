@@ -33,6 +33,8 @@ pub struct InstalledTheme {
     pub from: From,
     /// Background, surface, accent and text colours (for a small preview).
     pub swatch: [Color; 4],
+    /// Why it doesn't have the identity it claims (`ThemeInfo::identity_note`).
+    pub identity_note: Option<String>,
 }
 
 impl InstalledTheme {
@@ -88,7 +90,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
         .map(|i| {
             let palette = match &i.dir {
                 None => builtins.iter().find(|(k, _)| *k == i.key).map(|(_, f)| f.palette.clone()),
-                Some(dir) => std::fs::read_to_string(dir.join("theme.toml"))
+                Some(dir) => crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)
                     .ok()
                     .and_then(|t| ThemeFile::parse(&t).ok())
                     .map(|f| f.palette),
@@ -108,6 +110,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
                 dir: i.dir.clone(),
                 from,
                 swatch: swatch_of(&palette),
+                identity_note: i.identity_note.clone(),
             }
         })
         .collect()
@@ -121,21 +124,33 @@ fn origin_of(dir: &Path, origin: &str) -> From {
     }
     match origin {
         "playnite" => {
-            let p: PlayniteRecord = std::fs::read_to_string(dir.join("playnite-import.toml"))
-                .ok()
-                .and_then(|t| toml::from_str(&t).ok())
-                .unwrap_or_default();
+            let p: PlayniteRecord =
+                crate::theme::load::read_text(dir, "playnite-import.toml", crate::theme::load::RECORD_LIMIT)
+                    .ok()
+                    .and_then(|t| toml::from_str(&t).ok())
+                    .unwrap_or_default();
             From::Playnite { source: p.source, playnite_id: p.playnite_id }
         }
         _ => From::Own,
     }
 }
 
-/// Delete an installed theme's folder (`<themes_dir>/<key>`). Refuses built-ins, odd keys and
-/// anything outside the themes folder; a symlinked theme only loses the link.
+/// Delete an installed theme's folder (`<themes_dir>/<key>`), also one that can't be read.
+/// The key is a folder name, or two joined by `/` (a theme in a repository of several);
+/// anything else, built-ins and paths out of the themes folder included, is refused. A
+/// symlinked theme only loses the link. A theme inside a linked repository is refused: the
+/// repository is the player's own folder elsewhere, and deleting in it would surprise them.
 pub fn remove(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
-    if key.is_empty() || key.starts_with('.') || key.contains('/') || key.contains('\\') || key == ".." {
+    let plain = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains('\\');
+    let parts: Vec<&str> = key.split('/').collect();
+    if parts.len() > 2 || !parts.iter().all(|p| plain(p)) {
         anyhow::bail!("not a theme folder name: {key}");
+    }
+    if parts.len() == 2 && std::fs::symlink_metadata(themes_dir.join(parts[0])).is_ok_and(|m| m.is_symlink()) {
+        anyhow::bail!(
+            "“{}” is a link to a folder elsewhere: remove the theme there, or remove the link from the themes folder",
+            parts[0]
+        );
     }
     let dir = themes_dir.join(key);
     let meta = std::fs::symlink_metadata(&dir).map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
@@ -143,7 +158,7 @@ pub fn remove(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
         std::fs::remove_file(&dir)?;
         return Ok(());
     }
-    if !meta.is_dir() || !dir.join("theme.toml").is_file() {
+    if !meta.is_dir() {
         anyhow::bail!("{} isn't a theme folder", dir.display());
     }
     std::fs::remove_dir_all(&dir)?;

@@ -14,10 +14,6 @@ pub enum Template {
     Folder(PathBuf),
 }
 
-/// Files a copy of a theme leaves behind: where a downloaded theme came from (it is the user's
-/// own now) and a Playnite import's options (they would re-import over the user's changes).
-const NOT_COPIED: [&str; 3] = [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-source"];
-
 /// Files bigger than this aren't brought into a theme (videos fit).
 pub const MAX_FILE: u64 = 256 << 20;
 
@@ -71,7 +67,7 @@ pub fn copy_dir(from: &Path, to: &Path, skip: &[&str]) -> anyhow::Result<u64> {
 /// Make a new theme called `name` in `themes_dir` from `template`; returns its key. The
 /// template is never changed.
 pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) -> anyhow::Result<String> {
-    std::fs::create_dir_all(themes_dir)?;
+    crate::theme::identities::make_themes_folder(themes_dir)?;
     let key = free_key(themes_dir, name);
     let work = themes_dir.join(format!(".new-{}-{}", std::process::id(), unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);
@@ -84,26 +80,27 @@ pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) 
                     .map(|(_, s)| *s)
                     .ok_or_else(|| anyhow::anyhow!("there is no built-in theme called {k}"))?;
                 std::fs::create_dir_all(&work)?;
-                (ThemeFile::parse(src)?, toml::from_str::<toml::Table>(src)?, k.clone())
+                (ThemeFile::parse(src)?, crate::theme::load::read_table(src)?, k.clone())
             }
             Template::Folder(dir) => {
-                let text = std::fs::read_to_string(dir.join("theme.toml"))?;
-                copy_dir(dir, &work, &NOT_COPIED)?;
+                let text = crate::theme::load::read_text(dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)?;
+                copy_dir(dir, &work, &crate::theme::catalog::LODESTAR_RECORDS)?;
                 let f = ThemeFile::parse(&text)?;
                 let n = f.theme.name.clone();
-                (f, toml::from_str::<toml::Table>(&text)?, n)
+                (f, crate::theme::load::read_table(&text)?, n)
             }
         };
         file.theme.name = name.trim().to_string();
         file.theme.author = author.trim().to_string();
         file.theme.version = "1.0.0".into();
         file.theme.origin = "lodestar".into();
+        // A copy is a theme of its own: it must never share the original's stored choices.
+        file.theme.id.clear();
         file.theme.controller = true;
         if !based_on.is_empty() {
             file.theme.description = format!("Based on “{based_on}”.");
         }
-        let text = file.to_theme_toml(Some(&raw))?;
-        crate::fsutil::write_atomic(&work.join("theme.toml"), text.as_bytes())?;
+        save(&work, &file.to_theme_toml(Some(&raw))?)?;
         std::fs::rename(&work, themes_dir.join(&key))?;
         Ok(())
     })();
@@ -267,8 +264,18 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
-/// Save the theme's text (temporary file, fsync, rename: a crash never leaves half a file).
+/// Save the theme's text (temporary file, fsync, rename: a crash never leaves half a file). A
+/// text larger than the loader reads is refused and the file on disk kept: written, the theme
+/// could never be opened again.
 pub fn save(dir: &Path, text: &str) -> anyhow::Result<()> {
+    let limit = crate::theme::load::THEME_FILE_LIMIT;
+    if text.len() as u64 > limit {
+        anyhow::bail!(
+            "the theme would be {}, too large for Lodestar to open (the most is {})",
+            crate::theme::playnite::report::size_text(text.len() as u64),
+            crate::theme::playnite::report::size_text(limit)
+        );
+    }
     crate::fsutil::write_atomic(&dir.join("theme.toml"), text.as_bytes())?;
     Ok(())
 }

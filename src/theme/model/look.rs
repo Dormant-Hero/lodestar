@@ -12,7 +12,7 @@
 //!     the GradientOrigin at the centre): offset 0 at the centre, 1 on the ellipse, the last
 //!     colour beyond it. Replaces `angle`.
 
-use super::{Color, Fit, is_false};
+use super::{Color, ControlLooks, DesktopFrame, DesktopViews, Fit, Unread, is_false};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One colour stop: `[colour, offset]` in TOML.
@@ -354,7 +354,7 @@ impl FontScale {
 /// How the desktop UI uses a theme beyond its palette. Every field beyond the first three is
 /// optional; unset = Lodestar's own look.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct DesktopStyle {
     /// Show the selected game's background art, blurred, behind the whole window (Playnite's
     /// "background image" look). The user can force it on/off in settings.
@@ -466,7 +466,23 @@ pub struct DesktopStyle {
     /// Text sizes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<FontScale>,
+    /// Where the window's regions are (desktop.rs).
+    #[serde(skip_serializing_if = "is_default_frame")]
+    pub frame: DesktopFrame,
+    /// How the window's controls look, by kind of control.
+    #[serde(skip_serializing_if = "ControlLooks::is_empty")]
+    pub controls: ControlLooks,
+    /// Parts of the window the theme draws itself.
+    #[serde(skip_serializing_if = "DesktopViews::is_empty")]
+    pub views: DesktopViews,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+
+fn is_default_frame(f: &DesktopFrame) -> bool {
+    *f == DesktopFrame::default()
+}
+super::lenient_section!(DesktopStyle, "views" => |s: &mut DesktopStyle, v| s.views.read(v));
 
 impl Default for DesktopStyle {
     fn default() -> Self {
@@ -505,6 +521,10 @@ impl Default for DesktopStyle {
             details_background_dim: None,
             details_background_fade: None,
             font_scale: None,
+            frame: DesktopFrame::default(),
+            controls: ControlLooks::default(),
+            views: DesktopViews::default(),
+            unread: Unread::default(),
         }
     }
 }

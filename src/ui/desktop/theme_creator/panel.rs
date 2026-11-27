@@ -126,6 +126,7 @@ fn add(d: &mut CreatorDlg, kind: Kind) {
         let Some(v) = view_mut(f, view) else { return };
         let name = ops::unique_name(&v.elements, kind.base_name());
         let mut e = ops::new_element(kind, view, &pal, name.clone());
+        ops::give_id(&v.elements, &mut e);
         let top_z = v.elements.iter().map(|e| e.common().z).fold(0.0f32, f32::max);
         if !matches!(kind, Kind::Backdrop | Kind::Fade | Kind::Panel) {
             e.common_mut().z = e.common().z.max(top_z);
@@ -222,7 +223,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
             view.elements
                 .iter()
                 .map(|e| {
-                    t.get(&e.common().name)
+                    t.get(&e.common().id)
                         .and_then(|p| crate::theme::render::merge_element(e, p).ok())
                         .unwrap_or_else(|| e.clone())
                 })
@@ -231,7 +232,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
         None => view.elements.clone(),
     };
     let patched: Vec<bool> = match d.layer.set(&doc.file) {
-        Some(o) => view.elements.iter().map(|e| ops::tables(o, d.view).contains_key(&e.common().name)).collect(),
+        Some(o) => view.elements.iter().map(|e| ops::tables(o, d.view).contains_key(&e.common().id)).collect(),
         None => vec![false; shown.len()],
     };
     let order: Vec<usize> = ops::draw_order(&shown).into_iter().rev().collect();
@@ -406,3 +407,6 @@ fn nested_rows(
         element_row(ui, ch, &cp, sel, false, depth, pal, toggle, select);
     }
 }
+
+#[cfg(test)]
+mod tests;

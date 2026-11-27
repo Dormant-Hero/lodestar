@@ -294,7 +294,7 @@ impl Preview {
             return Some(p.clone());
         }
         // A console's look: show that console.
-        let p = Arc::new(prepare_view_for(&theme.file, view, coll, variant.as_deref(), aspect.as_deref())?);
+        let p = Arc::new(prepare_view_for(&theme.file, view.into(), coll, variant.as_deref(), aspect.as_deref())?);
         self.prepared = Some((key, p.clone()));
         Some(p)
     }
@@ -681,6 +681,7 @@ fn draw_view(
         row: 0,
         rail: has_rail.then_some(RailScene { shown: &[], current: Some(0), selected: 0, focused: false }),
         section: None,
+        desk: None,
     };
     let hints = sample_hints();
     let selected = if view == ViewKind::Collections { d.pv.coll_sel } else { d.pv.game_sel };

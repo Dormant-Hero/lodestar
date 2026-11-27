@@ -189,6 +189,7 @@ fn renders_all_builtin_views_headless() {
                         focused: frame % 2 == 1,
                     }),
                     section: Some("Platforms"),
+                    desk: None,
                 };
                 let items = match kind {
                     ViewKind::Collections => Items::Collections(&colls),
@@ -709,4 +710,65 @@ fn gradient_meshes_are_reused_between_frames() {
     }
     assert!(ptrs[0].len() >= 3, "{:?}", ptrs[0]);
     assert_eq!(ptrs[0], ptrs[1], "same meshes, no rebuild");
+}
+
+#[test]
+fn a_view_draws_around_parts_it_cant_read() {
+    // A part of an unknown kind, and a stack whose `gap` is a word: both load, the rest draws.
+    const SRC: &str = r##"
+[[games.elements]]
+type = "rect"
+color = "#ff8800"
+size = [0.5, 0.5]
+[[games.elements]]
+type = "sparkles"
+pos = [0.2, 0.2]
+size = [0.3, 0.3]
+[[games.elements]]
+type = "stack"
+gap = "wide"
+pos = [0.0, 0.6]
+size = [1.0, 0.2]
+[[games.elements.children]]
+type = "rect"
+color = "#00ff00"
+size = [0.2, 0.1]
+"##;
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
+    let fonts = FontRegistry::new();
+    let games = vec![fake_game(1, "One")];
+    let indices = vec![0];
+    let theme = Theme { key: "lenient".into(), file: ThemeFile::parse(SRC).unwrap(), dir: None };
+    let mut r = Renderer::new();
+    let p = r.prepare(&theme, ViewKind::Games, None, None).unwrap();
+    let scene = Scene {
+        kind: ViewKind::Games,
+        game: games.first(),
+        collection: None,
+        items: Items::Games { games: &games, indices: &indices },
+        selected: 0,
+        list_id: 1,
+        hints: &[],
+        prompts: Default::default(),
+        opacity: 1.0,
+        interactive: true,
+        extra: SceneExtra { games: &games, ..Default::default() },
+    };
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0));
+    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    let out = ctx.run_ui(input, |ui| {
+        r.draw(ui, screen, &theme, &p, &fonts, &mut images, &scene);
+    });
+    let fills: Vec<Color32> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => Some(r.fill),
+            _ => None,
+        })
+        .collect();
+    assert!(fills.contains(&Color32::from_rgb(255, 136, 0)), "{fills:?}");
+    assert!(fills.contains(&Color32::from_rgb(0, 255, 0)), "the stack draws its child: {fills:?}");
 }

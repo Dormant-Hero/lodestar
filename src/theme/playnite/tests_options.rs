@@ -73,7 +73,7 @@ fn accent(dir: &Path) -> Color {
 #[test]
 fn options_are_offered_applied_and_kept() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     theme(src.path());
     let rep = import(src.path(), themes.path()).unwrap();
     let dir = rep.dir.clone();
@@ -133,7 +133,7 @@ fn options_are_offered_applied_and_kept() {
 #[test]
 fn themes_without_options_keep_no_copy() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     theme(src.path());
     std::fs::remove_file(src.path().join("thememodifier.yaml")).unwrap();
     let rep = import(src.path(), themes.path()).unwrap();
@@ -194,7 +194,7 @@ fn static_tag_triggers_follow_the_theme_constants() {
 #[test]
 fn fullscreen_themes_offer_playnites_game_titles_switch() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     // Playnite's own fullscreen views underneath: their tiles name the game by the setting.
     write(
         src.path(),
@@ -214,7 +214,7 @@ fn fullscreen_themes_offer_playnites_game_titles_switch() {
     assert!(caption(&rep2.dir));
     assert_eq!(options::read(&rep2.dir).unwrap().values, on);
 
-    let desktop = tempfile::tempdir().unwrap();
+    let desktop = crate::theme::TempThemes::new();
     theme(desktop.path());
     let rep = import(desktop.path(), themes.path()).unwrap();
     assert!(options::read(&rep.dir).unwrap().options.iter().all(|o| !o.is_setting()));

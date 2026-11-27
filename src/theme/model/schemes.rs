@@ -16,12 +16,12 @@
 //! scheme's accent. When two palette colours are the same, the first of `SLOT_ORDER` decides.
 //! `swap` maps any other colour ("#rrggbb", transparency ignored) and wins over the palette.
 
-use super::{Color, Palette, ThemeFile};
+use super::{Color, Palette, ThemeFile, Unread};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct ColorScheme {
     /// Name shown to the player ("" = the key).
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -32,7 +32,13 @@ pub struct ColorScheme {
     /// More colours to replace: "#rrggbb" → new colour.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub swap: BTreeMap<String, Color>,
+    /// Kept as they are: keys of a newer Lodestar.
+    #[serde(flatten)]
+    pub extra: toml::Table,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(ColorScheme);
 
 impl ColorScheme {
     /// The name to show for scheme `key`.

@@ -223,7 +223,7 @@ impl OptionsSpec {
 /// The options of an imported theme (None: it has none that change what Lodestar draws, or it
 /// isn't a Playnite import).
 pub fn read(theme_dir: &Path) -> Option<OptionsSpec> {
-    let text = std::fs::read_to_string(theme_dir.join(FILE)).ok()?;
+    let text = crate::theme::load::read_text(theme_dir, FILE, crate::theme::load::RECORD_LIMIT).ok()?;
     let spec: OptionsSpec = toml::from_str(&text).ok()?;
     let any = spec.options.iter().any(|o| o.effect);
     any.then_some(spec)

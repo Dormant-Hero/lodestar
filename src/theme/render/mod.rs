@@ -22,11 +22,13 @@ mod motion;
 mod prefetch;
 mod prepare;
 mod rows;
+mod scene;
 mod stack;
 mod video;
 
 pub use bind::{Binder, CollectionItem};
-pub use rows::{RailScene, RowScene, SceneExtra, pick_rows, rail_entries};
+pub use rows::{pick_rows, rail_entries};
+pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_table, merge_element, prepare_view.
 pub use prepare::*;
 
@@ -44,51 +46,6 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The focusable items a view shows.
-#[derive(Clone, Copy)]
-pub enum Items<'a> {
-    Collections(&'a [CollectionItem]),
-    Games { games: &'a [Game], indices: &'a [usize] },
-}
-
-impl<'a> Items<'a> {
-    pub fn len(&self) -> usize {
-        match self {
-            Items::Collections(c) => c.len(),
-            Items::Games { indices, .. } => indices.len(),
-        }
-    }
-    fn binder(&self, i: usize, base: Binder<'a>) -> Binder<'a> {
-        match self {
-            Items::Collections(c) => base.with_collection(c.get(i)),
-            Items::Games { games, indices } => base.with_game(indices.get(i).and_then(|&gi| games.get(gi))),
-        }
-    }
-}
-
-/// Everything a view needs for one frame.
-pub struct Scene<'a> {
-    pub kind: ViewKind,
-    /// Selected game (games view) or the game shown (details).
-    pub game: Option<&'a Game>,
-    /// Current collection (games view) or selected collection (collections view).
-    pub collection: Option<&'a CollectionItem>,
-    pub items: Items<'a>,
-    pub selected: usize,
-    /// Changes whenever the item list is replaced (other collection, search, sort): the
-    /// focused element then jumps to the selection instead of animating through the list.
-    pub list_id: u64,
-    pub hints: &'a [Hint],
-    /// Which controller's labels the hints show.
-    pub prompts: crate::input::Prompts,
-    /// Whole-view opacity (screen transitions).
-    pub opacity: f32,
-    /// Mouse clicks / wheel are reported (false while an overlay is open).
-    pub interactive: bool,
-    /// Navigation rail and cover rows (Playnite Fullscreen-style views); empty otherwise.
-    pub extra: SceneExtra<'a>,
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Output {
@@ -209,7 +166,7 @@ const SCROLL_CYCLES: f64 = 3.0;
 
 pub struct Renderer {
     sig: Option<(String, usize, Option<String>)>,
-    prepared: HashMap<(ViewKind, String), Arc<Prepared>>,
+    prepared: HashMap<(ViewRef, String), Arc<Prepared>>,
     exists: HashMap<PathBuf, bool>,
     states: HashMap<(ViewKind, usize), ElemState>,
     /// `rows` elements: horizontal scroll per row (keyed by the row's collection).
@@ -507,21 +464,22 @@ impl Renderer {
         }
     }
 
-    /// The view for (kind, collection), with overrides merged. None when the theme has no such
-    /// view (only `details` is optional).
+    /// The view for (view, collection), with overrides merged. None when the theme has no such
+    /// view (`details`, `home` and every desktop part are optional).
     pub fn prepare(
         &mut self,
         theme: &Theme,
-        kind: ViewKind,
+        view: impl Into<ViewRef>,
         coll: Option<&Collection>,
         variant: Option<&str>,
     ) -> Option<Arc<Prepared>> {
         self.check_sig(theme, variant);
-        let key = (kind, coll.map(Collection::key).unwrap_or_default());
+        let view = view.into();
+        let key = (view, coll.map(Collection::key).unwrap_or_default());
         if let Some(p) = self.prepared.get(&key) {
             return Some(p.clone());
         }
-        let p = Arc::new(prepare_view_for(&theme.file, kind, coll, variant, self.aspect_key.as_deref())?);
+        let p = Arc::new(prepare_view_for(&theme.file, view, coll, variant, self.aspect_key.as_deref())?);
         self.prepared.insert(key, p.clone());
         Some(p)
     }
@@ -592,7 +550,7 @@ impl Renderer {
             list: Some((scene.selected, scene.items.len())),
             section: scene.extra.section,
             focused: false,
-            page: scene.kind == ViewKind::Details,
+            page: scene.view_ref().is_game_page(),
             collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
         };
         let mut f = Frame {
@@ -861,6 +819,10 @@ impl Renderer {
             Element::Carousel { .. } => self.draw_carousel(f, idx, el, focused),
             Element::Grid { .. } => self.draw_grid(f, idx, el, focused),
             Element::TextList { .. } => self.draw_textlist(f, idx, el, focused),
+            // Not drawn: the creator's Check page names it.
+            Element::Unknown { .. } => {}
+            // Desktop views only: a controller view reads them as unknown parts.
+            Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
         }
     }
 }

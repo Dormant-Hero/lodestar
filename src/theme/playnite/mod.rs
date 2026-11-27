@@ -244,15 +244,19 @@ static OPTIONS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, String>) -> anyhow::Result<ImportReport> {
     let _guard = OPTIONS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    made_by_lodestar(themes_dir, key)?;
     let dir = themes_dir.join(key);
-    let rec: ImportReport = toml::from_str(&std::fs::read_to_string(dir.join(RECORD))?)?;
+    let rec: ImportReport =
+        toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
     let kept = dir.join(options::SNAPSHOT);
     let src = if kept.join("theme.yaml").is_file() { kept } else { PathBuf::from(&rec.source) };
     if !src.exists() {
         anyhow::bail!("the theme's files aren't there any more; import the theme again");
     }
     let opts = ImportOptions { family: rec.family, media: Some(rec.media_included) };
-    let known = std::fs::read_to_string(dir.join(options::FILE)).ok().and_then(|t| toml::from_str(&t).ok());
+    let known = crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT)
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok());
     let rep = import_inner(&src, themes_dir, &opts, Some(values), known.as_ref())?;
     if rep.key != key {
         log::warn!("theme options: {key} was imported again as {}", rep.key);
@@ -260,15 +264,26 @@ pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, Str
     Ok(rep)
 }
 
+/// Refuse a folder Lodestar's importer didn't make before reading any of its records: a clone
+/// can carry an import record whose `source` names any folder on the disk.
+fn made_by_lodestar(themes_dir: &Path, key: &str) -> anyhow::Result<()> {
+    if crate::theme::identities::import_grant(themes_dir, key).is_none() {
+        anyhow::bail!("this theme wasn't made by Lodestar's importer; import it again");
+    }
+    Ok(())
+}
+
 /// Which options change what Lodestar draws may depend on the values chosen (a banner's place
 /// matters once banners are on): after [`apply_options`] reused the earlier marks to be quick,
 /// mark them again from the theme's kept files. Only `playnite-options.toml` is rewritten;
 /// true when the list of options to show changed.
 pub fn refresh_option_effects(themes_dir: &Path, key: &str) -> anyhow::Result<bool> {
+    made_by_lodestar(themes_dir, key)?;
     let dir = themes_dir.join(key);
-    let old_text = std::fs::read_to_string(dir.join(options::FILE))?;
+    let old_text = crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT)?;
     let old: options::OptionsSpec = toml::from_str(&old_text)?;
-    let rec: ImportReport = toml::from_str(&std::fs::read_to_string(dir.join(RECORD))?)?;
+    let rec: ImportReport =
+        toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
     let source = Source::open(&dir.join(options::SNAPSHOT))?;
     let Some((spec, _)) = options::prepare(&source, rec.mode, &old.values, None) else { return Ok(false) };
     let changed = spec.options.iter().map(|o| o.effect).ne(old.options.iter().map(|o| o.effect));
@@ -277,7 +292,9 @@ pub fn refresh_option_effects(themes_dir: &Path, key: &str) -> anyhow::Result<bo
     }
     // Only over the options this was worked out from (not a newer rebuild's).
     let _guard = OPTIONS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if std::fs::read_to_string(dir.join(options::FILE)).ok().as_deref() != Some(old_text.as_str()) {
+    if crate::theme::load::read_text(&dir, options::FILE, crate::theme::load::RECORD_LIMIT).ok().as_deref()
+        != Some(old_text.as_str())
+    {
         return Ok(false);
     }
     spec.write(&dir)?;
@@ -330,11 +347,13 @@ fn import_inner(
         ..Default::default()
     };
     let mut out = report::Builder::default();
-    std::fs::create_dir_all(themes_dir)?;
+    crate::theme::identities::make_themes_folder(themes_dir)?;
     let key = pick_key(themes_dir, &super::sanitize_key(&name), mode)?;
     let earlier_dir = themes_dir.join(&key);
     let earlier: Option<ImportReport> =
-        std::fs::read_to_string(earlier_dir.join(RECORD)).ok().and_then(|t| toml::from_str(&t).ok());
+        crate::theme::load::read_text(&earlier_dir, RECORD, crate::theme::load::RECORD_LIMIT)
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok());
 
     let xaml = xaml_files(&files);
     if xaml.is_empty() && manifest.is_empty() {
@@ -470,6 +489,7 @@ fn import_inner(
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e.into());
     }
+    crate::theme::identities::grant_import(themes_dir, &key, &rep.playnite_id);
     rep.dir = dest;
     Ok(rep)
 }
@@ -1236,22 +1256,20 @@ fn background_picture(res: &Resources, files: &[(String, u64)], mode: Mode) -> O
 /// `key-playnite`, `key-playnite-2` …. Never replaces a theme we didn't create, nor shadows a
 /// built-in's name.
 fn pick_key(themes_dir: &Path, key: &str, mode: Mode) -> anyhow::Result<String> {
-    let ours = |dir: &Path| -> bool {
-        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+    // Ours only by Lodestar's own record: a folder's files (its origin, an import record) can
+    // come with any clone.
+    let ours = |candidate: &str| -> bool {
+        let dir = themes_dir.join(candidate);
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
             return true;
         };
-        if !meta.is_dir() {
+        if !meta.is_dir() || crate::theme::identities::import_grant(themes_dir, candidate).is_none() {
             return false;
         }
-        let origin_ok = std::fs::read_to_string(dir.join("theme.toml"))
-            .ok()
-            .and_then(|t| ThemeFile::parse(&t).ok())
-            .is_some_and(|f| f.theme.origin == "playnite");
-        let mode_ok = std::fs::read_to_string(dir.join(RECORD))
+        crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)
             .ok()
             .and_then(|t| toml::from_str::<ImportReport>(&t).ok())
-            .is_some_and(|r| r.mode == mode);
-        origin_ok && mode_ok
+            .is_some_and(|r| r.mode == mode)
     };
     let builtin_names: Vec<String> = super::builtin::all().into_iter().map(|(k, _)| super::sanitize_key(k)).collect();
     let mut candidates = vec![];
@@ -1266,7 +1284,7 @@ fn pick_key(themes_dir: &Path, key: &str, mode: Mode) -> anyhow::Result<String> 
     candidates.extend((2..100).map(|n| format!("{key}-{suffix}-{n}")));
     candidates
         .into_iter()
-        .find(|c| ours(&themes_dir.join(c)))
+        .find(|c| ours(c))
         .ok_or_else(|| anyhow::anyhow!("no free theme name for {key} in {}", themes_dir.display()))
 }
 

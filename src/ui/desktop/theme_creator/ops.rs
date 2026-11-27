@@ -1,6 +1,6 @@
 //! Editing operations on a theme's elements: the palette of element kinds with good starting
 //! values, finding nested elements, adding / duplicating / deleting / reordering, and changes
-//! that apply to one variant, screen shape or console only (patches by element name).
+//! that apply to one variant, screen shape or console only (patches by element id).
 
 use crate::theme::*;
 use egui::Rect;
@@ -80,6 +80,24 @@ fn siblings_mut<'a>(els: &'a mut Vec<Element>, p: &ElPath) -> Option<(&'a mut Ve
             Some((nested_mut(parent, *n)?, *i))
         }
     }
+}
+
+/// The element list that decides which ids are taken at `p`: the view's, or the nearest item
+/// template or repeated box above it, each a scope of its own (ident.rs).
+fn scope_list<'a>(els: &'a [Element], p: &ElPath) -> &'a [Element] {
+    let mut scope = els;
+    let Some(mut e) = els.get(p.top) else { return scope };
+    for (n, i) in &p.sub {
+        let Some(list) = nested(e, *n) else { return scope };
+        // An item template is a scope of its own, as are the children of a box repeated over
+        // a list; the children of a plain container share their view's scope.
+        if *n == Nest::Items || e.repeats() {
+            scope = list;
+        }
+        let Some(next) = list.get(*i) else { return scope };
+        e = next;
+    }
+    scope
 }
 
 /// What the palette offers to add.
@@ -234,6 +252,10 @@ pub fn kind_word(e: &Element) -> &'static str {
         Element::Badges { .. } => "Badges",
         Element::Stack { .. } => "Stack",
         Element::HelpBar { .. } => "Hints",
+        Element::Unknown { .. } => "Unknown part",
+        Element::Box { .. } => "Box",
+        Element::Scroll { .. } => "Scrolling box",
+        Element::Slot { .. } => "Lodestar control",
     }
 }
 
@@ -266,6 +288,15 @@ pub fn summary(e: &Element) -> String {
     };
     let s = s.replace('\n', " ");
     if s.chars().count() > 40 { format!("{}…", s.chars().take(39).collect::<String>()) } else { s }
+}
+
+/// Give `e` an id free in the scope of `els` when it has none (from its name, ident.rs), so
+/// patches can reach it.
+pub fn give_id(els: &[Element], e: &mut Element) {
+    if e.common().id.is_empty() {
+        let id = ident::IdScope::new(ident::scope_ids(els)).claim(&e.common().name, e.kind());
+        e.common_mut().id = id;
+    }
 }
 
 /// A name no other element of `els` (nested ones too) has: `base`, `base2`, `base3` …
@@ -670,11 +701,21 @@ pub fn move_in_draw_order(els: &mut Vec<Element>, from: usize, to: usize) -> usi
 pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
     let mut copy = get(els, p)?.clone();
     let name = unique_name(els, &format!("{}_copy", copy.common().name.trim().trim_end_matches("_copy")));
+    // The copy lands beside the original, so its id, and those of the parts inside it that
+    // share its scope, must be free in the original's scope.
+    let mut ids = ident::IdScope::new(ident::scope_ids(scope_list(els, p)));
+    let kind = copy.kind();
     {
         let c = copy.common_mut();
         c.name = name;
+        c.id = ids.claim(&c.name, kind);
         if p.sub.is_empty() {
             c.pos = [super::geom::tidy(c.pos[0] + 0.02), super::geom::tidy(c.pos[1] + 0.02)];
+        }
+    }
+    if !copy.repeats() {
+        for child in copy.children_mut() {
+            give_new_ids(&mut ids, child);
         }
     }
     let (list, i) = siblings_mut(els, p)?;
@@ -685,6 +726,21 @@ pub fn duplicate(els: &mut Vec<Element>, p: &ElPath) -> Option<ElPath> {
         None => np.top = i + 1,
     }
     Some(np)
+}
+
+/// A new id in `ids` for `e` and for each part inside it in the same scope, made from the id
+/// it had (`title` → `title-2`). Parts without an id keep none.
+fn give_new_ids(ids: &mut ident::IdScope, e: &mut Element) {
+    let kind = e.kind();
+    let c = e.common_mut();
+    if !c.id.is_empty() {
+        c.id = ids.claim(&c.id, kind);
+    }
+    if !e.repeats() {
+        for child in e.children_mut() {
+            give_new_ids(ids, child);
+        }
+    }
 }
 
 pub fn delete(els: &mut Vec<Element>, p: &ElPath) -> Option<Element> {
@@ -797,7 +853,7 @@ fn to_table(e: &Element) -> toml::Table {
 
 /// Change the element `p` of view `kind` for `layer` only: `f` edits the element as that
 /// layer shows it, and the difference from the theme's own element is stored as the layer's
-/// patch for it (by name: an element without one is named first). Returns the settings the
+/// patch for it (by id: an element without one is given one first). Returns the settings the
 /// layer couldn't take away (plain words for the user), or Err when the element is missing.
 pub fn edit_in_layer(
     file: &mut ThemeFile,
@@ -817,16 +873,12 @@ pub fn edit_in_layer(
         f(e);
         return Ok(vec![]);
     }
-    // Patches go by the top element's name.
-    if view.elements.get(p.top).is_none() {
-        return Err(());
-    }
-    if view.elements[p.top].common().name.trim().is_empty() {
-        let n = unique_name(&view.elements, kind_word(&view.elements[p.top]).to_lowercase().as_str());
-        view.elements[p.top].common_mut().name = n;
-    }
+    // Patches go by the top element's id.
+    let mut top = view.elements.get(p.top).ok_or(())?.clone();
+    give_id(&view.elements, &mut top);
+    view.elements[p.top] = top;
     let base = view.elements[p.top].clone();
-    let name = base.common().name.clone();
+    let name = base.common().id.clone();
     let set = layer.set_mut(file).ok_or(())?;
     let tables = tables_mut(set, kind);
     let shown = match tables.get(&name) {
@@ -847,9 +899,9 @@ pub fn edit_in_layer(
 }
 
 /// Remove the layer's change of one element (back to the theme's own).
-pub fn reset_in_layer(file: &mut ThemeFile, layer: &Layer, kind: ViewKind, name: &str) -> bool {
+pub fn reset_in_layer(file: &mut ThemeFile, layer: &Layer, kind: ViewKind, id: &str) -> bool {
     let Some(set) = layer.set_mut(file) else { return false };
-    tables_mut(set, kind).remove(name).is_some()
+    tables_mut(set, kind).remove(id).is_some()
 }
 
 /// The boxes of `els` (top level, drawing order) for snapping and outlines, with `natural`

@@ -7,8 +7,8 @@ use crate::emulation::zipread::tests::write_zip;
 use crate::theme::*;
 use egui::{Rect, pos2, vec2};
 
-fn themes_dir() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
+fn themes_dir() -> crate::theme::TempThemes {
+    crate::theme::TempThemes::new()
 }
 
 #[test]
@@ -47,15 +47,42 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
     std::fs::write(src.join("pictures/bg.png"), b"png").unwrap();
     std::fs::write(src.join(crate::theme::catalog::RECORD), "index = 1").unwrap();
     std::fs::write(src.join("playnite-options.toml"), "x").unwrap();
+    std::fs::write(src.join("playnite-import.toml"), "playnite_id = \"Orig_1\"\n").unwrap();
     let k = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap();
     let new = dir.path().join(&k);
     assert!(new.join("pictures/bg.png").is_file());
-    assert!(!new.join(crate::theme::catalog::RECORD).exists());
-    assert!(!new.join("playnite-options.toml").exists());
+    for name in [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-import.toml"] {
+        assert!(!new.join(name).exists(), "{name}");
+    }
     let t = ThemeFile::parse(&std::fs::read_to_string(new.join("theme.toml")).unwrap()).unwrap();
     assert_eq!((t.theme.name.as_str(), t.theme.origin.as_str()), ("Mine", "lodestar"));
     // The original is untouched.
     assert!(std::fs::read_to_string(src.join("theme.toml")).unwrap().contains("Orig"));
+}
+
+#[test]
+fn a_theme_too_large_to_open_again_is_never_written() {
+    // Under the load limit, but its patch by name placed on both parts takes it over: copied
+    // or saved, the theme would be one Lodestar can't open.
+    let dir = themes_dir();
+    let src = dir.path().join("shared");
+    std::fs::create_dir_all(&src).unwrap();
+    let text = format!(
+        "[theme]\nname = \"Shared\"\n[[games.elements]]\ntype = \"text\"\nid = \"note\"\ntext = \"{}\"\n\
+         {}[variants.Big.games.title]\ntext = \"{}\"\n",
+        "x".repeat(3_000_000),
+        "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(2),
+        "y".repeat(1_000_000)
+    );
+    assert!((text.len() as u64) < crate::theme::load::THEME_FILE_LIMIT);
+    std::fs::write(src.join("theme.toml"), &text).unwrap();
+    let e = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap_err();
+    assert!(format!("{e:#}").contains("too large for Lodestar to open"), "{e:#}");
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["shared"]);
+    let doc = Doc::open("shared", src.clone()).unwrap();
+    assert!(files::save(&doc.dir, &doc.text().unwrap()).is_err());
+    assert_eq!(std::fs::read_to_string(src.join("theme.toml")).unwrap(), text);
 }
 
 #[test]
@@ -219,6 +246,109 @@ fn duplicate_delete_and_nested_parts() {
     let top = ops::duplicate(&mut els, &ElPath::top(0)).unwrap();
     assert_eq!(top, ElPath::top(1));
     assert_eq!(els[1].common().pos, [0.07, 0.32]);
+
+    // A copy made inside an item template needs an id free in the template, which is a scope
+    // of its own: `title_copy` is taken there, while the view around it knows nothing of it.
+    let src = r##"
+[theme]
+format = 2
+[[games.elements]]
+type = "grid"
+id = "grid"
+name = "Covers"
+[[games.elements.item_elements]]
+type = "text"
+id = "title"
+name = "Title"
+[[games.elements.item_elements]]
+type = "text"
+id = "title_copy"
+name = "Spare"
+"##;
+    let mut view = ThemeFile::parse(src).unwrap().games;
+    let p = ElPath::top(0).child(ops::Nest::Items, 0);
+    let np = ops::duplicate(&mut view.elements, &p).unwrap();
+    let copy = ops::get(&view.elements, &np).unwrap().common();
+    assert_eq!((copy.name.as_str(), copy.id.as_str()), ("Title_copy", "title_copy-2"));
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
+
+    // The parts inside a copied group share the screen's scope with the originals, so they get
+    // new ids too; an item template inside is a scope of its own and keeps its ids.
+    let src = r##"
+[theme]
+format = 2
+[[games.elements]]
+type = "stack"
+id = "info"
+name = "Info"
+[[games.elements.children]]
+type = "text"
+id = "title"
+name = "Title"
+[[games.elements.children]]
+type = "stack"
+id = "meta"
+name = "Meta"
+[[games.elements.children.children]]
+type = "text"
+id = "year"
+name = "Year"
+[[games.elements.children]]
+type = "grid"
+id = "shots"
+name = "Shots"
+[[games.elements.children.item_elements]]
+type = "text"
+id = "caption"
+name = "Caption"
+"##;
+    let mut view = ThemeFile::parse(src).unwrap().games;
+    // Boxes are for desktop views, so this one is made the way the creator holds it.
+    let genres = "type = \"box\"\nid = \"genres\"\nname = \"Genres\"\nrepeat = \"{game.genres}\"\n\
+                  [[children]]\ntype = \"text\"\nid = \"title\"\nname = \"Chip\"\n";
+    let genres = Element::from_table(toml::from_str(genres).unwrap());
+    assert!(genres.repeats());
+    let Element::Stack { children, .. } = &mut view.elements[0] else { panic!() };
+    children.push(genres);
+    let np = ops::duplicate(&mut view.elements, &ElPath::top(0)).unwrap();
+    let ids_in = |view: &crate::theme::View, p: &ElPath| {
+        let mut ids = vec![];
+        ops::get(&view.elements, p).unwrap().for_each_nested(&mut |e| ids.push(e.common().id.clone()));
+        ids
+    };
+    assert_eq!(
+        ids_in(&view, &np),
+        ["info_copy", "title-2", "meta-2", "year-2", "shots-2", "caption", "genres-2", "title"]
+    );
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
+    // A repeated box is a scope of its own too, whether it is copied or inside the copy: its
+    // `title` is not the screen's.
+    let genres = ElPath::top(0).child(ops::Nest::Children, 3);
+    let np = ops::duplicate(&mut view.elements, &genres).unwrap();
+    assert_eq!(ids_in(&view, &np), ["genres_copy", "title"]);
+    assert!(ident::duplicate_ids(&view.elements).is_empty());
+}
+
+#[test]
+fn the_check_page_says_why_patches_by_name_were_left_by_name() {
+    let theme = |parts: usize, variants: usize| {
+        let mut src = String::new();
+        for _ in 0..parts {
+            src.push_str("[[games.elements]]\ntype = \"text\"\nname = \"title\"\n");
+        }
+        for i in 0..variants {
+            src.push_str(&format!("[variants.v{i}.games.title]\nopacity = 0.5\n"));
+        }
+        validate::check(&ThemeFile::parse(&src).unwrap(), None)
+    };
+    let says = |found: &[validate::Finding]| found.iter().any(|f| f.text.contains("go by a name"));
+    assert!(says(&theme(1000, 1000)));
+    // Placed: nothing to say.
+    assert!(!says(&theme(2, 1)));
+    // A long text counts in full.
+    let mut src = "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(200);
+    src.push_str(&format!("[variants.Big.games.title]\ntext = \"{}\"\n", "x".repeat(100_000)));
+    assert!(says(&validate::check(&ThemeFile::parse(&src).unwrap(), None)));
 }
 
 #[test]
@@ -255,17 +385,17 @@ size = [1.0, 0.7]
     assert_eq!(patch.len(), 2, "{patch:?}");
     assert_eq!(patch["style"]["font_size"].as_float().map(|v| v as f32), Some(0.08));
     // The renderer shows it with the variant.
-    let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games, None, Some("Big"), None).unwrap();
+    let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games.into(), None, Some("Big"), None).unwrap();
     assert_eq!(p.view.elements[0].common().pos, [0.1, 0.2]);
     // Editing again builds on the variant's version.
     ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity = 0.5).unwrap();
     assert_eq!(f.variants["Big"].games["title"].len(), 3);
-    // An element without a name is named for its patch.
+    // An element without an id is given one for its patch.
     ops::edit_in_layer(&mut f, &Layer::Aspect("4:3".into()), ViewKind::Games, &ElPath::top(1), |e| {
         e.common_mut().size[1] = 0.6
     })
     .unwrap();
-    assert_eq!(f.games.elements[1].common().name, "grid");
+    assert_eq!(f.games.elements[1].common().id, "grid");
     assert!(f.aspects["4:3"].games.contains_key("grid"));
     // Taking a value away can't be a patch: it is reported.
     let lost = ops::edit_in_layer(&mut f, &Layer::Console("steam".into()), ViewKind::Games, &ElPath::top(0), |e| {
@@ -360,6 +490,229 @@ fn console_pictures_are_matched_by_the_usual_file_names() {
 }
 
 #[test]
+fn a_new_theme_or_an_added_zip_makes_the_themes_folder() {
+    // Nothing makes the themes folder at start (`Paths::ensure`), so whatever writes a theme does.
+    let dir = themes_dir();
+    std::fs::remove_dir(dir.path()).unwrap();
+    let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "First", "").unwrap();
+    let zip = dir.path().with_file_name("first.zip");
+    super::zip::export(&dir.path().join(&k), &k, &zip).unwrap();
+    std::fs::remove_dir_all(dir.path()).unwrap();
+    let imp = super::zip::import(&zip, dir.path()).unwrap();
+    assert!(dir.path().join(&imp.key).join("theme.toml").is_file());
+}
+
+#[test]
+fn writing_a_theme_while_the_themes_folder_is_away_keeps_the_themes_it_had() {
+    // A themes folder that isn't there may only be away: moved aside, or on a drive that isn't
+    // connected. Whatever writes a theme meanwhile makes a new one, and the themes Lodestar knew
+    // keep their identity and import grant, so they are as they were once put back.
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("theme.yaml"), b"Id: Other_1\nName: Other\nMode: Fullscreen\n").unwrap();
+    let elsewhere = themes_dir();
+    let k = files::create(elsewhere.path(), &Template::Builtin("Shelf".into()), "Zipped", "").unwrap();
+    let zip = elsewhere.path().join("zipped.zip");
+    super::zip::export(&elsewhere.path().join(&k), &k, &zip).unwrap();
+    fn keeps(what: &str, write: impl FnOnce(&mut ThemeManager)) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: root.path().join("home"),
+            config_dir: root.path().join("config"),
+            data_dir: root.path().join("data"),
+            cache_dir: root.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        let aniki = themes.join("aniki");
+        std::fs::create_dir_all(&aniki).unwrap();
+        std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+        std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+        std::fs::write(paths.db_file(), b"").unwrap();
+        paths.ensure();
+        crate::theme::identities::start(&paths);
+        let mut m = ThemeManager::new(themes.clone());
+        let held = |m: &ThemeManager| {
+            m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-1")
+        };
+        assert!(held(&m));
+        let away = root.path().join("themes-away");
+        std::fs::rename(&themes, &away).unwrap();
+        write(&mut m);
+        assert!(crate::theme::identities::take_away_notice(&themes), "{what}: the player is told");
+        m.refresh();
+        std::fs::rename(away.join("aniki"), &aniki).unwrap();
+        m.refresh();
+        assert!(held(&m), "after {what}: {:?}", m.list().iter().find(|i| i.key == "aniki"));
+    }
+    keeps("Open the themes folder", |m| m.create_folder().unwrap());
+    keeps("a new theme", |m| {
+        files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
+    });
+    keeps("an added .zip", |m| {
+        super::zip::import(&zip, m.themes_dir()).unwrap();
+    });
+    keeps("an import", |m| {
+        crate::theme::playnite::import(source.path(), m.themes_dir()).unwrap();
+    });
+}
+
+#[test]
+fn an_upgrade_while_the_themes_folder_is_away_keeps_the_older_imports() {
+    // An older Lodestar's imports get their grants on the first run, which waits for the themes
+    // folder. When it is away at the first start and a theme is written meanwhile, the folder
+    // made for it holds none of them: the first run goes on until they are back, in this run or
+    // at the next start.
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("theme.yaml"), b"Id: Other_1\nName: Other\nMode: Fullscreen\n").unwrap();
+    let elsewhere = themes_dir();
+    let k = files::create(elsewhere.path(), &Template::Builtin("Shelf".into()), "Zipped", "").unwrap();
+    let zip = elsewhere.path().join("zipped.zip");
+    super::zip::export(&elsewhere.path().join(&k), &k, &zip).unwrap();
+    fn keeps(what: &str, back_in_this_run: bool, write: impl FnOnce(&mut ThemeManager)) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: root.path().join("home"),
+            config_dir: root.path().join("config"),
+            data_dir: root.path().join("data"),
+            cache_dir: root.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        let aniki = themes.join("aniki");
+        std::fs::create_dir_all(&aniki).unwrap();
+        std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n").unwrap();
+        std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+        std::fs::write(paths.db_file(), b"").unwrap();
+        let away = root.path().join("themes-away");
+        std::fs::rename(&themes, &away).unwrap();
+        paths.ensure();
+        crate::theme::identities::start(&paths);
+        let mut m = ThemeManager::new(themes.clone());
+        write(&mut m);
+        assert!(crate::theme::identities::take_away_notice(&themes), "{what}: the player is told");
+        m.refresh();
+        std::fs::rename(away.join("aniki"), &aniki).unwrap();
+        let held = |m: &ThemeManager| {
+            m.list().iter().any(|i| i.key == "aniki" && i.imported && i.identity == "playnite.aniki-1")
+        };
+        if back_in_this_run {
+            m.refresh();
+            assert!(held(&m), "after {what}: {:?}", m.list().iter().find(|i| i.key == "aniki"));
+        }
+        // The next start, asked from the command line before anything lists the themes.
+        crate::theme::identities::restart(&themes);
+        let at = format!("after {what}, back in this run: {back_in_this_run}");
+        assert!(crate::theme::identities::import_grant(&themes, "aniki").is_some(), "{at}");
+        assert!(held(&ThemeManager::new(themes.clone())), "{at}");
+        let record = std::fs::read_to_string(themes.with_file_name("theme-identities.toml")).unwrap();
+        assert!(!record.contains("first_run_pending"), "{at}: {record}");
+    }
+    for back in [false, true] {
+        keeps("Open the themes folder", back, |m| m.create_folder().unwrap());
+        keeps("a new theme", back, |m| {
+            files::create(m.themes_dir(), &Template::Builtin("Shelf".into()), "Mine", "").unwrap();
+        });
+        keeps("an added .zip", back, |m| {
+            super::zip::import(&zip, m.themes_dir()).unwrap();
+        });
+        keeps("an import", back, |m| {
+            crate::theme::playnite::import(source.path(), m.themes_dir()).unwrap();
+        });
+    }
+}
+
+#[test]
+fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
+    // A shared .zip is never an import, whatever records it carries: they are left out when it
+    // is added. On a new install, and on an older one whose themes folder is away (it has a
+    // library but no record yet, so its first run is still to come).
+    for older in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths {
+            home: home.path().join("home"),
+            config_dir: home.path().join("config"),
+            data_dir: home.path().join("data"),
+            cache_dir: home.path().join("cache"),
+        };
+        let themes = paths.themes_dir();
+        paths.ensure();
+        if older {
+            std::fs::write(paths.db_file(), b"").unwrap();
+        }
+        crate::theme::identities::start(&paths);
+        let mut list = ThemeManager::new(themes.clone());
+        // A shared theme carrying every record an import has, one naming a folder elsewhere.
+        let elsewhere = home.path().join("private");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("theme.yaml"), b"Id: Private_1\nName: Private\n").unwrap();
+        let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Row_1\"\n", elsewhere.display());
+        let zip = home.path().join("row.zip");
+        write_zip(
+            &zip,
+            &[
+                ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
+                ("row/playnite-import.toml", record.as_bytes(), true),
+                ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+            ],
+        );
+        let imp = super::zip::import(&zip, &themes).unwrap();
+        // Only an older install may have themes away.
+        assert_eq!(crate::theme::identities::take_away_notice(&themes), older);
+        for name in crate::theme::catalog::LODESTAR_RECORDS {
+            assert!(!themes.join(&imp.key).join(name).exists(), "{name}");
+        }
+        list.refresh();
+        let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
+        assert!(!info.imported && info.identity == format!("dir.{}", imp.key), "older {older}: {info:?}");
+        assert!(crate::theme::playnite::apply_options(&themes, &imp.key, &Default::default()).is_err());
+        // Nor at the next start, which ends an older install's first run.
+        crate::theme::identities::restart(&themes);
+        let list = ThemeManager::new(themes.clone());
+        let info = list.list().iter().find(|i| i.key == imp.key).unwrap();
+        assert!(!info.imported, "older {older}, next start: {info:?}");
+    }
+}
+
+#[test]
+fn a_zip_added_while_the_themes_folder_is_away_never_takes_an_imports_grant() {
+    // The folder made meanwhile keeps the record's grants, for when the themes come back. A zip
+    // unpacked under an import's folder name, carrying a record of that import, stays a theme
+    // of its own.
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::config::Paths {
+        home: root.path().join("home"),
+        config_dir: root.path().join("config"),
+        data_dir: root.path().join("data"),
+        cache_dir: root.path().join("cache"),
+    };
+    let themes = paths.themes_dir();
+    let aniki = themes.join("aniki");
+    std::fs::create_dir_all(&aniki).unwrap();
+    std::fs::write(aniki.join("theme.toml"), "[theme]\nname = \"aniki\"\norigin = \"playnite\"\n").unwrap();
+    std::fs::write(aniki.join("playnite-import.toml"), "playnite_id = \"Aniki_1\"\n").unwrap();
+    std::fs::write(paths.db_file(), b"").unwrap();
+    paths.ensure();
+    crate::theme::identities::start(&paths);
+    let mut m = ThemeManager::new(themes.clone());
+    assert!(m.list().iter().any(|i| i.key == "aniki" && i.imported));
+    std::fs::rename(&themes, root.path().join("themes-away")).unwrap();
+    let elsewhere = root.path().join("private");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let record = format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Aniki_1\"\n", elsewhere.display());
+    let zip = root.path().join("aniki.zip");
+    write_zip(
+        &zip,
+        &[
+            ("aniki/theme.toml", b"[theme]\nname = \"aniki\"\norigin = \"playnite\"\n", true),
+            ("aniki/playnite-import.toml", record.as_bytes(), true),
+        ],
+    );
+    assert_eq!(super::zip::import(&zip, &themes).unwrap().key, "aniki");
+    m.refresh();
+    let info = m.list().iter().find(|i| i.key == "aniki").unwrap();
+    assert!(!info.imported, "{info:?}");
+    assert!(crate::theme::playnite::apply_options(&themes, "aniki", &Default::default()).is_err());
+}
+
+#[test]
 fn a_theme_exported_as_zip_imports_as_a_new_theme() {
     let dir = themes_dir();
     let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "Zip me", "").unwrap();
@@ -450,15 +803,16 @@ fn the_check_explains_problems_in_plain_words() {
     let src = r##"
 [theme]
 name = ""
+format = 2
 [games]
 [[games.elements]]
 type = "text"
-name = "t"
+id = "t"
 text = "{gmae.name}"
 style = { font = "fancy" }
 [[games.elements]]
 type = "image"
-name = "t"
+id = "t"
 path = "pictures/missing.png"
 pos = [1.5, 0.0]
 size = [0.2, 0.2]
@@ -480,9 +834,9 @@ opacity = 0.5
     assert!(has("font “fancy”"));
     assert!(has("missing.png"));
     assert!(has("outside the screen"));
-    assert!(has("called “t”"));
+    assert!(has("have the id “t”"));
     assert!(has("sparkle"));
-    assert!(has("no element with that name"));
+    assert!(has("no element there has that id"));
     assert!(has("“wide” isn't a shape"));
     // Problems come first.
     assert_eq!(found[0].level, Level::Problem);
@@ -498,15 +852,22 @@ fn an_element_edited_as_toml_reads_back() {
         assert_eq!(super::inspector::parse_element(&t).unwrap(), e, "{t}");
     }
     assert!(super::inspector::parse_element("type = \"nonsense\"").is_err());
+    // Typed text is held to the theme file's limits, and never upgraded.
+    let deep = format!("type = \"text\"\nnote = {}1{}", "[".repeat(70), "]".repeat(70));
+    assert!(super::inspector::parse_element(&deep).unwrap_err().contains("deep"));
+    let named = super::inspector::parse_element("type = \"text\"\nname = \"Title\"").unwrap();
+    assert_eq!(named.common().id, "");
 }
 
 #[test]
 fn sharing_details_are_checked_and_suggested() {
-    assert_eq!(super::pages::suggest_id("Marko K.", "Night Shelf!"), "marko-k-night-shelf");
+    let id = super::pages::suggest_id("Marko K.", "Night Shelf!");
+    assert!(id.starts_with("marko-k.night-shelf.") && id.len() == "marko-k.night-shelf.".len() + 6, "{id}");
     assert!(super::pages::is_semver("1.10.0"));
     assert!(!super::pages::is_semver("1.0"));
     let mut f = ThemeFile::default();
-    assert_eq!(super::pages::sharing_gaps(&f).len(), 6);
+    // A new theme already has a version in three parts.
+    assert_eq!(super::pages::sharing_gaps(&f).len(), 5);
     f.theme.author = "Me".into();
     f.theme.id = "me-theme".into();
     f.theme.version = "1.0.0".into();
@@ -514,12 +875,18 @@ fn sharing_details_are_checked_and_suggested() {
     f.theme.summary = "Nice".into();
     f.theme.previews = vec!["previews/games.png".into()];
     assert!(super::pages::sharing_gaps(&f).is_empty());
+    f.theme.repository = "file:///etc".into();
+    f.theme.port_of = "Someone's design".into();
+    assert_eq!(super::pages::sharing_gaps(&f).len(), 2);
+    f.theme.repository = "https://example.org/me/theme".into();
+    f.theme.permission = "https://example.org/allowed".into();
+    assert!(super::pages::sharing_gaps(&f).is_empty());
     // The details are part of the format and survive a save.
     let back = ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(back.theme, f.theme);
-    // `licence` is read too.
+    // One spelling only: `licence` is a key Lodestar doesn't know.
     let t = ThemeFile::parse("[theme]\nlicence = \"MIT\"\n").unwrap();
-    assert_eq!(t.theme.license, "MIT");
+    assert_eq!(t.theme.license, "");
 }
 
 #[test]
@@ -541,4 +908,94 @@ fn new_theme_names_never_pile_up_my() {
     assert_eq!(new_theme_name("My Northline", &["My Northline"]), "My Northline 2");
     assert_eq!(new_theme_name("My Northline 2", &["My Northline", "My Northline 2"]), "My Northline 3");
     assert_eq!(new_theme_name("My Northline", &[]), "My Northline", "a free name is kept as it is");
+}
+
+#[test]
+fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo() {
+    let src = "[[games.elements]]\ntype = \"stack\"\nname = \"row1\"\ngap = \"wide\"\n\
+               [[games.elements]]\ntype = \"stack\"\nname = \"row2\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let gap_of = |d: &Doc, name: &str| -> Option<String> {
+        let t: toml::Table = toml::from_str(&d.text().unwrap()).unwrap();
+        let els = t["games"]["elements"].as_array().unwrap().clone();
+        let e = els.into_iter().find(|e| e["name"].as_str() == Some(name))?;
+        e.get("gap").map(|g| g.to_string())
+    };
+    assert!(d.change("Move", |f| f.games.elements.swap(0, 1)));
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("\"wide\""));
+    assert_eq!(gap_of(&d, "row2"), None, "the element now at its old place doesn't get it");
+    assert!(d.change("Copy", |f| {
+        let mut c = f.games.elements[1].clone();
+        c.common_mut().name = "row3".into();
+        f.games.elements.push(c);
+    }));
+    assert_eq!(gap_of(&d, "row3").as_deref(), Some("\"wide\""));
+    assert!(d.undo() && d.undo());
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("\"wide\""));
+    // Editing the key writes the new value; the Check page named it before.
+    assert!(validate::check(&d.file, None).iter().any(|f| f.text.contains("“gap” can't be read")));
+    assert!(d.change("Gap", |f| if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
+        *gap = 0.01;
+    }));
+    assert_eq!(gap_of(&d, "row1").as_deref(), Some("0.01"));
+}
+
+#[test]
+fn an_edit_of_a_section_the_theme_couldnt_read_reaches_the_file() {
+    let mut d = Doc::new("t".into(), "/nonexistent".into(), "palette = 5\n").unwrap();
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff0000").unwrap()));
+    let t: toml::Table = toml::from_str(&d.text().unwrap()).unwrap();
+    assert_eq!(t["palette"]["accent"].as_str(), Some("#ff0000"), "{t:?}");
+}
+
+#[test]
+fn duplicating_a_part_the_theme_cant_read_gives_the_copy_its_own_id_and_name() {
+    let src =
+        "[[games.elements]]\ntype = \"sparkles\"\nid = \"fx\"\nname = \"Sparkles\"\ndensity = 3\nmood = \"calm\"\n";
+    let mut d = Doc::new("t".into(), "/nonexistent".into(), src).unwrap();
+    assert!(d.change("Duplicate", |f| {
+        ops::duplicate(&mut f.games.elements, &ElPath::top(0)).unwrap();
+    }));
+    assert!(ident::duplicate_ids(&d.file.games.elements).is_empty(), "the copy has an id of its own");
+    let back = ThemeFile::parse(&d.text().unwrap()).unwrap();
+    let els = &back.games.elements;
+    assert_eq!(els.len(), 2);
+    let parts: Vec<(&str, &str, i64)> = els
+        .iter()
+        .map(|e| match e {
+            Element::Unknown { common, raw, .. } => {
+                assert_eq!(raw["mood"].as_str(), Some("calm"), "the part keeps its own keys");
+                (common.id.as_str(), common.name.as_str(), raw["density"].as_integer().unwrap())
+            }
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_ne!(parts[0].0, parts[1].0, "{parts:?}");
+    assert_ne!(parts[0].1, parts[1].1, "{parts:?}");
+    assert_eq!(parts[0].2, 3);
+    assert_eq!(parts[1].2, 3);
+}
+#[test]
+fn the_check_walks_past_an_unknown_element_without_entering_it() {
+    let src = r##"
+[[games.elements]]
+type = "stack"
+id = "tabs"
+[[games.elements.children]]
+type = "hologram"
+id = "future"
+visible_if = "{collection.key} == steam"
+[[games.elements.children.children]]
+type = "text"
+visible_if = "{collection.key} == gog"
+[[games.elements.children]]
+type = "text"
+id = "all"
+visible_if = "{collection.key} == all"
+"##;
+    let f = ThemeFile::parse(src).unwrap();
+    let found = validate::check(&f, None);
+    let unknown: Vec<_> = found.iter().filter(|x| x.text.contains("can't be read")).collect();
+    assert_eq!(unknown.len(), 1, "{found:#?}");
+    assert_eq!(unknown[0].at.as_ref().map(|(_, p)| p.clone()), Some(ElPath::top(0).child(ops::Nest::Children, 0)));
 }

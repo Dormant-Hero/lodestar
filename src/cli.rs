@@ -11,7 +11,7 @@ use crate::input::Nav;
 use crate::{
     client_launch, db, emulation, game_options, game_options_app, icon, launch, launchtest, media, model, scan, theme,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const HELP: &str = "\
@@ -347,6 +347,9 @@ fn import_playnite_theme(paths: &Paths, src: &std::path::Path, opts: &theme::pla
         }
     };
     println!("imported Playnite {} theme “{}” -> {}", r.mode.label().to_lowercase(), r.name, r.dir.display());
+    if theme::identities::take_away_notice(&paths.themes_dir()) {
+        println!("note: {}", theme::identities::AWAY_NOTICE);
+    }
     println!("theme key: {}", r.key);
     if let Some(f) = r.family {
         let suggested = r.suggested.map(|s| s.key()).unwrap_or("");
@@ -375,13 +378,26 @@ fn import_playnite_theme(paths: &Paths, src: &std::path::Path, opts: &theme::pla
     0
 }
 
+/// Why the theme in `dir` has no options to list: a folder that can't be read says nothing
+/// about what the theme is.
+fn no_theme_options(dir: &Path) -> String {
+    match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && dir.parent().is_some_and(Path::is_dir) => {
+            "there is no theme folder by that name".into()
+        }
+        Err(e) => format!("its folder can't be read ({e})"),
+        Ok(_) => {
+            "no theme options Lodestar can apply (not an imported Playnite theme, or none change what Lodestar draws)"
+                .into()
+        }
+    }
+}
+
 /// `--theme-options KEY [--set K=V,…]`: apply option values, then list the options.
 fn theme_options(paths: &Paths, key: &str, set: Option<&str>) -> i32 {
     let dir = paths.themes_dir().join(key);
     let Some(spec) = theme::playnite::options::read(&dir) else {
-        eprintln!(
-            "{key}: no theme options Lodestar can apply (not an imported Playnite theme, or none change what Lodestar draws)"
-        );
+        eprintln!("{key}: {}", no_theme_options(&dir));
         return 1;
     };
     if let Some(set) = set {
@@ -611,6 +627,19 @@ mod tests {
         let c = parsed(&["--launch", "x", "--timeout", "soon"]);
         let Some(Command::Launch(lt)) = c.command else { panic!("expected --launch") };
         assert_eq!(lt.timeout, LAUNCH_TEST_TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn theme_options_say_when_the_folder_cant_be_read() {
+        let home = tempfile::tempdir().unwrap();
+        let themes = home.path().join("themes");
+        std::fs::create_dir_all(themes.join("plain")).unwrap();
+        assert!(no_theme_options(&themes.join("plain")).contains("not an imported Playnite theme"));
+        assert_eq!(no_theme_options(&themes.join("plian")), "there is no theme folder by that name");
+        // The themes folder replaced by a file: nothing is known about the theme.
+        std::fs::remove_dir_all(&themes).unwrap();
+        std::fs::write(&themes, "not a folder").unwrap();
+        assert!(no_theme_options(&themes.join("plain")).starts_with("its folder can't be read"));
     }
 
     #[test]

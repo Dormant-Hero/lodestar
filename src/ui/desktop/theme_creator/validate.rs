@@ -178,15 +178,11 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 None,
             );
         }
-        let mut names = std::collections::HashMap::<String, usize>::new();
         for (i, top) in view.elements.iter().enumerate() {
             let mut stack: Vec<(ElPath, &Element)> = vec![(ElPath::top(i), top)];
             while let Some((p, e)) = stack.pop() {
                 let c = e.common();
                 let at = Some((kind, p.clone()));
-                if !c.name.trim().is_empty() && p.sub.is_empty() {
-                    *names.entry(c.name.trim().to_string()).or_default() += 1;
-                }
                 for t in texts(e) {
                     for k in bindings::unknown_in(t) {
                         add(
@@ -241,6 +237,27 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                         at.clone(),
                     );
                 }
+                if let Element::Unknown { reason, .. } = e {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}) can't be read ({reason}): it isn't drawn, and is kept in the file.",
+                            label(e)
+                        ),
+                        at.clone(),
+                    );
+                }
+                for (k, u) in c.unread.iter() {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}): “{k}” can't be read ({}); it is kept in the file as it is.",
+                            label(e),
+                            u.reason
+                        ),
+                        at.clone(),
+                    );
+                }
                 if let Element::Stack { children, .. } = e {
                     for (j, ch) in children.iter().enumerate() {
                         stack.push((p.child(super::ops::Nest::Children, j), ch));
@@ -251,14 +268,20 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 }
             }
         }
-        let mut dups: Vec<&String> = names.iter().filter(|(_, n)| **n > 1).map(|(k, _)| k).collect();
-        dups.sort();
-        for n in dups {
+        for id in ident::duplicate_ids(&view.elements) {
+            add(
+                Level::Problem,
+                format!("Two elements on the {vname} screen have the id “{id}”: give one of them another."),
+                None,
+            );
+        }
+    }
+    for (place, unread) in file.unread_sections() {
+        let place = if place.is_empty() { "The theme file".to_string() } else { place };
+        for (k, u) in unread.iter() {
             add(
                 Level::Warning,
-                format!(
-                    "Two elements on the {vname} screen are called “{n}”: changes for one variant, screen shape or console reach both."
-                ),
+                format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
                 None,
             );
         }
@@ -270,12 +293,12 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
             for (kind, _) in VIEW_NAMES {
                 let tables = super::ops::tables(o, kind);
                 let Some(view) = file.view(kind) else { continue };
-                for name in tables.keys() {
-                    if !view.elements.iter().any(|e| e.common().name == *name) {
+                for id in tables.keys() {
+                    if !view.elements.iter().any(|e| e.common().id == *id) {
                         add(
                             Level::Warning,
                             format!(
-                                "The {set_name} “{k}” changes “{name}” on the {} screen, but there is no element with that name.",
+                                "The {set_name} “{k}” changes “{id}” on the {} screen, but no element there has that id.",
                                 view_name(kind)
                             ),
                             None,
@@ -284,6 +307,41 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                 }
             }
         }
+    }
+    // The loader leaves patches by a name several elements share where they are when placing
+    // them would copy too much (upgrade.rs); the lines above name each one.
+    let mut copies = 0usize;
+    for (kind, _) in VIEW_NAMES {
+        let Some(view) = file.view(kind) else { continue };
+        let ids = ident::scope_ids(&view.elements);
+        let mut named = std::collections::HashMap::new();
+        for c in view.elements.iter().map(Element::common).filter(|c| !c.id.is_empty()) {
+            *named.entry(c.name.as_str()).or_insert(0) += 1;
+        }
+        for o in file.variants.values().chain(file.aspects.values()).chain(file.overrides.values()) {
+            for (k, patch) in super::ops::tables(o, kind) {
+                if let Some(&n) = named.get(k.as_str())
+                    && n > 1
+                    && !ids.contains(k)
+                {
+                    copies = copies.saturating_add(name_patch_copies(n, k, &toml::Value::Table(patch.clone())));
+                }
+            }
+        }
+    }
+    if copies > NAME_PATCH_BUDGET {
+        let size = |b: usize| crate::theme::playnite::report::size_text(b as u64);
+        add(
+            Level::Warning,
+            format!(
+                "Some changes go by a name several elements share, not by an id, so they change nothing. \
+                 Lodestar moves such changes onto ids only in a theme made for an older version, and only up to \
+                 {}; here that would copy {}. Give each change the id of the element it is for.",
+                size(NAME_PATCH_BUDGET),
+                size(copies)
+            ),
+            None,
+        );
     }
     for k in file.aspects.keys() {
         if aspect_ratio(k).is_none() {

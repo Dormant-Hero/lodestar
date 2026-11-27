@@ -5,7 +5,9 @@
 pub mod builtin;
 pub mod catalog;
 pub mod console_art;
+pub mod folders;
 pub mod fonts;
+pub mod identities;
 mod layout;
 pub mod model;
 pub mod playnite;
@@ -43,18 +45,19 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Resolve a theme-relative path ("art/bg.png", "./_inc/x.svg") to an absolute path.
-    /// Absolute paths are returned unchanged. Built-ins have no files, so relative paths → None.
+    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") inside its folder. A path
+    /// that would lead out of it (absolute, starting with `~`, holding `..` or a backslash) gives
+    /// None: a theme can come from anyone. Built-ins have no files, so every path gives None.
     pub fn resolve(&self, p: &str) -> Option<PathBuf> {
         let p = p.trim();
-        if p.is_empty() {
+        let rel = p.strip_prefix("./").unwrap_or(p);
+        let inside = !rel.is_empty()
+            && !rel.starts_with('~')
+            && !rel.contains('\\')
+            && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
             return None;
         }
-        let path = Path::new(p);
-        if path.is_absolute() {
-            return Some(path.to_path_buf());
-        }
-        let rel = p.strip_prefix("./").unwrap_or(p);
         self.dir.as_ref().map(|d| d.join(rel))
     }
 }
@@ -65,16 +68,29 @@ pub struct ThemeInfo {
     pub meta: ThemeMeta,
     /// None = built-in.
     pub dir: Option<PathBuf>,
+    /// What Lodestar keeps per theme is keyed by this (identities.rs). The loader reads it once
+    /// the stored theme choice is an identity; nothing looks a theme up by it before then,
+    /// because a folder key is itself a valid id (see `load_checked`).
+    #[allow(dead_code)]
+    pub identity: String,
+    /// Lodestar's importer made the folder (its options can be rebuilt).
+    pub imported: bool,
+    /// Why the theme didn't get the identity it claims (another folder holds it).
+    pub identity_note: Option<String>,
 }
 
 pub struct ThemeManager {
     themes_dir: PathBuf,
     infos: Vec<ThemeInfo>,
+    /// Folders in the themes folder that look like themes but can't be read, with the reason.
+    unreadable: Vec<folders::Unreadable>,
+    /// The identity record was damaged and has been rebuilt (Add-ons says so once).
+    pub identities_rebuilt: bool,
 }
 
 impl ThemeManager {
     pub fn new(themes_dir: PathBuf) -> ThemeManager {
-        let mut m = ThemeManager { themes_dir, infos: vec![] };
+        let mut m = ThemeManager { themes_dir, infos: vec![], unreadable: vec![], identities_rebuilt: false };
         m.refresh();
         m
     }
@@ -83,40 +99,86 @@ impl ThemeManager {
         &self.themes_dir
     }
 
-    /// Re-discover built-in and user themes (`<themes_dir>/<key>/theme.toml`).
+    /// Re-discover built-in and user themes (folders.rs). Only each theme's `[theme]` table is
+    /// read here; the rest is read when the theme is loaded.
     pub fn refresh(&mut self) {
         let mut infos: Vec<ThemeInfo> = builtin::all()
             .into_iter()
-            .map(|(key, file)| ThemeInfo { key: key.to_string(), meta: file.theme, dir: None })
+            .map(|(key, file)| ThemeInfo {
+                identity: ident::builtin_identity(key),
+                key: key.to_string(),
+                meta: file.theme,
+                dir: None,
+                imported: false,
+                identity_note: None,
+            })
             .collect();
-        if let Ok(rd) = std::fs::read_dir(&self.themes_dir) {
-            let mut user: Vec<ThemeInfo> = rd
-                .flatten()
-                .filter_map(|e| {
-                    let dir = e.path();
-                    let text = std::fs::read_to_string(dir.join("theme.toml")).ok()?;
-                    let file = match ThemeFile::parse(&text) {
-                        Ok(f) => f,
-                        Err(err) => {
-                            log::warn!("theme {}: {err:#}", dir.display());
-                            return None;
-                        }
-                    };
-                    Some(ThemeInfo {
-                        key: e.file_name().to_string_lossy().into_owned(),
-                        meta: file.theme,
-                        dir: Some(dir),
-                    })
-                })
-                .collect();
-            user.sort_by_key(|i| i.meta.name.to_lowercase());
-            infos.extend(user);
-        }
+        let (found, unreadable) = match folders::scan(&self.themes_dir) {
+            Ok(both) => both,
+            // No themes folder yet, or not any more: nothing is installed, and nothing is
+            // decided. A folder that has gone away with its themes in it looks like none at all,
+            // so an older install's first run waits for a listing that has the folder (a new
+            // install's record was written at start).
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.infos = infos;
+                self.unreadable = vec![];
+                return;
+            }
+            // The folder is there and couldn't be listed, so nothing is known about the themes
+            // in it. The identities are not decided again and the record is left exactly as it
+            // is, so no theme loses its identity or its import grant while the folder is away.
+            Err(e) => {
+                log::warn!("listing {}: {e}", self.themes_dir.display());
+                self.infos = infos;
+                self.unreadable = vec![folders::Unreadable {
+                    key: None,
+                    name: self.themes_dir.display().to_string(),
+                    reason: format!(
+                        "this folder can't be read ({e}); the themes in it and their settings are untouched"
+                    ),
+                }];
+                return;
+            }
+        };
+        // A themes folder that is an unmounted mount point lists as an empty folder, which no
+        // listing can tell from one whose themes were all deleted, so their identities go.
+        let mut assigned = identities::assign_scanned(&self.themes_dir, &found, &unreadable);
+        self.identities_rebuilt |= assigned.rebuilt;
+        let mut user: Vec<ThemeInfo> = found
+            .into_iter()
+            .map(|f| {
+                let d = assigned.by_key.remove(&f.key);
+                ThemeInfo {
+                    identity: d.as_ref().map_or_else(|| ident::folder_identity(&f.key), |d| d.identity.clone()),
+                    imported: d.as_ref().is_some_and(|d| d.imported),
+                    identity_note: d.and_then(|d| d.note),
+                    key: f.key,
+                    meta: f.meta,
+                    dir: Some(f.dir),
+                }
+            })
+            .collect();
+        user.sort_by_key(|i| i.meta.name.to_lowercase());
+        infos.extend(user);
         self.infos = infos;
+        self.unreadable = unreadable;
+    }
+
+    /// Make the themes folder when it isn't there, and list it (Add-ons → Open the themes
+    /// folder; `identities::make_themes_folder`).
+    pub fn create_folder(&mut self) -> std::io::Result<()> {
+        identities::make_themes_folder(&self.themes_dir)?;
+        self.refresh();
+        Ok(())
     }
 
     pub fn list(&self) -> &[ThemeInfo] {
         &self.infos
+    }
+
+    /// Theme folders that can't be read, with the reason (Add-ons lists them with Remove).
+    pub fn unreadable(&self) -> &[folders::Unreadable] {
+        &self.unreadable
     }
 
     /// Load a theme by key. Never fails: unknown/broken themes fall back to the default built-in.
@@ -139,6 +201,9 @@ impl ThemeManager {
     /// built-in was loaded instead ("Theme “x” not found, using Lodestar"). An empty key quietly
     /// means the default. Keys match case-insensitively when there is no exact match (config
     /// files say `theme = "shelf"` for the built-in "Shelf").
+    ///
+    /// A theme's own `[theme] id` is never matched here: config holds folder keys, a folder
+    /// key is itself a valid id, and a theme folder can come from anyone.
     pub fn load_checked(&self, key: &str) -> (Arc<Theme>, Option<String>) {
         let key = builtin::current_key(key.trim());
         let info = self
@@ -155,11 +220,11 @@ impl ThemeManager {
                         return (Arc::new(Theme { key: k.to_string(), file, dir: None }), None);
                     }
                 }
-                Some(dir) => match std::fs::read_to_string(dir.join("theme.toml"))
-                    .map_err(anyhow::Error::from)
+                Some(dir) => match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT)
                     .and_then(|t| ThemeFile::parse(&t))
                 {
                     Ok(file) => {
+                        log_unread(&info.key, &file);
                         return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
                     }
                     Err(e) => {
@@ -175,6 +240,22 @@ impl ThemeManager {
             log::warn!("{p}");
         }
         (Arc::new(Theme { key: k.to_string(), file, dir: None }), problem)
+    }
+}
+
+/// One log line per theme for what it couldn't read (the creator's Check page lists each).
+fn log_unread(key: &str, file: &ThemeFile) {
+    let mut keys = file.unread_sections().iter().map(|(_, u)| u.iter().count()).sum::<usize>();
+    let mut unknown = 0;
+    let views = [Some(&file.collections), Some(&file.games), file.details.as_ref(), file.home.as_ref()];
+    for e in views.into_iter().flatten().flat_map(|v| &v.elements) {
+        e.for_each_nested(&mut |x| {
+            keys += x.common().unread.iter().count();
+            unknown += usize::from(matches!(x, Element::Unknown { .. }));
+        });
+    }
+    if keys + unknown > 0 {
+        log::warn!("theme {key}: {unknown} part(s) and {keys} value(s) couldn't be read and are not used");
     }
 }
 
@@ -202,6 +283,29 @@ pub(crate) fn replace_dir(new: &Path, dest: &Path) -> std::io::Result<()> {
         log::warn!("couldn't remove {}: {e}", aside.display());
     }
     Ok(())
+}
+
+/// A themes folder for a test, inside a temporary folder of its own as in a real data folder:
+/// Lodestar keeps its identity record beside the themes folder (identities.rs), so a test that
+/// used a bare temporary folder would share one record with every other test.
+#[cfg(test)]
+pub(crate) struct TempThemes {
+    _root: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+#[cfg(test)]
+impl TempThemes {
+    pub(crate) fn new() -> TempThemes {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("themes");
+        std::fs::create_dir(&dir).unwrap();
+        TempThemes { _root: root, dir }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
 }
 
 #[cfg(test)]
@@ -234,7 +338,7 @@ mod tests {
 
     #[test]
     fn theme_keys_match_case_insensitively_and_report_fallbacks() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempThemes::new();
         let m = ThemeManager::new(dir.path().to_path_buf());
         let builtins: Vec<String> = m.list().iter().map(|i| i.key.clone()).collect();
         let default = builtins[0].clone();
@@ -260,6 +364,46 @@ mod tests {
             let (t, msg) = m.load_checked("broken");
             assert_eq!(t.key, default);
             assert!(msg.is_some_and(|m| m.contains("couldn't be loaded")));
+        }
+    }
+
+    #[test]
+    fn a_shared_themes_id_never_decides_which_folder_a_key_loads() {
+        let dir = TempThemes::new();
+        let write = |key: &str, text: &str| {
+            std::fs::create_dir_all(dir.path().join(key)).unwrap();
+            std::fs::write(dir.path().join(key).join("theme.toml"), text).unwrap();
+        };
+        // The theme the player picked, in folder "night", with no id of its own.
+        write("night", "[theme]\nname = \"Night\"\n");
+        // A theme from someone else claims that folder's name as its id. Its display name
+        // sorts after "Night", so only the id can put it first.
+        write("stranger", "[theme]\nname = \"Stranger\"\nid = \"night\"\n");
+        let mut m = ThemeManager::new(dir.path().to_path_buf());
+        let identity = |m: &ThemeManager, key: &str| {
+            m.list().iter().find(|i| i.key == key).map(|i| i.identity.clone()).unwrap_or_default()
+        };
+        // The claim is valid and free, so the stranger really does hold that identity.
+        assert_eq!(identity(&m, "stranger"), "night");
+        assert_eq!(identity(&m, "night"), "dir.night");
+        // desktop_theme = "night" is a folder key and loads that folder.
+        let (t, problem) = m.load_checked("night");
+        assert_eq!((t.key.as_str(), t.file.theme.name.as_str(), problem), ("night", "Night", None));
+        // With that folder gone it falls back to the default, not to the claim.
+        std::fs::remove_dir_all(dir.path().join("night")).unwrap();
+        m.refresh();
+        let (t, problem) = m.load_checked("night");
+        assert_eq!(t.key, builtin::all()[0].0);
+        assert!(problem.is_some_and(|p| p.contains("night")), "the fallback is reported");
+    }
+
+    #[test]
+    fn paths_a_theme_writes_stay_in_its_folder() {
+        let t = Theme { key: "t".into(), file: ThemeFile::default(), dir: Some(PathBuf::from("/themes/t")) };
+        assert_eq!(t.resolve("art/bg.png"), Some(PathBuf::from("/themes/t/art/bg.png")));
+        assert_eq!(t.resolve("./fonts/a.ttf"), Some(PathBuf::from("/themes/t/fonts/a.ttf")));
+        for out in ["/etc/passwd", "~/x.png", "../other/x.png", "art/../../x.png", "art\\x.png", ""] {
+            assert_eq!(t.resolve(out), None, "{out}");
         }
     }
 

@@ -624,6 +624,7 @@ impl ControllerUi {
                 row,
                 rail: rail.as_ref().map(|i| self.rail_scene(i)),
                 section: Some("Home"),
+                desk: None,
             },
         };
         let out = self.renderer.draw(ui, screen, &theme, &p, &st.fonts, &mut st.images, &scene);

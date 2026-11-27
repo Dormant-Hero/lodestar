@@ -59,7 +59,7 @@ fn desktop_theme(dir: &Path) {
 #[test]
 fn desktop_theme_folder_becomes_a_desktop_palette() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     desktop_theme(src.path());
     // The picker may hand us theme.yaml itself.
     let rep = import(&src.path().join("theme.yaml"), themes.path()).unwrap();
@@ -113,7 +113,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
 #[test]
 fn light_window_fades_the_game_art_towards_its_background() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     desktop_theme(src.path());
     // The same theme in light colours: black text on a pale window.
     let light = dict(
@@ -134,7 +134,7 @@ fn light_window_fades_the_game_art_towards_its_background() {
 #[test]
 fn a_textured_desktop_window_gives_the_background_colour() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Id: Grain_1\nName: Grain\nThemeApiVersion: 2.6.0\n");
     write(src.path(), "Constants.xaml", dict(r##"<ImageBrush x:Key="WindowBackgourndBrush" ImageSource="{ThemeFile 'Images/grain.png'}" TileMode="Tile" Opacity="0.5" />"##).as_bytes());
     let grain = image::RgbImage::from_pixel(4, 4, image::Rgb([0x40, 0x40, 0x40]));
@@ -284,7 +284,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
 /// A PS5-style fullscreen theme folder: one fixed-size row, its own sounds, music and a
 /// background video, logos through Extra Metadata Loader.
 fn row_theme(dir: &Path) {
-    write(dir, "theme.yaml", b"Name: Console Row\nMode: Fullscreen\nThemeApiVersion: 2.3.0\n");
+    write(dir, "theme.yaml", b"Id: Console_Row_1\nName: Console Row\nMode: Fullscreen\nThemeApiVersion: 2.3.0\n");
     write(
         dir,
         "Constants.xaml",
@@ -470,7 +470,7 @@ fn reimport_replaces_its_own_theme_but_never_someone_elses() {
 #[test]
 fn colours_the_theme_leaves_out_come_from_playnites_defaults() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Only Text\n");
     write(src.path(), "Constants.xaml", dict(r#"<Color x:Key="TextColor">#FFFFEEDD</Color>"#).as_bytes());
     let rep = import(src.path(), themes.path()).unwrap();
@@ -484,7 +484,7 @@ fn colours_the_theme_leaves_out_come_from_playnites_defaults() {
 #[test]
 fn light_themes_stay_readable() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Paper\n");
     // Dark text, light popups, but the (inherited) window background is Playnite's dark blue.
     write(
@@ -618,7 +618,7 @@ fn classic_imports_open_on_all_games_over_the_games_picture() {
 #[test]
 fn desktop_panels_stay_quiet_and_tiles_are_not_the_window_picture() {
     let src = tempfile::tempdir().unwrap();
-    let themes = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
     write(src.path(), "theme.yaml", b"Name: Tiles\nThemeApiVersion: 2.6.0\n");
     write(
         src.path(),
@@ -688,4 +688,58 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
     assert_eq!(classic.suggested, Some(Family::Translated));
     assert!(Family::ALL.contains(&Family::Translated));
     assert_eq!(Family::parse("translated"), Some(Family::Translated));
+}
+
+#[test]
+fn an_import_makes_the_themes_folder() {
+    // Nothing makes the themes folder at start (`Paths::ensure`), so the importer does (a theme
+    // installed from a list is imported too).
+    let home = tempfile::tempdir().unwrap();
+    let themes = home.path().join("themes");
+    let src = tempfile::tempdir().unwrap();
+    row_theme(src.path());
+    let rep = import(src.path(), &themes).unwrap();
+    assert!(themes.join(&rep.key).join("theme.toml").is_file());
+}
+
+#[test]
+fn a_clone_carrying_import_records_is_never_treated_as_an_import() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::config::Paths {
+        home: home.path().join("home"),
+        config_dir: home.path().join("config"),
+        data_dir: home.path().join("data"),
+        cache_dir: home.path().join("cache"),
+    };
+    let themes = paths.themes_dir();
+    let src = tempfile::tempdir().unwrap();
+    row_theme(src.path());
+    // A fresh install's first start, which makes no themes folder.
+    paths.ensure();
+    crate::theme::identities::start(&paths);
+    ThemeManager::new(themes.clone());
+    // Then the player makes the folder by hand and puts a clone in, named like the import would
+    // be, with every record an import has and a record pointing at a folder elsewhere on the disk.
+    let clone = themes.join("console-row");
+    let elsewhere = home.path().join("private");
+    write(&elsewhere, "theme.yaml", b"Id: Private_1\nName: Private\n");
+    write(&clone, "theme.toml", b"[theme]\nname = \"Console Row\"\norigin = \"playnite\"\n");
+    let record =
+        format!("source = {:?}\nmode = \"fullscreen\"\nplaynite_id = \"Console_Row_1\"\n", elsewhere.display());
+    write(&clone, RECORD, record.as_bytes());
+    write(&clone, options::FILE, b"[[options]]\nkey = \"x\"\neffect = true\n");
+    let e = apply_options(&themes, "console-row", &BTreeMap::new()).unwrap_err();
+    assert!(format!("{e:#}").contains("wasn't made by Lodestar's importer"), "{e:#}");
+    assert!(refresh_option_effects(&themes, "console-row").is_err());
+    let m = ThemeManager::new(themes.clone());
+    let info = m.list().iter().find(|i| i.key == "console-row").unwrap();
+    assert!(!info.imported && info.identity == "dir.console-row", "{info:?}");
+    // Importing the real theme leaves the clone alone.
+    let rep = import(src.path(), &themes).unwrap();
+    assert_eq!(rep.key, "console-row-playnite-fullscreen");
+    assert!(clone.join("theme.toml").is_file());
+    let m = ThemeManager::new(themes.clone());
+    let imported = m.list().iter().find(|i| i.key == rep.key).unwrap();
+    assert!(imported.imported);
+    assert_eq!(imported.identity, "playnite.console-row-1");
 }

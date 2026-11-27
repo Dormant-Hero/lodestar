@@ -1027,6 +1027,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             ed.style(ui, style, id.with("style"));
         }
+        // `show` returns before the settings for a part it can't read, and the desktop-only
+        // kinds never reach a controller view (they load as unknown parts there).
+        Element::Unknown { .. } | Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
     }
 }
 
@@ -1048,7 +1051,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     };
     // The element as the current layer has it.
-    let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().name)).cloned();
+    let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().id)).cloned();
     let shown_top = match &patch {
         Some(t) => crate::theme::render::merge_element(base_top, t).unwrap_or_else(|_| base_top.clone()),
         None => base_top.clone(),
@@ -1088,6 +1091,15 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     if dup {
         super::panel::duplicate_selected(d);
+        return;
+    }
+    if let Element::Unknown { reason, raw, .. } = &el {
+        note(
+            ui,
+            &format!("Lodestar can't read this part ({reason}), so it isn't drawn. It is saved exactly as it is."),
+            pal,
+        );
+        ui.label(RichText::new(toml::to_string(raw).unwrap_or_default()).monospace().size(12.0).color(pal.dim));
         return;
     }
     let mut requests: Vec<(Asset, Slot, &'static str)> = vec![];
@@ -1131,6 +1143,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                 );
             });
         }
+        unread_keys(ui, &mut el, pal);
         kind_settings(ui, &mut ed, &mut el, id);
         place(ui, &mut ed, el.common_mut(), nested, id.with("place"));
         heading(ui, "When it shows", pal);
@@ -1188,9 +1201,9 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         && ui.button(format!("Undo the changes for {}", super::preview::layer_label(&d.layer, st))).clicked()
         && let Some(doc) = d.doc.as_mut()
     {
-        let (layer, view, name) = (d.layer.clone(), d.view, base_top_name(doc, d.view, p.top));
+        let (layer, view, id) = (d.layer.clone(), d.view, base_top_id(doc, d.view, p.top));
         doc.change("Reset an element", |f| {
-            ops::reset_in_layer(f, &layer, view, &name);
+            ops::reset_in_layer(f, &layer, view, &id);
         });
         return;
     }
@@ -1209,8 +1222,28 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let _ = Nest::Children;
 }
 
-fn base_top_name(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {
-    doc.file.view(view).and_then(|v| v.elements.get(top)).map(|e| e.common().name.clone()).unwrap_or_default()
+/// The keys of this element that couldn't be read: their value and why, kept as they are until
+/// changed here.
+fn unread_keys(ui: &mut Ui, el: &mut Element, pal: &Pal) {
+    let keys: Vec<(String, String, String)> =
+        el.common().unread.iter().map(|(k, u)| (k.clone(), u.raw.to_string(), u.reason.clone())).collect();
+    if keys.is_empty() {
+        return;
+    }
+    heading(ui, "Couldn't be read", pal);
+    for (key, raw, why) in keys {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{key} = {raw}")).monospace().size(12.0).color(pal.text));
+            if ui.small_button("Use the default").on_hover_text(&why).clicked() {
+                el.common_mut().unread.remove(&key);
+            }
+        });
+        note(ui, &format!("{why}. It is kept and saved as it is until you change it."), pal);
+    }
+}
+
+fn base_top_id(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {
+    doc.file.view(view).and_then(|v| v.elements.get(top)).map(|e| e.common().id.clone()).unwrap_or_default()
 }
 
 fn shift(d: &mut CreatorDlg, p: &ElPath, by: isize) -> Option<ElPath> {
@@ -1367,13 +1400,24 @@ pub fn element_toml(e: &Element) -> String {
 
 /// Parse what `element_toml` wrote (or the user typed).
 pub fn parse_element(t: &str) -> Result<Element, String> {
+    // Text typed here is in the current format, so it says so: the loader reads it within its
+    // limits and never upgrades it.
     let wrapped = format!(
-        "[[games.elements]]\n{}",
+        "[theme]\nformat = {}\n\n[[games.elements]]\n{}",
+        crate::theme::model::FORMAT,
         t.replace("\n[[", "\n[[games.elements.").replace("[[games.elements.games.elements]]", "[[games.elements]]")
     );
-    let mut f: ThemeFile = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
-    match f.games.elements.len() {
-        1 => Ok(f.games.elements.remove(0)),
-        _ => Err("Write one element (it starts with type = \"…\").".into()),
+    let mut f = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
+    if f.games.elements.len() != 1 {
+        return Err("Write one element (it starts with type = \"…\").".into());
     }
+    let e = f.games.elements.remove(0);
+    // A theme file may hold what this Lodestar can't read; text typed here should be right.
+    if let Element::Unknown { reason, .. } = &e {
+        return Err(format!("Not quite right: {reason}."));
+    }
+    if let Some((k, u)) = e.common().unread.iter().next() {
+        return Err(format!("Not quite right: “{k}”: {}.", u.reason));
+    }
+    Ok(e)
 }

@@ -127,10 +127,10 @@ impl Paths {
         self.cache_dir.join("thumbs")
     }
 
+    /// The folders every start needs. Not the themes folder: what writes a theme makes it, and
+    /// one that has gone away has to stay missing, or the theme list takes it for an empty one.
     pub fn ensure(&self) {
-        for d in
-            [&self.config_dir, &self.data_dir, &self.cache_dir, &self.themes_dir(), &self.art_dir(), &self.thumbs_dir()]
-        {
+        for d in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
             let _ = std::fs::create_dir_all(d);
         }
     }
@@ -994,17 +994,6 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         assert_eq!(partial.start_mode, StartMode::Controller);
         assert_eq!(partial.desktop.view, DesktopView::List);
         assert_eq!(partial.desktop.cover_width, 170.0);
-    }
-
-    #[test]
-    fn page_logo_shows_unless_turned_off() {
-        assert!(Config::default().desktop.show_page_logo);
-        let old: Config = toml::from_str("[desktop]\nview = \"details\"\n").unwrap();
-        assert!(old.desktop.show_page_logo);
-        let mut c = Config::default();
-        c.desktop.show_page_logo = false;
-        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
-        assert!(!back.desktop.show_page_logo);
     }
 
     #[test]

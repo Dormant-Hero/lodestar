@@ -52,7 +52,8 @@ pub fn spec(dir: &Path) -> Option<Arc<OptionsSpec>> {
 
 /// A theme's options by key (user themes only).
 pub fn spec_for(st: &AppState, key: &str) -> Option<Arc<OptionsSpec>> {
-    let dir = st.themes.list().iter().find(|i| i.key == key)?.dir.clone()?;
+    // Only for folders Lodestar's importer made: the options rebuild re-imports from them.
+    let dir = st.themes.list().iter().find(|i| i.key == key && i.imported)?.dir.clone()?;
     spec(&dir)
 }
 
