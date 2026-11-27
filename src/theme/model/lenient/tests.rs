@@ -328,7 +328,7 @@ fn a_deep_tree_with_a_wrong_key_at_every_level_reads_in_time() {
 
     // A desktop page from a newer Lodestar whose boxes all have a key this one reads as the
     // wrong type: the part falls back as a whole, but just as quickly.
-    let src = nested("desktop.views.page.elements", "box", "corner_radius = [4, 4, 0, 0]", 20);
+    let src = nested("desktop.views.page.elements", "box", "gap = \"wide\"", 20);
     let t = parse_in_time(src);
     assert!(t.desktop.views.get(crate::theme::model::DeskPart::Page).is_none());
     assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);

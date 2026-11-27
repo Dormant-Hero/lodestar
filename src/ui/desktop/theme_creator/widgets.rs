@@ -2,7 +2,7 @@
 //! the palette's swatches, optional values, text with a value picker.
 
 use super::super::Pal;
-use crate::theme::{Color, Palette, SLOT_ORDER, palette_slot};
+use crate::theme::{Color, Corners, Palette, SLOT_ORDER, palette_slot};
 use egui::{RichText, Ui, vec2};
 
 /// Width of the label column of a property row.
@@ -36,6 +36,16 @@ pub fn pct(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> eg
     );
     if r.changed() {
         *v = super::geom::tidy(p / 100.0);
+    }
+    r
+}
+
+/// One radius for every corner, as a percentage (`pct`).
+pub fn pct_corners(ui: &mut Ui, v: &mut Corners, range: std::ops::RangeInclusive<f32>) -> egui::Response {
+    let mut one = v.top_left;
+    let r = pct(ui, &mut one, range);
+    if r.changed() {
+        *v = Corners::all(one);
     }
     r
 }

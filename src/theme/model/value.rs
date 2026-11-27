@@ -2,6 +2,8 @@
 //!
 //! * `Sides`: a length on each side of a box (`padding`, `margin`, `border_width`): one number
 //!   for all four sides, or `[left, top, right, bottom]`.
+//! * `Corners`: a radius at each corner (`corner_radius`): one number for all four, or
+//!   `[top_left, top_right, bottom_right, bottom_left]`.
 
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserializer, Serialize, Serializer};
@@ -45,6 +47,45 @@ impl<'de> serde::Deserialize<'de> for Sides {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let [left, top, right, bottom] = d.deserialize_any(Four("[left, top, right, bottom]"))?;
         Ok(Sides { left, top, right, bottom })
+    }
+}
+
+/// A radius at each corner of a box: `12`, or `[top_left, top_right, bottom_right,
+/// bottom_left]`. Drawn with the top-left corner's radius on every corner until each corner is
+/// drawn on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corners {
+    pub top_left: f32,
+    pub top_right: f32,
+    pub bottom_right: f32,
+    pub bottom_left: f32,
+}
+
+impl Corners {
+    pub fn all(v: f32) -> Corners {
+        Corners { top_left: v, top_right: v, bottom_right: v, bottom_left: v }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.to_array() == [0.0; 4]
+    }
+
+    pub fn to_array(self) -> [f32; 4] {
+        [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
+    }
+}
+
+impl Serialize for Corners {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        write_four(self.to_array(), s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Corners {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let [top_left, top_right, bottom_right, bottom_left] =
+            d.deserialize_any(Four("[top_left, top_right, bottom_right, bottom_left]"))?;
+        Ok(Corners { top_left, top_right, bottom_right, bottom_left })
     }
 }
 
@@ -108,6 +149,21 @@ mod tests {
         for bad in ["[1, 2]", "[1, 2, 3, 4, 5]", "\"wide\""] {
             assert!(read(bad).is_err_and(|e| e.contains("[left, top, right, bottom]")), "{bad}: {:?}", read(bad));
         }
+    }
+
+    #[test]
+    fn corners_read_one_number_or_four_and_write_the_shortest() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct C {
+            c: Corners,
+        }
+        let read = |v: &str| toml::from_str::<C>(&format!("c = {v}")).map(|t| t.c);
+        assert_eq!(read("12").unwrap(), Corners::all(12.0));
+        let full = Corners { top_left: 1.0, top_right: 2.0, bottom_right: 3.0, bottom_left: 4.0 };
+        assert_eq!(read("[1, 2, 3, 4]").unwrap(), full);
+        assert!(read("[1, 2]").unwrap_err().message().contains("[top_left, top_right, bottom_right, bottom_left]"));
+        assert_eq!(toml::to_string(&C { c: Corners::all(0.5) }).unwrap(), "c = 0.5\n");
+        assert_eq!(read(toml::to_string(&C { c: full }).unwrap().trim_start_matches("c = ")).unwrap(), full);
     }
 
     #[test]

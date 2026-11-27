@@ -504,7 +504,7 @@ impl Renderer {
             image: item_image,
             fallbacks: item_fallbacks,
             fit: common.item_fit.unwrap_or(Fit::Contain),
-            radius: corner_radius * sh,
+            radius: corner_radius.top_left * sh,
             fill: item_background.map(|c| c.to_egui()),
             text: item_text,
             subtext: common.item_subtext.as_deref(),
@@ -710,7 +710,7 @@ impl Renderer {
         };
         let painter = f.painter.with_clip_rect(r);
         let bar = selector_rect(r, r.top() + (sel_anim - top) * rh, rh, *selector_width, *selector_offset, sw);
-        let rad = (corner_radius * sh).min(bar.width() / 2.0);
+        let rad = (corner_radius.top_left * sh).min(bar.width() / 2.0);
         // A selector picture is drawn in the selector colour instead of the plain bar.
         let picture = selector_image.as_deref().and_then(|img| {
             let b = f.base;
@@ -800,7 +800,7 @@ impl Renderer {
                 let bx = Rect::from_x_y_ranges((pos.x - l * sw)..=(pos.x + gl.size().x + r * sw), bar.y_range());
                 painter.rect_filled(
                     bx,
-                    cr((corner_radius * sh).min(bx.height() / 2.0)),
+                    cr((corner_radius.top_left * sh).min(bx.height() / 2.0)),
                     fade(bg.to_egui(), common.opacity),
                 );
             }

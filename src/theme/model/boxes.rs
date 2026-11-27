@@ -1,7 +1,7 @@
 //! Boxes: elements that lay out their children (`box`, `scroll`), and the keys that place an
 //! element inside one. Sizes are in the view's unit: points in desktop views.
 
-use super::{Brush, Color, Direction, Sides};
+use super::{Brush, Color, Corners, Direction, Sides};
 use serde::{Deserialize, Serialize};
 
 /// How a box lays out its children.
@@ -85,7 +85,7 @@ pub struct BoxKeys {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f32>,
+    pub corner_radius: Option<Corners>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]

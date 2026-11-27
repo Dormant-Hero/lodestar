@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
-    is_false, is_zero,
+    Align, BoxKeys, Brush, Color, Common, Corners, Direction, Fit, GridTiles, Orientation, Sides, StackAlign,
+    TextStyle, is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -30,7 +30,7 @@ pub enum Element {
         tile: bool,
         /// Rounded corners, fraction of screen height.
         #[serde(default)]
-        corner_radius: f32,
+        corner_radius: Corners,
         /// Vertical gradient overlay (top colour, bottom colour) drawn over the image.
         #[serde(default)]
         gradient: Option<[Color; 2]>,
@@ -75,7 +75,7 @@ pub enum Element {
         #[serde(default = "default_rect_color")]
         color: Color,
         #[serde(default)]
-        corner_radius: f32,
+        corner_radius: Corners,
         #[serde(default)]
         border_color: Option<Color>,
         /// Fraction of screen height. Drawn with the left side's width until each side is
@@ -187,7 +187,7 @@ pub enum Element {
         #[serde(default)]
         item_background: Option<Color>,
         #[serde(default)]
-        corner_radius: f32,
+        corner_radius: Corners,
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         /// Tiles: backgrounds behind the items, a selector, smaller pictures (see
@@ -224,7 +224,7 @@ pub enum Element {
         favorite_color: Option<Color>,
         /// Selector corner radius, fraction of screen height.
         #[serde(default)]
-        corner_radius: f32,
+        corner_radius: Corners,
         /// Selector width, fraction of screen width (None = the whole row). A small value
         /// gives a thin side marker.
         #[serde(default)]
@@ -411,8 +411,8 @@ pub enum Element {
         children: Vec<Element>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<Brush>,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        corner_radius: f32,
+        #[serde(default, skip_serializing_if = "Corners::is_zero")]
+        corner_radius: Corners,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         border_color: Option<Color>,
         /// Fraction of screen height (drawn as a rect's).

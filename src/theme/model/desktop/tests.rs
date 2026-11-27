@@ -76,7 +76,7 @@ fn every_desktop_key_reads_and_survives_a_save() {
     assert!(d.background_image);
     assert_eq!(d.frame.strip.as_ref().and_then(|s| s.width), Some(44.0));
     assert_eq!(d.frame.topbar.as_ref().and_then(|s| s.overlay), Some(true));
-    assert_eq!(d.controls.looks["button"].corner_radius, Some(4.0));
+    assert_eq!(d.controls.looks["button"].corner_radius, Some(Corners::all(4.0)));
     assert!(d.controls.looks["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
     let page = d.views.get(DeskPart::Page).expect("the page reads");
     let Element::Box { keys, children, .. } = &page.elements[0] else { panic!("{:?}", page.elements[0]) };

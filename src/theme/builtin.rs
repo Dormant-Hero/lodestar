@@ -127,7 +127,7 @@ mod tests {
             !toml::to_string(&Element::Rect {
                 common: Common::default(),
                 color: Color::WHITE,
-                corner_radius: 0.0,
+                corner_radius: Corners::default(),
                 border_color: None,
                 border_width: Sides::default(),
                 gradient: None,

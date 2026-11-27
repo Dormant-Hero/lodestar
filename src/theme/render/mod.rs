@@ -685,7 +685,7 @@ impl Renderer {
                 video,
             } => {
                 if let Some(v) = video
-                    && self.draw_video(f, common, v, *fit, *tint, *corner_radius)
+                    && self.draw_video(f, common, v, *fit, *tint, corner_radius.top_left)
                 {
                     return;
                 }
@@ -698,7 +698,7 @@ impl Renderer {
                     *fit,
                     *tint,
                     *tile,
-                    *corner_radius,
+                    corner_radius.top_left,
                     *gradient,
                     ImageExtra {
                         tint_end: *tint_end,
@@ -740,7 +740,7 @@ impl Renderer {
                     let Ok(v) = v.trim().parse::<f32>() else { return };
                     let own = Self::elem_rect(f, common, Vec2::ZERO);
                     let a = common.opacity;
-                    let rad = corner_radius * f.sh();
+                    let rad = corner_radius.top_left * f.sh();
                     if let Some(t) = track {
                         f.painter.rect_filled(own, cr(rad), fade(t.to_egui(), a));
                     }
@@ -757,7 +757,7 @@ impl Renderer {
                 let own = Self::elem_rect(f, common, Vec2::ZERO);
                 let r = f.bleed(own);
                 let a = common.opacity;
-                let rad = corner_radius * f.sh();
+                let rad = corner_radius.top_left * f.sh();
                 match (gradient, common.gradient_spec(*gradient)) {
                     (_, Some(g)) => self.gradients.paint(&f.painter, r, [rad; 4], &g, a),
                     (Some([a0, b0]), None) => gradient_rect(

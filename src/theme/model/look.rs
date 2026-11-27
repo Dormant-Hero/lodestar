@@ -12,7 +12,7 @@
 //!     the GradientOrigin at the centre): offset 0 at the centre, 1 on the ellipse, the last
 //!     colour beyond it. Replaces `angle`.
 
-use super::{Color, ControlLooks, DesktopFrame, DesktopViews, Fit, Unread, is_false};
+use super::{Color, ControlLooks, Corners, DesktopFrame, DesktopViews, Fit, Unread, is_false};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One colour stop: `[colour, offset]` in TOML.
@@ -214,7 +214,7 @@ pub struct GridTiles {
     pub selector_scale: f32,
     pub selector_layer: TileLayer,
     /// Corner radius of the background and selector boxes, fraction of the screen height.
-    pub corner_radius: f32,
+    pub corner_radius: Corners,
     /// Size of the item's picture in its box.
     pub image_scale: f32,
     /// Tint of the pictures, and of the focused item's.
@@ -241,7 +241,7 @@ impl Default for GridTiles {
             selector_color: None,
             selector_scale: 1.0,
             selector_layer: TileLayer::Top,
-            corner_radius: 0.0,
+            corner_radius: Corners::default(),
             image_scale: 1.0,
             image_color: None,
             selected_image_color: None,

@@ -346,7 +346,7 @@ impl Renderer {
             self.draw_item(f, rect, b, spec, alpha, focus, 0.0);
             return;
         };
-        let radius = t.corner_radius * f.sh();
+        let radius = t.corner_radius.top_left * f.sh();
         let selector = (focus > 0.01 && (t.selector_image.is_some() || t.selector_color.is_some())).then_some((
             t.selector_image.as_deref(),
             t.selector_color,

@@ -88,7 +88,7 @@ impl Renderer {
         };
         let r = Self::text_rect(f, common, lay.size);
         let a = common.opacity;
-        let rad = corner_radius * f.sh();
+        let rad = corner_radius.top_left * f.sh();
         match background {
             Some(Brush::Solid(c)) => {
                 f.painter.rect_filled(r, cr(rad), fade(c.to_egui(), a));
