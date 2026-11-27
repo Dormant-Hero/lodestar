@@ -2,6 +2,7 @@
 //! videos into it (copied, so the theme is complete on its own), and saving.
 //! Blocking: run on a helper thread (the window starts these through `job`).
 
+use crate::theme::playnite::report::size_text;
 use crate::theme::{ThemeFile, builtin};
 use std::path::{Component, Path, PathBuf};
 
@@ -270,11 +271,10 @@ fn file_name(p: &Path) -> String {
 pub fn save(dir: &Path, text: &str) -> anyhow::Result<()> {
     let limit = crate::theme::load::THEME_FILE_LIMIT;
     if text.len() as u64 > limit {
-        anyhow::bail!(
-            "the theme would be {}, too large for Lodestar to open (the most is {})",
-            crate::theme::playnite::report::size_text(text.len() as u64),
-            crate::theme::playnite::report::size_text(limit)
-        );
+        let (size, most) = (size_text(text.len() as u64), size_text(limit));
+        // Just over the limit both round to the same words.
+        let size = if size == most { format!("more than {most}") } else { size };
+        anyhow::bail!("the theme would be {size}, too large for Lodestar to open (the most is {most})");
     }
     crate::fsutil::write_atomic(&dir.join("theme.toml"), text.as_bytes())?;
     Ok(())

@@ -87,6 +87,15 @@ fn a_theme_too_large_to_open_again_is_never_written() {
 }
 
 #[test]
+fn a_save_just_over_the_limit_says_it_is_more_than_the_most() {
+    let dir = themes_dir();
+    let e = files::save(dir.path(), &"x".repeat(4_194_305)).unwrap_err().to_string();
+    assert!(e.contains("would be more than 4.0 MB") && e.contains("the most is 4.0 MB"), "{e}");
+    let e = files::save(dir.path(), &"x".repeat(5 << 20)).unwrap_err().to_string();
+    assert!(e.contains("would be 5.0 MB"), "{e}");
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));
