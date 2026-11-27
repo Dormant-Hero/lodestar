@@ -49,8 +49,8 @@ impl Sound {
     pub fn key(self) -> &'static str {
         match self {
             Sound::Scroll => "scroll",
-            Sound::CollectionBrowse => "systembrowse",
-            Sound::Jump => "quicksysselect",
+            Sound::CollectionBrowse => "collection_browse",
+            Sound::Jump => "jump",
             Sound::Select => "select",
             Sound::Back => "back",
             Sound::Favorite => "favorite",

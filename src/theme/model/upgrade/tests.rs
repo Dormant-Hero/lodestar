@@ -192,6 +192,19 @@ fn a_version_of_one_or_two_numbers_gets_three() {
 }
 
 #[test]
+fn older_sound_names_play_the_same_files() {
+    let f = ThemeFile::parse(
+        "[sounds]\nscroll = \"s.wav\"\nsystembrowse = \"c.wav\"\nquicksysselect = \"j.wav\"\njump = \"base.wav\"\n",
+    )
+    .unwrap();
+    let names: Vec<(&str, &str)> = f.sounds.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(names, [("collection_browse", "c.wav"), ("jump", "j.wav"), ("scroll", "s.wav")]);
+    use crate::media::audio::Sound;
+    assert_eq!(Sound::from_key("collection_browse"), Some(Sound::CollectionBrowse));
+    assert_eq!(Sound::from_key("jump"), Some(Sound::Jump));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

@@ -851,8 +851,8 @@ pub struct ThemeFile {
     /// Desktop-mode extras (ambient background).
     #[serde(skip_serializing_if = "is_default_desktop")]
     pub desktop: DesktopStyle,
-    /// Navigation sounds: sound name ("scroll", "systembrowse", "quicksysselect",
-    /// "select", "back", "favorite", "launch") → theme file. Played only when the user turns
+    /// Navigation sounds: sound name ("scroll", "collection_browse", "jump", "select", "back",
+    /// "favorite", "launch") → theme file. Played only when the user turns
     /// navigation sounds on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sounds: BTreeMap<String, String>,

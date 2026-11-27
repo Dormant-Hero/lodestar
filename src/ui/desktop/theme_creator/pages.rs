@@ -895,8 +895,8 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
 /// Friendly names of the navigation sounds.
 const SOUNDS: [(&str, &str); 7] = [
     ("scroll", "Moving through a list"),
-    ("systembrowse", "Moving between collections"),
-    ("quicksysselect", "Jumping (letters, pages)"),
+    ("collection_browse", "Moving between collections"),
+    ("jump", "Jumping (letters, pages)"),
     ("select", "Choosing"),
     ("back", "Going back"),
     ("favorite", "Marking a favourite"),

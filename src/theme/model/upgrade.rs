@@ -10,6 +10,7 @@
 //! key beside the current key for the same idea keeps the older key's value: the importer lays
 //! older keys over a base in the current format to change exactly that.
 //! * `[theme] controller` is `controller_mode`; a `version` of one or two numbers gets three.
+//! * `[sounds]`: the two older navigation sound names are `collection_browse` and `jump`.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -79,6 +80,9 @@ pub fn theme_needed(theme: &Table) -> bool {
 /// Apply every rule to `t`.
 pub fn upgrade(t: &mut Table) {
     element_ids(t);
+    if let Some(Value::Table(sounds)) = t.get_mut("sounds") {
+        sound_names(sounds);
+    }
     if let Value::Table(theme) = t.entry("theme").or_insert_with(|| Value::Table(Table::new())) {
         theme_table(theme);
     }
@@ -112,6 +116,16 @@ fn three_part_version(v: &str) -> String {
 fn rename(t: &mut Table, old: &str, new: &str) {
     if let Some(v) = t.remove(old) {
         t.insert(new.into(), v);
+    }
+}
+
+/// The two navigation sounds that had other names (in any case, as they were matched).
+fn sound_names(sounds: &mut Table) {
+    for (old, new) in [("systembrowse", "collection_browse"), ("quicksysselect", "jump")] {
+        let older: Vec<String> = sounds.keys().filter(|k| k.eq_ignore_ascii_case(old)).cloned().collect();
+        for k in older {
+            rename(sounds, &k, new);
+        }
     }
 }
 
