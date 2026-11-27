@@ -49,6 +49,41 @@ Each **view** is a list of **elements** drawn back to front by `z` (ties: file o
   bottom-right.
 - Text sizes (`font_size`) are fractions of the screen height, so a theme fits any resolution.
 
+### Palette names
+
+A colour or a length can name a `[palette]` entry instead of holding a value of its own, so the theme says once
+what a colour is and everything that follows it changes together:
+
+```toml
+[palette]
+accent = "#7b5cff"        # one of the eleven slots
+glass  = "#ffffff14"      # a name of your own, holding a colour
+gap    = 12               # or a number
+
+[[games.elements]]
+type = "text"
+style = { color = "@accent" }        # that entry's colour
+background = "@accent/40"            # the same colour, a quarter opaque
+padding = "@gap"
+```
+
+`"@name"` is any of the eleven palette slots (`background`, `surface`, `surface_alt`, `text`, `text_dim`,
+`accent`, `accent_text`, `selection`, `border`, `favorite`, `danger`) or a name of your own; `"@name/aa"` takes
+its colour at the transparency `aa` (two hex digits, as in `#rrggbbaa`). Names of your own use letters, digits
+and `_`, hold a colour or a number, and may not be one of the slots. A palette entry itself is always a value,
+never another name.
+
+Which keys take a name: every colour, and the lengths — `opacity`, `blur`, `padding`, `margin`,
+`border_width`, `corner_radius`, `selected_border_width`, `selected_radius`, `font_size`, `line_spacing`,
+`letter_spacing`, a stack's `gap` and `max_width`, a grid's and a rows' `spacing` and `row_spacing`, a text
+list's `item_padding`, `selector_width` and `selector_offset`, a badges' `badge_gap`, a help bar's
+`entry_spacing` and `label_spacing`, a box's `gap`, a shadow's `blur`, `spread` and `offset`, and a glow's
+`blur`. Places, sizes and counts (`pos`, `size`, `origin`, `z`, `item_size`, `columns`, `visible_items`,
+`max_lines`, `row_height`) hold their own numbers. The creator's Check page names an entry a theme asks for and
+hasn't got.
+
+The built-in themes are written this way, so a copy of one follows its palette.
+
 ### Element types
 
 | `type` | What it draws |
@@ -144,7 +179,8 @@ after the usual short console names (`ps2.png`, `snes.png`, `megadrive.png` …)
 
 All optional; the player picks them in Settings without touching the file.
 
-- **Colour schemes**: `[color_schemes.<name>]` change palette colours; elements using those colours follow.
+- **Colour schemes**: `[color_schemes.<name>]` change palette colours; every key that names one follows it
+  (see "Palette names"). A colour written out stays as it is.
 - **Variants**: `[variants.<name>]` change elements by id, for example a "Grid" and a "Wheel" games screen. A
   variant can show elements the main layout keeps hidden (`visible = false`).
 - **Screen shapes**: `[aspects."16:10"]` (Steam Deck), `"4:3"`, `"21:9"` adjust the layout for other screens and

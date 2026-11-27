@@ -147,7 +147,8 @@ leaves its key at the default.
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
 | one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
 
-The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
+A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
+entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
 and the elements a patch brings count for the screen it reaches, beside that screen's own. A gradient's stops
 and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` and
 the control looks included.

@@ -23,6 +23,30 @@ value, a gradient on a text, list or view background draws as its average colour
 `columns = "fit"` draw as `true` and six columns, and `overflow = "clip"` / `"ticker"` and `case` other than
 `"upper"` draw as the default. A later version draws them as written.
 
+## Palette names
+
+Every colour, and the lengths listed in [THEMES.md](../../THEMES.md) ("Palette names"), take `"@name"` in place
+of a value: the `[palette]` entry of that name. A colour also takes `"@name/aa"`, that entry's colour at the
+transparency `aa`. The name is part of the value, so moving, copying, patching and undoing an element carry it,
+and the creator writes it back as the name.
+
+| Written | Means |
+|---|---|
+| `color = "@accent"` | the palette's `accent` |
+| `background = "@accent/40"` | the same colour, a quarter opaque |
+| `padding = "@gap"` | the palette's own `gap` number, on all four sides |
+| `padding = ["@gap", 0.01, "@gap", 0.01]` | one side at a time |
+
+A `[palette]` entry holds a colour or a number of its own, never a name. An entry the theme hasn't got leaves
+its key with nothing and is named on the Check page; a number from an entry is held to the key's range like any
+other. A key that isn't a colour or one of those lengths (`pos`, `columns`, `text`, `path`, `visible_if` …)
+reads `"@name"` as what it is: text, or a value it can't read.
+
+A text style takes the name of another style, `style = "strong"` or
+`style = { based_on = "strong", color = "#fff" }`; the named styles themselves (`[text_styles]`) come with a
+later version, which is what the Check page says about a `based_on` for now. A colour scheme's `swap` table is
+no longer used: a scheme changes palette entries, and the keys that name them follow.
+
 ## Renamed keys
 
 Files written for an older Lodestar are changed when they load (the file itself only changes when the creator
