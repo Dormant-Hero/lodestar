@@ -216,7 +216,7 @@ pub(super) fn apply_colour(target: &mut Ref<Color>, typed: Color, picked: Option
 /// Make `target` follow the palette entry `name` at the transparency it has now: written
 /// `"@accent"`, or `"@accent/80"` when it isn't opaque. The entry's value goes in at once, so
 /// the field and the preview show it before the next fill.
-pub fn link(target: &mut Ref<Color>, p: &Palette, name: &str) {
+fn link(target: &mut Ref<Color>, p: &Palette, name: &str) {
     let alpha = target.get().0[3];
     let mut linked = Ref::named(name, (alpha != 0xff).then_some(alpha));
     if let Some(entry) = p.color_named(name) {
@@ -293,33 +293,27 @@ pub fn opt_gradient(ui: &mut Ui, b: &mut Option<Brush>, on: Gradient, p: &Palett
 
 /// A gradient's two colours and their direction, when it is a gradient of two along an axis.
 fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
-    let Some((_, mut horizontal)) = g.two_colours() else { return };
-    let [mut a, mut b] = two_stops(g);
-    let changed = ui
-        .vertical(|ui| {
-            color(ui, &mut a, p, pal)
-                | color(ui, &mut b, p, pal)
-                | ui.checkbox(&mut horizontal, "left to right").changed()
+    edit_two_stops(g, |[a, b], horizontal| {
+        ui.vertical(|ui| {
+            color(ui, a, p, pal) | color(ui, b, p, pal) | ui.checkbox(horizontal, "left to right").changed()
         })
-        .inner;
-    if changed {
-        *g = two_stop_gradient(a, b, horizontal);
-    }
+        .inner
+    });
 }
 
-/// The two colours of a gradient `Gradient::two_colours` takes, with the palette entries they
-/// follow.
-pub(super) fn two_stops(g: &Gradient) -> [Ref<Color>; 2] {
+/// Hand a gradient of two along an axis to `edit` as its two colours, each with the palette
+/// entry it follows, and its direction; when `edit` says it changed them, the gradient is
+/// made again from them, so an end nobody touched keeps its name.
+pub(super) fn edit_two_stops(g: &mut Gradient, edit: impl FnOnce(&mut [Ref<Color>; 2], &mut bool) -> bool) {
+    let Some((_, mut horizontal)) = g.two_colours() else { return };
     let stops = g.sorted_stops();
-    [stops[0].color.clone(), stops[1].color.clone()]
-}
-
-/// A gradient from `a` to `b`, each keeping the palette entry it follows.
-pub(super) fn two_stop_gradient(a: Ref<Color>, b: Ref<Color>, horizontal: bool) -> Gradient {
-    let mut g = Gradient::two(a.get(), b.get(), horizontal);
-    g.stops[0].color = a;
-    g.stops[1].color = b;
-    g
+    let mut ends = [stops[0].color.clone(), stops[1].color.clone()];
+    if edit(&mut ends, &mut horizontal) {
+        let [a, b] = ends;
+        *g = Gradient::two(a.get(), b.get(), horizontal);
+        g.stops[0].color = a;
+        g.stops[1].color = b;
+    }
 }
 
 /// An optional number (a switch, then the value).

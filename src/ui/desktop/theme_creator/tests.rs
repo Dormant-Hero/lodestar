@@ -1296,9 +1296,10 @@ fn a_two_colour_gradient_keeps_the_palette_colours_it_follows() {
     assert!(d.change("Pick", |f| {
         let palette = f.palette.clone();
         let Element::Rect { color: Brush::Gradient(g), .. } = &mut f.games.elements[0] else { panic!() };
-        let [a, mut b] = super::widgets::two_stops(g);
-        super::widgets::link(&mut b, &palette, "background");
-        *g = super::widgets::two_stop_gradient(a, b, true);
+        super::widgets::edit_two_stops(g, |[_, b], horizontal| {
+            *horizontal = true;
+            super::widgets::apply_colour(b, b.get(), Some("background"), &palette)
+        });
     }));
     let text = d.text().unwrap();
     assert!(text.contains("[\"@accent\", 0.0]") && text.contains("[\"@background\", 1.0]"), "{text}");
