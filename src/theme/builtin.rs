@@ -92,8 +92,8 @@ mod tests {
             assert_eq!(t.theme.name, key);
             assert!(t.collections.focus_index().is_some(), "{key}: collections view needs a focusable element");
             assert!(t.games.focus_index().is_some(), "{key}: games view needs a focusable element");
-            // Round-trips through the serializer (the ES converter and overrides rely on it).
-            let again = ThemeFile::parse(&t.to_toml().unwrap()).unwrap();
+            // Round-trips through the writer.
+            let again = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
             assert_eq!(t, again, "{key} round-trip");
             if let Some(h) = &t.home {
                 assert!(h.focus_index().is_some(), "{key}: the home view needs a focusable element");
@@ -144,7 +144,7 @@ mod tests {
         let all = all();
         for key in ["Meridian", "Atlas", "Northline"] {
             let (_, t) = all.iter().find(|(k, _)| *k == key).unwrap_or_else(|| panic!("{key} missing"));
-            let text = t.to_toml().unwrap();
+            let text = t.to_theme_toml(None).unwrap();
             assert!(text.contains("{collection.art.card}"), "{key}: the collections show the console cards");
             // Every collection reads: one without console art shows its name.
             let focus = t.collections.focus_index().unwrap();

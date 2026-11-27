@@ -909,10 +909,6 @@ impl ThemeFile {
         }
         best.1
     }
-
-    pub fn to_toml(&self) -> anyhow::Result<String> {
-        Ok(toml::to_string_pretty(self)?)
-    }
 }
 
 #[cfg(test)]
@@ -962,7 +958,7 @@ path = "steam-bg.jpg"
         assert_eq!(t.games.elements.len(), 3);
         assert_eq!(t.games.focus_index(), Some(1));
         assert_eq!(t.palette.accent, Color([255, 136, 0, 255]));
-        let again = ThemeFile::parse(&t.to_toml().unwrap()).unwrap();
+        let again = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
         assert_eq!(t, again);
     }
 }

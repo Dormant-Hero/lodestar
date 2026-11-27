@@ -194,10 +194,11 @@ fn stack_parses_and_round_trips() {
     assert!(matches!(background, Some(Brush::Solid(_))));
     assert_eq!(children[3].common().margin, Some([0.0, 0.01, 0.0, 0.0]));
     assert!(matches!(&children[4], Element::Stack { direction: Direction::Horizontal, align: StackAlign::Center, .. }));
-    let again = ThemeFile::parse(&file.to_toml().unwrap()).unwrap();
+    let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);
     // Unset new fields stay out of saved themes.
-    let plain = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\ntext = \"x\"").unwrap().to_toml().unwrap();
+    let plain =
+        ThemeFile::parse("[[games.elements]]\ntype = \"text\"\ntext = \"x\"").unwrap().to_theme_toml(None).unwrap();
     for k in ["transitions", "margin", "item_elements", "children"] {
         assert!(!plain.contains(k), "{k}");
     }

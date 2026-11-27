@@ -578,10 +578,10 @@ fn look_fields_parse_and_round_trip() {
     let rows = file.games.elements[6].common();
     assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));
     assert_eq!(rows.selected_glow.unwrap().blur, 0.02);
-    let again = ThemeFile::parse(&file.to_toml().unwrap()).unwrap();
+    let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);
     // Unset fields don't appear in a saved theme (old themes stay byte-identical).
-    let plain = ThemeFile::parse(SRC).unwrap().to_toml().unwrap();
+    let plain = ThemeFile::parse(SRC).unwrap().to_theme_toml(None).unwrap();
     for k in ["gradient_stops", "selected_glow", "uninstalled_scrim", "caption_background", "selected_radius"] {
         assert!(!plain.contains(k), "{k}");
     }

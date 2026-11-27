@@ -168,7 +168,7 @@ card = "rpg.png"
     )
     .unwrap();
     assert_eq!(t.collection_art.len(), 4);
-    let again = crate::theme::ThemeFile::parse(&t.to_toml().unwrap()).unwrap();
+    let again = crate::theme::ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(again.collection_art, t.collection_art);
     let map = Some(&t.collection_art);
     let ps2 = coll(CollectionKind::Platform("sony_playstation2".into()));

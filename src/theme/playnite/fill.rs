@@ -464,21 +464,24 @@ pub(crate) fn controller(
     let find = |k: &str| all.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, f)| f.clone());
     let base = find(family.builtin()).or_else(|| find("Top Bar")).unwrap_or_else(|| all[0].1.clone());
     let classic = find("Top Bar").unwrap_or_else(|| base.clone());
-    let file = controller_file(family, &base, &classic, inp);
-
-    let mut v: Value = toml::from_str(&file.to_toml()?)?;
-    let Value::Table(root) = &mut v else {
-        anyhow::bail!("theme isn't a table");
-    };
+    let mut file = controller_file(family, &base, &classic, inp);
     // The layout's own colours → the theme's (details: from Top Bar's palette).
     let base_pairs = map::pairs(&base.palette, &inp.palette);
     let classic_pairs = map::pairs(&classic.palette, &inp.palette);
-    for k in VIEWS {
-        if let Some(view) = root.get_mut(k) {
+    for (k, view) in [("collections", Some(&mut file.collections)), ("games", Some(&mut file.games))]
+        .into_iter()
+        .chain([("details", file.details.as_mut()), ("home", file.home.as_mut())])
+    {
+        if let Some(view) = view {
             let pairs = if k == "details" && family != Family::Classic { &classic_pairs } else { &base_pairs };
-            map::recolor(view, pairs);
+            *view = recolored(view, pairs)?;
         }
     }
+
+    let mut v = base_table(&file)?;
+    let Value::Table(root) = &mut v else {
+        anyhow::bail!("theme isn't a table");
+    };
 
     let restyle = Restyle::new(family, look, inp);
     for k in VIEWS {
@@ -524,6 +527,23 @@ pub(crate) fn controller(
         notes.ok(Area::Layout, "The theme's own words for the game facts (Time played, Last played …)");
     }
     Ok(v)
+}
+
+/// A built-in as the table an import is laid over, written by the theme writer: in the current
+/// format and the shortest form, so a key it leaves out has its default. Without the
+/// built-in's `[theme] id`: an import is never the built-in.
+fn base_table(file: &ThemeFile) -> anyhow::Result<Value> {
+    let mut file = file.clone();
+    file.theme.id.clear();
+    Ok(Value::Table(crate::theme::load::read_table(&file.to_theme_toml(None)?)?))
+}
+
+/// `view` with every colour that equals a colour of `pairs` replaced (`map::recolor`), the
+/// colours it holds by default included.
+fn recolored(view: &View, pairs: &[([u8; 3], Color)]) -> anyhow::Result<View> {
+    let mut v = Value::try_from(view)?;
+    map::recolor(&mut v, pairs);
+    Ok(v.try_into()?)
 }
 
 /// The layout family's built-in theme with the import's name, fonts, palette and sounds.
@@ -938,18 +958,33 @@ fn game_picture(p: &super::look::BackgroundPicture) -> Table {
     t
 }
 
+/// The text style table `key` of an element table, made when the table leaves it out (its
+/// keys all at their defaults).
+fn style_mut<'t>(t: &'t mut Table, key: &str) -> Option<&'t mut Table> {
+    t.entry(key).or_insert_with(|| Value::Table(Table::new())).as_table_mut()
+}
+
+/// The text styles an element of `kind` has.
+fn style_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "text" | "textlist" | "datetime" | "rail" | "helpbar" => &["style"],
+        "carousel" | "grid" => &["item_text_style"],
+        "rows" => &["title_style", "item_text_style"],
+        _ => &[],
+    }
+}
+
 fn style_size(t: &mut Table, size: f32) {
-    if let Some(Value::Table(s)) = t.get_mut("style") {
+    if let Some(s) = style_mut(t, "style") {
         set_f(s, "font_size", size);
     }
 }
 
 fn scale_text(t: &mut Table, k: f32) {
-    for key in ["style", "item_text_style", "title_style"] {
-        if let Some(Value::Table(s)) = t.get_mut(key)
-            && let Some(v) = s.get("font_size").and_then(Value::as_float)
-        {
-            set_f(s, "font_size", v as f32 * k);
+    for key in style_keys(kind_of(t)) {
+        if let Some(s) = style_mut(t, key) {
+            let v = s.get("font_size").and_then(Value::as_float).map_or(TextStyle::default().font_size, |v| v as f32);
+            set_f(s, "font_size", v * k);
         }
     }
 }
@@ -1005,7 +1040,7 @@ pub(crate) fn item_look(t: &mut Table, item: &ItemLook, collections: bool) {
             if let Some(b) = c.background.as_ref().and_then(brush_value) {
                 t.insert("caption_background".into(), b);
             }
-            if let (Some(sz), Some(Value::Table(s))) = (c.font_size, t.get_mut("item_text_style")) {
+            if let (Some(sz), Some(s)) = (c.font_size, style_mut(t, "item_text_style")) {
                 set_f(s, "font_size", (sz / H).clamp(0.01, 0.05));
             }
         }
@@ -1037,7 +1072,7 @@ pub(crate) fn desktop(look: &PlayniteLook, inp: &Inputs, notes: &mut Notes) -> a
     if let Some(f) = &inp.fonts {
         f.apply(&mut file.fonts);
     }
-    let mut v: Value = toml::from_str(&file.to_toml()?)?;
+    let mut v = base_table(&file)?;
     let Value::Table(root) = &mut v else {
         anyhow::bail!("theme isn't a table");
     };
@@ -1305,6 +1340,49 @@ mod tests {
         set_pair(&mut desc, "pos", [0.07, 0.485]);
         mid.apply(&mut desc, "pn_description");
         assert_eq!(desc.get("visible").and_then(Value::as_bool), Some(false));
+    }
+
+    #[test]
+    fn the_base_is_the_built_in_as_the_writer_writes_it_without_its_id() {
+        for (key, file) in crate::theme::builtin::all() {
+            if !["Top Bar", "Single Row", "Fullscreen", "Lodestar"].contains(&key) {
+                continue;
+            }
+            let mut claimed = file.clone();
+            claimed.theme.id = "lodestar.x".into();
+            let Value::Table(t) = base_table(&claimed).unwrap() else { panic!("{key}") };
+            assert!(t["theme"].get("id").is_none(), "{key}");
+            assert_eq!(t["theme"]["format"].as_integer(), Some(FORMAT.into()), "{key}");
+            assert_eq!(ThemeFile::deserialize_table(&t).unwrap(), file, "{key}");
+        }
+    }
+
+    #[test]
+    fn recolouring_reaches_the_colours_a_view_holds_by_default() {
+        // A text whose colour is the default white follows the layout's white (Single Row's
+        // selection) as one that writes it does: the writer leaves defaults out of the base.
+        let view: View = toml::from_str(
+            "[[elements]]\ntype = \"text\"\nid = \"a\"\n[[elements]]\ntype = \"text\"\nid = \"b\"\nstyle = { color = \"#ffffff80\" }\n",
+        )
+        .unwrap();
+        let red = Color::parse("#ff0000").unwrap();
+        let v = recolored(&view, &[([255, 255, 255], red)]).unwrap();
+        let colour = |i: usize| match &v.elements[i] {
+            Element::Text { style, .. } => style.color,
+            e => panic!("{e:?}"),
+        };
+        assert_eq!((colour(0), colour(1)), (red, red.with_alpha(0x80)));
+    }
+
+    #[test]
+    fn text_sizes_scale_from_the_default_a_base_leaves_out() {
+        let mut t: Table = toml::from_str("type = \"rows\"\ntitle_style = { font_size = 0.05 }\n").unwrap();
+        scale_text(&mut t, 2.0);
+        let size = |k: &str| t[k]["font_size"].as_float().map(|v| v as f32);
+        assert_eq!((size("title_style"), size("item_text_style")), (Some(0.1), Some(0.07)));
+        let mut image: Table = toml::from_str("type = \"image\"\n").unwrap();
+        scale_text(&mut image, 2.0);
+        assert_eq!(image.len(), 1);
     }
 
     #[test]
