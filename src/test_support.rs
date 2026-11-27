@@ -13,6 +13,12 @@ pub(crate) fn ev(v: &[(&str, &str)]) -> Vec<(String, String)> {
     v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
 }
 
+/// `body` as a theme file of the current format: `[theme]` with the format marker, then
+/// `body`, whose first lines may go on with more `[theme]` keys.
+pub(crate) fn current_theme(body: &str) -> String {
+    format!("[theme]\nformat = {}\n{body}", crate::theme::model::FORMAT)
+}
+
 /// Write `bytes` at `p`, creating its parent folders.
 pub(crate) fn write_file(p: &Path, bytes: impl AsRef<[u8]>) {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();

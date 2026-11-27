@@ -4,6 +4,7 @@ use super::geom::{self, Handle, Snap};
 use super::ops::{self, ElPath, Kind, Layer};
 use super::validate::{self, Level};
 use crate::emulation::zipread::tests::write_zip;
+use crate::test_support::current_theme;
 use crate::theme::*;
 use egui::{Rect, pos2, vec2};
 
@@ -249,9 +250,8 @@ fn duplicate_delete_and_nested_parts() {
 
     // A copy made inside an item template needs an id free in the template, which is a scope
     // of its own: `title_copy` is taken there, while the view around it knows nothing of it.
-    let src = r##"
-[theme]
-format = 2
+    let src = current_theme(
+        r##"
 [[games.elements]]
 type = "grid"
 id = "grid"
@@ -264,8 +264,9 @@ name = "Title"
 type = "text"
 id = "title_copy"
 name = "Spare"
-"##;
-    let mut view = ThemeFile::parse(src).unwrap().games;
+"##,
+    );
+    let mut view = ThemeFile::parse(&src).unwrap().games;
     let p = ElPath::top(0).child(ops::Nest::Items, 0);
     let np = ops::duplicate(&mut view.elements, &p).unwrap();
     let copy = ops::get(&view.elements, &np).unwrap().common();
@@ -274,9 +275,8 @@ name = "Spare"
 
     // The parts inside a copied group share the screen's scope with the originals, so they get
     // new ids too; an item template inside is a scope of its own and keeps its ids.
-    let src = r##"
-[theme]
-format = 2
+    let src = current_theme(
+        r##"
 [[games.elements]]
 type = "stack"
 id = "info"
@@ -301,8 +301,9 @@ name = "Shots"
 type = "text"
 id = "caption"
 name = "Caption"
-"##;
-    let mut view = ThemeFile::parse(src).unwrap().games;
+"##,
+    );
+    let mut view = ThemeFile::parse(&src).unwrap().games;
     // Boxes are for desktop views, so this one is made the way the creator holds it.
     let genres = "type = \"box\"\nid = \"genres\"\nname = \"Genres\"\nrepeat = \"{game.genres}\"\n\
                   [[children]]\ntype = \"text\"\nid = \"title\"\nname = \"Chip\"\n";
@@ -800,10 +801,8 @@ fn hostile_or_wrong_zips_are_refused_and_leave_nothing() {
 
 #[test]
 fn the_check_explains_problems_in_plain_words() {
-    let src = r##"
-[theme]
-name = ""
-format = 2
+    let src = current_theme(
+        r##"name = ""
 [games]
 [[games.elements]]
 type = "text"
@@ -821,8 +820,9 @@ sparkle = 3
 opacity = 0.5
 [aspects.wide.games.t]
 opacity = 0.5
-"##;
-    let f = ThemeFile::parse(src).unwrap();
+"##,
+    );
+    let f = ThemeFile::parse(&src).unwrap();
     let dir = themes_dir();
     let found = validate::check(&f, Some(dir.path()));
     let texts: Vec<&str> = found.iter().map(|x| x.text.as_str()).collect();

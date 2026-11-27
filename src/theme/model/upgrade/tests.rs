@@ -161,11 +161,22 @@ fn a_marker_that_is_no_number_or_an_older_one_means_an_older_file() {
         ("[theme]\nformat = 1\n", true),
         ("[theme]\nformat = \"2\"\n", true),
         ("[theme]\nformat = 0\n", true),
-        ("[theme]\nformat = 2\n", false),
+        ("[theme]\nformat = 2\n", true),
         ("[theme]\nformat = 3\n", false),
+        ("[theme]\nformat = 4\n", false),
     ] {
         assert_eq!(needed(&toml::from_str(src).unwrap()), want, "{src}");
     }
+}
+
+#[test]
+fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
+    // Format 2 was written over the older key shapes, so its files go through every rule.
+    let loaded = crate::theme::model::load::upgraded(
+        &toml::from_str("[theme]\nformat = 2\n[[games.elements]]\ntype = \"text\"\nname = \"Title\"\n").unwrap(),
+    );
+    assert_eq!(ids(&loaded, "games"), ["title"]);
+    assert_eq!(loaded["theme"]["format"].as_integer(), Some(i64::from(FORMAT)));
 }
 
 #[test]
@@ -183,9 +194,11 @@ fn the_marker_decides_whether_the_loader_rewrites_a_file() {
     assert!(t["variants"]["Big"]["games"].as_table().unwrap().contains_key("title"));
     // A file this build saved names the current format, so the id rule leaves it alone: a
     // repeated id stays as the file wrote it and the creator's Check page reports it.
-    let current = "[theme]\nformat = 2\n[[games.elements]]\ntype = \"text\"\nid = \"title\"\n\
-                   [[games.elements]]\ntype = \"text\"\nid = \"title\"\n";
-    assert_eq!(ids(&loaded(current), "games"), ["title", "title"]);
+    let current = format!(
+        "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"text\"\nid = \"title\"\n\
+         [[games.elements]]\ntype = \"text\"\nid = \"title\"\n"
+    );
+    assert_eq!(ids(&loaded(&current), "games"), ["title", "title"]);
 }
 
 #[test]

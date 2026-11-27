@@ -1,15 +1,20 @@
 use super::*;
-use crate::theme::model::ThemeFile;
+use crate::theme::model::{FORMAT, ThemeFile};
 
 /// A theme in the writer's own layout (so writing it back gives the same text), with one element of a kind this Lodestar doesn't
 /// know and one stack whose `gap` holds a word.
-const VIEW: &str = r##"[theme]
+fn view() -> String {
+    format!("{VIEW_HEAD}format = {FORMAT}\n{VIEW_REST}")
+}
+
+const VIEW_HEAD: &str = r##"[theme]
 aspect = 1.7777778
 author = ""
 controller = true
 description = ""
-format = 2
-name = "Lenient"
+"##;
+
+const VIEW_REST: &str = r##"name = "Lenient"
 origin = "lodestar"
 version = "1"
 
@@ -61,7 +66,7 @@ text = "{game.name}"
 
 #[test]
 fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
-    let t = ThemeFile::parse(VIEW).unwrap();
+    let t = ThemeFile::parse(&view()).unwrap();
     let els = &t.games.elements;
     assert_eq!(els.len(), 3);
     match &els[1] {
@@ -85,13 +90,13 @@ fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
 
 #[test]
 fn both_are_written_back_byte_equal() {
-    let t = ThemeFile::parse(VIEW).unwrap();
-    assert_eq!(t.to_theme_toml(None).unwrap(), VIEW);
+    let t = ThemeFile::parse(&view()).unwrap();
+    assert_eq!(t.to_theme_toml(None).unwrap(), view());
 }
 
 #[test]
 fn a_moved_element_takes_its_unread_value_along() {
-    let mut t = ThemeFile::parse(VIEW).unwrap();
+    let mut t = ThemeFile::parse(&view()).unwrap();
     let stack = t.games.elements.remove(2);
     t.games.elements.insert(0, stack);
     // Another stack now sits where the first one was; it must not get the word.
@@ -106,7 +111,7 @@ fn a_moved_element_takes_its_unread_value_along() {
 
 #[test]
 fn an_edit_of_the_key_replaces_the_raw_value() {
-    let mut t = ThemeFile::parse(VIEW).unwrap();
+    let mut t = ThemeFile::parse(&view()).unwrap();
     if let Element::Stack { gap, .. } = &mut t.games.elements[2] {
         *gap = 0.02;
     }

@@ -52,9 +52,9 @@ adds an id.
 
 ## The format marker
 
-Files written by this Lodestar say `format = 2` in `[theme]`. A file without it was written for an older
-Lodestar; it is upgraded when it is read (every named element gets an id, and patches that named elements use
-those ids), and the creator's next save writes the current form.
+Files written by this Lodestar say `format = 3` in `[theme]`. A file without it, or with a lower number, was
+written for an older Lodestar; it is upgraded when it is read (every named element gets an id, and patches that
+named elements use those ids), and the creator's next save writes the current form.
 
 ## Identity
 

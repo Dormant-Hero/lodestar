@@ -883,17 +883,15 @@ style = { font = "fonts/nested.ttf" }
 
     #[test]
     fn a_font_named_only_in_a_desktop_view_is_found() {
-        let file = ThemeFile::parse(
+        let file = ThemeFile::parse(&crate::test_support::current_theme(
             r#"
-[theme]
-format = 2
 [[desktop.views.page.elements]]
 type = "box"
 children = [
     { type = "text", text = "x", style = { font = "fonts/page.ttf" } },
 ]
 "#,
-        )
+        ))
         .unwrap();
         let mut out = vec![];
         theme_element_fonts(&theme("t", file, None), &mut out);

@@ -87,8 +87,9 @@ fn the_header_reads_an_older_file_and_skips_what_it_cant_read() {
     assert_eq!(meta.format, crate::theme::model::FORMAT);
     assert_eq!(meta.unread.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["aspect"]);
     // An older format's number is an older file to the header too, as it is to the full load.
-    let one = "[theme]\nname = \"One\"\nformat = 1\n";
-    assert_eq!(header(one).unwrap().format, ThemeFile::parse(one).unwrap().theme.format);
+    for older in ["[theme]\nname = \"One\"\nformat = 1\n", "[theme]\nname = \"Two\"\nformat = 2\n"] {
+        assert_eq!(header(older).unwrap().format, ThemeFile::parse(older).unwrap().theme.format, "{older}");
+    }
 }
 
 #[test]
