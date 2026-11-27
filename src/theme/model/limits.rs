@@ -7,9 +7,10 @@
 //! depends on the view's unit has a `ByUnit`: screen views size in fractions of the screen
 //! height, desktop parts in points.
 //!
-//! `hold` runs on the loaded table, before it is read: so the elements of every view, the
-//! patches of every variant, screen shape and console look, and the elements a patch brings are
-//! held to the same ranges, and a count past its most never reaches the model.
+//! `hold` runs on the loaded table, before it is read: the elements of every view, the patches
+//! of every variant, screen shape and console look together with the elements they bring, and
+//! the numbers and gradients outside them all, so no value or count past its most reaches the
+//! model.
 
 use super::notes::{Note, NoteKind};
 use std::collections::HashMap;
@@ -176,12 +177,21 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
             }
         }
     }
+    // The rest of the file: a view's own background and viewbox, `[desktop]` with its control
+    // looks, the palette. Only the ranges need a kind, and these keys have none.
+    let mut rest = Clamp { place: String::new(), out: &mut out };
+    rest.not_finite(t, "");
+    rest.stops(t, "");
     out
 }
 
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const NESTED: [&str; 2] = ["children", "item_elements"];
 const PATCH_SETS: [&str; 3] = ["variants", "aspects", "overrides"];
+/// The keys holding the tables that are held by the kind of the element they belong to: the
+/// element lists of the views and the boxes, and the patch sets. The walk over the rest of the
+/// file steps around them, so no value is held twice.
+const HELD_BY_KIND: [&str; 6] = ["elements", "children", "item_elements", "variants", "aspects", "overrides"];
 const TEXT_STYLES: [&str; 4] = ["style", "item_text_style", "title_style", "fallback_style"];
 
 /// Cut every text in `t` past `STRING_BYTES` at a character boundary.
@@ -380,10 +390,11 @@ impl Clamp<'_> {
         }
     }
 
-    /// Every gradient's stops in `t` and the tables below it (not its nested elements).
+    /// Every gradient's stops in `t` and the tables below it (not the elements of a view or a
+    /// box, nor the patch sets: those are held with the kind of their element).
     fn stops(&mut self, t: &mut Table, at: &str) {
         for (k, v) in t.iter_mut() {
-            if NESTED.contains(&k.as_str()) && at.is_empty() {
+            if HELD_BY_KIND.contains(&k.as_str()) {
                 continue;
             }
             match v {
@@ -398,8 +409,9 @@ impl Clamp<'_> {
         }
     }
 
-    /// Take out every key of `t` (and the tables below it, not its nested elements) that holds
-    /// a number that isn't finite, alone or in a list: the key keeps its default.
+    /// Take out every key of `t` (and of the tables below it, the elements and the patch sets
+    /// apart, as in `stops`) that holds a number that isn't finite, alone or in a list: the key
+    /// keeps its default.
     fn not_finite(&mut self, t: &mut Table, at: &str) {
         fn finite(v: &Value) -> bool {
             match v {
@@ -414,7 +426,7 @@ impl Clamp<'_> {
             self.note(&format!("{at}{k}"), NoteKind::NotFinite);
         }
         for (k, v) in t.iter_mut() {
-            if NESTED.contains(&k.as_str()) && at.is_empty() {
+            if HELD_BY_KIND.contains(&k.as_str()) {
                 continue;
             }
             match v {
@@ -707,5 +719,28 @@ mod tests {
         let kids = f.variants["V"].games["e"]["children"].as_array().unwrap();
         assert_eq!(kids[0]["max_lines"].as_integer(), Some(500));
         assert_eq!(kids[1]["color"]["stops"].as_array().map(Vec::len), Some(STOPS));
+    }
+
+    #[test]
+    fn the_numbers_and_gradients_outside_the_elements_are_held_too() {
+        let stops = (0..1000).map(|i| format!("[\"#000000\", {}]", i as f32 / 1e3)).collect::<Vec<_>>().join(",");
+        let src = format!(
+            "[games]\nviewbox = [1920.0, nan]\nbackground = {{ stops = [{stops}] }}\n\n\
+             [desktop]\npanel_opacity = nan\nwindow_gradient = {{ stops = [{stops}] }}\n"
+        );
+        let (f, notes) = limited(&src);
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["desktop.panel_opacity", "games.viewbox", "desktop.window_gradient.stops", "games.background.stops"]
+        );
+        let stops_of = |b: Option<&crate::theme::Brush>| match b {
+            Some(crate::theme::Brush::Gradient(g)) => g.stops.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(stops_of(f.games.background.as_ref()), STOPS);
+        assert_eq!(stops_of(f.desktop.window_gradient.as_ref()), STOPS);
+        assert_eq!(f.games.viewbox, None);
+        assert_eq!(f.desktop.panel_opacity, crate::theme::DesktopStyle::default().panel_opacity);
     }
 }
