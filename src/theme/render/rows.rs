@@ -127,7 +127,6 @@ impl Renderer {
             title,
             title_style,
             item_image,
-            item_fallbacks,
             item_text,
             item_text_style,
             selected_scale,
@@ -138,6 +137,7 @@ impl Renderer {
         else {
             return;
         };
+        let (item_image, item_fallbacks) = item_image.split();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         f.out.focus_rect = Some(r);
         let ex = f.scene.extra;

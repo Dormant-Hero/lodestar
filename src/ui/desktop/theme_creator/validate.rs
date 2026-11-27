@@ -54,15 +54,12 @@ fn texts(e: &Element) -> Vec<&str> {
             v.extend(fallback_text.as_deref());
         }
         Element::Text { text, .. } => v.push(text),
-        Element::Carousel { item_image, item_fallbacks, item_text, .. }
-        | Element::Grid { item_image, item_fallbacks, item_text, .. } => {
-            v.push(item_image);
-            v.extend(item_fallbacks.iter().map(String::as_str));
+        Element::Carousel { item_image, item_text, .. } | Element::Grid { item_image, item_text, .. } => {
+            v.extend(item_image.0.iter().map(String::as_str));
             v.push(item_text);
         }
-        Element::Rows { item_image, item_fallbacks, item_text, title, .. } => {
-            v.push(item_image);
-            v.extend(item_fallbacks.iter().map(String::as_str));
+        Element::Rows { item_image, item_text, title, .. } => {
+            v.extend(item_image.0.iter().map(String::as_str));
             v.push(item_text);
             v.push(title);
         }

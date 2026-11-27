@@ -838,7 +838,7 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
                 let uses = match e {
                     Element::Image { path, .. } => Some(path.split().0 == binding),
                     Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } => {
-                        Some(item_image == &binding)
+                        Some(item_image.split().0 == binding)
                     }
                     _ => None,
                 };
@@ -872,24 +872,15 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
             if let Some(v) = super::panel::view_mut(f, k)
                 && let Some(e) = v.elements.get_mut(i)
             {
-                let chain = |main: &mut String, fallbacks: &mut Vec<String>| {
-                    if *main == binding {
-                        return;
-                    }
-                    let old = std::mem::replace(main, binding.clone());
-                    if !old.is_empty() {
-                        fallbacks.insert(0, old);
-                    }
+                let chain = match e {
+                    Element::Image { path, .. } => path,
+                    Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } => item_image,
+                    _ => return,
                 };
-                match e {
-                    Element::Image { path, .. } if path.split().0 != binding => {
-                        let mut pictures = vec![binding.clone()];
-                        pictures.extend(path.pictures().iter().cloned());
-                        path.set_pictures(pictures);
-                    }
-                    Element::Carousel { item_image, item_fallbacks, .. }
-                    | Element::Grid { item_image, item_fallbacks, .. } => chain(item_image, item_fallbacks),
-                    _ => {}
+                if chain.split().0 != binding {
+                    let mut pictures = vec![binding.clone()];
+                    pictures.extend(chain.pictures().iter().cloned());
+                    chain.set_pictures(pictures);
                 }
             }
         });

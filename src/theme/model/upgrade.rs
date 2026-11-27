@@ -18,7 +18,8 @@
 //!   kept around any element. A list's `item_fill` is `item_background`, as on grids.
 //! * An image's `fade` in seconds is `fade_ms`, in milliseconds.
 //! * Easing curves have one name each (`quad_out`, `cubic_in_out` …).
-//! * An image's `video`, `path` and `fallbacks` are one `path` chain, in that order.
+//! * An image's `video`, `path` and `fallbacks` are one `path` chain, in that order; a list's
+//!   `item_image` and `item_fallbacks` one `item_image` chain.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -93,8 +94,10 @@ pub fn upgrade(t: &mut Table) {
         one_corner_radius(e);
         rename(e, "item_fill", "item_background");
         seconds_to_ms(e, "fade", "fade_ms");
-        if e.get("type").and_then(Value::as_str) == Some("image") {
-            one_chain(e, "path", "fallbacks", Some("video"));
+        match e.get("type").and_then(Value::as_str) {
+            Some("image") => one_chain(e, "path", "fallbacks", Some("video")),
+            Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
+            _ => {}
         }
         if let Some(Value::Table(ts)) = e.get_mut("transitions") {
             for (_, tr) in ts.iter_mut() {

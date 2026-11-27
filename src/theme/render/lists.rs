@@ -186,7 +186,6 @@ impl Renderer {
             item_size,
             visible_items,
             item_image,
-            item_fallbacks,
             item_text,
             item_text_style,
             selected_scale,
@@ -206,6 +205,7 @@ impl Renderer {
         else {
             return;
         };
+        let (item_image, item_fallbacks) = item_image.split();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         if let Some(bg) = background {
             f.painter.rect_filled(r, cr(common.radius().unwrap_or(0.0) * f.sh()), fade(bg.to_egui(), common.opacity));
@@ -438,7 +438,6 @@ impl Renderer {
             item_aspect,
             spacing,
             item_image,
-            item_fallbacks,
             item_text,
             item_text_style,
             show_labels,
@@ -450,6 +449,7 @@ impl Renderer {
         else {
             return;
         };
+        let (item_image, item_fallbacks) = item_image.split();
         let tiles = tiles.as_deref();
         // "Show game titles" off hides the names under the covers too (a game without a
         // cover then shows its name on the card).

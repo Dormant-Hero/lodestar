@@ -94,12 +94,11 @@ pub enum Element {
         /// How many items are visible (centre one selected).
         #[serde(default = "default_visible_items")]
         visible_items: f32,
-        /// What each item shows: an image path with bindings, e.g. "{art.cover}" for games or
-        /// "{collection.logo}" for collections. Bindings resolve per *item*.
+        /// What each item shows: a picture chain (see `Image::path`) with bindings, e.g.
+        /// "{art.cover}" for games or "{collection.logo}" for collections. Bindings resolve per
+        /// *item*.
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         /// Text drawn when no item image resolves.
         #[serde(default = "default_item_text")]
         item_text: String,
@@ -160,9 +159,7 @@ pub enum Element {
         #[serde(default = "default_spacing")]
         spacing: f32,
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         #[serde(default = "default_item_text")]
         item_text: String,
         #[serde(default)]
@@ -320,9 +317,7 @@ pub enum Element {
         #[serde(default)]
         title_style: TextStyle,
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         /// Text drawn when no item image resolves.
         #[serde(default = "default_item_text")]
         item_text: String,

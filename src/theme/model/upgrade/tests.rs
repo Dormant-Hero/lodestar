@@ -392,6 +392,19 @@ fn an_images_video_path_and_fallbacks_are_one_chain() {
 }
 
 #[test]
+fn a_lists_item_picture_and_its_fallbacks_are_one_chain() {
+    for kind in ["carousel", "grid", "rows"] {
+        let src = format!(
+            "[[games.elements]]\ntype = \"{kind}\"\nitem_image = \"{{art.cover}}\"\nitem_fallbacks = [\"{{art.hero}}\"]\n"
+        );
+        let t = upgraded(&src);
+        let e = &t["games"]["elements"][0];
+        assert_eq!(e["item_image"], toml::Value::try_from(["{art.cover}", "{art.hero}"]).unwrap(), "{kind}");
+        assert!(e.get("item_fallbacks").is_none(), "{kind}");
+    }
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

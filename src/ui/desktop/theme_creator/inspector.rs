@@ -32,7 +32,7 @@ pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
         (Slot::Video, Element::Image { path, .. }) => path.set_video(Some(rel)),
         (Slot::ItemImage, Element::Carousel { item_image, .. })
         | (Slot::ItemImage, Element::Grid { item_image, .. })
-        | (Slot::ItemImage, Element::Rows { item_image, .. }) => *item_image = rel,
+        | (Slot::ItemImage, Element::Rows { item_image, .. }) => item_image.set_first(rel),
         (Slot::SelectorImage, Element::TextList { selector_image, .. }) => *selector_image = Some(rel),
         (Slot::StarFilled, Element::Rating { filled_path, .. }) => *filled_path = Some(rel),
         (Slot::StarEmpty, Element::Rating { unfilled_path, .. }) => *unfilled_path = Some(rel),
@@ -110,6 +110,16 @@ impl Ed<'_> {
                     .size(11.5)
                     .color(self.pal.dim),
             );
+        }
+        changed
+    }
+
+    /// `picture` for the first picture of a chain.
+    fn first_picture(&mut self, ui: &mut Ui, label: &str, chain: &mut Chain, slot: Slot, id: Id) -> bool {
+        let mut first = chain.split().0.to_string();
+        let changed = self.picture(ui, label, &mut first, slot, id);
+        if changed {
+            chain.set_first(first);
         }
         changed
     }
@@ -541,10 +551,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
     match e {
         Element::Image { common, path, fit, tint, tile, gradient, fallback_text, .. } => {
             heading(ui, "Picture", pal);
-            let mut first = path.split().0.to_string();
-            if ed.picture(ui, "Shows", &mut first, Slot::Path, id.with("path")) {
-                path.set_first(first);
-            }
+            ed.first_picture(ui, "Shows", path, Slot::Path, id.with("path"));
             let mut fb = path.split().1.join("\n");
             ui.label(RichText::new("If it's missing, try (one per line)").size(12.5).color(pal.dim));
             if ui.add(egui::TextEdit::multiline(&mut fb).desired_rows(1).desired_width(f32::INFINITY)).changed() {
@@ -736,7 +743,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
             row(ui, "Strip colour", pal, |ui| opt_color(ui, background, ed.palette.surface, ed.palette, pal));
             heading(ui, "Items", pal);
-            ed.picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
+            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
             ed.text(ui, "Item text (no picture)", item_text, &[Use::Text], false, id.with("it"));
             ed.style(ui, item_text_style, id.with("its"));
             list_look(ui, ed, common, games, id);
@@ -780,7 +787,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Names", pal, |ui| ui.checkbox(show_labels, "under every item"));
             heading(ui, "Items", pal);
-            ed.picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
+            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
             ed.text(ui, "Item text", item_text, &[Use::Text], false, id.with("it"));
             ed.style(ui, item_text_style, id.with("its"));
             list_look(ui, ed, common, games, id);
@@ -877,7 +884,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
             ed.text(ui, "Row title", title, &[Use::Text], false, id.with("title"));
             ed.style(ui, title_style, id.with("ts"));
-            ed.picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
+            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
             list_look(ui, ed, common, true, id);
         }
         Element::Rail { style, row_height, current_color, selector_color, background, compact, entries, .. } => {

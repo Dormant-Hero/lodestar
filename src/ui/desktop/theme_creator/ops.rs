@@ -266,13 +266,10 @@ pub fn summary(e: &Element) -> String {
         Element::Text { text, .. } => text,
         Element::Carousel { item_image, item_text, .. }
         | Element::Grid { item_image, item_text, .. }
-        | Element::Rows { item_image, item_text, .. } => {
-            if item_image.is_empty() {
-                item_text
-            } else {
-                item_image
-            }
-        }
+        | Element::Rows { item_image, item_text, .. } => match item_image.split().0 {
+            "" => item_text,
+            first => first,
+        },
         Element::TextList { item_text, .. } => item_text,
         Element::Rating { value, .. } => value,
         Element::DateTime { value, clock, format, .. } => {
@@ -473,8 +470,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                     [0.24, 0.24]
                 },
                 visible_items: if wheel { 7.0 } else { 5.0 },
-                item_image: image.into(),
-                item_fallbacks: fallbacks,
+                item_image: Chain(std::iter::once(image.to_string()).chain(fallbacks).collect()),
                 item_text: text.into(),
                 item_text_style: style(Some("bold"), 0.028, pal.text),
                 selected_scale: 1.15,
@@ -504,8 +500,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             columns: 6,
             item_aspect: 1.5,
             spacing: 0.02,
-            item_image: if games { "{art.cover}" } else { "{collection.cover}" }.into(),
-            item_fallbacks: vec![],
+            item_image: Chain::one(if games { "{art.cover}" } else { "{collection.cover}" }),
             item_text: title_text.into(),
             item_text_style: style(None, 0.022, pal.text),
             show_labels: false,
@@ -548,8 +543,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             row_spacing: 0.03,
             title: "{collection.name}".into(),
             title_style: style(Some("bold"), 0.026, pal.text),
-            item_image: "{art.cover}".into(),
-            item_fallbacks: vec![],
+            item_image: Chain::one("{art.cover}"),
             item_text: "{game.name}".into(),
             item_text_style: style(None, 0.022, pal.text),
             selected_scale: 1.06,

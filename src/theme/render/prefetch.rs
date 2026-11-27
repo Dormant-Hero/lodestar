@@ -171,9 +171,10 @@ impl Renderer {
                 // The list's own items (covers, logos) at the size it drew them last time.
                 let focus = view.focus.and_then(|fi| Some((fi, self.item_sizes.get(&(kind, fi)).copied()?)));
                 if let Some((fi, size)) = focus
-                    && let Element::Carousel { item_image, item_fallbacks, .. }
-                    | Element::Grid { item_image, item_fallbacks, .. } = &view.view.elements[fi]
+                    && let Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } =
+                        &view.view.elements[fi]
                 {
+                    let (item_image, item_fallbacks) = item_image.split();
                     for g in items {
                         let b = b.with_game(Some(g));
                         if let Some(p) = self.pick_image(theme, images, &b, item_image, item_fallbacks, size) {
