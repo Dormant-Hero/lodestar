@@ -197,7 +197,7 @@ impl Preview {
     /// The theme check, cached per change.
     pub fn findings(&mut self, doc: &Doc) -> &[Finding] {
         if self.findings.as_ref().is_none_or(|(r, _)| *r != doc.rev) {
-            self.findings = Some((doc.rev, validate::check(&doc.file, Some(doc.dir()))));
+            self.findings = Some((doc.rev, validate::check(&doc.file, Some(doc.folder()))));
         }
         &self.findings.as_ref().expect("just set").1
     }

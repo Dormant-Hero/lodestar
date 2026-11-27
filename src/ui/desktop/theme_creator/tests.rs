@@ -505,6 +505,32 @@ fn files_the_creator_writes_are_in_the_themes_index_at_once() {
 }
 
 #[test]
+fn the_check_page_tells_a_refused_path_from_a_missing_one() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("images/Logo.PNG"), b"x");
+    crate::test_support::write_file(&theme.join("images/bg.png"), b"x");
+    let image = |p: &str| format!("[[games.elements]]\ntype = \"image\"\npath = \"{p}\"\n");
+    let src: String =
+        ["../x.png", "/etc/x.png", "~/x.png", "images/logo.png", "images/gone.png", "images/bg.png", "./images/bg.png"]
+            .map(image)
+            .concat();
+    let found = validate::check(&ThemeFile::parse(&src).unwrap(), Some(&crate::theme::paths::ThemeFolder::open(theme)));
+    let says = |p: &str| -> Vec<&str> {
+        found.iter().filter(|f| f.text.contains(&format!("“{p}”"))).map(|f| f.text.as_str()).collect()
+    };
+    for p in ["../x.png", "/etc/x.png", "~/x.png"] {
+        assert!(matches!(&says(p)[..], [t] if t.contains("leaves the theme's folder")), "{p}: {found:?}");
+    }
+    assert!(matches!(&says("images/logo.png")[..], [t] if t.contains("it holds “images/Logo.PNG”")), "{found:?}");
+    assert!(
+        matches!(&says("images/gone.png")[..], [t] if t.ends_with("which isn't in the theme folder.")),
+        "{found:?}"
+    );
+    assert!(says("images/bg.png").is_empty() && says("./images/bg.png").is_empty(), "{found:?}");
+}
+
+#[test]
 fn console_pictures_are_matched_by_the_usual_file_names() {
     let colls = vec![
         crate::library::Collection {
@@ -921,7 +947,7 @@ opacity = 0.5
     );
     let f = ThemeFile::parse(&src).unwrap();
     let dir = themes_dir();
-    let found = validate::check(&f, Some(dir.path()));
+    let found = validate::check(&f, Some(&crate::theme::paths::ThemeFolder::open(dir.path().to_path_buf())));
     let texts: Vec<&str> = found.iter().map(|x| x.text.as_str()).collect();
     let has = |s: &str| texts.iter().any(|t| t.contains(s));
     assert!(has("needs a name"), "{texts:#?}");

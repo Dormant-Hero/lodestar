@@ -126,13 +126,11 @@ impl ThemeFolder {
     }
 
     /// The file `rel` names when case is ignored, when that is another spelling.
-    #[cfg(test)]
     pub fn other_case(&self, rel: &str) -> Option<&str> {
         self.folded.get(&rel.to_lowercase()).map(String::as_str).filter(|f| *f != rel)
     }
 
     /// The folder holds more files than the index takes (`MAX_FILES`).
-    #[cfg(test)]
     pub fn truncated(&self) -> bool {
         self.truncated
     }

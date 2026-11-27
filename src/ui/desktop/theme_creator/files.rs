@@ -280,22 +280,6 @@ pub fn save(dir: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A theme path (relative to `dir`) that exists, or a binding / absolute path (not checked).
-pub fn theme_file_exists(dir: &Path, path: &str) -> bool {
-    let p = path.trim();
-    if p.is_empty() || p.contains('{') || p.starts_with("system:") || p.starts_with("builtin:") {
-        return true;
-    }
-    let pp = Path::new(p);
-    if pp.is_absolute() {
-        return pp.exists();
-    }
-    if let Some(home) = p.strip_prefix("~/") {
-        return dirs::home_dir().is_some_and(|h| h.join(home).exists());
-    }
-    dir.join(p.strip_prefix("./").unwrap_or(p)).exists()
-}
-
 /// Files in a theme folder of one kind (for pickers), as theme paths.
 pub fn list_assets(dir: &Path, kind: Asset) -> Vec<String> {
     let mut out = vec![];

@@ -2,8 +2,8 @@
 //! and what is only worth knowing.
 
 use super::bindings;
-use super::files::theme_file_exists;
 use super::ops::ElPath;
+use crate::theme::paths::ThemeFolder;
 use crate::theme::*;
 use std::path::Path;
 
@@ -106,8 +106,34 @@ fn text_style(e: &Element) -> Option<&TextStyle> {
     }
 }
 
-/// Check the whole theme. `dir`: its folder (None: files aren't checked).
-pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
+/// Why the theme path `path` names no file Lodestar uses, in words that follow "which": None
+/// when the folder's index holds it, or when it is no file of the folder (empty, a binding, a
+/// built-in or system font).
+fn file_problem(folder: &ThemeFolder, path: &str) -> Option<String> {
+    let p = path.trim();
+    if p.is_empty() || p.contains('{') || p.starts_with("system:") || p.starts_with("builtin:") {
+        return None;
+    }
+    let rel = p.strip_prefix("./").unwrap_or(p);
+    if folder.has(rel) {
+        return None;
+    }
+    let leaves = Path::new(rel).is_absolute()
+        || rel.starts_with('~')
+        || rel.contains('\\')
+        || rel.split('/').any(|c| c == "..")
+        || rel.as_bytes().get(1) == Some(&b':');
+    Some(if leaves {
+        "leaves the theme's folder, so Lodestar doesn't use it".into()
+    } else if let Some(other) = folder.other_case(rel) {
+        format!("isn't in the theme folder: it holds “{other}”, and the capitals must match")
+    } else {
+        "isn't in the theme folder".into()
+    })
+}
+
+/// Check the whole theme. `folder`: its folder's index (None: files aren't checked).
+pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
     let mut out = vec![];
     let mut add = |level, text: String, at: Option<(ViewKind, ElPath)>| out.push(Finding { level, text, at });
     if file.theme.name.trim().is_empty() {
@@ -115,40 +141,46 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
     }
     let font_names: Vec<String> =
         ["regular", "bold", "title"].iter().map(|s| s.to_string()).chain(file.fonts.extra.keys().cloned()).collect();
-    if let Some(d) = dir {
+    if let Some(d) = folder {
+        if d.truncated() {
+            add(
+                Level::Note,
+                format!(
+                    "The theme folder holds more than {} files; Lodestar uses the first {0}, in name order.",
+                    crate::theme::paths::MAX_FILES
+                ),
+                None,
+            );
+        }
         for (k, v) in [("regular", &file.fonts.regular), ("bold", &file.fonts.bold), ("title", &file.fonts.title)] {
             if let Some(p) = v
-                && !theme_file_exists(d, p)
+                && let Some(why) = file_problem(d, p)
             {
-                add(Level::Warning, format!("The {k} font file “{p}” isn't in the theme folder."), None);
+                add(Level::Warning, format!("The {k} font file “{p}” {why}."), None);
             }
         }
         for (k, p) in &file.fonts.extra {
-            if !theme_file_exists(d, p) {
-                add(Level::Warning, format!("The font “{k}” points to “{p}”, which isn't in the theme folder."), None);
+            if let Some(why) = file_problem(d, p) {
+                add(Level::Warning, format!("The font “{k}” points to “{p}”, which {why}."), None);
             }
         }
         for (k, p) in &file.sounds {
-            if !theme_file_exists(d, p) {
-                add(Level::Warning, format!("The sound for “{k}” (“{p}”) isn't in the theme folder."), None);
+            if let Some(why) = file_problem(d, p) {
+                add(Level::Warning, format!("The sound for “{k}” (“{p}”) {why}."), None);
             }
         }
         for (k, a) in &file.collection_art {
             for (slot, label) in super::files::ART_SLOTS {
                 if let Some(p) = a.get(slot)
-                    && !theme_file_exists(d, p)
+                    && let Some(why) = file_problem(d, p)
                 {
-                    add(
-                        Level::Warning,
-                        format!("The {} picture for “{k}” (“{p}”) isn't in the theme folder.", label.to_lowercase()),
-                        None,
-                    );
+                    add(Level::Warning, format!("The {} picture for “{k}” (“{p}”) {why}.", label.to_lowercase()), None);
                 }
             }
         }
         for p in &file.music {
-            if !theme_file_exists(d, p) {
-                add(Level::Warning, format!("The music “{p}” isn't in the theme folder."), None);
+            if let Some(why) = file_problem(d, p) {
+                add(Level::Warning, format!("The music “{p}” {why}."), None);
             }
         }
     }
@@ -188,12 +220,12 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
                         );
                     }
                 }
-                if let Some(d) = dir {
+                if let Some(d) = folder {
                     for f in files(e) {
-                        if !theme_file_exists(d, f) {
+                        if let Some(why) = file_problem(d, f) {
                             add(
                                 Level::Warning,
-                                format!("{} ({vname}) shows “{f}”, which isn't in the theme folder.", label(e)),
+                                format!("{} ({vname}) shows “{f}”, which {why}.", label(e)),
                                 at.clone(),
                             );
                         }
