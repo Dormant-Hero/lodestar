@@ -128,11 +128,6 @@ pub fn num(
     ui.add(egui::DragValue::new(v).speed(speed).range(range).fixed_decimals(decimals))
 }
 
-/// The palette colour a colour is (same red / green / blue), for "Accent" labels.
-pub fn slot_of(p: &Palette, c: Color) -> Option<&'static str> {
-    SLOT_ORDER.into_iter().find(|k| palette_slot(p, k).is_some_and(|s| s.0[..3] == c.0[..3]))
-}
-
 pub fn slot_label(k: &str) -> &'static str {
     match k {
         "accent" => "Accent",
@@ -150,12 +145,14 @@ pub fn slot_label(k: &str) -> &'static str {
     }
 }
 
-/// A colour: a swatch that opens a picker with the palette's colours (picking one keeps the
-/// colour's transparency), the colour itself and a hex field. Shows which palette colour it is.
+/// A colour: a swatch that opens a picker with the palette's colours, the colour itself and a
+/// hex field. Picking a palette colour makes the colour follow it (`link`); the field then says
+/// which one it follows. Typing a value in leaves the name for the next fill, which unlinks it.
 pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bool {
     let mut value = target.get();
     let c = &mut value;
     let before = *c;
+    let mut picked = None;
     let id = ui.next_auto_id();
     let mut rgba = c.0;
     ui.horizontal(|ui| {
@@ -176,7 +173,7 @@ pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bo
                     ui.painter().rect_filled(rect, 3.0, s.to_egui());
                     let l = ui.selectable_label(false, slot_label(k));
                     if resp.clicked() || l.clicked() {
-                        *c = Color([s.0[0], s.0[1], s.0[2], c.0[3]]);
+                        picked = Some(k);
                         ui.close();
                     }
                 });
@@ -189,12 +186,20 @@ pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bo
         {
             *c = n;
         }
-        if let Some(k) = slot_of(p, *c)
+        if let Some(name) = target.name()
             && ui.available_width() > 50.0
         {
-            ui.add(egui::Label::new(RichText::new(slot_label(k)).size(11.5).color(pal.dim)).truncate());
+            let label = match slot_label(name) {
+                "" => name,
+                l => l,
+            };
+            ui.add(egui::Label::new(RichText::new(label).size(11.5).color(pal.dim)).truncate());
         }
     });
+    if let Some(k) = picked {
+        link(target, p, k);
+        return true;
+    }
     let changed = *c != before;
     if changed {
         target.set(value);
@@ -202,9 +207,21 @@ pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bo
     changed
 }
 
+/// Make `target` follow the palette entry `name` at the transparency it has now: written
+/// `"@accent"`, or `"@accent/80"` when it isn't opaque. The entry's value goes in at once, so
+/// the field and the preview show it before the next fill.
+pub fn link(target: &mut Ref<Color>, p: &Palette, name: &str) {
+    let alpha = target.get().0[3];
+    let mut linked = Ref::named(name, (alpha != 0xff).then_some(alpha));
+    if let Some(entry) = p.color_named(name) {
+        linked.fill(entry);
+    }
+    *target = linked;
+}
+
 /// An optional colour: a switch and the colour.
 pub fn opt_color(ui: &mut Ui, c: &mut Option<Ref<Color>>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let before = c.as_ref().map(Ref::get);
+    let before = c.clone();
     ui.horizontal(|ui| {
         let mut on = c.is_some();
         if ui.checkbox(&mut on, "").changed() {
@@ -216,13 +233,16 @@ pub fn opt_color(ui: &mut Ui, c: &mut Option<Ref<Color>>, default: Color, p: &Pa
             ui.label(RichText::new("none").size(12.0).color(pal.dim));
         }
     });
-    c.as_ref().map(Ref::get) != before
+    *c != before
 }
 
 /// An optional fill as one colour (`opt_color`); a gradient shows its average, and choosing a
 /// colour replaces it.
 pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let mut c = b.as_ref().map(|b| Ref::new(b.average()));
+    let mut c = b.as_ref().map(|b| match b {
+        Brush::Solid(r) => r.clone(),
+        Brush::Gradient(g) => Ref::new(g.average()),
+    });
     let changed = opt_color(ui, &mut c, default, p, pal);
     if changed {
         *b = c.map(Brush::Solid);

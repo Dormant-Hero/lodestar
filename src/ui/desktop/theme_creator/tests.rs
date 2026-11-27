@@ -1186,8 +1186,11 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
 
     // Picking a swatch links a key; the fill after the change gives it the entry's value.
     assert!(d.change("Pick", |f| {
+        let palette = f.palette.clone();
         if let Element::Rect { border_color, .. } = &mut f.games.elements[1] {
-            *border_color = Some(crate::theme::Ref::named("accent", None));
+            let mut c = crate::theme::Ref::new(Color::WHITE);
+            super::widgets::link(&mut c, &palette, "accent");
+            *border_color = Some(c);
         }
     }));
     let Element::Rect { border_color, .. } = &d.file.games.elements[1] else { panic!() };
@@ -1228,6 +1231,35 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
     assert_eq!(back(&d)["games"]["elements"][2]["background"].as_str(), Some("@accent"));
     assert!(d.undo() && d.undo());
     assert_eq!(back(&d)["games"]["elements"][0]["background"].as_str(), Some("@accent"));
+}
+
+#[test]
+fn picking_a_palette_colour_makes_a_colour_follow_it() {
+    // A colour as a 0.18 creator theme wrote it: the accent's value, typed out.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"glass\"\ncolor = \"#ffffff80\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let pick = |d: &mut Doc, i: usize| {
+        assert!(d.change("Pick", |f| {
+            let palette = f.palette.clone();
+            let Element::Rect { color: Brush::Solid(c), .. } = &mut f.games.elements[i] else { panic!() };
+            super::widgets::link(c, &palette, "accent");
+        }));
+    };
+    pick(&mut d, 0);
+    pick(&mut d, 1);
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\""), "{text}");
+    // A colour that wasn't opaque keeps its own transparency.
+    assert!(text.contains("color = \"@accent/80\""), "{text}");
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    let paint = |d: &Doc, i: usize| match &d.file.games.elements[i] {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&d, 0), Color::parse("#ff8a3d").unwrap());
+    assert_eq!(paint(&d, 1), Color::parse("#ff8a3d80").unwrap());
 }
 
 #[test]

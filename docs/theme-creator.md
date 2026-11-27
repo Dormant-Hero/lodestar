@@ -46,10 +46,10 @@ Ctrl+Shift+Z) go back as far as you like while the creator is open.
   pixel sizes people have; *Fit* draws it as sharp as the window allows.
 * **Showing** — which collection the Games screen shows, from your own library.
 * **Inspector** (right) — every setting of the selected element: place and size (in % of the
-  screen, with an anchor picker), colours (pick a palette colour or any other), fonts, text
-  with **＋ Value**, pictures (the game's art or a file — files are copied into the theme),
-  list settings, when it shows, motion, and **Advanced: this element as TOML** for anything
-  else. Settings Lodestar doesn't know are kept and shown there.
+  screen, with an anchor picker), colours (pick a palette colour to follow it, or type any
+  other), fonts, text with **＋ Value**, pictures (the game's art or a file — files are copied
+  into the theme), list settings, when it shows, motion, and **Advanced: this element as TOML**
+  for anything else. Settings Lodestar doesn't know are kept and shown there.
 
 ### Values
 
@@ -87,10 +87,10 @@ creator does this for you when you add an element while a variant is chosen).
 * **Details** — name, author, version, a one-line summary and a description; for sharing
   (optional): an id, the licence, tags and up to four preview pictures (“Snapshot” above the preview
   keeps the current screen as one).
-* **Colours** — the palette (controller-mode menus and the desktop use it too; elements drawn
-  in a palette colour change with it), and **colour schemes**: other sets of colours players
-  pick in Settings → Visuals → Theme colours (controller mode) or Settings → Appearance
-  (desktop). *＋ Light version* gives a good start.
+* **Colours** — the palette (controller-mode menus and the desktop use it too; a colour picked
+  from the palette in the inspector changes with it), and **colour schemes**: other sets of
+  colours players pick in Settings → Visuals → Theme colours (controller mode) or Settings →
+  Appearance (desktop). *＋ Light version* gives a good start.
 * **Fonts** — the theme's fonts by name (regular, bold, title and your own names): the fonts
   that come with Lodestar, fonts of the computer, or a font file you add (copied into the
   theme so it travels with it).
