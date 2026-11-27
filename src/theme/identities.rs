@@ -8,7 +8,10 @@
 //!
 //! 1. built-ins are `lodestar.<key>` and need no entry;
 //! 2. a folder Lodestar's importer wrote (an import grant, only ever written by Lodestar) gets
-//!    `playnite.<package>`, when no other folder holds it;
+//!    `playnite.<package>`, when no other folder holds it. The one exception is the first run,
+//!    which grants the folders an older Lodestar imported from their own records, and so also
+//!    a folder copied in by hand before it ends: such grants are marked, and rebuilding one for
+//!    its options reads only the copy kept in the folder itself, never a path its records name;
 //! 3. else its `[theme] id`, when that is a valid claim and no other folder holds it;
 //! 4. else `dir.<key>`.
 //!
@@ -21,7 +24,7 @@
 use super::load::{RECORD_LIMIT, read_text};
 use super::{folders, ident};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
@@ -54,6 +57,9 @@ struct Record {
     folders: BTreeMap<String, Entry>,
     /// Folders Lodestar's importer wrote: folder key → the package's id, normalised.
     grants: BTreeMap<String, String>,
+    /// The grants the first run gave from the folders' own records (see the module docs).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    first_run_grants: BTreeSet<String>,
 }
 
 /// A folder as the scan found it.
@@ -175,10 +181,12 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
         // Themes imported before this record existed: the folders 0.18's importer wrote. A
         // themes folder this run made holds only what was put back or written since (a .zip
         // comes without import records), so there the first run goes on until a listing of a
-        // folder that was there at start.
+        // folder that was there at start. A folder copied in by hand meanwhile can't be told
+        // from such an import, which is why these grants are marked.
         for f in folders.iter().filter(|f| f.origin == "playnite") {
             if let Some(raw) = package_of(&themes_dir.join(f.key)) {
                 rec.grants.insert(f.key.to_string(), raw);
+                rec.first_run_grants.insert(f.key.to_string());
             }
         }
         rec.first_run_pending = made;
@@ -188,6 +196,8 @@ pub fn assign(themes_dir: &Path, folders: &[Folder], unreadable: &[String]) -> A
     rec.grants.retain(|k, raw| {
         !found_keys.contains(&k.as_str()) || package_of(&themes_dir.join(k)).as_deref() == Some(raw.as_str())
     });
+    let Record { grants, first_run_grants, .. } = &mut rec;
+    first_run_grants.retain(|k| grants.contains_key(k));
     let mut sorted: Vec<&Folder> = folders.iter().collect();
     sorted.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
     for f in sorted {
@@ -267,7 +277,9 @@ pub fn start(paths: &crate::config::Paths) {
 /// No record yet, or its first run isn't over (an import or a query from the command line
 /// before the window listed the themes): the grants older versions' imports get on the first run
 /// have to be written before anything reads or adds to them. A themes folder that can't be
-/// listed decides nothing, so the next scan that succeeds still makes the first run.
+/// listed decides nothing, so the next scan that succeeds still makes the first run. Which
+/// folders a run made is known to that process only, so another Lodestar running meanwhile (a
+/// command line query) ends a pending first run while the window that made the folder is open.
 fn ensure_record(themes_dir: &Path) {
     let path = record_path(themes_dir);
     let first_run = match std::fs::symlink_metadata(&path) {
@@ -279,8 +291,10 @@ fn ensure_record(themes_dir: &Path) {
     }
 }
 
-/// Record that Lodestar's importer wrote folder `key` from the package `raw` (its `Id`).
-pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
+/// Record that Lodestar's importer wrote folder `key` from the package `raw` (its `Id`). A
+/// `rebuild` (an import from the folder's own kept copy, for its options) keeps the grant
+/// marked as the first run's when it was: it was made from that same copy.
+pub fn grant_import(themes_dir: &Path, key: &str, raw: &str, rebuild: bool) {
     let raw = ident::norm(raw);
     if raw.is_empty() {
         return;
@@ -298,6 +312,9 @@ pub fn grant_import(themes_dir: &Path, key: &str, raw: &str) {
         Err(e) => return log::warn!("{}: {e}", path.display()),
     };
     rec.grants.insert(key.to_string(), raw);
+    if !rebuild {
+        rec.first_run_grants.remove(key);
+    }
     write(&path, &rec);
 }
 
@@ -310,6 +327,16 @@ pub fn import_grant(themes_dir: &Path, key: &str) -> Option<String> {
     let rec = parse(&std::fs::read_to_string(record_path(themes_dir)).ok()?)?;
     let raw = rec.grants.get(key)?;
     (package_of(&themes_dir.join(key)).as_deref() == Some(raw.as_str())).then(|| raw.clone())
+}
+
+/// Whether folder `key`'s import grant was given by the first run, from the folder's own
+/// records, rather than written by Lodestar's importer.
+pub fn first_run_grant(themes_dir: &Path, key: &str) -> bool {
+    let _guard = LOCK.lock();
+    std::fs::read_to_string(record_path(themes_dir))
+        .ok()
+        .and_then(|t| parse(&t))
+        .is_some_and(|r| r.first_run_grants.contains(key))
 }
 
 /// The package a folder's import records name: `playnite_id` of its import record, else the
@@ -346,6 +373,9 @@ fn parse(text: &str) -> Option<Record> {
                 rec.grants.insert(k.clone(), s.to_string());
             }
         }
+    }
+    if let Some(Value::Array(marked)) = t.get("first_run_grants") {
+        rec.first_run_grants.extend(marked.iter().filter_map(Value::as_str).map(str::to_string));
     }
     Some(rec)
 }

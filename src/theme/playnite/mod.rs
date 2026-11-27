@@ -248,8 +248,13 @@ pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, Str
     let dir = themes_dir.join(key);
     let rec: ImportReport =
         toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
+    // A grant the first run gave rests on the folder's own records, which a folder copied in
+    // by hand can carry too: its `source` is never followed.
     let src = match options::kept_copy(&dir).filter(|k| k.join("theme.yaml").is_file()) {
         Some(kept) => kept,
+        None if crate::theme::identities::first_run_grant(themes_dir, key) => {
+            anyhow::bail!("the theme's kept files aren't there; import the theme again")
+        }
         None => PathBuf::from(&rec.source),
     };
     if !src.exists() {
@@ -478,7 +483,7 @@ fn import_inner(
     let dest = themes_dir.join(&key);
     rep.key = key.clone();
     if from_kept {
-        if let Some(e) = &earlier {
+        if let Some(e) = earlier.as_ref().filter(|_| !crate::theme::identities::first_run_grant(themes_dir, &key)) {
             rep.source = e.source.clone();
         }
         let install = earlier_dir.join(super::catalog::RECORD);
@@ -493,7 +498,7 @@ fn import_inner(
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e.into());
     }
-    crate::theme::identities::grant_import(themes_dir, &key, &rep.playnite_id);
+    crate::theme::identities::grant_import(themes_dir, &key, &rep.playnite_id, from_kept);
     rep.dir = dest;
     Ok(rep)
 }
