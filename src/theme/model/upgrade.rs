@@ -13,7 +13,7 @@
 //! * `[sounds]`: the two older navigation sound names are `collection_browse` and `jump`.
 //! * `padding = [x, y]` (an element's or a desktop control look's) is `[x, y, x, y]`.
 //! * An element's `radius` is `corner_radius`; where its kind had a `corner_radius` of its own
-//!   too, that one was drawn and is kept.
+//!   too, that one was drawn and is kept. `[desktop] rows.radius` is `rows.corner_radius`.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -87,10 +87,13 @@ pub fn upgrade(t: &mut Table) {
         two_entry_padding(e);
         one_corner_radius(e);
     });
-    if let Some(Value::Table(controls)) =
-        t.get_mut("desktop").and_then(Value::as_table_mut).and_then(|d| d.get_mut("controls"))
-    {
-        controls.iter_mut().filter_map(|(_, v)| v.as_table_mut()).for_each(two_entry_padding);
+    if let Some(Value::Table(desktop)) = t.get_mut("desktop") {
+        if let Some(Value::Table(controls)) = desktop.get_mut("controls") {
+            controls.iter_mut().filter_map(|(_, v)| v.as_table_mut()).for_each(two_entry_padding);
+        }
+        if let Some(Value::Table(rows)) = desktop.get_mut("rows") {
+            rename(rows, "radius", "corner_radius");
+        }
     }
     if let Some(Value::Table(sounds)) = t.get_mut("sounds") {
         sound_names(sounds);

@@ -157,7 +157,7 @@ impl RowLook {
             sel_text: r.selected_text.map_or(own.sel_text, |c| c.to_egui()),
             text: r.text.map_or(own.text, |c| c.to_egui()),
             text_uninstalled: r.text_uninstalled.map_or(own.text_uninstalled, |c| c.to_egui()),
-            radius: r.radius.map(crate::theme::radius_u8),
+            radius: r.corner_radius.map(|c| crate::theme::radius_u8(c.top_left)),
             selected_wins: true,
         }
     }
@@ -357,6 +357,9 @@ mod tests {
         // Lodestar's own rows: the palette's selection fill, uninstalled games stay dim.
         let own = RowLook::of(&DesktopStyle::default(), &pal);
         assert_eq!((own.sel_fill, own.sel_bar, own.radius), (pal.sel_bg, None, None));
+        // An older theme's rows radius rounds them as before.
+        let older = crate::theme::ThemeFile::parse("[desktop.rows]\nradius = 6\n").unwrap();
+        assert_eq!(RowLook::of(&older.desktop, &pal).radius, Some(6));
         assert_eq!(own.text_for(true, false), pal.dim);
         assert_eq!(own.text_for(true, true), pal.text);
         // A theme's: a bar and no fill; its selected text wins.

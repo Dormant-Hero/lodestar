@@ -281,6 +281,13 @@ fn radius_and_corner_radius_become_the_one_the_kind_drew() {
 }
 
 #[test]
+fn the_desktop_rows_radius_is_their_corner_radius() {
+    let f = ThemeFile::parse("[desktop.rows]\nradius = 6\n").unwrap();
+    let rows = f.desktop.rows.unwrap();
+    assert_eq!(rows.corner_radius, Some(crate::theme::model::Corners::all(6.0)));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

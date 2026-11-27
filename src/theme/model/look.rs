@@ -293,7 +293,7 @@ pub struct RowStyle {
     pub selected_text: Option<Color>,
     /// Corner radius in points.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub radius: Option<f32>,
+    pub corner_radius: Option<Corners>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -564,7 +564,7 @@ mod tests {
             rows: Some(crate::theme::RowStyle {
                 selected_fill: Some(Color::parse("#303a50").unwrap()),
                 selected_bar: Some(SelectionBorder { color: None, width: 3.0 }),
-                radius: Some(4.0),
+                corner_radius: Some(crate::theme::Corners::all(4.0)),
                 ..Default::default()
             }),
             play_fill: Some(Brush::Gradient(grad())),
