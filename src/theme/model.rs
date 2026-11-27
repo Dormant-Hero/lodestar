@@ -715,9 +715,10 @@ lenient_section!(CollectionOverride);
 /// `{collection.art.*}` / `{game.consoleart.*}` bindings. Keyed in `ThemeFile::collection_art`
 /// by the collection key ("all", "favorites", "recent", "installed", "controller", "pc", a store
 /// key like "steam", "platform:sony_playstation2", "coll:<id>", "tag:RPG") or by the bare
-/// platform id ("sony_playstation2"); the collection key is tried first. Paths are relative to
-/// the theme folder (or absolute). A picture left out keeps Lodestar's; a file that doesn't
-/// exist falls back to it too.
+/// platform id ("sony_playstation2"); the collection key is tried first. Each value is a file of
+/// the theme's folder (`Theme::own_art` finds them); a picture left out, missing or outside the
+/// folder keeps Lodestar's. A value with a binding in it is left out too, `{theme.user_dir}/…`
+/// with a note that a later version shows it.
 ///
 /// ```toml
 /// [collection_art.sony_playstation2]

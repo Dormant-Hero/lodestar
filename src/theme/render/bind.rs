@@ -35,9 +35,9 @@ pub struct Binder<'a> {
     /// Drawing a game's page: `{game.achievements…}` show the page's own answer (the library's
     /// count elsewhere).
     pub page: bool,
-    /// The theme's own pictures per collection (`[collection_art]`) for `{collection.art.*}` /
+    /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
-    pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::CollectionArt>>,
+    pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
 }
 
 impl<'a> Binder<'a> {
@@ -78,9 +78,9 @@ impl<'a> Binder<'a> {
             (c.collection.key(), console_art::key_for(&c.collection))
         };
         if let Some(map) = self.collection_art
-            && let Some(own) = map.get(&full).or_else(|| key.and_then(|k| map.get(k))).and_then(|a| a.get(kind))
+            && let Some(own) = map.get(&full).or_else(|| key.and_then(|k| map.get(k))).and_then(|a| a.get(art_kind))
         {
-            out.push_str(own);
+            out.push_str(&own.to_string_lossy());
             return;
         }
         if let Some(p) = key.and_then(|k| console_art::path(k, art_kind)) {

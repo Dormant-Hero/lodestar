@@ -151,7 +151,7 @@ impl Renderer {
                     section: None,
                     focused: false,
                     page: kind == ViewKind::Details,
-                    collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
+                    collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
                 };
                 for &ei in &view.order {
                     let Element::Image { common, path, .. } = &view.view.elements[ei] else {

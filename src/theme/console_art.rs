@@ -50,6 +50,31 @@ impl ArtKind {
     }
 }
 
+/// A theme's own pictures for one collection (`[collection_art.<key>]`) as files of its folder,
+/// found once when the theme is made. A value that names no file of the folder (missing, outside
+/// it, or with a binding in it) is left out, so Lodestar's picture shows in its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnArt([Option<PathBuf>; 4]);
+
+impl OwnArt {
+    pub fn get(&self, kind: ArtKind) -> Option<&Path> {
+        self.0[kind as usize].as_deref()
+    }
+}
+
+/// The pictures `theme`'s `[collection_art]` gives, by collection key.
+pub fn own_art(theme: &crate::theme::Theme) -> std::collections::BTreeMap<String, OwnArt> {
+    let mut out = std::collections::BTreeMap::new();
+    for (key, art) in &theme.file.collection_art {
+        let own =
+            OwnArt(ArtKind::ALL.map(|k| art.get(k.name()).filter(|v| !v.contains('{')).and_then(|v| theme.resolve(v))));
+        if own != OwnArt::default() {
+            out.insert(key.clone(), own);
+        }
+    }
+    out
+}
+
 struct Pack {
     /// "card/sony_playstation2.svg" → (offset, length) in the inflated data.
     files: HashMap<&'static str, (usize, usize)>,

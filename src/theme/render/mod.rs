@@ -549,7 +549,7 @@ impl Renderer {
             section: scene.extra.section,
             focused: false,
             page: scene.view_ref().is_game_page(),
-            collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
+            collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
         };
         let mut f = Frame {
             painter,

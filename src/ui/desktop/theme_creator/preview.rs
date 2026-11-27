@@ -262,7 +262,7 @@ impl Preview {
             section: None,
             focused: true,
             page: view == ViewKind::Details,
-            collection_art: doc.map(|d| &d.file.collection_art),
+            collection_art: doc.and(self.theme.as_deref()).map(Theme::own_art),
         };
         for k in super::bindings::ALL {
             let mut s = String::new();

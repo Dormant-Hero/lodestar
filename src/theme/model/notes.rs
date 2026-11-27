@@ -20,6 +20,8 @@ pub enum NoteKind {
     /// The value is read and kept, but drawn by a later version of Lodestar: this one draws
     /// `drawn_as` instead.
     LaterVersion { drawn_as: &'static str },
+    /// The value is read and kept, but not used, for `reason`.
+    Unused { reason: &'static str },
 }
 
 impl ThemeFile {
@@ -37,6 +39,18 @@ impl ThemeFile {
             for (k, u) in unread.iter() {
                 let key = if place.is_empty() { k.clone() } else { format!("{place} {k}") };
                 out.push(Note { key, kind: NoteKind::Unread { reason: u.reason.clone() } });
+            }
+        }
+        for (coll, art) in &self.collection_art {
+            for kind in crate::theme::console_art::ArtKind::ALL {
+                let Some(v) = art.get(kind.name()).filter(|v| v.contains('{')) else { continue };
+                let key = format!("[collection_art.{coll}] {}", kind.name());
+                let kind = if v.starts_with("{theme.user_dir}/") {
+                    NoteKind::LaterVersion { drawn_as: "Lodestar's console picture" }
+                } else {
+                    NoteKind::Unused { reason: "a console picture is a file of the theme's folder, with no binding" }
+                };
+                out.push(Note { key, kind });
             }
         }
         self.each_element(&mut |place, e| {
@@ -163,6 +177,18 @@ mod tests {
         ] {
             assert_eq!(later(el), [key], "{el}");
         }
+        let (_, notes) = ThemeFile::load(
+            "[collection_art.ps2]\ncard = \"{theme.user_dir}/ps2.png\"\nhero = \"{game.name}.png\"\nmark = \"m.png\"",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &notes[..],
+                [Note { key: k1, kind: NoteKind::LaterVersion { .. } }, Note { key: k2, kind: NoteKind::Unused { .. } }]
+                    if k1 == "[collection_art.ps2] card" && k2 == "[collection_art.ps2] hero"
+            ),
+            "{notes:?}"
+        );
         for el in [
             "type = \"grid\"\ncolumns = 4",
             "type = \"text\"\nstyle = { case = \"upper\" }",

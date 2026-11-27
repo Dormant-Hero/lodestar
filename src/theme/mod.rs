@@ -17,6 +17,7 @@ pub mod render;
 pub use model::*;
 
 use paths::ThemeFolder;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,11 +45,20 @@ pub struct Theme {
     pub file: ThemeFile,
     /// None for built-ins (their assets are embedded).
     folder: Option<Arc<ThemeFolder>>,
+    /// `file.collection_art` as files of the folder.
+    own_art: BTreeMap<String, console_art::OwnArt>,
 }
 
 impl Theme {
     pub fn new(key: impl Into<String>, file: ThemeFile, folder: Option<Arc<ThemeFolder>>) -> Theme {
-        Theme { key: key.into(), file, folder }
+        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new() };
+        t.own_art = console_art::own_art(&t);
+        t
+    }
+
+    /// The theme's own console pictures (`[collection_art]`) that are files of its folder.
+    pub fn own_art(&self) -> &BTreeMap<String, console_art::OwnArt> {
+        &self.own_art
     }
 
     /// Its folder; None for a built-in.

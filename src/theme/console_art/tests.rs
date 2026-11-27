@@ -154,45 +154,52 @@ fn bindings_resolve_to_lodestars_art() {
 
 #[test]
 fn a_themes_own_picture_wins_and_falls_back_to_lodestars() {
-    let t = crate::theme::ThemeFile::parse(
+    let d = tempfile::tempdir().unwrap();
+    for f in ["images/ps2.png", "n64.svg", "rpg.png"] {
+        crate::test_support::write_file(&d.path().join("theme").join(f), b"x");
+    }
+    crate::test_support::write_file(&d.path().join("all-wide.jpg"), b"x");
+    let outside = d.path().join("all-wide.jpg").display().to_string();
+    let file = crate::theme::ThemeFile::parse(&format!(
         r#"
 [collection_art.sony_playstation2]
 card = "images/ps2.png"
+device = "images/missing.png"
 [collection_art.all]
-hero = "/abs/all-wide.jpg"
+hero = "{outside}"
+card = "{{theme.user_dir}}/all.png"
 [collection_art."platform:nintendo_64"]
 mark = "n64.svg"
 [collection_art."tag:RPG"]
 card = "rpg.png"
-"#,
-    )
+"#
+    ))
     .unwrap();
-    assert_eq!(t.collection_art.len(), 4);
-    let again = crate::theme::ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
-    assert_eq!(again.collection_art, t.collection_art);
-    let map = Some(&t.collection_art);
+    let again = crate::theme::ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(again.collection_art, file.collection_art);
+    let dir = d.path().join("theme");
+    let theme = crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(dir.clone())));
+    let file_of = |f: &str| dir.join(f).display().to_string();
+    let map = Some(theme.own_art());
     let ps2 = coll(CollectionKind::Platform("sony_playstation2".into()));
     let b = Binder { collection: Some(&ps2), collection_art: map, ..Default::default() };
-    assert_eq!(b.resolve("{collection.art.card}", false), "images/ps2.png");
-    // Not set by the theme: Lodestar's.
+    assert_eq!(b.resolve("{collection.art.card}", false), file_of("images/ps2.png"));
+    // Not set by the theme, or set to a file the folder doesn't hold: Lodestar's.
     assert!(b.resolve("{collection.art.hero}", false).ends_with("hero/sony_playstation2.svg"));
-    // A picture path tries the theme's file first, then Lodestar's (a missing file falls back).
-    let mut v = vec![];
-    b.path_candidates("{collection.art.card}", &mut v);
-    assert_eq!(v.len(), 2, "{v:?}");
-    assert_eq!(v[0], "images/ps2.png");
-    assert!(v[1].ends_with("card/sony_playstation2.svg"));
+    assert!(b.resolve("{collection.art.device}", false).ends_with("device/sony_playstation2.svg"));
+    // Outside the theme's folder, or in the player's folder a later version knows: Lodestar's.
     let all = coll(CollectionKind::All);
     let b = Binder { collection: Some(&all), collection_art: map, ..Default::default() };
-    assert_eq!(b.resolve("{collection.art.hero}", false), "/abs/all-wide.jpg");
+    assert!(b.resolve("{collection.art.hero}", false).ends_with("hero/all.svg"));
+    assert!(b.resolve("{collection.art.card}", false).ends_with("card/all.svg"));
     // Keyed by the collection key too, and for games by their console.
     let mut g = Game::blank("x");
     g.emu = Some(EmuRef { platform: "nintendo_64".into(), ..Default::default() });
     let b = Binder { game: Some(&g), collection_art: map, ..Default::default() };
-    assert_eq!(b.resolve("{game.consoleart.mark}", false), "n64.svg");
+    assert_eq!(b.resolve("{game.consoleart.mark}", false), file_of("n64.svg"));
     // The user's own collections and tags get pictures only from the theme.
     let tag = coll(CollectionKind::Tag("RPG".into()));
     let b = Binder { collection: Some(&tag), collection_art: map, ..Default::default() };
-    assert_eq!(b.resolve("{collection.art.card}", false), "rpg.png");
+    assert_eq!(b.resolve("{collection.art.card}", false), file_of("rpg.png"));
     assert_eq!(b.resolve("{collection.art.hero}", false), "");
 }

@@ -283,15 +283,19 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
         }
     }
     for note in file.notes() {
-        if let model::notes::NoteKind::LaterVersion { drawn_as } = note.kind {
-            add(
+        match note.kind {
+            model::notes::NoteKind::LaterVersion { drawn_as } => add(
                 Level::Note,
                 format!(
                     "{}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}.",
                     note.key
                 ),
                 None,
-            );
+            ),
+            model::notes::NoteKind::Unused { reason } => {
+                add(Level::Problem, format!("{}: kept in the file, but not used: {reason}.", note.key), None)
+            }
+            model::notes::NoteKind::Unread { .. } => {}
         }
     }
     for (set_name, sets) in
