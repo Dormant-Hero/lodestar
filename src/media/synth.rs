@@ -37,7 +37,7 @@ fn render(tones: &[(f32, Tone)]) -> Vec<f32> {
 pub fn sound(s: Sound) -> Vec<f32> {
     match s {
         Sound::Scroll => render(&[(0.0, Tone(1900.0, 1700.0, 0.018, 0.16, 160.0))]),
-        Sound::SystemBrowse | Sound::QuickSysSelect => render(&[(0.0, Tone(900.0, 1300.0, 0.045, 0.16, 60.0))]),
+        Sound::CollectionBrowse | Sound::Jump => render(&[(0.0, Tone(900.0, 1300.0, 0.045, 0.16, 60.0))]),
         Sound::Select => {
             render(&[(0.0, Tone(880.0, 880.0, 0.05, 0.18, 40.0)), (0.045, Tone(1320.0, 1320.0, 0.07, 0.18, 40.0))])
         }

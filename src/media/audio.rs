@@ -21,10 +21,10 @@ use std::time::Duration;
 pub enum Sound {
     /// Moving in a list or grid.
     Scroll,
-    /// Moving between systems / collections.
-    SystemBrowse,
+    /// Moving between collections.
+    CollectionBrowse,
     /// Jumping (LB / RB, letters).
-    QuickSysSelect,
+    Jump,
     /// A: opening something.
     Select,
     /// B: going back, closing a menu.
@@ -37,8 +37,8 @@ pub enum Sound {
 impl Sound {
     pub const ALL: [Sound; 7] = [
         Sound::Scroll,
-        Sound::SystemBrowse,
-        Sound::QuickSysSelect,
+        Sound::CollectionBrowse,
+        Sound::Jump,
         Sound::Select,
         Sound::Back,
         Sound::Favorite,
@@ -49,8 +49,8 @@ impl Sound {
     pub fn key(self) -> &'static str {
         match self {
             Sound::Scroll => "scroll",
-            Sound::SystemBrowse => "systembrowse",
-            Sound::QuickSysSelect => "quicksysselect",
+            Sound::CollectionBrowse => "systembrowse",
+            Sound::Jump => "quicksysselect",
             Sound::Select => "select",
             Sound::Back => "back",
             Sound::Favorite => "favorite",
