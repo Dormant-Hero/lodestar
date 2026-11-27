@@ -702,6 +702,10 @@ fn an_import_is_written_in_the_current_format() {
         let t = raw(&rep.dir);
         assert_eq!(t["theme"]["format"].as_integer(), Some(crate::theme::model::FORMAT.into()), "{mode}");
         assert!(!crate::theme::model::upgrade::needed(&t), "{mode}");
+        // Every key in its current shape, not only the number: upgrading it again changes nothing.
+        let mut again = t.clone();
+        crate::theme::model::upgrade::upgrade(&mut again);
+        assert_eq!(again, t, "{mode}");
     }
 }
 
