@@ -184,19 +184,35 @@ pub fn two_colour_gradient(ui: &mut Ui, paint: &mut Brush, p: &Palette, pal: &Pa
             Brush::Gradient(g) => Brush::Solid(g.two_colours().map_or_else(|| g.average(), |([_, b], _)| b)),
         };
     }
-    if let Brush::Gradient(g) = paint
-        && let Some(([mut a, mut b], mut horizontal)) = g.two_colours()
-    {
-        let changed = ui
-            .vertical(|ui| {
-                color(ui, &mut a, p, pal)
-                    | color(ui, &mut b, p, pal)
-                    | ui.checkbox(&mut horizontal, "left to right").changed()
-            })
-            .inner;
-        if changed {
-            *g = Gradient::two(a, b, horizontal);
-        }
+    if let Brush::Gradient(g) = paint {
+        two_colours(ui, g, p, pal);
+    }
+}
+
+/// An optional gradient laid over something: a switch (on: `on`), then its two colours and
+/// their direction.
+pub fn opt_gradient(ui: &mut Ui, b: &mut Option<Brush>, on: Gradient, p: &Palette, pal: &Pal) {
+    let mut is_on = b.is_some();
+    if ui.checkbox(&mut is_on, "").changed() {
+        *b = is_on.then_some(Brush::Gradient(on));
+    }
+    if let Some(Brush::Gradient(g)) = b {
+        two_colours(ui, g, p, pal);
+    }
+}
+
+/// A gradient's two colours and their direction, when it is a gradient of two along an axis.
+fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
+    let Some(([mut a, mut b], mut horizontal)) = g.two_colours() else { return };
+    let changed = ui
+        .vertical(|ui| {
+            color(ui, &mut a, p, pal)
+                | color(ui, &mut b, p, pal)
+                | ui.checkbox(&mut horizontal, "left to right").changed()
+        })
+        .inner;
+    if changed {
+        *g = Gradient::two(a, b, horizontal);
     }
 }
 

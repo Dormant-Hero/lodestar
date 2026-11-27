@@ -22,7 +22,8 @@
 //!   `item_image` and `item_fallbacks` one `item_image` chain.
 //! * A text's `wrap` and bool `scroll` are one `overflow`; a text style's `uppercase` is
 //!   `case = "upper"`.
-//! * A rect's gradient keys are its `color`, one Brush.
+//! * A rect's gradient keys are its `color`, one Brush; an image's are its `overlay`, and its
+//!   `tint` with `tint_end` one Brush of two colours. Other kinds drew none and lose them.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -103,9 +104,20 @@ pub fn upgrade(t: &mut Table) {
             }
         }
         match e.get("type").and_then(Value::as_str) {
-            Some("text") => overflow(e),
             Some("rect") => rect_paint(e),
-            Some("image") => one_chain(e, "path", "fallbacks", Some("video")),
+            Some("image") => {
+                one_chain(e, "path", "fallbacks", Some("video"));
+                image_paint(e);
+            }
+            // Only rects and images drew them.
+            _ => {
+                for k in GRADIENT_KEYS {
+                    e.remove(k);
+                }
+            }
+        }
+        match e.get("type").and_then(Value::as_str) {
+            Some("text") => overflow(e),
             Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
             _ => {}
         }
@@ -267,6 +279,30 @@ fn rect_paint(e: &mut Table) {
         && !bar
     {
         e.insert("color".into(), brush);
+    }
+}
+
+/// An image's gradient is its `overlay`; a `tint_end` makes its `tint` a gradient of two, along
+/// `gradient_horizontal` like the overlay (an older file without `tint` tinted from white).
+fn image_paint(e: &mut Table) {
+    let horizontal = e.get("gradient_horizontal").and_then(Value::as_bool) == Some(true);
+    if let Some(end) = e.remove("tint_end") {
+        let start = e.remove("tint").unwrap_or_else(|| Value::String("#ffffff".into()));
+        let mut tint = Table::new();
+        tint.insert(
+            "stops".into(),
+            Value::Array(vec![
+                Value::Array(vec![start, Value::Integer(0)]),
+                Value::Array(vec![end, Value::Integer(1)]),
+            ]),
+        );
+        if horizontal {
+            tint.insert("angle".into(), Value::Integer(0));
+        }
+        e.insert("tint".into(), Value::Table(tint));
+    }
+    if let Some(overlay) = take_gradient(e) {
+        e.insert("overlay".into(), overlay);
     }
 }
 

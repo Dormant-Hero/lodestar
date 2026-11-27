@@ -368,7 +368,6 @@ impl<'a, 'b> Frame<'a, 'b> {
 /// when no picture exists.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ImageExtra<'e> {
-    pub tint_end: Option<Color>,
     pub fallback_text: Option<&'e str>,
     pub fallback_style: Option<&'e TextStyle>,
 }
@@ -670,11 +669,16 @@ impl Renderer {
     fn draw_element(&mut self, f: &mut Frame, idx: usize, el: &Element, focused: bool) {
         let kind = f.scene.kind;
         match el {
-            Element::Image {
-                common, path, fit, tint, tile, gradient, tint_end, fallback_text, fallback_style, ..
-            } => {
+            Element::Image { common, path, fit, tint, tile, overlay, fallback_text, fallback_style, .. } => {
                 if let Some(v) = path.video()
-                    && self.draw_video(f, common, v, *fit, *tint, common.radius().unwrap_or(0.0))
+                    && self.draw_video(
+                        f,
+                        common,
+                        v,
+                        *fit,
+                        tint.as_ref().map(Brush::first),
+                        common.radius().unwrap_or(0.0),
+                    )
                 {
                     return;
                 }
@@ -686,15 +690,11 @@ impl Renderer {
                     first,
                     rest,
                     *fit,
-                    *tint,
+                    tint.as_ref(),
                     *tile,
                     common.radius().unwrap_or(0.0),
-                    *gradient,
-                    ImageExtra {
-                        tint_end: *tint_end,
-                        fallback_text: fallback_text.as_deref(),
-                        fallback_style: fallback_style.as_ref(),
-                    },
+                    overlay.as_ref(),
+                    ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
                 );
             }
             Element::Text { common, text, style, background, overflow, max_lines } => {

@@ -63,8 +63,8 @@
 //! Text resolution of game.lastplayed / game.added is human ("3 days ago"); DateTime elements
 //! get unix seconds.
 //! Optional element extras live in `Common` (item_fit, corner_radius, item_background, item_subtext,
-//! item_caption, blur, mask, padding, chips, fade, gradient_horizontal, controller_badge,
-//! favorite_badge, placeholder, gradient_stops / gradient_angle / gradient_radial,
+//! item_caption, blur, mask, padding, chips, fade_ms, controller_badge, favorite_badge,
+//! placeholder,
 //! selected_border_width / selected_radius / selected_glow, uninstalled_scrim,
 //! caption_background) and `TextStyle::shadow`. Gradients, brushes, shadows and the desktop style
 //! (`DesktopStyle`) are in model_look.rs.
@@ -456,9 +456,6 @@ pub struct Common {
     /// Default: 250 for paths with bindings, 0 for fixed paths.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fade_ms: Option<u32>,
-    /// Image / rect: `gradient` runs left → right instead of top → bottom.
-    #[serde(skip_serializing_if = "is_false")]
-    pub gradient_horizontal: bool,
     /// Carousel / grid: caption drawn over the bottom of items that have an image
     /// (on a dark scrim), e.g. "{collection.name}". `item_subtext` goes under it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -486,17 +483,6 @@ pub struct Common {
     /// outline) instead of leaving the area empty.
     #[serde(skip_serializing_if = "is_false")]
     pub placeholder: bool,
-    /// Image / rect: a gradient with any number of stops (`[[colour, offset] …]`), replacing
-    /// `gradient` (see model_look.rs for the angle / radial conventions).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_stops: Option<Vec<GradientStop>>,
-    /// Image / rect: direction of the gradient in degrees clockwise from left → right
-    /// (90 = top → bottom). Also turns the two-colour `gradient`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_angle: Option<f32>,
-    /// Image / rect: a radial gradient, [cx, cy, rx, ry] as fractions of the element box.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_radial: Option<[f32; 4]>,
     /// Carousel / grid / rows: width of the focused item's `selected_border`, fraction of the
     /// screen height (default 0.004, at least 2 px).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -590,21 +576,6 @@ impl Common {
     pub fn radius(&self) -> Option<f32> {
         self.corner_radius.map(|c| c.top_left)
     }
-
-    /// The N-stop / angled / radial gradient this element asks for, if any. `two` is the
-    /// element's two-colour `gradient`, which keeps its own (cheaper, identical) drawing
-    /// unless an angle or radial is set too.
-    pub fn gradient_spec(&self, two: Option<[Color; 2]>) -> Option<Gradient> {
-        let stops = match (&self.gradient_stops, two) {
-            (Some(s), _) if !s.is_empty() => s.clone(),
-            (_, Some([a, b])) if self.gradient_angle.is_some() || self.gradient_radial.is_some() => {
-                vec![GradientStop::new(a, 0.0), GradientStop::new(b, 1.0)]
-            }
-            _ => return None,
-        };
-        let angle = self.gradient_angle.or(Some(if self.gradient_horizontal { 0.0 } else { 90.0 }));
-        Some(Gradient { stops, angle, radial: self.gradient_radial })
-    }
 }
 
 fn read_element_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -650,16 +621,12 @@ impl Default for Common {
             blur: 0.0,
             padding: None,
             fade_ms: None,
-            gradient_horizontal: false,
             item_caption: None,
             chips: false,
             mask: None,
             controller_badge: false,
             favorite_badge: false,
             placeholder: false,
-            gradient_stops: None,
-            gradient_angle: None,
-            gradient_radial: None,
             selected_border_width: None,
             selected_radius: None,
             selected_glow: None,

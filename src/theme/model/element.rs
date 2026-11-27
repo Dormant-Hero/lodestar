@@ -22,19 +22,17 @@ pub enum Element {
         path: Chain,
         #[serde(default)]
         fit: Fit,
-        /// Multiply colour.
+        /// Multiply colour: one, or two changing across the picture (a gradient of two stops
+        /// along an axis). A blurred or tiled picture takes the first colour only, and a
+        /// changing tint leaves out the edge `mask`.
         #[serde(default)]
-        tint: Option<Color>,
+        tint: Option<Brush>,
         /// Repeat the image to fill the box at its natural size.
         #[serde(default)]
         tile: bool,
-        /// Vertical gradient overlay (top colour, bottom colour) drawn over the image.
-        #[serde(default)]
-        gradient: Option<[Color; 2]>,
-        /// With `tint`: the multiply colour at the bottom (or right, `gradient_horizontal`) end,
-        /// for a tint that changes across the picture.
+        /// Laid over the picture (a gradient, usually, to make text over it readable).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        tint_end: Option<Color>,
+        overlay: Option<Brush>,
         /// Drawn in the image's box when none of its pictures exist, e.g. "{collection.name}"
         /// for a per-console logo the theme has no file for ("" = nothing).
         #[serde(default, skip_serializing_if = "Option::is_none")]

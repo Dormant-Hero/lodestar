@@ -96,10 +96,10 @@ impl Renderer {
         path: &str,
         fallbacks: &[String],
         fit: Fit,
-        tint: Option<Color>,
+        tint: Option<&Brush>,
         tile: bool,
         corner_radius: f32,
-        gradient: Option<[Color; 2]>,
+        overlay: Option<&Brush>,
         extra: ImageExtra,
     ) {
         let common = &*self.look_switches(common);
@@ -123,7 +123,9 @@ impl Renderer {
         let crop = chosen.as_deref().and_then(|c| b.image_crop(path, fallbacks, c));
         let opaque = common.blur > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
         let alpha = common.opacity;
-        let tint = tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
+        // A tint changing across the picture (two colours along an axis); else its first colour.
+        let changing = tint.and_then(Brush::gradient).and_then(Gradient::two_colours);
+        let tint = tint.map_or(Color32::WHITE, |b| b.first().to_egui());
         let ease = |x: f32| x * x * (3.0 - 2.0 * x);
         let te = ease(t);
         let mut drew_any = false;
@@ -140,14 +142,14 @@ impl Renderer {
                 paint_blurred(&f.painter, rect, tex, fit, tint, common.blur * sh, crop);
             } else if tile {
                 paint_tiled(&f.painter, rect, tex, natural, tint);
-            } else if let Some(end) = extra.tint_end {
+            } else if let Some(([from, to], horizontal)) = changing {
                 return paint_image_tinted(
                     &f.painter,
                     rect,
                     tex,
                     fit,
-                    [tint, fade(end.to_egui(), a)],
-                    common.gradient_horizontal,
+                    [fade(from.to_egui(), a), fade(to.to_egui(), a)],
+                    horizontal,
                     common.rotation,
                     Vec2::from(common.origin),
                     crop,
@@ -200,17 +202,24 @@ impl Renderer {
                 f.out.animating = true;
             }
         }
-        if let (true, Some(r), Some(g)) = (drew_any, last_rect, common.gradient_spec(gradient)) {
-            // N stops / an angle / radial (mesh, cached per size).
-            self.gradients.paint(&f.painter, r, [corner_radius * sh; 4], &g, alpha);
-        } else if let (true, Some(r), Some([g0, g1])) = (drew_any, last_rect, gradient) {
-            gradient_rect(
-                &f.painter,
-                r,
-                corner_radius * sh,
-                [fade(g0.to_egui(), alpha), fade(g1.to_egui(), alpha)],
-                common.gradient_horizontal,
-            );
+        if let (true, Some(r), Some(o)) = (drew_any, last_rect, overlay) {
+            let rad = corner_radius * sh;
+            match o {
+                Brush::Gradient(g) => match g.two_colours() {
+                    Some(([g0, g1], horizontal)) => gradient_rect(
+                        &f.painter,
+                        r,
+                        rad,
+                        [fade(g0.to_egui(), alpha), fade(g1.to_egui(), alpha)],
+                        horizontal,
+                    ),
+                    // More stops, an angle, radial: the mesh, cached per size.
+                    None => self.gradients.paint(&f.painter, r, [rad; 4], g, alpha),
+                },
+                Brush::Solid(c) => {
+                    f.painter.rect_filled(r, cr(rad), fade(c.to_egui(), alpha));
+                }
+            }
         }
     }
 

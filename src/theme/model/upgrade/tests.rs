@@ -513,6 +513,40 @@ fn a_rects_gradient_keys_are_its_color_brush() {
 }
 
 #[test]
+fn an_images_gradient_is_its_overlay_and_a_tint_end_makes_a_tint_of_two() {
+    use crate::theme::model::{Brush, Color, Gradient};
+    let image = |keys: &str| {
+        let f =
+            ThemeFile::parse(&format!("[[games.elements]]\ntype = \"image\"\nmask = [0, 0, 0, 0.5]\n{keys}")).unwrap();
+        match &f.games.elements[0] {
+            Element::Image { tint, overlay, common, .. } => {
+                assert!(common.extra.is_empty() && common.unread.is_empty(), "{keys}: {:?}", common.extra);
+                (tint.clone(), overlay.clone())
+            }
+            e => panic!("{e:?}"),
+        }
+    };
+    let (red, blue) = (Color::parse("#ff0000").unwrap(), Color::parse("#0000ff").unwrap());
+    assert_eq!(
+        image("gradient = [\"#ff0000\", \"#0000ff\"]").1,
+        Some(Brush::Gradient(Gradient::two(red, blue, false)))
+    );
+    let (tint, overlay) = image("tint = \"#ff0000\"\ntint_end = \"#0000ff\"\ngradient_horizontal = true");
+    let tint = tint.unwrap();
+    assert_eq!(tint, Brush::Gradient(Gradient::two(red, blue, true)));
+    assert_eq!((tint.first(), overlay), (red, None), "blurred or tiled, the first colour");
+    // From white when there was no tint.
+    let (tint, _) = image("tint_end = \"#0000ff\"");
+    assert_eq!(tint.unwrap().gradient().unwrap().two_colours(), Some(([Color::WHITE, blue], false)));
+    assert_eq!(image("tint = \"#ff0000\"").0, Some(Brush::Solid(red)));
+    // Other kinds never drew these keys.
+    let t = upgraded(
+        "[[games.elements]]\ntype = \"text\"\ngradient_stops = [[\"#000000\", 0]]\ngradient_horizontal = true\n",
+    );
+    assert_eq!(t["games"]["elements"][0].as_table().unwrap().len(), 1);
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

@@ -1,7 +1,7 @@
 //! Theme model: paints (gradients, brushes), the item focus look and the desktop style.
 //! (Re-exported from model.rs.)
 //!
-//! Gradients (`Gradient`, element fields `gradient_stops` / `gradient_angle` / `gradient_radial`):
+//! Gradients (`Gradient`, the full form of a `Brush`):
 //!   * stops are `[colour, offset]` pairs, offset 0..1 along the gradient (values outside 0..1
 //!     are allowed: the colour before the first / after the last stop is padded, as WPF does);
 //!   * `angle` (linear) is the direction the gradient runs, in degrees clockwise from
@@ -177,6 +177,14 @@ impl Brush {
         match self {
             Brush::Solid(c) => *c,
             Brush::Gradient(g) => g.average(),
+        }
+    }
+
+    /// The colour, or the first stop's (where a tint can only be one colour).
+    pub fn first(&self) -> Color {
+        match self {
+            Brush::Solid(c) => *c,
+            Brush::Gradient(g) => g.sorted_stops().first().map_or(Color::TRANSPARENT, |s| s.color),
         }
     }
 

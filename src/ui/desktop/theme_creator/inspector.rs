@@ -557,7 +557,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
     let games = ed.view != ViewKind::Collections;
     let pal = ed.pal;
     match e {
-        Element::Image { common, path, fit, tint, tile, gradient, fallback_text, .. } => {
+        Element::Image { common, path, fit, tint, tile, overlay, fallback_text, .. } => {
             heading(ui, "Picture", pal);
             ed.first_picture(ui, "Shows", path, Slot::Path, id.with("path"));
             let mut fb = path.split().1.join("\n");
@@ -574,7 +574,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                 )
             });
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.3));
-            row(ui, "Tint", pal, |ui| opt_color(ui, tint, Color::WHITE, ed.palette, pal));
+            row(ui, "Tint", pal, |ui| widgets::opt_brush(ui, tint, Color::WHITE, ed.palette, pal));
             row(ui, "Repeat", pal, |ui| ui.checkbox(tile, "tile it"));
             row(ui, "Blur", pal, |ui| pct(ui, &mut common.blur, 0.0..=0.1));
             row(ui, "Brightness", pal, |ui| {
@@ -598,18 +598,15 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     common.fade_ms = secs.map(|s| (s * 1000.0).round() as u32);
                 }
             });
-            let mut g = gradient.is_some();
             row(ui, "Shade over it", pal, |ui| {
-                if ui.checkbox(&mut g, "").changed() {
-                    *gradient =
-                        g.then_some([ed.palette.background.with_alpha(0), ed.palette.background.with_alpha(230)]);
-                }
-                if let Some([a, b]) = gradient {
-                    ui.vertical(|ui| {
-                        color(ui, a, ed.palette, pal);
-                        color(ui, b, ed.palette, pal);
-                    });
-                }
+                let bg = ed.palette.background;
+                widgets::opt_gradient(
+                    ui,
+                    overlay,
+                    Gradient::two(bg.with_alpha(0), bg.with_alpha(230), false),
+                    ed.palette,
+                    pal,
+                )
             });
             if path.0.iter().any(|p| p.contains("{art.") || p.contains("{collection.")) {
                 row(ui, "No art", pal, |ui| ui.checkbox(&mut common.placeholder, "draw a soft stand-in"));
