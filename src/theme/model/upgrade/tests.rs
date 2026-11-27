@@ -330,6 +330,39 @@ fn a_cross_fade_in_seconds_is_written_in_milliseconds() {
 }
 
 #[test]
+fn every_older_spelling_of_an_easing_curve_has_one_name() {
+    use crate::theme::model::Easing;
+    for (was, now) in [
+        ("ease_in", Easing::QuadIn),
+        ("ease-in", Easing::QuadIn),
+        ("quad_in", Easing::QuadIn),
+        ("ease_out", Easing::QuadOut),
+        ("ease-out", Easing::QuadOut),
+        ("ease", Easing::QuadOut),
+        ("quad_out", Easing::QuadOut),
+        ("ease_in_out", Easing::QuadInOut),
+        ("ease-in-out", Easing::QuadInOut),
+        ("cubic-in", Easing::CubicIn),
+        ("cubic_in", Easing::CubicIn),
+        ("cubic-out", Easing::CubicOut),
+        ("cubic-in-out", Easing::CubicInOut),
+        ("cubic", Easing::CubicInOut),
+        ("linear", Easing::Linear),
+    ] {
+        let src =
+            format!("[[games.elements]]\ntype = \"grid\"\ntransitions = {{ focus = {{ easing = \"{was}\" }} }}\n");
+        let f = ThemeFile::parse(&src).unwrap();
+        let tr = f.games.elements[0].common().transitions.as_ref().expect(was);
+        assert_eq!(tr.focus.as_ref().unwrap().easing, now, "{was}");
+    }
+    // In the current format an older spelling is a value that can't be read.
+    let src = format!(
+        "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"grid\"\ntransitions = {{ focus = {{ easing = \"ease\" }} }}\n"
+    );
+    assert!(ThemeFile::parse(&src).unwrap().games.elements[0].common().unread.contains("transitions"));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

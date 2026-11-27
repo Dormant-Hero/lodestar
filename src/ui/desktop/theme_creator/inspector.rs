@@ -479,10 +479,10 @@ fn transitions(ui: &mut Ui, ed: &mut Ed, c: &mut Common, list: bool, id: Id) {
                         &mut tr.easing,
                         &[
                             (Easing::Linear, "Steady"),
-                            (Easing::EaseOut, "Ease out"),
+                            (Easing::QuadOut, "Ease out"),
                             (Easing::CubicOut, "Ease out (strong)"),
-                            (Easing::EaseInOut, "Ease in and out"),
-                            (Easing::EaseIn, "Ease in"),
+                            (Easing::QuadInOut, "Ease in and out"),
+                            (Easing::QuadIn, "Ease in"),
                         ],
                     );
                 });

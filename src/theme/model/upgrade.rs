@@ -17,6 +17,7 @@
 //! * A text list's `margin` is `item_padding`, the badges' `badge_gap`: `margin` is the room
 //!   kept around any element. A list's `item_fill` is `item_background`, as on grids.
 //! * An image's `fade` in seconds is `fade_ms`, in milliseconds.
+//! * Easing curves have one name each (`quad_out`, `cubic_in_out` …).
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -91,6 +92,13 @@ pub fn upgrade(t: &mut Table) {
         one_corner_radius(e);
         rename(e, "item_fill", "item_background");
         seconds_to_ms(e, "fade", "fade_ms");
+        if let Some(Value::Table(ts)) = e.get_mut("transitions") {
+            for (_, tr) in ts.iter_mut() {
+                if let Some(Value::String(name)) = tr.get_mut("easing") {
+                    *name = easing_name(name).to_string();
+                }
+            }
+        }
         match e.get("type").and_then(Value::as_str) {
             Some("textlist") => rename(e, "margin", "item_padding"),
             Some("badges") => rename(e, "margin", "badge_gap"),
@@ -196,6 +204,19 @@ fn seconds_to_ms(t: &mut Table, old: &str, new: &str) {
     t.remove(old);
     let ms = (secs * 1000.0).round();
     t.insert(new.into(), Value::Integer(if ms.is_finite() { ms.clamp(0.0, u32::MAX as f64) as i64 } else { 0 }));
+}
+
+/// The one name of an easing curve that had several.
+fn easing_name(name: &str) -> &str {
+    match name {
+        "ease_in" | "ease-in" => "quad_in",
+        "ease_out" | "ease-out" | "ease" => "quad_out",
+        "ease_in_out" | "ease-in-out" => "quad_in_out",
+        "cubic-in" => "cubic_in",
+        "cubic-out" => "cubic_out",
+        "cubic-in-out" | "cubic" => "cubic_in_out",
+        other => other,
+    }
 }
 
 /// Kinds whose corners came from their own `corner_radius`; the others' came from `radius`.

@@ -9,7 +9,7 @@
 //!     timing of the way back (its values are ignored: an unfocused item has its normal look).
 //!   * `translate = [x, y]` is in fractions of the screen (x of the width, y of the height),
 //!     like `pos`. `scale` turns around the element's centre.
-//!   * `duration_ms` (default 200), `delay_ms` (default 0), `easing` (default `ease_out`).
+//!   * `duration_ms` (default 200), `delay_ms` (default 0), `easing` (default `quad_out`).
 //!   * `appear` plays when the element starts being drawn: its view opens, or its
 //!     `visible_if` / `hidden_if` lets it show again; with `replay = "select"` also each time the
 //!     selection moves (Playnite themes that slide the game's info in per game).
@@ -20,25 +20,19 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Timing curve of a transition.
+/// Timing curve of a transition: `linear`, or `<family>_<in | out | in_out>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
     Linear,
     /// Quadratic, slow start.
-    #[serde(alias = "ease-in", alias = "quad_in")]
-    EaseIn,
+    QuadIn,
     /// Quadratic, slow end (the default).
     #[default]
-    #[serde(alias = "ease-out", alias = "quad_out", alias = "ease")]
-    EaseOut,
-    #[serde(alias = "ease-in-out", alias = "quad_in_out")]
-    EaseInOut,
-    #[serde(alias = "cubic-in")]
+    QuadOut,
+    QuadInOut,
     CubicIn,
-    #[serde(alias = "cubic-out")]
     CubicOut,
-    #[serde(alias = "cubic-in-out", alias = "cubic")]
     CubicInOut,
 }
 
@@ -48,9 +42,9 @@ impl Easing {
         let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
         match self {
             Easing::Linear => t,
-            Easing::EaseIn => t * t,
-            Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
-            Easing::EaseInOut => {
+            Easing::QuadIn => t * t,
+            Easing::QuadOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Easing::QuadInOut => {
                 if t < 0.5 {
                     2.0 * t * t
                 } else {
@@ -114,7 +108,7 @@ impl Default for Transition {
             translate: None,
             duration_ms: 200,
             delay_ms: 0,
-            easing: Easing::EaseOut,
+            easing: Easing::QuadOut,
             replay: Replay::Never,
         }
     }
@@ -243,9 +237,9 @@ mod tests {
     fn easings_run_from_zero_to_one() {
         for e in [
             Easing::Linear,
-            Easing::EaseIn,
-            Easing::EaseOut,
-            Easing::EaseInOut,
+            Easing::QuadIn,
+            Easing::QuadOut,
+            Easing::QuadInOut,
             Easing::CubicIn,
             Easing::CubicOut,
             Easing::CubicInOut,
@@ -261,9 +255,9 @@ mod tests {
             assert_eq!(e.apply(-3.0), 0.0);
             assert_eq!(e.apply(f32::NAN), 1.0);
         }
-        assert!(Easing::EaseOut.apply(0.5) > 0.5 && Easing::EaseIn.apply(0.5) < 0.5);
+        assert!(Easing::QuadOut.apply(0.5) > 0.5 && Easing::QuadIn.apply(0.5) < 0.5);
         assert!((Easing::CubicInOut.apply(0.5) - 0.5).abs() < 1e-6);
-        assert!(Easing::CubicOut.apply(0.25) > Easing::EaseOut.apply(0.25));
+        assert!(Easing::CubicOut.apply(0.25) > Easing::QuadOut.apply(0.25));
     }
 
     #[test]
@@ -292,20 +286,20 @@ mod tests {
     }
 
     #[test]
-    fn transitions_parse_with_aliases() {
+    fn transitions_parse() {
         #[derive(Deserialize)]
         struct W {
             transitions: Transitions,
         }
         let w: W = toml::from_str(
-            r#"transitions = { focus = { scale = 1.08, duration_ms = 150, easing = "cubic" }, appear = { opacity = 0.0, translate = [0.0, 0.02], easing = "ease-in", replay = "select" } }"#,
+            r#"transitions = { focus = { scale = 1.08, duration_ms = 150, easing = "cubic_in_out" }, appear = { opacity = 0.0, translate = [0.0, 0.02], easing = "quad_in", replay = "select" } }"#,
         )
         .unwrap();
         let f = w.transitions.focus.as_ref().unwrap();
         assert_eq!(f.easing, Easing::CubicInOut);
         assert_eq!(f.duration_ms, 150);
         let a = w.transitions.appear.as_ref().unwrap();
-        assert_eq!(a.easing, Easing::EaseIn);
+        assert_eq!(a.easing, Easing::QuadIn);
         assert_eq!(a.replay, Replay::Select);
         assert_eq!(a.duration_ms, 200);
         assert_eq!(w.transitions.unfocus_timing(), Some(f));
