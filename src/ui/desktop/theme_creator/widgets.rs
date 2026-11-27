@@ -215,9 +215,11 @@ pub(super) fn apply_colour(target: &mut Ref<Color>, typed: Color, picked: Option
 
 /// Make `target` follow the palette entry `name` at the transparency it has now: written
 /// `"@accent"`, or `"@accent/80"` when it isn't opaque. The entry's value goes in at once, so
-/// the field and the preview show it before the next fill.
+/// the field and the preview show it before the next fill. A colour naming an entry the
+/// palette hasn't got draws nothing, so its transparency is the one its name asked for.
 fn link(target: &mut Ref<Color>, p: &Palette, name: &str) {
-    let alpha = target.get().0[3];
+    let unresolved = target.name().is_some_and(|n| p.color_named(n).is_none());
+    let alpha = if unresolved { target.alpha().unwrap_or(0xff) } else { target.get().0[3] };
     let mut linked = Ref::named(name, (alpha != 0xff).then_some(alpha));
     if let Some(entry) = p.color_named(name) {
         linked.fill(entry);

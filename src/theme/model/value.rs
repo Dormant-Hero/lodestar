@@ -86,6 +86,11 @@ impl<T: RefValue> Ref<T> {
         self.link.as_ref().map(|l| &*l.name)
     }
 
+    /// The transparency its name asks of the entry (`"@accent/80"`).
+    pub fn alpha(&self) -> Option<u8> {
+        self.link.as_ref().and_then(|l| l.alpha)
+    }
+
     /// Put a value in, keeping the name. A value that differs from what fill set is an edit,
     /// which the next fill finds (spec §1.10); no edit path drops a name by hand.
     pub fn set(&mut self, value: T) {

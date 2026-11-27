@@ -1265,6 +1265,29 @@ fn picking_a_palette_colour_makes_a_colour_follow_it() {
 }
 
 #[test]
+fn picking_a_palette_colour_over_a_name_the_palette_hasnt_got_draws_it() {
+    // A typo the Check page names; the author picks Accent from the colour field's menu.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"glass\"\ncolor = \"@acent/80\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    for i in 0..2 {
+        assert!(d.change("Pick", |f| {
+            let palette = f.palette.clone();
+            let Element::Rect { color: Brush::Solid(c), .. } = &mut f.games.elements[i] else { panic!() };
+            assert!(super::widgets::apply_colour(c, c.get(), Some("accent"), &palette));
+        }));
+    }
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\"\n") && text.contains("color = \"@accent/80\""), "{text}");
+    let paint = |i: usize| match &d.file.games.elements[i] {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!((paint(0), paint(1)), (Color::parse("#4c8dff").unwrap(), Color::parse("#4c8dff80").unwrap()));
+}
+
+#[test]
 fn an_optional_fill_shows_the_palette_colour_it_follows() {
     let src = "[palette]\naccent = \"#4c8dff\"\n\
                [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\nbackground = \"@accent/80\"\n\
