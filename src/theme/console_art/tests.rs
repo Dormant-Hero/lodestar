@@ -159,6 +159,8 @@ fn a_themes_own_picture_wins_and_falls_back_to_lodestars() {
         crate::test_support::write_file(&d.path().join("theme").join(f), b"x");
     }
     crate::test_support::write_file(&d.path().join("all-wide.jpg"), b"x");
+    // A file of the folder named as a binding is written, so the index really holds that name.
+    crate::test_support::write_file(&d.path().join("theme/{theme.user_dir}/all.png"), b"x");
     let outside = d.path().join("all-wide.jpg").display().to_string();
     let file = crate::theme::ThemeFile::parse(&format!(
         r#"
@@ -187,7 +189,8 @@ card = "rpg.png"
     // Not set by the theme, or set to a file the folder doesn't hold: Lodestar's.
     assert!(b.resolve("{collection.art.hero}", false).ends_with("hero/sony_playstation2.svg"));
     assert!(b.resolve("{collection.art.device}", false).ends_with("device/sony_playstation2.svg"));
-    // Outside the theme's folder, or in the player's folder a later version knows: Lodestar's.
+    // Outside the theme's folder, or in the player's folder a later version knows: Lodestar's,
+    // even where the folder holds a file of that very name.
     let all = coll(CollectionKind::All);
     let b = Binder { collection: Some(&all), collection_art: map, ..Default::default() };
     assert!(b.resolve("{collection.art.hero}", false).ends_with("hero/all.svg"));
