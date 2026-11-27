@@ -54,6 +54,12 @@ impl Doc {
         &self.folder
     }
 
+    /// The creator wrote the files `rels` into the folder: they join its index.
+    pub fn add_files<'a>(&mut self, rels: impl IntoIterator<Item = &'a str>) {
+        self.folder = self.folder.with_files(rels);
+        self.rev += 1;
+    }
+
     /// Change the theme as one undo step called `label`. False (and no step) when nothing
     /// changed.
     pub fn change(&mut self, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {

@@ -68,21 +68,51 @@ impl ThemeFolder {
                 }
                 continue;
             }
-            let regular = kind.is_file()
-                || kind.is_symlink()
-                    && p.canonicalize()
-                        .is_ok_and(|real| real.starts_with(root) && real.metadata().is_ok_and(|m| m.is_file()));
             let Some(rel) = p.strip_prefix(root).ok().and_then(Path::to_str) else { continue };
-            if !regular {
+            if !regular_inside(root, &p, kind) {
                 continue;
             }
-            if self.files.len() >= MAX_FILES {
-                self.truncated = true;
+            if !self.insert(rel) {
                 return;
             }
-            self.folded.insert(rel.to_lowercase(), rel.to_string());
-            self.files.insert(rel.to_string());
         }
+    }
+
+    /// Add `rel` to the index; false when it is full.
+    fn insert(&mut self, rel: &str) -> bool {
+        if self.files.len() >= MAX_FILES {
+            self.truncated = true;
+            return false;
+        }
+        self.folded.insert(rel.to_lowercase(), rel.to_string());
+        self.files.insert(rel.to_string());
+        true
+    }
+
+    /// This folder's index with the files `rels` (relative, `/`-separated) added, each one taken
+    /// only as the walk would take it: for the files the creator writes into the folder.
+    pub fn with_files<'a>(&self, rels: impl IntoIterator<Item = &'a str>) -> Arc<ThemeFolder> {
+        let mut f = ThemeFolder {
+            path: self.path.clone(),
+            files: self.files.clone(),
+            folded: self.folded.clone(),
+            truncated: self.truncated,
+        };
+        if let Ok(root) = self.path.canonicalize() {
+            for rel in rels {
+                let parts: Vec<&str> = rel.split('/').collect();
+                let plain = parts.len() <= MAX_DEPTH
+                    && parts.iter().all(|c| !c.is_empty() && !c.starts_with('.') && !c.contains('\\'));
+                let p = root.join(rel);
+                // No linked folder on the way, as the walk never follows one.
+                let direct = p.parent().is_some_and(|d| d.canonicalize().is_ok_and(|real| real == d));
+                let kind = std::fs::symlink_metadata(&p).map(|m| m.file_type());
+                if plain && direct && kind.is_ok_and(|k| regular_inside(&root, &p, k)) && !f.insert(rel) {
+                    break;
+                }
+            }
+        }
+        Arc::new(f)
     }
 
     /// The folder as it was given (a link the player made stays a link).
@@ -113,6 +143,13 @@ impl ThemeFolder {
     }
 }
 
+/// `p` (of file type `kind`, below `root`) is a regular file, or a link to one inside `root`.
+fn regular_inside(root: &Path, p: &Path, kind: std::fs::FileType) -> bool {
+    kind.is_file()
+        || kind.is_symlink()
+            && p.canonicalize().is_ok_and(|real| real.starts_with(root) && real.metadata().is_ok_and(|m| m.is_file()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +176,29 @@ mod tests {
         // A theme folder that is itself a link (one the player made) is listed as its target.
         symlink(&theme, d.path().join("via-link")).unwrap();
         assert!(ThemeFolder::open(d.path().join("via-link")).has("images/bg.png"));
+    }
+
+    #[test]
+    fn files_added_later_join_the_index_by_the_same_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let theme = d.path().join("theme");
+        write_file(&theme.join("theme.toml"), b"x");
+        let f = ThemeFolder::open(theme.clone());
+        write_file(&theme.join("images/new.png"), b"x");
+        write_file(&d.path().join("private/key.txt"), b"secret");
+        symlink(d.path().join("private/key.txt"), theme.join("out.txt")).unwrap();
+        symlink(d.path().join("private"), theme.join("linked")).unwrap();
+        write_file(&theme.join(".hidden/x.png"), b"x");
+        let g = f.with_files([
+            "images/new.png",
+            "out.txt",
+            "linked/key.txt",
+            ".hidden/x.png",
+            "../private/key.txt",
+            "nope.png",
+        ]);
+        assert_eq!(g.files().collect::<Vec<_>>(), ["images/new.png", "theme.toml"]);
+        assert!(!f.has("images/new.png"), "the old index stays as it was");
     }
 
     fn nix_fifo(p: &Path) {

@@ -474,6 +474,37 @@ fn a_picture_is_copied_into_the_theme_folder() {
 }
 
 #[test]
+fn files_the_creator_writes_are_in_the_themes_index_at_once() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"");
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let ctx = egui::Context::default();
+    let mut dlg = super::CreatorDlg::new();
+    dlg.doc = Some(Doc::open("t", theme.clone()).unwrap());
+    let indexed = |dlg: &super::CreatorDlg| {
+        Theme::new("t", ThemeFile::default(), Some(dlg.doc.as_ref().unwrap().folder().clone()))
+    };
+    for f in ["fonts/a.ttf", "previews/shot.png", "consoles/card/ps2.png"] {
+        crate::test_support::write_file(&theme.join(f), b"x");
+    }
+    dlg.finished(
+        &ctx,
+        &mut st,
+        super::Done::Brought(super::AssetFor::Font("regular".into()), Ok("fonts/a.ttf".into())),
+    );
+    assert_eq!(indexed(&dlg).resolve("fonts/a.ttf"), Some(theme.join("fonts/a.ttf")));
+    dlg.finished(&ctx, &mut st, super::Done::Captured(Ok("previews/shot.png".into())));
+    assert!(indexed(&dlg).resolve("previews/shot.png").is_some());
+    let ok = vec![("sony_playstation2".to_string(), "consoles/card/ps2.png".to_string())];
+    dlg.finished(&ctx, &mut st, super::Done::ConsolePictures("card".into(), ok, vec![]));
+    let d = dlg.doc.as_ref().unwrap();
+    let t = Theme::new("t", d.file.clone(), Some(d.folder().clone()));
+    let own = &t.own_art()["sony_playstation2"];
+    assert_eq!(own.get(console_art::ArtKind::Card), Some(theme.join("consoles/card/ps2.png").as_path()));
+}
+
+#[test]
 fn console_pictures_are_matched_by_the_usual_file_names() {
     let colls = vec![
         crate::library::Collection {

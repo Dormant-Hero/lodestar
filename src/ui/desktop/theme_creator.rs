@@ -472,19 +472,16 @@ impl CreatorDlg {
                 self.banner = Some(Banner { text: format!("Couldn't add the theme: {e}"), error: true })
             }
             Done::ConsolePictures(slot, ok, rest) => {
-                if let Some(doc) = &mut self.doc {
-                    for (_, rel) in &ok {
-                        st.images.invalidate(&doc.dir().join(rel));
-                    }
-                    if !ok.is_empty() {
-                        doc.change("Add console pictures", |f| {
-                            for (key, rel) in &ok {
-                                pages::set_art(f, key, &slot, Some(rel.clone()));
-                            }
-                        });
-                    }
+                self.files_added(st, ok.iter().map(|(_, rel)| rel.as_str()));
+                if let Some(doc) = &mut self.doc
+                    && !ok.is_empty()
+                {
+                    doc.change("Add console pictures", |f| {
+                        for (key, rel) in &ok {
+                            pages::set_art(f, key, &slot, Some(rel.clone()));
+                        }
+                    });
                 }
-                self.pv.forget_files();
                 if ok.len() != 1 || !rest.is_empty() {
                     self.consoles.after_import(ok.len(), rest);
                 }
@@ -503,8 +500,8 @@ impl CreatorDlg {
             }
             Done::Failed(e) => self.banner = Some(Banner { text: e, error: true }),
             Done::Captured(Ok(rel)) => {
+                self.files_added(st, [rel.as_str()]);
                 if let Some(doc) = &mut self.doc {
-                    st.images.invalidate(&doc.dir().join(&rel));
                     doc.change("Add a preview picture", |f| {
                         if !f.theme.previews.contains(&rel) {
                             f.theme.previews.push(rel.clone());
@@ -519,11 +516,20 @@ impl CreatorDlg {
         }
     }
 
-    fn place_asset(&mut self, ctx: &egui::Context, st: &mut AppState, target: AssetFor, rel: String) {
-        if let Some(doc) = &self.doc {
-            st.images.invalidate(&doc.dir().join(&rel));
+    /// The files `rels` (theme paths) were written into the open theme's folder: index them, and
+    /// let the preview and the picture cache see them.
+    fn files_added<'a>(&mut self, st: &mut AppState, rels: impl IntoIterator<Item = &'a str>) {
+        let Some(doc) = &mut self.doc else { return };
+        let rels: Vec<&str> = rels.into_iter().collect();
+        for rel in &rels {
+            st.images.invalidate(&doc.dir().join(rel));
         }
+        doc.add_files(rels);
         self.pv.forget_files();
+    }
+
+    fn place_asset(&mut self, ctx: &egui::Context, st: &mut AppState, target: AssetFor, rel: String) {
+        self.files_added(st, [rel.as_str()]);
         match target {
             AssetFor::Element(view, path, slot) => {
                 let Some(doc) = self.doc.as_mut() else { return };
