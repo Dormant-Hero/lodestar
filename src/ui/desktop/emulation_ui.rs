@@ -1009,6 +1009,7 @@ pub(super) fn play_menu_entries(
     if r.clicked() {
         acts.push(super::Action::PlayWindowed(g.id));
     }
+    use crate::emu_app::Ready;
     let with = cat.as_ref().map(|c| crate::emu_app::choices(&c.reg, g)).unwrap_or_default();
     if !with.is_empty() {
         let always_id = egui::Id::NULL.with(("ls_play_with_always", g.id));
@@ -1019,7 +1020,18 @@ pub(super) fn play_menu_entries(
                 for c in &with {
                     let text = if c.current { format!("✓  {}", c.label) } else { format!("     {}", c.label) };
                     let tip = if c.current { "What Play uses now" } else { "Play with this one" };
-                    if ui.button(text).on_hover_text(tip).clicked() {
+                    let (text, why) = match c.ready {
+                        Ready::Yes => (text, ""),
+                        Ready::NotAllowed => (
+                            format!("{text} (not allowed to run yet)"),
+                            "Settings → Emulation → Allow it to run lets it start",
+                        ),
+                        Ready::NotFound => {
+                            (format!("{text} (program not found)"), "Settings → Emulation: change its program")
+                        }
+                    };
+                    let r = ui.add_enabled(c.ready == Ready::Yes, egui::Button::new(text));
+                    if r.on_hover_text(tip).on_disabled_hover_text(why).clicked() {
                         acts.push(super::Action::PlayWith(g.id, c.emulator.clone(), c.profile.clone(), always));
                         ui.data_mut(|d| d.remove::<bool>(always_id));
                         ui.close();

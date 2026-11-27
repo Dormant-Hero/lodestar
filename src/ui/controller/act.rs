@@ -115,11 +115,7 @@ impl ControllerUi {
                 super::emu::open(st, id);
             }
             Act::PlayWithMenu(id) => super::emu::open_play_with(self, st, id, now),
-            Act::PlayWith(id, emu, profile) => {
-                let always = super::emu::always(st, id);
-                self.close_menus(st);
-                st.launch_with(id, &emu, &profile, always);
-            }
+            Act::PlayWith(id, emu, profile) => super::emu::play_with(self, st, id, &emu, &profile),
             Act::ToggleAlwaysUse(id) => super::emu::toggle_always(self, st, id),
             Act::PlayChoice(id, c) => {
                 let always = super::emu::choose_always(st, id);

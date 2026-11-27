@@ -352,6 +352,16 @@ fn emulated_games_quick_menu() {
 }
 
 #[test]
+fn play_with_is_offered_when_the_emulator_added_by_hand_cannot_start_yet() {
+    let mut reg = crate::emu_app::tests::gba_registry();
+    reg.emulators[1].blocked = true;
+    let g = crate::emu_app::tests::gba_game();
+    let labels: Vec<String> = super::emu::quick_items(Some(&reg), &g).into_iter().map(|i| i.label).collect();
+    assert!(labels.contains(&"Play with…".to_string()), "{labels:?}");
+    assert!(labels.contains(&"mGBA settings…".to_string()), "{labels:?}");
+}
+
+#[test]
 fn clock_corner_follows_the_view_on_screen() {
     use crate::theme::ViewKind;
     let dir = tempfile::tempdir().unwrap();

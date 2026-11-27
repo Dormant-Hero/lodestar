@@ -16,11 +16,73 @@ pub struct PlayWith {
     pub label: String,
     /// What Play uses now.
     pub current: bool,
+    pub ready: Ready,
+}
+
+/// Can an emulator start games now? Those that can't are still listed, marked, so a choice is
+/// never hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ready {
+    Yes,
+    /// An AppImage / program without the executable bit ("Allow it to run").
+    NotAllowed,
+    /// One added by hand whose program isn't there.
+    NotFound,
+}
+
+impl Ready {
+    pub fn of(e: &Emulator) -> Ready {
+        if e.blocked {
+            Ready::NotAllowed
+        } else if e.missing {
+            Ready::NotFound
+        } else {
+            Ready::Yes
+        }
+    }
+
+    /// "Not allowed yet" / "Program not found" (short: a value beside a menu line).
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Ready::Yes => None,
+            Ready::NotAllowed => Some("Not allowed yet"),
+            Ready::NotFound => Some("Program not found"),
+        }
+    }
 }
 
 /// "PCSX2 — Flatpak · Default": the emulator, how it is installed, the profile.
 pub fn choice_label(e: &Emulator, p: &Profile) -> String {
     format!("{} — {} · {}", e.name, e.kind_label(), p.name)
+}
+
+/// Every emulator + profile that runs `platform`, the user's own included, in the order found
+/// (none marked current). Copies of one emulator (an old AppImage kept next to the new one)
+/// would read the same: they say their folder instead ("RPCS3 — RPCS3_old · Default").
+pub fn platform_choices(reg: &Registry, platform: &str) -> Vec<PlayWith> {
+    let mut found: Vec<(&Emulator, Profile)> = vec![];
+    for emu in &reg.emulators {
+        for p in crate::emulation::detect::profiles(emu, &reg.config).into_iter().filter(|p| p.supports(platform)) {
+            found.push((emu, p));
+        }
+    }
+    let labels: Vec<String> = found.iter().map(|(emu, p)| choice_label(emu, p)).collect();
+    let mut out = vec![];
+    for (i, (emu, p)) in found.iter().enumerate() {
+        let label = if labels.iter().filter(|l| **l == labels[i]).count() > 1 {
+            format!("{} · {}", emu.copy_label(), p.name)
+        } else {
+            labels[i].clone()
+        };
+        out.push(PlayWith {
+            emulator: emu.id.clone(),
+            profile: p.id.clone(),
+            label,
+            current: false,
+            ready: Ready::of(emu),
+        });
+    }
+    out
 }
 
 /// The emulators + profiles that can start this game, the one Play uses now first marked.
@@ -36,24 +98,9 @@ pub fn choices(reg: &Registry, g: &Game) -> Vec<PlayWith> {
         Some(_) => None,
         None => registry::choose_for(reg, Some(g), e),
     };
-    let mut out = vec![];
-    let mut found: Vec<(&Emulator, Profile)> = vec![];
-    for emu in reg.emulators.iter().filter(|x| !x.blocked) {
-        for p in crate::emulation::detect::profiles(emu, &reg.config).into_iter().filter(|p| p.supports(&e.platform)) {
-            found.push((emu, p));
-        }
-    }
-    let labels: Vec<String> = found.iter().map(|(emu, p)| choice_label(emu, p)).collect();
-    for (i, (emu, p)) in found.iter().enumerate() {
-        let current = now.as_ref().is_some_and(|(x, q)| x.id == emu.id && q.id == p.id);
-        // Copies of one emulator (an old AppImage kept next to the new one) would read the same:
-        // they say their folder instead ("RPCS3 — RPCS3_old · Default").
-        let label = if labels.iter().filter(|l| **l == labels[i]).count() > 1 {
-            format!("{} · {}", emu.copy_label(), p.name)
-        } else {
-            labels[i].clone()
-        };
-        out.push(PlayWith { emulator: emu.id.clone(), profile: p.id.clone(), label, current });
+    let mut out = platform_choices(reg, &e.platform);
+    for c in &mut out {
+        c.current = now.as_ref().is_some_and(|(x, q)| x.id == c.emulator && q.id == c.profile);
     }
     out.sort_by_key(|c| !c.current);
     if out.len() < 2 { vec![] } else { out }
@@ -249,7 +296,7 @@ impl AppState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::emulation::detect::InstallKind;
     use crate::model::EmuRef;
@@ -316,6 +363,71 @@ mod tests {
         st.launch(id);
         wait(&mut st);
         assert!(a.exists());
+    }
+
+    /// mGBA found, and SkyEmu added by hand (no built-in it follows) with a profile for GBA.
+    pub(crate) fn gba_registry() -> Registry {
+        let mut mgba = emu("mgba", InstallKind::Binary { path: "/usr/bin/mgba-qt".into() });
+        (mgba.def, mgba.name) = ("mgba".into(), "mGBA".into());
+        let mut sky = emu("skyemu", InstallKind::Binary { path: "/e/gba/SkyEmu".into() });
+        (sky.def, sky.name, sky.user, sky.auto) = (String::new(), "SkyEmu".into(), true, false);
+        let mut config = crate::config::EmulationConfig::detect_nothing();
+        config.profiles.insert(
+            "skyemu/default".into(),
+            crate::config::ProfileEntry {
+                name: "Default".into(),
+                emulator: "skyemu".into(),
+                platforms: vec!["nintendo_gameboyadvance".into()],
+                extensions: ["gba", "agb", "mb", "elf", "bin", "zip", "7z"].map(String::from).to_vec(),
+                args: "{rom}".into(),
+                ..Default::default()
+            },
+        );
+        Registry { emulators: vec![mgba, sky], config, home: "/home/u".into() }
+    }
+
+    pub(crate) fn gba_game() -> Game {
+        let mut g = Game::blank("Test Quest");
+        g.id = 7;
+        g.emu = Some(EmuRef {
+            platform: "nintendo_gameboyadvance".into(),
+            rom: "/roms/gba/Test Quest (Europe).gba".into(),
+            ..Default::default()
+        });
+        g
+    }
+
+    #[test]
+    fn an_emulator_added_by_hand_is_offered_also_when_it_cannot_start_yet() {
+        let mut reg = gba_registry();
+        let g = gba_game();
+        let lines = |reg: &Registry| -> Vec<(String, bool)> {
+            choices(reg, &g).into_iter().map(|c| (c.emulator, c.current)).collect()
+        };
+        // Added by hand: what Play uses (it ranks first), mGBA the other choice.
+        assert_eq!(lines(&reg), [("skyemu".to_string(), true), ("mgba".to_string(), false)]);
+        // Not allowed to run yet: Play uses mGBA, and SkyEmu is still there to pick.
+        reg.emulators[1].blocked = true;
+        assert_eq!(lines(&reg), [("mgba".to_string(), true), ("skyemu".to_string(), false)]);
+        // Its program is gone: the same.
+        reg.emulators[1].blocked = false;
+        reg.emulators[1].missing = true;
+        assert_eq!(lines(&reg), [("mgba".to_string(), true), ("skyemu".to_string(), false)]);
+    }
+
+    #[test]
+    fn lines_that_cannot_start_say_why() {
+        let mut reg = gba_registry();
+        let g = gba_game();
+        let ready = |reg: &Registry| -> Vec<Ready> { choices(reg, &g).into_iter().map(|c| c.ready).collect() };
+        assert_eq!(ready(&reg), [Ready::Yes, Ready::Yes]);
+        reg.emulators[1].blocked = true;
+        assert_eq!(ready(&reg), [Ready::Yes, Ready::NotAllowed]);
+        assert_eq!(Ready::NotAllowed.note(), Some("Not allowed yet"));
+        reg.emulators[1].blocked = false;
+        reg.emulators[1].missing = true;
+        assert_eq!(ready(&reg), [Ready::Yes, Ready::NotFound]);
+        assert_eq!(Ready::NotFound.note(), Some("Program not found"));
     }
 
     #[test]

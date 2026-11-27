@@ -1071,7 +1071,7 @@ pub fn install_hint(platform: &str) -> Option<String> {
 }
 
 /// "SkyEmu's program isn't at /mnt/games/SkyEmu any more".
-fn gone(emu: &Emulator) -> String {
+pub fn gone(emu: &Emulator) -> String {
     let at = emu.program_path().map(|p| format!(" at {}", p.display())).unwrap_or_default();
     format!("{}'s program isn't{at} any more", emu.name)
 }

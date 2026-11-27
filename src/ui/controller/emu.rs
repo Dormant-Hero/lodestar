@@ -4,6 +4,7 @@
 
 use super::menu::{Act, Item, Menu, MenuKind};
 use crate::app::AppState;
+use crate::emu_app::Ready;
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::{self, Registry};
 use crate::model::{Game, GameId, LaunchSpec};
@@ -64,10 +65,7 @@ pub(super) fn always(st: &AppState, id: GameId) -> bool {
 /// "Always use this for this game" switch.
 pub(super) fn play_with_items(st: &AppState, id: GameId) -> Vec<Item> {
     let Some(g) = st.library.get(id) else { return vec![] };
-    let mut v: Vec<Item> = crate::emu_app::choices_now(g)
-        .into_iter()
-        .map(|c| Item::value(c.label, if c.current { "Current" } else { "" }, Act::PlayWith(id, c.emulator, c.profile)))
-        .collect();
+    let mut v: Vec<Item> = crate::emu_app::choices_now(g).into_iter().map(|c| play_with_item(id, c)).collect();
     if !v.is_empty() {
         v.push(Item::value(
             "Always use this for this game",
@@ -76,6 +74,42 @@ pub(super) fn play_with_items(st: &AppState, id: GameId) -> Vec<Item> {
         ));
     }
     v
+}
+
+/// One line of Play with: "Current", or why it can't start yet (A then says what to do).
+fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
+    let value = if c.current { "Current" } else { c.ready.note().unwrap_or("") };
+    let item = Item::value(c.label, value, Act::PlayWith(id, c.emulator, c.profile));
+    match c.ready {
+        Ready::Yes => item,
+        Ready::NotAllowed => {
+            item.with_help("It isn't marked as a program yet. A marks it (like chmod u+x) and plays the game.")
+        }
+        Ready::NotFound => {
+            item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
+        }
+    }
+}
+
+/// Act::PlayWith: play with that emulator + profile (from now on when "Always" is on). One that
+/// isn't allowed to run yet is allowed first; one whose program is gone says so, and nothing
+/// changes.
+pub(super) fn play_with(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, emu: &str, profile: &str) {
+    let found = registry::current().and_then(|r| r.emulator(emu).cloned());
+    if let Some(e) = found.as_ref().filter(|e| e.missing) {
+        st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
+        return;
+    }
+    let always = always(st, id);
+    ui.close_menus(st);
+    if let Some(e) = found.as_ref().filter(|e| e.blocked) {
+        st.allow_emulator_to_run(e);
+        // Not allowed after all (it failed, or a screenshot run): the notification says why.
+        if registry::current().and_then(|r| r.emulator(emu).map(|e| e.blocked)).unwrap_or(true) {
+            return;
+        }
+    }
+    st.launch_with(id, emu, profile, always);
 }
 
 /// Act::PlayWithMenu.
