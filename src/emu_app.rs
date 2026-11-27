@@ -235,6 +235,7 @@ mod tests {
             args: String::new(),
             auto: true,
             blocked: false,
+            missing: false,
         }
     }
 

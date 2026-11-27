@@ -23,6 +23,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     }
 }
 

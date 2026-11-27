@@ -21,6 +21,7 @@ fn emu(id: &str, def: &str, name: &str, kind: InstallKind) -> Emulator {
         args: String::new(),
         auto: true,
         blocked: false,
+        missing: false,
     }
 }
 

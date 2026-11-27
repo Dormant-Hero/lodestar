@@ -333,17 +333,26 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, e:
     let _ = c;
     let mut sub: Vec<(String, Color32)> = vec![];
     let kind = e.emu.kind_label();
-    let (how, blocked) = match e.emu.how.split_once(" — not allowed to run yet") {
+    let how = e.emu.how.as_str();
+    let how = how.strip_suffix(crate::emulation::detect::MISSING).unwrap_or(how);
+    let (how, blocked) = match how.split_once(" — not allowed to run yet") {
         Some((how, _)) => (how, true),
-        None => (e.emu.how.as_str(), false),
+        None => (how, false),
     };
     let how = where_line(&e.emu, how, kind, &st.paths.home);
     if !how.is_empty() {
         sub.push((how, pal.dim));
     }
-    if blocked {
+    let warn = if blocked {
+        Some("not allowed to run yet")
+    } else if e.emu.missing {
+        Some("program not found")
+    } else {
+        None
+    };
+    if let Some(w) = warn {
         let sep = if sub.is_empty() { "" } else { " · " };
-        sub.push((format!("{sep}not allowed to run yet"), tone(ChipTone::Warn, pal)));
+        sub.push((format!("{sep}{w}"), tone(ChipTone::Warn, pal)));
     }
     let mut action: Option<&'static str> = None;
     row_tagged(ui, pal, &e.emu.name, Some(kind), &sub, |ui| {

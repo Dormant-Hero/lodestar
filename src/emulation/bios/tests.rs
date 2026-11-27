@@ -34,6 +34,7 @@ fn flatpak(id: &str, def: &str, app: &str) -> Emulator {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     }
 }
 

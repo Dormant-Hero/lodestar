@@ -315,6 +315,7 @@ fn emulated_games_quick_menu() {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     };
     let reg = Registry {
         emulators: vec![pcsx2],

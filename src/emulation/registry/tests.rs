@@ -232,6 +232,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     }
 }
 
@@ -550,6 +551,44 @@ fn a_picked_emulator_not_allowed_to_run_is_never_swapped_for_another() {
     assert!(blocked_choice(&reg, &g).is_none());
 }
 
+#[test]
+fn an_added_emulator_whose_program_is_gone_is_never_used_quietly() {
+    let mut sky = emu("skyemu", "", bin("/mnt/not-mounted/SkyEmu"));
+    (sky.name, sky.user, sky.missing) = ("SkyEmu".into(), true, true);
+    let mut reg = reg_of(vec![emu("mgba", "mgba", bin("/usr/bin/mgba-qt")), sky]);
+    reg.config.profiles.insert(
+        "skyemu/default".into(),
+        crate::config::ProfileEntry {
+            name: "Default".into(),
+            emulator: "skyemu".into(),
+            platforms: vec!["nintendo_gameboyadvance".into()],
+            extensions: vec!["gba".into()],
+            args: "{rom}".into(),
+            ..Default::default()
+        },
+    );
+    let mut g = Game::blank("Test Quest");
+    g.emu = Some(EmuRef {
+        platform: "nintendo_gameboyadvance".into(),
+        rom: "/roms/gba/Test Quest.gba".into(),
+        ..Default::default()
+    });
+    let e = g.emu.clone().unwrap();
+    // Not picked: the one that is there.
+    assert_eq!(choose_for(&reg, Some(&g), &e).map(|(e, _)| e.id).as_deref(), Some("mgba"));
+    assert!(missing_choice(&reg, &g).is_none());
+    // Picked for the console: nothing, and Play says why (never quietly mGBA).
+    reg.config.platform_emulator.insert("nintendo_gameboyadvance".into(), "skyemu/default".into());
+    assert!(choose_for(&reg, Some(&g), &e).is_none());
+    assert_eq!(missing_choice(&reg, &g).map(|m| m.id).as_deref(), Some("skyemu"));
+    let why = missing_reason_with(Some(&reg), &g).unwrap();
+    assert!(why.starts_with("SkyEmu's program isn't at /mnt/not-mounted/SkyEmu any more — pick another"), "{why}");
+    // The game's own pick wins over the console's.
+    g.edits.emulator = Some("mgba".into());
+    assert_eq!(choose_for(&reg, Some(&g), &e).map(|(e, _)| e.id).as_deref(), Some("mgba"));
+    assert!(missing_choice(&reg, &g).is_none());
+}
+
 // ---- 0.10: emulator actions, switches, extra arguments ---------------------------------------
 
 fn ps2_game(rom: &str) -> Game {
@@ -717,6 +756,7 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
         args: String::new(),
         auto: true,
         blocked: false,
+        missing: false,
     };
     // Found first (its folder sorts first), but a backup.
     let reg = Registry {

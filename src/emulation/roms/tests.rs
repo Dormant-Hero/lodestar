@@ -17,6 +17,7 @@ fn rpcs3() -> Emulator {
         args: String::new(),
         auto: true,
         blocked: false,
+        missing: false,
     }
 }
 

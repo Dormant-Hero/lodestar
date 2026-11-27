@@ -71,6 +71,9 @@ pub struct Emulator {
     /// An AppImage / program that isn't allowed to run yet (no executable bit): listed, never
     /// chosen automatically.
     pub blocked: bool,
+    /// One the user added whose program isn't there (moved, deleted, its drive not mounted):
+    /// listed, never chosen automatically.
+    pub missing: bool,
 }
 
 impl Emulator {
@@ -889,6 +892,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
                 args: String::new(),
                 auto: true,
                 blocked: f.blocked,
+                missing: false,
             });
         }
     }
@@ -908,6 +912,7 @@ fn where_tag(def: &str, kind: &InstallKind, home: &Path) -> &'static str {
         args: String::new(),
         auto: true,
         blocked: false,
+        missing: false,
     };
     match super::roots::user_dir(&probe, home).map(|u| u.how) {
         Some(super::roots::Where::Portable) => " · portable",
@@ -1098,6 +1103,18 @@ pub fn user_def<'a>(entry_name: &str, follows: &'a str, kind: &InstallKind) -> &
     follows
 }
 
+/// The end of `how` for an emulator whose program isn't there.
+pub const MISSING: &str = " — program not found";
+
+/// A program the user set by its full path that isn't there (moved, deleted, its drive not
+/// mounted). A bare name ("mgba-qt") is looked up in PATH when it starts: not checked here.
+fn program_missing(kind: &InstallKind) -> bool {
+    match kind {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } => path.is_absolute() && !path.exists(),
+        InstallKind::Flatpak { .. } => false,
+    }
+}
+
 /// Apply `config.emulation.emulators`: same key as a found one = change it, else add it (and a
 /// found one with the very same program goes: it is the user's now).
 fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoots) {
@@ -1125,6 +1142,10 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             e.user = true;
             e.how = "Changed by you".into();
             e.blocked = e.program_path().is_some_and(|p| runnable_state(p) == Some(false));
+            e.missing = program_missing(&e.kind);
+            if e.missing {
+                e.how.push_str(MISSING);
+            }
             if let InstallKind::Flatpak { app_id } = &e.kind {
                 remember_access(&roots.home, app_id, flatpak_filesystems(roots, app_id));
             }
@@ -1149,9 +1170,13 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             }
             InstallKind::AppImage { path } | InstallKind::Binary { path } => runnable_state(path) == Some(false),
         };
+        let missing = program_missing(&kind);
         let mut how = format!("Added by you{}", where_tag(def, &kind, &roots.home));
         if blocked {
             how.push_str(" — not allowed to run yet");
+        }
+        if missing {
+            how.push_str(MISSING);
         }
         list.push(Emulator {
             id: key.clone(),
@@ -1164,6 +1189,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             args: entry.args.clone(),
             auto: false,
             blocked,
+            missing,
         });
     }
 }

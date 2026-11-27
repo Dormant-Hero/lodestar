@@ -167,13 +167,17 @@ fn user_emulators_override_hide_and_add() {
     assert!(!ids(&found).contains(&"broken"));
     let p = found.iter().find(|e| e.id == "pcsx2").unwrap();
     assert_eq!(p.kind, InstallKind::Binary { path: "/opt/pcsx2/pcsx2-qt".into() });
+    // Neither program is on this machine: listed, marked as missing.
     assert_eq!(
-        (p.user, p.how.as_str(), p.args.as_str(), p.def.as_str()),
-        (true, "Changed by you", "-fullscreen {rom}", "pcsx2")
+        (p.user, p.how.as_str(), p.args.as_str(), p.def.as_str(), p.missing),
+        (true, "Changed by you — program not found", "-fullscreen {rom}", "pcsx2", true)
     );
     let m = found.iter().find(|e| e.id == "my-ps1").unwrap();
     assert_eq!(m.kind, InstallKind::AppImage { path: "/x/DuckStation.AppImage".into() });
-    assert_eq!((m.def.as_str(), m.name.as_str(), m.how.as_str()), ("duckstation", "My DuckStation", "Added by you"));
+    assert_eq!(
+        (m.def.as_str(), m.name.as_str(), m.how.as_str(), m.missing),
+        ("duckstation", "My DuckStation", "Added by you — program not found", true)
+    );
     let c = found.iter().find(|e| e.id == "custom").unwrap();
     assert_eq!(c.def, "");
     assert_eq!(c.flatpak_id(), Some("org.example.Emu"));
@@ -184,6 +188,31 @@ fn user_emulators_override_hide_and_add() {
     only.sort();
     // (the pcsx2 entry has its own program, so it stays as one of the user's)
     assert_eq!(only, ["custom", "my-ps1", "pcsx2"]);
+}
+
+#[test]
+fn an_added_emulator_whose_program_is_gone_is_listed_and_marked() {
+    let (t, roots, mut ctx) = machine();
+    let here = t.path().join("Emulators/gba/SkyEmu");
+    write_exe(&here, "#!/bin/sh\n");
+    let entry = |path: &str| EmulatorEntry {
+        name: "SkyEmu".into(),
+        kind: "binary".into(),
+        path: path.into(),
+        ..Default::default()
+    };
+    let cfg = &mut ctx.emulation;
+    cfg.emulators.insert("skyemu".into(), entry(here.to_str().unwrap()));
+    cfg.emulators.insert("skyemu-2".into(), entry("/mnt/not-mounted/SkyEmu"));
+    // A bare name is looked up in PATH when it starts: not checked here.
+    cfg.emulators.insert("skyemu-3".into(), entry("skyemu"));
+    let found = detect_with(&ctx, &roots);
+    let get = |id: &str| found.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} listed"));
+    assert!(!get("skyemu").missing && !get("skyemu").blocked);
+    assert_eq!(get("skyemu").how, "Added by you");
+    assert!(get("skyemu-2").missing && !get("skyemu-2").blocked);
+    assert!(get("skyemu-2").how.ends_with(MISSING), "{}", get("skyemu-2").how);
+    assert!(!get("skyemu-3").missing);
 }
 
 #[test]
@@ -199,6 +228,7 @@ fn user_profiles() {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     };
     let mut cfg = EmulationConfig::default();
     cfg.profiles.insert(
@@ -403,6 +433,7 @@ fn emulator_kind_labels() {
         args: String::new(),
         auto,
         blocked: false,
+        missing: false,
     };
     let fp = mk(
         "duckstation",
