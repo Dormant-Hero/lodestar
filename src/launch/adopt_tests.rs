@@ -382,6 +382,9 @@ fn steams_own_programs_without_their_client_are_no_game() {
         &["/home/u/.local/share/Steam/steamrt32/fossilize_replay", "x.foz"][..],
         &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
         &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
+        // Steam's shell wrappers, shown as their interpreter.
+        &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/pv-run.sh", "./steamwebhelper"][..],
+        &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper.sh", "-nocrashdialog"][..],
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("proc");

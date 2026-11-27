@@ -1094,17 +1094,17 @@ pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roo
 
 /// One of the Steam client's own processes: its launcher scripts (`/usr/bin/steam`, `steam.sh`),
 /// anything in Flatpak Steam's sandbox (`flatpak`: its app scope, see [`in_flatpak_steam`]), or a
-/// program from Steam's own folders ([`in_steam_folder`]: the client, its web helper, the
-/// runtime's helpers). A game binary that happens to be called `steam` or `steamwebhelper`
-/// elsewhere isn't.
+/// program or a shell script from Steam's own folders ([`in_steam_folder`]: the client, its web
+/// helper and their wrappers, the runtime's helpers). A game binary that happens to be called
+/// `steam` or `steamwebhelper` elsewhere isn't.
 pub(crate) fn steam_own(argv: &[String], flatpak: bool, roots: &[PathBuf]) -> bool {
     let base = |a: &str| a.rsplit('/').next().unwrap_or(a).to_string();
     let Some(argv0) = argv.first() else { return flatpak };
     let script = |a: &str| matches!(base(a).as_str(), "steam.sh" | "bin_steam.sh");
-    let shell = matches!(base(argv0).as_str(), "sh" | "bash" | "dash");
-    let launcher = script(argv0)
-        || (shell && argv.get(1).is_some_and(|a| script(a) || (a.starts_with("/usr/") && base(a) == "steam")));
-    launcher || flatpak || in_steam_folder(argv0, roots)
+    // A script shows as its interpreter (`/bin/bash …/steamrt64/pv-run.sh`): the script it runs.
+    let run = argv.get(1).filter(|_| matches!(base(argv0).as_str(), "sh" | "bash" | "dash"));
+    let launcher = script(argv0) || run.is_some_and(|a| script(a) || (a.starts_with("/usr/") && base(a) == "steam"));
+    launcher || flatpak || in_steam_folder(argv0, roots) || run.is_some_and(|a| in_steam_folder(a, roots))
 }
 
 /// The Steam client itself (`…/ubuntu12_32/steam`, `…/steamrt64/steam`) or its web helper, run from
@@ -1371,6 +1371,13 @@ mod tests {
             &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
             &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
             &["/home/u/.steam/root/linux64/steamerrorreporter"][..],
+            // Steam's own shell wrappers, shown as their interpreter.
+            &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper.sh", "-nocrashdialog"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper_sniper_wrap.sh"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/steamwebhelper.sh"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/pv-run.sh", "./steamwebhelper"][..],
+            &["/bin/sh", "/home/u/.local/share/Steam/ubuntu12_32/legacy-run-stub.sh"][..],
+            &["sh", "/home/u/.local/share/Steam/ubuntu12_32/legacy-setup-stub.sh"][..],
             // As Steam itself writes it, and with doubled or `.` parts.
             &["/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay"][..],
             &["/home/u/.local/share//Steam/./ubuntu12_32/steam"][..],
@@ -1381,6 +1388,10 @@ mod tests {
             &["/usr/bin/gzdoom"][..],
             &["/g/steam"][..],
             &["bash", "/home/u/bin/play.sh"][..],
+            // A game's own script in Steam's library, a script handed to a program that isn't a
+            // shell.
+            &["/bin/bash", "/home/u/.local/share/Steam/steamapps/common/Foo/start.sh"][..],
+            &["/usr/bin/gzdoom", "/home/u/.local/share/Steam/steamrt64/pv-run.sh"][..],
             &["/home/u/.local/share/Steam/steamapps/common/Celeste/Celeste"][..],
             &["/mnt/g/SteamLibrary/steamapps/common/Doom/gzdoom"][..],
             // Out of Steam's program folders by `..`; a game put by hand into Steam's folder
