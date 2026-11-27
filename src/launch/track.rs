@@ -899,17 +899,19 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
 
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
 /// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
-/// Tags of `me` are skipped (this run follows its own launches, or already saw them end).
+/// Tags of `me` are skipped (this run follows its own launches, or already saw them end), and so
+/// is Steam's game wrapper when it runs `me` ([`parent_pids`]).
 /// Reads each process' environment once (a few ms for a desktop's few hundred processes).
 pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found> {
     use std::collections::BTreeMap;
     let mut tagged: BTreeMap<String, Vec<(i32, u64)>> = BTreeMap::new();
     let mut steam: BTreeMap<u32, Vec<(i32, u64)>> = BTreeMap::new();
+    let mine = parent_pids(procs, me);
     for p in procs {
         if p.zombie || p.pid == me {
             continue;
         }
-        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid) {
+        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid).filter(|_| !mine.contains(&p.pid)) {
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
@@ -937,8 +939,9 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
 /// AppId, in the library or not), a launch tagged by another Lodestar run (`found`, from
 /// [`find_running`], without the Steam client one started: [`without_steam`]), a Windows program
 /// (Wine / Proton: argv[0] ends in `.exe`), a known emulator, a game-streaming / cloud-gaming
-/// app, or a program running from one of `game_dirs` (installed games' folders). Errs on the side
-/// of "a game runs": then only the Guide button reaches an unfocused Lodestar.
+/// app, or a program running from one of `game_dirs` (installed games' folders). Not Steam's game
+/// wrapper when it runs Lodestar itself ([`parent_pids`]). Errs on the side of "a game runs": then
+/// only the Guide button reaches an unfocused Lodestar.
 pub fn other_game(
     found: &[Found],
     procs: &[ProcInfo],
@@ -950,10 +953,11 @@ pub fn other_game(
     if let Some(f) = found.iter().find_map(|f| without_steam(f, procs, proc_root, &roots)) {
         return Some(OtherGame::of(&f));
     }
+    let mine = parent_pids(procs, me);
     procs.iter().filter(|p| !p.zombie && p.pid != me).find_map(|p| {
         let argv = p.cmdline.as_deref().unwrap_or_default();
         let argv0 = argv.first().map(String::as_str).unwrap_or_default();
-        if let Some(appid) = reaper_appid(argv) {
+        if let Some(appid) = reaper_appid(argv).filter(|_| !mine.contains(&p.pid)) {
             return Some(OtherGame::Steam { appid });
         }
         let game_like = looks_like_game_program(argv0)
@@ -1062,32 +1066,43 @@ pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roo
     if !matches!(f.what, FoundKind::Tagged { .. }) {
         return Some(f.clone());
     }
-    let by_pid: HashMap<i32, &ProcInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let by_pid = by_pid(procs);
     // One of Steam's own, or started by the Steam client itself (up to 64 parents up). Not by a
     // launcher script or Flatpak: a shell that ran a game in the background before it became
-    // `steam` (`sh -c 'gzdoom & steam'` execs the last command) is the game's parent too. A
-    // "parent" that started after its child is a reused pid, not the parent.
+    // `steam` (`sh -c 'gzdoom & steam'` execs the last command) is the game's parent too.
     let from_steam = |pid: i32| {
         let Some(me) = by_pid.get(&pid) else { return false };
         if steam_own(argv(me), in_flatpak_steam(proc_root, pid), roots) || runs_steam_program(proc_root, me, roots) {
             return true;
         }
-        let mut child = *me;
-        for _ in 0..64 {
-            let Some(p) = by_pid.get(&child.ppid).copied().filter(|p| p.pid != child.pid && p.start <= child.start)
-            else {
-                return false;
-            };
-            if steam_client(argv(p), roots) {
-                return true;
-            }
-            child = p;
-        }
-        false
+        parents(me, &by_pid).any(|p| steam_client(argv(p), roots))
     };
     let rest: Vec<(i32, u64)> = f.procs.iter().copied().filter(|&(pid, _)| !from_steam(pid)).collect();
     let since = rest.iter().map(|k| k.1).min()?;
     Some(Found { what: f.what.clone(), procs: rest, since })
+}
+
+/// The processes by pid.
+fn by_pid(procs: &[ProcInfo]) -> HashMap<i32, &ProcInfo> {
+    procs.iter().map(|p| (p.pid, p)).collect()
+}
+
+/// `p`'s parents, nearest first, up to 64 up (`by_pid`: the processes by pid). A "parent" that
+/// started after its child is a reused pid, not the parent: the chain ends there.
+fn parents<'a>(p: &'a ProcInfo, by_pid: &'a HashMap<i32, &'a ProcInfo>) -> impl Iterator<Item = &'a ProcInfo> {
+    std::iter::successors(Some(p), move |child| {
+        by_pid.get(&child.ppid).copied().filter(|p| p.pid != child.pid && p.start <= child.start)
+    })
+    .skip(1)
+    .take(64)
+}
+
+/// The pids of `pid`'s parents ([`parents`]). Steam's game wrapper among Lodestar's own is Steam
+/// running Lodestar itself, added to Steam as a non-Steam game (for Steam Input or Big Picture):
+/// it lives as long as Lodestar does, and it is no game beside it.
+fn parent_pids(procs: &[ProcInfo], pid: i32) -> HashSet<i32> {
+    let by_pid = by_pid(procs);
+    by_pid.get(&pid).map_or_else(HashSet::new, |p| parents(p, &by_pid).map(|p| p.pid).collect())
 }
 
 /// What process `p` really runs is one of Steam's own programs ([`in_steam_folder`]): its

@@ -447,6 +447,48 @@ fn a_web_helper_left_behind_by_steam_is_no_game() {
     assert!(others_seen_on(&root, &games));
 }
 
+/// Lodestar added to Steam as a non-Steam game (for Steam Input or Big Picture) runs inside
+/// Steam's game wrapper and reaper for as long as it runs. They are no game, nor one to pick up:
+/// the controller works in desktop mode. A Steam game started beside it still counts.
+#[test]
+fn steam_running_lodestar_itself_is_no_game() {
+    let shortcut = 3_123_456_789u32;
+    let rungameid = ((shortcut as u64) << 32) | 0x0200_0000;
+    let games = vec![
+        game(14, Source::Manual, "l", LaunchSpec::Url(format!("steam://rungameid/{rungameid}"))),
+        game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 }),
+    ];
+    let steam = "/home/u/.local/share/Steam/ubuntu12_32";
+    let (wrapper, reaper) = (format!("{steam}/steam-launch-wrapper"), format!("{steam}/reaper"));
+    let appid = format!("AppId={shortcut}");
+    let lodestar = "/home/u/Applications/Lodestar.AppImage";
+    // As Steam starts a non-Steam game: `sh -c` runs its wrapper, which runs its reaper.
+    let tree = |root: &Path, lodestar_start: u64| {
+        let (sh, wr, re) = (FAKE + 70, FAKE + 71, FAKE + 72);
+        let line = format!("{wrapper} -- {reaper} SteamLaunch {appid} -- {lodestar}");
+        fake::add(root, P::new(sh, 200, &["/bin/sh", "-c", &line]));
+        let wrapped = [wrapper.as_str(), "--", reaper.as_str(), "SteamLaunch", appid.as_str(), "--", lodestar];
+        fake::add(root, P::new(wr, 201, &wrapped).parent(sh, sh, sh));
+        fake::add(root, P::new(re, 202, &wrapped[2..]).parent(wr, sh, sh));
+        fake::add(root, P::new(ME, lodestar_start, &[lodestar]).parent(re, re, re));
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    fake::boot(&root, 1_700_000_000);
+    tree(&root, 300);
+    assert!(!others_seen_on(&root, &games));
+    assert!(plan(&root, &games, |_, _| false).is_empty(), "Lodestar doesn't pick itself up");
+    let bg3 = [reaper.as_str(), "SteamLaunch", "AppId=1086940", "--", "/g/bg3"];
+    fake::add(&root, P::new(FAKE + 80, 400, &bg3));
+    assert!(others_seen_on(&root, &games), "a Steam game beside it");
+    // A wrapper that started after this Lodestar isn't its parent but a reused pid: it counts.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    fake::boot(&root, 1_700_000_000);
+    tree(&root, 100);
+    assert!(others_seen_on(&root, &games));
+}
+
 /// `--running` says it plainly: a Steam an earlier launch opened is no game; a game beside it is.
 #[test]
 fn running_report_in_plain_words() {
