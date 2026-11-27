@@ -77,6 +77,22 @@ fn a_reference_is_the_name_it_holds_and_the_value_it_draws() {
     by_hand.set(Color::parse("#4c8dff").unwrap());
     *color = crate::theme::Brush::Solid(by_hand);
     assert_eq!(built, loaded);
+    // And the name is part of it: the same colour typed out, the same colour named by another
+    // entry or at another transparency is another model, or a writer that dropped the names
+    // would pass its own check.
+    let accent = Color::parse("#4c8dff").unwrap();
+    let named = |name: &str, alpha: Option<u8>, value: Color| {
+        let mut r = crate::theme::Ref::named(name, alpha);
+        r.set(value);
+        r
+    };
+    assert_ne!(named("accent", None, accent), crate::theme::Ref::new(accent));
+    assert_ne!(named("accent", None, accent), named("selection", None, accent));
+    assert_ne!(named("accent", Some(0xff), accent), named("accent", None, accent));
+    let mut plain = loaded.clone();
+    let Element::Rect { color, .. } = &mut plain.games.elements[0] else { panic!("not a rect") };
+    *color = crate::theme::Brush::solid(accent);
+    assert_ne!(plain, loaded);
 }
 
 #[test]
