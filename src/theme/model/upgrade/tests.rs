@@ -244,8 +244,8 @@ padding = [7, 8]
     assert_eq!(pad(&els[2]["item_elements"][0]), ints(3, 4));
     assert_eq!(pad(&t["desktop"]["views"]["page"]["elements"][0]), ints(5, 6));
     assert_eq!(pad(&t["desktop"]["controls"]["button"]), ints(10, 4));
-    // A patch's table has no kind: left as it is.
-    assert_eq!(pad(&t["variants"]["Big"]["games"]["title"]), Value::Array(vec![Value::Integer(7), Value::Integer(8)]));
+    // A patch is upgraded too, whether or not it reaches an element.
+    assert_eq!(pad(&t["variants"]["Big"]["games"]["title"]), ints(7, 8));
     let f = ThemeFile::parse(src).unwrap();
     assert_eq!(f.games.elements[0].common().padding, Some(crate::theme::model::Sides::symmetric(0.02, 0.01)));
     assert_eq!(f.desktop.controls.looks["button"].padding, Some(crate::theme::model::Sides::symmetric(10.0, 4.0)));
@@ -780,4 +780,102 @@ fn a_long_text_or_key_in_a_patch_by_name_counts_in_full() {
         let text = file.to_theme_toml(Some(&raw)).unwrap();
         assert!((text.len() as u64) < crate::theme::model::load::THEME_FILE_LIMIT, "{} bytes", text.len());
     }
+}
+
+/// Two elements and a screen shape's patches as a format 2 build's creator saved them: the
+/// inspector stored what an edit changed in the element's older form.
+const PATCHED_AS_FORMAT_2: &str = r##"[theme]
+name = "P"
+format = 2
+
+[[collections.elements]]
+type = "image"
+name = "mark"
+id = "mark"
+pos = [0.05, 0.42]
+size = [0.0, 0.15]
+fade = 0.3
+path = "{collection.art.mark}"
+
+[[collections.elements]]
+type = "text"
+name = "count"
+id = "count"
+background = "#ffffff22"
+padding = [0.014, 0.007]
+radius = 0.02
+style = { font = "medium", font_size = 0.022 }
+text = "{collection.countlabel}"
+
+[[collections.elements]]
+type = "text"
+name = "title"
+id = "title"
+wrap = true
+style = { uppercase = true }
+
+[aspects."16:10".collections]
+count = { padding = [0.02, 0.01], radius = 0.03, style = { uppercase = true }, wrap = true }
+mark = { fade = 0.6, fallbacks = ["{collection.art.logo}"], size = [0.0, 0.125] }
+title = { wrap = false, style = { uppercase = false } }
+"##;
+
+#[test]
+fn a_patch_is_upgraded_with_the_element_it_changes() {
+    let (older, notes) = ThemeFile::load(PATCHED_AS_FORMAT_2).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    // The same three elements as they are drawn on a 16:10 screen, written now.
+    let on_16_10 = ThemeFile::parse(&crate::test_support::current_theme(
+        r##"
+[[collections.elements]]
+type = "image"
+name = "mark"
+id = "mark"
+pos = [0.05, 0.42]
+size = [0.0, 0.125]
+fade_ms = 600
+path = ["{collection.art.mark}", "{collection.art.logo}"]
+
+[[collections.elements]]
+type = "text"
+name = "count"
+id = "count"
+background = "#ffffff22"
+padding = [0.02, 0.01, 0.02, 0.01]
+corner_radius = 0.03
+style = { font = "medium", font_size = 0.022, case = "upper" }
+overflow = "wrap"
+text = "{collection.countlabel}"
+
+[[collections.elements]]
+type = "text"
+name = "title"
+id = "title"
+"##,
+    ))
+    .unwrap();
+    let view = crate::theme::ViewRef::Controller(crate::theme::ViewKind::Collections);
+    let drawn = crate::theme::render::prepare_view_for(&older, view, None, None, Some("16:10")).unwrap();
+    assert_eq!(drawn.view.elements, on_16_10.collections.elements);
+}
+
+#[test]
+fn upgrading_many_patches_of_a_large_element_copies_a_bounded_amount() {
+    // An element of a megabyte and a thousand patches of it: a file of 1 MB, but a gigabyte of
+    // copies if every patch were upgraded with the element.
+    let mut src = format!(
+        "[[games.elements]]\ntype = \"image\"\nid = \"m\"\npath = \"base.png\"\nvisible_if = \"{}\"\n",
+        "x".repeat(1 << 20)
+    );
+    for i in 0..1000 {
+        src += &format!("[variants.v{i}.games.m]\npadding = [1, 2]\nfallbacks = [\"f.png\"]\n");
+    }
+    let t = within(5, move || upgraded(&src));
+    let patch = |name: &str| t["variants"][name]["games"]["m"].clone();
+    // The first patches are upgraded with the element, so their picture follows the element's.
+    assert_eq!(patch("v0")["path"], Value::Array(vec!["base.png".into(), "f.png".into()]));
+    // Past the bound a patch is upgraded on its own: the rules needing no element still run,
+    // and the ones that read it (the picture chain) are left for its own `type` to say.
+    assert_eq!(patch("v999")["padding"].as_array().map(Vec::len), Some(4));
+    assert!(patch("v999").get("path").is_none(), "the element was copied past the bound");
 }

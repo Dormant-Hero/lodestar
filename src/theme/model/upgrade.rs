@@ -24,6 +24,7 @@
 //!   `case = "upper"`.
 //! * A rect's gradient keys are its `color`, one Brush; an image's are its `overlay`, and its
 //!   `tint` with `tint_end` one Brush of two colours. Other kinds drew none and lose them.
+//! * A patch is upgraded together with the element it is laid on (`patches`).
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -53,15 +54,17 @@ pub const NAME_PATCH_BUDGET: usize = 1 << 20;
 /// of it, once for each element after the first. Keys and texts count as the file writes them,
 /// escapes and all, and every value a little more, for what holding and writing it takes.
 pub fn name_patch_copies(n: usize, name: &str, patch: &Value) -> usize {
-    fn size(v: &Value) -> usize {
-        16 + match v {
-            Value::String(s) => written(s),
-            Value::Table(t) => t.iter().map(|(k, v)| written(k) + size(v)).sum(),
-            Value::Array(a) => a.iter().map(size).sum(),
-            _ => 0,
-        }
-    }
     n.saturating_sub(1).saturating_mul(written(name) + size(patch))
+}
+
+/// The bytes holding `v` takes, as `name_patch_copies` counts them.
+fn size(v: &Value) -> usize {
+    16 + match v {
+        Value::String(s) => written(s),
+        Value::Table(t) => t.iter().map(|(k, v)| written(k) + size(v)).sum(),
+        Value::Array(a) => a.iter().map(size).sum(),
+        _ => 0,
+    }
 }
 
 /// The most bytes a text or key takes in the file: a control character is written as `\u0001`,
@@ -93,47 +96,8 @@ pub fn theme_needed(theme: &Table) -> bool {
 /// Apply every rule to `t`.
 pub fn upgrade(t: &mut Table) {
     element_ids(t);
-    each_element(t, &mut |e| {
-        two_entry_padding(e);
-        one_corner_radius(e);
-        rename(e, "item_fill", "item_background");
-        seconds_to_ms(e, "fade", "fade_ms");
-        for key in ["style", "item_text_style", "title_style", "fallback_style"] {
-            if let Some(Value::Table(style)) = e.get_mut(key) {
-                letter_case(style);
-            }
-        }
-        match e.get("type").and_then(Value::as_str) {
-            Some("rect") => rect_paint(e),
-            Some("image") => {
-                one_chain(e, "path", "fallbacks", Some("video"));
-                image_paint(e);
-            }
-            // Only rects and images drew them.
-            _ => {
-                for k in GRADIENT_KEYS {
-                    e.remove(k);
-                }
-            }
-        }
-        match e.get("type").and_then(Value::as_str) {
-            Some("text") => overflow(e),
-            Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
-            _ => {}
-        }
-        if let Some(Value::Table(ts)) = e.get_mut("transitions") {
-            for (_, tr) in ts.iter_mut() {
-                if let Some(Value::String(name)) = tr.get_mut("easing") {
-                    *name = easing_name(name).to_string();
-                }
-            }
-        }
-        match e.get("type").and_then(Value::as_str) {
-            Some("textlist") => rename(e, "margin", "item_padding"),
-            Some("badges") => rename(e, "margin", "badge_gap"),
-            _ => {}
-        }
-    });
+    patches(t);
+    each_element(t, &mut element);
     if let Some(Value::Table(desktop)) = t.get_mut("desktop") {
         if let Some(Value::Table(controls)) = desktop.get_mut("controls") {
             controls.iter_mut().filter_map(|(_, v)| v.as_table_mut()).for_each(two_entry_padding);
@@ -182,20 +146,8 @@ fn rename(t: &mut Table, old: &str, new: &str) {
     }
 }
 
-/// Every element table of the file: those of the views and the desktop's parts, and the ones
-/// nested in them (children, item templates). Patches are left alone: their tables have no
-/// kind, which several rules go by.
+/// The top-level element tables of the views and the desktop's parts.
 fn each_element(t: &mut Table, f: &mut dyn FnMut(&mut Table)) {
-    fn walk(els: &mut [Value], f: &mut dyn FnMut(&mut Table)) {
-        for e in els.iter_mut().filter_map(Value::as_table_mut) {
-            f(e);
-            for nested in ["children", "item_elements"] {
-                if let Some(Value::Array(a)) = e.get_mut(nested) {
-                    walk(a, f);
-                }
-            }
-        }
-    }
     let mut views: Vec<&mut Table> = vec![];
     for (k, v) in t.iter_mut() {
         let Value::Table(v) = v else { continue };
@@ -209,9 +161,135 @@ fn each_element(t: &mut Table, f: &mut dyn FnMut(&mut Table)) {
     }
     for view in views {
         if let Some(Value::Array(els)) = view.get_mut("elements") {
-            walk(els, f);
+            els.iter_mut().filter_map(Value::as_table_mut).for_each(&mut *f);
         }
     }
+}
+
+const NESTED: [&str; 2] = ["children", "item_elements"];
+
+/// Every rule for one element's table, then for the elements nested in it (children, item
+/// templates).
+fn element(e: &mut Table) {
+    two_entry_padding(e);
+    one_corner_radius(e);
+    rename(e, "item_fill", "item_background");
+    seconds_to_ms(e, "fade", "fade_ms");
+    for key in ["style", "item_text_style", "title_style", "fallback_style"] {
+        if let Some(Value::Table(style)) = e.get_mut(key) {
+            letter_case(style);
+        }
+    }
+    match e.get("type").and_then(Value::as_str) {
+        Some("rect") => rect_paint(e),
+        Some("image") => {
+            one_chain(e, "path", "fallbacks", Some("video"));
+            image_paint(e);
+        }
+        // Only rects and images drew them.
+        _ => {
+            for k in GRADIENT_KEYS {
+                e.remove(k);
+            }
+        }
+    }
+    match e.get("type").and_then(Value::as_str) {
+        Some("text") => overflow(e),
+        Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
+        _ => {}
+    }
+    if let Some(Value::Table(ts)) = e.get_mut("transitions") {
+        for (_, tr) in ts.iter_mut() {
+            if let Some(Value::String(name)) = tr.get_mut("easing") {
+                *name = easing_name(name).to_string();
+            }
+        }
+    }
+    match e.get("type").and_then(Value::as_str) {
+        Some("textlist") => rename(e, "margin", "item_padding"),
+        Some("badges") => rename(e, "margin", "badge_gap"),
+        _ => {}
+    }
+    for nested in NESTED {
+        if let Some(Value::Array(a)) = e.get_mut(nested) {
+            a.iter_mut().filter_map(Value::as_table_mut).for_each(element);
+        }
+    }
+}
+
+/// Most bytes of element tables `patches` copies to upgrade the patches of one file. Past them
+/// each patch is upgraded on its own, without the element it is laid on.
+const PATCH_BASE_BUDGET: usize = 4 << 20;
+
+/// A patch (`[variants.<name>.<view>] <id>` …) is laid over its element's table, and was
+/// written over it in the older form: `padding = [x, y]` over its padding, `fallbacks` after its
+/// `path`, `wrap` beside its `max_lines`. So it is upgraded as part of that table: the patch
+/// becomes what the upgraded element and the upgraded element with the patch laid on differ
+/// by. A patch whose key reaches no element is upgraded on its own.
+fn patches(t: &mut Table) {
+    let mut bases: HashMap<(&str, String), (Table, usize)> = HashMap::new();
+    for view in VIEWS {
+        let named: HashSet<&str> = view_patches(t, view).flat_map(|p| p.keys()).map(String::as_str).collect();
+        let Some(Value::Array(els)) = t.get(view).and_then(|v| v.get("elements")) else { continue };
+        for e in els.iter().filter_map(Value::as_table) {
+            let Some(id) = e.get("id").and_then(Value::as_str).filter(|id| named.contains(id)) else { continue };
+            // Without its nested elements: no rule reads them for their parent, and a patch
+            // that brings its own has them upgraded with it.
+            let own: Table =
+                e.iter().filter(|(k, _)| !NESTED.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let bytes = own.iter().map(|(k, v)| written(k) + size(v)).sum();
+            bases.entry((view, id.to_string())).or_insert((own, bytes));
+        }
+    }
+    let mut copied = 0usize;
+    for entry in patch_entries(t) {
+        for view in VIEWS {
+            let Some(Value::Table(patches)) = entry.get_mut(view) else { continue };
+            for (id, p) in patches.iter_mut() {
+                let Value::Table(p) = p else { continue };
+                let base = bases.get(&(view, id.clone())).filter(|(_, bytes)| {
+                    copied = copied.saturating_add(*bytes);
+                    copied <= PATCH_BASE_BUDGET
+                });
+                *p = upgraded_patch(base.map(|(b, _)| b), p);
+            }
+        }
+    }
+}
+
+fn upgraded_patch(base: Option<&Table>, patch: &Table) -> Table {
+    let mut before = base.cloned().unwrap_or_default();
+    let mut after = before.clone();
+    super::merge_table(&mut after, patch);
+    element(&mut before);
+    element(&mut after);
+    difference(&before, &after)
+}
+
+/// The values that say what a key left out says, for the keys the rules can leave out of a
+/// table they kept before (`wrap = false` laid over `wrap = true`).
+const UNSET: [(&str, &str); 2] = [("overflow", "ellipsis"), ("case", "none")];
+
+/// What a patch must hold for `before` with it laid on (`merge_table`) to read as `after`.
+fn difference(before: &Table, after: &Table) -> Table {
+    let mut out = Table::new();
+    for (k, a) in after {
+        match (before.get(k), a) {
+            (Some(b), a) if b == a => {}
+            (Some(Value::Table(b)), Value::Table(a)) => {
+                out.insert(k.clone(), Value::Table(difference(b, a)));
+            }
+            _ => {
+                out.insert(k.clone(), a.clone());
+            }
+        }
+    }
+    for (k, unset) in UNSET {
+        if before.contains_key(k) && !after.contains_key(k) {
+            out.insert(k.into(), Value::String(unset.into()));
+        }
+    }
+    out
 }
 
 /// `padding = [x, y]`: the same room left and right, and above and below.

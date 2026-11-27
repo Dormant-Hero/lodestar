@@ -61,8 +61,9 @@ became, the older one wins, since it was written over the other; the one excepti
 where the value its kind drew is kept. `[desktop] play_fill` becomes the Play button's control look,
 `[desktop.controls.play] normal.fill`.
 
-Only the main tables of elements are upgraded: a patch (`[variants.<name>.<view>] <id> = { … }`) is merged into
-its element as written, so an older key inside one is named on the Check page there.
+A patch (`[variants.<name>.<view>] <id> = { … }`, and those of screen shapes and console looks) is upgraded
+together with the element it changes, since it was written over that element's older keys: a patch's
+`fallbacks` come after the element's `path`, its `wrap = true` goes with the element's `max_lines`.
 
 Themes made by the Playnite importer are upgraded before they are written, so they are in the current format
 too.
