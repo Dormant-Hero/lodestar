@@ -12,7 +12,7 @@
 //! the numbers, gradients and the desktop's background layers outside them all, so no value or
 //! count past its most reaches the model.
 
-use super::notes::{Note, NoteKind};
+use super::notes::{Note, NoteKind, Notes};
 use std::collections::HashMap;
 use toml::{Table, Value};
 
@@ -100,6 +100,8 @@ pub const BACKGROUND_MASKS: usize = 16;
 pub const TILES: usize = 16_384;
 /// The tallest text drawn, in pixels.
 pub const FONT_PX: f32 = 512.0;
+/// The notes one load, one fill or the Check page lists; past them one note counts the rest.
+pub const NOTES: usize = 1_000;
 /// The elements of one view, nested ones counted, and of the whole theme.
 pub const ELEMENTS_PER_VIEW: usize = 5_000;
 pub const ELEMENTS: usize = 50_000;
@@ -112,7 +114,7 @@ pub const RASTER_BYTES: usize = 64 << 20;
 
 /// Hold the theme table `t` (current format) to the ranges, with a note for each value changed.
 pub(super) fn hold(t: &mut Table) -> Vec<Note> {
-    let mut out = vec![];
+    let mut out = Notes::default();
     cut_strings(t, "", &mut out);
     let mut theme_left = ELEMENTS;
     let mut all: Vec<(String, &mut Value)> = vec![];
@@ -195,7 +197,7 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
     }
     rest.not_finite(t, "");
     rest.stops(t, "");
-    out
+    out.into_vec()
 }
 
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
@@ -208,13 +210,13 @@ const HELD_BY_KIND: [&str; 6] = ["elements", "children", "item_elements", "varia
 const TEXT_STYLES: [&str; 4] = ["style", "item_text_style", "title_style", "fallback_style"];
 
 /// Cut every text in `t` past `STRING_BYTES` at a character boundary.
-fn cut_strings(t: &mut Table, at: &str, out: &mut Vec<Note>) {
+fn cut_strings(t: &mut Table, at: &str, out: &mut Notes) {
     for (k, v) in t.iter_mut() {
         cut_value(v, &format!("{at}{k}"), out);
     }
 }
 
-fn cut_value(v: &mut Value, key: &str, out: &mut Vec<Note>) {
+fn cut_value(v: &mut Value, key: &str, out: &mut Notes) {
     match v {
         Value::String(s) if s.len() > STRING_BYTES => {
             let bytes = s.len();
@@ -233,7 +235,7 @@ fn cut_value(v: &mut Value, key: &str, out: &mut Vec<Note>) {
 
 /// Keep the elements of `els` (and their nested ones, in file order) while the view's and the
 /// theme's counts last; the rest are left out.
-fn keep_elements(key: &str, els: &mut Vec<Value>, view: &mut usize, theme: &mut usize, out: &mut Vec<Note>) {
+fn keep_elements(key: &str, els: &mut Vec<Value>, view: &mut usize, theme: &mut usize, out: &mut Notes) {
     let count = els.len();
     for i in 0..count {
         if *view == 0 || *theme == 0 {
@@ -279,7 +281,7 @@ fn kinds_by_id(view: &'static str, els: &[Value], out: &mut HashMap<(&'static st
 }
 
 /// The elements `els` of a view, `parent` the place of the element holding them.
-fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut Vec<Note>) {
+fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut Notes) {
     for (i, e) in els.iter_mut().enumerate() {
         let Value::Table(e) = e else { continue };
         let own = match e.get("id").and_then(Value::as_str) {
@@ -301,7 +303,7 @@ fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut V
 /// One element's table (or a patch of one), held to the ranges of every `kind` it is drawn as
 /// (an element has one; a patch has the kinds of the elements it is laid on, or its own when it
 /// gives them another).
-fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Vec<Note>) {
+fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Notes) {
     let mut c = Clamp { place: format!("{place}."), out };
     c.not_finite(e, "");
     for kind in kinds {
@@ -357,7 +359,7 @@ fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Vec
 struct Clamp<'a> {
     /// The element's place and a dot, ready for a key.
     place: String,
-    out: &'a mut Vec<Note>,
+    out: &'a mut Notes,
 }
 
 impl Clamp<'_> {

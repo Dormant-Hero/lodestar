@@ -171,6 +171,9 @@ pub fn note_finding(note: &Note) -> Finding {
             Level::Warning,
             format!("{key} is {} KB long: Lodestar uses its first {} KB, and saves those.", bytes >> 10, kept >> 10),
         ),
+        NoteKind::More { count } => {
+            (Level::Warning, format!("…and {count} more notes, not listed here: fix the ones above and check again."))
+        }
     };
     Finding { level, text, at: None }
 }

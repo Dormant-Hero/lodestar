@@ -33,6 +33,58 @@ pub enum NoteKind {
     UnknownName { name: String },
     /// The text was `bytes` long: its first `kept` bytes are used and saved.
     Cut { bytes: usize, kept: usize },
+    /// `count` more notes than a list keeps (`limits::NOTES`) were found and not listed. Its
+    /// key is empty: it is about the whole theme.
+    More { count: usize },
+}
+
+/// Notes as a list keeps them: the first `limits::NOTES`, then a count of the rest in one
+/// `More` note. A theme can come from anyone, and one that makes the same mistake a hundred
+/// thousand times needs a line saying so, not a hundred thousand lines and the memory and the
+/// time they take.
+#[derive(Debug, Default)]
+pub struct Notes {
+    kept: Vec<Note>,
+    more: usize,
+}
+
+impl Notes {
+    pub fn push(&mut self, note: Note) {
+        match note.kind {
+            NoteKind::More { count } => self.more += count,
+            _ if self.kept.len() < super::limits::NOTES => self.kept.push(note),
+            _ => self.more += 1,
+        }
+    }
+
+    pub fn into_vec(self) -> Vec<Note> {
+        let mut out = self.kept;
+        if self.more > 0 {
+            out.push(Note { key: String::new(), kind: NoteKind::More { count: self.more } });
+        }
+        out
+    }
+}
+
+impl Extend<Note> for Notes {
+    fn extend<I: IntoIterator<Item = Note>>(&mut self, notes: I) {
+        for n in notes {
+            self.push(n);
+        }
+    }
+}
+
+impl FromIterator<Note> for Notes {
+    fn from_iter<I: IntoIterator<Item = Note>>(notes: I) -> Notes {
+        let mut out = Notes::default();
+        out.extend(notes);
+        out
+    }
+}
+
+/// How many notes `notes` stands for, the ones a `More` note counts included.
+pub fn count(notes: &[Note]) -> usize {
+    notes.iter().map(|n| if let NoteKind::More { count } = n.kind { count } else { 1 }).sum()
 }
 
 impl ThemeFile {
@@ -44,15 +96,16 @@ impl ThemeFile {
     /// `load` for a table already read: the values loading changed (held to their ranges,
     /// `limits.rs`), then the notes of the model.
     pub fn load_table(t: &toml::Table) -> anyhow::Result<(ThemeFile, Vec<Note>)> {
-        let (file, mut notes) = ThemeFile::read(t)?;
+        let (file, notes) = ThemeFile::read(t)?;
+        let mut notes: Notes = notes.into_iter().collect();
         notes.extend(file.notes());
-        Ok((file, notes))
+        Ok((file, notes.into_vec()))
     }
 
     /// The notes the model shows: they follow it as the creator edits it. The values loading
     /// changed are named only by `load`: the model holds their new values.
     pub fn notes(&self) -> Vec<Note> {
-        let mut out = vec![];
+        let mut out = Notes::default();
         for (place, unread) in self.unread_sections() {
             for (k, u) in unread.iter() {
                 let key = if place.is_empty() { k.clone() } else { format!("{place} {k}") };
@@ -89,7 +142,7 @@ impl ThemeFile {
                 out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::LaterVersion { drawn_as } });
             }
         });
-        out
+        out.into_vec()
     }
 
     /// Every element of every view, nested ones included, with its place as notes name it.
@@ -191,6 +244,24 @@ mod tests {
         assert_eq!(keys, ["[palette] accent", "[games] info/#0.max_lines"]);
         assert!(matches!(&notes[0].kind, NoteKind::Unread { reason } if !reason.is_empty()));
         assert_eq!(file.notes(), notes);
+    }
+
+    #[test]
+    fn a_load_keeps_its_first_notes_and_counts_the_rest() {
+        use crate::theme::model::limits::NOTES;
+        // Each element makes one mistake loading holds (a blur past its range), one fill finds
+        // (a palette name the theme hasn't got) and one the model shows (a value that can't be
+        // read): far more notes than anyone can read.
+        let el = "{ type = \"rect\", blur = 1e9, padding = \"@a\", z = \"x\" },\n";
+        let src = format!("[games]\nelements = [\n{}]\n", el.repeat(5_000));
+        let (file, notes) = ThemeFile::load(&src).unwrap();
+        assert_eq!(file.games.elements.len(), 5_000);
+        assert_eq!(notes.len(), NOTES + 1);
+        assert_eq!(notes[NOTES], Note { key: String::new(), kind: NoteKind::More { count: 15_000 - NOTES } });
+        assert_eq!(count(&notes), 15_000);
+        // The model's own notes are kept the same way.
+        let shown = file.notes();
+        assert_eq!((shown.len(), count(&shown)), (NOTES + 1, 5_000));
     }
 
     #[test]

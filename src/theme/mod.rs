@@ -283,11 +283,9 @@ fn log_notes(key: &str, file: &ThemeFile, notes: &[Note]) {
     for e in views.into_iter().flatten().flat_map(|v| &v.elements) {
         e.for_each_nested(&mut |x| unknown += usize::from(matches!(x, Element::Unknown { .. })));
     }
-    if unknown + notes.len() > 0 {
-        log::warn!(
-            "theme {key}: {unknown} part(s) it can't use and {} note(s) on the creator's Check page",
-            notes.len()
-        );
+    let notes = model::notes::count(notes);
+    if unknown + notes > 0 {
+        log::warn!("theme {key}: {unknown} part(s) it can't use and {notes} note(s) on the creator's Check page");
     }
 }
 

@@ -1417,6 +1417,26 @@ fn the_check_page_names_the_palette_names_the_theme_holds_now() {
 }
 
 #[test]
+fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
+    use crate::theme::model::limits::NOTES;
+    let el = "{ type = \"rect\", blur = 1e9, padding = \"@a\" },\n";
+    let src = format!("[games]\nelements = [\n{}]\n", el.repeat(5_000));
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let more = |d: &Doc| -> Vec<String> {
+        validate::check_doc(d).into_iter().map(|f| f.text).filter(|t| t.contains("more notes")).collect()
+    };
+    let found = validate::check_doc(&d);
+    // What opening held and what the fill finds, each kept to its first notes.
+    assert!(found.len() <= 2 * (NOTES + 1) + 5, "{}", found.len());
+    let expected = format!("…and {} more notes", 5_000 - NOTES);
+    assert_eq!(more(&d).len(), 2, "{:?}", more(&d));
+    assert!(more(&d).iter().all(|t| t.starts_with(&expected)), "{:?}", more(&d));
+    // A change keeps the fill's notes to the same count.
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    assert_eq!(d.filled.len(), NOTES + 1);
+}
+
+#[test]
 fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
     // edit at the next fill, or the save would take the writer's fallback (write.rs).

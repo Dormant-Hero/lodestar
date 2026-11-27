@@ -12,7 +12,7 @@
 //! so no list of them is kept by hand anywhere.
 
 use super::model::limits::{self, Range, Unit};
-use super::model::notes::{Note, NoteKind, element_place};
+use super::model::notes::{Note, NoteKind, Notes, element_place};
 use super::model::{
     Brush, Color, Common, Corners, Element, GridTiles, Palette, Ref, Shadow, Sides, TextStyle, ThemeFile, View,
 };
@@ -22,7 +22,7 @@ use super::model::{
 pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
     let mut f = Fill::new(palette);
     walk(file, &mut f);
-    f.notes
+    f.notes.into_vec()
 }
 
 /// Fill one view's references, for a view a patch may have brought its own into (spec §1.10,
@@ -89,14 +89,14 @@ trait Visit {
 /// Puts each entry's value in, naming the entries the palette hasn't got.
 struct Fill<'a> {
     palette: &'a Palette,
-    notes: Vec<Note>,
+    notes: Notes,
     /// The notes of the shorthand being visited, if one is.
     shorthand: Option<Vec<Note>>,
 }
 
 impl<'a> Fill<'a> {
     fn new(palette: &'a Palette) -> Fill<'a> {
-        Fill { palette, notes: Vec::new(), shorthand: None }
+        Fill { palette, notes: Notes::default(), shorthand: None }
     }
 
     fn note(&mut self, note: Note) {

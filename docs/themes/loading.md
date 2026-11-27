@@ -128,7 +128,8 @@ Lodestar's own artwork. `{theme.user_dir}/…` is kept for a later version and s
 
 A value that would make drawing slow or huge is brought into its range when the theme loads; the Check page names
 the key, the value and the range, and saving writes the new value. A number that isn't finite (`nan`, `inf`)
-leaves its key at the default.
+leaves its key at the default. The Check page lists the first 1,000 of these notes and says how many more there
+are.
 
 | Key | Range |
 |---|---|
