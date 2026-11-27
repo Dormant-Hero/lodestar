@@ -4,7 +4,7 @@
 //! key, `[games] title.gap` for an element's (the element by its id, or by its position, `#2`,
 //! when it has none; a nested one after its parent, `info/title`).
 
-use super::{Element, ThemeFile, View};
+use super::{Case, Columns, Element, Overflow, TextStyle, ThemeFile, Tile, View};
 
 /// One thing about a key of the theme.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +17,9 @@ pub struct Note {
 pub enum NoteKind {
     /// The value couldn't be read: the key keeps its default, and the value is kept in the file.
     Unread { reason: String },
+    /// The value is read and kept, but drawn by a later version of Lodestar: this one draws
+    /// `drawn_as` instead.
+    LaterVersion { drawn_as: &'static str },
 }
 
 impl ThemeFile {
@@ -39,6 +42,9 @@ impl ThemeFile {
         self.each_element(&mut |place, e| {
             for (k, u) in e.common().unread.iter() {
                 out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::Unread { reason: u.reason.clone() } });
+            }
+            for (k, drawn_as) in drawn_later(e) {
+                out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::LaterVersion { drawn_as } });
             }
         });
         out
@@ -74,6 +80,52 @@ impl ThemeFile {
     }
 }
 
+/// The keys of `e` this Lodestar reads but draws as something else, and what it draws.
+fn drawn_later(e: &Element) -> Vec<(String, &'static str)> {
+    let mut out = vec![];
+    match e {
+        Element::Grid { columns: Columns::Fit, .. } => out.push(("columns".into(), "the default number of columns")),
+        Element::Text { overflow: Overflow::Clip | Overflow::Ticker, .. } => {
+            out.push(("overflow".into(), "one line ending in “…”"))
+        }
+        Element::Image { tile: Some(t), .. } if *t != Tile::default() => out.push(("tile".into(), "tile = true")),
+        _ => {}
+    }
+    if let Element::Rect { shadow: Some(_), .. }
+    | Element::Stack { shadow: Some(_), .. }
+    | Element::Image { shadow: Some(_), .. } = e
+    {
+        out.push(("shadow".into(), "no shadow"));
+    }
+    for (key, style) in e.text_styles() {
+        if !matches!(style.case, Case::None | Case::Upper) {
+            out.push((format!("{key}.case"), "the text as it is"));
+        }
+    }
+    out
+}
+
+impl Element {
+    /// The text styles the element holds, by key.
+    pub fn text_styles(&self) -> Vec<(&'static str, &TextStyle)> {
+        match self {
+            Element::Image { fallback_style, .. } => fallback_style.iter().map(|s| ("fallback_style", s)).collect(),
+            Element::Text { style, .. }
+            | Element::TextList { style, .. }
+            | Element::DateTime { style, .. }
+            | Element::Rail { style, .. }
+            | Element::HelpBar { style, .. } => vec![("style", style)],
+            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => {
+                vec![("item_text_style", item_text_style)]
+            }
+            Element::Rows { title_style, item_text_style, .. } => {
+                vec![("title_style", title_style), ("item_text_style", item_text_style)]
+            }
+            _ => vec![],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +139,37 @@ mod tests {
         assert_eq!(keys, ["[palette] accent", "[games] info/#0.max_lines"]);
         assert!(matches!(&notes[0].kind, NoteKind::Unread { reason } if !reason.is_empty()));
         assert_eq!(file.notes(), notes);
+    }
+
+    #[test]
+    fn each_value_a_later_version_draws_is_one_note() {
+        let later = |el: &str| {
+            let (_, notes) = ThemeFile::load(&format!("[[games.elements]]\nid = \"e\"\n{el}")).unwrap();
+            notes
+                .into_iter()
+                .filter(|n| matches!(n.kind, NoteKind::LaterVersion { .. }))
+                .map(|n| n.key)
+                .collect::<Vec<_>>()
+        };
+        for (el, key) in [
+            ("type = \"grid\"\ncolumns = \"fit\"", "[games] e.columns"),
+            ("type = \"rect\"\nshadow = \"#000000\"", "[games] e.shadow"),
+            ("type = \"stack\"\nshadow = \"#000000\"", "[games] e.shadow"),
+            ("type = \"image\"\nshadow = \"#000000\"", "[games] e.shadow"),
+            ("type = \"text\"\noverflow = \"clip\"", "[games] e.overflow"),
+            ("type = \"text\"\noverflow = \"ticker\"", "[games] e.overflow"),
+            ("type = \"text\"\nstyle = { case = \"title\" }", "[games] e.style.case"),
+            ("type = \"image\"\ntile = { size = [8, 8] }", "[games] e.tile"),
+        ] {
+            assert_eq!(later(el), [key], "{el}");
+        }
+        for el in [
+            "type = \"grid\"\ncolumns = 4",
+            "type = \"text\"\nstyle = { case = \"upper\" }",
+            "type = \"image\"\ntile = true",
+            "type = \"text\"\noverflow = \"wrap\"",
+        ] {
+            assert!(later(el).is_empty(), "{el}");
+        }
     }
 }

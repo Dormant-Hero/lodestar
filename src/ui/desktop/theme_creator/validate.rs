@@ -282,6 +282,18 @@ pub fn check(file: &ThemeFile, dir: Option<&Path>) -> Vec<Finding> {
             );
         }
     }
+    for note in file.notes() {
+        if let model::notes::NoteKind::LaterVersion { drawn_as } = note.kind {
+            add(
+                Level::Note,
+                format!(
+                    "{}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}.",
+                    note.key
+                ),
+                None,
+            );
+        }
+    }
     for (set_name, sets) in
         [("variant", &file.variants), ("screen shape", &file.aspects), ("console look", &file.overrides)]
     {
