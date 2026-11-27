@@ -89,10 +89,14 @@ impl<T: RefValue> Ref<T> {
     }
 
     /// The value was changed since the last fill set it: the creator typed one in, so the
-    /// name goes (spec §1.10, "Fill finds the creator's edits"). A change of the link itself
+    /// name goes (spec §1.10, "Fill finds the creator's edits"). A name no fill could resolve
+    /// holds nothing, so any other value there was typed in too. A change of the link itself
     /// (a swatch, "Use the default") changes the name, not only the value, so it isn't this.
     pub(crate) fn edited(&self) -> bool {
-        self.link.as_ref().is_some_and(|l| l.filled.is_some_and(|filled| filled != self.value))
+        self.link.as_ref().is_some_and(|l| match l.filled {
+            Some(filled) => filled != self.value,
+            None => self.value != T::EMPTY,
+        })
     }
 
     /// Keep the value, drop the name ("Unlink").

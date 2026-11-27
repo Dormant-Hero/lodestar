@@ -1304,6 +1304,29 @@ fn a_value_typed_into_a_palette_reference_is_kept_in_every_layer() {
 }
 
 #[test]
+fn a_value_typed_into_a_name_the_palette_hasnt_got_is_kept() {
+    // A typo: no fill gives either key a value, and the author types one in.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\nopacity = \"@fade\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert!(d.change("Type", |f| {
+        let Element::Rect { color: Brush::Solid(c), common, .. } = &mut f.games.elements[0] else { panic!() };
+        c.set(Color::parse("#ff0000").unwrap());
+        common.opacity.set(0.5);
+    }));
+    assert!(d.file.references().is_empty(), "{:?}", d.file.references());
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"#ff0000\"") && text.contains("opacity = 0.5"), "{text}");
+    // The normal writer wrote it: it reads back as the model it was written from.
+    assert_eq!(ThemeFile::parse(&text).unwrap(), d.file);
+    // An unrelated change leaves an unknown name alone: it holds nothing, and nothing was typed.
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    assert!(d.text().unwrap().contains("color = \"@acent\""));
+}
+
+#[test]
 fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
     // edit at the next fill, or the save would take the writer's fallback (write.rs).
