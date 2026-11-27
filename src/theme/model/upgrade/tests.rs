@@ -182,6 +182,16 @@ fn the_controller_flag_is_controller_mode() {
 }
 
 #[test]
+fn a_version_of_one_or_two_numbers_gets_three() {
+    for (was, now) in
+        [("1", "1.0.0"), ("1.2", "1.2.0"), ("1.2.3", "1.2.3"), ("v2 beta", "v2 beta"), ("", ""), ("1.", "1.")]
+    {
+        let t = upgraded(&format!("[theme]\nversion = {was:?}\n"));
+        assert_eq!(t["theme"]["version"].as_str(), Some(now), "{was}");
+    }
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

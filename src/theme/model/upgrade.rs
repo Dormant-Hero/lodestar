@@ -9,7 +9,7 @@
 //! Rules (and `[theme] format`, which marks the result as current). A table that holds an older
 //! key beside the current key for the same idea keeps the older key's value: the importer lays
 //! older keys over a base in the current format to change exactly that.
-//! * `[theme] controller` is `controller_mode`.
+//! * `[theme] controller` is `controller_mode`; a `version` of one or two numbers gets three.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -88,6 +88,23 @@ pub fn upgrade(t: &mut Table) {
 pub fn theme_table(theme: &mut Table) {
     theme.insert("format".into(), Value::Integer(FORMAT.into()));
     rename(theme, "controller", "controller_mode");
+    if let Some(Value::String(v)) = theme.get_mut("version") {
+        *v = three_part_version(v);
+    }
+}
+
+/// "1" → "1.0.0", "1.2" → "1.2.0"; any other text as it is (another launcher's free text).
+fn three_part_version(v: &str) -> String {
+    let parts: Vec<&str> = v.split('.').collect();
+    if parts.len() < 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+        let mut out = parts.join(".");
+        for _ in parts.len()..3 {
+            out.push_str(".0");
+        }
+        out
+    } else {
+        v.to_string()
+    }
 }
 
 /// `old` → `new`: a table holding both keeps the older key's value, written last over a base in
