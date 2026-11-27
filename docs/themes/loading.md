@@ -144,13 +144,14 @@ leaves its key at the default.
 | `blur`, `shadow.blur`, `shadow.spread`, `selected_glow.blur` | 0 to 0.1 of the screen; 0 to 100 points |
 | `selected_scale` | 0.05 to 8 |
 | a gradient's `stops` | at most 64 |
+| `[desktop]` `background_image_layers`, `background_image_masks` | at most 16 each |
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
 | one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
 
 A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
 entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
 and the elements a patch brings count for the screen it reaches, beside that screen's own. A gradient's stops
-and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` and
-the control looks included.
+and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` (its
+background layers and masks too) and the control looks included.
 Elements nest at most 31 deep. While drawing, text is at most 512 pixels tall, a tiled picture draws at most
 16,384 tiles (past them the tiles grow), and a drawing (SVG) is made at most 8,192 pixels a side and 64 MB.

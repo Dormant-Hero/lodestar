@@ -9,8 +9,8 @@
 //!
 //! `hold` runs on the loaded table, before it is read: the elements of every view, the patches
 //! of every variant, screen shape and console look together with the elements they bring, and
-//! the numbers and gradients outside them all, so no value or count past its most reaches the
-//! model.
+//! the numbers, gradients and the desktop's background layers outside them all, so no value or
+//! count past its most reaches the model.
 
 use super::notes::{Note, NoteKind};
 use std::collections::HashMap;
@@ -92,6 +92,10 @@ pub const ROWS: usize = 50;
 pub const BADGE_SLOTS: usize = 32;
 /// The stops of one gradient.
 pub const STOPS: usize = 64;
+/// The desktop's background picture layers and masks: each is drawn over the whole window
+/// every frame.
+pub const BACKGROUND_LAYERS: usize = 16;
+pub const BACKGROUND_MASKS: usize = 16;
 /// The tiles one tiled picture draws; past them the tiles grow.
 pub const TILES: usize = 16_384;
 /// The tallest text drawn, in pixels.
@@ -185,6 +189,10 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
     // The rest of the file: a view's own background and viewbox, `[desktop]` with its control
     // looks, the palette. Only the ranges need a kind, and these keys have none.
     let mut rest = Clamp { place: String::new(), out: &mut out };
+    if let Some(Value::Table(d)) = t.get_mut("desktop") {
+        rest.count(d, "desktop.", "background_image_layers", BACKGROUND_LAYERS);
+        rest.count(d, "desktop.", "background_image_masks", BACKGROUND_MASKS);
+    }
     rest.not_finite(t, "");
     rest.stops(t, "");
     out
@@ -310,12 +318,12 @@ fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Vec
             "rows" => {
                 c.number(e, "max_rows", MAX_ROWS);
                 c.number(e, "row_items", ROW_ITEMS);
-                c.count(e, "rows", ROWS);
+                c.count(e, "", "rows", ROWS);
             }
             "badges" => {
                 c.number(e, "lines", BADGE_LINES);
                 c.number(e, "per_line", BADGES_PER_LINE);
-                c.count(e, "slots", BADGE_SLOTS);
+                c.count(e, "", "slots", BADGE_SLOTS);
             }
             "textlist" => c.number(e, "row_height", ROW_HEIGHT),
             "text" => c.number(e, "max_lines", MAX_LINES),
@@ -384,19 +392,20 @@ impl Clamp<'_> {
         self.note(key, NoteKind::Clamped { value, range, entry: None });
     }
 
-    /// Keep the first `most` entries of the list at `key`.
-    fn count(&mut self, t: &mut Table, key: &str, most: usize) {
+    /// Keep the first `most` entries of the list at `key` of `t` (`at`: the path to `t`).
+    fn count(&mut self, t: &mut Table, at: &str, key: &str, most: usize) {
         if let Some(Value::Array(a)) = t.get_mut(key)
             && a.len() > most
         {
             let count = a.len();
             a.truncate(most);
-            self.note(key, NoteKind::Trimmed { count, kept: most });
+            self.note(&format!("{at}{key}"), NoteKind::Trimmed { count, kept: most });
         }
     }
 
-    /// Every gradient's stops in `t` and the tables below it (not the elements of a view or a
-    /// box, nor the patch sets: those are held with the kind of their element).
+    /// Every gradient's stops in `t` and the tables below it, lists of tables included (not the
+    /// elements of a view or a box, nor the patch sets: those are held with the kind of their
+    /// element).
     fn stops(&mut self, t: &mut Table, at: &str) {
         for (k, v) in t.iter_mut() {
             if HELD_BY_KIND.contains(&k.as_str()) {
@@ -409,6 +418,13 @@ impl Clamp<'_> {
                     self.note(&format!("{at}{k}"), NoteKind::Trimmed { count, kept: STOPS });
                 }
                 Value::Table(sub) => self.stops(sub, &format!("{at}{k}.")),
+                Value::Array(a) => {
+                    for (i, v) in a.iter_mut().enumerate() {
+                        if let Value::Table(sub) = v {
+                            self.stops(sub, &format!("{at}{k}[{i}]."));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -751,5 +767,36 @@ mod tests {
         assert_eq!(stops_of(f.desktop.window_gradient.as_ref()), STOPS);
         assert_eq!(f.games.viewbox, None);
         assert_eq!(f.desktop.panel_opacity, crate::theme::DesktopStyle::default().panel_opacity);
+    }
+
+    #[test]
+    fn the_desktop_keeps_its_first_background_layers_and_masks_and_their_stops() {
+        // Each layer and mask is drawn over the whole window every frame.
+        let stops = (0..60_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 6e4)).collect::<Vec<_>>().join(",");
+        let layers = "\"#00000010\", ".repeat(1_000);
+        let masks = "{ stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]] }, ".repeat(1_000);
+        let src = format!(
+            "[desktop]\nbackground_image_layers = [{{ stops = [{stops}] }}, {layers}]\n\
+             background_image_masks = [{{ stops = [{stops}] }}, {masks}]\n"
+        );
+        let (f, notes) = limited(&src);
+        let mut keys: Vec<(&str, &NoteKind)> = notes.iter().map(|n| (n.key.as_str(), &n.kind)).collect();
+        keys.sort_by_key(|(k, _)| *k);
+        assert_eq!(
+            keys,
+            [
+                ("desktop.background_image_layers", &NoteKind::Trimmed { count: 1_001, kept: BACKGROUND_LAYERS }),
+                ("desktop.background_image_layers[0].stops", &NoteKind::Trimmed { count: 60_000, kept: STOPS }),
+                ("desktop.background_image_masks", &NoteKind::Trimmed { count: 1_001, kept: BACKGROUND_MASKS }),
+                ("desktop.background_image_masks[0].stops", &NoteKind::Trimmed { count: 60_000, kept: STOPS }),
+            ]
+        );
+        let d = &f.desktop;
+        assert_eq!(
+            (d.background_image_layers.len(), d.background_image_masks.len()),
+            (BACKGROUND_LAYERS, BACKGROUND_MASKS)
+        );
+        assert!(matches!(&d.background_image_layers[0], crate::theme::Brush::Gradient(g) if g.stops.len() == STOPS));
+        assert_eq!(d.background_image_masks[0].stops.len(), STOPS);
     }
 }
