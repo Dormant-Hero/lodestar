@@ -70,7 +70,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
     assert!(rep.layout.is_empty());
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
     assert_eq!(f.theme.origin, "playnite");
-    assert!(!f.theme.controller, "desktop themes aren't offered for controller mode");
+    assert!(!f.theme.controller_mode, "desktop themes aren't offered for controller mode");
     let p = &f.palette;
     assert_eq!(p.text, c("#f0f4f8"));
     assert_eq!(p.text_dim, c("#8899aa"));
@@ -212,7 +212,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     assert_eq!(rep.suggested, Some(Family::Translated));
     assert_eq!(rep.layout, "Top Bar");
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
-    assert!(f.theme.controller);
+    assert!(f.theme.controller_mode);
     assert_eq!(f.theme.origin, "playnite");
     assert_eq!(f.palette.text, c("#fafafa"));
     assert_eq!(f.palette.accent, c("#e63946"));

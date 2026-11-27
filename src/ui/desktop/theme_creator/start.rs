@@ -27,7 +27,7 @@ pub struct Start {
 }
 
 fn user_themes(st: &AppState) -> Vec<ThemeInfo> {
-    st.themes.list().iter().filter(|i| i.dir.is_some() && i.meta.controller).cloned().collect()
+    st.themes.list().iter().filter(|i| i.dir.is_some() && i.meta.controller_mode).cloned().collect()
 }
 
 pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &egui::FontFamily) {

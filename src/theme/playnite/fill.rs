@@ -554,7 +554,7 @@ fn controller_file(family: Family, base: &ThemeFile, classic: &ThemeFile, inp: &
     file.theme.version = inp.version.clone();
     file.theme.description = inp.description.clone();
     file.theme.origin = "playnite".into();
-    file.theme.controller = true;
+    file.theme.controller_mode = true;
     // Playnite Fullscreen opens on its game list (filter presets are a menu away): so does the
     // Classic grid of an import. (The built-in Top Bar keeps Lodestar's collections.)
     if family == Family::Classic {
@@ -1067,7 +1067,7 @@ pub(crate) fn desktop(look: &PlayniteLook, inp: &Inputs, notes: &mut Notes) -> a
     file.theme.version = inp.version.clone();
     file.theme.description = inp.description.clone();
     file.theme.origin = "playnite".into();
-    file.theme.controller = false;
+    file.theme.controller_mode = false;
     file.palette = inp.palette.clone();
     if let Some(f) = &inp.fonts {
         f.apply(&mut file.fonts);

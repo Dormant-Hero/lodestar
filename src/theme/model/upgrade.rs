@@ -6,7 +6,10 @@
 //! the creator's next save writes the current form. Every rule rewrites only older keys, so a
 //! current file passes through unchanged.
 //!
-//! Rules (and `[theme] format`, which marks the result as current):
+//! Rules (and `[theme] format`, which marks the result as current). A table that holds an older
+//! key beside the current key for the same idea keeps the older key's value: the importer lays
+//! older keys over a base in the current format to change exactly that.
+//! * `[theme] controller` is `controller_mode`.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -84,6 +87,15 @@ pub fn upgrade(t: &mut Table) {
 /// The rules for `[theme]` alone, which the theme lists read without the rest of the file.
 pub fn theme_table(theme: &mut Table) {
     theme.insert("format".into(), Value::Integer(FORMAT.into()));
+    rename(theme, "controller", "controller_mode");
+}
+
+/// `old` → `new`: a table holding both keeps the older key's value, written last over a base in
+/// the current format (the importer's tables) to change exactly that.
+fn rename(t: &mut Table, old: &str, new: &str) {
+    if let Some(v) = t.remove(old) {
+        t.insert(new.into(), v);
+    }
 }
 
 /// What the id rule learnt about one view: the ids it had before, and the ids of its top-level

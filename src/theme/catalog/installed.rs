@@ -106,7 +106,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
                 author: i.meta.author.clone(),
                 version: i.meta.version.clone(),
                 description: i.meta.description.clone(),
-                controller: i.meta.controller,
+                controller: i.meta.controller_mode,
                 dir: i.dir.clone(),
                 from,
                 swatch: swatch_of(&palette),

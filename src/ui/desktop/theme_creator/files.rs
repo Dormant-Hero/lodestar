@@ -97,7 +97,7 @@ pub fn create(themes_dir: &Path, template: &Template, name: &str, author: &str) 
         file.theme.origin = "lodestar".into();
         // A copy is a theme of its own: it must never share the original's stored choices.
         file.theme.id.clear();
-        file.theme.controller = true;
+        file.theme.controller_mode = true;
         if !based_on.is_empty() {
             file.theme.description = format!("Based on “{based_on}”.");
         }

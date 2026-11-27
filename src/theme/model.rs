@@ -256,8 +256,8 @@ pub struct ThemeMeta {
     pub origin: String,
     /// Aspect ratio the layout was designed for (width / height). Informational.
     pub aspect: f32,
-    /// Whether the theme defines controller-mode views (desktop-only themes just set a palette).
-    pub controller: bool,
+    /// Whether the theme is offered in controller mode (desktop-only themes just set a palette).
+    pub controller_mode: bool,
     /// Where controller mode opens when the theme has no `[home]` view: "" = the collections,
     /// "games" = straight into the All games list (Playnite Fullscreen's main screen; B still
     /// goes to the collections).
@@ -315,7 +315,7 @@ impl Default for ThemeMeta {
             description: String::new(),
             origin: "lodestar".into(),
             aspect: 16.0 / 9.0,
-            controller: true,
+            controller_mode: true,
             start: String::new(),
             id: String::new(),
             summary: String::new(),

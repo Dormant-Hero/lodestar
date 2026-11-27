@@ -93,6 +93,19 @@ fn the_header_reads_an_older_file_and_skips_what_it_cant_read() {
 }
 
 #[test]
+fn a_desktop_only_theme_is_kept_out_of_controller_mode_by_its_header() {
+    // What 0.18's importer and a format 2 build wrote for a desktop theme.
+    for src in
+        ["[theme]\nname = \"D\"\ncontroller = false\n", "[theme]\nname = \"D\"\nformat = 2\ncontroller = false\n"]
+    {
+        let meta = header(src).unwrap();
+        assert!(!meta.controller_mode, "{src}");
+        assert!(meta.unread.is_empty(), "{src}: {:?}", meta.unread);
+    }
+    assert!(header("[theme]\nname = \"C\"\n").unwrap().controller_mode);
+}
+
+#[test]
 fn a_table_built_elsewhere_is_held_to_the_depth_limit_too() {
     let mut v = toml::Value::Integer(1);
     for _ in 0..70 {

@@ -10,7 +10,7 @@ fn view() -> String {
 const VIEW_HEAD: &str = r##"[theme]
 aspect = 1.7777778
 author = ""
-controller = true
+controller_mode = true
 description = ""
 "##;
 

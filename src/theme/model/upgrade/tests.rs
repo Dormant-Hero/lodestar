@@ -170,6 +170,18 @@ fn a_marker_that_is_no_number_or_an_older_one_means_an_older_file() {
 }
 
 #[test]
+fn the_controller_flag_is_controller_mode() {
+    let theme = |src: &str| upgraded(src)["theme"].as_table().unwrap().clone();
+    let t = theme("[theme]\ncontroller = false\n");
+    assert_eq!((t.get("controller"), t["controller_mode"].as_bool()), (None, Some(false)));
+    // Both in one table: the older key was written over the newer one.
+    let t = theme("[theme]\ncontroller_mode = true\ncontroller = false\n");
+    assert_eq!((t.get("controller"), t["controller_mode"].as_bool()), (None, Some(false)));
+    let t = theme("[theme]\ncontroller_mode = false\n");
+    assert_eq!(t["controller_mode"].as_bool(), Some(false));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(
