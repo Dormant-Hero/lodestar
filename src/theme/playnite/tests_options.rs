@@ -131,6 +131,45 @@ fn options_are_offered_applied_and_kept() {
 }
 
 #[test]
+fn a_kept_copy_that_is_a_link_is_never_read() {
+    // A folder copied in by hand can carry its kept copy as a link to any folder (relative
+    // links survive a copy). The rebuild must not import what it points at.
+    let src = tempfile::tempdir().unwrap();
+    let themes = crate::theme::TempThemes::new();
+    theme(src.path());
+    let rep = import(src.path(), themes.path()).unwrap();
+    drop(src);
+    let private = tempfile::tempdir().unwrap();
+    theme(private.path());
+    write(private.path(), "Constants.xaml", dict(r##"<Color x:Key="GlyphColor">#FF102030</Color>"##).as_bytes());
+    let kept = rep.dir.join(options::SNAPSHOT);
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::os::unix::fs::symlink(private.path(), &kept).unwrap();
+    let e = apply_options(themes.path(), &rep.key, &BTreeMap::new()).unwrap_err();
+    assert!(format!("{e:#}").contains("import the theme again"), "{e:#}");
+    assert!(refresh_option_effects(themes.path(), &rep.key).is_err());
+    assert_eq!(accent(&rep.dir), Color([0x2a, 0x9d, 0x8f, 255]), "nothing was imported from the link");
+}
+
+#[test]
+fn a_folder_linked_inside_a_kept_copy_is_never_linked_into_the_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join(options::SNAPSHOT);
+    write(&kept, "theme.yaml", b"Name: Kept\n");
+    write(&kept, "Fonts/own.ttf", b"own");
+    let private = tempfile::tempdir().unwrap();
+    write(private.path(), "secret.ttf", b"private");
+    std::os::unix::fs::symlink(private.path(), kept.join("Linked")).unwrap();
+    let source = Source::open(&kept).unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    assert!(!source.put("Linked/secret.ttf", &out.join("secret.ttf"), 1 << 20));
+    assert!(!out.join("secret.ttf").exists());
+    assert!(source.put("Fonts/own.ttf", &out.join("own.ttf"), 1 << 20));
+    assert_eq!(std::fs::read(out.join("own.ttf")).unwrap(), b"own");
+}
+
+#[test]
 fn themes_without_options_keep_no_copy() {
     let src = tempfile::tempdir().unwrap();
     let themes = crate::theme::TempThemes::new();

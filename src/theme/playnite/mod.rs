@@ -248,8 +248,10 @@ pub fn apply_options(themes_dir: &Path, key: &str, values: &BTreeMap<String, Str
     let dir = themes_dir.join(key);
     let rec: ImportReport =
         toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
-    let kept = dir.join(options::SNAPSHOT);
-    let src = if kept.join("theme.yaml").is_file() { kept } else { PathBuf::from(&rec.source) };
+    let src = match options::kept_copy(&dir).filter(|k| k.join("theme.yaml").is_file()) {
+        Some(kept) => kept,
+        None => PathBuf::from(&rec.source),
+    };
     if !src.exists() {
         anyhow::bail!("the theme's files aren't there any more; import the theme again");
     }
@@ -284,7 +286,9 @@ pub fn refresh_option_effects(themes_dir: &Path, key: &str) -> anyhow::Result<bo
     let old: options::OptionsSpec = toml::from_str(&old_text)?;
     let rec: ImportReport =
         toml::from_str(&crate::theme::load::read_text(&dir, RECORD, crate::theme::load::RECORD_LIMIT)?)?;
-    let source = Source::open(&dir.join(options::SNAPSHOT))?;
+    let kept = options::kept_copy(&dir)
+        .ok_or_else(|| anyhow::anyhow!("the theme's kept files aren't there; import the theme again"))?;
+    let source = Source::open(&kept)?;
     let Some((spec, _)) = options::prepare(&source, rec.mode, &old.values, None) else { return Ok(false) };
     let changed = spec.options.iter().map(|o| o.effect).ne(old.options.iter().map(|o| o.effect));
     if !changed {
@@ -320,7 +324,7 @@ fn import_inner(
 ) -> anyhow::Result<ImportReport> {
     let source = Source::open(src)?;
     // Re-applying options reads the theme's copy kept inside the imported theme.
-    let from_kept = matches!(&source, Source::Dir(d) if d.file_name().is_some_and(|n| n == options::SNAPSHOT));
+    let from_kept = matches!(&source, Source::Dir(d) if d.parent().and_then(options::kept_copy).as_ref() == Some(d));
     let files = source.files();
     let manifest = source.read_text("theme.yaml", source::YAML_LIMIT).map(|t| parse_manifest(&t)).unwrap_or_default();
     let get = |k: &str| {
