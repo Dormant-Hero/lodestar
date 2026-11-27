@@ -1044,13 +1044,25 @@ fn sharing_details_are_checked_and_suggested() {
 }
 
 #[test]
-fn a_light_scheme_recolours_a_dark_theme() {
+fn a_light_scheme_recolours_what_a_theme_takes_from_its_palette() {
     let (_, src) = builtin::SOURCES[0];
     let mut f = ThemeFile::parse(src).unwrap();
     f.color_schemes.insert("light".into(), super::pages::light_scheme(&f.palette));
+    // A key that names a palette entry follows the scheme; a colour written out stays.
+    let rect = ThemeFile::parse("[[games.elements]]\ntype = \"rect\"\ncolor = \"@surface\"\n").unwrap();
+    f.games.elements.push(rect.games.elements[0].clone());
+    // The element came from a file of its own, so this theme is filled again (as the creator's
+    // every change is) before its colours mean anything here.
+    crate::theme::fill::load(&mut f);
     let l = f.with_color_scheme("light");
     assert!(!l.palette.dark);
-    assert_ne!(l.games, f.games, "element colours that were palette colours follow");
+    assert_ne!(l.palette.surface, f.palette.surface);
+    let paint = |f: &ThemeFile| match f.games.elements.last().expect("the rect") {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&l), l.palette.surface);
+    assert_eq!(paint(&f), f.palette.surface);
     assert_eq!(ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap(), f);
 }
 

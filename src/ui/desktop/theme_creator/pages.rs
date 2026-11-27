@@ -254,14 +254,9 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     heading(ui, "Palette", pal);
     note(
         ui,
-        "The theme's colours. Controller-mode menus and the desktop use them too. Elements drawn in a palette colour follow it when it changes.",
+        "The theme's colours. Controller-mode menus and the desktop use them too. Every key written as “@accent” and the like follows the colour it names.",
         pal,
     );
-    let follow_id = egui::Id::unique("ls_creator_follow");
-    let mut follow: bool = ui.data(|m| m.get_temp(follow_id)).unwrap_or(true);
-    if ui.checkbox(&mut follow, "Elements in a palette colour change with it").changed() {
-        ui.data_mut(|m| m.insert_temp(follow_id, follow));
-    }
     let p = doc.file.palette.clone();
     let mut np = p.clone();
     ui.checkbox(&mut np.dark, "Dark theme");
@@ -295,21 +290,9 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             .or_else(|| ui.ctx().memory(|m| m.focused()))
             .map(|i| format!("{i:?}"))
             .unwrap_or_default();
-        doc.change_merged(&format!("pal{tag}"), "Change the palette", |f| {
-            if follow {
-                let mut patch = toml::Table::new();
-                if let Ok(toml::Value::Table(t)) = toml::Value::try_from(&np) {
-                    patch = t;
-                }
-                if let Ok(n) = f.recolored(&patch, &Default::default()) {
-                    let schemes = std::mem::take(&mut f.color_schemes);
-                    *f = n;
-                    f.color_schemes = schemes;
-                    return;
-                }
-            }
-            f.palette = np;
-        });
+        // Every key that names one of these colours follows it: the fill after the change
+        // (doc.rs) puts the new value in.
+        doc.change_merged(&format!("pal{tag}"), "Change the palette", |f| f.palette = np);
     }
     heading(ui, "Colour schemes", pal);
     note(

@@ -59,6 +59,12 @@ impl ThemeFile {
                 out.push(Note { key, kind: NoteKind::Unread { reason: u.reason.clone() } });
             }
         }
+        for (key, scheme) in &self.color_schemes {
+            if scheme.extra.contains_key("swap") {
+                let reason = "a scheme recolours by palette name now: a key follows it where the theme writes “@name”";
+                out.push(Note { key: format!("[color_schemes.{key}] swap"), kind: NoteKind::Unused { reason } });
+            }
+        }
         for name in self.palette.extra.keys().filter(|n| !super::is_entry_name(n)) {
             let reason = "a palette name a key can ask for holds letters, numbers and “_”";
             out.push(Note { key: format!("[palette] {name}"), kind: NoteKind::Unused { reason } });
