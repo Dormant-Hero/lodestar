@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::within;
-use crate::theme::model::{Element, ThemeFile};
+use crate::theme::model::{Element, Ref, ThemeFile};
 
 fn upgraded(src: &str) -> Table {
     let mut t: Table = toml::from_str(src).unwrap();
@@ -295,8 +295,8 @@ fn the_text_lists_and_the_badges_margins_have_names_of_their_own() {
     let f = ThemeFile::parse(src).unwrap();
     match (&f.games.elements[0], &f.games.elements[1]) {
         (Element::TextList { item_padding, common: a, .. }, Element::Badges { badge_gap, common: b, .. }) => {
-            assert_eq!((*item_padding, *badge_gap), (0.02, [0.01, 0.02]));
-            assert_eq!((a.margin, b.margin), (None, None));
+            assert_eq!((item_padding.get(), badge_gap.each_ref().map(Ref::get)), (0.02, [0.01, 0.02]));
+            assert_eq!((&a.margin, &b.margin), (&None, &None));
         }
         e => panic!("{e:?}"),
     }

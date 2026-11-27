@@ -311,7 +311,12 @@ pub fn unique_name(els: &[Element], base: &str) -> String {
 }
 
 fn style(font: Option<&str>, size: f32, color: Color) -> TextStyle {
-    TextStyle { font: font.map(str::to_string), font_size: size, color: Ref::new(color), ..Default::default() }
+    TextStyle {
+        font: font.map(str::to_string),
+        font_size: Ref::new(size),
+        color: Ref::new(color),
+        ..Default::default()
+    }
 }
 
 /// A new element of `kind` for a view, placed and styled to look right straight away
@@ -327,7 +332,13 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
     let title_text = if games { "{game.name}" } else { "{collection.name}" };
     match kind {
         Kind::Backdrop => Element::Image {
-            common: Common { z: 0.0, blur: 0.02, opacity: 0.6, fade_ms: Some(350), ..common([0.0, 0.0], [1.0, 1.0]) },
+            common: Common {
+                z: 0.0,
+                blur: Ref::new(0.02),
+                opacity: Ref::new(0.6),
+                fade_ms: Some(350),
+                ..common([0.0, 0.0], [1.0, 1.0])
+            },
             path: Chain(vec![art.into(), cover.into()]),
             fit: Fit::Cover,
             tint: None,
@@ -499,7 +510,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             },
             columns: Columns::Count(6),
             item_aspect: 1.5,
-            spacing: 0.02,
+            spacing: Ref::new(0.02),
             item_image: Chain::one(if games { "{art.cover}" } else { "{collection.cover}" }),
             item_text: title_text.into(),
             item_text_style: style(None, 0.022, pal.text),
@@ -522,10 +533,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             selector_color: Some(Brush::solid(pal.accent)),
             selector_image: None,
             row_height: 1.6,
-            item_padding: 0.01,
+            item_padding: Ref::new(0.01),
             favorite_color: None,
             selector_width: None,
-            selector_offset: 0.0,
+            selector_offset: Ref::new(0.0),
             selected_background: None,
             selected_background_margins: None,
         },
@@ -539,8 +550,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             max_rows: 6,
             row_items: 30,
             item_size: [0.1, 0.24],
-            spacing: 0.012,
-            row_spacing: 0.03,
+            spacing: Ref::new(0.012),
+            row_spacing: Ref::new(0.03),
             title: "{collection.name}".into(),
             title_style: style(Some("bold"), 0.026, pal.text),
             item_image: Chain::one("{art.cover}"),
@@ -563,7 +574,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Stack => Element::Stack {
             common: common([0.05, 0.3], [0.4, 0.0]),
             direction: Direction::Vertical,
-            gap: 0.012,
+            gap: Ref::new(0.012),
             align: StackAlign::Start,
             justify: StackAlign::Start,
             children: vec![
@@ -587,7 +598,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             background: None,
             border_color: None,
             border_width: Sides::default(),
-            max_width: 0.0,
+            max_width: Ref::new(0.0),
             shadow: None,
         },
         Kind::Rating => Element::Rating {
@@ -631,7 +642,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             column: false,
             lines: 1,
             per_line: 4,
-            badge_gap: [0.006, 0.0],
+            badge_gap: [Ref::new(0.006), Ref::new(0.0)],
             align: Align::Left,
             icons: Default::default(),
             color: None,

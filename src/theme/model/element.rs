@@ -158,7 +158,7 @@ pub enum Element {
         item_aspect: f32,
         /// Gap between items, fraction of screen height.
         #[serde(default = "default_spacing")]
-        spacing: f32,
+        spacing: Ref<f32>,
         #[serde(default)]
         item_image: Chain,
         #[serde(default = "default_item_text")]
@@ -202,18 +202,18 @@ pub enum Element {
         row_height: f32,
         /// Horizontal room inside rows, fraction of screen width.
         #[serde(default)]
-        item_padding: f32,
+        item_padding: Ref<f32>,
         /// Text colour for favourites; None = style.color.
         #[serde(default)]
         favorite_color: Option<Ref<Color>>,
         /// Selector width, fraction of screen width (None = the whole row). A small value
         /// gives a thin side marker.
         #[serde(default)]
-        selector_width: Option<f32>,
+        selector_width: Option<Ref<f32>>,
         /// Selector x offset from the list's left edge, fraction of screen width
         /// (`selectorHorizontalOffset`).
         #[serde(default)]
-        selector_offset: f32,
+        selector_offset: Ref<f32>,
         /// A box behind the selected row's text, drawn over the selector bar, with the
         /// selector's `corner_radius`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,10 +308,10 @@ pub enum Element {
         item_size: [f32; 2],
         /// Gap between items, fraction of screen width.
         #[serde(default = "default_spacing")]
-        spacing: f32,
+        spacing: Ref<f32>,
         /// Gap between rows (below a row's items), fraction of screen height.
         #[serde(default = "default_spacing")]
-        row_spacing: f32,
+        row_spacing: Ref<f32>,
         /// Row heading, e.g. "{collection.name}" ("" = none).
         #[serde(default = "default_row_title")]
         title: String,
@@ -352,7 +352,7 @@ pub enum Element {
         per_line: u32,
         /// Gap between badges [x, y], fractions of the screen.
         #[serde(default)]
-        badge_gap: [f32; 2],
+        badge_gap: [Ref<f32>; 2],
         /// `Right`: rows start at the right edge.
         #[serde(default)]
         align: Align,
@@ -381,7 +381,7 @@ pub enum Element {
         #[serde(default)]
         direction: Direction,
         #[serde(default)]
-        gap: f32,
+        gap: Ref<f32>,
         #[serde(default)]
         align: StackAlign,
         #[serde(default = "stack_start")]
@@ -398,8 +398,8 @@ pub enum Element {
         /// A horizontal stack without a width: the most it may take (fraction of the screen
         /// width; 0 = no limit). Wider children have their text drawn smaller until they fit,
         /// so a row of tabs never runs into what sits beside it.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        max_width: f32,
+        #[serde(default, skip_serializing_if = "super::is_ref_zero")]
+        max_width: Ref<f32>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shadow: Option<Shadow>,
@@ -422,9 +422,9 @@ pub enum Element {
         /// Room between hints and between a button and its label, fractions of the screen
         /// width (None = 1.5 and 0.45 times the font size).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        entry_spacing: Option<f32>,
+        entry_spacing: Option<Ref<f32>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        label_spacing: Option<f32>,
+        label_spacing: Option<Ref<f32>>,
         /// Button height as a multiple of the font size (None = 1.35).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button_scale: Option<f32>,
@@ -636,8 +636,8 @@ impl Columns {
 fn default_item_aspect() -> f32 {
     1.5
 }
-fn default_spacing() -> f32 {
-    0.02
+fn default_spacing() -> Ref<f32> {
+    Ref::new(0.02)
 }
 fn default_row_height() -> f32 {
     1.5

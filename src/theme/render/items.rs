@@ -159,7 +159,7 @@ impl Renderer {
         }
         let sh = f.sh();
         let scale = (rect.height() / spec.base_h.max(1.0)).clamp(0.3, 3.0);
-        let px = (spec.style.font_size * sh * f.ts * scale * 0.8).max(6.0);
+        let px = (spec.style.font_size.get() * sh * f.ts * scale * 0.8).max(6.0);
         let fam = f.fonts.family(f.theme, spec.style.font.as_deref());
         let pad = vec2(px * 0.8, px * 0.6);
         let mut style = spec.style.clone();
@@ -169,7 +169,7 @@ impl Renderer {
             layout(&f.painter, text.trim(), fam.clone(), px, color, &style, Some(rect.width() - pad.x * 2.0), Some(1));
         let sub = spec.subtext.map(|s| b.resolve(s, false)).filter(|s| !s.trim().is_empty());
         let sub_g = sub.map(|s| {
-            let st2 = TextStyle { case: Case::None, letter_spacing: 0.0, ..style.clone() };
+            let st2 = TextStyle { case: Case::None, letter_spacing: Ref::new(0.0), ..style.clone() };
             layout(
                 &f.painter,
                 s.trim(),
@@ -237,7 +237,7 @@ impl Renderer {
         }
         let sh = f.sh();
         let scale = (rect.height() / spec.base_h.max(1.0)).clamp(0.3, 3.0);
-        let mut px = (spec.style.font_size * sh * f.ts * scale).max(6.0);
+        let mut px = (spec.style.font_size.get() * sh * f.ts * scale).max(6.0);
         let fam = f.fonts.family(f.theme, spec.style.font.as_deref());
         let color = fade(spec.style.color.get().to_egui(), alpha);
         let pad = rect.width() * 0.08;
@@ -252,7 +252,7 @@ impl Renderer {
         let base_px = px;
         let min_px = (base_px * 0.4).max(sh * 0.018).min(base_px);
         let lay = |px: f32| {
-            let rows = ((room / line_height(px, style.line_spacing)).floor() as u32).clamp(1, 3);
+            let rows = ((room / line_height(px, style.line_spacing.get())).floor() as u32).clamp(1, 3);
             layout(&f.painter, text.trim(), fam.clone(), px, color, &style, Some(inner.width()), Some(rows))
         };
         // Rows may only break between words: the font must be small enough for the longest
@@ -290,7 +290,7 @@ impl Renderer {
                     let short = elide_words(text.trim(), inner.width(), |w| {
                         layout(&f.painter, w, fam.clone(), px, color, &style, None, None).size().x
                     });
-                    let rows = ((room / line_height(px, style.line_spacing)).floor() as u32).clamp(1, 3);
+                    let rows = ((room / line_height(px, style.line_spacing.get())).floor() as u32).clamp(1, 3);
                     layout(&f.painter, &short, fam.clone(), px, color, &style, Some(inner.width()), Some(rows))
                 } else {
                     lay(px)
@@ -301,7 +301,7 @@ impl Renderer {
         let sub_g = sub.map(|s| {
             let mut st2 = style.clone();
             st2.case = Case::None;
-            st2.letter_spacing = 0.0;
+            st2.letter_spacing.set(0.0);
             layout(&f.painter, s.trim(), fam, px * 0.55, fade(color, 0.7), &st2, Some(inner.width()), Some(1))
         });
         let gap = px * 0.35;
@@ -346,7 +346,7 @@ impl Renderer {
             self.draw_item(f, rect, b, spec, alpha, focus, 0.0);
             return;
         };
-        let radius = t.corner_radius.top_left * f.sh();
+        let radius = t.corner_radius.top_left.get() * f.sh();
         let selector = (focus > 0.01 && (t.selector_image.is_some() || t.selector_color.is_some())).then_some((
             t.selector_image.as_deref(),
             t.selector_color.as_ref().map(Brush::average),

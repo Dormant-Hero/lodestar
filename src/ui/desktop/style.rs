@@ -161,7 +161,7 @@ impl RowLook {
             sel_text: r.selected_text.as_ref().map_or(own.sel_text, |c| c.get().to_egui()),
             text: r.text.as_ref().map_or(own.text, |c| c.get().to_egui()),
             text_uninstalled: r.text_uninstalled.as_ref().map_or(own.text_uninstalled, |c| c.get().to_egui()),
-            radius: r.corner_radius.map(|c| crate::theme::radius_u8(c.top_left)),
+            radius: r.corner_radius.as_ref().map(|c| crate::theme::radius_u8(c.top_left.get())),
             selected_wins: true,
         }
     }

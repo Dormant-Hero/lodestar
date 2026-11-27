@@ -40,9 +40,60 @@ pub fn pct(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> eg
     r
 }
 
+/// `pct` for a number that may follow a palette entry: the value is shown and edited, the name
+/// stays, and the next fill decides whether the edit unlinks it (spec §1.10).
+pub fn pct_ref(ui: &mut Ui, v: &mut Ref<f32>, range: std::ops::RangeInclusive<f32>) -> egui::Response {
+    let mut one = v.get();
+    let r = pct(ui, &mut one, range);
+    if r.changed() {
+        v.set(one);
+    }
+    r
+}
+
+/// `num` for one of those.
+pub fn num_ref(
+    ui: &mut Ui,
+    v: &mut Ref<f32>,
+    speed: f64,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+) -> egui::Response {
+    let mut one = v.get();
+    let r = num(ui, &mut one, speed, range, decimals);
+    if r.changed() {
+        v.set(one);
+    }
+    r
+}
+
+/// `opt_num` for one of those.
+pub fn opt_num_ref(
+    ui: &mut Ui,
+    v: &mut Option<Ref<f32>>,
+    default: f32,
+    percent: bool,
+    range: std::ops::RangeInclusive<f32>,
+    pal: &Pal,
+) -> bool {
+    let mut one = v.as_ref().map(Ref::get);
+    let changed = opt_num(ui, &mut one, default, percent, range, pal);
+    if changed {
+        *v = match (one, v.take()) {
+            (Some(x), Some(mut r)) => {
+                r.set(x);
+                Some(r)
+            }
+            (Some(x), None) => Some(Ref::new(x)),
+            (None, _) => None,
+        };
+    }
+    changed
+}
+
 /// One radius for every corner, as a percentage (`pct`); 0 leaves the kind's square corners.
 pub fn pct_corners(ui: &mut Ui, v: &mut Option<Corners>, range: std::ops::RangeInclusive<f32>) -> egui::Response {
-    let mut one = v.map_or(0.0, |c| c.top_left);
+    let mut one = v.as_ref().map_or(0.0, |c| c.top_left.get());
     let r = pct(ui, &mut one, range);
     if r.changed() {
         *v = (one != 0.0).then(|| Corners::all(one));
@@ -58,7 +109,7 @@ pub fn opt_corners(
     range: std::ops::RangeInclusive<f32>,
     pal: &Pal,
 ) -> bool {
-    let mut one = v.map(|c| c.top_left);
+    let mut one = v.as_ref().map(|c| c.top_left.get());
     let changed = opt_num(ui, &mut one, default, true, range, pal);
     if changed {
         *v = one.map(Corners::all);

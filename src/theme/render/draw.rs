@@ -477,8 +477,8 @@ pub fn layout(
     let format = TextFormat {
         font_id: text_font(px, family),
         color,
-        extra_letter_spacing: style.letter_spacing * px,
-        line_height: Some(line_height(px, style.line_spacing)),
+        extra_letter_spacing: style.letter_spacing.get() * px,
+        line_height: Some(line_height(px, style.line_spacing.get())),
         ..Default::default()
     };
     let mut job = LayoutJob::single_section(text, format);

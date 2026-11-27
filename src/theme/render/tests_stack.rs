@@ -187,12 +187,12 @@ fn stack_parses_and_round_trips() {
         panic!()
     };
     assert_eq!(
-        (*gap, *direction, *align, *justify),
+        (gap.get(), *direction, *align, *justify),
         (0.02, Direction::Vertical, StackAlign::Stretch, StackAlign::Start)
     );
     assert_eq!(children.len(), 6);
     assert!(matches!(background, Some(Brush::Solid(_))));
-    assert_eq!(children[3].common().margin, Some(Sides { left: 0.0, top: 0.01, right: 0.0, bottom: 0.0 }));
+    assert_eq!(children[3].common().margin, Some(Sides::new([0.0, 0.01, 0.0, 0.0])));
     assert!(matches!(&children[4], Element::Stack { direction: Direction::Horizontal, align: StackAlign::Center, .. }));
     let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);

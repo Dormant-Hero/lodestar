@@ -201,12 +201,12 @@ impl Ed<'_> {
         });
         row(ui, "Size", self.pal, |ui| {
             ui.spacing_mut().slider_width = 110.0;
-            let mut px = st.font_size * 1080.0;
+            let mut px = st.font_size.get() * 1080.0;
             if ui
                 .add(egui::Slider::new(&mut px, 8.0..=200.0).suffix(" px").fixed_decimals(0).logarithmic(true))
                 .changed()
             {
-                st.font_size = super::geom::tidy(px / 1080.0);
+                st.font_size.set(super::geom::tidy(px / 1080.0));
             }
         });
         row(ui, "Colour", self.pal, |ui| color(ui, &mut st.color, self.palette, self.pal));
@@ -229,18 +229,10 @@ impl Ed<'_> {
             if ui.checkbox(&mut upper, "CAPITALS").changed() {
                 st.case = if upper { Case::Upper } else { Case::None };
             }
-            ui.add(
-                egui::DragValue::new(&mut st.letter_spacing)
-                    .speed(0.005)
-                    .range(-0.2..=1.0)
-                    .prefix("spacing ")
-                    .fixed_decimals(2),
-            );
+            widgets::num_ref(ui, &mut st.letter_spacing, 0.005, -0.2..=1.0, 2);
         });
         row(ui, "Line height", self.pal, |ui| {
-            ui.add(
-                egui::DragValue::new(&mut st.line_spacing).speed(0.01).range(0.6..=3.0).fixed_decimals(2).suffix("×"),
-            );
+            widgets::num_ref(ui, &mut st.line_spacing, 0.01, 0.6..=3.0, 2);
         });
         row(ui, "Shadow", self.pal, |ui| {
             let mut c = st.shadow_color().map(Ref::new);
@@ -414,7 +406,7 @@ fn place(ui: &mut Ui, ed: &mut Ed, c: &mut Common, nested: bool, id: Id) {
             ui.add(egui::DragValue::new(&mut c.z).speed(0.1)).on_hover_text("Higher is drawn in front");
         });
     } else {
-        let was = c.margin.unwrap_or_default();
+        let was = c.margin.clone().unwrap_or_default();
         let mut m = was.to_array();
         row(ui, "Room around", ed.pal, |ui| {
             for v in m.iter_mut() {
@@ -423,11 +415,11 @@ fn place(ui: &mut Ui, ed: &mut Ed, c: &mut Common, nested: bool, id: Id) {
         });
         if m != was.to_array() {
             let [left, top, right, bottom] = m;
-            c.margin = (m != [0.0; 4]).then_some(Sides { left, top, right, bottom });
+            c.margin = (m != [0.0; 4]).then(|| Sides::new([left, top, right, bottom]));
         }
         row(ui, "Gives way", ed.pal, |ui| ui.checkbox(&mut c.shrink, "to what follows it"));
     }
-    row(ui, "Opacity", ed.pal, |ui| ui.add(egui::Slider::new(&mut c.opacity, 0.0..=1.0).fixed_decimals(2)));
+    row(ui, "Opacity", ed.pal, |ui| ui.add(egui::Slider::new(&mut c.opacity.get(), 0.0..=1.0).fixed_decimals(2)));
     row(ui, "Turn", ed.pal, |ui| {
         ui.add(egui::DragValue::new(&mut c.rotation).speed(0.5).range(-360.0..=360.0).suffix("°"))
     });
@@ -540,7 +532,7 @@ fn list_look(ui: &mut Ui, ed: &mut Ed, c: &mut Common, games: bool, id: Id) {
         c.item_subtext = (!sub.trim().is_empty()).then_some(sub);
     }
     row(ui, "Focus border", ed.pal, |ui| {
-        widgets::opt_num(ui, &mut c.selected_border_width, 0.004, true, 0.0..=0.05, ed.pal)
+        widgets::opt_num_ref(ui, &mut c.selected_border_width, 0.004, true, 0.0..=0.05, ed.pal)
     });
     if games {
         row(ui, "Badges", ed.pal, |ui| {
@@ -581,7 +573,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     *tile = on.then(Tile::default);
                 }
             });
-            row(ui, "Blur", pal, |ui| pct(ui, &mut common.blur, 0.0..=0.1));
+            row(ui, "Blur", pal, |ui| widgets::pct_ref(ui, &mut common.blur, 0.0..=0.1));
             row(ui, "Brightness", pal, |ui| {
                 ui.add(egui::Slider::new(&mut common.brightness, -2.0..=2.0).fixed_decimals(2))
             });
@@ -666,7 +658,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             if background.is_some() || common.chips {
                 row(ui, "Padding", pal, |ui| {
-                    let mut p = common.padding.map_or([0.0; 2], |s| [s.left, s.top]);
+                    let mut p = common.padding.as_ref().map_or([0.0; 2], |s| [s.left.get(), s.top.get()]);
                     if widgets::pct2(ui, &mut p, 0.0..=0.2) {
                         common.padding = Some(Sides::symmetric(p[0], p[1]));
                     }
@@ -683,7 +675,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Border", pal, |ui| opt_color(ui, border_color, ed.palette.border, ed.palette, pal));
             if border_color.is_some() {
                 row(ui, "Border width", pal, |ui| {
-                    let mut w = border_width.left;
+                    let mut w = border_width.left.get();
                     if pct(ui, &mut w, 0.0..=0.05).changed() {
                         *border_width = Sides::all(w);
                     }
@@ -790,7 +782,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     *item_aspect = 1.0;
                 }
             });
-            row(ui, "Gap", pal, |ui| pct(ui, spacing, 0.0..=0.2));
+            row(ui, "Gap", pal, |ui| widgets::pct_ref(ui, spacing, 0.0..=0.2));
             row(ui, "Selected grows", pal, |ui| {
                 ui.add(egui::DragValue::new(selected_scale).speed(0.01).range(0.3..=3.0).suffix("×"))
             });
@@ -823,12 +815,12 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Row height", pal, |ui| {
                 ui.add(egui::DragValue::new(row_height).speed(0.01).range(0.8..=5.0).suffix("× text"))
             });
-            row(ui, "Inner margin", pal, |ui| pct(ui, item_padding, 0.0..=0.2));
+            row(ui, "Inner margin", pal, |ui| widgets::pct_ref(ui, item_padding, 0.0..=0.2));
             row(ui, "Selected text", pal, |ui| opt_color(ui, selected_color, ed.palette.accent_text, ed.palette, pal));
             row(ui, "Selection bar", pal, |ui| {
                 widgets::opt_brush(ui, selector_color, ed.palette.accent, ed.palette, pal)
             });
-            row(ui, "Bar width", pal, |ui| widgets::opt_num(ui, selector_width, 0.006, true, 0.0..=1.0, pal));
+            row(ui, "Bar width", pal, |ui| widgets::opt_num_ref(ui, selector_width, 0.006, true, 0.0..=1.0, pal));
             row(ui, "Bar corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.1));
             row(ui, "Favourites", pal, |ui| opt_color(ui, favorite_color, ed.palette.favorite, ed.palette, pal));
             row(ui, "Bar picture", pal, |ui| {
@@ -889,8 +881,8 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Item size", pal, |ui| widgets::pct2(ui, item_size, 0.01..=1.0));
             row(ui, "Gaps", pal, |ui| {
-                pct(ui, spacing, 0.0..=0.2).on_hover_text("Between covers");
-                pct(ui, row_spacing, 0.0..=0.3).on_hover_text("Between rows");
+                widgets::pct_ref(ui, spacing, 0.0..=0.2).on_hover_text("Between covers");
+                widgets::pct_ref(ui, row_spacing, 0.0..=0.3).on_hover_text("Between rows");
             });
             row(ui, "Selected grows", pal, |ui| {
                 ui.add(egui::DragValue::new(selected_scale).speed(0.01).range(0.3..=3.0).suffix("×"))
@@ -1009,7 +1001,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     &[(Direction::Vertical, "Down"), (Direction::Horizontal, "Across")],
                 )
             });
-            row(ui, "Gap", pal, |ui| pct(ui, gap, 0.0..=0.2));
+            row(ui, "Gap", pal, |ui| widgets::pct_ref(ui, gap, 0.0..=0.2));
             let aligns = [
                 (StackAlign::Start, "Start"),
                 (StackAlign::Center, "Centre"),
@@ -1023,7 +1015,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Padding", pal, |ui| {
-                let mut p = common.padding.map_or([0.0; 2], |s| [s.left, s.top]);
+                let mut p = common.padding.as_ref().map_or([0.0; 2], |s| [s.left.get(), s.top.get()]);
                 if widgets::pct2(ui, &mut p, 0.0..=0.2) {
                     common.padding = Some(Sides::symmetric(p[0], p[1]));
                 }
@@ -1198,7 +1190,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                 children.push(Element::Text {
                     common: Common::default(),
                     text: "{game.name}".into(),
-                    style: TextStyle { font_size: 0.03, color: Ref::new(palette.text), ..Default::default() },
+                    style: TextStyle { font_size: Ref::new(0.03), color: Ref::new(palette.text), ..Default::default() },
                     background: None,
                     overflow: Overflow::Wrap,
                     max_lines: None,
@@ -1292,7 +1284,7 @@ fn item_title(pal: &Palette) -> Element {
         text: "{game.name}".into(),
         style: TextStyle {
             font: Some("bold".into()),
-            font_size: 0.08,
+            font_size: Ref::new(0.08),
             color: Ref::new(pal.text),
             ..Default::default()
         },
@@ -1312,7 +1304,12 @@ fn item_focus_text(pal: &Palette) -> Element {
             ..Default::default()
         },
         text: "▶".into(),
-        style: TextStyle { font_size: 0.2, color: Ref::new(pal.accent), align: Align::Center, ..Default::default() },
+        style: TextStyle {
+            font_size: Ref::new(0.2),
+            color: Ref::new(pal.accent),
+            align: Align::Center,
+            ..Default::default()
+        },
         background: None,
         overflow: Overflow::Ellipsis,
         max_lines: None,

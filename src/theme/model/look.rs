@@ -209,9 +209,9 @@ impl Brush {
 #[serde(from = "ShadowForm", into = "ShadowForm")]
 pub struct Shadow {
     pub color: Option<Ref<Color>>,
-    pub blur: Option<f32>,
-    pub offset: Option<[f32; 2]>,
-    pub spread: Option<f32>,
+    pub blur: Option<Ref<f32>>,
+    pub offset: Option<[Ref<f32>; 2]>,
+    pub spread: Option<Ref<f32>>,
 }
 
 impl Shadow {
@@ -233,11 +233,11 @@ struct ShadowTable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<Ref<Color>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    blur: Option<f32>,
+    blur: Option<Ref<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    offset: Option<[f32; 2]>,
+    offset: Option<[Ref<f32>; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    spread: Option<f32>,
+    spread: Option<Ref<f32>>,
 }
 
 impl From<ShadowForm> for Shadow {
@@ -266,11 +266,11 @@ pub struct Glow {
     /// How far the glow reaches past the focus border, fraction of the screen height
     /// (WPF BlurRadius px / 1080).
     #[serde(default = "default_glow_blur")]
-    pub blur: f32,
+    pub blur: Ref<f32>,
 }
 
-fn default_glow_blur() -> f32 {
-    0.02
+fn default_glow_blur() -> Ref<f32> {
+    Ref::new(0.02)
 }
 
 // ---------------------------------------------------------------------------- grid tiles
@@ -697,7 +697,8 @@ radial = [0.5, 0.5, 0.6, 0.4]
         assert_eq!(soft, Shadow { color: Some(Ref::new(c("#00000080"))), ..Default::default() });
         assert_eq!(toml::to_string(&T { s: soft.clone() }).unwrap(), "s = \"#00000080\"\n");
         let full = read("{ color = \"#000000aa\", blur = 24, offset = [0, 6], spread = 2 }").unwrap();
-        assert_eq!((full.blur, full.offset, full.spread), (Some(24.0), Some([0.0, 6.0]), Some(2.0)));
+        assert_eq!((full.blur.as_ref().map(Ref::get), full.spread.as_ref().map(Ref::get)), (Some(24.0), Some(2.0)));
+        assert_eq!(full.offset.as_ref().map(|o| o.each_ref().map(Ref::get)), Some([0.0, 6.0]));
         assert_eq!(toml::from_str::<T>(&toml::to_string(&T { s: full.clone() }).unwrap()).unwrap().s, full);
         assert!(read("{ glowz = 1 }").unwrap_err().message().contains("a colour or { color, blur, offset, spread }"));
         // A text's colour alone is its soft shadow; one with a spread is a key it can't read.

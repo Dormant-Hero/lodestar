@@ -79,7 +79,7 @@ fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
     }
     match &els[2] {
         Element::Stack { gap, children, common, .. } => {
-            assert_eq!(*gap, 0.0, "the key that failed keeps its default");
+            assert_eq!(gap.get(), 0.0, "the key that failed keeps its default");
             assert_eq!(children.len(), 1);
             assert_eq!(common.pos, [0.1, 0.8]);
             assert!(common.unread.contains("gap"));
@@ -113,7 +113,7 @@ fn a_moved_element_takes_its_unread_value_along() {
 fn an_edit_of_the_key_replaces_the_raw_value() {
     let mut t = ThemeFile::parse(&view()).unwrap();
     if let Element::Stack { gap, .. } = &mut t.games.elements[2] {
-        *gap = 0.02;
+        gap.set(0.02);
     }
     t.games.elements[2].drop_edited_unread();
     let text = t.to_theme_toml(None).unwrap();

@@ -519,7 +519,7 @@ impl<'a> Binder<'a> {
 
     /// Visibility rules of an element.
     pub fn visible(&self, c: &crate::theme::Common) -> bool {
-        if !c.visible || c.opacity <= 0.0 {
+        if !c.visible || c.opacity.get() <= 0.0 {
             return false;
         }
         if let Some(v) = &c.visible_if

@@ -58,8 +58,8 @@ pub fn set_background(f: &mut ThemeFile, k: ViewKind, path: Option<String>, vide
             (Some(file), true) => p.set_video(Some(file)),
             (Some(file), false) => {
                 p.set_pictures(vec![file]);
-                common.blur = 0.0;
-                common.opacity = 1.0;
+                common.blur.set(0.0);
+                common.opacity.set(1.0);
             }
             (None, _) => {
                 let games = k != ViewKind::Collections;

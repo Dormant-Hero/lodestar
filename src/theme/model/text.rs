@@ -12,16 +12,16 @@ pub struct TextStyle {
     /// Font name from `[fonts]` or a relative font path. None = theme regular font.
     pub font: Option<String>,
     /// Fraction of screen height.
-    pub font_size: f32,
+    pub font_size: Ref<f32>,
     pub color: Ref<Color>,
     pub align: Align,
     pub valign: VAlign,
     /// Letter case it is drawn in.
     pub case: Case,
     /// Line height multiplier.
-    pub line_spacing: f32,
+    pub line_spacing: Ref<f32>,
     /// Letter spacing in fractions of the font size.
-    pub letter_spacing: f32,
+    pub letter_spacing: Ref<f32>,
     /// Soft drop shadow behind the glyphs (legibility over artwork). Its `blur` and `offset`
     /// are drawn by a later version.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_shadow")]
@@ -35,13 +35,13 @@ impl Default for TextStyle {
     fn default() -> Self {
         TextStyle {
             font: None,
-            font_size: 0.035,
+            font_size: Ref::new(0.035),
             color: Ref::new(Color::WHITE),
             align: Align::Left,
             valign: VAlign::Top,
             case: Case::None,
-            line_spacing: 1.2,
-            letter_spacing: 0.0,
+            line_spacing: Ref::new(1.2),
+            letter_spacing: Ref::new(0.0),
             shadow: None,
             unread: Unread::default(),
         }

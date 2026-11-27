@@ -87,7 +87,7 @@ impl Renderer {
             return;
         };
         let r = Self::text_rect(f, common, lay.size);
-        let a = common.opacity;
+        let a = common.opacity.get();
         let rad = common.radius().unwrap_or(0.0) * f.sh();
         match background {
             Some(Brush::Solid(c)) => {
@@ -97,7 +97,7 @@ impl Renderer {
             None => {}
         }
         if let Some(bc) = border_color {
-            let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
+            let w = (border_width.left.get() * f.sh()).max(1.0 / f.ppp);
             f.painter.rect_stroke(r, cr(rad), Stroke::new(w, fade(bc.get().to_egui(), a)), StrokeKind::Inside);
         }
         let saved = (a < 1.0).then(|| {
@@ -125,7 +125,7 @@ impl Renderer {
         let Element::Stack { direction: Direction::Horizontal, max_width, children, .. } = el else {
             return Some(lay);
         };
-        let room = max_width * f.sw();
+        let room = max_width.get() * f.sw();
         // Text widths don't follow the size exactly (hinting): a second pass catches the rest.
         for _ in 0..2 {
             if own[0].is_some() || room <= 0.0 || lay.size.x <= room {
@@ -164,10 +164,10 @@ impl Renderer {
             Direction::Vertical => (1usize, 0usize),
             Direction::Horizontal => (0, 1),
         };
-        let pad = common.padding.map(|p| [p.left * sh, p.top * sh]).unwrap_or([0.0, 0.0]);
+        let pad = common.padding.as_ref().map(|p| [p.left.get() * sh, p.top.get() * sh]).unwrap_or([0.0, 0.0]);
         let inner_box = [0, 1].map(|a| boxed[a].map(|v| (v - 2.0 * pad[a]).max(0.0)));
         let inner_lim = [0, 1].map(|a| inner_box[a].or(limit[a].map(|v| (v - 2.0 * pad[a]).max(0.0))));
-        let gap = (gap * sh).max(0.0);
+        let gap = (gap.get() * sh).max(0.0);
         let mut used = 0.0f32;
         let mut cross_max = 0.0f32;
         // (child, main position, sized, margins [lead main, trail main, lead cross, trail cross])
@@ -177,7 +177,7 @@ impl Renderer {
             if !f.base.visible(c) {
                 continue;
             }
-            let mg = c.margin.map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
+            let mg = c.margin.as_ref().map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
             // [left, top, right, bottom] → along / across the flow.
             let mgs = if m == 1 { [mg[1], mg[3], mg[0], mg[2]] } else { [mg[0], mg[2], mg[1], mg[3]] };
             let g = if placed.is_empty() { 0.0 } else { gap };
@@ -236,14 +236,14 @@ impl Renderer {
         let Element::Stack { direction, gap, children, .. } = el else { return 0.0 };
         let (sw, sh) = (f.sw(), f.sh());
         let m = if *direction == Direction::Vertical { 1usize } else { 0 };
-        let gap = (gap * sh).max(0.0);
+        let gap = (gap.get() * sh).max(0.0);
         let mut taken = 0.0;
         for (j, ch) in children.iter().enumerate().skip(i + 1) {
             let c = ch.common();
             if !f.base.visible(c) {
                 continue;
             }
-            let mg = c.margin.map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
+            let mg = c.margin.as_ref().map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
             let lead_trail = if m == 1 { mg[1] + mg[3] } else { mg[0] + mg[2] };
             let mut con = Constraint { own: [pos_px(c.size[0], sw), pos_px(c.size[1], sh)], ..Default::default() };
             con.limit[m] = Some((room - taken - gap - lead_trail).max(0.0));
@@ -311,7 +311,7 @@ impl Renderer {
                 // Load at the size class the drawn copy will ask for (`place` keeps an automatic
                 // side automatic); a stretched picture by the width it gets.
                 let size = match con.stretch {
-                    _ if own_any || common.blur > 0.0 => super::prefetch::image_size(common, true, sw, sh, f.ppp),
+                    _ if own_any || common.blur.get() > 0.0 => super::prefetch::image_size(common, true, sw, sh, f.ppp),
                     [Some(w), _] | [None, Some(w)] => size_class(w * f.ppp),
                     _ => super::prefetch::image_size(common, true, sw, sh, f.ppp),
                 };
@@ -395,7 +395,7 @@ impl Renderer {
                 if f.scene.hints.is_empty() {
                     return None;
                 }
-                let px = style.font_size * sh * f.ts;
+                let px = style.font_size.get() * sh * f.ts;
                 let fam = f.fonts.family(f.theme, style.font.as_deref());
                 let need = hints_width(&f.painter, f.scene.hints, f.scene.prompts, fam, px);
                 Some(Sized::of(vec2(con.own[0].unwrap_or(need + px * 1.6), con.own[1].unwrap_or(px * 2.0))))
@@ -424,8 +424,8 @@ impl Renderer {
             return None;
         }
         let sh = f.sh();
-        let px = (style.font_size * sh * f.ts).max(4.0);
-        let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
+        let px = (style.font_size.get() * sh * f.ts).max(4.0);
+        let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let st = TextStyle { align: Align::Left, ..style.clone() };
         let icon_w = px * 1.25 + px * 0.4;
@@ -512,10 +512,10 @@ fn measure_text(
     boxed: [Option<f32>; 2],
 ) -> Option<Sized> {
     let sh = f.sh();
-    let px = (style.font_size * sh * f.ts).max(4.0);
-    let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
+    let px = (style.font_size.get() * sh * f.ts).max(4.0);
+    let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
     let family = f.fonts.family(f.theme, style.font.as_deref());
-    let line_h = line_height(px, style.line_spacing);
+    let line_h = line_height(px, style.line_spacing.get());
     let multi = wrap || max_lines.is_some_and(|m| m > 1);
     let w = boxed[0].or(con.limit[0]);
     let mut limited = None;

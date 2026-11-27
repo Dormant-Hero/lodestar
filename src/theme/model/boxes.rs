@@ -68,7 +68,7 @@ pub struct BoxKeys {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gap: Option<f32>,
+    pub gap: Option<Ref<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]

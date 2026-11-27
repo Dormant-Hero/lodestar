@@ -420,9 +420,12 @@ impl<'e> FocusLook<'e> {
     fn of(c: &'e Common, sh: f32) -> FocusLook<'e> {
         let px = |v: f32| (v.is_finite() && v >= 0.0).then_some(v * sh);
         FocusLook {
-            border_width: c.selected_border_width.and_then(px),
-            radius: c.selected_radius.and_then(px),
-            glow: c.selected_glow.as_ref().map(|g| (g.color.get().to_egui(), (g.blur.max(0.0) * sh).clamp(0.0, 255.0))),
+            border_width: c.selected_border_width.as_ref().map(Ref::get).and_then(px),
+            radius: c.selected_radius.as_ref().map(Ref::get).and_then(px),
+            glow: c
+                .selected_glow
+                .as_ref()
+                .map(|g| (g.color.get().to_egui(), (g.blur.get().max(0.0) * sh).clamp(0.0, 255.0))),
             scrim: c.uninstalled_scrim.as_ref().map(|c| c.get().to_egui()),
             caption_bg: c.caption_background.as_ref(),
         }
@@ -707,10 +710,14 @@ impl Renderer {
                         return;
                     }
                     let sh = f.sh();
-                    let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
+                    let pad = common
+                        .padding
+                        .as_ref()
+                        .map(|p| vec2(p.left.get() * sh, p.top.get() * sh))
+                        .unwrap_or(Vec2::ZERO);
                     let family = f.fonts.family(f.theme, style.font.as_deref());
-                    let color = fade(style.color.get().to_egui(), common.opacity);
-                    let px = (style.font_size * sh * f.ts).max(4.0);
+                    let color = fade(style.color.get().to_egui(), common.opacity.get());
+                    let px = (style.font_size.get() * sh * f.ts).max(4.0);
                     self.draw_chips(
                         f,
                         common,
@@ -749,7 +756,7 @@ impl Renderer {
                     let v = f.base.resolve(fill, true);
                     let Ok(v) = v.trim().parse::<f32>() else { return };
                     let own = Self::elem_rect(f, common, Vec2::ZERO);
-                    let a = common.opacity;
+                    let a = common.opacity.get();
                     let rad = common.radius().unwrap_or(0.0) * f.sh();
                     if let Some(t) = track {
                         f.painter.rect_filled(own, cr(rad), fade(t.get().to_egui(), a));
@@ -766,7 +773,7 @@ impl Renderer {
                 // where the theme drew it.
                 let own = Self::elem_rect(f, common, Vec2::ZERO);
                 let r = f.bleed(own);
-                let a = common.opacity;
+                let a = common.opacity.get();
                 let rad = common.radius().unwrap_or(0.0) * f.sh();
                 match color {
                     Brush::Gradient(g) => match g.two_colours() {
@@ -788,7 +795,7 @@ impl Renderer {
                     }
                 }
                 if let Some(bc) = border_color {
-                    let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
+                    let w = (border_width.left.get() * f.sh()).max(1.0 / f.ppp);
                     f.painter.rect_stroke(
                         own,
                         cr(rad),
@@ -809,7 +816,7 @@ impl Renderer {
                     filled_path.as_deref(),
                     unfilled_path.as_deref(),
                     color.get(),
-                    common.opacity,
+                    common.opacity.get(),
                 );
             }
             Element::DateTime { common, value, style, clock, format, background } => {

@@ -291,7 +291,7 @@ pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
                         add(Level::Warning, format!("{} ({vname}) is outside the screen.", label(e)), at.clone());
                     }
                 }
-                if c.visible && c.opacity <= 0.0 {
+                if c.visible && c.opacity.get() <= 0.0 {
                     add(Level::Note, format!("{} ({vname}) is fully transparent.", label(e)), at.clone());
                 }
                 if !c.extra.is_empty() {

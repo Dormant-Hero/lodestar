@@ -220,7 +220,7 @@ impl Renderer {
             f.painter.rect_filled(
                 r,
                 cr(common.radius().unwrap_or(0.0) * f.sh()),
-                fade(bg.average().to_egui(), common.opacity),
+                fade(bg.average().to_egui(), common.opacity.get()),
             );
         }
         f.out.focus_rect = Some(r);
@@ -352,7 +352,8 @@ impl Renderer {
             let d = slot as f32 - pos;
             let close = (1.0 - d.abs()).max(0.0);
             let scale = 1.0 + (s_scale - 1.0) * close;
-            let a = (unselected_opacity + (focus_alpha - unselected_opacity) * close).clamp(0.0, 1.0) * common.opacity;
+            let a = (unselected_opacity + (focus_alpha - unselected_opacity) * close).clamp(0.0, 1.0)
+                * common.opacity.get();
             let size_v = vec2(iw, ih) * scale;
             let (center, angle) = strip.place(d, size_v);
             let rect = Rect::from_center_size(center + shift * close, size_v);
@@ -477,7 +478,7 @@ impl Renderer {
         let sh = f.sh();
         let sel = f.scene.selected.min(n - 1);
         let cols = columns.count();
-        let g = spacing * sh;
+        let g = spacing.get() * sh;
         let s_scale = focus_scale(common, *selected_scale);
         let iw0 = ((r.width() - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);
         // Leave room inside the box for the scaled-up selection.
@@ -486,7 +487,7 @@ impl Renderer {
         let iw = ((r.width() - 2.0 * pad_x - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);
         let ih = iw * item_aspect.max(0.05);
         let pad_y = ih * grow / 2.0 + (sh * 0.004).max(2.0);
-        let label_px = item_text_style.font_size * sh * f.ts;
+        let label_px = item_text_style.font_size.get() * sh * f.ts;
         let label_h = if show_labels { label_px * 1.7 } else { 0.0 };
         let row_h = ih + label_h + g;
         let content =
@@ -567,7 +568,7 @@ impl Renderer {
                     continue;
                 }
                 let b = items.binder(i, f.base);
-                let a = unselected_opacity.clamp(0.0, 1.0) * common.opacity;
+                let a = unselected_opacity.clamp(0.0, 1.0) * common.opacity.get();
                 self.draw_tile(f, rect, &b, &spec, tiles, a, 0.0);
                 if show_labels {
                     let t = b.resolve(item_text, false);
@@ -590,8 +591,8 @@ impl Renderer {
         }
         // The focused item (and, while the focus moves, the one losing it) over the others.
         let focus_items: Vec<(Rect, usize, f32, f32)> = if let (Some((_, tr)), Some(am)) = (ft, amounts) {
-            let rest = unselected_opacity.clamp(0.0, 1.0) * common.opacity;
-            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity;
+            let rest = unselected_opacity.clamp(0.0, 1.0) * common.opacity.get();
+            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity.get();
             let shift = tr.translate.map_or(Vec2::ZERO, |t| vec2(t[0] * f.sw(), t[1] * sh));
             [prev_item, sel_item]
                 .into_iter()
@@ -604,7 +605,9 @@ impl Renderer {
                 .collect()
         } else {
             sel_item
-                .map(|(rect, i)| (Rect::from_center_size(rect.center(), rect.size() * s_scale), i, common.opacity, 1.0))
+                .map(|(rect, i)| {
+                    (Rect::from_center_size(rect.center(), rect.size() * s_scale), i, common.opacity.get(), 1.0)
+                })
                 .into_iter()
                 .collect()
         };
@@ -693,7 +696,7 @@ impl Renderer {
             return;
         }
         let (sw, sh) = (f.sw(), f.sh());
-        let px = (style.font_size * sh * f.ts).max(4.0);
+        let px = (style.font_size.get() * sh * f.ts).max(4.0);
         let rh = (px * row_height.max(0.5)).max(1.0);
         // Whole rows only (floor(height / row)): a list whose height isn't a
         // multiple of the row height must not show half a row at the bottom.
@@ -720,7 +723,8 @@ impl Renderer {
             (st.pos, st.sel)
         };
         let painter = f.painter.with_clip_rect(r);
-        let bar = selector_rect(r, r.top() + (sel_anim - top) * rh, rh, *selector_width, *selector_offset, sw);
+        let width = selector_width.as_ref().map(Ref::get);
+        let bar = selector_rect(r, r.top() + (sel_anim - top) * rh, rh, width, selector_offset.get(), sw);
         let corner = common.radius().unwrap_or(0.0) * sh;
         let rad = corner.min(bar.width() / 2.0);
         // A selector picture is drawn in the selector colour instead of the plain bar.
@@ -732,19 +736,19 @@ impl Renderer {
         match (&picture, selector_color.as_ref().map(Brush::average)) {
             (Some(t), c) => {
                 let tint = c.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
-                paint_image(&painter, bar, t, Fit::Stretch, fade(tint, common.opacity), rad, 0.0);
+                paint_image(&painter, bar, t, Fit::Stretch, fade(tint, common.opacity.get()), rad, 0.0);
             }
             (None, Some(c)) => {
-                painter.rect_filled(bar, cr(rad), fade(c.to_egui(), common.opacity));
+                painter.rect_filled(bar, cr(rad), fade(c.to_egui(), common.opacity.get()));
             }
             (None, None) => {}
         }
         if let (Some(bg), None) = (selected_background, selected_background_margins) {
             // The selected row's own box over the bar, as wide as the bar.
-            painter.rect_filled(bar, cr(rad), fade(bg.get().to_egui(), common.opacity));
+            painter.rect_filled(bar, cr(rad), fade(bg.get().to_egui(), common.opacity.get()));
         }
         let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let m = item_padding * sw;
+        let m = item_padding.get() * sw;
         let lo = top.floor().max(0.0) as usize;
         let hi = ((top + vis).ceil() as usize + 1).min(n);
         for i in lo..hi {
@@ -782,12 +786,12 @@ impl Renderer {
                 };
                 // Dimmed by mixing towards the background, not by alpha: the glyph is made of
                 // overlapping shapes and translucent overlaps would show.
-                let cut = fade(cut.to_egui(), common.opacity);
+                let cut = fade(cut.to_egui(), common.opacity.get());
                 gamepad_glyph(
                     &painter,
                     pos2(row.right() - gw / 2.0, row.center().y),
                     gw,
-                    lerp_color(cut, fade(c.to_egui(), common.opacity), if is_sel { 0.9 } else { 0.6 }),
+                    lerp_color(cut, fade(c.to_egui(), common.opacity.get()), if is_sel { 0.9 } else { 0.6 }),
                     cut,
                 );
                 star_right -= gw + px * 0.5;
@@ -796,23 +800,27 @@ impl Renderer {
                 // In the row's own text colour (the favourite colour, or the selected colour on
                 // the bar), so it reads wherever the list is drawn.
                 let cx = star_right - star_r;
-                star(&painter, pos2(cx, row.center().y), star_r, fade(c.to_egui(), common.opacity));
+                star(&painter, pos2(cx, row.center().y), star_r, fade(c.to_egui(), common.opacity.get()));
                 text_row.max.x = text_row.max.x.min(cx - star_r - px * 0.6);
             }
             let gl = layout_line(
                 &painter,
                 &text,
                 text_font(px, fam.clone()),
-                fade(c.to_egui(), common.opacity),
+                fade(c.to_egui(), common.opacity.get()),
                 text_row.width(),
             );
             let pos = line_pos(text_row, &gl, style.align, VAlign::Center);
             if is_sel && let (Some(bg), Some([l, r])) = (selected_background, selected_background_margins) {
                 // Around the selected text, at the bar's height.
                 let bx = Rect::from_x_y_ranges((pos.x - l * sw)..=(pos.x + gl.size().x + r * sw), bar.y_range());
-                painter.rect_filled(bx, cr(corner.min(bx.height() / 2.0)), fade(bg.get().to_egui(), common.opacity));
+                painter.rect_filled(
+                    bx,
+                    cr(corner.min(bx.height() / 2.0)),
+                    fade(bg.get().to_egui(), common.opacity.get()),
+                );
             }
-            let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity));
+            let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity.get()));
             paint_galley(&painter, pos, &gl, Color32::WHITE, shadow, 0.0);
             if f.scene.interactive {
                 f.hits.push((i, row.intersect(r)));

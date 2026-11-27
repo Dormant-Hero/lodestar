@@ -447,7 +447,7 @@ pub struct Common {
     pub z: f32,
     pub visible: bool,
     /// 0..1
-    pub opacity: f32,
+    pub opacity: Ref<f32>,
     /// Degrees, clockwise, around `rotation_origin` (fraction of the element box).
     pub rotation: f32,
     pub rotation_origin: [f32; 2],
@@ -476,8 +476,8 @@ pub struct Common {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_subtext: Option<String>,
     /// Image: blur radius (fraction of screen height). Blurred images load at thumbnail size.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub blur: f32,
+    #[serde(skip_serializing_if = "is_ref_zero")]
+    pub blur: Ref<f32>,
     /// Text, help bar, stack: room inside `background` (`Sides`), fractions of the screen
     /// height.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -516,11 +516,11 @@ pub struct Common {
     /// Carousel / grid / rows: width of the focused item's `selected_border`, fraction of the
     /// screen height (default 0.004, at least 2 px).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_border_width: Option<f32>,
+    pub selected_border_width: Option<Ref<f32>>,
     /// Carousel / grid / rows: corner radius of the focused item's border and glow, fraction
     /// of the screen height (default the item's corner radius, which its picture keeps).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_radius: Option<f32>,
+    pub selected_radius: Option<Ref<f32>>,
     /// Carousel / grid / rows: glow around the focused item (default a soft glow in the
     /// `selected_border` colour; a fully transparent colour turns it off).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -573,9 +573,9 @@ pub struct Common {
     pub height: Option<Length>,
     /// Inside a box: the smallest and largest [width, height] it takes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<[f32; 2]>,
+    pub min: Option<[Ref<f32>; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<[f32; 2]>,
+    pub max: Option<[Ref<f32>; 2]>,
     /// Inside a box: where it sits across its cell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub halign: Option<HPlace>,
@@ -604,7 +604,7 @@ impl Common {
     /// The radius drawn at every corner (the top-left one's, until each corner is drawn on
     /// its own); None when the element leaves its kind's default.
     pub fn radius(&self) -> Option<f32> {
-        self.corner_radius.map(|c| c.top_left)
+        self.corner_radius.as_ref().map(|c| c.top_left.get())
     }
 }
 
@@ -633,6 +633,12 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+/// A number that is left out when it is 0 and holds no palette name: a reference is always
+/// written, so that the name isn't lost when the entry's value happens to be 0.
+fn is_ref_zero(v: &Ref<f32>) -> bool {
+    v.name().is_none() && v.get() == 0.0
+}
+
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
@@ -651,7 +657,7 @@ impl Default for Common {
             origin: [0.0, 0.0],
             z: 0.0,
             visible: true,
-            opacity: 1.0,
+            opacity: Ref::new(1.0),
             rotation: 0.0,
             rotation_origin: [0.5, 0.5],
             visible_if: None,
@@ -660,7 +666,7 @@ impl Default for Common {
             corner_radius: None,
             item_background: None,
             item_subtext: None,
-            blur: 0.0,
+            blur: Ref::new(0.0),
             padding: None,
             fade_ms: None,
             item_caption: None,

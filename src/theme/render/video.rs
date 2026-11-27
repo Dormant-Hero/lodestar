@@ -31,7 +31,7 @@ impl Renderer {
         };
         let natural = tex.size_vec2() / f.ppp;
         let rect = f.bleed(Self::elem_rect(f, common, natural));
-        let tint = fade(tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE), common.opacity);
+        let tint = fade(tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE), common.opacity.get());
         paint_image_aligned(
             &f.painter,
             rect,

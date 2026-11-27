@@ -152,14 +152,14 @@ impl Renderer {
         let grow = (s_scale - 1.0).max(0.0);
         let iw = (item_size[0] * sw).max(4.0);
         let ih = (item_size[1] * sh).max(4.0);
-        let g = spacing * sw;
-        let title_px = (title_style.font_size * sh * f.ts).max(6.0);
+        let g = spacing.get() * sw;
+        let title_px = (title_style.font_size.get() * sh * f.ts).max(6.0);
         let has_title = !title.trim().is_empty();
         let title_h = if has_title { title_px * 1.75 } else { 0.0 };
         // Room for the scaled-up selection (and its glow) inside the box.
         let pad_x = iw * grow / 2.0 + (sh * 0.006).max(3.0);
         let pad_y = ih * grow / 2.0 + (sh * 0.004).max(2.0);
-        let pitch = title_h + ih + pad_y * 2.0 + row_spacing * sh;
+        let pitch = title_h + ih + pad_y * 2.0 + row_spacing.get() * sh;
         let vis = (r.height() / pitch).max(1.0);
         let vis_full = vis.floor().max(1.0);
         let n = rows.len();
@@ -219,7 +219,7 @@ impl Renderer {
             let row_alpha = if row_focus { 1.0 } else { unselected_opacity.clamp(0.0, 1.0) };
             if has_title {
                 let t = rb.resolve(title, false);
-                let a = common.opacity * if row_focus { 1.0 } else { 0.75 };
+                let a = common.opacity.get() * if row_focus { 1.0 } else { 0.75 };
                 let width = r.width() - pad_x * 2.0;
                 row_title(f, t.trim(), title_style, &title_fam, title_px, a, pos2(r.left() + pad_x, y0), width);
             }
@@ -241,10 +241,10 @@ impl Renderer {
                     continue;
                 }
                 if prev_id == Some(row_id(ri, i)) {
-                    prev_item = Some((rect, b, ri, i, row_alpha * common.opacity));
+                    prev_item = Some((rect, b, ri, i, row_alpha * common.opacity.get()));
                     continue;
                 }
-                self.draw_item(f, rect, &b, &spec, row_alpha * common.opacity, 0.0, 0.0);
+                self.draw_item(f, rect, &b, &spec, row_alpha * common.opacity.get(), 0.0, 0.0);
                 if f.scene.interactive && clip.intersects(rect) {
                     f.row_hits.push(((ri, i), rect));
                 }
@@ -258,9 +258,9 @@ impl Renderer {
             }
         }
         if let (Some((_, tr)), Some(am)) = (ft, amounts) {
-            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity;
+            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity.get();
             let shift = tr.translate.map_or(Vec2::ZERO, |t| vec2(t[0] * sw, t[1] * sh));
-            let sel_item = sel_item.map(|(r, b, ri, i)| (r, b, ri, i, common.opacity));
+            let sel_item = sel_item.map(|(r, b, ri, i)| (r, b, ri, i, common.opacity.get()));
             for (rect, b, ri, i, rest) in [prev_item, sel_item].into_iter().flatten() {
                 let amount = am.of(row_id(ri, i));
                 let (rect, a) = focus_item(rect, rest, full, s_scale, shift, amount);
@@ -273,7 +273,7 @@ impl Renderer {
             // While the rail has the focus the selection stays visible, unscaled and softer.
             let (rect, fo) =
                 if focused { (Rect::from_center_size(rect.center(), rect.size() * s_scale), 1.0) } else { (rect, 0.0) };
-            self.draw_item(f, rect, &b, &spec, common.opacity, fo, 0.0);
+            self.draw_item(f, rect, &b, &spec, common.opacity.get(), fo, 0.0);
             if f.scene.interactive {
                 f.row_hits.push(((ri, i), rect));
             }
@@ -339,7 +339,7 @@ impl Renderer {
         };
         let sh = f.sh();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
-        let px = (style.font_size * sh * f.ts).max(6.0);
+        let px = (style.font_size.get() * sh * f.ts).max(6.0);
         let row_h = px * row_height.max(1.0);
         let icon = px * 1.3;
         let inset = px * 0.5;
@@ -361,7 +361,7 @@ impl Renderer {
         };
         let w = narrow + (r.width() - narrow).max(0.0) * open;
         let panel = Rect::from_min_size(r.min, vec2(w, r.height()));
-        let a = common.opacity;
+        let a = common.opacity.get();
         if let Some(bg) = background {
             f.painter.rect_filled(panel, 0.0, fade(bg.average().to_egui(), a));
         }

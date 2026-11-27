@@ -408,7 +408,7 @@ size = [1.0, 0.7]
     let lost = ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
         e.common_mut().pos[1] = 0.2;
         if let Element::Text { style, .. } = e {
-            style.font_size = 0.08;
+            style.font_size.set(0.08);
         }
     })
     .unwrap();
@@ -422,7 +422,7 @@ size = [1.0, 0.7]
     let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games.into(), None, Some("Big"), None).unwrap();
     assert_eq!(p.view.elements[0].common().pos, [0.1, 0.2]);
     // Editing again builds on the variant's version.
-    ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity = 0.5).unwrap();
+    ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity.set(0.5)).unwrap();
     assert_eq!(f.variants["Big"].games["title"].len(), 3);
     // An element without an id is given one for its patch.
     ops::edit_in_layer(&mut f, &Layer::Aspect("4:3".into()), ViewKind::Games, &ElPath::top(1), |e| {
@@ -1089,7 +1089,7 @@ fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo()
     // Editing the key writes the new value; the Check page named it before.
     assert!(validate::check(&d.file, None).iter().any(|f| f.text.contains("“gap” can't be read")));
     assert!(d.change("Gap", |f| if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
-        *gap = 0.01;
+        gap.set(0.01);
     }));
     assert_eq!(gap_of(&d, "row1").as_deref(), Some("0.01"));
 }

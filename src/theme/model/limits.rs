@@ -524,12 +524,12 @@ mod tests {
             .unwrap()
             .elements
             .iter()
-            .flat_map(|e| e.text_styles().into_iter().map(|(_, s)| s.font_size))
+            .flat_map(|e| e.text_styles().into_iter().map(|(_, s)| s.font_size.get()))
             .collect();
         assert_eq!(sizes, [50.0, 400.0]);
         assert!(matches!(notes[..], [Note { kind: NoteKind::Clamped { range, .. }, .. }] if range == FONT_SIZE.points));
         let (f, _) = limited(&el("text", "style = { font_size = 50 }"));
-        assert_eq!(f.games.elements[0].text_styles()[0].1.font_size, 0.5);
+        assert_eq!(f.games.elements[0].text_styles()[0].1.font_size.get(), 0.5);
     }
 
     #[test]
@@ -560,16 +560,20 @@ mod tests {
         let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["[games] e.opacity", "[games] e.pos", "[games] e.shadow.blur"]);
         let c = f.games.elements[0].common();
-        assert_eq!((c.opacity, c.pos), (1.0, [0.0, 0.0]));
+        assert_eq!((c.opacity.get(), c.pos), (1.0, [0.0, 0.0]));
         // The model is then stable: it writes and reads back as itself.
         let back = ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap();
         assert_eq!(back, f);
     }
 
     /// Every test of the counts runs on a thread with a small stack, as a theme from anyone is
-    /// read on any thread.
+    /// read on any thread. Reading the deepest theme the TOML limit allows (31 element levels)
+    /// takes between 256 and 320 KiB with the keys' current shapes, so the bound here is 512
+    /// KiB: well under the 2 MiB a spawned thread gets by default and the 8 MiB of the main
+    /// one, and small enough to fail if the loader ever recursed per element rather than per
+    /// level.
     fn small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-        std::thread::Builder::new().stack_size(256 << 10).spawn(f).unwrap().join().unwrap()
+        std::thread::Builder::new().stack_size(512 << 10).spawn(f).unwrap().join().unwrap()
     }
 
     #[test]

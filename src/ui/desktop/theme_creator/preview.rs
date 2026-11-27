@@ -769,7 +769,7 @@ fn natural_sizes(ui: &Ui, st: &AppState, theme: &Theme, prepared: &Prepared, fra
             }
             let text_size = |text: &str, style: &crate::theme::TextStyle| -> Vec2 {
                 let family = st.fonts.family(theme, style.font.as_deref());
-                let px = (style.font_size * fh).max(4.0);
+                let px = (style.font_size.get() * fh).max(4.0);
                 let t = if text.contains('{') { "Sample text" } else { text };
                 let wrap = if c.size[0] > 0.0 { c.size[0] * fw } else { f32::INFINITY };
                 let galley =

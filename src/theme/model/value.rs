@@ -9,9 +9,8 @@
 //! * `Tile`: a picture repeated over its box (`tile`): `true`, or a size and an anchor.
 
 use serde::Deserialize;
-use serde::de::{self, SeqAccess, Visitor};
+use serde::de;
 use serde::{Deserializer, Serialize, Serializer};
-use std::fmt;
 
 /// A value a `[palette]` entry can stand for: a colour, or a number.
 pub trait RefValue: Copy + PartialEq {
@@ -29,6 +28,15 @@ impl RefValue for super::Color {
 
     fn with_ref_alpha(self, alpha: u8) -> super::Color {
         self.with_alpha(alpha)
+    }
+}
+
+impl RefValue for f32 {
+    const EMPTY: f32 = 0.0;
+    const TAKES_ALPHA: bool = false;
+
+    fn with_ref_alpha(self, _alpha: u8) -> f32 {
+        self
     }
 }
 
@@ -159,78 +167,106 @@ impl<'de> Deserialize<'de> for RefName {
     }
 }
 
-/// A length on each side of a box: `12`, or `[left, top, right, bottom]`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// A length on each side of a box: `12`, or `[left, top, right, bottom]`; each a number or a
+/// `[palette]` number's name.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sides {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
+    pub left: Ref<f32>,
+    pub top: Ref<f32>,
+    pub right: Ref<f32>,
+    pub bottom: Ref<f32>,
 }
 
 impl Sides {
     pub fn all(v: f32) -> Sides {
-        Sides { left: v, top: v, right: v, bottom: v }
+        Sides::new([v; 4])
     }
 
     /// `x` on the left and right, `y` on the top and bottom.
     pub fn symmetric(x: f32, y: f32) -> Sides {
-        Sides { left: x, top: y, right: x, bottom: y }
+        Sides::new([x, y, x, y])
+    }
+
+    pub fn new([left, top, right, bottom]: [f32; 4]) -> Sides {
+        Sides { left: Ref::new(left), top: Ref::new(top), right: Ref::new(right), bottom: Ref::new(bottom) }
     }
 
     pub fn is_zero(&self) -> bool {
         self.to_array() == [0.0; 4]
     }
 
-    pub fn to_array(self) -> [f32; 4] {
-        [self.left, self.top, self.right, self.bottom]
+    pub fn to_array(&self) -> [f32; 4] {
+        [self.left.get(), self.top.get(), self.right.get(), self.bottom.get()]
     }
 }
 
 impl Serialize for Sides {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        write_four(self.to_array(), s)
+        write_four([&self.left, &self.top, &self.right, &self.bottom], s)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for Sides {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let [left, top, right, bottom] = d.deserialize_any(Four("[left, top, right, bottom]"))?;
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "a number, a palette name or [left, top, right, bottom]")]
+        enum Form {
+            One(Ref<f32>),
+            Four([Ref<f32>; 4]),
+        }
+        // One value stands for all four, a palette name included (`padding = "@gap"`).
+        let [left, top, right, bottom] = match Form::deserialize(d)? {
+            Form::One(v) => [v.clone(), v.clone(), v.clone(), v],
+            Form::Four(all) => all,
+        };
         Ok(Sides { left, top, right, bottom })
     }
 }
 
 /// A radius at each corner of a box: `12`, or `[top_left, top_right, bottom_right,
-/// bottom_left]`. Drawn with the top-left corner's radius on every corner until each corner is
-/// drawn on its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// bottom_left]`; each a number or a `[palette]` number's name. Drawn with the top-left
+/// corner's radius on every corner until each corner is drawn on its own.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Corners {
-    pub top_left: f32,
-    pub top_right: f32,
-    pub bottom_right: f32,
-    pub bottom_left: f32,
+    pub top_left: Ref<f32>,
+    pub top_right: Ref<f32>,
+    pub bottom_right: Ref<f32>,
+    pub bottom_left: Ref<f32>,
 }
 
 impl Corners {
     pub fn all(v: f32) -> Corners {
-        Corners { top_left: v, top_right: v, bottom_right: v, bottom_left: v }
+        Corners::new([v; 4])
     }
 
-    pub fn to_array(self) -> [f32; 4] {
-        [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
+    pub fn new([top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> Corners {
+        Corners {
+            top_left: Ref::new(top_left),
+            top_right: Ref::new(top_right),
+            bottom_right: Ref::new(bottom_right),
+            bottom_left: Ref::new(bottom_left),
+        }
     }
 }
 
 impl Serialize for Corners {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        write_four(self.to_array(), s)
+        write_four([&self.top_left, &self.top_right, &self.bottom_right, &self.bottom_left], s)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for Corners {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let [top_left, top_right, bottom_right, bottom_left] =
-            d.deserialize_any(Four("[top_left, top_right, bottom_right, bottom_left]"))?;
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "a number, a palette name or [top_left, top_right, bottom_right, bottom_left]")]
+        enum Form {
+            One(Ref<f32>),
+            Four([Ref<f32>; 4]),
+        }
+        let [top_left, top_right, bottom_right, bottom_left] = match Form::deserialize(d)? {
+            Form::One(v) => [v.clone(), v.clone(), v.clone(), v],
+            Form::Four(all) => all,
+        };
         Ok(Corners { top_left, top_right, bottom_right, bottom_left })
     }
 }
@@ -364,43 +400,10 @@ pub mod tile {
     }
 }
 
-/// Four numbers as the shortest value that reads back the same: one number when they agree.
-fn write_four<S: Serializer>(v: [f32; 4], s: S) -> Result<S::Ok, S::Error> {
-    if v.iter().all(|x| x.to_bits() == v[0].to_bits()) { v[0].serialize(s) } else { v.serialize(s) }
-}
-
-/// Reads one number, or a list of exactly four; `.0` names the four in the error.
-struct Four(&'static str);
-
-impl<'de> Visitor<'de> for Four {
-    type Value = [f32; 4];
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "a number or {}", self.0)
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<[f32; 4], E> {
-        Ok([v as f32; 4])
-    }
-
-    fn visit_i64<E: de::Error>(self, v: i64) -> Result<[f32; 4], E> {
-        Ok([v as f32; 4])
-    }
-
-    fn visit_u64<E: de::Error>(self, v: u64) -> Result<[f32; 4], E> {
-        Ok([v as f32; 4])
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<[f32; 4], A::Error> {
-        let mut out = [0.0; 4];
-        for (i, slot) in out.iter_mut().enumerate() {
-            *slot = seq.next_element()?.ok_or_else(|| de::Error::invalid_length(i, &self))?;
-        }
-        if seq.next_element::<de::IgnoredAny>()?.is_some() {
-            return Err(de::Error::invalid_length(5, &self));
-        }
-        Ok(out)
-    }
+/// The four values of a `Sides` or a `Corners`, as the shortest value that reads back the
+/// same: one when they agree (`is_zero` and the writer's tidy form rest on that).
+fn write_four<S: Serializer>(v: [&Ref<f32>; 4], s: S) -> Result<S::Ok, S::Error> {
+    if v.iter().all(|x| **x == *v[0]) { v[0].serialize(s) } else { v.serialize(s) }
 }
 
 #[cfg(test)]
@@ -420,7 +423,7 @@ mod tests {
     fn sides_read_one_number_or_four() {
         assert_eq!(read("2"), Ok(Sides::all(2.0)));
         assert_eq!(read("0.5"), Ok(Sides::all(0.5)));
-        assert_eq!(read("[1, 2, 3, 4]"), Ok(Sides { left: 1.0, top: 2.0, right: 3.0, bottom: 4.0 }));
+        assert_eq!(read("[1, 2, 3, 4]"), Ok(Sides::new([1.0, 2.0, 3.0, 4.0])));
         for bad in ["[1, 2]", "[1, 2, 3, 4, 5]", "\"wide\""] {
             assert!(read(bad).is_err_and(|e| e.contains("[left, top, right, bottom]")), "{bad}: {:?}", read(bad));
         }
@@ -434,11 +437,11 @@ mod tests {
         }
         let read = |v: &str| toml::from_str::<C>(&format!("c = {v}")).map(|t| t.c);
         assert_eq!(read("12").unwrap(), Corners::all(12.0));
-        let full = Corners { top_left: 1.0, top_right: 2.0, bottom_right: 3.0, bottom_left: 4.0 };
+        let full = Corners::new([1.0, 2.0, 3.0, 4.0]);
         assert_eq!(read("[1, 2, 3, 4]").unwrap(), full);
         assert!(read("[1, 2]").unwrap_err().message().contains("[top_left, top_right, bottom_right, bottom_left]"));
         assert_eq!(toml::to_string(&C { c: Corners::all(0.5) }).unwrap(), "c = 0.5\n");
-        assert_eq!(read(toml::to_string(&C { c: full }).unwrap().trim_start_matches("c = ")).unwrap(), full);
+        assert_eq!(read(toml::to_string(&C { c: full.clone() }).unwrap().trim_start_matches("c = ")).unwrap(), full);
     }
 
     #[test]
@@ -493,8 +496,8 @@ mod tests {
         let text = |s: Sides| toml::to_string(&T { s }).unwrap();
         assert_eq!(text(Sides::all(0.5)), "s = 0.5\n");
         assert_eq!(text(Sides::symmetric(1.0, 2.0)), "s = [1.0, 2.0, 1.0, 2.0]\n");
-        for s in [Sides::all(3.0), Sides::symmetric(1.0, 2.0), Sides { left: 1.0, top: 2.0, right: 3.0, bottom: 4.0 }] {
-            assert_eq!(toml::from_str::<T>(&text(s)).unwrap().s, s);
+        for s in [Sides::all(3.0), Sides::symmetric(1.0, 2.0), Sides::new([1.0, 2.0, 3.0, 4.0])] {
+            assert_eq!(toml::from_str::<T>(&text(s.clone())).unwrap().s, s);
         }
     }
 }

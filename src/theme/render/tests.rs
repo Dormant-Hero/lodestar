@@ -48,7 +48,7 @@ fn overrides_merge_and_cache() {
     let p = prepare_view(&file, ViewKind::Games, Some(&desktop), None).unwrap();
     match &p.view.elements[2] {
         Element::Text { style, .. } => {
-            assert_eq!(style.font_size, 0.08);
+            assert_eq!(style.font_size.get(), 0.08);
             assert_eq!(style.align, Align::Center);
         }
         _ => panic!(),
@@ -406,8 +406,8 @@ fn textlist_selector_geometry() {
     let el: Element = toml::from_str("type = \"textlist\"\nselector_width = 0.004\nselector_offset = 0.002").unwrap();
     match el {
         Element::TextList { selector_width, selector_offset, .. } => {
-            assert_eq!(selector_width, Some(0.004));
-            assert_eq!(selector_offset, 0.002);
+            assert_eq!(selector_width.as_ref().map(Ref::get), Some(0.004));
+            assert_eq!(selector_offset.get(), 0.002);
         }
         _ => panic!("not a textlist"),
     }
@@ -605,9 +605,12 @@ selected_glow = { color = "#00000000" }
 fn look_fields_parse_and_round_trip() {
     let file = ThemeFile::parse(LOOK).unwrap();
     let c = file.games.elements[3].common();
-    assert_eq!(c.selected_border_width, Some(0.01));
-    assert_eq!(c.selected_radius, Some(0.02));
-    assert_eq!(c.selected_glow, Some(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: 0.03 }));
+    assert_eq!(c.selected_border_width.as_ref().map(Ref::get), Some(0.01));
+    assert_eq!(c.selected_radius.as_ref().map(Ref::get), Some(0.02));
+    assert_eq!(
+        c.selected_glow,
+        Some(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) })
+    );
     assert_eq!(c.uninstalled_scrim.as_ref().map(Ref::get), Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());
     let paint = |i: usize| match &file.games.elements[i] {
@@ -625,7 +628,7 @@ fn look_fields_parse_and_round_trip() {
     // Rows: a solid caption strip and a glow turned off.
     let rows = file.games.elements[6].common();
     assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));
-    assert_eq!(rows.selected_glow.as_ref().unwrap().blur, 0.02);
+    assert_eq!(rows.selected_glow.as_ref().unwrap().blur.get(), 0.02);
     let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);
     // Unset fields don't appear in a saved theme (old themes stay byte-identical).

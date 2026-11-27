@@ -31,15 +31,15 @@ impl Prepared {
             Element::Grid { columns, item_aspect, spacing, show_labels, item_text_style, .. } => {
                 let cols = columns.count();
                 let (sw, sh) = (screen.width(), screen.height());
-                let g = spacing * sh;
+                let g = spacing.get() * sh;
                 let iw = ((c.size[0] * sw - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);
-                let label = if *show_labels { item_text_style.font_size * sh * 1.7 } else { 0.0 };
+                let label = if *show_labels { item_text_style.font_size.get() * sh * 1.7 } else { 0.0 };
                 let row_h = iw * item_aspect.max(0.05) + label + g;
                 let rows = ((c.size[1] * sh + g) / row_h).floor().max(1.0) as usize;
                 FocusInfo { kind: FocusKind::Grid { columns: cols }, page: cols * rows }
             }
             Element::TextList { style, row_height, .. } => {
-                let rh = (style.font_size * row_height).max(0.001);
+                let rh = (style.font_size.get() * row_height).max(0.001);
                 FocusInfo { kind: FocusKind::List, page: ((c.size[1] / rh).floor() as usize).max(1) }
             }
             _ => FocusInfo { kind: FocusKind::None, page: 10 },

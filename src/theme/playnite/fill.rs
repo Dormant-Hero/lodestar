@@ -990,7 +990,8 @@ fn style_size(t: &mut Table, size: f32) {
 fn scale_text(t: &mut Table, k: f32) {
     for key in style_keys(kind_of(t)) {
         if let Some(s) = style_mut(t, key) {
-            let v = s.get("font_size").and_then(Value::as_float).map_or(TextStyle::default().font_size, |v| v as f32);
+            let v =
+                s.get("font_size").and_then(Value::as_float).map_or(TextStyle::default().font_size.get(), |v| v as f32);
             set_f(s, "font_size", v * k);
         }
     }

@@ -197,7 +197,7 @@ impl Renderer {
 /// blurred pictures small, auto-sized ones medium, else by the drawn size in pixels.
 pub(super) fn image_size(common: &Common, blur_on: bool, sw: f32, sh: f32, ppp: f32) -> ImgSize {
     let longest = (common.size[0] * sw).max(common.size[1] * sh).max(1.0) * ppp;
-    if blur_on && common.blur > 0.0 {
+    if blur_on && common.blur.get() > 0.0 {
         ImgSize::Thumb
     } else if common.size == [0.0, 0.0] {
         ImgSize::Medium
