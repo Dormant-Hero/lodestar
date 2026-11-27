@@ -64,6 +64,22 @@ fn a_palette_entry_holds_a_colour_or_a_number_of_its_own_and_never_a_reference()
 }
 
 #[test]
+fn a_reference_is_the_name_it_holds_and_the_value_it_draws() {
+    // Two models that name the same entry and draw the same colour are the same model, whether
+    // a fill put the value in or it was built with it. The writer's parse-back check compares
+    // the model it wrote with the one it reads back (write.rs), and a model the creator built
+    // must not look different from the file's because of what a fill recorded in it.
+    let src = "[palette]\naccent = \"#4c8dff\"\n[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"@accent\"\n";
+    let loaded = ThemeFile::parse(src).unwrap();
+    let mut built = loaded.clone();
+    let Element::Rect { color, .. } = &mut built.games.elements[0] else { panic!("not a rect") };
+    let mut by_hand = crate::theme::Ref::named("accent", None);
+    by_hand.set(Color::parse("#4c8dff").unwrap());
+    *color = crate::theme::Brush::Solid(by_hand);
+    assert_eq!(built, loaded);
+}
+
+#[test]
 fn a_reference_is_written_back_as_the_name_it_was_read_as() {
     let src = format!(
         "{PALETTE}[[games.elements]]\ntype = \"text\"\nid = \"t\"\n\

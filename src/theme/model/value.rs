@@ -46,7 +46,7 @@ impl RefValue for f32 {
 /// The name is part of the value, so moving, copying, pasting, patching and undoing an element
 /// carry it and the writer needs no record of where the references were. Fill (theme/fill.rs)
 /// puts the entry's value in; drawing reads `get` and knows nothing about names.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Ref<T> {
     /// The entry it names, if it names one; boxed, because most values name none.
     link: Option<Box<Link<T>>>,
@@ -54,7 +54,7 @@ pub struct Ref<T> {
 }
 
 /// The `[palette]` entry a `Ref` names, and the value the last fill put in for it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Link<T> {
     name: String,
     /// `"@accent/80"`: the transparency asked of the entry.
@@ -110,6 +110,16 @@ impl<T: RefValue> Ref<T> {
             link.filled = Some(value);
         }
         self.value = value;
+    }
+}
+
+/// A reference is the entry it names and the value it draws. What the last fill recorded is
+/// bookkeeping for the next one, so a model built in code is equal to the same model read from
+/// a file — which the writer's parse-back check rests on (write.rs).
+impl<T: RefValue> PartialEq for Ref<T> {
+    fn eq(&self, other: &Ref<T>) -> bool {
+        let named = |r: &Ref<T>| r.link.as_ref().map(|l| (l.name.clone(), l.alpha));
+        self.value == other.value && named(self) == named(other)
     }
 }
 
