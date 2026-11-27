@@ -178,7 +178,7 @@ impl Renderer {
             fallbacks: item_fallbacks,
             fit: common.item_fit.unwrap_or(Fit::Cover),
             radius: common.radius().unwrap_or(0.0) * sh,
-            fill: common.item_fill.map(|c| c.to_egui()),
+            fill: common.item_background.as_ref().map(|b| b.average().to_egui()),
             text: item_text,
             subtext: common.item_subtext.as_deref(),
             caption: common.item_caption.as_deref(),

@@ -62,7 +62,7 @@
 //! Platforms, Sources, Collections, Filters), usable in every view.
 //! Text resolution of game.lastplayed / game.added is human ("3 days ago"); DateTime elements
 //! get unix seconds.
-//! Optional element extras live in `Common` (item_fit, corner_radius, item_fill, item_subtext,
+//! Optional element extras live in `Common` (item_fit, corner_radius, item_background, item_subtext,
 //! item_caption, blur, mask, padding, chips, fade, gradient_horizontal, controller_badge,
 //! favorite_badge, placeholder, gradient_stops / gradient_angle / gradient_radial,
 //! selected_border_width / selected_radius / selected_glow, uninstalled_scrim,
@@ -438,9 +438,10 @@ pub struct Common {
     /// chips, which are pills.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<Corners>,
-    /// Carousel: card colour behind items / drawn when an item has no image.
+    /// Carousel / grid / rows: the card behind each item, drawn where it has no picture. A
+    /// gradient is drawn as its average colour until lists draw gradients.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub item_fill: Option<Color>,
+    pub item_background: Option<Brush>,
     /// Carousel / grid: second line on text-styled cards, e.g. "{collection.count} games".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_subtext: Option<String>,
@@ -644,7 +645,7 @@ impl Default for Common {
             hidden_if: None,
             item_fit: None,
             corner_radius: None,
-            item_fill: None,
+            item_background: None,
             item_subtext: None,
             blur: 0.0,
             padding: None,

@@ -179,8 +179,6 @@ pub enum Element {
         selected_scale: f32,
         #[serde(default)]
         selected_border: Option<Color>,
-        #[serde(default)]
-        item_background: Option<Color>,
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         /// Tiles: backgrounds behind the items, a selector, smaller pictures (see

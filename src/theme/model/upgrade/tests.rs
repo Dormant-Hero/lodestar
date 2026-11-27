@@ -304,6 +304,16 @@ fn the_text_lists_and_the_badges_margins_have_names_of_their_own() {
 }
 
 #[test]
+fn every_list_calls_the_card_behind_its_items_item_background() {
+    let src = "[[games.elements]]\ntype = \"carousel\"\nitem_fill = \"#102030\"\n\
+               [[games.elements]]\ntype = \"rows\"\nitem_background = \"#ffffff\"\nitem_fill = \"#203040\"\n\
+               [[games.elements]]\ntype = \"grid\"\nitem_background = \"#304050\"\n";
+    let f = ThemeFile::parse(src).unwrap();
+    let card = |i: usize| f.games.elements[i].common().item_background.as_ref().map(|b| b.average().to_hex());
+    assert_eq!([card(0), card(1), card(2)], ["#102030", "#203040", "#304050"].map(|c| Some(c.to_string())));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

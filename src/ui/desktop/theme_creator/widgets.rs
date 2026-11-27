@@ -2,7 +2,7 @@
 //! the palette's swatches, optional values, text with a value picker.
 
 use super::super::Pal;
-use crate::theme::{Color, Corners, Palette, SLOT_ORDER, palette_slot};
+use crate::theme::{Brush, Color, Corners, Palette, SLOT_ORDER, palette_slot};
 use egui::{RichText, Ui, vec2};
 
 /// Width of the label column of a property row.
@@ -160,6 +160,17 @@ pub fn opt_color(ui: &mut Ui, c: &mut Option<Color>, default: Color, p: &Palette
         }
     });
     *c != before
+}
+
+/// An optional fill as one colour (`opt_color`); a gradient shows its average, and choosing a
+/// colour replaces it.
+pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette, pal: &Pal) -> bool {
+    let mut c = b.as_ref().map(Brush::average);
+    let changed = opt_color(ui, &mut c, default, p, pal);
+    if changed {
+        *b = c.map(Brush::Solid);
+    }
+    changed
 }
 
 /// An optional number (a switch, then the value).

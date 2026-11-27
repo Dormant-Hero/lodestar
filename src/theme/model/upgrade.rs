@@ -15,7 +15,7 @@
 //! * An element's `radius` is `corner_radius`; where its kind had a `corner_radius` of its own
 //!   too, that one was drawn and is kept. `[desktop] rows.radius` is `rows.corner_radius`.
 //! * A text list's `margin` is `item_padding`, the badges' `badge_gap`: `margin` is the room
-//!   kept around any element.
+//!   kept around any element. A list's `item_fill` is `item_background`, as on grids.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -88,6 +88,7 @@ pub fn upgrade(t: &mut Table) {
     each_element(t, &mut |e| {
         two_entry_padding(e);
         one_corner_radius(e);
+        rename(e, "item_fill", "item_background");
         match e.get("type").and_then(Value::as_str) {
             Some("textlist") => rename(e, "margin", "item_padding"),
             Some("badges") => rename(e, "margin", "badge_gap"),

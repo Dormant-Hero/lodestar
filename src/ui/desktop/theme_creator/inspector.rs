@@ -508,7 +508,9 @@ fn list_look(ui: &mut Ui, ed: &mut Ed, c: &mut Common, games: bool, id: Id) {
         }
     });
     row(ui, "Corners", ed.pal, |ui| widgets::opt_corners(ui, &mut c.corner_radius, 0.012, 0.0..=0.2, ed.pal));
-    row(ui, "Card colour", ed.pal, |ui| opt_color(ui, &mut c.item_fill, ed.palette.surface_alt, ed.palette, ed.pal));
+    row(ui, "Card colour", ed.pal, |ui| {
+        widgets::opt_brush(ui, &mut c.item_background, ed.palette.surface_alt, ed.palette, ed.pal)
+    });
     let mut cap = c.item_caption.clone();
     let mut s = cap.clone().unwrap_or_default();
     if ed.text(ui, "Caption over pictures", &mut s, &[Use::Text], false, id.with("cap")) {
@@ -742,7 +744,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             show_labels,
             selected_scale,
             selected_border,
-            item_background,
             unselected_opacity,
             ..
         } => {
@@ -767,7 +768,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Others", pal, |ui| ui.add(egui::Slider::new(unselected_opacity, 0.0..=1.0)));
             row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
-            row(ui, "Card colour", pal, |ui| opt_color(ui, item_background, ed.palette.surface_alt, ed.palette, pal));
+
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Names", pal, |ui| ui.checkbox(show_labels, "under every item"));
             heading(ui, "Items", pal);
@@ -987,11 +988,8 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             ];
             row(ui, "Parts across", pal, |ui| widgets::choice(ui, id.with("al"), align, &aligns));
             row(ui, "Parts along", pal, |ui| widgets::choice(ui, id.with("ju"), justify, &aligns[..3]));
-            let mut bg = background.as_ref().map(|b| b.average());
             row(ui, "Background", pal, |ui| {
-                if opt_color(ui, &mut bg, ed.palette.surface.with_alpha(200), ed.palette, pal) {
-                    *background = bg.map(Brush::Solid);
-                }
+                widgets::opt_brush(ui, background, ed.palette.surface.with_alpha(200), ed.palette, pal)
             });
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Padding", pal, |ui| {

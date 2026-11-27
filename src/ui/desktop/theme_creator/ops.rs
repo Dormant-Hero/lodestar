@@ -466,7 +466,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 common: Common {
                     item_fit: Some(Fit::Cover),
                     corner_radius: Some(Corners::all(0.014)),
-                    item_fill: Some(pal.surface_alt),
+                    item_background: Some(Brush::Solid(pal.surface_alt)),
                     controller_badge: games,
                     favorite_badge: games,
                     item_caption: (!games).then(|| "{collection.name}".to_string()),
@@ -503,6 +503,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Grid => Element::Grid {
             common: Common {
                 item_fit: Some(Fit::Cover),
+                item_background: Some(Brush::Solid(pal.surface_alt)),
                 corner_radius: Some(Corners::all(0.01)),
                 controller_badge: games,
                 favorite_badge: games,
@@ -518,7 +519,6 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             show_labels: false,
             selected_scale: 1.06,
             selected_border: Some(pal.selection),
-            item_background: Some(pal.surface_alt),
             unselected_opacity: 0.85,
             tiles: None,
         },
