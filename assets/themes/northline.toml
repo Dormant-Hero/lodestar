@@ -6,11 +6,13 @@
 [theme]
 name = "Northline"
 author = "Lodestar"
-version = "1"
+version = "1.0.0"
+id = "lodestar.northline"
+format = 3
 description = "Minimal and light: a plain list, the console's card beside it."
 origin = "lodestar"
 aspect = 1.7778
-controller = true
+controller_mode = true
 
 [palette]
 dark = false
@@ -41,6 +43,7 @@ background = "#eef0f3"
 [[collections.elements]]
 type = "text"
 name = "heading"
+id = "heading"
 z = 5
 text = "Library"
 pos = [0.06, 0.1]
@@ -50,6 +53,7 @@ style = { font = "light", font_size = 0.05, color = "#1c2129" }
 [[collections.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -60,6 +64,7 @@ style = { font = "light", font_size = 0.034, color = "#1c2129", align = "right" 
 [[collections.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -70,6 +75,7 @@ style = { font = "medium", font_size = 0.022, color = "#646d7a", align = "right"
 [[collections.elements]]
 type = "rect"
 name = "rule"
+id = "rule"
 z = 2
 pos = [0.06, 0.16]
 size = [0.88, 0.0015]
@@ -78,6 +84,7 @@ color = "#1c212922"
 [[collections.elements]]
 type = "textlist"
 name = "list"
+id = "list"
 z = 4
 pos = [0.05, 0.2]
 size = [0.36, 0.7]
@@ -93,6 +100,7 @@ corner_radius = 0.012
 [[collections.elements]]
 type = "image"
 name = "card"
+id = "card"
 z = 3
 path = ["{collection.art.card}", "{collection.cover}"]
 fallback_text = "{collection.name}"
@@ -106,6 +114,7 @@ fade_ms = 300
 [[collections.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.69, 0.9]
@@ -115,6 +124,7 @@ style = { font = "medium", font_size = 0.024, color = "#646d7a", align = "center
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.94, 0.955]
 origin = [1.0, 0.5]
@@ -129,6 +139,7 @@ background = "#eef0f3"
 [[games.elements]]
 type = "text"
 name = "collection"
+id = "collection"
 z = 5
 text = "{collection.name}"
 pos = [0.06, 0.1]
@@ -140,6 +151,7 @@ style = { font = "light", font_size = 0.05, color = "#1c2129" }
 [[games.elements]]
 type = "image"
 name = "device"
+id = "device"
 z = 5
 path = "{collection.art.device}"
 pos = [0.94, 0.1]
@@ -150,6 +162,7 @@ fit = "contain"
 [[games.elements]]
 type = "rect"
 name = "rule"
+id = "rule"
 z = 2
 pos = [0.06, 0.16]
 size = [0.88, 0.0015]
@@ -158,6 +171,7 @@ color = "#1c212922"
 [[games.elements]]
 type = "textlist"
 name = "gamelist"
+id = "gamelist"
 z = 4
 pos = [0.05, 0.2]
 size = [0.43, 0.7]
@@ -175,6 +189,7 @@ favorite_badge = true
 [[games.elements]]
 type = "image"
 name = "cover"
+id = "cover"
 z = 4
 placeholder = true
 path = ["{art.cover}", "{art.hero}"]
@@ -188,23 +203,25 @@ fade_ms = 250
 [[games.elements]]
 type = "stack"
 name = "facts"
+id = "facts"
 z = 5
 direction = "vertical"
 gap = 0.01
 pos = [0.72, 0.2]
 size = [0.22, 0.0]
 children = [
-    { type = "text", name = "title", text = "{game.name}", overflow = "wrap", max_lines = 3, style = { font = "title", font_size = 0.038, color = "#1c2129", line_spacing = 1.05 }, margin = [0.0, 0.0, 0.0, 0.012] },
-    { type = "text", name = "platform", text = "{game.platform}", style = { font = "medium", font_size = 0.02, color = "#2f6fdc" } },
-    { type = "text", name = "year", text = "{game.year}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "playtime", text = "{game.playtimelabel}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "last", text = "{game.lastplayedlabel}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "controller", text = "{game.controllerlabel}", style = { font_size = 0.02, color = "#646d7a" } },
+    { type = "text", name = "title", id = "title", text = "{game.name}", overflow = "wrap", max_lines = 3, style = { font = "title", font_size = 0.038, color = "#1c2129", line_spacing = 1.05 }, margin = [0.0, 0.0, 0.0, 0.012] },
+    { type = "text", name = "platform", id = "platform", text = "{game.platform}", style = { font = "medium", font_size = 0.02, color = "#2f6fdc" } },
+    { type = "text", name = "year", id = "year", text = "{game.year}", style = { font_size = 0.02, color = "#646d7a" } },
+    { type = "text", name = "playtime", id = "playtime", text = "{game.playtimelabel}", style = { font_size = 0.02, color = "#646d7a" } },
+    { type = "text", name = "last", id = "last", text = "{game.lastplayedlabel}", style = { font_size = 0.02, color = "#646d7a" } },
+    { type = "text", name = "controller", id = "controller", text = "{game.controllerlabel}", style = { font_size = 0.02, color = "#646d7a" } },
 ]
 
 [[games.elements]]
 type = "text"
 name = "description"
+id = "description"
 z = 5
 text = "{game.description}"
 pos = [0.53, 0.69]
@@ -216,6 +233,7 @@ style = { font_size = 0.021, color = "#3b434f", line_spacing = 1.35 }
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.94, 0.955]
 origin = [1.0, 0.5]

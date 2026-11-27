@@ -7,11 +7,13 @@
 [theme]
 name = "Meridian"
 author = "Lodestar"
-version = "1"
+version = "1.0.0"
+id = "lodestar.meridian"
+format = 3
 description = "Console carousel: each console's artwork and colours fill the screen; game list with artwork."
 origin = "lodestar"
 aspect = 1.7778
-controller = true
+controller_mode = true
 
 [palette]
 dark = true
@@ -42,6 +44,7 @@ background = "#0d1016"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
+id = "backdrop"
 path = ["{collection.art.hero}", "{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
@@ -51,6 +54,7 @@ fade_ms = 400
 [[collections.elements]]
 type = "rect"
 name = "game_art_scrim"
+id = "game_art_scrim"
 z = 1
 hidden_if = "{collection.art.hero}"
 size = [1.0, 1.0]
@@ -59,6 +63,7 @@ color = { stops = [["#0d1016b0", 0], ["#0d1016f0", 1]] }
 [[collections.elements]]
 type = "rect"
 name = "scrim_bottom"
+id = "scrim_bottom"
 z = 1
 pos = [0.0, 0.5]
 size = [1.0, 0.5]
@@ -67,6 +72,7 @@ color = { stops = [["#0d101600", 0], ["#0d1016e6", 1]] }
 [[collections.elements]]
 type = "text"
 name = "wordmark"
+id = "wordmark"
 z = 5
 text = "LODESTAR"
 pos = [0.05, 0.075]
@@ -76,6 +82,7 @@ style = { font = "bold", font_size = 0.019, color = "#ffffffb0", letter_spacing 
 [[collections.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -86,6 +93,7 @@ style = { font = "medium", font_size = 0.028, color = "#ffffff", align = "right"
 [[collections.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -97,6 +105,7 @@ style = { font = "medium", font_size = 0.022, color = "#ffffffb0", align = "righ
 [[collections.elements]]
 type = "image"
 name = "mark"
+id = "mark"
 z = 5
 path = "{collection.art.mark}"
 pos = [0.05, 0.42]
@@ -108,6 +117,7 @@ fade_ms = 300
 [[collections.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 5
 text = "{collection.name}"
 hidden_if = "{collection.art.mark}"
@@ -121,6 +131,7 @@ style = { font = "title", font_size = 0.085, color = "#ffffff", shadow = "#00000
 [[collections.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.05, 0.445]
@@ -132,6 +143,7 @@ style = { font = "medium", font_size = 0.022, color = "#ffffff" }
 [[collections.elements]]
 type = "carousel"
 name = "carousel"
+id = "carousel"
 z = 4
 pos = [0.0, 0.56]
 size = [1.0, 0.36]
@@ -156,6 +168,7 @@ selected_border_width = 0.003
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.95, 0.955]
 origin = [1.0, 0.5]
@@ -170,6 +183,7 @@ background = "#0d1016"
 [[games.elements]]
 type = "image"
 name = "backdrop"
+id = "backdrop"
 path = ["{collection.art.hero}", "{game.consoleart.hero}"]
 size = [1.0, 1.0]
 fit = "cover"
@@ -179,6 +193,7 @@ fade_ms = 400
 [[games.elements]]
 type = "rect"
 name = "scrim"
+id = "scrim"
 z = 1
 size = [1.0, 1.0]
 color = { stops = [["#0d1016d0", 0], ["#0d101640", 1]], angle = 0 }
@@ -186,6 +201,7 @@ color = { stops = [["#0d1016d0", 0], ["#0d101640", 1]], angle = 0 }
 [[games.elements]]
 type = "rect"
 name = "scrim_bottom"
+id = "scrim_bottom"
 z = 1
 pos = [0.0, 0.7]
 size = [1.0, 0.3]
@@ -194,6 +210,7 @@ color = { stops = [["#0d101600", 0], ["#0d1016c0", 1]] }
 [[games.elements]]
 type = "image"
 name = "mark"
+id = "mark"
 z = 5
 path = "{collection.art.mark}"
 pos = [0.05, 0.075]
@@ -204,6 +221,7 @@ fit = "contain"
 [[games.elements]]
 type = "text"
 name = "collection"
+id = "collection"
 z = 5
 text = "{collection.name}"
 hidden_if = "{collection.art.mark}"
@@ -214,6 +232,7 @@ style = { font = "title", font_size = 0.042, color = "#ffffff" }
 [[games.elements]]
 type = "text"
 name = "position"
+id = "position"
 z = 5
 text = "{list.index} of {list.count}"
 visible_if = "{list.index}"
@@ -224,6 +243,7 @@ style = { font = "medium", font_size = 0.02, color = "#ffffffa0", align = "right
 [[games.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -234,6 +254,7 @@ style = { font = "medium", font_size = 0.028, color = "#ffffff", align = "right"
 [[games.elements]]
 type = "textlist"
 name = "gamelist"
+id = "gamelist"
 z = 3
 pos = [0.035, 0.15]
 size = [0.44, 0.76]
@@ -251,6 +272,7 @@ favorite_badge = true
 [[games.elements]]
 type = "rect"
 name = "panel"
+id = "panel"
 z = 2
 pos = [0.505, 0.15]
 size = [0.445, 0.76]
@@ -260,6 +282,7 @@ corner_radius = 0.016
 [[games.elements]]
 type = "image"
 name = "art"
+id = "art"
 z = 3
 placeholder = true
 path = ["{art.hero}", "{art.banner}", "{art.cover}"]
@@ -273,6 +296,7 @@ fade_ms = 300
 [[games.elements]]
 type = "image"
 name = "logo"
+id = "logo"
 z = 4
 path = "{art.logo}"
 pos = [0.525, 0.53]
@@ -284,6 +308,7 @@ fade_ms = 250
 [[games.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 4
 text = "{game.name}"
 pos = [0.525, 0.565]
@@ -295,6 +320,7 @@ style = { font = "title", font_size = 0.04, color = "#ffffff", line_spacing = 1.
 [[games.elements]]
 type = "stack"
 name = "facts"
+id = "facts"
 z = 4
 direction = "horizontal"
 gap = 0.012
@@ -302,13 +328,14 @@ align = "center"
 pos = [0.525, 0.66]
 size = [0.405, 0.04]
 children = [
-    { type = "image", name = "console_mark", path = "{game.consoleart.mark}", size = [0.0, 0.042], fit = "contain" },
-    { type = "text", name = "chips", chips = true, text = "{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}", background = "#ffffff1c", padding = [0.011, 0.006, 0.011, 0.006], corner_radius = 0.02, style = { font = "medium", font_size = 0.018, color = "#e6eaf0" } },
+    { type = "image", name = "console_mark", id = "console_mark", path = "{game.consoleart.mark}", size = [0.0, 0.042], fit = "contain" },
+    { type = "text", name = "chips", id = "chips", chips = true, text = "{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}", background = "#ffffff1c", padding = [0.011, 0.006, 0.011, 0.006], corner_radius = 0.02, style = { font = "medium", font_size = 0.018, color = "#e6eaf0" } },
 ]
 
 [[games.elements]]
 type = "text"
 name = "description"
+id = "description"
 z = 4
 text = "{game.description}"
 pos = [0.525, 0.72]
@@ -320,6 +347,7 @@ style = { font_size = 0.02, color = "#c1c8d4", line_spacing = 1.32 }
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.95, 0.955]
 origin = [1.0, 0.5]

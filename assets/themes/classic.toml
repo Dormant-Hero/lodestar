@@ -4,11 +4,13 @@
 [theme]
 name = "Classic"
 author = "Lodestar"
-version = "1"
+version = "1.0.0"
+id = "lodestar.classic"
+format = 3
 description = "Text list on the left, art, metadata and description on the right."
 origin = "lodestar"
 aspect = 1.7778
-controller = true
+controller_mode = true
 
 [palette]
 dark = true
@@ -38,6 +40,7 @@ background = "#14181d"
 [[collections.elements]]
 type = "rect"
 name = "band"
+id = "band"
 z = 1
 pos = [0.0, 0.36]
 size = [1.0, 0.26]
@@ -46,6 +49,7 @@ color = { stops = [["#1d242d", 0], ["#181e25", 1]] }
 [[collections.elements]]
 type = "rect"
 name = "band_top"
+id = "band_top"
 z = 2
 pos = [0.0, 0.36]
 size = [1.0, 0.003]
@@ -54,6 +58,7 @@ color = "#36c28a66"
 [[collections.elements]]
 type = "rect"
 name = "band_bottom"
+id = "band_bottom"
 z = 2
 pos = [0.0, 0.617]
 size = [1.0, 0.003]
@@ -62,6 +67,7 @@ color = "#36c28a66"
 [[collections.elements]]
 type = "text"
 name = "header"
+id = "header"
 z = 3
 text = "SELECT A COLLECTION"
 pos = [0.5, 0.2]
@@ -71,6 +77,7 @@ style = { font = "bold", font_size = 0.022, color = "#8b97a5", align = "center",
 [[collections.elements]]
 type = "carousel"
 name = "carousel"
+id = "carousel"
 z = 3
 pos = [0.0, 0.36]
 size = [1.0, 0.26]
@@ -88,6 +95,7 @@ item_background = "#00000000"
 [[collections.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 3
 text = "{collection.countlabel} available"
 pos = [0.5, 0.68]
@@ -97,6 +105,7 @@ style = { font = "medium", font_size = 0.024, color = "#36c28a", align = "center
 [[collections.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 3
 clock = true
 format = "%a %e %b  %H:%M"
@@ -108,6 +117,7 @@ style = { font = "medium", font_size = 0.022, color = "#8b97a5", align = "right"
 [[collections.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -118,6 +128,7 @@ style = { font = "medium", font_size = 0.02, color = "#8b97a5", align = "right" 
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 4
 pos = [0.5, 0.94]
 origin = [0.5, 0.5]
@@ -132,6 +143,7 @@ background = "#14181d"
 [[games.elements]]
 type = "rect"
 name = "header_bar"
+id = "header_bar"
 z = 1
 size = [1.0, 0.1]
 color = "#1b2027"
@@ -139,6 +151,7 @@ color = "#1b2027"
 [[games.elements]]
 type = "rect"
 name = "header_line"
+id = "header_line"
 z = 2
 pos = [0.0, 0.1]
 size = [1.0, 0.003]
@@ -147,6 +160,7 @@ color = "#36c28a88"
 [[games.elements]]
 type = "text"
 name = "header"
+id = "header"
 z = 3
 text = "{collection.name}"
 pos = [0.035, 0.05]
@@ -156,6 +170,7 @@ style = { font = "bold", font_size = 0.034, color = "#e3e8ee", case = "upper", l
 [[games.elements]]
 type = "text"
 name = "position"
+id = "position"
 z = 3
 text = "{list.index} / {list.count}"
 visible_if = "{list.index}"
@@ -166,6 +181,7 @@ style = { font = "medium", font_size = 0.022, color = "#8b97a5", align = "right"
 [[games.elements]]
 type = "textlist"
 name = "gamelist"
+id = "gamelist"
 z = 2
 pos = [0.025, 0.13]
 size = [0.46, 0.77]
@@ -183,6 +199,7 @@ favorite_badge = true
 [[games.elements]]
 type = "rect"
 name = "panel"
+id = "panel"
 z = 1
 pos = [0.51, 0.13]
 size = [0.465, 0.77]
@@ -192,6 +209,7 @@ corner_radius = 0.012
 [[games.elements]]
 type = "image"
 name = "art"
+id = "art"
 z = 2
 path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 pos = [0.51, 0.13]
@@ -203,6 +221,7 @@ overlay = { stops = [["#1b202700", 0], ["#1b2027ff", 1]] }
 [[games.elements]]
 type = "image"
 name = "cover"
+id = "cover"
 z = 3
 path = "{art.cover}"
 pos = [0.53, 0.38]
@@ -214,6 +233,7 @@ corner_radius = 0.006
 [[games.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 3
 text = "{game.name}"
 pos = [0.53, 0.41]
@@ -227,6 +247,7 @@ style = { font = "title", font_size = 0.036, color = "#ffffff" }
 [[games.elements]]
 type = "text"
 name = "meta_label_developer"
+id = "meta_label_developer"
 z = 3
 text = "Developer"
 visible_if = "{game.developer}"
@@ -237,6 +258,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_developer"
+id = "meta_developer"
 z = 3
 text = "{game.developer}"
 pos = [0.65, 0.5070]
@@ -246,6 +268,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_publisher"
+id = "meta_label_publisher"
 z = 3
 text = "Publisher"
 visible_if = "{game.publisher}"
@@ -256,6 +279,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_publisher"
+id = "meta_publisher"
 z = 3
 text = "{game.publisher}"
 pos = [0.65, 0.5339]
@@ -265,6 +289,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_genre"
+id = "meta_label_genre"
 z = 3
 text = "Genre"
 visible_if = "{game.genre}"
@@ -275,6 +300,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_genre"
+id = "meta_genre"
 z = 3
 text = "{game.genre}"
 pos = [0.65, 0.5609]
@@ -284,6 +310,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_released"
+id = "meta_label_released"
 z = 3
 text = "Released"
 visible_if = "{game.year}"
@@ -294,6 +321,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_released"
+id = "meta_released"
 z = 3
 text = "{game.year}"
 pos = [0.65, 0.5878]
@@ -303,6 +331,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_playtime"
+id = "meta_label_playtime"
 z = 3
 text = "Playtime"
 visible_if = "{game.playtime}"
@@ -313,6 +342,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_playtime"
+id = "meta_playtime"
 z = 3
 text = "{game.playtime}"
 pos = [0.65, 0.6147]
@@ -322,6 +352,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_last_played"
+id = "meta_label_last_played"
 z = 3
 text = "Last played"
 visible_if = "{game.lastplayed}"
@@ -332,6 +363,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_last_played"
+id = "meta_last_played"
 z = 3
 text = "{game.lastplayed}"
 pos = [0.65, 0.6417]
@@ -341,6 +373,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_source"
+id = "meta_label_source"
 z = 3
 text = "Source"
 visible_if = "{game.source}"
@@ -351,6 +384,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_source"
+id = "meta_source"
 z = 3
 text = "{game.source}"
 pos = [0.65, 0.6686]
@@ -362,6 +396,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_controller"
+id = "meta_label_controller"
 z = 3
 text = "Controller"
 visible_if = "{game.controller}{game.deck}"
@@ -372,6 +407,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_controller"
+id = "meta_controller"
 z = 3
 chips = true
 text = "{game.controllershort} | {game.decklabel}"
@@ -383,6 +419,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "text"
 name = "meta_label_completion"
+id = "meta_label_completion"
 z = 3
 text = "Completion"
 visible_if = "{game.completion}"
@@ -393,6 +430,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "text"
 name = "meta_completion"
+id = "meta_completion"
 z = 3
 text = "{game.completion}"
 pos = [0.65, 0.7224]
@@ -402,6 +440,7 @@ style = { font_size = 0.0185, color = "#e3e8ee", line_spacing = 1.3 }
 [[games.elements]]
 type = "rating"
 name = "rating"
+id = "rating"
 z = 3
 value = "{game.rating}"
 visible_if = "{game.rating}"
@@ -414,6 +453,7 @@ color = "#ffd166"
 [[games.elements]]
 type = "text"
 name = "achievements_label"
+id = "achievements_label"
 z = 3
 text = "Achievements"
 visible_if = "{game.achievements} && !{game.rating}"
@@ -426,6 +466,7 @@ style = { font = "medium", font_size = 0.0185, color = "#8b97a5", line_spacing =
 [[games.elements]]
 type = "stack"
 name = "achievements"
+id = "achievements"
 z = 3
 visible_if = "{game.achievements}"
 direction = "horizontal"
@@ -448,6 +489,7 @@ corner_radius = 0.002
 [[games.elements]]
 type = "text"
 name = "description"
+id = "description"
 z = 3
 text = "{game.description}"
 pos = [0.53, 0.7935]
@@ -458,6 +500,7 @@ style = { font_size = 0.0195, color = "#b4bec9", line_spacing = 1.3 }
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 4
 pos = [0.5, 0.955]
 origin = [0.5, 0.5]

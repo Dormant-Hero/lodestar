@@ -12,11 +12,13 @@
 [theme]
 name = "Top Bar"
 author = "Lodestar (after Playnite's Fullscreen mode)"
-version = "1"
+version = "1.0.0"
+id = "lodestar.top-bar"
+format = 3
 description = "Playnite Fullscreen's arrangement: top bar, a grid of covers, button hints at the bottom."
 origin = "lodestar"
 aspect = 1.7778
-controller = true
+controller_mode = true
 
 [palette]
 dark = true
@@ -51,6 +53,7 @@ background = "#0b1027"
 [[collections.elements]]
 type = "rect"
 name = "pn_background"
+id = "pn_background"
 z = -2
 size = [1.0, 1.0]
 color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
@@ -58,6 +61,7 @@ color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 [[collections.elements]]
 type = "image"
 name = "pn_backdrop"
+id = "pn_backdrop"
 z = -1
 path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
@@ -69,6 +73,7 @@ fade_ms = 400
 [[collections.elements]]
 type = "rect"
 name = "pn_topbar"
+id = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
 color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
@@ -76,6 +81,7 @@ color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 [[collections.elements]]
 type = "text"
 name = "pn_filter"
+id = "pn_filter"
 z = 5
 text = "{collection.name}"
 pos = [0.0521, 0.051]
@@ -87,6 +93,7 @@ style = { font = "semibold", font_size = 0.0296, color = "#ffffff" }
 [[collections.elements]]
 type = "text"
 name = "pn_count"
+id = "pn_count"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.0521, 0.086]
@@ -96,6 +103,7 @@ style = { font_size = 0.0167, color = "#8d919d" }
 [[collections.elements]]
 type = "text"
 name = "pn_battery"
+id = "pn_battery"
 z = 5
 text = "▮ {system.battery}"
 visible_if = "{system.battery}"
@@ -106,6 +114,7 @@ style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
 [[collections.elements]]
 type = "datetime"
 name = "pn_clock"
+id = "pn_clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -116,6 +125,7 @@ style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
 [[collections.elements]]
 type = "text"
 name = "pn_menu"
+id = "pn_menu"
 z = 5
 text = "☰"
 pos = [0.948, 0.051]
@@ -125,6 +135,7 @@ style = { font_size = 0.032, color = "#ffaa00", align = "right" }
 [[collections.elements]]
 type = "grid"
 name = "pn_list"
+id = "pn_list"
 z = 4
 pos = [0.0521, 0.135]
 size = [0.8958, 0.735]
@@ -146,6 +157,7 @@ unselected_opacity = 1.0
 [[collections.elements]]
 type = "rect"
 name = "pn_bottombar"
+id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
@@ -154,6 +166,7 @@ color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 [[collections.elements]]
 type = "helpbar"
 name = "pn_help"
+id = "pn_help"
 z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]
@@ -170,6 +183,7 @@ background = "#0b1027"
 [[games.elements]]
 type = "rect"
 name = "pn_background"
+id = "pn_background"
 z = -2
 size = [1.0, 1.0]
 color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
@@ -177,6 +191,7 @@ color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 [[games.elements]]
 type = "rect"
 name = "pn_topbar"
+id = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
 color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
@@ -184,6 +199,7 @@ color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 [[games.elements]]
 type = "text"
 name = "pn_filter"
+id = "pn_filter"
 z = 5
 text = "{collection.name}"
 pos = [0.0521, 0.051]
@@ -195,6 +211,7 @@ style = { font = "semibold", font_size = 0.0296, color = "#ffffff" }
 [[games.elements]]
 type = "text"
 name = "pn_count"
+id = "pn_count"
 z = 5
 text = "{list.index} / {list.count}"
 pos = [0.0521, 0.086]
@@ -204,6 +221,7 @@ style = { font_size = 0.0167, color = "#8d919d" }
 [[games.elements]]
 type = "text"
 name = "pn_battery"
+id = "pn_battery"
 z = 5
 text = "▮ {system.battery}"
 visible_if = "{system.battery}"
@@ -214,6 +232,7 @@ style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
 [[games.elements]]
 type = "datetime"
 name = "pn_clock"
+id = "pn_clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -224,6 +243,7 @@ style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
 [[games.elements]]
 type = "text"
 name = "pn_menu"
+id = "pn_menu"
 z = 5
 text = "☰"
 pos = [0.948, 0.051]
@@ -233,6 +253,7 @@ style = { font_size = 0.032, color = "#ffaa00", align = "right" }
 [[games.elements]]
 type = "grid"
 name = "pn_list"
+id = "pn_list"
 z = 4
 pos = [0.013, 0.118]
 size = [0.974, 0.774]
@@ -255,6 +276,7 @@ favorite_badge = true
 [[games.elements]]
 type = "rect"
 name = "pn_bottombar"
+id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
@@ -263,6 +285,7 @@ color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 [[games.elements]]
 type = "helpbar"
 name = "pn_help"
+id = "pn_help"
 z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]
@@ -280,6 +303,7 @@ background = "#0b1027"
 [[details.elements]]
 type = "rect"
 name = "pn_background"
+id = "pn_background"
 z = -2
 size = [1.0, 1.0]
 color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
@@ -287,6 +311,7 @@ color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 [[details.elements]]
 type = "image"
 name = "pn_picture"
+id = "pn_picture"
 z = -1
 placeholder = true
 path = ["{art.hero}", "{art.banner}"]
@@ -297,6 +322,7 @@ fade_ms = 300
 [[details.elements]]
 type = "rect"
 name = "pn_band_fade"
+id = "pn_band_fade"
 z = 1
 pos = [0.0, 0.4286]
 size = [1.0, 0.1829]
@@ -305,6 +331,7 @@ color = { stops = [["#091f5100", 0], ["#0b1027ee", 1]] }
 [[details.elements]]
 type = "rect"
 name = "pn_band"
+id = "pn_band"
 z = 1
 pos = [0.0, 0.6114]
 size = [1.0, 0.3886]
@@ -313,6 +340,7 @@ color = "#0b1027ee"
 [[details.elements]]
 type = "image"
 name = "pn_cover"
+id = "pn_cover"
 z = 3
 path = "{art.cover}"
 pos = [0.2771, 0.4417]
@@ -324,6 +352,7 @@ corner_radius = 0.0028
 [[details.elements]]
 type = "image"
 name = "pn_logo"
+id = "pn_logo"
 z = 4
 path = "{art.logo}"
 visible = false
@@ -335,6 +364,7 @@ fit = "contain"
 [[details.elements]]
 type = "text"
 name = "pn_title"
+id = "pn_title"
 z = 4
 text = "{game.name}"
 pos = [0.2948, 0.4472]
@@ -345,6 +375,7 @@ style = { font = "title", font_size = 0.0352, color = "#ffffff", shadow = "#0000
 [[details.elements]]
 type = "text"
 name = "pn_label_playtime"
+id = "pn_label_playtime"
 z = 4
 text = "Time played"
 pos = [0.2948, 0.5185]
@@ -353,6 +384,7 @@ style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_playtime"
+id = "pn_playtime"
 z = 4
 text = "{game.playtime}"
 pos = [0.2948, 0.5509]
@@ -361,6 +393,7 @@ style = { font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_label_lastplayed"
+id = "pn_label_lastplayed"
 z = 4
 text = "Last played"
 pos = [0.4115, 0.5185]
@@ -369,6 +402,7 @@ style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_lastplayed"
+id = "pn_lastplayed"
 z = 4
 text = "{game.lastplayed}"
 pos = [0.4115, 0.5509]
@@ -377,6 +411,7 @@ style = { font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_label_release"
+id = "pn_label_release"
 z = 4
 text = "Release date"
 pos = [0.5281, 0.5185]
@@ -385,6 +420,7 @@ style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_release"
+id = "pn_release"
 z = 4
 text = "{game.year}"
 pos = [0.5281, 0.5509]
@@ -393,6 +429,7 @@ style = { font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_label_platform"
+id = "pn_label_platform"
 z = 4
 text = "Platform"
 pos = [0.6448, 0.5185]
@@ -401,6 +438,7 @@ style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_platform"
+id = "pn_platform"
 z = 4
 text = "{game.platform}"
 pos = [0.6448, 0.5509]
@@ -411,6 +449,7 @@ style = { font_size = 0.0204, color = "#ebebeb" }
 [[details.elements]]
 type = "text"
 name = "pn_description"
+id = "pn_description"
 z = 4
 text = "{game.description}"
 pos = [0.2948, 0.615]
@@ -421,6 +460,7 @@ style = { font_size = 0.0167, color = "#ebebeb", line_spacing = 1.35 }
 [[details.elements]]
 type = "rect"
 name = "pn_bottombar"
+id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
@@ -429,6 +469,7 @@ color = "#091f5100"
 [[details.elements]]
 type = "helpbar"
 name = "pn_help"
+id = "pn_help"
 z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]

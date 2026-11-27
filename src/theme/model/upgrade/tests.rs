@@ -546,6 +546,106 @@ fn an_images_gradient_is_its_overlay_and_a_tint_end_makes_a_tint_of_two() {
     assert_eq!(t["games"]["elements"][0].as_table().unwrap().len(), 1);
 }
 
+/// A theme as the creator of a format 2 build saved it: the older shapes under `format = 2`.
+const SAVED_AS_FORMAT_2: &str = r##"[theme]
+controller = false
+format = 2
+name = "Saved"
+version = "1.0.0"
+
+[sounds]
+systembrowse = "s/browse.wav"
+
+[desktop]
+play_fill = "#ff8800"
+
+[desktop.controls.button]
+padding = [10, 4]
+
+[[games.elements]]
+type = "image"
+id = "bg"
+path = "{art.hero}"
+fallbacks = ["{art.cover}"]
+fade = 0.3
+gradient = ["#00000000", "#000000c0"]
+corner_radius = 0.01
+
+[[games.elements]]
+type = "text"
+id = "title"
+text = "{game.name}"
+background = "#00000080"
+padding = [0.01, 0.005]
+radius = 0.008
+wrap = true
+style = { uppercase = true, shadow = "#000000" }
+
+[[games.elements]]
+type = "carousel"
+id = "list"
+item_image = "{art.cover}"
+item_fallbacks = ["{art.banner}"]
+item_fill = "#202020"
+radius = 0.012
+transitions = { focus = { scale = 1.1, easing = "ease_out" } }
+"##;
+
+/// The same theme written in the current format by hand.
+fn written_as_format_3() -> String {
+    format!(
+        r##"[theme]
+controller_mode = false
+format = {FORMAT}
+name = "Saved"
+version = "1.0.0"
+
+[sounds]
+collection_browse = "s/browse.wav"
+
+[desktop.controls.button]
+padding = [10, 4, 10, 4]
+
+[desktop.controls.play]
+normal = {{ fill = "#ff8800" }}
+
+[[games.elements]]
+type = "image"
+id = "bg"
+path = ["{{art.hero}}", "{{art.cover}}"]
+fade_ms = 300
+overlay = {{ stops = [["#00000000", 0], ["#000000c0", 1]] }}
+corner_radius = 0.01
+
+[[games.elements]]
+type = "text"
+id = "title"
+text = "{{game.name}}"
+background = "#00000080"
+padding = [0.01, 0.005, 0.01, 0.005]
+corner_radius = 0.008
+overflow = "wrap"
+style = {{ case = "upper", shadow = "#000000" }}
+
+[[games.elements]]
+type = "carousel"
+id = "list"
+item_image = ["{{art.cover}}", "{{art.banner}}"]
+item_background = "#202020"
+corner_radius = 0.012
+transitions = {{ focus = {{ scale = 1.1, easing = "quad_out" }} }}
+"##
+    )
+}
+
+#[test]
+fn a_theme_a_format_2_build_saved_loads_as_the_same_theme_written_now() {
+    let saved = ThemeFile::parse(SAVED_AS_FORMAT_2).unwrap();
+    let now = ThemeFile::parse(&written_as_format_3()).unwrap();
+    assert!(now.unread_sections().is_empty(), "{:?}", now.unread_sections());
+    assert_eq!(saved, now);
+}
+
 #[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.

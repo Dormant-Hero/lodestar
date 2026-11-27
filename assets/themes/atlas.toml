@@ -6,11 +6,13 @@
 [theme]
 name = "Atlas"
 author = "Lodestar"
-version = "1"
+version = "1.0.0"
+id = "lodestar.atlas"
+format = 3
 description = "A wall of console cards; covers under each console's wordmark."
 origin = "lodestar"
 aspect = 1.7778
-controller = true
+controller_mode = true
 
 [palette]
 dark = true
@@ -42,6 +44,7 @@ background = "#101319"
 [[collections.elements]]
 type = "image"
 name = "wash"
+id = "wash"
 path = ["{collection.art.hero}", "{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
@@ -52,6 +55,7 @@ fade_ms = 500
 [[collections.elements]]
 type = "rect"
 name = "scrim"
+id = "scrim"
 z = 1
 size = [1.0, 1.0]
 color = { stops = [["#10131980", 0], ["#101319f0", 1]] }
@@ -59,6 +63,7 @@ color = { stops = [["#10131980", 0], ["#101319f0", 1]] }
 [[collections.elements]]
 type = "text"
 name = "heading"
+id = "heading"
 z = 5
 text = "{collection.name}"
 pos = [0.05, 0.115]
@@ -70,6 +75,7 @@ style = { font = "title", font_size = 0.058, color = "#ffffff", shadow = "#00000
 [[collections.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.05, 0.128]
@@ -78,6 +84,7 @@ style = { font = "medium", font_size = 0.022, color = "#ffb454" }
 [[collections.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
@@ -88,6 +95,7 @@ style = { font = "medium", font_size = 0.028, color = "#ffffff", align = "right"
 [[collections.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -98,6 +106,7 @@ style = { font = "medium", font_size = 0.022, color = "#ffffffb0", align = "righ
 [[collections.elements]]
 type = "grid"
 name = "wall"
+id = "wall"
 z = 4
 pos = [0.05, 0.21]
 size = [0.9, 0.72]
@@ -120,6 +129,7 @@ selected_border_width = 0.0045
 [[collections.elements]]
 type = "rect"
 name = "fade_bottom"
+id = "fade_bottom"
 z = 5
 pos = [0.0, 0.86]
 size = [1.0, 0.14]
@@ -128,6 +138,7 @@ color = { stops = [["#10131900", 0], ["#101319", 1]] }
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.95, 0.96]
 origin = [1.0, 0.5]
@@ -142,6 +153,7 @@ background = "#101319"
 [[games.elements]]
 type = "image"
 name = "wash"
+id = "wash"
 path = ["{collection.art.hero}", "{art.hero}"]
 size = [1.0, 1.0]
 fit = "cover"
@@ -152,6 +164,7 @@ fade_ms = 500
 [[games.elements]]
 type = "rect"
 name = "scrim"
+id = "scrim"
 z = 1
 size = [1.0, 1.0]
 color = { stops = [["#10131990", 0], ["#101319f2", 1]] }
@@ -159,6 +172,7 @@ color = { stops = [["#10131990", 0], ["#101319f2", 1]] }
 [[games.elements]]
 type = "image"
 name = "mark"
+id = "mark"
 z = 5
 path = "{collection.art.mark}"
 pos = [0.05, 0.085]
@@ -169,6 +183,7 @@ fit = "contain"
 [[games.elements]]
 type = "text"
 name = "collection"
+id = "collection"
 z = 5
 text = "{collection.name}"
 hidden_if = "{collection.art.mark}"
@@ -179,6 +194,7 @@ style = { font = "title", font_size = 0.05, color = "#ffffff" }
 [[games.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 5
 text = "{list.countlabel}"
 pos = [0.95, 0.085]
@@ -188,6 +204,7 @@ style = { font = "medium", font_size = 0.022, color = "#ffb454", align = "right"
 [[games.elements]]
 type = "grid"
 name = "covers"
+id = "covers"
 z = 4
 pos = [0.05, 0.175]
 size = [0.9, 0.62]
@@ -211,6 +228,7 @@ placeholder = true
 [[games.elements]]
 type = "rect"
 name = "bar"
+id = "bar"
 z = 3
 pos = [0.0, 0.82]
 size = [1.0, 0.18]
@@ -219,6 +237,7 @@ color = { stops = [["#10131900", 0], ["#101319f5", 1]] }
 [[games.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 5
 text = "{game.name}"
 pos = [0.05, 0.865]
@@ -230,6 +249,7 @@ style = { font = "title", font_size = 0.04, color = "#ffffff" }
 [[games.elements]]
 type = "stack"
 name = "facts"
+id = "facts"
 z = 5
 direction = "horizontal"
 gap = 0.012
@@ -237,13 +257,14 @@ align = "center"
 pos = [0.05, 0.915]
 origin = [0.0, 0.5]
 children = [
-    { type = "image", name = "console_mark", path = "{game.consoleart.mark}", size = [0.0, 0.032], fit = "contain" },
-    { type = "text", name = "chips", chips = true, text = "{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}", background = "#ffffff1c", padding = [0.011, 0.006, 0.011, 0.006], corner_radius = 0.02, style = { font = "medium", font_size = 0.018, color = "#e6eaf0" } },
+    { type = "image", name = "console_mark", id = "console_mark", path = "{game.consoleart.mark}", size = [0.0, 0.032], fit = "contain" },
+    { type = "text", name = "chips", id = "chips", chips = true, text = "{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}", background = "#ffffff1c", padding = [0.011, 0.006, 0.011, 0.006], corner_radius = 0.02, style = { font = "medium", font_size = 0.018, color = "#e6eaf0" } },
 ]
 
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.95, 0.96]
 origin = [1.0, 0.5]

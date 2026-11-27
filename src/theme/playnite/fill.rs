@@ -1355,12 +1355,13 @@ mod tests {
             if !["Top Bar", "Single Row", "Fullscreen", "Lodestar"].contains(&key) {
                 continue;
             }
-            let mut claimed = file.clone();
-            claimed.theme.id = "lodestar.x".into();
-            let Value::Table(t) = base_table(&claimed).unwrap() else { panic!("{key}") };
+            assert!(!file.theme.id.is_empty(), "{key}");
+            let Value::Table(t) = base_table(&file).unwrap() else { panic!("{key}") };
             assert!(t["theme"].get("id").is_none(), "{key}");
             assert_eq!(t["theme"]["format"].as_integer(), Some(FORMAT.into()), "{key}");
-            assert_eq!(ThemeFile::deserialize_table(&t).unwrap(), file, "{key}");
+            let mut unclaimed = file.clone();
+            unclaimed.theme.id.clear();
+            assert_eq!(ThemeFile::deserialize_table(&t).unwrap(), unclaimed, "{key}");
         }
     }
 

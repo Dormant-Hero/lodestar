@@ -156,7 +156,6 @@ Fill in the sharing details in `[theme]` so your theme can be listed in a catalo
 ```toml
 [theme]
 name = "Starter"
-id = "your-name-starter"        # lower-case letters, digits and dashes
 author = "Your name"
 version = "1.0.0"
 license = "CC-BY-4.0"         # or "All rights reserved" …
@@ -164,6 +163,10 @@ summary = "A console carousel, then a grid of covers."
 tags = ["dark", "carousel"]
 previews = ["previews/collections.png", "previews/games.png"]
 ```
+
+Leave `id` out: the theme creator writes one when it first saves the theme, in the form
+`<author>.<name>.<tag>` (`your-name.starter.k3v9qa`), and Lodestar keeps the player's choices for your theme
+under it. You can write one by hand in that form too, with a tag of your own, so it is yours alone.
 
 Then use **Export** in the theme creator to make a `.zip`; anyone with Lodestar adds it with **Add a theme .zip…**.
 Only share pictures, fonts and music you made or may share, and credit other people's work in your description.

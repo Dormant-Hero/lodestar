@@ -75,6 +75,27 @@ mod tests {
     }
 
     #[test]
+    fn every_builtin_is_written_in_the_current_format_under_its_own_identity() {
+        let starter = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/themes/starter/theme.toml"));
+        for (key, src) in SOURCES.iter().copied().chain([("Starter", starter)]) {
+            let table = crate::theme::model::load::read_table(src).unwrap();
+            assert!(!crate::theme::model::upgrade::needed(&table), "{key}: in the current format");
+            let t = ThemeFile::parse(src).unwrap();
+            let id = if key == "Starter" { String::new() } else { crate::theme::model::ident::builtin_identity(key) };
+            assert_eq!((t.theme.id.as_str(), t.theme.version.as_str()), (id.as_str(), "1.0.0"), "{key}");
+            assert!(t.unread_sections().is_empty(), "{key}: {:?}", t.unread_sections());
+            for v in [Some(&t.collections), Some(&t.games), t.details.as_ref(), t.home.as_ref()].into_iter().flatten() {
+                for e in &v.elements {
+                    e.for_each_nested(&mut |x| {
+                        let c = x.common();
+                        assert!(c.extra.is_empty() && c.unread.is_empty(), "{key}: {} {:?}", c.id, c.extra);
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_renamed_builtin_still_loads_under_its_old_name() {
         assert_eq!(current_key("Playnite Classic"), "Top Bar");
         assert_eq!(current_key("playnite classic"), "Top Bar");
