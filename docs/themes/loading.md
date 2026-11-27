@@ -1,7 +1,8 @@
 # Loading, ids and sharing
 
 How Lodestar reads a theme folder, what happens to parts it can't read, and what a theme needs so it can be
-shared safely. The keys themselves are described in [THEMES.md](../../THEMES.md).
+shared safely. The keys themselves are described in [THEMES.md](../../THEMES.md), their short and full forms in
+[keys.md](keys.md).
 
 ## A theme is a folder
 
@@ -53,8 +54,18 @@ adds an id.
 ## The format marker
 
 Files written by this Lodestar say `format = 3` in `[theme]`. A file without it, or with a lower number, was
-written for an older Lodestar; it is upgraded when it is read (every named element gets an id, and patches that
-named elements use those ids), and the creator's next save writes the current form.
+written for an older Lodestar; it is upgraded when it is read, and the creator's next save writes the current
+form. The upgrade gives every named element an id (patches that named elements use those ids) and writes each
+older key in its current shape: [keys.md](keys.md) lists them. Where a table holds an older key beside the key it
+became, the older one wins, since it was written over the other; the one exception is an element's corners,
+where the value its kind drew is kept. `[desktop] play_fill` becomes the Play button's control look,
+`[desktop.controls.play] normal.fill`.
+
+Only the main tables of elements are upgraded: a patch (`[variants.<name>.<view>] <id> = { … }`) is merged into
+its element as written, so an older key inside one is named on the Check page there.
+
+Themes made by the Playnite importer are upgraded before they are written, so they are in the current format
+too.
 
 ## Identity
 

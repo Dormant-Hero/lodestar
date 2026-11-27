@@ -9,6 +9,8 @@ collection, the list of games, and (optionally) a game's page. There are two way
   explains that file. Everything the creator does ends up in it, so you can switch between the two at any time.
 
 A ready-to-copy example lives in [examples/themes/starter/theme.toml](examples/themes/starter/theme.toml).
+Keys that take a short and a full form, and keys an older Lodestar spelt differently, are listed in
+[docs/themes/keys.md](docs/themes/keys.md).
 
 ## Where themes live
 
@@ -50,7 +52,7 @@ Each **view** is a list of **elements** drawn back to front by `z` (ties: file o
 
 | `type` | What it draws |
 | --- | --- |
-| `image` | A picture from the theme folder or a value like `{art.cover}`; `fit`, `corner_radius`, `fallbacks`, a `video` |
+| `image` | A picture from the theme folder or a value like `{art.cover}`; `path` may list several to try in order, the first a `"video:…"`; `fit`, `corner_radius` |
 | `text` | Text with values in braces: `"{game.name} · {game.year}"` |
 | `rect` | A filled box or panel (also a progress bar, see below) |
 | `carousel` | A row or column of items that scrolls around the selection |
