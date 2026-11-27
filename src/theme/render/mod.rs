@@ -545,7 +545,7 @@ impl Renderer {
         let base = Binder {
             game: scene.game,
             collection: scene.collection,
-            theme_dir: theme.dir.as_deref(),
+            theme_dir: theme.dir(),
             list: Some((scene.selected, scene.items.len())),
             section: scene.extra.section,
             focused: false,

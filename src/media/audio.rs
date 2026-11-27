@@ -592,11 +592,12 @@ mod tests {
         file.sounds.insert("scroll".into(), "snd/scroll.wav".into());
         file.sounds.insert("bgsound".into(), "x.wav".into());
         file.music.push("music".into());
-        let t = crate::theme::Theme { key: "t".into(), file, dir: Some(d.path().to_path_buf()) };
+        let t =
+            crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
         // Automatic: the theme brings sounds and music, so both play.
         let w = Wanted::from(&c, &t, Path::new("/home/u"));
         assert!(w.sounds && w.music);
-        let plain = crate::theme::Theme { key: "p".into(), file: Default::default(), dir: None };
+        let plain = crate::theme::Theme::new("p", Default::default(), None);
         assert!(!Wanted::from(&c, &plain, Path::new("/home/u")).any(), "no theme audio: silent");
         c.nav_sounds = crate::config::AudioMode::Off;
         c.music = crate::config::AudioMode::Off;

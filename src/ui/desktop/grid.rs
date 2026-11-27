@@ -88,7 +88,7 @@ impl DesktopUi {
         let running = st.running_game();
         let look = super::style::CoverLook::of(&st.desktop_theme.file.desktop, &pal);
         // Store / console banners of an imported Playnite theme (its themeExtras.yaml).
-        let theme_dir = st.desktop_theme.dir.clone();
+        let theme_dir = st.desktop_theme.dir().map(std::path::Path::to_path_buf);
         let banners = theme_dir.as_deref().and_then(crate::theme::playnite::extras::Banners::cached);
         let banners = banners.as_deref().zip(theme_dir.as_deref());
         // The user's "Show game names" switch, then the theme's place for them.

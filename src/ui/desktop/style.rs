@@ -344,7 +344,7 @@ mod tests {
     fn the_play_button_takes_its_control_looks_fill() {
         let pal = |src: &str| {
             let file = crate::theme::ThemeFile::parse(src).unwrap();
-            Pal::of_theme(&crate::theme::Theme { key: "t".into(), file, dir: None }).play
+            Pal::of_theme(&crate::theme::Theme::new("t", file, None)).play
         };
         let red = Color32::from_rgb(255, 0, 0);
         // An older file's play_fill, alone and over a look (it was written over it).

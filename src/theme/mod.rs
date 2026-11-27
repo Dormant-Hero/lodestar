@@ -10,11 +10,13 @@ pub mod fonts;
 pub mod identities;
 mod layout;
 pub mod model;
+pub mod paths;
 pub mod playnite;
 pub mod render;
 
 pub use model::*;
 
+use paths::ThemeFolder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,11 +42,24 @@ pub struct Theme {
     /// directory name; for built-ins the built-in's name.
     pub key: String,
     pub file: ThemeFile,
-    /// Theme directory for relative paths; None for built-ins (their assets are embedded).
-    pub dir: Option<PathBuf>,
+    /// None for built-ins (their assets are embedded).
+    folder: Option<Arc<ThemeFolder>>,
 }
 
 impl Theme {
+    pub fn new(key: impl Into<String>, file: ThemeFile, folder: Option<Arc<ThemeFolder>>) -> Theme {
+        Theme { key: key.into(), file, folder }
+    }
+
+    /// Its folder; None for a built-in.
+    pub fn dir(&self) -> Option<&Path> {
+        self.folder.as_deref().map(ThemeFolder::path)
+    }
+
+    pub fn folder(&self) -> Option<&Arc<ThemeFolder>> {
+        self.folder.as_ref()
+    }
+
     /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") inside its folder. A path
     /// that would lead out of it (absolute, starting with `~`, holding `..` or a backslash) gives
     /// None: a theme can come from anyone. Built-ins have no files, so every path gives None.
@@ -58,7 +73,7 @@ impl Theme {
         if !inside {
             return None;
         }
-        self.dir.as_ref().map(|d| d.join(rel))
+        self.dir().map(|d| d.join(rel))
     }
 }
 
@@ -190,9 +205,7 @@ impl ThemeManager {
     pub fn load_with_scheme(&self, key: &str, scheme: Option<&str>) -> (Arc<Theme>, Option<String>) {
         let (t, problem) = self.load_checked(key);
         match scheme.filter(|s| t.file.color_schemes.contains_key(*s)) {
-            Some(s) => {
-                (Arc::new(Theme { key: t.key.clone(), file: t.file.with_color_scheme(s), dir: t.dir.clone() }), problem)
-            }
+            Some(s) => (Arc::new(Theme::new(t.key.clone(), t.file.with_color_scheme(s), t.folder.clone())), problem),
             None => (t, problem),
         }
     }
@@ -217,14 +230,15 @@ impl ThemeManager {
             match &info.dir {
                 None => {
                     if let Some((k, file)) = builtin::all().into_iter().find(|(k, _)| *k == info.key) {
-                        return (Arc::new(Theme { key: k.to_string(), file, dir: None }), None);
+                        return (Arc::new(Theme::new(k, file, None)), None);
                     }
                 }
                 Some(dir) => {
                     match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
                         Ok((file, notes)) => {
                             log_notes(&info.key, &file, &notes);
-                            return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
+                            let folder = ThemeFolder::open(dir.clone());
+                            return (Arc::new(Theme::new(info.key.clone(), file, Some(folder))), None);
                         }
                         Err(e) => {
                             log::warn!("loading theme {key}: {e:#}");
@@ -239,7 +253,7 @@ impl ThemeManager {
         if let Some(p) = &problem {
             log::warn!("{p}");
         }
-        (Arc::new(Theme { key: k.to_string(), file, dir: None }), problem)
+        (Arc::new(Theme::new(k, file, None)), problem)
     }
 }
 
@@ -400,7 +414,11 @@ mod tests {
 
     #[test]
     fn paths_a_theme_writes_stay_in_its_folder() {
-        let t = Theme { key: "t".into(), file: ThemeFile::default(), dir: Some(PathBuf::from("/themes/t")) };
+        let t = Theme::new(
+            "t",
+            ThemeFile::default(),
+            Some(crate::theme::paths::ThemeFolder::open(PathBuf::from("/themes/t"))),
+        );
         assert_eq!(t.resolve("art/bg.png"), Some(PathBuf::from("/themes/t/art/bg.png")));
         assert_eq!(t.resolve("./fonts/a.ttf"), Some(PathBuf::from("/themes/t/fonts/a.ttf")));
         for out in ["/etc/passwd", "~/x.png", "../other/x.png", "art/../../x.png", "art\\x.png", ""] {

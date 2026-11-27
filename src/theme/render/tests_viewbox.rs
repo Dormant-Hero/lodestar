@@ -19,7 +19,7 @@ fn frame(src: &str, size: Vec2, hints: &[Hint]) -> egui::FullOutput {
     let ctx = egui::Context::default();
     let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
     let fonts = FontRegistry::new();
-    let theme = Theme { key: "t".into(), file: ThemeFile::parse(src).unwrap(), dir: None };
+    let theme = Theme::new("t", ThemeFile::parse(src).unwrap(), None);
     let coll = all();
     let mut r = Renderer::new();
     let p = r.prepare(&theme, ViewKind::Games, Some(&coll.collection), None).unwrap();

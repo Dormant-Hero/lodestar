@@ -18,7 +18,7 @@ use crate::theme::render::gradient::GradientCache;
 use crate::theme::{Brush, DesktopStyle, Gradient, gradient_color_at};
 use crate::ui::widgets::{mix, vgradient_mesh, with_alpha};
 use egui::{Color32, Rect, Stroke, vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FADE_SECS: f64 = 0.45;
 /// Lodestar's own corner radius of the boxes on a game page.
@@ -302,8 +302,9 @@ impl DesktopUi {
             return;
         };
         let theme = &st.desktop_theme;
-        if self.ambient.picture.as_ref().is_none_or(|(dir, k, _)| *k != pic.path || *dir != theme.dir) {
-            self.ambient.picture = Some((theme.dir.clone(), pic.path.clone(), theme.resolve(&pic.path)));
+        if self.ambient.picture.as_ref().is_none_or(|(dir, k, _)| *k != pic.path || dir.as_deref() != theme.dir()) {
+            self.ambient.picture =
+                Some((theme.dir().map(Path::to_path_buf), pic.path.clone(), theme.resolve(&pic.path)));
         }
         if let Some((_, _, Some(path))) = &self.ambient.picture
             && let Some(tex) = st.images.get(path, ImgSize::Full)
@@ -575,7 +576,7 @@ mod tests {
             ..Default::default()
         };
         let file = ThemeFile { desktop, ..Default::default() };
-        Theme { key: "pn".into(), file, dir: Some(dir.to_path_buf()) }
+        Theme::new("pn", file, Some(crate::theme::paths::ThemeFolder::open(dir.to_path_buf())))
     }
 
     #[test]
@@ -662,8 +663,7 @@ mod tests {
             window_gradient: Some(Brush::Solid(Color::parse("#202020").unwrap())),
             ..Default::default()
         };
-        st.desktop_theme =
-            Arc::new(Theme { key: "pn".into(), file: ThemeFile { desktop, ..Default::default() }, dir: None });
+        st.desktop_theme = Arc::new(Theme::new("pn", ThemeFile { desktop, ..Default::default() }, None));
         assert!(DesktopUi::backdrop_wanted(&st), "the window is painted before the clear panels");
         let f = ui.fills(&st, false);
         for clear in [f.bar, f.surface, f.center, f.list, f.page] {

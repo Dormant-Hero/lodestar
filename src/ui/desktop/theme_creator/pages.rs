@@ -179,7 +179,7 @@ fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     ui.horizontal_wrapped(|ui| {
         for (i, p) in m.previews.iter().enumerate() {
             ui.vertical(|ui| {
-                let path = doc.dir.join(p);
+                let path = doc.dir().join(p);
                 let (r, _) = ui.allocate_exact_size(vec2(200.0, 113.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 4.0, pal.surface_alt);
                 if let Some(tex) = st.images.get(&path, crate::images::ImgSize::Thumb) {
@@ -494,7 +494,7 @@ fn fonts(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         ("title".into(), doc.file.fonts.title.clone()),
     ];
     names.extend(doc.file.fonts.extra.iter().map(|(k, v)| (k.clone(), Some(v.clone()))));
-    let theme_files = files::list_assets(&doc.dir, Asset::Font);
+    let theme_files = files::list_assets(doc.dir(), Asset::Font);
     let mut set: Option<(String, Option<String>)> = None;
     let mut pick: Option<String> = None;
     for (name, v) in &names {
@@ -676,7 +676,7 @@ pub fn set_art(f: &mut ThemeFile, key: &str, slot: &str, rel: Option<String>) {
 fn consoles(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
     let Some(doc) = d.doc.as_ref() else { return };
-    let dir = doc.dir.clone();
+    let dir = doc.dir().to_path_buf();
     heading(ui, "Console pictures", pal);
     note(
         ui,
@@ -1176,7 +1176,7 @@ pub fn export_window(
 ) -> bool {
     let Some(doc) = doc else { return false };
     let mut keep = true;
-    let (n, bytes) = super::zip::export_size(&doc.dir);
+    let (n, bytes) = super::zip::export_size(doc.dir());
     let gaps = sharing_gaps(&doc.file);
     let _ = st;
     let (_, close) = super::super::dialogs::modal(ctx, "ls_creator_export", pal, 460.0, |ui| {

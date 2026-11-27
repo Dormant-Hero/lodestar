@@ -49,7 +49,7 @@ impl Rig {
             images,
             ctx,
             fonts: FontRegistry::new(),
-            theme: Theme { key: "t".into(), file: ThemeFile::parse(src).unwrap(), dir: None },
+            theme: Theme::new("t", ThemeFile::parse(src).unwrap(), None),
             r: Renderer::new(),
             games,
             coll: all(),

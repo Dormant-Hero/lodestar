@@ -54,7 +54,10 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
         if let Some(dir) = u.dir.clone() {
             let id = dir.display().to_string();
             let themes = &st.themes;
-            d.start.thumbs.ensure(&id, || Some((themes.load(&u.key).file.clone(), Some(dir.clone()))));
+            d.start.thumbs.ensure(&id, || {
+                let t = themes.load(&u.key);
+                Some((t.file.clone(), t.folder().cloned()))
+            });
         }
     }
     {

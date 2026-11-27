@@ -197,7 +197,7 @@ impl Preview {
     /// The theme check, cached per change.
     pub fn findings(&mut self, doc: &Doc) -> &[Finding] {
         if self.findings.as_ref().is_none_or(|(r, _)| *r != doc.rev) {
-            self.findings = Some((doc.rev, validate::check(&doc.file, Some(&doc.dir))));
+            self.findings = Some((doc.rev, validate::check(&doc.file, Some(doc.dir()))));
         }
         &self.findings.as_ref().expect("just set").1
     }
@@ -218,7 +218,7 @@ impl Preview {
             };
             // The old theme stays alive until the new one exists: the renderer tells themes
             // apart by their address.
-            let new = Arc::new(Theme { key: format!("theme-creator:{}", doc.key), file, dir: Some(doc.dir.clone()) });
+            let new = Arc::new(Theme::new(format!("theme-creator:{}", doc.key), file, Some(doc.folder().clone())));
             self.theme = Some(new);
             self.theme_for = want;
             self.prepared = None;
@@ -257,7 +257,7 @@ impl Preview {
         let b = crate::theme::render::Binder {
             game,
             collection: coll,
-            theme_dir: doc.map(|d| d.dir.as_path()),
+            theme_dir: doc.map(|d| d.dir()),
             list: Some((self.game_sel, list.len())),
             section: None,
             focused: true,
@@ -1085,7 +1085,7 @@ fn try_keys(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, prepared: &Prepared)
 /// Take a picture of the preview for the theme's preview pictures (`previews/<view>.png`).
 fn capture(ctx: &egui::Context, d: &mut CreatorDlg, screen: Rect) {
     let Some(doc) = &d.doc else { return };
-    let dir = doc.dir.clone();
+    let dir = doc.dir().to_path_buf();
     let name = match d.view {
         ViewKind::Collections => "collections",
         ViewKind::Games => "games",
@@ -1154,13 +1154,13 @@ impl Thumbs {
     pub fn ensure(
         &mut self,
         id: &str,
-        load: impl FnOnce() -> Option<(crate::theme::ThemeFile, Option<std::path::PathBuf>)>,
+        load: impl FnOnce() -> Option<(crate::theme::ThemeFile, Option<Arc<crate::theme::paths::ThemeFolder>>)>,
     ) {
         if self.items.contains_key(id) {
             return;
         }
-        if let Some((file, dir)) = load() {
-            let t = Arc::new(Theme { key: format!("theme-creator-thumb:{id}"), file, dir });
+        if let Some((file, folder)) = load() {
+            let t = Arc::new(Theme::new(format!("theme-creator-thumb:{id}"), file, folder));
             self.items.insert(id.to_string(), (t, Renderer::new()));
         }
     }

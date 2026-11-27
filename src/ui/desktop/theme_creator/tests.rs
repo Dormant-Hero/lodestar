@@ -26,7 +26,7 @@ fn every_builtin_theme_duplicated_and_saved_reads_back_the_same() {
         assert_eq!(doc.file.theme.author, "Me");
         // Opening and saving without changes: the same theme.
         let text = doc.text().unwrap();
-        files::save(&doc.dir, &text).unwrap();
+        files::save(doc.dir(), &text).unwrap();
         let again = Doc::open(&k, dir.path().join(&k)).unwrap();
         assert_eq!(again.file, doc.file, "{key}");
         assert!(!again.dirty());
@@ -83,7 +83,7 @@ fn a_theme_too_large_to_open_again_is_never_written() {
     let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left, ["shared"]);
     let doc = Doc::open("shared", src.clone()).unwrap();
-    assert!(files::save(&doc.dir, &doc.text().unwrap()).is_err());
+    assert!(files::save(doc.dir(), &doc.text().unwrap()).is_err());
     assert_eq!(std::fs::read_to_string(src.join("theme.toml")).unwrap(), text);
 }
 

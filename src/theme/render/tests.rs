@@ -66,7 +66,7 @@ fn overrides_merge_and_cache() {
     }
     assert!(prepare_view(&file, ViewKind::Details, None, None).is_none());
 
-    let theme = Theme { key: "t".into(), file, dir: None };
+    let theme = Theme::new("t", file, None);
     let mut r = Renderer::new();
     let a = r.prepare(&theme, ViewKind::Games, Some(&steam), None).unwrap();
     let b = r.prepare(&theme, ViewKind::Games, Some(&steam), None).unwrap();
@@ -150,10 +150,14 @@ fn renders_all_builtin_views_headless() {
             })
             .collect();
     let mut themes: Vec<Theme> =
-        crate::theme::builtin::all().into_iter().map(|(k, file)| Theme { key: k.into(), file, dir: None }).collect();
+        crate::theme::builtin::all().into_iter().map(|(k, file)| Theme::new(k, file, None)).collect();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/controller/wheeltest");
     let text = std::fs::read_to_string(fixture.join("theme.toml")).unwrap();
-    themes.push(Theme { key: "wheeltest".into(), file: ThemeFile::parse(&text).unwrap(), dir: Some(fixture) });
+    themes.push(Theme::new(
+        "wheeltest",
+        ThemeFile::parse(&text).unwrap(),
+        Some(crate::theme::paths::ThemeFolder::open(fixture)),
+    ));
     // Every button in every prompt style (and swapped) goes through the help bars.
     let hints: Vec<Hint> =
         [Button::A, Button::B, Button::X, Button::Y, Button::LB, Button::RB, Button::Start, Button::Select]
@@ -290,7 +294,7 @@ fn autoscroll_settles_and_is_throttled() {
     let classic = crate::theme::builtin::all()
         .into_iter()
         .find(|(k, _)| *k == "Classic")
-        .map(|(k, file)| Theme { key: k.into(), file, dir: None })
+        .map(|(k, file)| Theme::new(k, file, None))
         .unwrap();
     let games: Vec<Game> = (0..3).map(|i| fake_game(i, &format!("Game {i}"))).collect();
     let indices: Vec<usize> = (0..games.len()).collect();
@@ -601,7 +605,7 @@ fn look_fields_render() {
         g.installed = g.id % 2 == 0;
     }
     let indices: Vec<usize> = (0..games.len()).collect();
-    let theme = Theme { key: "look".into(), file: ThemeFile::parse(LOOK).unwrap(), dir: None };
+    let theme = Theme::new("look", ThemeFile::parse(LOOK).unwrap(), None);
     let coll = CollectionItem {
         collection: Collection { kind: CollectionKind::All, name: "All".into() },
         name: "All".into(),
@@ -678,7 +682,7 @@ fn gradient_meshes_are_reused_between_frames() {
     let dir = tempfile::tempdir().unwrap();
     let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
     let fonts = FontRegistry::new();
-    let theme = Theme { key: "look".into(), file: ThemeFile::parse(LOOK).unwrap(), dir: None };
+    let theme = Theme::new("look", ThemeFile::parse(LOOK).unwrap(), None);
     let mut r = Renderer::new();
     let p = r.prepare(&theme, ViewKind::Games, None, None).unwrap();
     let scene = Scene {
@@ -743,7 +747,7 @@ size = [0.2, 0.1]
     let fonts = FontRegistry::new();
     let games = vec![fake_game(1, "One")];
     let indices = vec![0];
-    let theme = Theme { key: "lenient".into(), file: ThemeFile::parse(SRC).unwrap(), dir: None };
+    let theme = Theme::new("lenient", ThemeFile::parse(SRC).unwrap(), None);
     let mut r = Renderer::new();
     let p = r.prepare(&theme, ViewKind::Games, None, None).unwrap();
     let scene = Scene {

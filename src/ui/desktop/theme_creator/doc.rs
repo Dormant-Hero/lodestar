@@ -1,7 +1,9 @@
 //! The theme being edited: its file, where it lives, undo / redo, and what is saved.
 
 use crate::theme::ThemeFile;
-use std::path::PathBuf;
+use crate::theme::paths::ThemeFolder;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Undo steps kept.
 const MAX_UNDO: usize = 300;
@@ -15,7 +17,7 @@ struct Step {
 pub(crate) struct Doc {
     /// The theme's folder name (its key in the config).
     pub key: String,
-    pub dir: PathBuf,
+    folder: Arc<ThemeFolder>,
     pub file: ThemeFile,
     /// The table the theme was read from (keys Lodestar doesn't know, written back on save).
     pub raw: toml::Table,
@@ -33,13 +35,23 @@ impl Doc {
     pub fn new(key: String, dir: PathBuf, text: &str) -> anyhow::Result<Doc> {
         let raw = crate::theme::load::read_table(text)?;
         let file = ThemeFile::deserialize_table(&raw)?;
-        Ok(Doc { key, dir, saved: file.clone(), file, raw, undo: vec![], redo: vec![], last_tag: None, rev: 1 })
+        let folder = ThemeFolder::open(dir);
+        Ok(Doc { key, folder, saved: file.clone(), file, raw, undo: vec![], redo: vec![], last_tag: None, rev: 1 })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {
         let text = crate::theme::load::read_text(&dir, "theme.toml", crate::theme::load::THEME_FILE_LIMIT)
             .map_err(|e| anyhow::anyhow!("couldn't read its theme.toml ({e})"))?;
         Doc::new(key.to_string(), dir, &text).map_err(|e| anyhow::anyhow!("its theme.toml has a mistake: {e:#}"))
+    }
+
+    /// The theme's folder.
+    pub fn dir(&self) -> &Path {
+        self.folder.path()
+    }
+
+    pub fn folder(&self) -> &Arc<ThemeFolder> {
+        &self.folder
     }
 
     /// Change the theme as one undo step called `label`. False (and no step) when nothing

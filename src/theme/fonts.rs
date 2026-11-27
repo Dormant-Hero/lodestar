@@ -846,7 +846,7 @@ mod tests {
     use crate::theme::ThemeFile;
 
     fn theme(key: &str, file: ThemeFile, dir: Option<PathBuf>) -> Theme {
-        Theme { key: key.into(), file, dir }
+        Theme::new(key, file, dir.map(crate::theme::paths::ThemeFolder::open))
     }
 
     #[test]

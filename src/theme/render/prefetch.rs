@@ -146,7 +146,7 @@ impl Renderer {
                 let b = Binder {
                     game,
                     collection: coll,
-                    theme_dir: theme.dir.as_deref(),
+                    theme_dir: theme.dir(),
                     list: None,
                     section: None,
                     focused: false,
