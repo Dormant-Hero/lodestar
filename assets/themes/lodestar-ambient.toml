@@ -199,7 +199,7 @@ z = 5
 text = "{collection.name}"
 pos = [0.045, 0.065]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.18, uppercase = true }
+style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.18, case = "upper" }
 
 [[games.elements]]
 type = "datetime"
@@ -242,7 +242,7 @@ hidden_if = "{art.logo}"
 pos = [0.045, 0.335]
 origin = [0.0, 1.0]
 size = [0.55, 0.0]
-wrap = true
+overflow = "wrap"
 max_lines = 2
 style = { font = "title", font_size = 0.064, color = "#ffffff", shadow = "#00000090", line_spacing = 1.05 }
 
@@ -265,7 +265,7 @@ z = 5
 text = "{game.description}"
 pos = [0.045, 0.425]
 size = [0.43, 0.105]
-wrap = true
+overflow = "wrap"
 max_lines = 3
 style = { font_size = 0.0205, color = "#b9c1ce", line_spacing = 1.3, shadow = "#00000060" }
 

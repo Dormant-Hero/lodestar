@@ -418,8 +418,7 @@ z = 4
 text = "{game.description}"
 pos = [0.2948, 0.615]
 size = [0.6, 0.27]
-wrap = true
-scroll = true
+overflow = "scroll"
 style = { font_size = 0.0167, color = "#ebebeb", line_spacing = 1.35 }
 
 [[details.elements]]
