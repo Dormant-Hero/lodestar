@@ -60,20 +60,26 @@ impl Theme {
         self.folder.as_ref()
     }
 
-    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") inside its folder. A path
-    /// that would lead out of it (absolute, starting with `~`, holding `..` or a backslash) gives
-    /// None: a theme can come from anyone. Built-ins have no files, so every path gives None.
+    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") to a file of its folder:
+    /// None unless the folder's index holds it, so a path that would lead out (absolute, `~`,
+    /// `..`, a backslash, a link) never resolves. Built-ins have no files.
     pub fn resolve(&self, p: &str) -> Option<PathBuf> {
         let p = p.trim();
         let rel = p.strip_prefix("./").unwrap_or(p);
-        let inside = !rel.is_empty()
-            && !rel.starts_with('~')
-            && !rel.contains('\\')
-            && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-        if !inside {
-            return None;
+        let folder = self.folder.as_deref()?;
+        folder.has(rel).then(|| folder.path().join(rel))
+    }
+
+    /// The file `p` names, or every file below the folder `p` names, as `resolve` takes them.
+    pub fn resolve_all(&self, p: &str) -> Vec<PathBuf> {
+        let Some(folder) = self.folder.as_deref() else { return vec![] };
+        let p = p.trim();
+        let rel = p.strip_prefix("./").unwrap_or(p).trim_end_matches('/');
+        if folder.has(rel) {
+            return vec![folder.path().join(rel)];
         }
-        self.dir().map(|d| d.join(rel))
+        let under = format!("{rel}/");
+        folder.files().filter(|f| f.starts_with(&under)).map(|f| folder.path().join(f)).collect()
     }
 }
 
@@ -414,14 +420,26 @@ mod tests {
 
     #[test]
     fn paths_a_theme_writes_stay_in_its_folder() {
-        let t = Theme::new(
-            "t",
-            ThemeFile::default(),
-            Some(crate::theme::paths::ThemeFolder::open(PathBuf::from("/themes/t"))),
-        );
-        assert_eq!(t.resolve("art/bg.png"), Some(PathBuf::from("/themes/t/art/bg.png")));
-        assert_eq!(t.resolve("./fonts/a.ttf"), Some(PathBuf::from("/themes/t/fonts/a.ttf")));
-        for out in ["/etc/passwd", "~/x.png", "../other/x.png", "art/../../x.png", "art\\x.png", ""] {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("t");
+        for f in ["art/bg.png", "fonts/a.ttf", "art/x.png"] {
+            crate::test_support::write_file(&dir.join(f), b"x");
+        }
+        crate::test_support::write_file(&d.path().join("other/x.png"), b"x");
+        let t = Theme::new("t", ThemeFile::default(), Some(crate::theme::paths::ThemeFolder::open(dir.clone())));
+        assert_eq!(t.resolve("art/bg.png"), Some(dir.join("art/bg.png")));
+        assert_eq!(t.resolve("./fonts/a.ttf"), Some(dir.join("fonts/a.ttf")));
+        let abs = dir.join("art/x.png").display().to_string();
+        for out in [
+            abs.as_str(),
+            "/etc/passwd",
+            "~/x.png",
+            "../other/x.png",
+            "art/../../other/x.png",
+            "art\\x.png",
+            "",
+            "art/missing.png",
+        ] {
             assert_eq!(t.resolve(out), None, "{out}");
         }
     }

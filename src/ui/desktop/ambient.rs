@@ -536,6 +536,7 @@ mod tests {
     }
 
     fn themed(dir: &std::path::Path) -> Theme {
+        crate::test_support::write_file(&dir.join("images/bg.png"), b"x");
         let desktop = DesktopStyle {
             control_radius: Some(2.0),
             window_radius: Some(12.0),

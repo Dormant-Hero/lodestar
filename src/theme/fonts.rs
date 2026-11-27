@@ -937,12 +937,17 @@ children = [
         let mut f = ThemeFile::default();
         f.fonts.regular = Some("system:sans".into());
         f.fonts.bold = Some("fonts/B.ttf".into());
-        let t = theme("T", f, Some(PathBuf::from("/themes/T")));
+        let td = dir.path().join("T");
+        for font in ["fonts/B.ttf", "fonts/x.otf"] {
+            crate::test_support::write_file(&td.join(font), b"x");
+        }
+        let t = theme("T", f, Some(td.clone()));
         assert_eq!(resolve_ref(&t, "regular"), Some(FontSource::System("sans".into())));
-        assert_eq!(resolve_ref(&t, "bold"), Some(FontSource::File(PathBuf::from("/themes/T/fonts/B.ttf"))));
+        assert_eq!(resolve_ref(&t, "bold"), Some(FontSource::File(td.join("fonts/B.ttf"))));
         assert_eq!(resolve_ref(&t, "title"), None);
         assert_eq!(resolve_ref(&t, "nonsense"), None);
-        assert_eq!(resolve_ref(&t, "fonts/x.otf"), Some(FontSource::File(PathBuf::from("/themes/T/fonts/x.otf"))));
+        assert_eq!(resolve_ref(&t, "fonts/x.otf"), Some(FontSource::File(td.join("fonts/x.otf"))));
+        assert_eq!(resolve_ref(&t, "../fonts/x.otf"), None);
     }
 
     #[test]

@@ -1,21 +1,160 @@
-//! A theme's folder: where its files are. A `Theme` holds one (`Theme::new`), and only
-//! `ThemeFolder::open` makes one.
+//! A theme's folder: where its files are, and which of them a theme may use. A `Theme` holds
+//! one (`Theme::new`), and only `ThemeFolder::open` makes one.
+//!
+//! Opening lists the folder once into an index of its regular files, by relative path. A
+//! theme can come from anyone (a clone keeps links with any target), so the walk skips hidden
+//! entries, stops at `MAX_DEPTH` folder levels and `MAX_FILES` files, never follows a linked
+//! folder, and takes a linked file only when it really is a regular file inside the folder. A
+//! path a theme writes is then usable exactly when the index holds it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Debug)]
+/// Most folder levels the index goes into.
+pub const MAX_DEPTH: usize = 32;
+/// Most files the index holds (a theme package has at most as many).
+pub const MAX_FILES: usize = 10_000;
+
+#[derive(Debug, Default)]
 pub struct ThemeFolder {
     path: PathBuf,
+    files: BTreeSet<String>,
+    /// Lower-cased path → the file's own spelling (a theme made where case doesn't count).
+    folded: BTreeMap<String, String>,
+    /// The folder holds more than `MAX_FILES` files; the ones past them are not in the index.
+    truncated: bool,
 }
 
 impl ThemeFolder {
     pub fn open(dir: PathBuf) -> Arc<ThemeFolder> {
-        Arc::new(ThemeFolder { path: dir })
+        let mut folder = ThemeFolder { path: dir, ..Default::default() };
+        if let Ok(root) = folder.path.canonicalize() {
+            folder.walk(&root, &root, 0);
+        }
+        Arc::new(folder)
+    }
+
+    fn walk(&mut self, root: &Path, dir: &Path, depth: usize) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = e.file_type() else { continue };
+            let p = e.path();
+            if kind.is_dir() {
+                if depth + 1 < MAX_DEPTH {
+                    self.walk(root, &p, depth + 1);
+                }
+                continue;
+            }
+            let regular = kind.is_file()
+                || kind.is_symlink()
+                    && p.canonicalize()
+                        .is_ok_and(|real| real.starts_with(root) && real.metadata().is_ok_and(|m| m.is_file()));
+            let Some(rel) = p.strip_prefix(root).ok().and_then(Path::to_str) else { continue };
+            if !regular {
+                continue;
+            }
+            if self.files.len() >= MAX_FILES {
+                self.truncated = true;
+                return;
+            }
+            self.folded.insert(rel.to_lowercase(), rel.to_string());
+            self.files.insert(rel.to_string());
+        }
     }
 
     /// The folder as it was given (a link the player made stays a link).
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The regular file `rel` (relative, `/`-separated) is in the folder.
+    pub fn has(&self, rel: &str) -> bool {
+        self.files.contains(rel)
+    }
+
+    /// The file `rel` names when case is ignored, when that is another spelling.
+    #[cfg(test)]
+    pub fn other_case(&self, rel: &str) -> Option<&str> {
+        self.folded.get(&rel.to_lowercase()).map(String::as_str).filter(|f| *f != rel)
+    }
+
+    /// The folder holds more files than the index takes (`MAX_FILES`).
+    #[cfg(test)]
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// Every indexed file, in order.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{within, write_file};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn the_index_holds_the_folders_own_regular_files() {
+        let d = tempfile::tempdir().unwrap();
+        let theme = d.path().join("theme");
+        for f in ["theme.toml", "images/bg.png", "images/Logo.PNG", ".git/config", "images/.hidden.png"] {
+            write_file(&theme.join(f), b"x");
+        }
+        write_file(&d.path().join("private/key.txt"), b"secret");
+        symlink(d.path().join("private/key.txt"), theme.join("out.txt")).unwrap();
+        symlink(theme.join("images/bg.png"), theme.join("same.png")).unwrap();
+        symlink(d.path().join("private"), theme.join("linked")).unwrap();
+        symlink("/dev/null", theme.join("device")).unwrap();
+        nix_fifo(&theme.join("fifo"));
+        let f = ThemeFolder::open(theme.clone());
+        assert_eq!(f.files().collect::<Vec<_>>(), ["images/Logo.PNG", "images/bg.png", "same.png", "theme.toml"]);
+        assert!(f.has("images/bg.png") && !f.has("out.txt") && !f.has("linked/key.txt"));
+        assert_eq!((f.other_case("images/logo.png"), f.other_case("images/bg.png")), (Some("images/Logo.PNG"), None));
+        // A theme folder that is itself a link (one the player made) is listed as its target.
+        symlink(&theme, d.path().join("via-link")).unwrap();
+        assert!(ThemeFolder::open(d.path().join("via-link")).has("images/bg.png"));
+    }
+
+    fn nix_fifo(p: &Path) {
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    }
+
+    #[test]
+    fn the_walk_stops_at_its_limits_and_never_loops() {
+        let d = tempfile::tempdir().unwrap();
+        let many = d.path().join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        for i in 0..=MAX_FILES {
+            std::fs::write(many.join(format!("{i:05}.png")), b"").unwrap();
+        }
+        let f = within(5, move || ThemeFolder::open(many));
+        assert!(f.truncated());
+        assert_eq!(f.files().count(), MAX_FILES);
+        let deep = d.path().join("deep");
+        let mut p = deep.clone();
+        for i in 0..MAX_DEPTH + 1 {
+            p = p.join(format!("d{i}"));
+        }
+        write_file(&p.join("x.png"), b"");
+        write_file(&deep.join("d0/near.png"), b"");
+        let f = ThemeFolder::open(deep.clone());
+        assert_eq!(f.files().collect::<Vec<_>>(), ["d0/near.png"]);
+        // A folder linking back to itself is never followed.
+        let looped = d.path().join("loop");
+        std::fs::create_dir_all(&looped).unwrap();
+        symlink(&looped, looped.join("again")).unwrap();
+        write_file(&looped.join("a.png"), b"");
+        let f = within(5, move || ThemeFolder::open(looped));
+        assert_eq!(f.files().collect::<Vec<_>>(), ["a.png"]);
     }
 }
