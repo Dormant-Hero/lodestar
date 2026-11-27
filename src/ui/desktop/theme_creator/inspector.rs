@@ -396,14 +396,16 @@ fn place(ui: &mut Ui, ed: &mut Ed, c: &mut Common, nested: bool, id: Id) {
             ui.add(egui::DragValue::new(&mut c.z).speed(0.1)).on_hover_text("Higher is drawn in front");
         });
     } else {
-        let mut m = c.margin.unwrap_or([0.0; 4]);
+        let was = c.margin.unwrap_or_default();
+        let mut m = was.to_array();
         row(ui, "Room around", ed.pal, |ui| {
             for v in m.iter_mut() {
                 pct(ui, v, 0.0..=0.5);
             }
         });
-        if m != c.margin.unwrap_or([0.0; 4]) {
-            c.margin = (m != [0.0; 4]).then_some(m);
+        if m != was.to_array() {
+            let [left, top, right, bottom] = m;
+            c.margin = (m != [0.0; 4]).then_some(Sides { left, top, right, bottom });
         }
         row(ui, "Gives way", ed.pal, |ui| ui.checkbox(&mut c.shrink, "to what follows it"));
     }
@@ -655,7 +657,12 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Corners", pal, |ui| pct(ui, corner_radius, 0.0..=0.5));
             row(ui, "Border", pal, |ui| opt_color(ui, border_color, ed.palette.border, ed.palette, pal));
             if border_color.is_some() {
-                row(ui, "Border width", pal, |ui| pct(ui, border_width, 0.0..=0.05));
+                row(ui, "Border width", pal, |ui| {
+                    let mut w = border_width.left;
+                    if pct(ui, &mut w, 0.0..=0.05).changed() {
+                        *border_width = Sides::all(w);
+                    }
+                });
             }
             let mut g = gradient.is_some();
             row(ui, "Gradient", pal, |ui| {

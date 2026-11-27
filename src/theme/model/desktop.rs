@@ -269,9 +269,8 @@ pub struct Separators {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Inset {
-    /// [left, top, right, bottom].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<[f32; 4]>,
+    pub margin: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]

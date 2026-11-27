@@ -776,7 +776,7 @@ impl Renderer {
                     }
                 }
                 if let Some(bc) = border_color {
-                    let w = (border_width * f.sh()).max(1.0 / f.ppp);
+                    let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
                     f.painter.rect_stroke(own, cr(rad), Stroke::new(w, fade(bc.to_egui(), a)), StrokeKind::Inside);
                 }
             }

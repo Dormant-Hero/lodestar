@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, StackAlign, TextStyle, is_false,
-    is_zero,
+    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
+    is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -78,9 +78,10 @@ pub enum Element {
         corner_radius: f32,
         #[serde(default)]
         border_color: Option<Color>,
-        /// Fraction of screen height.
+        /// Fraction of screen height. Drawn with the left side's width until each side is
+        /// drawn on its own.
         #[serde(default)]
-        border_width: f32,
+        border_width: Sides,
         #[serde(default)]
         gradient: Option<[Color; 2]>,
         /// A progress bar: a binding giving 0..1 (`"{game.achievementspercent}"`); `color` fills
@@ -414,9 +415,9 @@ pub enum Element {
         corner_radius: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         border_color: Option<Color>,
-        /// Fraction of screen height.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        border_width: f32,
+        /// Fraction of screen height (drawn as a rect's).
+        #[serde(default, skip_serializing_if = "Sides::is_zero")]
+        border_width: Sides,
         /// A horizontal stack without a width: the most it may take (fraction of the screen
         /// width; 0 = no limit). Wider children have their text drawn smaller until they fit,
         /// so a row of tabs never runs into what sits beside it.

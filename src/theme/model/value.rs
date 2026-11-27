@@ -17,7 +17,6 @@ pub struct Sides {
 }
 
 impl Sides {
-    #[cfg(test)]
     pub fn all(v: f32) -> Sides {
         Sides { left: v, top: v, right: v, bottom: v }
     }
@@ -25,6 +24,10 @@ impl Sides {
     /// `x` on the left and right, `y` on the top and bottom.
     pub fn symmetric(x: f32, y: f32) -> Sides {
         Sides { left: x, top: y, right: x, bottom: y }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.to_array() == [0.0; 4]
     }
 
     pub fn to_array(self) -> [f32; 4] {

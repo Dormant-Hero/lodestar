@@ -215,7 +215,7 @@ fn reordering_changes_only_the_moved_element() {
         color: Color::BLACK,
         corner_radius: 0.0,
         border_color: None,
-        border_width: 0.0,
+        border_width: Sides::default(),
         gradient: None,
         fill: None,
         track: None,

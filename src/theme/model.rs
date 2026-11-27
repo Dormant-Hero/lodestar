@@ -518,10 +518,10 @@ pub struct Common {
     /// appears / disappears (any element). See model_motion.rs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transitions: Option<Box<Transitions>>,
-    /// Inside a `stack`: room kept around the element, [left, top, right, bottom] as fractions
-    /// of the screen height (WPF Margin / 1080). Ignored elsewhere.
+    /// Inside a `stack`: room kept around the element (`Sides`), fractions of the screen
+    /// height. Ignored elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<[f32; 4]>,
+    pub margin: Option<Sides>,
     /// Grid / carousel / rows: elements drawn over each item (Playnite's item template:
     /// overlays, badges, a title strip …). Their `pos` / `size` and font sizes are fractions
     /// of the item's box (it is their "screen"), their bindings resolve to that item, and

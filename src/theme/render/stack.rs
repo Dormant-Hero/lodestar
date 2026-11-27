@@ -97,7 +97,7 @@ impl Renderer {
             None => {}
         }
         if let Some(bc) = border_color {
-            let w = (border_width * f.sh()).max(1.0 / f.ppp);
+            let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
             f.painter.rect_stroke(r, cr(rad), Stroke::new(w, fade(bc.to_egui(), a)), StrokeKind::Inside);
         }
         let saved = (a < 1.0).then(|| {
@@ -177,7 +177,7 @@ impl Renderer {
             if !f.base.visible(c) {
                 continue;
             }
-            let mg = c.margin.map(|v| v.map(|x| (x * sh).max(0.0))).unwrap_or([0.0; 4]);
+            let mg = c.margin.map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
             // [left, top, right, bottom] → along / across the flow.
             let mgs = if m == 1 { [mg[1], mg[3], mg[0], mg[2]] } else { [mg[0], mg[2], mg[1], mg[3]] };
             let g = if placed.is_empty() { 0.0 } else { gap };
@@ -243,7 +243,7 @@ impl Renderer {
             if !f.base.visible(c) {
                 continue;
             }
-            let mg = c.margin.map(|v| v.map(|x| (x * sh).max(0.0))).unwrap_or([0.0; 4]);
+            let mg = c.margin.map_or([0.0; 4], |v| v.to_array().map(|x| (x * sh).max(0.0)));
             let lead_trail = if m == 1 { mg[1] + mg[3] } else { mg[0] + mg[2] };
             let mut con = Constraint { own: [pos_px(c.size[0], sw), pos_px(c.size[1], sh)], ..Default::default() };
             con.limit[m] = Some((room - taken - gap - lead_trail).max(0.0));

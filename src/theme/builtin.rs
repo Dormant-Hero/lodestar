@@ -129,7 +129,7 @@ mod tests {
                 color: Color::WHITE,
                 corner_radius: 0.0,
                 border_color: None,
-                border_width: 0.0,
+                border_width: Sides::default(),
                 gradient: None,
                 fill: None,
                 track: None,
