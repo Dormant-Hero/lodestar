@@ -1327,6 +1327,33 @@ fn a_value_typed_into_a_name_the_palette_hasnt_got_is_kept() {
 }
 
 #[test]
+fn the_check_page_names_the_palette_names_the_theme_holds_now() {
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bg\"\ncolor = \"#000000\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let unknown = |d: &Doc| -> Vec<String> {
+        validate::check_doc(d).into_iter().map(|f| f.text).filter(|t| t.contains("[palette] hasn't got")).collect()
+    };
+    assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
+    assert!(unknown(&d)[0].contains("acent"));
+    // Fixed in the raw pane: the name follows the entry, and the Check page stops naming it.
+    let fix = |d: &mut Doc, i: usize, name: &str| {
+        let name = name.to_string();
+        assert!(d.change("Raw", move |f| {
+            let Element::Rect { color, .. } = &mut f.games.elements[i] else { panic!() };
+            *color = Brush::Solid(Ref::named(name, None));
+        }));
+    };
+    fix(&mut d, 0, "accent");
+    assert!(unknown(&d).is_empty(), "{:?}", unknown(&d));
+    // A name mistyped after opening is named too.
+    fix(&mut d, 1, "backgroud");
+    assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
+    assert!(unknown(&d)[0].contains("backgroud"));
+}
+
+#[test]
 fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
     // edit at the next fill, or the save would take the writer's fallback (write.rs).

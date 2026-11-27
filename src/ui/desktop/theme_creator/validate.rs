@@ -175,6 +175,18 @@ pub fn note_finding(note: &Note) -> Finding {
     Finding { level, text, at: None }
 }
 
+/// The Check page of an open theme: `check`, what opening it changed, and the names its
+/// palette can't answer as it is now, so a name fixed or mistyped since it was opened is
+/// listed as it stands.
+pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
+    let mut found = check(&doc.file, Some(doc.folder()));
+    let from_fill =
+        |n: &&Note| matches!(n.kind, NoteKind::UnknownName { .. } | NoteKind::Clamped { entry: Some(_), .. });
+    found.extend(doc.opened.iter().filter(|n| !from_fill(n)).map(note_finding));
+    found.extend(crate::theme::fill::load(&mut doc.file.clone()).iter().map(note_finding));
+    found
+}
+
 /// Check the whole theme. `folder`: its folder's index (None: files aren't checked).
 pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
     let mut out = vec![];
