@@ -1066,10 +1066,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     };
     // The element as the current layer has it.
     let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().id)).cloned();
-    let shown_top = match &patch {
-        Some(t) => crate::theme::render::merge_element(base_top, t).unwrap_or_else(|_| base_top.clone()),
-        None => base_top.clone(),
-    };
+    let shown_top = ops::in_layer(base_top, patch.as_ref(), &doc.file.palette).unwrap_or_else(|_| base_top.clone());
     let sub = ElPath { top: 0, sub: p.sub.clone() };
     let Some(shown) = ops::get(std::slice::from_ref(&shown_top), &sub).cloned() else {
         d.sel = None;

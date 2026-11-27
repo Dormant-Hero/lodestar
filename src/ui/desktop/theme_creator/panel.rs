@@ -219,11 +219,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
             let t = ops::tables(o, d.view);
             view.elements
                 .iter()
-                .map(|e| {
-                    t.get(&e.common().id)
-                        .and_then(|p| crate::theme::render::merge_element(e, p).ok())
-                        .unwrap_or_else(|| e.clone())
-                })
+                .map(|e| ops::in_layer(e, t.get(&e.common().id), &doc.file.palette).unwrap_or_else(|_| e.clone()))
                 .collect()
         }
         None => view.elements.clone(),

@@ -854,6 +854,15 @@ fn to_table(e: &Element) -> toml::Table {
     }
 }
 
+/// The element `base` as a layer that holds `patch` for it shows it, with the values its
+/// palette references draw (a patched element comes back from its table with names only).
+pub fn in_layer(base: &Element, patch: Option<&toml::Table>, palette: &Palette) -> anyhow::Result<Element> {
+    let Some(patch) = patch else { return Ok(base.clone()) };
+    let mut e = crate::theme::render::merge_element(base, patch)?;
+    crate::theme::fill::fill_element(&mut e, palette);
+    Ok(e)
+}
+
 /// Change the element `p` of view `kind` for `layer` only: `f` edits the element as that
 /// layer shows it, and the difference from the theme's own element is stored as the layer's
 /// patch for it (by id: an element without one is given one first). Returns the settings the
@@ -882,16 +891,16 @@ pub fn edit_in_layer(
     view.elements[p.top] = top;
     let base = view.elements[p.top].clone();
     let name = base.common().id.clone();
+    let palette = file.palette.clone();
     let set = layer.set_mut(file).ok_or(())?;
     let tables = tables_mut(set, kind);
-    let shown = match tables.get(&name) {
-        Some(t) => crate::theme::render::merge_element(&base, t).map_err(|_| ())?,
-        None => base.clone(),
-    };
-    let mut edited = shown;
+    let mut edited = in_layer(&base, tables.get(&name), &palette).map_err(|_| ())?;
     let sub = ElPath { top: 0, sub: p.sub.clone() };
     let target = get_mut(std::slice::from_mut(&mut edited), &sub).ok_or(())?;
     f(target);
+    // A value typed into a key that follows the palette keeps its name until a fill finds the
+    // edit; the patch is the difference of what is written, so that fill comes first.
+    crate::theme::fill::fill_element(&mut edited, &palette);
     let (patch, lost) = diff(&to_table(&base), &to_table(&edited));
     if patch.is_empty() {
         tables.remove(&name);

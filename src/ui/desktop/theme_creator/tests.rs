@@ -1231,6 +1231,47 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
 }
 
 #[test]
+fn a_value_typed_into_a_palette_reference_is_kept_in_every_layer() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 0.02\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\n\
+               background = \"@accent\"\npadding = \"@gap\"\nstyle = { color = \"@accent\", font_size = \"@gap\" }\n";
+    let accent = Color::parse("#4c8dff").unwrap();
+    let red = Color::parse("#ff0000").unwrap();
+    for layer in [Layer::Aspect("16:10".into()), Layer::Variant("Big".into()), Layer::Console("steam".into())] {
+        let mut f = ThemeFile::parse(src).unwrap();
+        let base = f.games.clone();
+        // Typed the way the inspector's fields type: the value changes, the name is still there.
+        ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
+            if let Element::Text { style, .. } = e {
+                style.color.set(red);
+                style.font_size.set(0.05);
+            }
+        })
+        .unwrap();
+        assert_eq!(f.games, base, "{layer:?}: the theme's own element is untouched");
+        let patch = ops::tables(layer.set(&f).unwrap(), ViewKind::Games)["title"].clone();
+        let style = patch["style"].as_table().expect("the edit is the layer's");
+        assert_eq!(style["color"].as_str(), Some("#ff0000"), "{layer:?}: {patch:?}");
+        assert_eq!(style["font_size"].as_float().map(|v| v as f32), Some(0.05), "{layer:?}: {patch:?}");
+        assert_eq!(patch.len(), 1, "{layer:?}: only what was typed: {patch:?}");
+
+        // Under that patch the element still draws its other references' values, and an edit of
+        // something else leaves them following the palette.
+        ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
+            let Element::Text { style, background, .. } = &*e else { panic!("{e:?}") };
+            assert_eq!(style.color.get(), red);
+            assert_eq!(background.as_ref().map(Brush::average), Some(accent), "{layer:?}");
+            assert_eq!(e.common().padding.as_ref().map(|p| p.left.get()), Some(0.02), "{layer:?}");
+            e.common_mut().opacity.set(0.5);
+        })
+        .unwrap();
+        let patch = &ops::tables(layer.set(&f).unwrap(), ViewKind::Games)["title"];
+        assert!(!patch.contains_key("background") && !patch.contains_key("padding"), "{layer:?}: {patch:?}");
+        assert_eq!(patch["opacity"].as_float(), Some(0.5));
+    }
+}
+
+#[test]
 fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
     // edit at the next fill, or the save would take the writer's fallback (write.rs).
