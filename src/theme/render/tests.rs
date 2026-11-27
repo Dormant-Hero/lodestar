@@ -523,6 +523,9 @@ fn tiny_tiles_fill_big_screens() {
     let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(16.0, 16.0));
     assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
     assert!(ts.x * nx as f32 >= 3840.0 && ts.y * ny as f32 >= 2160.0);
+    // Between 16,384 and 20,000 small tiles: grown to stay under the most.
+    let (_, nx, ny) = tile_grid(vec2(720.0, 400.0), vec2(4.0, 4.0));
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
     // A 1 px tile (drawn at least 4 px) over a 4K screen.
     let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(1.0, 1.0));
     assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
