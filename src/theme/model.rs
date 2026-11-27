@@ -658,8 +658,9 @@ impl Default for Common {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default)]
 pub struct View {
-    /// Background colour drawn before any element.
-    pub background: Option<Color>,
+    /// Background drawn before any element (a gradient as its average colour until views
+    /// draw gradients).
+    pub background: Option<Brush>,
     pub elements: Vec<Element>,
     /// The size of the screen the view was laid out on ([1920, 1080]), when it is to be scaled
     /// as one piece the way WPF's Viewbox scales Playnite's fullscreen views: one factor for

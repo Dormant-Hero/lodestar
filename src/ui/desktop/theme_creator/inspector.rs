@@ -657,7 +657,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             heading(ui, "Look", pal);
             ed.style(ui, style, id.with("style"));
             row(ui, "Box behind", pal, |ui| {
-                opt_color(ui, background, ed.palette.surface.with_alpha(200), ed.palette, pal)
+                widgets::opt_brush(ui, background, ed.palette.surface.with_alpha(200), ed.palette, pal)
             });
             if background.is_some() || common.chips {
                 row(ui, "Padding", pal, |ui| {
@@ -744,7 +744,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                 });
             }
             row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
-            row(ui, "Strip colour", pal, |ui| opt_color(ui, background, ed.palette.surface, ed.palette, pal));
+            row(ui, "Strip colour", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
             heading(ui, "Items", pal);
             ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
             ed.text(ui, "Item text (no picture)", item_text, &[Use::Text], false, id.with("it"));
@@ -900,7 +900,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Selection", pal, |ui| {
                 opt_color(ui, selector_color, ed.palette.accent.with_alpha(60), ed.palette, pal)
             });
-            row(ui, "Panel", pal, |ui| opt_color(ui, background, ed.palette.surface, ed.palette, pal));
+            row(ui, "Panel", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
             ui.label(RichText::new("Sections").size(12.5).color(pal.dim));
             let mut keys: Vec<String> =
                 crate::theme::render::rail_entries(entries).iter().map(|e| e.key.clone()).collect();
@@ -965,7 +965,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     });
                 *format = f;
             });
-            row(ui, "Box behind", pal, |ui| opt_color(ui, background, ed.palette.surface, ed.palette, pal));
+            row(ui, "Box behind", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
             ed.style(ui, style, id.with("style"));
         }
         Element::Badges { slots, per_line, align, color: c, .. } => {
@@ -1021,7 +1021,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
         Element::HelpBar { style, icon_color, background, buttons, .. } => {
             heading(ui, "Button hints", pal);
             row(ui, "Button colour", pal, |ui| opt_color(ui, icon_color, ed.palette.text, ed.palette, pal));
-            row(ui, "Box behind", pal, |ui| opt_color(ui, background, ed.palette.surface, ed.palette, pal));
+            row(ui, "Box behind", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
             ui.label(RichText::new("Only these buttons (none ticked: all)").size(12.5).color(pal.dim));
             ui.horizontal_wrapped(|ui| {
                 for b in ["a", "b", "x", "y", "start", "select", "lb", "rb"] {
@@ -1279,7 +1279,7 @@ fn item_title(pal: &Palette) -> Element {
         },
         text: "{game.name}".into(),
         style: TextStyle { font: Some("bold".into()), font_size: 0.08, color: pal.text, ..Default::default() },
-        background: Some(pal.background.with_alpha(200)),
+        background: Some(Brush::Solid(pal.background.with_alpha(200))),
         overflow: Overflow::Ellipsis,
         max_lines: Some(1),
     }
@@ -1310,7 +1310,7 @@ fn view_settings(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     let Some(view) = doc.file.view(vk).cloned() else { return };
     let mut v = view.clone();
     heading(ui, &format!("The {} screen", super::validate::view_name(vk)), pal);
-    row(ui, "Background", pal, |ui| opt_color(ui, &mut v.background, palette.background, &palette, pal));
+    row(ui, "Background", pal, |ui| widgets::opt_brush(ui, &mut v.background, palette.background, &palette, pal));
     let mut vb = v.viewbox.is_some();
     row(ui, "Scaling", pal, |ui| {
         if ui

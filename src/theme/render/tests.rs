@@ -350,7 +350,7 @@ fn datetime_background_parses() {
     .unwrap();
     match el {
         Element::DateTime { background, common, .. } => {
-            assert_eq!(background, Some(Color([0, 0, 0, 0x80])));
+            assert_eq!(background, Some(Brush::Solid(Color([0, 0, 0, 0x80]))));
             assert_eq!(common.padding, Some(Sides::symmetric(0.01, 0.005)));
         }
         _ => panic!("not a datetime"),

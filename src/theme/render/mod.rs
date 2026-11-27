@@ -569,14 +569,14 @@ impl Renderer {
             hits: Vec::new(),
             row_hits: Vec::new(),
             rail_hits: Vec::new(),
-            view_bg: prepared.view.background,
+            view_bg: prepared.view.background.as_ref().map(Brush::average),
             ts: self.opts.text_scale.clamp(0.5, 2.0),
             frame: ui.ctx().cumulative_frame_nr(),
             bar_buttons: listed_buttons(&prepared.view),
             bar_drawn: false,
         };
-        if let Some(bg) = prepared.view.background {
-            f.painter.rect_filled(screen, 0.0, bg.to_egui());
+        if let Some(bg) = &prepared.view.background {
+            f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
         let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
         for &i in &prepared.order {
@@ -712,7 +712,17 @@ impl Renderer {
                     let family = f.fonts.family(f.theme, style.font.as_deref());
                     let color = fade(style.color.to_egui(), common.opacity);
                     let px = (style.font_size * sh * f.ts).max(4.0);
-                    self.draw_chips(f, common, &parts, style, *background, px, pad, family, color);
+                    self.draw_chips(
+                        f,
+                        common,
+                        &parts,
+                        style,
+                        background.as_ref().map(Brush::average),
+                        px,
+                        pad,
+                        family,
+                        color,
+                    );
                     return;
                 }
                 let t = f.base.resolve(text, false);
@@ -722,7 +732,17 @@ impl Renderer {
                 // Keep leading blank lines: multi-line label/value columns must stay aligned.
                 let t = t.trim_end();
                 let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
-                self.draw_text(f, (kind, idx), common, t, style, *background, wrap, *max_lines, scroll);
+                self.draw_text(
+                    f,
+                    (kind, idx),
+                    common,
+                    t,
+                    style,
+                    background.as_ref().map(Brush::average),
+                    wrap,
+                    *max_lines,
+                    scroll,
+                );
             }
             Element::Rect { common, color, border_color, border_width, fill, track, .. } => {
                 if let Some(fill) = fill {
@@ -801,7 +821,17 @@ impl Renderer {
                     }
                 };
                 if !text.is_empty() {
-                    self.draw_text(f, (kind, idx), common, &text, style, *background, false, Some(1), false);
+                    self.draw_text(
+                        f,
+                        (kind, idx),
+                        common,
+                        &text,
+                        style,
+                        background.as_ref().map(Brush::average),
+                        false,
+                        Some(1),
+                        false,
+                    );
                 }
             }
             Element::HelpBar { .. } => self.draw_help_bar(f, el),

@@ -757,7 +757,7 @@ impl Renderer {
         };
         if let Some(bg) = background {
             let rad = common.radius().map_or(0.0, |r| r * sh).min(r.height() / 2.0);
-            f.painter.rect_filled(r, cr(rad), fade(bg.to_egui(), common.opacity));
+            f.painter.rect_filled(r, cr(rad), fade(bg.average().to_egui(), common.opacity));
         }
         let text = fade(style.color.to_egui(), common.opacity);
         let icon = icon_color.map(|c| c.to_egui()).unwrap_or_else(|| fade(style.color.to_egui(), 0.92));

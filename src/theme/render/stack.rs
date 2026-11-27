@@ -268,7 +268,15 @@ impl Renderer {
                     return None;
                 }
                 if common.chips {
-                    return self.measure_chips(f, common, text, style, *background, con, boxed);
+                    return self.measure_chips(
+                        f,
+                        common,
+                        text,
+                        style,
+                        background.as_ref().map(Brush::average),
+                        con,
+                        boxed,
+                    );
                 }
                 let t = f.base.resolve(text, false);
                 if t.trim().is_empty() {

@@ -363,7 +363,7 @@ impl Renderer {
         let panel = Rect::from_min_size(r.min, vec2(w, r.height()));
         let a = common.opacity;
         if let Some(bg) = background {
-            f.painter.rect_filled(panel, 0.0, fade(bg.to_egui(), a));
+            f.painter.rect_filled(panel, 0.0, fade(bg.average().to_egui(), a));
         }
         let pal = &f.theme.file.palette;
         let text_c = style.color.to_egui();

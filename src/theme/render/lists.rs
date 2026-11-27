@@ -208,7 +208,11 @@ impl Renderer {
         let (item_image, item_fallbacks) = item_image.split();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         if let Some(bg) = background {
-            f.painter.rect_filled(r, cr(common.radius().unwrap_or(0.0) * f.sh()), fade(bg.to_egui(), common.opacity));
+            f.painter.rect_filled(
+                r,
+                cr(common.radius().unwrap_or(0.0) * f.sh()),
+                fade(bg.average().to_egui(), common.opacity),
+            );
         }
         f.out.focus_rect = Some(r);
         let items = f.scene.items;

@@ -53,7 +53,7 @@ pub enum Element {
         #[serde(default)]
         style: TextStyle,
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         #[serde(default)]
         overflow: Overflow,
         #[serde(default)]
@@ -110,7 +110,7 @@ pub enum Element {
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Item alignment across the strip: 0 = start, 0.5 = centre, 1 = end.
         #[serde(default = "half")]
         item_align: f32,
@@ -252,7 +252,7 @@ pub enum Element {
         /// Box behind the text, like `Text::background` (uses `padding` / `corner_radius`): a
         /// clock on a pill.
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
     },
     /// Navigation rail (Playnite Fullscreen's side menu): a vertical list of sections with
     /// icons and labels — Home, All games, Platforms, Sources, Collections, Filters. Moving
@@ -278,7 +278,7 @@ pub enum Element {
         selector_color: Option<Color>,
         /// Panel colour behind the rail (None = transparent).
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Show the labels only while the rail has the focus (icons only otherwise; the
         /// panel widens over the page then).
         #[serde(default)]
@@ -414,7 +414,7 @@ pub enum Element {
         icon_color: Option<Color>,
         /// Box behind the hints (with `corner_radius`, and `padding` around them).
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Only the hints of these buttons ("a", "b", "x", "y", "start", "select", "lb",
         /// "rb"), in the screen's order; empty = all. Several bars can share a screen's hints.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

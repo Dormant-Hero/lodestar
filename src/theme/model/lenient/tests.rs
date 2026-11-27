@@ -360,6 +360,23 @@ fn rects_stacks_and_images_keep_a_shadow_and_a_text_names_its_style_shadow() {
 }
 
 #[test]
+fn every_background_is_a_colour_or_a_gradient() {
+    use crate::theme::model::Brush;
+    for kind in ["text", "datetime", "carousel", "rail", "helpbar"] {
+        for (bg, gradient) in [("\"#102030\"", false), ("{ stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }", true)] {
+            let src = format!("[games]\nbackground = {bg}\n[[games.elements]]\ntype = \"{kind}\"\nbackground = {bg}\n");
+            let t = ThemeFile::parse(&src).unwrap();
+            let e = t.games.elements[0].to_table().unwrap();
+            let read: Brush = e["background"].clone().try_into().unwrap();
+            assert_eq!(read.gradient().is_some(), gradient, "{kind}");
+            assert!(t.games.elements[0].common().unread.is_empty(), "{kind}");
+            assert_eq!(t.games.background.as_ref().map(Brush::gradient).map(|g| g.is_some()), Some(gradient));
+            assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t, "{kind}");
+        }
+    }
+}
+
+#[test]
 fn children_of_the_wrong_shape_are_one_unread_key() {
     let src = "[[games.elements]]\ntype = \"stack\"\nchildren = 5\n\n[[games.elements]]\ntype = \"grid\"\nitem_elements = [1]\n";
     let t = ThemeFile::parse(src).unwrap();

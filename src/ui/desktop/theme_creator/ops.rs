@@ -409,7 +409,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             },
             text: "{game.genrelist}|{game.year}".into(),
             style: style(None, 0.02, pal.text),
-            background: Some(pal.surface_alt.with_alpha(200)),
+            background: Some(Brush::Solid(pal.surface_alt.with_alpha(200))),
             overflow: Overflow::Ellipsis,
             max_lines: None,
         },
@@ -557,7 +557,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             row_height: 2.4,
             current_color: Some(pal.accent),
             selector_color: Some(pal.accent.with_alpha(60)),
-            background: Some(pal.surface.with_alpha(235)),
+            background: Some(Brush::Solid(pal.surface.with_alpha(235))),
             compact: true,
         },
         Kind::Stack => Element::Stack {

@@ -229,7 +229,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
         let bg = v.elements.iter().find(|e| e.common().name == "pn_background").expect("background");
         assert!(bg.common().z < pic.common().z);
         assert!(v.elements.iter().all(|e| e.common().z >= bg.common().z));
-        assert_eq!(v.background, Some(f.palette.background));
+        assert_eq!(v.background, Some(Brush::Solid(f.palette.background)));
         assert!(v.focus_index().is_some(), "still navigable");
     }
     // The bundled family: light for text, bold for titles; only used files are copied.
