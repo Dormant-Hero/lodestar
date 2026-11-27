@@ -115,7 +115,7 @@ mod motion;
 pub use motion::*;
 mod schemes;
 pub use schemes::*;
-mod upgrade;
+pub mod upgrade;
 pub use upgrade::{NAME_PATCH_BUDGET, name_patch_copies};
 mod write;
 

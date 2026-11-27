@@ -969,7 +969,7 @@ impl Build<'_> {
     /// Lay the look onto its layout (or the translated views) and write theme.toml.
     fn write_theme(&self, inputs: &fill::Inputs, out: &mut report::Builder) -> anyhow::Result<()> {
         let mut notes = fill::Notes::default();
-        let value = if self.mode == Mode::Fullscreen
+        let mut value = if self.mode == Mode::Fullscreen
             && self.family == Family::Translated
             && let Some(c) = self.compiled
         {
@@ -990,6 +990,8 @@ impl Build<'_> {
             fill::desktop(self.look, inputs, &mut notes)?
         };
         out.extend(notes.lines);
+        // Laid over a base in the current format, the look is still partly in the older one.
+        upgrade::upgrade(value.as_table_mut().ok_or_else(|| anyhow::anyhow!("the generated theme isn't a table"))?);
         let text = toml::to_string_pretty(&value)?;
         // It must load as a theme (fields of a newer theme model are kept as written).
         ThemeFile::parse(&text)?;

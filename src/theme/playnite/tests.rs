@@ -691,6 +691,21 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
 }
 
 #[test]
+fn an_import_is_written_in_the_current_format() {
+    // Its base is a built-in and the look is laid over it in the older shapes: the whole table
+    // is upgraded before it is written, so loading it changes nothing.
+    let themes = crate::theme::TempThemes::new();
+    for (theme, mode) in [(row_theme as fn(&Path), "fullscreen"), (desktop_theme, "desktop")] {
+        let src = tempfile::tempdir().unwrap();
+        theme(src.path());
+        let rep = import(src.path(), themes.path()).unwrap();
+        let t = raw(&rep.dir);
+        assert_eq!(t["theme"]["format"].as_integer(), Some(crate::theme::model::FORMAT.into()), "{mode}");
+        assert!(!crate::theme::model::upgrade::needed(&t), "{mode}");
+    }
+}
+
+#[test]
 fn an_import_makes_the_themes_folder() {
     // Nothing makes the themes folder at start (`Paths::ensure`), so the importer does (a theme
     // installed from a list is imported too).
