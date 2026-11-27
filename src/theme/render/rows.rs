@@ -479,8 +479,7 @@ impl Renderer {
             }
             path => {
                 let size = ImgSize::Thumb;
-                if let Some(pb) = Self::to_path(f.theme, path)
-                    && self.exists(&pb)
+                if let Some(pb) = f.theme.resolve(path)
                     && let Some(tex) = f.images.get(&pb, size)
                 {
                     paint_image(p, rect, &tex, Fit::Contain, color, 0.0, 0.0);

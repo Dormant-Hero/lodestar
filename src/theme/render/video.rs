@@ -51,7 +51,8 @@ impl Renderer {
         let mut cands = std::mem::take(&mut self.candidates);
         cands.clear();
         f.base.path_candidates(video, &mut cands);
-        let found = cands.iter().filter_map(|c| Self::to_path(f.theme, c)).find(|p| self.exists(p));
+        let stored = crate::theme::paths::is_stored_binding(video);
+        let found = cands.iter().find_map(|c| self.candidate_path(f.theme, stored, c));
         self.candidates = cands;
         found
     }

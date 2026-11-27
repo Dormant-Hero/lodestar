@@ -502,18 +502,17 @@ impl Renderer {
         e
     }
 
-    fn to_path(theme: &Theme, s: &str) -> Option<PathBuf> {
-        let s = s.trim();
-        if s.is_empty() {
-            return None;
+    /// The file a picture candidate `c` names: as Lodestar stored it when its entry is one
+    /// stored-path binding (`stored`; checked on the disk once, cached), else a file of the
+    /// theme's folder index (`{theme.dir}/` in front names that folder too). None for one that
+    /// is refused or missing.
+    fn candidate_path(&mut self, theme: &Theme, stored: bool, c: &str) -> Option<PathBuf> {
+        let c = c.trim();
+        if stored && Path::new(c).is_absolute() {
+            return self.exists(Path::new(c)).then(|| PathBuf::from(c));
         }
-        if s.starts_with('/') {
-            return Some(PathBuf::from(s));
-        }
-        if let Some(home) = s.strip_prefix("~/") {
-            return dirs::home_dir().map(|h| h.join(home));
-        }
-        theme.resolve(s)
+        let rel = theme.dir().and_then(|d| Path::new(c).strip_prefix(d).ok()).and_then(Path::to_str);
+        theme.resolve(rel.unwrap_or(c))
     }
 
     #[allow(clippy::too_many_arguments)]

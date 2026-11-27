@@ -779,3 +779,30 @@ size = [0.2, 0.1]
     assert!(fills.contains(&Color32::from_rgb(255, 136, 0)), "{fills:?}");
     assert!(fills.contains(&Color32::from_rgb(0, 255, 0)), "the stack draws its child: {fills:?}");
 }
+
+#[test]
+fn pictures_come_from_the_themes_folder_or_as_lodestar_stored_them() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("theme");
+    crate::test_support::write_file(&dir.join("images/a.png"), b"x");
+    let art = d.path().join("art/cover.png");
+    crate::test_support::write_file(&art, b"x");
+    crate::test_support::write_file(&d.path().join("x.png"), b"x");
+    let theme = Theme::new("t", ThemeFile::default(), Some(crate::theme::paths::ThemeFolder::open(dir.clone())));
+    let ctx = egui::Context::default();
+    let mut images = ImageCache::new(&ctx, d.path().join("cache"));
+    let mut g = fake_game(1, "Doom");
+    g.art.cover = Some(art.clone());
+    let b = Binder { theme_dir: theme.dir(), ..Binder::default() }.with_game(Some(&g));
+    let mut r = Renderer::new();
+    let mut pick = |p: &str| r.pick_image(&theme, &mut images, &b, p, &[], ImgSize::Thumb);
+    assert_eq!(pick("images/a.png"), Some(dir.join("images/a.png")));
+    assert_eq!(pick("{art.cover}"), Some(art.clone()), "a stored path, wherever it is");
+    assert_eq!(pick("{theme.dir}/images/a.png"), Some(dir.join("images/a.png")));
+    let outside = d.path().join("x.png").display().to_string();
+    for refused in ["../x.png", outside.as_str(), "~/x.png", "x{art.cover}", "images/missing.png"] {
+        assert_eq!(pick(refused), None, "{refused}");
+    }
+    // Only the stored path was looked up on the disk; the theme's own file came from its index.
+    assert_eq!(r.exists.keys().collect::<Vec<_>>(), [&art]);
+}

@@ -11,6 +11,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Bindings whose value is a path Lodestar stored (a game's art, a collection's pictures,
+/// console art), which may lie anywhere on the disk. A picture entry that is exactly one of
+/// them is used as stored; any other text a theme writes is a path in its own folder.
+const STORED_PATHS: [&str; 3] = ["art.", "collection.art.", "game.consoleart."];
+const STORED_COLLECTION: [&str; 5] = ["cover", "hero", "logo", "icon", "banner"];
+
+/// `entry` (a picture chain's, `video:` allowed in front) is exactly one stored-path binding,
+/// with no other text and no filter.
+pub fn is_stored_binding(entry: &str) -> bool {
+    let e = entry.trim();
+    let e = e.strip_prefix("video:").unwrap_or(e);
+    let Some(name) = e.strip_prefix('{').and_then(|r| r.strip_suffix('}')) else { return false };
+    !name.contains(['{', '}', '|', ' '])
+        && (STORED_PATHS.iter().any(|p| name.starts_with(p))
+            || name.strip_prefix("collection.").is_some_and(|k| STORED_COLLECTION.contains(&k)))
+}
+
 /// Most folder levels the index goes into.
 pub const MAX_DEPTH: usize = 32;
 /// Most files the index holds (a theme package has at most as many).
@@ -127,6 +144,32 @@ mod tests {
     fn nix_fifo(p: &Path) {
         let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    }
+
+    #[test]
+    fn only_one_whole_stored_binding_is_a_stored_path() {
+        for e in [
+            "{art.cover}",
+            " {art.hero} ",
+            "video:{art.video}",
+            "{collection.hero}",
+            "{collection.art.card}",
+            "{game.consoleart.mark}",
+        ] {
+            assert!(is_stored_binding(e), "{e}");
+        }
+        for e in [
+            "x{art.cover}",
+            "{art.cover}.png",
+            "{collection.name}",
+            "{game.name}",
+            "{art.cover | x}",
+            "bg.png",
+            "/abs.png",
+            "",
+        ] {
+            assert!(!is_stored_binding(e), "{e}");
+        }
     }
 
     #[test]

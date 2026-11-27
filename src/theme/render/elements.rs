@@ -67,21 +67,18 @@ impl Renderer {
         adjust: Adjust,
     ) -> Option<PathBuf> {
         let mut cands = std::mem::take(&mut self.candidates);
-        cands.clear();
-        b.path_candidates(tpl, &mut cands);
-        for f in fallbacks {
-            b.path_candidates(f, &mut cands);
-        }
         let mut found = None;
-        for c in &cands {
-            let Some(p) = Self::to_path(theme, c) else {
-                continue;
-            };
-            if !self.exists(&p) || images.is_failed_adjusted(&p, size, adjust) {
-                continue;
+        for entry in std::iter::once(tpl).chain(fallbacks.iter().map(String::as_str)) {
+            let stored = crate::theme::paths::is_stored_binding(entry);
+            cands.clear();
+            b.path_candidates(entry, &mut cands);
+            found = cands
+                .iter()
+                .filter_map(|c| self.candidate_path(theme, stored, c))
+                .find(|p| !images.is_failed_adjusted(p, size, adjust));
+            if found.is_some() {
+                break;
             }
-            found = Some(p);
-            break;
         }
         self.candidates = cands;
         found
@@ -637,10 +634,7 @@ impl Renderer {
                 _ => r.left() + cx as f32 * (side + mx),
             };
             let cell = Rect::from_min_size(pos2(x, r.top() + cy as f32 * (side + my)), vec2(side, side));
-            let picture = icons
-                .get(*slot)
-                .and_then(|p| Self::to_path(f.theme, p))
-                .filter(|p| self.exists(p) && !f.images.is_failed(p, size));
+            let picture = icons.get(*slot).and_then(|p| f.theme.resolve(p)).filter(|p| !f.images.is_failed(p, size));
             if let Some(p) = picture {
                 if let Some(tex) = f.images.get(&p, size) {
                     paint_image(&f.painter, cell, &tex, Fit::Contain, fade(tint, a), 0.0, 0.0);
