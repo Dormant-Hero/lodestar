@@ -261,7 +261,7 @@ impl Renderer {
         let rows = if line_height(px, st.line_spacing) * 2.0 <= inner.height() { 2 } else { 1 };
         let g = layout(&f.painter, text, fam, px, color, &st, Some(inner.width()), Some(rows));
         let pos = galley_pos(inner, &g, Align::Center, VAlign::Center);
-        paint_galley(&f.painter, pos, &g, color, st.shadow.map(|c| c.to_egui()), common.rotation);
+        paint_galley(&f.painter, pos, &g, color, st.shadow_color().map(|c| c.to_egui()), common.rotation);
     }
 
     /// The stand-in for a game without the artwork an image asks for (`Common::placeholder`):
@@ -339,7 +339,7 @@ impl Renderer {
             f.painter.rect_filled(rect, cr(rad), fade(bg.to_egui(), common.opacity));
         }
         let inner = rect.shrink2(pad);
-        let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
+        let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity));
         let overflow = galley.size().y - inner.height();
         if scroll && wrap && box_h > 0.0 && overflow > 1.0 {
             // Auto-scroll: wait, scroll down slowly, hold, fade back to the top.
@@ -463,7 +463,7 @@ impl Renderer {
         let row = Self::text_rect(f, common, vec2(total.min(max_w), h));
         let rad = common.radius().map(|r| r * sh).unwrap_or(h / 2.0);
         let bg = background.map(|c| fade(c.to_egui(), common.opacity));
-        let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
+        let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity));
         let mut x = match style.align {
             Align::Left => row.left(),
             Align::Center => row.center().x - total.min(max_w) / 2.0,
@@ -761,7 +761,7 @@ impl Renderer {
             f.scene.prompts,
             fam,
             (px, metrics(px)),
-            (text, style.shadow.map(|c| fade(c.to_egui(), common.opacity))),
+            (text, style.shadow_color().map(|c| fade(c.to_egui(), common.opacity))),
             fade(icon, common.opacity),
             icon_text,
             style.align,

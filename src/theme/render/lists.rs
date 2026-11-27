@@ -112,7 +112,7 @@ fn focused_label(
         fade(style.color.to_egui(), alpha),
         rect.width(),
     );
-    let shadow = style.shadow.map(|c| fade(c.to_egui(), alpha));
+    let shadow = style.shadow_color().map(|c| fade(c.to_egui(), alpha));
     let lp = line_pos(lr, &gl, style.align, VAlign::Top);
     paint_galley(&f.painter, lp, &gl, Color32::WHITE, shadow, 0.0);
 }
@@ -565,7 +565,7 @@ impl Renderer {
                         fade(item_text_style.color.to_egui(), a * 0.85),
                         iw,
                     );
-                    let shadow = item_text_style.shadow.map(|c| fade(c.to_egui(), a));
+                    let shadow = item_text_style.shadow_color().map(|c| fade(c.to_egui(), a));
                     let lp = line_pos(lr, &gl, item_text_style.align, VAlign::Top);
                     paint_galley(&f.painter, lp, &gl, Color32::WHITE, shadow, 0.0);
                 }
@@ -798,7 +798,7 @@ impl Renderer {
                 let bx = Rect::from_x_y_ranges((pos.x - l * sw)..=(pos.x + gl.size().x + r * sw), bar.y_range());
                 painter.rect_filled(bx, cr(corner.min(bx.height() / 2.0)), fade(bg.to_egui(), common.opacity));
             }
-            let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
+            let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity));
             paint_galley(&painter, pos, &gl, Color32::WHITE, shadow, 0.0);
             if f.scene.interactive {
                 f.hits.push((i, row.intersect(r)));

@@ -163,6 +163,62 @@ impl Brush {
     }
 }
 
+/// A shadow, or a glow when its offset is `[0, 0]`: a colour (`"#000000aa"`), or `{ color,
+/// blur, offset, spread }`. What it leaves out is its kind's default; on text, a colour alone
+/// is the soft shadow behind the glyphs, and there is no `spread`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ShadowForm", into = "ShadowForm")]
+pub struct Shadow {
+    pub color: Option<Color>,
+    pub blur: Option<f32>,
+    pub offset: Option<[f32; 2]>,
+    pub spread: Option<f32>,
+}
+
+impl Shadow {
+    /// The colour of a text's soft shadow when it names none.
+    pub const TEXT_COLOR: Color = Color([0, 0, 0, 128]);
+}
+
+/// How a shadow is written: the colour alone when that is all it sets.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged, expecting = "a colour or { color, blur, offset, spread }")]
+enum ShadowForm {
+    Color(Color),
+    Full(ShadowTable),
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShadowTable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blur: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spread: Option<f32>,
+}
+
+impl From<ShadowForm> for Shadow {
+    fn from(f: ShadowForm) -> Shadow {
+        match f {
+            ShadowForm::Color(c) => Shadow { color: Some(c), ..Default::default() },
+            ShadowForm::Full(t) => Shadow { color: t.color, blur: t.blur, offset: t.offset, spread: t.spread },
+        }
+    }
+}
+
+impl From<Shadow> for ShadowForm {
+    fn from(s: Shadow) -> ShadowForm {
+        match s {
+            Shadow { color: Some(c), blur: None, offset: None, spread: None } => ShadowForm::Color(c),
+            Shadow { color, blur, offset, spread } => ShadowForm::Full(ShadowTable { color, blur, offset, spread }),
+        }
+    }
+}
+
 /// A soft glow around a focused item (WPF `DropShadowEffect` with no offset).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Glow {
@@ -593,6 +649,36 @@ radial = [0.5, 0.5, 0.6, 0.4]
         assert_eq!(again.g, t.g);
         assert_eq!(again.b, t.b);
         assert_eq!(again.s, t.s);
+    }
+
+    #[test]
+    fn a_shadow_is_a_colour_or_a_table_and_text_has_no_spread() {
+        #[derive(Debug, Deserialize, Serialize)]
+        struct T {
+            s: Shadow,
+        }
+        let read = |v: &str| toml::from_str::<T>(&format!("s = {v}")).map(|t| t.s);
+        let soft = read("\"#00000080\"").unwrap();
+        assert_eq!(soft, Shadow { color: Some(c("#00000080")), ..Default::default() });
+        assert_eq!(toml::to_string(&T { s: soft }).unwrap(), "s = \"#00000080\"\n");
+        let full = read("{ color = \"#000000aa\", blur = 24, offset = [0, 6], spread = 2 }").unwrap();
+        assert_eq!((full.blur, full.offset, full.spread), (Some(24.0), Some([0.0, 6.0]), Some(2.0)));
+        assert_eq!(toml::from_str::<T>(&toml::to_string(&T { s: full }).unwrap()).unwrap().s, full);
+        assert!(read("{ glowz = 1 }").unwrap_err().message().contains("a colour or { color, blur, offset, spread }"));
+        // A text's colour alone is its soft shadow; one with a spread is a key it can't read.
+        let style = |s: &str| {
+            <crate::theme::TextStyle as Deserialize>::deserialize(toml::Value::Table(toml::from_str(s).unwrap()))
+                .unwrap()
+        };
+        assert_eq!(style("shadow = \"#00000080\"").shadow_color(), Some(c("#00000080")));
+        assert_eq!(style("shadow = { blur = 0.01 }").shadow_color(), Some(Shadow::TEXT_COLOR));
+        let spread = style("shadow = { color = \"#000000\", spread = 0.01 }");
+        assert_eq!(spread.shadow, None);
+        assert!(
+            spread.unread.iter().any(|(k, u)| k == "shadow" && u.reason.contains("no spread")),
+            "{:?}",
+            spread.unread
+        );
     }
 
     #[test]

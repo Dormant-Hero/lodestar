@@ -2,8 +2,8 @@
 //! element does with text too long for its box (`Overflow`). (Re-exported from model.rs.)
 
 use super::lenient::lenient_section;
-use super::{Align, Color, Unread, VAlign};
-use serde::{Deserialize, Serialize};
+use super::{Align, Color, Shadow, Unread, VAlign};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Text styling shared by text-bearing elements.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,9 +22,10 @@ pub struct TextStyle {
     pub line_spacing: f32,
     /// Letter spacing in fractions of the font size.
     pub letter_spacing: f32,
-    /// Soft drop shadow behind the glyphs (legibility over artwork).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<Color>,
+    /// Soft drop shadow behind the glyphs (legibility over artwork). Its `blur` and `offset`
+    /// are drawn by a later version.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_shadow")]
+    pub shadow: Option<Shadow>,
     #[serde(skip)]
     pub unread: Unread,
 }
@@ -89,7 +90,21 @@ pub enum Case {
     SmallCaps,
 }
 
+/// A text's shadow: any shadow but one with a `spread`, which only boxes and pictures have.
+fn text_shadow<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shadow>, D::Error> {
+    let s = Option::<Shadow>::deserialize(d)?;
+    if s.is_some_and(|s| s.spread.is_some()) {
+        return Err(serde::de::Error::custom("text has no spread: a shadow's spread is for boxes and pictures"));
+    }
+    Ok(s)
+}
+
 impl TextStyle {
+    /// The colour of the soft shadow behind the glyphs, when there is one.
+    pub fn shadow_color(&self) -> Option<Color> {
+        self.shadow.map(|s| s.color.unwrap_or(Shadow::TEXT_COLOR))
+    }
+
     /// It is drawn in capitals.
     pub fn upper(&self) -> bool {
         self.case == Case::Upper

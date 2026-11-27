@@ -197,7 +197,7 @@ impl Renderer {
                         self.gradients.paint(&f.painter, strip, [0.0, 0.0, r, r], g, alpha);
                     }
                 }
-                spec.style.shadow.map(|c| fade(c.to_egui(), alpha))
+                spec.style.shadow_color().map(|c| fade(c.to_egui(), alpha))
             }
             None => {
                 let scrim_h = (block + pad.y * 2.0) * 1.9;
@@ -308,7 +308,7 @@ impl Renderer {
         let total = g.size().y + sub_g.as_ref().map(|s| s.size().y + gap).unwrap_or(0.0);
         let y0 = inner.center().y - total / 2.0;
         let pos = pos2(inner.center().x, y0);
-        let shadow = spec.style.shadow.map(|c| fade(c.to_egui(), alpha));
+        let shadow = spec.style.shadow_color().map(|c| fade(c.to_egui(), alpha));
         let pivot = rect.center();
         let rot = |p: Pos2| {
             if angle != 0.0 { rotate_around(p, pivot, angle) } else { p }

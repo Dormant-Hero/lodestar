@@ -66,7 +66,7 @@
 //! item_caption, blur, mask, padding, chips, fade, gradient_horizontal, controller_badge,
 //! favorite_badge, placeholder, gradient_stops / gradient_angle / gradient_radial,
 //! selected_border_width / selected_radius / selected_glow, uninstalled_scrim,
-//! caption_background) and `TextStyle::shadow`. Gradients, brushes and the desktop style
+//! caption_background) and `TextStyle::shadow`. Gradients, brushes, shadows and the desktop style
 //! (`DesktopStyle`) are in model_look.rs.
 //! Lodestar's own console artwork (theme/console_art.rs: original drawings for every console,
 //! store and built-in collection; none for the user's own collections and tags):

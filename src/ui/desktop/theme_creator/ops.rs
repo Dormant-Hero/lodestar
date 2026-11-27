@@ -378,7 +378,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             let (text, st, pos, size, overflow) = match kind {
                 Kind::Title => (
                     title_text,
-                    TextStyle { shadow: Some(Color([0, 0, 0, 128])), ..style(Some("title"), 0.06, pal.text) },
+                    TextStyle {
+                        shadow: Some(Shadow { color: Some(Color([0, 0, 0, 128])), ..Default::default() }),
+                        ..style(Some("title"), 0.06, pal.text)
+                    },
                     [0.05, 0.12],
                     [0.6, 0.0],
                     Overflow::Ellipsis,

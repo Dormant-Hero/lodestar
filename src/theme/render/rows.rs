@@ -113,7 +113,7 @@ fn row_title(
 ) {
     let color = fade(style.color.to_egui(), alpha);
     let gl = layout(&f.painter, text, family.clone(), px, color, style, Some(width), Some(1));
-    let shadow = style.shadow.map(|c| fade(c.to_egui(), alpha));
+    let shadow = style.shadow_color().map(|c| fade(c.to_egui(), alpha));
     paint_galley(&f.painter, at, &gl, color, shadow, 0.0);
 }
 
@@ -418,7 +418,7 @@ impl Renderer {
             if open > 0.02 {
                 let gl = painter.layout_no_wrap(label(e), FontId::new(label_px, fam.clone()), fade(c, open));
                 let p = pos2(ir.right() + px * 0.8, row.center().y - gl.size().y / 2.0);
-                let shadow = style.shadow.map(|s| fade(s.to_egui(), a * open));
+                let shadow = style.shadow_color().map(|s| fade(s.to_egui(), a * open));
                 paint_galley(&painter, p, &gl, c, shadow, 0.0);
             }
             if f.scene.interactive {

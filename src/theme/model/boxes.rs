@@ -1,7 +1,7 @@
 //! Boxes: elements that lay out their children (`box`, `scroll`), and the keys that place an
 //! element inside one. Sizes are in the view's unit: points in desktop views.
 
-use super::{Brush, Color, Direction, Sides};
+use super::{Brush, Color, Direction, Shadow, Sides};
 use serde::{Deserialize, Serialize};
 
 /// How a box lays out its children.
@@ -53,19 +53,6 @@ pub struct LimitedTrack {
     /// Grids of the view with the same share name line this track up (the widest wins).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<String>,
-}
-
-/// A shadow behind a box.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Shadow {
-    pub color: Color,
-    #[serde(default)]
-    pub blur: f32,
-    #[serde(default)]
-    pub offset: [f32; 2],
-    #[serde(default)]
-    pub spread: f32,
 }
 
 /// The keys of a `box` (and of a `scroll`, which is a box whose content scrolls).

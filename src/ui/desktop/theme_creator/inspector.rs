@@ -242,7 +242,12 @@ impl Ed<'_> {
                 egui::DragValue::new(&mut st.line_spacing).speed(0.01).range(0.6..=3.0).fixed_decimals(2).suffix("×"),
             );
         });
-        row(ui, "Shadow", self.pal, |ui| opt_color(ui, &mut st.shadow, Color([0, 0, 0, 140]), self.palette, self.pal));
+        row(ui, "Shadow", self.pal, |ui| {
+            let mut c = st.shadow_color();
+            if opt_color(ui, &mut c, Color([0, 0, 0, 140]), self.palette, self.pal) {
+                st.shadow = c.map(|c| Shadow { color: Some(c), ..st.shadow.unwrap_or_default() });
+            }
+        });
         *st != before
     }
 }
