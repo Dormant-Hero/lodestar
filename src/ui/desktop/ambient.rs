@@ -567,7 +567,6 @@ mod tests {
                 corner_radius: Some(crate::theme::Corners::all(4.0)),
                 ..Default::default()
             }),
-            play_fill: Some(Brush::Gradient(grad())),
             background_dim_color: Some(Color::parse("#100808").unwrap()),
             background_image_masks: vec![grad()],
             background_image_layers: vec![Brush::Gradient(grad()), Brush::Solid(Color::parse("#00000040").unwrap())],

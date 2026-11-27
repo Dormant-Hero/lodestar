@@ -538,9 +538,6 @@ pub struct DesktopStyle {
     /// Top bar and status bar (default a shade darker than the background).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topbar_fill: Option<Brush>,
-    /// The Play button (default the palette's accent).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub play_fill: Option<Brush>,
     /// The game details panel and page (default the palette's surface / background).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details_fill: Option<Brush>,
@@ -605,7 +602,6 @@ impl Default for DesktopStyle {
             window_gradient: None,
             sidebar_fill: None,
             topbar_fill: None,
-            play_fill: None,
             details_fill: None,
             background_picture: None,
             details_background_dim: None,

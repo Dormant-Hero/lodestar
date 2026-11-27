@@ -141,6 +141,7 @@ pub fn upgrade(t: &mut Table) {
         if let Some(Value::Table(rows)) = desktop.get_mut("rows") {
             rename(rows, "radius", "corner_radius");
         }
+        play_fill(desktop);
     }
     if let Some(Value::Table(sounds)) = t.get_mut("sounds") {
         sound_names(sounds);
@@ -396,6 +397,29 @@ fn one_corner_radius(e: &mut Table) {
     {
         e.insert("corner_radius".into(), r);
     }
+}
+
+/// `[desktop] play_fill` is the Play button's control look, `[desktop.controls.play]
+/// normal.fill`, which it was written over. Left as it is where that path holds no tables.
+fn play_fill(desktop: &mut Table) {
+    const PATH: [&str; 3] = ["controls", "play", "normal"];
+    let mut at = &*desktop;
+    for key in PATH {
+        match at.get(key) {
+            Some(Value::Table(t)) => at = t,
+            Some(_) => return,
+            None => break,
+        }
+    }
+    let Some(fill) = desktop.remove("play_fill") else { return };
+    let mut at = desktop;
+    for key in PATH {
+        at = match at.entry(key).or_insert_with(|| Value::Table(Table::new())) {
+            Value::Table(t) => t,
+            _ => unreachable!("checked above"),
+        };
+    }
+    at.insert("fill".into(), fill);
 }
 
 /// The two navigation sounds that had other names (in any case, as they were matched).

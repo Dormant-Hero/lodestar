@@ -57,10 +57,11 @@ impl Pal {
         }
     }
 
-    /// The palette plus what the theme's desktop style recolours (the Play button).
+    /// The palette plus what the theme's desktop style recolours (the Play button's look).
     pub fn of_theme(theme: &Theme) -> Pal {
         let mut pal = Pal::from_palette(&theme.file.palette);
-        if let Some(fill) = &theme.file.desktop.play_fill {
+        let play = theme.file.desktop.controls.looks.get("play");
+        if let Some(fill) = play.and_then(|l| l.normal.as_ref()?.fill.as_ref()) {
             pal.play = fill.average().to_egui();
             let dark = Color32::from_rgb(0x10, 0x10, 0x12);
             pal.play_text = if contrast_ratio(Color32::WHITE, pal.play) >= contrast_ratio(dark, pal.play) {
@@ -338,6 +339,27 @@ pub fn apply_style(ctx: &egui::Context, theme: &Theme) {
 mod tests {
     use super::*;
     use crate::theme::{Color, FontScale, SelectionBorder};
+
+    #[test]
+    fn the_play_button_takes_its_control_looks_fill() {
+        let pal = |src: &str| {
+            let file = crate::theme::ThemeFile::parse(src).unwrap();
+            Pal::of_theme(&crate::theme::Theme { key: "t".into(), file, dir: None }).play
+        };
+        let red = Color32::from_rgb(255, 0, 0);
+        // An older file's play_fill, alone and over a look (it was written over it).
+        assert_eq!(pal("[desktop]\nplay_fill = \"#ff0000\"\n"), red);
+        assert_eq!(
+            pal("[desktop]\nplay_fill = \"#ff0000\"\n[desktop.controls.play]\nnormal = { fill = \"#00ff00\" }\n"),
+            red
+        );
+        let current = format!(
+            "[theme]\nformat = {}\n[desktop.controls.play]\nnormal = {{ fill = \"#ff0000\" }}\n",
+            crate::theme::model::FORMAT
+        );
+        assert_eq!(pal(&current), red);
+        assert_eq!(pal("[desktop]\nbackground_image = true\n"), Pal::default().play);
+    }
 
     #[test]
     fn default_desktop_style_keeps_lodestars_sizes() {
