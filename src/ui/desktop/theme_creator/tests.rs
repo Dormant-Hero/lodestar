@@ -1265,6 +1265,28 @@ fn picking_a_palette_colour_makes_a_colour_follow_it() {
 }
 
 #[test]
+fn an_optional_fill_shows_the_palette_colour_it_follows() {
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\nbackground = \"@accent/80\"\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"sub\"\ntext = \"y\"\n\
+               background = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]] }\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let fill = |i: usize| match &d.file.games.elements[i] {
+        Element::Text { background: Some(b), .. } => b.clone(),
+        e => panic!("{e:?}"),
+    };
+    // The field names the entry, and holds the colour drawn.
+    let solid = super::widgets::brush_colour(&fill(0));
+    assert_eq!(solid.name(), Some("accent"));
+    assert_eq!(solid.get(), Color::parse("#4c8dff80").unwrap());
+    // Handed back unchanged, it is the fill the theme has, name and all.
+    assert_eq!(Brush::Solid(solid), fill(0));
+    // A gradient is shown as its average, which follows nothing.
+    let average = super::widgets::brush_colour(&fill(1));
+    assert_eq!((average.name(), average.get()), (None, fill(1).average()));
+}
+
+#[test]
 fn a_two_colour_gradient_keeps_the_palette_colours_it_follows() {
     let src = "[palette]\naccent = \"#4c8dff\"\nbackground = \"#101010\"\n\
                [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\n\

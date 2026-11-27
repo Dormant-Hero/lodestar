@@ -245,15 +245,22 @@ pub fn opt_color(ui: &mut Ui, c: &mut Option<Ref<Color>>, default: Color, p: &Pa
 /// An optional fill as one colour (`opt_color`); a gradient shows its average, and choosing a
 /// colour replaces it.
 pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let mut c = b.as_ref().map(|b| match b {
-        Brush::Solid(r) => r.clone(),
-        Brush::Gradient(g) => Ref::new(g.average()),
-    });
+    let mut c = b.as_ref().map(brush_colour);
     let changed = opt_color(ui, &mut c, default, p, pal);
     if changed {
         *b = c.map(Brush::Solid);
     }
     changed
+}
+
+/// The one colour `opt_brush` shows for a fill: a solid fill's own, with the palette entry it
+/// follows, so switching the fill off and on or editing beside it keeps the name; a
+/// gradient's average.
+pub(super) fn brush_colour(b: &Brush) -> Ref<Color> {
+    match b {
+        Brush::Solid(r) => r.clone(),
+        Brush::Gradient(g) => Ref::new(g.average()),
+    }
 }
 
 /// A paint as one colour or a gradient between two: a switch, then the two colours and their
