@@ -126,6 +126,23 @@ mod tests {
         }
     }
 
+    /// A colour drawn in exactly a palette colour that means it there follows it by name: 0.18
+    /// recoloured these with a scheme by their value, and a copy with a scheme still should.
+    #[test]
+    fn the_labels_and_selectors_drawn_in_a_palette_colour_follow_it() {
+        let named = |key: &str, at: &str| {
+            let (_, src) = SOURCES.iter().find(|(k, _)| *k == key).expect("a built-in");
+            let refs = ThemeFile::parse(src).unwrap().references();
+            refs.into_iter().find(|(k, _)| k == at).map(|(_, name)| name)
+        };
+        for key in ["Lodestar", "Lodestar Ambient"] {
+            assert_eq!(named(key, "[collections] wordmark.style.color").as_deref(), Some("selection"), "{key}");
+            assert_eq!(named(key, "[games] collection.style.color").as_deref(), Some("selection"), "{key}");
+        }
+        assert_eq!(named("Northline", "[collections] list.selector_color").as_deref(), Some("text"));
+        assert_eq!(named("Northline", "[games] gamelist.selector_color").as_deref(), Some("text"));
+    }
+
     #[test]
     fn a_renamed_builtin_still_loads_under_its_old_name() {
         assert_eq!(current_key("Playnite Classic"), "Top Bar");

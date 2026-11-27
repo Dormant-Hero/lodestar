@@ -73,7 +73,7 @@ z = 5
 text = "LODESTAR"
 pos = [0.045, 0.065]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.32 }
+style = { font = "bold", font_size = 0.02, color = "@selection", letter_spacing = 0.32 }
 
 [[collections.elements]]
 type = "datetime"
@@ -214,7 +214,7 @@ z = 5
 text = "{collection.name}"
 pos = [0.045, 0.065]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.18, case = "upper" }
+style = { font = "bold", font_size = 0.02, color = "@selection", letter_spacing = 0.18, case = "upper" }
 
 [[games.elements]]
 type = "datetime"

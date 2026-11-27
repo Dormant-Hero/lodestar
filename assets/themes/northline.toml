@@ -91,7 +91,7 @@ size = [0.36, 0.7]
 item_text = "{collection.name}"
 style = { font = "medium", font_size = 0.032, color = "#2a303a" }
 selected_color = "@accent_text"
-selector_color = "#1c2129"
+selector_color = "@text"
 row_height = 1.7
 item_padding = 0.014
 corner_radius = 0.012
@@ -178,7 +178,7 @@ size = [0.43, 0.7]
 item_text = "{game.name}"
 style = { font = "medium", font_size = 0.029, color = "#2a303a" }
 selected_color = "@accent_text"
-selector_color = "#1c2129"
+selector_color = "@text"
 favorite_color = "#b57d05"
 row_height = 1.65
 item_padding = 0.014
