@@ -3,9 +3,10 @@
 //!
 //! Opening lists the folder once into an index of its regular files, by relative path. A
 //! theme can come from anyone (a clone keeps links with any target), so the walk skips hidden
-//! entries, stops at `MAX_DEPTH` folder levels and `MAX_FILES` files, never follows a linked
-//! folder, and takes a linked file only when it really is a regular file inside the folder. A
-//! path a theme writes is then usable exactly when the index holds it.
+//! entries, stops at `MAX_DEPTH` folder levels, `MAX_FILES` files and `MAX_ENTRIES` entries
+//! looked at, never follows a linked folder, and takes a linked file only when it really is a
+//! regular file inside the folder. A path a theme writes is then usable exactly when the index
+//! holds it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,6 +33,10 @@ pub fn is_stored_binding(entry: &str) -> bool {
 pub const MAX_DEPTH: usize = 32;
 /// Most files the index holds (a theme package has at most as many).
 pub const MAX_FILES: usize = 10_000;
+/// Most entries the walk looks at, folders and hidden ones counted: a folder costs as much to
+/// list as a file, and a folder holds no files at all (10,000 files at 31 levels each are up to
+/// 310,000 folders, and a folder copied in has no bound of its own).
+pub const MAX_ENTRIES: usize = 50_000;
 
 #[derive(Debug, Default)]
 pub struct ThemeFolder {
@@ -39,7 +44,8 @@ pub struct ThemeFolder {
     files: BTreeSet<String>,
     /// Lower-cased path → the file's own spelling (a theme made where case doesn't count).
     folded: BTreeMap<String, String>,
-    /// The folder holds more than `MAX_FILES` files; the ones past them are not in the index.
+    /// The folder holds more files than `MAX_FILES`, or more entries than the walk looks at;
+    /// the ones past them are not in the index.
     truncated: bool,
 }
 
@@ -47,16 +53,22 @@ impl ThemeFolder {
     pub fn open(dir: PathBuf) -> Arc<ThemeFolder> {
         let mut folder = ThemeFolder { path: dir, ..Default::default() };
         if let Ok(root) = folder.path.canonicalize() {
-            folder.walk(&root, &root, 0);
+            let mut left = MAX_ENTRIES;
+            folder.walk(&root, &root, 0, &mut left);
         }
         Arc::new(folder)
     }
 
-    fn walk(&mut self, root: &Path, dir: &Path, depth: usize) {
+    fn walk(&mut self, root: &Path, dir: &Path, depth: usize, left: &mut usize) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
+            if *left == 0 {
+                self.truncated = true;
+                return;
+            }
+            *left -= 1;
             if e.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
@@ -64,7 +76,7 @@ impl ThemeFolder {
             let p = e.path();
             if kind.is_dir() {
                 if depth + 1 < MAX_DEPTH {
-                    self.walk(root, &p, depth + 1);
+                    self.walk(root, &p, depth + 1, left);
                 }
                 continue;
             }
@@ -130,7 +142,8 @@ impl ThemeFolder {
         self.folded.get(&rel.to_lowercase()).map(String::as_str).filter(|f| *f != rel)
     }
 
-    /// The folder holds more files than the index takes (`MAX_FILES`).
+    /// The folder holds more than the index takes: more files, or more entries than the walk
+    /// looks at.
     pub fn truncated(&self) -> bool {
         self.truncated
     }
@@ -241,6 +254,15 @@ mod tests {
         let f = within(5, move || ThemeFolder::open(many));
         assert!(f.truncated());
         assert_eq!(f.files().count(), MAX_FILES);
+        // Folders count as the entries they are, so a folder tree of its own is bounded too.
+        let dirs = d.path().join("dirs");
+        write_file(&dirs.join("a.png"), b"");
+        for i in 0..=MAX_ENTRIES {
+            std::fs::create_dir(dirs.join(format!("{i:06}"))).unwrap();
+        }
+        let f = within(5, move || ThemeFolder::open(dirs));
+        assert!(f.truncated());
+        assert_eq!(f.files().count(), 0, "the walk stopped in the folders, before the file behind them");
         let deep = d.path().join("deep");
         let mut p = deep.clone();
         for i in 0..MAX_DEPTH + 1 {

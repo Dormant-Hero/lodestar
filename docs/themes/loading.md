@@ -111,8 +111,8 @@ from inside its folder: a link out of it, a device and a file over 4 MB are refu
 
 When a theme is opened, Lodestar lists its folder once: every regular file below it, by its path relative to the
 folder. Hidden files and folders are left out, the list goes at most 32 folders deep and holds at most 10,000
-files (the Check page says when a folder has more), a linked folder is never entered, and a linked file is taken
-only when it is a regular file inside the folder.
+files, out of at most 50,000 entries looked at (the Check page says when a folder has more), a linked folder is
+never entered, and a linked file is taken only when it is a regular file inside the folder.
 
 Every path a theme writes (pictures, videos, fonts, sounds, music, console pictures, banners) is a path in that
 list, or it isn't used: an absolute path, `~`, `..`, a backslash or a drive letter never leads out of the folder.
