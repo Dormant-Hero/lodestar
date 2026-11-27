@@ -145,8 +145,8 @@ text = "{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | 
 pos = [0.07, 0.425]
 size = [0.6, 0.0]
 background = "#ffffff1f"
-padding = [0.012, 0.006]
-radius = 0.016
+padding = [0.012, 0.006, 0.012, 0.006]
+corner_radius = 0.016
 style = { font = "medium", font_size = 0.0195, color = "#f2f4f8" }
 
 [[home.elements]]
@@ -178,7 +178,7 @@ item_image = "{art.cover}"
 item_text = "{game.name}"
 item_text_style = { font = "bold", font_size = 0.018, color = "#f2f4f8" }
 item_fit = "cover"
-radius = 0.008
+corner_radius = 0.008
 item_fill = "#1f2530"
 selected_scale = 1.12
 selected_border = "#ffffff"
@@ -415,7 +415,7 @@ origin = [1.0, 0.5]
 type = "stack"
 name = "selected_achievements_pill"
 gap = 0.004
-padding = [0.007, 0.0045]
+padding = [0.007, 0.0045, 0.007, 0.0045]
 background = "#ffffff14"
 corner_radius = 0.004
 [[games.elements.children.children]]

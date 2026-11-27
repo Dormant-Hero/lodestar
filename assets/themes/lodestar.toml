@@ -130,7 +130,7 @@ item_text_style = { font = "bold", font_size = 0.038, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
-radius = 0.016
+corner_radius = 0.016
 item_fill = "#2b3039"
 selected_border = "#69a2ff"
 
@@ -257,7 +257,7 @@ text = "{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.pl
 pos = [0.045, 0.36]
 size = [0.6, 0.0]
 background = "#ffffff1c"
-padding = [0.013, 0.0065]
+padding = [0.013, 0.0065, 0.013, 0.0065]
 style = { font = "medium", font_size = 0.019, color = "#e6e9ef" }
 
 [[games.elements]]
@@ -308,7 +308,7 @@ item_text = "{game.name}"
 item_text_style = { font = "bold", font_size = 0.021, color = "#e6e9ef" }
 item_subtext = "{game.source}"
 item_fit = "cover"
-radius = 0.009
+corner_radius = 0.009
 controller_badge = true
 favorite_badge = true
 item_fill = "#2b3039"

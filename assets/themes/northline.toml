@@ -86,7 +86,7 @@ style = { font = "medium", font_size = 0.032, color = "#2a303a" }
 selected_color = "#ffffff"
 selector_color = "#1c2129"
 row_height = 1.7
-margin = 0.014
+item_padding = 0.014
 corner_radius = 0.012
 
 # The console's card, standing on the right like a print.
@@ -168,7 +168,7 @@ selected_color = "#ffffff"
 selector_color = "#1c2129"
 favorite_color = "#b57d05"
 row_height = 1.65
-margin = 0.014
+item_padding = 0.014
 corner_radius = 0.012
 controller_badge = true
 favorite_badge = true

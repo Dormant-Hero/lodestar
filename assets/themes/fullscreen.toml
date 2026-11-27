@@ -167,8 +167,8 @@ text = "{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorel
 pos = [0.19, 0.325]
 size = [0.55, 0.0]
 background = "#ffffff1f"
-padding = [0.012, 0.006]
-radius = 0.016
+padding = [0.012, 0.006, 0.012, 0.006]
+corner_radius = 0.016
 style = { font = "medium", font_size = 0.0195, color = "#f1f3f7" }
 
 [[home.elements]]
@@ -208,7 +208,7 @@ item_image = "{art.cover}"
 item_text = "{game.name}"
 item_text_style = { font = "bold", font_size = 0.019, color = "#f1f3f7" }
 item_fit = "cover"
-radius = 0.008
+corner_radius = 0.008
 item_fill = "#20242c"
 selected_scale = 1.1
 selected_border = "#ffffff"
@@ -491,7 +491,7 @@ style = { font = "medium", font_size = 0.02, color = "#a4acb9" }
 type = "stack"
 name = "selected_achievements"
 gap = 0.004
-padding = [0.007, 0.0045]
+padding = [0.007, 0.0045, 0.007, 0.0045]
 background = "#ffffff14"
 corner_radius = 0.004
 [[games.elements.children.children]]

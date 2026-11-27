@@ -232,7 +232,7 @@ style = { font = "bold", font_size = 0.025, color = "#ecebe7" }
 type = "stack"
 name = "strip_achievements"
 gap = 0.004
-padding = [0.007, 0.0045]
+padding = [0.007, 0.0045, 0.007, 0.0045]
 background = "#ffffff14"
 corner_radius = 0.004
 [[games.elements.children.children]]
