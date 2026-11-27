@@ -43,6 +43,19 @@ pub fn load(file: &mut ThemeFile) -> Vec<Note> {
     fill(file, &palette)
 }
 
+/// A theme as plain values: every reference resolved to the value it draws and its name
+/// dropped, every text style standing on its own.
+///
+/// The importer lays a Playnite theme over one of Lodestar's built-ins, and what it writes is
+/// a theme of its own: it works out every colour and size from the package, so its base holds
+/// no name of a palette entry or of a style that the import's own palette would change under
+/// it.
+pub fn flatten(file: &mut ThemeFile) {
+    let palette = file.palette.clone();
+    fill(file, &palette);
+    walk(file, &mut Freeze);
+}
+
 /// What a walk does at each reference.
 trait Visit {
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>);
@@ -50,6 +63,9 @@ trait Visit {
     /// literal was already held to it on the table; a number that comes from the palette is
     /// held here.
     fn number(&mut self, at: &str, key: &str, r: &mut Ref<f32>, range: Option<Range>);
+
+    /// A table that may take its keys from another by name (`model/based.rs`).
+    fn based(&mut self, _style: &mut TextStyle) {}
 }
 
 /// Puts each entry's value in, naming the entries the palette hasn't got.
@@ -66,6 +82,18 @@ impl Fill<'_> {
 }
 
 impl Visit for Fill<'_> {
+    /// F7c fills a based style's other keys from `[text_styles]`; until then a base reaches
+    /// nothing, so a key that differs from the defaults is one someone set, and it is the
+    /// style's own (based.rs). The writer keeps exactly those.
+    fn based(&mut self, style: &mut TextStyle) {
+        if style.based_on.is_some() {
+            let set: Vec<&'static str> = style.set_keys().collect();
+            for key in set {
+                style.own.add(key);
+            }
+        }
+    }
+
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>) {
         if r.edited() {
             return r.unlink();
@@ -96,6 +124,24 @@ impl Visit for Fill<'_> {
             self.notes.push(Note { key: format!("{at}{key}"), kind });
         }
         r.fill(held);
+    }
+}
+
+/// Keeps every value and drops what it came from (`flatten`).
+struct Freeze;
+
+impl Visit for Freeze {
+    fn color(&mut self, _at: &str, _key: &str, r: &mut Ref<Color>) {
+        r.unlink();
+    }
+
+    fn number(&mut self, _at: &str, _key: &str, r: &mut Ref<f32>, _range: Option<Range>) {
+        r.unlink();
+    }
+
+    fn based(&mut self, style: &mut TextStyle) {
+        style.based_on = None;
+        style.own = Default::default();
     }
 }
 
@@ -267,15 +313,7 @@ impl Walk<'_> {
     }
 
     fn text_style(&mut self, key: &str, s: &mut TextStyle) {
-        // F7c fills a based style's other keys from `[text_styles]`; until then a base reaches
-        // nothing, so a key that differs from the defaults is one someone set, and it is the
-        // style's own (based.rs). The writer keeps exactly those.
-        if s.based_on.is_some() {
-            let set: Vec<&'static str> = s.set_keys().collect();
-            for key in set {
-                s.own.add(key);
-            }
-        }
+        self.v.based(s);
         let size = limits::FONT_SIZE.of(self.unit);
         self.table(key, |w| {
             w.color("color", &mut s.color);

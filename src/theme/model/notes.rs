@@ -93,7 +93,7 @@ impl ThemeFile {
     }
 
     /// Every element of every view, nested ones included, with its place as notes name it.
-    pub(super) fn each_element(&self, f: &mut dyn FnMut(&str, &Element)) {
+    pub(crate) fn each_element(&self, f: &mut dyn FnMut(&str, &Element)) {
         fn walk(place: &str, els: &[Element], f: &mut dyn FnMut(&str, &Element)) {
             for (i, e) in els.iter().enumerate() {
                 let at = element_place(place, i, &e.common().id);

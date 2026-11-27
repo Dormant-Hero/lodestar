@@ -465,8 +465,8 @@ pub(crate) fn controller(
     use super::report::Area;
     let all = crate::theme::builtin::all();
     let find = |k: &str| all.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, f)| f.clone());
-    let base = find(family.builtin()).or_else(|| find("Top Bar")).unwrap_or_else(|| all[0].1.clone());
-    let classic = find("Top Bar").unwrap_or_else(|| base.clone());
+    let base = plain(&find(family.builtin()).or_else(|| find("Top Bar")).unwrap_or_else(|| all[0].1.clone()));
+    let classic = find("Top Bar").map_or_else(|| base.clone(), |f| plain(&f));
     let mut file = controller_file(family, &base, &classic, inp);
     // The layout's own colours → the theme's (details: from Top Bar's palette).
     let base_pairs = map::pairs(&base.palette, &inp.palette);
@@ -539,6 +539,14 @@ fn base_table(file: &ThemeFile) -> anyhow::Result<Value> {
     let mut file = file.clone();
     file.theme.id.clear();
     Ok(Value::Table(crate::theme::load::read_table(&file.to_theme_toml(None)?)?))
+}
+
+/// A built-in as the import's starting point: plain values, so that the import's own palette
+/// doesn't change what the built-in's layout draws (`fill::flatten`).
+fn plain(file: &ThemeFile) -> ThemeFile {
+    let mut file = file.clone();
+    crate::theme::fill::flatten(&mut file);
+    file
 }
 
 /// `view` with every colour that equals a colour of `pairs` replaced (`map::recolor`), the
@@ -1069,7 +1077,7 @@ pub(crate) fn item_look(t: &mut Table, item: &ItemLook, collections: bool) {
 /// The desktop theme: Lodestar's layout with the theme's palette, fonts and desktop style.
 pub(crate) fn desktop(look: &PlayniteLook, inp: &Inputs, notes: &mut Notes) -> anyhow::Result<Value> {
     use super::report::Area;
-    let mut file = crate::theme::builtin::all().into_iter().next().map(|(_, f)| f).unwrap_or_default();
+    let mut file = crate::theme::builtin::all().into_iter().next().map_or_else(ThemeFile::default, |(_, f)| plain(&f));
     file.theme.name = inp.name.clone();
     file.theme.author = inp.author.clone();
     file.theme.version = inp.version.clone();
@@ -1363,6 +1371,26 @@ mod tests {
             let mut unclaimed = file.clone();
             unclaimed.theme.id.clear();
             assert_eq!(ThemeFile::deserialize_table(&t).unwrap(), unclaimed, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_base_an_import_is_laid_over_holds_plain_values_only() {
+        for (key, file) in crate::theme::builtin::all() {
+            let base = plain(&file);
+            assert!(base.references().is_empty(), "{key}: {:?}", base.references());
+            let mut styles = 0;
+            base.each_element(&mut |place, e| {
+                for (k, style) in e.text_styles() {
+                    styles += 1;
+                    assert!(style.based_on.is_none(), "{key} {place}.{k}");
+                }
+            });
+            assert!(styles > 0, "{key}");
+            // A reference's value is what it drew: a flattened base draws as the built-in does.
+            let mut filled = file.clone();
+            crate::theme::fill::flatten(&mut filled);
+            assert_eq!(base, filled, "{key}");
         }
     }
 
