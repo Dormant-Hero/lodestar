@@ -77,7 +77,7 @@ fn stretchable(el: &Element) -> bool {
 
 impl Renderer {
     pub(super) fn draw_stack(&mut self, f: &mut Frame, key: usize, el: &Element) {
-        let Element::Stack { common, children, background, corner_radius, border_color, border_width, .. } = el else {
+        let Element::Stack { common, children, background, border_color, border_width, .. } = el else {
             return;
         };
         let own = [pos_px(common.size[0], f.sw()), pos_px(common.size[1], f.sh())];
@@ -88,7 +88,7 @@ impl Renderer {
         };
         let r = Self::text_rect(f, common, lay.size);
         let a = common.opacity;
-        let rad = corner_radius.top_left * f.sh();
+        let rad = common.radius().unwrap_or(0.0) * f.sh();
         match background {
             Some(Brush::Solid(c)) => {
                 f.painter.rect_filled(r, cr(rad), fade(c.to_egui(), a));

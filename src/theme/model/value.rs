@@ -66,10 +66,6 @@ impl Corners {
         Corners { top_left: v, top_right: v, bottom_right: v, bottom_left: v }
     }
 
-    pub fn is_zero(&self) -> bool {
-        self.to_array() == [0.0; 4]
-    }
-
     pub fn to_array(self) -> [f32; 4] {
         [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
     }

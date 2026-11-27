@@ -12,6 +12,8 @@
 //! * `[theme] controller` is `controller_mode`; a `version` of one or two numbers gets three.
 //! * `[sounds]`: the two older navigation sound names are `collection_browse` and `jump`.
 //! * `padding = [x, y]` (an element's or a desktop control look's) is `[x, y, x, y]`.
+//! * An element's `radius` is `corner_radius`; where its kind had a `corner_radius` of its own
+//!   too, that one was drawn and is kept.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -81,7 +83,10 @@ pub fn theme_needed(theme: &Table) -> bool {
 /// Apply every rule to `t`.
 pub fn upgrade(t: &mut Table) {
     element_ids(t);
-    each_element(t, &mut |e| two_entry_padding(e));
+    each_element(t, &mut |e| {
+        two_entry_padding(e);
+        one_corner_radius(e);
+    });
     if let Some(Value::Table(controls)) =
         t.get_mut("desktop").and_then(Value::as_table_mut).and_then(|d| d.get_mut("controls"))
     {
@@ -164,6 +169,19 @@ fn two_entry_padding(t: &mut Table) {
         && a.len() == 2
     {
         *a = vec![a[0].clone(), a[1].clone(), a[0].clone(), a[1].clone()];
+    }
+}
+
+/// Kinds whose corners came from their own `corner_radius`; the others' came from `radius`.
+const OWN_CORNER_RADIUS: [&str; 6] = ["image", "rect", "grid", "textlist", "stack", "box"];
+
+/// `radius` is `corner_radius`. A table holding both keeps the value its kind was drawn with.
+fn one_corner_radius(e: &mut Table) {
+    let own = e.get("type").and_then(Value::as_str).is_some_and(|k| OWN_CORNER_RADIUS.contains(&k));
+    if let Some(r) = e.remove("radius")
+        && !(own && e.contains_key("corner_radius"))
+    {
+        e.insert("corner_radius".into(), r);
     }
 }
 

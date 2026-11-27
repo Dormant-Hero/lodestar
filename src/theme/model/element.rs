@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Color, Common, Corners, Direction, Fit, GridTiles, Orientation, Sides, StackAlign,
-    TextStyle, is_false, is_zero,
+    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
+    is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -28,9 +28,6 @@ pub enum Element {
         /// Repeat the image to fill the box at its natural size.
         #[serde(default)]
         tile: bool,
-        /// Rounded corners, fraction of screen height.
-        #[serde(default)]
-        corner_radius: Corners,
         /// Vertical gradient overlay (top colour, bottom colour) drawn over the image.
         #[serde(default)]
         gradient: Option<[Color; 2]>,
@@ -74,8 +71,6 @@ pub enum Element {
         common: Common,
         #[serde(default = "default_rect_color")]
         color: Color,
-        #[serde(default)]
-        corner_radius: Corners,
         #[serde(default)]
         border_color: Option<Color>,
         /// Fraction of screen height. Drawn with the left side's width until each side is
@@ -186,8 +181,6 @@ pub enum Element {
         selected_border: Option<Color>,
         #[serde(default)]
         item_background: Option<Color>,
-        #[serde(default)]
-        corner_radius: Corners,
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         /// Tiles: backgrounds behind the items, a selector, smaller pictures (see
@@ -207,7 +200,7 @@ pub enum Element {
         /// Colour of the selected row's text.
         #[serde(default)]
         selected_color: Option<Color>,
-        /// Selector bar colour.
+        /// Selector bar colour (its corners: `corner_radius`).
         #[serde(default)]
         selector_color: Option<Color>,
         /// Selector image (stretched over the row) instead of / on top of the colour.
@@ -222,9 +215,6 @@ pub enum Element {
         /// Text colour for favourites; None = style.color.
         #[serde(default)]
         favorite_color: Option<Color>,
-        /// Selector corner radius, fraction of screen height.
-        #[serde(default)]
-        corner_radius: Corners,
         /// Selector width, fraction of screen width (None = the whole row). A small value
         /// gives a thin side marker.
         #[serde(default)]
@@ -233,8 +223,8 @@ pub enum Element {
         /// (`selectorHorizontalOffset`).
         #[serde(default)]
         selector_offset: f32,
-        /// A box behind the selected row's text, drawn over the selector bar, with
-        /// `corner_radius`.
+        /// A box behind the selected row's text, drawn over the selector bar, with the
+        /// selector's `corner_radius`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selected_background: Option<Color>,
         /// How far that box reaches past the text on the left and right, fractions of the
@@ -268,7 +258,7 @@ pub enum Element {
         /// strftime-like: %Y %m %d %H %M, or "relative" for "3 days ago".
         #[serde(default = "default_date_format")]
         format: String,
-        /// Box behind the text, like `Text::background` (uses `padding` / `radius`): a
+        /// Box behind the text, like `Text::background` (uses `padding` / `corner_radius`): a
         /// clock on a pill.
         #[serde(default)]
         background: Option<Color>,
@@ -411,8 +401,6 @@ pub enum Element {
         children: Vec<Element>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<Brush>,
-        #[serde(default, skip_serializing_if = "Corners::is_zero")]
-        corner_radius: Corners,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         border_color: Option<Color>,
         /// Fraction of screen height (drawn as a rect's).
@@ -432,7 +420,7 @@ pub enum Element {
         style: TextStyle,
         #[serde(default)]
         icon_color: Option<Color>,
-        /// Box behind the hints (with `radius`, and `padding` around them).
+        /// Box behind the hints (with `corner_radius`, and `padding` around them).
         #[serde(default)]
         background: Option<Color>,
         /// Only the hints of these buttons ("a", "b", "x", "y", "start", "select", "lb",

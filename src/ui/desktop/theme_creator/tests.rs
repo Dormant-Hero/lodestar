@@ -213,7 +213,6 @@ fn reordering_changes_only_the_moved_element() {
     let el = |name: &str, z: f32| Element::Rect {
         common: Common { name: name.into(), z, ..Default::default() },
         color: Color::BLACK,
-        corner_radius: Corners::default(),
         border_color: None,
         border_width: Sides::default(),
         gradient: None,

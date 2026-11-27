@@ -677,7 +677,6 @@ impl Renderer {
                 fit,
                 tint,
                 tile,
-                corner_radius,
                 gradient,
                 tint_end,
                 fallback_text,
@@ -685,7 +684,7 @@ impl Renderer {
                 video,
             } => {
                 if let Some(v) = video
-                    && self.draw_video(f, common, v, *fit, *tint, corner_radius.top_left)
+                    && self.draw_video(f, common, v, *fit, *tint, common.radius().unwrap_or(0.0))
                 {
                     return;
                 }
@@ -698,7 +697,7 @@ impl Renderer {
                     *fit,
                     *tint,
                     *tile,
-                    corner_radius.top_left,
+                    common.radius().unwrap_or(0.0),
                     *gradient,
                     ImageExtra {
                         tint_end: *tint_end,
@@ -733,14 +732,14 @@ impl Renderer {
                 let t = t.trim_end();
                 self.draw_text(f, (kind, idx), common, t, style, *background, *wrap, *max_lines, *scroll);
             }
-            Element::Rect { common, color, corner_radius, border_color, border_width, gradient, fill, track } => {
+            Element::Rect { common, color, border_color, border_width, gradient, fill, track } => {
                 if let Some(fill) = fill {
                     // A progress bar: nothing when the value isn't known.
                     let v = f.base.resolve(fill, true);
                     let Ok(v) = v.trim().parse::<f32>() else { return };
                     let own = Self::elem_rect(f, common, Vec2::ZERO);
                     let a = common.opacity;
-                    let rad = corner_radius.top_left * f.sh();
+                    let rad = common.radius().unwrap_or(0.0) * f.sh();
                     if let Some(t) = track {
                         f.painter.rect_filled(own, cr(rad), fade(t.to_egui(), a));
                     }
@@ -757,7 +756,7 @@ impl Renderer {
                 let own = Self::elem_rect(f, common, Vec2::ZERO);
                 let r = f.bleed(own);
                 let a = common.opacity;
-                let rad = corner_radius.top_left * f.sh();
+                let rad = common.radius().unwrap_or(0.0) * f.sh();
                 match (gradient, common.gradient_spec(*gradient)) {
                     (_, Some(g)) => self.gradients.paint(&f.painter, r, [rad; 4], &g, a),
                     (Some([a0, b0]), None) => gradient_rect(

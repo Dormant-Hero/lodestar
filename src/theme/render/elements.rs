@@ -335,7 +335,7 @@ impl Renderer {
         let natural = galley.size() + pad * 2.0;
         let rect = Self::text_rect(f, common, natural);
         if let Some(bg) = background {
-            let rad = common.radius.unwrap_or(0.0) * sh;
+            let rad = common.radius().unwrap_or(0.0) * sh;
             f.painter.rect_filled(rect, cr(rad), fade(bg.to_egui(), common.opacity));
         }
         let inner = rect.shrink2(pad);
@@ -461,7 +461,7 @@ impl Renderer {
                 + gap * (galleys.len() - 1) as f32;
         let max_w = if common.size[0] > 0.0 { common.size[0] * f.sw() } else { f32::INFINITY };
         let row = Self::text_rect(f, common, vec2(total.min(max_w), h));
-        let rad = common.radius.map(|r| r * sh).unwrap_or(h / 2.0);
+        let rad = common.radius().map(|r| r * sh).unwrap_or(h / 2.0);
         let bg = background.map(|c| fade(c.to_egui(), common.opacity));
         let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
         let mut x = match style.align {
@@ -747,7 +747,7 @@ impl Renderer {
             r
         };
         if let Some(bg) = background {
-            let rad = common.radius.map_or(0.0, |r| r * sh).min(r.height() / 2.0);
+            let rad = common.radius().map_or(0.0, |r| r * sh).min(r.height() / 2.0);
             f.painter.rect_filled(r, cr(rad), fade(bg.to_egui(), common.opacity));
         }
         let text = fade(style.color.to_egui(), common.opacity);

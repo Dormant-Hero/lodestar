@@ -62,7 +62,7 @@
 //! Platforms, Sources, Collections, Filters), usable in every view.
 //! Text resolution of game.lastplayed / game.added is human ("3 days ago"); DateTime elements
 //! get unix seconds.
-//! Optional element extras live in `Common` (item_fit, radius, item_fill, item_subtext,
+//! Optional element extras live in `Common` (item_fit, corner_radius, item_fill, item_subtext,
 //! item_caption, blur, mask, padding, chips, fade, gradient_horizontal, controller_badge,
 //! favorite_badge, placeholder, gradient_stops / gradient_angle / gradient_radial,
 //! selected_border_width / selected_radius / selected_glow, uninstalled_scrim,
@@ -433,9 +433,11 @@ pub struct Common {
     /// Carousel / grid: how item images fill the item box (default `contain`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_fit: Option<Fit>,
-    /// Corner radius (fraction of screen height) for carousel items and text backgrounds.
+    /// The element's own corners (its picture, box or background; on a list, each item's card
+    /// and picture), fractions of the screen height. Unset: the kind's default, square but for
+    /// chips, which are pills.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub radius: Option<f32>,
+    pub corner_radius: Option<Corners>,
     /// Carousel: card colour behind items / drawn when an item has no image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_fill: Option<Color>,
@@ -461,7 +463,7 @@ pub struct Common {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_caption: Option<String>,
     /// Text: split the text on "|" and draw each part that resolves non-empty as a pill
-    /// (using `background`, `radius`, `padding`), flowing left to right.
+    /// (using `background`, `corner_radius`, `padding`), flowing left to right.
     #[serde(skip_serializing_if = "is_false")]
     pub chips: bool,
     /// Image: fade the picture itself to transparent towards its edges, as fractions of the
@@ -499,7 +501,7 @@ pub struct Common {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_border_width: Option<f32>,
     /// Carousel / grid / rows: corner radius of the focused item's border and glow, fraction
-    /// of the screen height (default the item's radius; the picture keeps its own `radius`).
+    /// of the screen height (default the item's corner radius, which its picture keeps).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_radius: Option<f32>,
     /// Carousel / grid / rows: glow around the focused item (default a soft glow in the
@@ -582,6 +584,12 @@ pub struct Common {
 }
 
 impl Common {
+    /// The radius drawn at every corner (the top-left one's, until each corner is drawn on
+    /// its own); None when the element leaves its kind's default.
+    pub fn radius(&self) -> Option<f32> {
+        self.corner_radius.map(|c| c.top_left)
+    }
+
     /// The N-stop / angled / radial gradient this element asks for, if any. `two` is the
     /// element's two-colour `gradient`, which keeps its own (cheaper, identical) drawing
     /// unless an angle or radial is set too.
@@ -635,7 +643,7 @@ impl Default for Common {
             visible_if: None,
             hidden_if: None,
             item_fit: None,
-            radius: None,
+            corner_radius: None,
             item_fill: None,
             item_subtext: None,
             blur: 0.0,

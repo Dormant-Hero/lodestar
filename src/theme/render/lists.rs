@@ -208,7 +208,7 @@ impl Renderer {
         };
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         if let Some(bg) = background {
-            f.painter.rect_filled(r, cr(common.radius.unwrap_or(0.0) * f.sh()), fade(bg.to_egui(), common.opacity));
+            f.painter.rect_filled(r, cr(common.radius().unwrap_or(0.0) * f.sh()), fade(bg.to_egui(), common.opacity));
         }
         f.out.focus_rect = Some(r);
         let items = f.scene.items;
@@ -271,7 +271,7 @@ impl Renderer {
             db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
         });
         let fit = common.item_fit.unwrap_or(Fit::Contain);
-        let radius = common.radius.unwrap_or(0.0) * sh;
+        let radius = common.radius().unwrap_or(0.0) * sh;
         let size = size_class(iw.max(ih) * s_scale * f.ppp);
         self.item_sizes.insert((f.scene.kind, idx), size);
         let spec = ItemSpec {
@@ -445,7 +445,6 @@ impl Renderer {
             selected_scale,
             selected_border,
             item_background,
-            corner_radius,
             unselected_opacity,
             tiles,
         } = el
@@ -504,7 +503,7 @@ impl Renderer {
             image: item_image,
             fallbacks: item_fallbacks,
             fit: common.item_fit.unwrap_or(Fit::Contain),
-            radius: corner_radius.top_left * sh,
+            radius: common.radius().unwrap_or(0.0) * sh,
             fill: item_background.map(|c| c.to_egui()),
             text: item_text,
             subtext: common.item_subtext.as_deref(),
@@ -665,7 +664,6 @@ impl Renderer {
             row_height,
             margin,
             favorite_color,
-            corner_radius,
             selector_width,
             selector_offset,
             selected_background,
@@ -710,7 +708,8 @@ impl Renderer {
         };
         let painter = f.painter.with_clip_rect(r);
         let bar = selector_rect(r, r.top() + (sel_anim - top) * rh, rh, *selector_width, *selector_offset, sw);
-        let rad = (corner_radius.top_left * sh).min(bar.width() / 2.0);
+        let corner = common.radius().unwrap_or(0.0) * sh;
+        let rad = corner.min(bar.width() / 2.0);
         // A selector picture is drawn in the selector colour instead of the plain bar.
         let picture = selector_image.as_deref().and_then(|img| {
             let b = f.base;
@@ -798,11 +797,7 @@ impl Renderer {
             if is_sel && let (Some(bg), Some([l, r])) = (selected_background, selected_background_margins) {
                 // Around the selected text, at the bar's height.
                 let bx = Rect::from_x_y_ranges((pos.x - l * sw)..=(pos.x + gl.size().x + r * sw), bar.y_range());
-                painter.rect_filled(
-                    bx,
-                    cr((corner_radius.top_left * sh).min(bx.height() / 2.0)),
-                    fade(bg.to_egui(), common.opacity),
-                );
+                painter.rect_filled(bx, cr(corner.min(bx.height() / 2.0)), fade(bg.to_egui(), common.opacity));
             }
             let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
             paint_galley(&painter, pos, &gl, Color32::WHITE, shadow, 0.0);

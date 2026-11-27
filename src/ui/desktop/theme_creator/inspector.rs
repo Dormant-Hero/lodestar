@@ -507,7 +507,7 @@ fn list_look(ui: &mut Ui, ed: &mut Ed, c: &mut Common, games: bool, id: Id) {
             c.item_fit = Some(fit);
         }
     });
-    row(ui, "Corners", ed.pal, |ui| widgets::opt_num(ui, &mut c.radius, 0.012, true, 0.0..=0.2, ed.pal));
+    row(ui, "Corners", ed.pal, |ui| widgets::opt_corners(ui, &mut c.corner_radius, 0.012, 0.0..=0.2, ed.pal));
     row(ui, "Card colour", ed.pal, |ui| opt_color(ui, &mut c.item_fill, ed.palette.surface_alt, ed.palette, ed.pal));
     let mut cap = c.item_caption.clone();
     let mut s = cap.clone().unwrap_or_default();
@@ -537,19 +537,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
     let games = ed.view != ViewKind::Collections;
     let pal = ed.pal;
     match e {
-        Element::Image {
-            common,
-            path,
-            fallbacks,
-            fit,
-            tint,
-            tile,
-            corner_radius,
-            gradient,
-            fallback_text,
-            video,
-            ..
-        } => {
+        Element::Image { common, path, fallbacks, fit, tint, tile, gradient, fallback_text, video, .. } => {
             heading(ui, "Picture", pal);
             ed.picture(ui, "Shows", path, Slot::Path, id.with("path"));
             let mut fb = fallbacks.join("\n");
@@ -565,7 +553,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     &[(Fit::Contain, "Whole picture"), (Fit::Cover, "Fill (crop)"), (Fit::Stretch, "Stretch")],
                 )
             });
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, corner_radius, 0.0..=0.3));
+            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.3));
             row(ui, "Tint", pal, |ui| opt_color(ui, tint, Color::WHITE, ed.palette, pal));
             row(ui, "Repeat", pal, |ui| ui.checkbox(tile, "tile it"));
             row(ui, "Blur", pal, |ui| pct(ui, &mut common.blur, 0.0..=0.1));
@@ -648,13 +636,13 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                         common.padding = Some(Sides::symmetric(p[0], p[1]));
                     }
                 });
-                row(ui, "Corners", pal, |ui| widgets::opt_num(ui, &mut common.radius, 0.01, true, 0.0..=0.2, pal));
+                row(ui, "Corners", pal, |ui| widgets::opt_corners(ui, &mut common.corner_radius, 0.01, 0.0..=0.2, pal));
             }
         }
-        Element::Rect { common, color: c, corner_radius, border_color, border_width, gradient, fill, track } => {
+        Element::Rect { common, color: c, border_color, border_width, gradient, fill, track } => {
             heading(ui, "Shape", pal);
             row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, corner_radius, 0.0..=0.5));
+            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.5));
             row(ui, "Border", pal, |ui| opt_color(ui, border_color, ed.palette.border, ed.palette, pal));
             if border_color.is_some() {
                 row(ui, "Border width", pal, |ui| {
@@ -755,7 +743,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             selected_scale,
             selected_border,
             item_background,
-            corner_radius,
             unselected_opacity,
             ..
         } => {
@@ -781,7 +768,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Others", pal, |ui| ui.add(egui::Slider::new(unselected_opacity, 0.0..=1.0)));
             row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
             row(ui, "Card colour", pal, |ui| opt_color(ui, item_background, ed.palette.surface_alt, ed.palette, pal));
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, corner_radius, 0.0..=0.2));
+            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Names", pal, |ui| ui.checkbox(show_labels, "under every item"));
             heading(ui, "Items", pal);
             ed.picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
@@ -797,9 +784,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row_height,
             margin,
             favorite_color,
-            corner_radius,
             selector_width,
             selector_image,
+            common,
             ..
         } => {
             heading(ui, "List", pal);
@@ -811,7 +798,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Selected text", pal, |ui| opt_color(ui, selected_color, ed.palette.accent_text, ed.palette, pal));
             row(ui, "Selection bar", pal, |ui| opt_color(ui, selector_color, ed.palette.accent, ed.palette, pal));
             row(ui, "Bar width", pal, |ui| widgets::opt_num(ui, selector_width, 0.006, true, 0.0..=1.0, pal));
-            row(ui, "Bar corners", pal, |ui| widgets::pct_corners(ui, corner_radius, 0.0..=0.1));
+            row(ui, "Bar corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.1));
             row(ui, "Favourites", pal, |ui| opt_color(ui, favorite_color, ed.palette.favorite, ed.palette, pal));
             row(ui, "Bar picture", pal, |ui| {
                 ui.add(
@@ -981,7 +968,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Tint", pal, |ui| opt_color(ui, c, Color::WHITE, ed.palette, pal));
         }
-        Element::Stack { direction, gap, align, justify, background, corner_radius, common, .. } => {
+        Element::Stack { direction, gap, align, justify, background, common, .. } => {
             heading(ui, "Stack", pal);
             row(ui, "Flows", pal, |ui| {
                 widgets::choice(
@@ -1006,7 +993,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     *background = bg.map(Brush::Solid);
                 }
             });
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, corner_radius, 0.0..=0.2));
+            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
             row(ui, "Padding", pal, |ui| {
                 let mut p = common.padding.map_or([0.0; 2], |s| [s.left, s.top]);
                 if widgets::pct2(ui, &mut p, 0.0..=0.2) {

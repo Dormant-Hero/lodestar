@@ -252,6 +252,35 @@ padding = [7, 8]
 }
 
 #[test]
+fn radius_and_corner_radius_become_the_one_the_kind_drew() {
+    for (kind, drew) in [
+        ("image", 0.2),
+        ("rect", 0.2),
+        ("grid", 0.2),
+        ("textlist", 0.2),
+        ("stack", 0.2),
+        ("carousel", 0.1),
+        ("rows", 0.1),
+        ("text", 0.1),
+        ("datetime", 0.1),
+        ("helpbar", 0.1),
+    ] {
+        let both = upgraded(&format!("[[games.elements]]\ntype = \"{kind}\"\nradius = 0.1\ncorner_radius = 0.2\n"));
+        let e = &both["games"]["elements"][0];
+        assert_eq!((e.get("radius"), e["corner_radius"].as_float()), (None, Some(drew)), "{kind}");
+        let alone = upgraded(&format!("[[games.elements]]\ntype = \"{kind}\"\nradius = 0.3\n"));
+        let e = alone["games"]["elements"][0].as_table().unwrap();
+        assert_eq!((e.get("radius"), e["corner_radius"].as_float()), (None, Some(0.3)), "{kind}");
+        // The current key alone is left as it is.
+        let current = upgraded(&format!("[[games.elements]]\ntype = \"{kind}\"\ncorner_radius = 0.4\n"));
+        assert_eq!(current["games"]["elements"][0]["corner_radius"].as_float(), Some(0.4), "{kind}");
+    }
+    // Chips left unset stay pills: the kind's default, not a radius of 0.
+    let f = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\nchips = true\n").unwrap();
+    assert_eq!(f.games.elements[0].common().corner_radius, None);
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

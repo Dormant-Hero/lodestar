@@ -40,14 +40,30 @@ pub fn pct(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> eg
     r
 }
 
-/// One radius for every corner, as a percentage (`pct`).
-pub fn pct_corners(ui: &mut Ui, v: &mut Corners, range: std::ops::RangeInclusive<f32>) -> egui::Response {
-    let mut one = v.top_left;
+/// One radius for every corner, as a percentage (`pct`); 0 leaves the kind's square corners.
+pub fn pct_corners(ui: &mut Ui, v: &mut Option<Corners>, range: std::ops::RangeInclusive<f32>) -> egui::Response {
+    let mut one = v.map_or(0.0, |c| c.top_left);
     let r = pct(ui, &mut one, range);
     if r.changed() {
-        *v = Corners::all(one);
+        *v = (one != 0.0).then(|| Corners::all(one));
     }
     r
+}
+
+/// One radius for every corner, or the kind's own (`opt_num`).
+pub fn opt_corners(
+    ui: &mut Ui,
+    v: &mut Option<Corners>,
+    default: f32,
+    range: std::ops::RangeInclusive<f32>,
+    pal: &Pal,
+) -> bool {
+    let mut one = v.map(|c| c.top_left);
+    let changed = opt_num(ui, &mut one, default, true, range, pal);
+    if changed {
+        *v = one.map(Corners::all);
+    }
+    changed
 }
 
 /// A plain number.
