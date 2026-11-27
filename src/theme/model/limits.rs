@@ -158,8 +158,15 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
                             keep_elements(&format!("{place} {id}.{n}"), a, &mut left, &mut theme_left, &mut out);
                         }
                     }
-                    let kind = kinds.get(&(view, id.clone())).map(String::as_str);
-                    element(&format!("{place} {id}"), p, kind, Unit::Screen, &mut out);
+                    // A patch that gives the element another kind is held to that kind's ranges.
+                    let own = p.get("type").and_then(Value::as_str).map(str::to_string);
+                    let held_as: Vec<&str> = match own.as_deref() {
+                        Some(kind) => vec![kind],
+                        None => {
+                            kinds.get(&(view, id.clone())).map_or(vec![], |k| k.iter().map(String::as_str).collect())
+                        }
+                    };
+                    element(&format!("{place} {id}"), p, &held_as, Unit::Screen, &mut out);
                     for n in NESTED {
                         if let Some(Value::Array(a)) = p.get_mut(n) {
                             elements(&place, id, a, Unit::Screen, &mut out);
@@ -229,11 +236,16 @@ fn elements_mut(v: Option<&mut Value>) -> Option<&mut Vec<Value>> {
     v?.get_mut("elements")?.as_array_mut()
 }
 
-/// Every element's kind by its id, nested ones too: a patch names its element by id.
-fn kinds_by_id(view: &'static str, els: &[Value], out: &mut HashMap<(&'static str, String), String>) {
+/// The kinds of the elements of each id, nested ones too: a patch names its element by id. Ids
+/// are the theme's own to write, and a patch is laid on every element of that id
+/// (`render::prepare::apply_tables`), so an id two kinds share lists both.
+fn kinds_by_id(view: &'static str, els: &[Value], out: &mut HashMap<(&'static str, String), Vec<String>>) {
     for e in els {
         if let (Some(id), Some(kind)) = (e.get("id").and_then(Value::as_str), e.get("type").and_then(Value::as_str)) {
-            out.insert((view, id.to_string()), kind.to_string());
+            let kinds = out.entry((view, id.to_string())).or_default();
+            if !kinds.iter().any(|k| k == kind) {
+                kinds.push(kind.to_string());
+            }
         }
         for n in NESTED {
             if let Some(a) = e.get(n).and_then(Value::as_array) {
@@ -253,7 +265,8 @@ fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut V
         };
         let at = if parent.is_empty() { own } else { format!("{parent}/{own}") };
         let kind = e.get("type").and_then(Value::as_str).map(str::to_string);
-        element(&format!("{view} {at}"), e, kind.as_deref(), unit, out);
+        let kind = kind.as_deref();
+        element(&format!("{view} {at}"), e, kind.as_slice(), unit, out);
         for n in NESTED {
             if let Some(Value::Array(a)) = e.get_mut(n) {
                 elements(view, &at, a, unit, out);
@@ -262,35 +275,39 @@ fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut V
     }
 }
 
-/// One element's table (or a patch of one), `kind` its type when known.
-fn element(place: &str, e: &mut Table, kind: Option<&str>, unit: Unit, out: &mut Vec<Note>) {
+/// One element's table (or a patch of one), held to the ranges of every `kind` it is drawn as
+/// (an element has one; a patch has the kinds of the elements it is laid on, or its own when it
+/// gives them another).
+fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Vec<Note>) {
     let mut c = Clamp { place: format!("{place}."), out };
     c.not_finite(e, "");
-    match kind {
-        Some("carousel") => {
-            c.number(e, "visible_items", VISIBLE_ITEMS);
-            if let Some(Value::Array(a)) = e.get_mut("items_around") {
-                for (i, v) in a.iter_mut().enumerate() {
-                    c.value(&format!("items_around[{i}]"), v, ITEMS_AROUND);
+    for kind in kinds {
+        match *kind {
+            "carousel" => {
+                c.number(e, "visible_items", VISIBLE_ITEMS);
+                if let Some(Value::Array(a)) = e.get_mut("items_around") {
+                    for (i, v) in a.iter_mut().enumerate() {
+                        c.value(&format!("items_around[{i}]"), v, ITEMS_AROUND);
+                    }
                 }
             }
+            "grid" => c.number(e, "columns", COLUMNS),
+            "rows" => {
+                c.number(e, "max_rows", MAX_ROWS);
+                c.number(e, "row_items", ROW_ITEMS);
+                c.count(e, "rows", ROWS);
+            }
+            "badges" => {
+                c.number(e, "lines", BADGE_LINES);
+                c.number(e, "per_line", BADGES_PER_LINE);
+                c.count(e, "slots", BADGE_SLOTS);
+            }
+            "textlist" => c.number(e, "row_height", ROW_HEIGHT),
+            "text" => c.number(e, "max_lines", MAX_LINES),
+            _ => {}
         }
-        Some("grid") => c.number(e, "columns", COLUMNS),
-        Some("rows") => {
-            c.number(e, "max_rows", MAX_ROWS);
-            c.number(e, "row_items", ROW_ITEMS);
-            c.count(e, "rows", ROWS);
-        }
-        Some("badges") => {
-            c.number(e, "lines", BADGE_LINES);
-            c.number(e, "per_line", BADGES_PER_LINE);
-            c.count(e, "slots", BADGE_SLOTS);
-        }
-        Some("textlist") => c.number(e, "row_height", ROW_HEIGHT),
-        Some("text") => c.number(e, "max_lines", MAX_LINES),
-        _ => {}
     }
-    if matches!(kind, Some("carousel" | "grid" | "rows")) {
+    if kinds.iter().any(|k| matches!(*k, "carousel" | "grid" | "rows")) {
         c.number(e, "selected_scale", SELECTED_SCALE);
     }
     c.number(e, "blur", BLUR.of(unit));
@@ -628,6 +645,26 @@ mod tests {
         let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["[variants.V.games] e.visible_items", "[aspects.4:3.games] e.style.font_size"]);
         assert_eq!(f.variants["V"].games["e"]["visible_items"].as_integer(), Some(50));
+    }
+
+    #[test]
+    fn a_patch_is_held_by_the_kinds_it_is_drawn_as() {
+        // A patch that makes the text a carousel is held to a carousel's ranges, not a text's.
+        let src = format!("{}[variants.V.games.e]\ntype = \"carousel\"\nvisible_items = 900\n", el("text", ""));
+        let (f, notes) = limited(&src);
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["[variants.V.games] e.visible_items"]);
+        assert_eq!(f.variants["V"].games["e"]["visible_items"].as_integer(), Some(50));
+        // An id two elements share (a file written now, which the id rule hasn't been through):
+        // the patch is laid on both, so the ranges of both kinds hold.
+        let src = crate::test_support::current_theme(&format!(
+            "{}{}[variants.V.games.e]\nvisible_items = 900\nmax_lines = 900\n",
+            el("carousel", ""),
+            el("text", "")
+        ));
+        let (_, notes) = limited(&src);
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["[variants.V.games] e.visible_items", "[variants.V.games] e.max_lines"]);
     }
 
     #[test]
