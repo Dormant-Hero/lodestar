@@ -80,6 +80,21 @@ fn a_reference_is_the_name_it_holds_and_the_value_it_draws() {
 }
 
 #[test]
+fn a_border_that_names_a_palette_number_is_written_even_where_zero_is_left_out() {
+    // A key left out of a file when it is zero (a stack's `border_width`) must still be
+    // written when it names an entry: the entry may hold 0 today and something else tomorrow.
+    let src = "[palette]\nzero = 0\n[[games.elements]]\ntype = \"stack\"\nid = \"s\"\nborder_width = \"@zero\"\n";
+    let (file, notes) = ThemeFile::load(src).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    let text = file.to_theme_toml(None).unwrap();
+    assert!(text.contains("border_width = \"@zero\""), "{text}");
+    assert_eq!(ThemeFile::parse(&text).unwrap(), file);
+    // Without a name it is left out, as it was before.
+    let plain = ThemeFile::parse("[[games.elements]]\ntype = \"stack\"\nid = \"s\"\nborder_width = 0\n").unwrap();
+    assert!(!plain.to_theme_toml(None).unwrap().contains("border_width"));
+}
+
+#[test]
 fn a_reference_is_written_back_as_the_name_it_was_read_as() {
     let src = format!(
         "{PALETTE}[[games.elements]]\ntype = \"text\"\nid = \"t\"\n\

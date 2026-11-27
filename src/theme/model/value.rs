@@ -213,8 +213,15 @@ impl Sides {
         Sides { left: Ref::new(left), top: Ref::new(top), right: Ref::new(right), bottom: Ref::new(bottom) }
     }
 
+    /// Nothing on any side, and no side naming a `[palette]` entry: the key may then be left
+    /// out of a file. A reference is always written, so that its name isn't lost when the
+    /// entry it names happens to hold 0.
     pub fn is_zero(&self) -> bool {
-        self.to_array() == [0.0; 4]
+        self.each().all(|r| r.name().is_none()) && self.to_array() == [0.0; 4]
+    }
+
+    fn each(&self) -> impl Iterator<Item = &Ref<f32>> {
+        [&self.left, &self.top, &self.right, &self.bottom].into_iter()
     }
 
     /// Its four values, to fill or to list (left, top, right, bottom).
