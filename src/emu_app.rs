@@ -131,6 +131,22 @@ pub fn set_console_emulator(cfg: &mut crate::config::EmulationConfig, platform: 
     }
 }
 
+/// What a console's games start with when the user picked nothing for it (Settings →
+/// Emulation's "SkyEmu (automatic)").
+pub fn console_automatic(reg: &Registry, platform: &str) -> Option<Emulator> {
+    let mut plain = reg.clone();
+    plain.config.platform_emulator.remove(platform);
+    registry::choose(&plain, platform, std::path::Path::new(""), None, None, None).map(|(e, _)| e)
+}
+
+/// The line of [`platform_choices`] a console's saved choice (`platform_emulator`) stands for:
+/// a choice saved without a profile is the emulator's first one for the console.
+pub fn saved_line(lines: &[PlayWith], saved: Option<&str>) -> Option<usize> {
+    let (e, p) = saved?.split_once('/').unwrap_or((saved?, ""));
+    let (e, p) = (e.trim(), p.trim());
+    lines.iter().position(|l| l.emulator == e && (p.is_empty() || l.profile == p))
+}
+
 /// [`choices`] against the published registry.
 pub fn choices_now(g: &Game) -> Vec<PlayWith> {
     registry::current().map(|r| choices(&r, g)).unwrap_or_default()

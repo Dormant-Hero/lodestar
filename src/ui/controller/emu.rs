@@ -4,6 +4,7 @@
 
 use super::menu::{Act, Item, Menu, MenuKind};
 use crate::app::AppState;
+use crate::config::EmulationConfig;
 use crate::emu_app::Ready;
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::{self, Registry};
@@ -38,8 +39,9 @@ pub(super) fn source_label(g: &Game) -> String {
 }
 
 /// Quick-menu entries after Play for an emulated game (none for other games, or while no
-/// emulator is found: Play then says what is missing).
-pub(super) fn quick_items(reg: Option<&Registry>, g: &Game) -> Vec<Item> {
+/// emulator is found: Play then says what is missing). `cfg`: the settings as saved now (the
+/// published registry follows them a moment later).
+pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfig) -> Vec<Item> {
     let Some(emu) = reg.filter(|_| g.emu.is_some()).and_then(|r| game_emulator(r, g)) else {
         return vec![];
     };
@@ -47,9 +49,112 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game) -> Vec<Item> {
     if reg.is_some_and(|r| !crate::emu_app::choices(r, g).is_empty()) {
         v.push(Item::action("Play with…", Act::PlayWithMenu(g.id)));
     }
+    if let (Some(r), Some(e)) = (reg, g.emu.as_ref()) {
+        let lines = crate::emu_app::platform_choices(r, &e.platform);
+        if lines.len() >= 2 {
+            let saved = cfg.platform_emulator.get(&e.platform).map(String::as_str);
+            let now = match crate::emu_app::saved_line(&lines, saved) {
+                Some(i) => short_name(r, &lines[i].emulator),
+                None => automatic_label(r, &e.platform),
+            };
+            v.push(
+                Item::value(format!("Emulator for {} games", console_name(&e.platform)), now, Act::ConsoleEmulatorMenu(g.id))
+                    .with_help("Every game of this console starts with it, unless the game has its own (Play with… → Always use this for this game). Desktop mode shows the same choice in Settings → Emulation."),
+            );
+        }
+    }
     let name = emu.name_among(reg.map(|r| r.emulators.as_slice()).unwrap_or_default());
     v.push(Item::action(format!("{name} settings…"), Act::OpenEmulator(g.id)));
     v
+}
+
+/// "Game Boy Advance" (the console's short name).
+fn console_name(platform: &str) -> String {
+    crate::emulation::platforms::by_id(platform)
+        .map_or_else(|| platform.to_string(), |p| crate::emulation::console_label(p).to_string())
+}
+
+/// An emulator's name among the others ("DuckStation — Flatpak" when two share the name).
+fn short_name(reg: &Registry, id: &str) -> String {
+    reg.emulator(id).map_or_else(|| id.to_string(), |e| e.name_among(&reg.emulators))
+}
+
+/// "SkyEmu (automatic)": what the console's games start with when nothing is picked for it.
+fn automatic_label(reg: &Registry, platform: &str) -> String {
+    match crate::emu_app::console_automatic(reg, platform) {
+        Some(e) => format!("{} (automatic)", e.name_among(&reg.emulators)),
+        None => "Automatic".to_string(),
+    }
+}
+
+/// The console picker: "SkyEmu (automatic)", then every emulator + profile for the console
+/// (the one its games start with says "Current"; ones that can't start say why).
+pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: Option<&str>) -> Vec<Item> {
+    let lines = crate::emu_app::platform_choices(reg, platform);
+    let cur = crate::emu_app::saved_line(&lines, saved);
+    let mark = |b: bool| if b { "Current" } else { "" };
+    let mut v = vec![
+        Item::value(automatic_label(reg, platform), mark(cur.is_none()), Act::SetConsoleEmulator(id, None))
+            .with_help("The best one found; it follows what you install."),
+    ];
+    for (i, c) in lines.into_iter().enumerate() {
+        let value = if cur == Some(i) { "Current" } else { c.ready.note().unwrap_or("") };
+        let pick = registry::choice_value(&c.emulator, &c.profile);
+        let item = Item::value(c.label, value, Act::SetConsoleEmulator(id, Some(pick)));
+        v.push(match c.ready {
+            Ready::Yes => item.with_help("Always this one, also when you install others."),
+            Ready::NotAllowed => {
+                item.with_help("It isn't marked as a program yet. A marks it (like chmod u+x) and picks it.")
+            }
+            Ready::NotFound => {
+                item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
+            }
+        });
+    }
+    v
+}
+
+/// Act::ConsoleEmulatorMenu.
+pub(super) fn open_console_emulator(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, now: f64) {
+    let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
+    let Some(reg) = registry::current() else { return };
+    let saved = st.config.emulation.platform_emulator.get(&pf).cloned();
+    let items = console_items(&reg, id, &pf, saved.as_deref());
+    let mut m =
+        Menu::new(MenuKind::ConsoleEmulator(id), format!("Emulator for {} games", console_name(&pf)), items, now);
+    if let Some(sel) = m.items.iter().position(|i| i.value.as_deref() == Some("Current")) {
+        m.sel = sel;
+    }
+    ui.menus.push(m);
+}
+
+/// Act::SetConsoleEmulator: save the console's emulator (the setting desktop mode's Settings →
+/// Emulation shows), then back to the game's menu. One that isn't allowed to run yet is allowed
+/// first; one whose program is gone says so, and nothing changes.
+pub(super) fn set_console_emulator(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, pick: Option<String>) {
+    let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
+    let reg = registry::current();
+    let picked = pick.as_deref().and_then(|v| reg.as_deref()?.emulator(v.split('/').next()?).cloned());
+    if let Some(e) = picked.as_ref().filter(|e| e.missing) {
+        st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
+        return;
+    }
+    if let Some(e) = picked.as_ref().filter(|e| e.blocked) {
+        st.allow_emulator_to_run(e);
+        if registry::current().and_then(|r| r.emulator(&e.id).map(|e| e.blocked)).unwrap_or(true) {
+            return;
+        }
+    }
+    if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
+        st.save_config();
+        let name = match &picked {
+            Some(e) => reg.as_deref().map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
+            None => reg.as_deref().map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
+        };
+        st.notify(format!("{} games start with {name}", console_name(&pf)));
+    }
+    ui.menus.pop();
+    ui.refresh_game_options(st, id);
 }
 
 fn always_id(id: GameId) -> egui::Id {

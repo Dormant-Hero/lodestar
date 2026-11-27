@@ -146,7 +146,8 @@ impl ControllerUi {
                 let label = if name.is_empty() { format!("Play: Action {}", i + 1) } else { format!("Play: {name}") };
                 items.push(Item::action(label, Act::LaunchAction(id, i)));
             }
-            items.extend(super::emu::quick_items(crate::emulation::registry::current().as_deref(), g));
+            let reg = crate::emulation::registry::current();
+            items.extend(super::emu::quick_items(reg.as_deref(), g, &st.config.emulation));
         }
         if self.screen != Screen::Details {
             items.push(Item::action("Show details", Act::ShowDetails(id)));

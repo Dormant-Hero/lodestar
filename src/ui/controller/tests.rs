@@ -324,7 +324,10 @@ fn emulated_games_quick_menu() {
     };
     let game = emulated(2, "Tekken 5", "sony_playstation2");
     let labels = |reg: Option<&Registry>, g: &Game| -> Vec<(String, Option<Act>)> {
-        super::emu::quick_items(reg, g).into_iter().map(|i| (i.label, i.act)).collect()
+        super::emu::quick_items(reg, g, &reg.map(|r| r.config.clone()).unwrap_or_default())
+            .into_iter()
+            .map(|i| (i.label, i.act))
+            .collect()
     };
     assert_eq!(
         labels(Some(&reg), &game),
@@ -356,9 +359,79 @@ fn play_with_is_offered_when_the_emulator_added_by_hand_cannot_start_yet() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators[1].blocked = true;
     let g = crate::emu_app::tests::gba_game();
-    let labels: Vec<String> = super::emu::quick_items(Some(&reg), &g).into_iter().map(|i| i.label).collect();
+    let labels: Vec<String> =
+        super::emu::quick_items(Some(&reg), &g, &reg.config).into_iter().map(|i| i.label).collect();
     assert!(labels.contains(&"Play with…".to_string()), "{labels:?}");
     assert!(labels.contains(&"mGBA settings…".to_string()), "{labels:?}");
+}
+
+#[test]
+fn controller_mode_shows_and_sets_the_console_emulator_desktop_mode_uses() {
+    let reg = crate::emu_app::tests::gba_registry();
+    let mut game = crate::emu_app::tests::gba_game();
+    game.source = Source::Emulator;
+    let pf = "nintendo_gameboyadvance";
+    let item = |cfg: &crate::config::EmulationConfig| {
+        super::emu::quick_items(Some(&reg), &game, cfg)
+            .into_iter()
+            .find(|i| i.act == Some(Act::ConsoleEmulatorMenu(7)))
+            .map(|i| (i.label, i.value.unwrap_or_default()))
+    };
+    // Nothing picked: SkyEmu, added by hand, is what the console uses.
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    assert_eq!(
+        item(&st.config.emulation),
+        Some(("Emulator for Game Boy Advance games".to_string(), "SkyEmu (automatic)".to_string()))
+    );
+    // The list: automatic, then every emulator for the console, the one added by hand too.
+    let rows = |saved: Option<&str>| -> Vec<(String, String)> {
+        super::emu::console_items(&reg, 7, pf, saved)
+            .into_iter()
+            .map(|i| (i.label, i.value.unwrap_or_default()))
+            .collect()
+    };
+    let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        rows(None),
+        [
+            s("SkyEmu (automatic)", "Current"),
+            s("mGBA — installed program · Default", ""),
+            s("SkyEmu — installed program · Default", ""),
+        ]
+    );
+    // Picking SkyEmu saves the very setting desktop mode reads (Settings → Emulation).
+    st.library.replace(vec![game.clone()]);
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SetConsoleEmulator(7, Some("skyemu/default".into())), 0.0);
+    let saved = st.config.emulation.platform_emulator.get(pf).cloned();
+    assert_eq!(saved.as_deref(), Some("skyemu/default"));
+    assert_eq!(item(&st.config.emulation).map(|x| x.1).as_deref(), Some("SkyEmu"));
+    assert_eq!(rows(saved.as_deref())[2], s("SkyEmu — installed program · Default", "Current"));
+    let mut both = reg.clone();
+    both.config.platform_emulator = st.config.emulation.platform_emulator.clone();
+    let e = game.emu.clone().unwrap();
+    assert_eq!(
+        crate::emulation::registry::choose_for(&both, Some(&game), &e).map(|(x, _)| x.id).as_deref(),
+        Some("skyemu"),
+        "Play uses it"
+    );
+    // mGBA, then back to automatic.
+    ui.menu_act(&mut st, Act::SetConsoleEmulator(7, Some("mgba/default".into())), 0.0);
+    assert_eq!(st.config.emulation.platform_emulator.get(pf).map(String::as_str), Some("mgba/default"));
+    assert_eq!(item(&st.config.emulation).map(|x| x.1).as_deref(), Some("mGBA"));
+    ui.menu_act(&mut st, Act::SetConsoleEmulator(7, None), 0.0);
+    assert!(!st.config.emulation.platform_emulator.contains_key(pf));
+}
+
+#[test]
+fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
+    let mut reg = crate::emu_app::tests::gba_registry();
+    reg.emulators.truncate(1);
+    let g = crate::emu_app::tests::gba_game();
+    let acts: Vec<Option<Act>> =
+        super::emu::quick_items(Some(&reg), &g, &reg.config).into_iter().map(|i| i.act).collect();
+    assert!(!acts.contains(&Some(Act::ConsoleEmulatorMenu(7))), "{acts:?}");
 }
 
 #[test]

@@ -59,6 +59,11 @@ pub enum Act {
     PlayWith(GameId, String, String),
     /// The "Always use this for this game" line of the Play with list.
     ToggleAlwaysUse(GameId),
+    /// Emulated games: the emulator for all games of the game's console.
+    ConsoleEmulatorMenu(GameId),
+    /// Set it ("<emulator>/<profile>"; None = automatic), the same setting as desktop mode's
+    /// Settings → Emulation.
+    SetConsoleEmulator(GameId, Option<String>),
     /// A line of "Choose what to play" (several Play actions / ROMs / profiles).
     PlayChoice(GameId, crate::model::PlayChoice),
     /// The "Always use this for this game" line of "Choose what to play".
@@ -223,6 +228,8 @@ pub enum MenuKind {
     Completion(GameId),
     Controller(GameId),
     PlayWith(GameId),
+    /// The emulator for all games of a game's console.
+    ConsoleEmulator(GameId),
     /// "Choose what to play".
     ChoosePlay(GameId),
     Settings,
