@@ -11,6 +11,7 @@
 use serde::Deserialize;
 use serde::de;
 use serde::{Deserializer, Serialize, Serializer};
+use std::sync::Arc;
 
 /// A value a `[palette]` entry can stand for: a colour, or a number.
 pub trait RefValue: Copy + PartialEq {
@@ -48,15 +49,18 @@ impl RefValue for f32 {
 /// puts the entry's value in; drawing reads `get` and knows nothing about names.
 #[derive(Clone, Debug, Default)]
 pub struct Ref<T> {
-    /// The entry it names, if it names one; boxed, because most values name none.
-    link: Option<Box<Link<T>>>,
+    /// The entry it names, if it names one: behind a pointer, because most values name none,
+    /// and shared by the copies of the value (an element copied for a view, a layer or an
+    /// undo step), which a fill gives the same value. A fill that gives a copy another value
+    /// gives it a link of its own.
+    link: Option<Arc<Link<T>>>,
     value: T,
 }
 
 /// The `[palette]` entry a `Ref` names, and the value the last fill put in for it.
 #[derive(Clone, Debug)]
 struct Link<T> {
-    name: String,
+    name: Box<str>,
     /// `"@accent/80"`: the transparency asked of the entry.
     alpha: Option<u8>,
     filled: Option<T>,
@@ -69,7 +73,7 @@ impl<T: RefValue> Ref<T> {
 
     /// A reference to the entry `name`, until a fill gives it a value.
     pub fn named(name: impl Into<String>, alpha: Option<u8>) -> Ref<T> {
-        Ref { link: Some(Box::new(Link { name: name.into(), alpha, filled: None })), value: T::EMPTY }
+        Ref { link: Some(Arc::new(Link { name: name.into().into_boxed_str(), alpha, filled: None })), value: T::EMPTY }
     }
 
     /// The value to draw: the literal, or what the last fill resolved the name to.
@@ -79,7 +83,7 @@ impl<T: RefValue> Ref<T> {
 
     /// The `[palette]` entry it names.
     pub fn name(&self) -> Option<&str> {
-        self.link.as_ref().map(|l| l.name.as_str())
+        self.link.as_ref().map(|l| &*l.name)
     }
 
     /// Put a value in, keeping the name. A value that differs from what fill set is an edit,
@@ -110,8 +114,10 @@ impl<T: RefValue> Ref<T> {
             Some(a) => entry.with_ref_alpha(a),
             None => entry,
         };
-        if let Some(link) = &mut self.link {
-            link.filled = Some(value);
+        if let Some(link) = &mut self.link
+            && link.filled != Some(value)
+        {
+            Arc::make_mut(link).filled = Some(value);
         }
         self.value = value;
     }
@@ -122,7 +128,9 @@ impl<T: RefValue> Ref<T> {
 /// a file — which the writer's parse-back check rests on (write.rs).
 impl<T: RefValue> PartialEq for Ref<T> {
     fn eq(&self, other: &Ref<T>) -> bool {
-        let named = |r: &Ref<T>| r.link.as_ref().map(|l| (l.name.clone(), l.alpha));
+        fn named<T>(r: &Ref<T>) -> Option<(&str, Option<u8>)> {
+            r.link.as_ref().map(|l| (&*l.name, l.alpha))
+        }
         self.value == other.value && named(self) == named(other)
     }
 }
@@ -547,5 +555,24 @@ mod tests {
         for s in [Sides::all(3.0), Sides::symmetric(1.0, 2.0), Sides::new([1.0, 2.0, 3.0, 4.0])] {
             assert_eq!(toml::from_str::<T>(&text(s.clone())).unwrap().s, s);
         }
+    }
+
+    #[test]
+    fn copies_of_a_reference_share_its_name_until_a_fill_gives_one_another_value() {
+        let shared = |a: &Ref<f32>, b: &Ref<f32>| Arc::ptr_eq(a.link.as_ref().unwrap(), b.link.as_ref().unwrap());
+        let mut a: Ref<f32> = Ref::named("gap", None);
+        a.fill(12.0);
+        let mut b = a.clone();
+        // A view, a layer or an undo step copies its elements and fills them again: same value,
+        // nothing new is made.
+        b.fill(12.0);
+        assert!(shared(&a, &b));
+        // A palette edit reaches one copy: it gets a link of its own, and the other keeps what
+        // its fill set, so its edit finding still works.
+        b.fill(20.0);
+        assert!(!shared(&a, &b));
+        assert_eq!((a.get(), b.get(), a.edited(), b.edited()), (12.0, 20.0, false, false));
+        a.set(5.0);
+        assert!(a.edited() && !b.edited());
     }
 }
