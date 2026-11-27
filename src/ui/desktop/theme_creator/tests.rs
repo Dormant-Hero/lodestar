@@ -757,6 +757,31 @@ fn a_theme_exported_as_zip_imports_as_a_new_theme() {
 }
 
 #[test]
+fn an_exported_theme_leaves_lodestars_own_records_out() {
+    let dir = themes_dir();
+    let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "Shared", "").unwrap();
+    let tdir = dir.path().join(&k);
+    for rel in [
+        "install.toml",
+        "playnite-import.toml",
+        "playnite-options.toml",
+        "playnite-source/theme.yaml",
+        "pictures/install.toml",
+    ] {
+        crate::test_support::write_file(&tdir.join(rel), b"x = 1\n");
+    }
+    let zip = dir.path().join("out.zip");
+    assert_eq!(super::zip::export(&tdir, &k, &zip).unwrap(), 2);
+    let mut names: Vec<String> =
+        crate::emulation::zipread::list_uncached(&zip).unwrap().into_iter().map(|e| e.name).collect();
+    names.sort();
+    // A file of that name deeper down is the theme's own.
+    assert_eq!(names, [format!("{k}/pictures/install.toml"), format!("{k}/theme.toml")]);
+    let toml = std::fs::metadata(tdir.join("theme.toml")).unwrap().len();
+    assert_eq!(super::zip::export_size(&tdir), (2, toml + 6));
+}
+
+#[test]
 fn hostile_or_wrong_zips_are_refused_and_leave_nothing() {
     let dir = themes_dir();
     let themes = dir.path().join("themes");

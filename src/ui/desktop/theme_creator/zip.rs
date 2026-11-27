@@ -16,15 +16,17 @@ pub const MAX_TOTAL: u64 = 2 << 30;
 /// … and one with more files than this.
 pub const MAX_FILES: usize = 10_000;
 
-/// The files of a theme folder to share (hidden files and old copies left out), as
-/// (path inside the folder with `/`, file).
+/// The files of a theme folder to share, as (path inside the folder with `/`, file). Hidden
+/// files are left out, and so are Lodestar's own records: they hold the player's paths and say
+/// where this copy came from, which is nobody else's business.
 pub fn theme_files(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
     fn walk(base: &Path, d: &Path, out: &mut Vec<(String, PathBuf)>) -> anyhow::Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(d)?.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            if name.starts_with('.') || (d == base && crate::theme::catalog::LODESTAR_RECORDS.contains(&name.as_str()))
+            {
                 continue;
             }
             let ft = e.file_type()?;
