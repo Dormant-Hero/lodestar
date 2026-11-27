@@ -1197,11 +1197,11 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
     assert_eq!(border_color.as_ref().map(crate::theme::Ref::get), Color::parse("#ff8a3d"));
 
     // Typing a colour into a key that followed the palette unlinks it: the value is the typed
-    // one, the name is gone, and the file holds the colour.
+    // one, the name is gone, and the file holds the colour. Typed as the colour field types,
+    // which keeps the name for the fill to find the edit.
     assert!(d.change("Colour", |f| {
-        if let Element::Rect { color, .. } = &mut f.games.elements[1] {
-            *color = crate::theme::Brush::solid(Color::parse("#112233").unwrap());
-        }
+        let Element::Rect { color: crate::theme::Brush::Solid(c), .. } = &mut f.games.elements[1] else { panic!() };
+        c.set(Color::parse("#112233").unwrap());
     }));
     assert_eq!(back(&d)["games"]["elements"][1]["color"].as_str(), Some("#112233"));
     assert!(d.file.references().iter().all(|(key, _)| key != "[games] bar.color"), "{:?}", d.file.references());
