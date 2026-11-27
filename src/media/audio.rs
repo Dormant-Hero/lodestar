@@ -103,8 +103,16 @@ impl Wanted {
 /// Where "Automatic" looks for music.
 pub fn auto_music(theme: &crate::theme::Theme, home: &Path) -> Vec<PathBuf> {
     // The theme's own music is listed from its folder's index: a link in a music folder of a
-    // shared theme can point anywhere.
-    let mut v: Vec<PathBuf> = theme.file.music.iter().flat_map(|p| theme.resolve_all(p)).take(5000).collect();
+    // shared theme can point anywhere. Only songs are counted towards the 5,000, or a folder of
+    // pictures would leave no room for them.
+    let mut v: Vec<PathBuf> = theme
+        .file
+        .music
+        .iter()
+        .flat_map(|p| theme.resolve_all(p))
+        .filter(|p| super::ext_in(&p.to_string_lossy(), &super::AUDIO_EXTS))
+        .take(5000)
+        .collect();
     v.push(home.join("ES-DE/music"));
     v
 }
@@ -594,7 +602,8 @@ mod tests {
         file.sounds.insert("scroll".into(), "snd/scroll.wav".into());
         file.sounds.insert("bgsound".into(), "x.wav".into());
         file.music.push("music".into());
-        for f in ["snd/scroll.wav", "music/a.ogg", "music/sub/b.ogg"] {
+        // The cover and the notes sit in the music folder; only songs are listed.
+        for f in ["snd/scroll.wav", "music/a.ogg", "music/cover.jpg", "music/notes.txt", "music/sub/b.ogg"] {
             crate::test_support::write_file(&d.path().join(f), b"x");
         }
         // A shared theme's music folder holding links out: the root, and a file elsewhere.
