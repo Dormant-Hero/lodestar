@@ -55,6 +55,15 @@ pub struct Gradient {
 }
 
 impl Gradient {
+    /// From `a` to `b`, top to bottom or left to right.
+    pub fn two(a: Color, b: Color, horizontal: bool) -> Gradient {
+        Gradient {
+            stops: vec![GradientStop::new(a, 0.0), GradientStop::new(b, 1.0)],
+            angle: horizontal.then_some(0.0),
+            radial: None,
+        }
+    }
+
     /// A WPF `RadialGradientBrush` (relative Center / RadiusX / RadiusY).
     #[cfg(test)]
     pub fn radial(stops: Vec<GradientStop>, center: [f32; 2], radius: [f32; 2]) -> Gradient {
@@ -108,6 +117,23 @@ impl Gradient {
         let [dx, dy] = self.direction();
         let l = (dx.abs() + dy.abs()).max(1e-6);
         ((u - 0.5) * dx + (v - 0.5) * dy) / l + 0.5
+    }
+
+    /// Its two colours and whether they run left to right, when it is what an older theme's
+    /// two-colour gradient was: two stops at the ends, along an axis, not radial. Such a
+    /// gradient is drawn the cheaper way that gradient was.
+    pub fn two_colours(&self) -> Option<([Color; 2], bool)> {
+        let horizontal = match self.angle {
+            None | Some(90.0) => false,
+            Some(0.0) => true,
+            Some(_) => return None,
+        };
+        match self.sorted_stops().as_slice() {
+            [a, b] if self.radial.is_none() && a.offset == 0.0 && b.offset == 1.0 => {
+                Some(([a.color, b.color], horizontal))
+            }
+            _ => None,
+        }
     }
 
     /// Fully transparent everywhere.

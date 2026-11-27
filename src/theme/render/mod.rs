@@ -724,7 +724,7 @@ impl Renderer {
                 let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
                 self.draw_text(f, (kind, idx), common, t, style, *background, wrap, *max_lines, scroll);
             }
-            Element::Rect { common, color, border_color, border_width, gradient, fill, track, .. } => {
+            Element::Rect { common, color, border_color, border_width, fill, track, .. } => {
                 if let Some(fill) = fill {
                     // A progress bar: nothing when the value isn't known.
                     let v = f.base.resolve(fill, true);
@@ -739,7 +739,7 @@ impl Renderer {
                     if v > 0.0 {
                         let w = (own.width() * v).max(own.height().min(own.width()));
                         let bar = Rect::from_min_size(own.min, vec2(w, own.height()));
-                        f.painter.rect_filled(bar, cr(rad), fade(color.to_egui(), a));
+                        f.painter.rect_filled(bar, cr(rad), fade(color.average().to_egui(), a));
                     }
                     return;
                 }
@@ -749,17 +749,19 @@ impl Renderer {
                 let r = f.bleed(own);
                 let a = common.opacity;
                 let rad = common.radius().unwrap_or(0.0) * f.sh();
-                match (gradient, common.gradient_spec(*gradient)) {
-                    (_, Some(g)) => self.gradients.paint(&f.painter, r, [rad; 4], &g, a),
-                    (Some([a0, b0]), None) => gradient_rect(
-                        &f.painter,
-                        r,
-                        rad,
-                        [fade(a0.to_egui(), a), fade(b0.to_egui(), a)],
-                        common.gradient_horizontal,
-                    ),
-                    (None, None) => {
-                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(color.to_egui(), a));
+                match color {
+                    Brush::Gradient(g) => match g.two_colours() {
+                        Some(([a0, b0], horizontal)) => gradient_rect(
+                            &f.painter,
+                            r,
+                            rad,
+                            [fade(a0.to_egui(), a), fade(b0.to_egui(), a)],
+                            horizontal,
+                        ),
+                        None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+                    },
+                    Brush::Solid(c) => {
+                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.to_egui(), a));
                         if common.rotation != 0.0 {
                             shape = shape.with_angle(common.rotation.to_radians());
                         }

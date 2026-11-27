@@ -2,7 +2,7 @@
 //! the palette's swatches, optional values, text with a value picker.
 
 use super::super::Pal;
-use crate::theme::{Brush, Color, Corners, Palette, SLOT_ORDER, palette_slot};
+use crate::theme::{Brush, Color, Corners, Gradient, Palette, SLOT_ORDER, palette_slot};
 use egui::{RichText, Ui, vec2};
 
 /// Width of the label column of a property row.
@@ -171,6 +171,33 @@ pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette
         *b = c.map(Brush::Solid);
     }
     changed
+}
+
+/// A paint as one colour or a gradient between two: a switch, then the two colours and their
+/// direction. A gradient of more colours is shown as its average and becomes one colour when
+/// switched off.
+pub fn two_colour_gradient(ui: &mut Ui, paint: &mut Brush, p: &Palette, pal: &Pal) {
+    let mut on = matches!(paint, Brush::Gradient(_));
+    if ui.checkbox(&mut on, "").changed() {
+        *paint = match &*paint {
+            Brush::Solid(c) => Brush::Gradient(Gradient::two(c.with_alpha(0), *c, false)),
+            Brush::Gradient(g) => Brush::Solid(g.two_colours().map_or_else(|| g.average(), |([_, b], _)| b)),
+        };
+    }
+    if let Brush::Gradient(g) = paint
+        && let Some(([mut a, mut b], mut horizontal)) = g.two_colours()
+    {
+        let changed = ui
+            .vertical(|ui| {
+                color(ui, &mut a, p, pal)
+                    | color(ui, &mut b, p, pal)
+                    | ui.checkbox(&mut horizontal, "left to right").changed()
+            })
+            .inner;
+        if changed {
+            *g = Gradient::two(a, b, horizontal);
+        }
+    }
 }
 
 /// An optional number (a switch, then the value).

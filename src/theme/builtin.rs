@@ -126,10 +126,9 @@ mod tests {
         assert!(
             !toml::to_string(&Element::Rect {
                 common: Common::default(),
-                color: Color::WHITE,
+                color: Brush::Solid(Color::WHITE),
                 border_color: None,
                 border_width: Sides::default(),
-                gradient: None,
                 fill: None,
                 track: None,
                 shadow: None,

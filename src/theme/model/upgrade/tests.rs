@@ -466,6 +466,53 @@ fn upper_case_text_is_case_upper() {
 }
 
 #[test]
+fn a_rects_gradient_keys_are_its_color_brush() {
+    use crate::theme::model::{Brush, Color, Gradient};
+    let paint = |keys: &str| {
+        let f = ThemeFile::parse(&format!("[[games.elements]]\ntype = \"rect\"\ncolor = \"#123456\"\n{keys}")).unwrap();
+        match &f.games.elements[0] {
+            Element::Rect { color, common, .. } => {
+                assert!(common.extra.is_empty() && common.unread.is_empty(), "{keys}: {:?}", common.extra);
+                color.clone()
+            }
+            e => panic!("{e:?}"),
+        }
+    };
+    let (black, white) = (Color::BLACK, Color::WHITE);
+    let two = |horizontal| Brush::Gradient(Gradient::two(black, white, horizontal));
+    // Two colours along an axis: the cheaper drawing, as before.
+    for (keys, want) in [
+        ("gradient = [\"#000000\", \"#ffffff\"]", two(false)),
+        ("gradient = [\"#000000\", \"#ffffff\"]\ngradient_horizontal = true", two(true)),
+    ] {
+        let got = paint(keys);
+        assert_eq!(got, want, "{keys}");
+        assert!(got.gradient().unwrap().two_colours().is_some(), "{keys}");
+    }
+    let angled = paint("gradient = [\"#000000\", \"#ffffff\"]\ngradient_angle = 45");
+    assert_eq!(angled.gradient().unwrap().angle, Some(45.0));
+    let stops = paint(
+        "gradient = [\"#000000\", \"#ffffff\"]\ngradient_horizontal = true\n\
+         gradient_stops = [[\"#ff0000\", 0.0], [\"#00ff00\", 0.5], [\"#0000ff\", 1.0]]",
+    );
+    let g = stops.gradient().unwrap();
+    assert_eq!((g.stops.len(), g.angle), (3, Some(0.0)), "stops replace the two colours, along the same axis");
+    let radial =
+        paint("gradient_stops = [[\"#ffffff\", 0.0], [\"#000000\", 1.0]]\ngradient_radial = [0.5, 0.5, 0.5, 0.5]");
+    assert!(radial.gradient().unwrap().radial.is_some() && radial.gradient().unwrap().two_colours().is_none());
+    // No gradient: the colour stays.
+    assert_eq!(paint("gradient_horizontal = true"), Brush::Solid(Color::parse("#123456").unwrap()));
+    // A progress bar drew its colour and no gradient.
+    let f = ThemeFile::parse(
+        "[[games.elements]]\ntype = \"rect\"\nfill = \"{game.achievementspercent}\"\ncolor = \"#123456\"\ngradient = [\"#000000\", \"#ffffff\"]\n",
+    )
+    .unwrap();
+    assert!(
+        matches!(&f.games.elements[0], Element::Rect { color: Brush::Solid(_), common, .. } if common.extra.is_empty())
+    );
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

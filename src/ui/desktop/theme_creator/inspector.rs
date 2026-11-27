@@ -672,9 +672,11 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                 row(ui, "Corners", pal, |ui| widgets::opt_corners(ui, &mut common.corner_radius, 0.01, 0.0..=0.2, pal));
             }
         }
-        Element::Rect { common, color: c, border_color, border_width, gradient, fill, track, .. } => {
+        Element::Rect { common, color: paint, border_color, border_width, fill, track, .. } => {
             heading(ui, "Shape", pal);
-            row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
+            if let Brush::Solid(c) = paint {
+                row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
+            }
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.5));
             row(ui, "Border", pal, |ui| opt_color(ui, border_color, ed.palette.border, ed.palette, pal));
             if border_color.is_some() {
@@ -685,19 +687,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     }
                 });
             }
-            let mut g = gradient.is_some();
-            row(ui, "Gradient", pal, |ui| {
-                if ui.checkbox(&mut g, "").changed() {
-                    *gradient = g.then_some([c.with_alpha(0), *c]);
-                }
-                if let Some([a, b]) = gradient {
-                    ui.vertical(|ui| {
-                        color(ui, a, ed.palette, pal);
-                        color(ui, b, ed.palette, pal);
-                        ui.checkbox(&mut common.gradient_horizontal, "left to right");
-                    });
-                }
-            });
+            row(ui, "Gradient", pal, |ui| widgets::two_colour_gradient(ui, paint, ed.palette, pal));
             let mut bar = fill.clone().unwrap_or_default();
             heading(ui, "Progress bar", pal);
             if ed.text(ui, "Filled by (0 to 1)", &mut bar, &[Use::Share], false, id.with("fill")) {

@@ -22,6 +22,7 @@
 //!   `item_image` and `item_fallbacks` one `item_image` chain.
 //! * A text's `wrap` and bool `scroll` are one `overflow`; a text style's `uppercase` is
 //!   `case = "upper"`.
+//! * A rect's gradient keys are its `color`, one Brush.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -103,6 +104,7 @@ pub fn upgrade(t: &mut Table) {
         }
         match e.get("type").and_then(Value::as_str) {
             Some("text") => overflow(e),
+            Some("rect") => rect_paint(e),
             Some("image") => one_chain(e, "path", "fallbacks", Some("video")),
             Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
             _ => {}
@@ -219,6 +221,53 @@ fn seconds_to_ms(t: &mut Table, old: &str, new: &str) {
     t.remove(old);
     let ms = (secs * 1000.0).round();
     t.insert(new.into(), Value::Integer(if ms.is_finite() { ms.clamp(0.0, u32::MAX as f64) as i64 } else { 0 }));
+}
+
+/// The keys an older file painted a gradient with.
+const GRADIENT_KEYS: [&str; 5] =
+    ["gradient", "gradient_horizontal", "gradient_stops", "gradient_angle", "gradient_radial"];
+
+/// The older gradient keys, taken out of `e`, as the one Brush they drew (None: they drew no
+/// gradient). Stops replace the two colours; the angle is `gradient_angle`, else left to right
+/// with `gradient_horizontal`, else top to bottom (left out, the default).
+fn take_gradient(e: &mut Table) -> Option<Value> {
+    let mut old: HashMap<&str, Value> = GRADIENT_KEYS.iter().filter_map(|k| Some((*k, e.remove(*k)?))).collect();
+    let stops = match (old.remove("gradient_stops"), old.remove("gradient")) {
+        (Some(Value::Array(s)), _) if !s.is_empty() => s,
+        (_, Some(Value::Array(two))) if two.len() == 2 => {
+            vec![
+                Value::Array(vec![two[0].clone(), Value::Integer(0)]),
+                Value::Array(vec![two[1].clone(), Value::Integer(1)]),
+            ]
+        }
+        _ => return None,
+    };
+    let mut brush = Table::new();
+    brush.insert("stops".into(), Value::Array(stops));
+    match old.remove("gradient_angle") {
+        Some(angle) => {
+            brush.insert("angle".into(), angle);
+        }
+        None if old.remove("gradient_horizontal").and_then(|h| h.as_bool()) == Some(true) => {
+            brush.insert("angle".into(), Value::Integer(0));
+        }
+        None => {}
+    }
+    if let Some(radial) = old.remove("gradient_radial") {
+        brush.insert("radial".into(), radial);
+    }
+    Some(Value::Table(brush))
+}
+
+/// A rect's gradient is its `color`, a Brush, which the gradient replaces (an older file's
+/// colour wasn't drawn under it). A progress bar (`fill`) drew its colour and no gradient.
+fn rect_paint(e: &mut Table) {
+    let bar = e.contains_key("fill");
+    if let Some(brush) = take_gradient(e)
+        && !bar
+    {
+        e.insert("color".into(), brush);
+    }
 }
 
 /// A text style's `uppercase` is `case = "upper"`; written over a base's `case`, it decides.

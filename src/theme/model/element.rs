@@ -61,22 +61,21 @@ pub enum Element {
         #[serde(default)]
         max_lines: Option<u32>,
     },
-    /// Solid / bordered rectangle.
+    /// Rectangle painted with `color`, a colour or a gradient, with an optional border.
     Rect {
         #[serde(flatten)]
         common: Common,
         #[serde(default = "default_rect_color")]
-        color: Color,
+        color: Brush,
         #[serde(default)]
         border_color: Option<Color>,
         /// Fraction of screen height. Drawn with the left side's width until each side is
         /// drawn on its own.
         #[serde(default)]
         border_width: Sides,
-        #[serde(default)]
-        gradient: Option<[Color; 2]>,
         /// A progress bar: a binding giving 0..1 (`"{game.achievementspercent}"`); `color` fills
-        /// that share of the box from the left (nothing when it resolves to nothing).
+        /// that share of the box from the left (nothing when it resolves to nothing), a
+        /// gradient as its average colour.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fill: Option<String>,
         /// With `fill`: the colour of the rest of the bar (default: none).
@@ -561,8 +560,8 @@ impl RailEntry {
     }
 }
 
-fn default_rect_color() -> Color {
-    Color([0, 0, 0, 160])
+fn default_rect_color() -> Brush {
+    Brush::Solid(Color([0, 0, 0, 160]))
 }
 fn default_item_size() -> [f32; 2] {
     [0.25, 0.15]

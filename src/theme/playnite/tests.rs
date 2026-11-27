@@ -243,7 +243,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     // The bars and the cover look of Playnite's defaults, in the theme's colours.
     let t = raw(&rep.dir);
     let top = el(&t, "games", "pn_topbar").unwrap();
-    assert!(top.get("gradient").is_some(), "{top:?}");
+    assert!(top["color"].get("stops").is_some(), "{top:?}");
     let size = top["size"].as_array().unwrap()[1].as_float().unwrap();
     assert!((size - 110.0 / 1080.0).abs() < 1e-3);
     let grid = el(&t, "games", "pn_list").unwrap();

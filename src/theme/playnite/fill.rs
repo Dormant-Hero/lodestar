@@ -238,11 +238,14 @@ fn floats(v: &[f32]) -> Value {
 
 /// Paint a rect / image table with a brush: `color` (solid or average), a two-colour
 /// `gradient` along the nearest axis, and the full gradient (`gradient_stops`,
-/// `gradient_angle` / `gradient_radial`). Returns false for brushes a rect can't draw
-/// (pictures).
+/// `gradient_angle` / `gradient_radial`). The layout's own gradient goes first, its `color`
+/// with it when that holds one. Returns false for brushes a rect can't draw (pictures).
 pub(crate) fn paint(t: &mut Table, b: &LookBrush) -> bool {
     for k in ["gradient", "gradient_horizontal", "gradient_stops", "gradient_angle", "gradient_radial"] {
         t.remove(k);
+    }
+    if t.get("color").is_some_and(Value::is_table) {
+        t.remove("color");
     }
     match b {
         LookBrush::Solid { color } => {
@@ -682,10 +685,14 @@ impl<'a> Restyle<'a> {
         match name {
             "pn_background" => {
                 let b = if details { look.details.background.as_ref() } else { None }.or(look.main.background.as_ref());
-                if let Some(b) = b
-                    && paint(t, b)
-                {
-                    after.extend(split_axis(t, b));
+                if let Some(b) = b {
+                    if paint(t, b) {
+                        after.extend(split_axis(t, b));
+                    } else {
+                        // A picture (drawn by its own element) over the layout's background
+                        // colour, without the layout's gradient.
+                        t.insert("color".into(), hex(self.inp.palette.background.with_alpha(255)));
+                    }
                 }
             }
             "pn_topbar" if !details => match self.top {
@@ -1383,6 +1390,23 @@ mod tests {
         let mut image: Table = toml::from_str("type = \"image\"\n").unwrap();
         scale_text(&mut image, 2.0);
         assert_eq!(image.len(), 1);
+    }
+
+    #[test]
+    fn painting_takes_the_layouts_gradient_away_whatever_it_paints() {
+        // The layout's gradient is its `color` now: a picture brush, which paints nothing,
+        // still takes it away, as it took the older gradient keys.
+        let base = || -> Table {
+            toml::from_str("type = \"rect\"\ncolor = { stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }\n").unwrap()
+        };
+        let picture =
+            LookBrush::Image { file: None, source: "bg.png".into(), stretch: Default::default(), opacity: 1.0 };
+        let mut t = base();
+        assert!(!paint(&mut t, &picture));
+        assert!(t.get("color").is_none(), "{t:?}");
+        let mut t = base();
+        assert!(paint(&mut t, &LookBrush::solid(Color::parse("#102030").unwrap())));
+        assert_eq!(t["color"].as_str(), Some("#102030"));
     }
 
     #[test]

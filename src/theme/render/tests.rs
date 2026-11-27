@@ -519,7 +519,7 @@ name = "turned"
 pos = [0.0, 0.1]
 size = [0.2, 0.1]
 gradient = ["#000000", "#ffffff"]
-gradient_angle = 0
+gradient_angle = 45
 [[games.elements]]
 type = "grid"
 name = "grid"
@@ -565,15 +565,18 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(c.selected_glow, Some(Glow { color: Color::parse("#ff880080").unwrap(), blur: 0.03 }));
     assert_eq!(c.uninstalled_scrim, Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());
-    let bar = file.games.elements[0].common();
-    let g = bar.gradient_spec(None).unwrap();
+    let paint = |i: usize| match &file.games.elements[i] {
+        Element::Rect { color: Brush::Gradient(g), .. } => g.clone(),
+        e => panic!("{e:?}"),
+    };
+    let g = paint(0);
     assert_eq!((g.stops.len(), g.angle, g.radial), (3, Some(30.0), None));
-    let radial = file.games.elements[1].common().gradient_spec(None).unwrap();
-    assert_eq!(radial.radial, Some([0.5, 0.5, 0.5, 0.5]));
-    // A two-colour gradient with an angle goes through the mesh too; without one it doesn't.
-    let two = [Color::BLACK, Color::WHITE];
-    assert_eq!(file.games.elements[2].common().gradient_spec(Some(two)).unwrap().angle, Some(0.0));
-    assert!(Common::default().gradient_spec(Some(two)).is_none());
+    assert_eq!(paint(1).radial, Some([0.5, 0.5, 0.5, 0.5]));
+    // Two colours off an axis go through the mesh; along one, the cheaper way.
+    let turned = paint(2);
+    assert_eq!((turned.stops.len(), turned.angle, turned.two_colours()), (2, Some(45.0), None));
+    let along = Gradient { angle: Some(0.0), ..turned };
+    assert_eq!(along.two_colours(), Some(([Color::BLACK, Color::WHITE], true)));
     // Rows: a solid caption strip and a glow turned off.
     let rows = file.games.elements[6].common();
     assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));

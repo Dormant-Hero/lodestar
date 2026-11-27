@@ -223,7 +223,7 @@ swap = { "#123456" = "#654321" }
         // (the first slot that moved).
         assert_eq!(w.palette.accent_text, Color::WHITE);
         let crate::theme::Element::Rect { color, border_color, .. } = &w.games.elements[0] else { panic!() };
-        assert_eq!(color.to_hex(), "#ff8a3d80");
+        assert_eq!(color.average().to_hex(), "#ff8a3d80");
         assert_eq!(border_color.unwrap().to_hex(), "#654321");
         let crate::theme::Element::Text { text, style, .. } = &w.games.elements[1] else { panic!() };
         // Text that only looks like a colour is a colour string too: replaced (documented).

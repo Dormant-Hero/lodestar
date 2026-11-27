@@ -212,10 +212,9 @@ fn every_kind_of_element_starts_valid_and_survives_a_save() {
 fn reordering_changes_only_the_moved_element() {
     let el = |name: &str, z: f32| Element::Rect {
         common: Common { name: name.into(), z, ..Default::default() },
-        color: Color::BLACK,
+        color: Brush::Solid(Color::BLACK),
         border_color: None,
         border_width: Sides::default(),
-        gradient: None,
         fill: None,
         track: None,
         shadow: None,
