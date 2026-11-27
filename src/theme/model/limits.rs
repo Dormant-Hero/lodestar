@@ -90,6 +90,12 @@ pub const STOPS: usize = 64;
 pub const TILES: usize = 16_384;
 /// The tallest text drawn, in pixels.
 pub const FONT_PX: f32 = 512.0;
+/// The elements of one view, nested ones counted, and of the whole theme.
+pub const ELEMENTS_PER_VIEW: usize = 5_000;
+pub const ELEMENTS: usize = 50_000;
+/// The longest text, in bytes, and the longest condition (`visible_if`, `hidden_if`).
+pub const STRING_BYTES: usize = 64 << 10;
+pub const CONDITION_BYTES: usize = 4 << 10;
 /// The widest and tallest picture made from a drawing (SVG), in pixels, and its most bytes.
 pub const RASTER_SIDE: u32 = 8_192;
 pub const RASTER_BYTES: usize = 64 << 20;
@@ -97,6 +103,24 @@ pub const RASTER_BYTES: usize = 64 << 20;
 /// Hold the theme table `t` (current format) to the ranges, with a note for each value changed.
 pub(super) fn hold(t: &mut Table) -> Vec<Note> {
     let mut out = vec![];
+    cut_strings(t, "", &mut out);
+    let mut theme_left = ELEMENTS;
+    let mut all: Vec<(String, &mut Value)> = vec![];
+    for (k, v) in t.iter_mut() {
+        if VIEWS.contains(&k.as_str()) {
+            all.push((format!("[{k}]"), v));
+        } else if k == "desktop"
+            && let Some(Value::Table(parts)) = v.get_mut("views")
+        {
+            all.extend(parts.iter_mut().map(|(p, v)| (format!("[desktop.views.{p}]"), v)));
+        }
+    }
+    for (view, v) in all {
+        if let Some(els) = elements_mut(Some(v)) {
+            let mut left = ELEMENTS_PER_VIEW;
+            keep_elements(&format!("{view} elements"), els, &mut left, &mut theme_left, &mut out);
+        }
+    }
     let mut kinds = HashMap::new();
     for view in VIEWS {
         if let Some(els) = elements_of(t.get(view)) {
@@ -136,6 +160,50 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
 const VIEWS: [&str; 4] = ["collections", "games", "details", "home"];
 const NESTED: [&str; 2] = ["children", "item_elements"];
 const TEXT_STYLES: [&str; 4] = ["style", "item_text_style", "title_style", "fallback_style"];
+
+/// Cut every text in `t` past `STRING_BYTES` at a character boundary.
+fn cut_strings(t: &mut Table, at: &str, out: &mut Vec<Note>) {
+    for (k, v) in t.iter_mut() {
+        cut_value(v, &format!("{at}{k}"), out);
+    }
+}
+
+fn cut_value(v: &mut Value, key: &str, out: &mut Vec<Note>) {
+    match v {
+        Value::String(s) if s.len() > STRING_BYTES => {
+            let bytes = s.len();
+            s.truncate(s.floor_char_boundary(STRING_BYTES));
+            out.push(Note { key: key.to_string(), kind: NoteKind::Cut { bytes, kept: s.len() } });
+        }
+        Value::Table(t) => cut_strings(t, &format!("{key}."), out),
+        Value::Array(a) => {
+            for (i, v) in a.iter_mut().enumerate() {
+                cut_value(v, &format!("{key}[{i}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Keep the elements of `els` (and their nested ones, in file order) while the view's and the
+/// theme's counts last; the rest are left out.
+fn keep_elements(key: &str, els: &mut Vec<Value>, view: &mut usize, theme: &mut usize, out: &mut Vec<Note>) {
+    let count = els.len();
+    for i in 0..count {
+        if *view == 0 || *theme == 0 {
+            out.push(Note { key: key.to_string(), kind: NoteKind::Trimmed { count, kept: i } });
+            els.truncate(i);
+            return;
+        }
+        *view -= 1;
+        *theme -= 1;
+        for n in NESTED {
+            if let Some(Value::Array(a)) = els[i].get_mut(n) {
+                keep_elements(&format!("{key}[{i}].{n}"), a, view, theme, out);
+            }
+        }
+    }
+}
 
 fn elements_of(v: Option<&Value>) -> Option<&Vec<Value>> {
     v?.get("elements")?.as_array()
@@ -340,7 +408,12 @@ mod tests {
         let (file, notes) = ThemeFile::load(src).unwrap();
         let limits = notes
             .into_iter()
-            .filter(|n| matches!(n.kind, NoteKind::Clamped { .. } | NoteKind::Trimmed { .. } | NoteKind::NotFinite))
+            .filter(|n| {
+                matches!(
+                    n.kind,
+                    NoteKind::Clamped { .. } | NoteKind::Trimmed { .. } | NoteKind::NotFinite | NoteKind::Cut { .. }
+                )
+            })
             .collect();
         (file, limits)
     }
@@ -446,6 +519,87 @@ mod tests {
         // The model is then stable: it writes and reads back as itself.
         let back = ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap();
         assert_eq!(back, f);
+    }
+
+    /// Every test of the counts runs on a thread with a small stack, as a theme from anyone is
+    /// read on any thread.
+    fn small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new().stack_size(256 << 10).spawn(f).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn a_view_and_a_theme_keep_their_first_elements() {
+        small_stack(|| {
+            let rects = |view: &str, n: usize| format!("[[{view}.elements]]\ntype = \"rect\"\n").repeat(n);
+            let (f, notes) = limited(&rects("games", ELEMENTS_PER_VIEW + 1));
+            assert_eq!(f.games.elements.len(), ELEMENTS_PER_VIEW);
+            assert_eq!(
+                notes,
+                [Note {
+                    key: "[games] elements".into(),
+                    kind: NoteKind::Trimmed { count: ELEMENTS_PER_VIEW + 1, kept: ELEMENTS_PER_VIEW }
+                }]
+            );
+            // Nested elements count, in file order: the stack's two children fill the view.
+            let src = format!(
+                "{}[[games.elements]]\ntype = \"stack\"\nchildren = [{{ type = \"rect\" }}, {{ type = \"rect\" }}]\n",
+                rects("games", ELEMENTS_PER_VIEW - 2)
+            );
+            let (f, notes) = limited(&src);
+            assert_eq!(f.games.elements.len(), ELEMENTS_PER_VIEW - 1);
+            assert_eq!(f.games.elements.last().unwrap().children().len(), 1);
+            assert_eq!(notes[0].key, format!("[games] elements[{}].children", ELEMENTS_PER_VIEW - 2));
+            // The theme's count over the desktop parts' views too.
+            let parts = ["backdrop", "topbar", "strip", "tile", "row", "group", "page", "panel"];
+            let mut src = ["collections", "games", "details", "home"].map(|v| rects(v, ELEMENTS_PER_VIEW)).concat();
+            for p in parts {
+                src += &rects(&format!("desktop.views.{p}"), ELEMENTS_PER_VIEW);
+            }
+            let (_, notes) = limited(&src);
+            let kept: usize = notes
+                .iter()
+                .map(|n| match n.kind {
+                    NoteKind::Trimmed { kept, .. } => kept,
+                    _ => panic!("{n:?}"),
+                })
+                .sum::<usize>()
+                + (12 - notes.len()) * ELEMENTS_PER_VIEW;
+            assert_eq!(kept, ELEMENTS);
+        });
+    }
+
+    #[test]
+    fn a_long_text_is_cut_and_a_long_condition_isnt_read() {
+        small_stack(|| {
+            let long = "é".repeat(STRING_BYTES); // two bytes each
+            let (f, notes) = limited(&el("text", &format!("text = \"x{long}\"")));
+            let Some(crate::theme::Element::Text { text, .. }) = f.games.elements.first() else { panic!() };
+            assert!(text.len() <= STRING_BYTES && text.len() > STRING_BYTES - 2 && text.ends_with('é'));
+            assert_eq!(notes[0].key, "games.elements[0].text");
+            let cond = "{game.name}".repeat(CONDITION_BYTES / 10);
+            let (f, notes) = ThemeFile::load(&el("rect", &format!("visible_if = \"{cond}\""))).unwrap();
+            let c = f.games.elements[0].common();
+            assert_eq!(c.visible_if, None, "drawn as if it weren't set");
+            assert!(c.unread.contains("visible_if"));
+            assert!(notes.iter().any(|n| n.key == "[games] e.visible_if"), "{notes:?}");
+            assert!(f.to_theme_toml(None).unwrap().contains(&cond), "kept in the file");
+        });
+    }
+
+    #[test]
+    fn boxes_nest_at_most_31_deep() {
+        small_stack(|| {
+            let nested = |levels: usize| {
+                let mut e = "{ type = \"box\" }".to_string();
+                for _ in 1..levels {
+                    e = format!("{{ type = \"box\", children = [{e}] }}");
+                }
+                format!("[games]\nelements = [{e}]\n")
+            };
+            assert!(ThemeFile::parse(&nested(31)).is_ok());
+            let e = ThemeFile::parse(&nested(32)).unwrap_err().to_string();
+            assert!(e.contains("64 deep"), "{e}");
+        });
     }
 
     #[test]

@@ -69,12 +69,12 @@ fn a_theme_too_large_to_open_again_is_never_written() {
     let dir = themes_dir();
     let src = dir.path().join("shared");
     std::fs::create_dir_all(&src).unwrap();
+    // Each text is under the longest one a theme may hold.
+    let notes = format!("[[games.elements]]\ntype = \"text\"\ntext = \"{}\"\n", "x".repeat(60_000)).repeat(50);
+    let patch: String = (0..17).map(|i| format!("k{i} = \"{}\"\n", "y".repeat(60_000))).collect();
     let text = format!(
-        "[theme]\nname = \"Shared\"\n[[games.elements]]\ntype = \"text\"\nid = \"note\"\ntext = \"{}\"\n\
-         {}[variants.Big.games.title]\ntext = \"{}\"\n",
-        "x".repeat(3_000_000),
+        "[theme]\nname = \"Shared\"\n{notes}{}[variants.Big.games.title]\n{patch}",
         "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(2),
-        "y".repeat(1_000_000)
     );
     assert!((text.len() as u64) < crate::theme::load::THEME_FILE_LIMIT);
     std::fs::write(src.join("theme.toml"), &text).unwrap();

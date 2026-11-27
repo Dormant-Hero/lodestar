@@ -427,8 +427,10 @@ pub struct Common {
     pub rotation: f32,
     pub rotation_origin: [f32; 2],
     /// Only draw when this binding resolves to a non-empty string, e.g. "{art.logo}".
+    #[serde(deserialize_with = "read_condition")]
     pub visible_if: Option<String>,
     /// Only draw when this binding resolves to an empty string.
+    #[serde(deserialize_with = "read_condition")]
     pub hidden_if: Option<String>,
 
     // ---- Optional extras (added after v1; all default to "off"). Interpreted only by the
@@ -588,6 +590,18 @@ fn read_element_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> 
     } else {
         Err(serde::de::Error::custom(format!("“{id}” isn't an id: use letters, digits, _ and - (at most 64)")))
     }
+}
+
+/// A condition is checked every frame: one longer than `limits::CONDITION_BYTES` isn't read.
+fn read_condition<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let c = String::deserialize(d)?;
+    if c.len() > limits::CONDITION_BYTES {
+        return Err(serde::de::Error::custom(format!(
+            "a condition is at most {} KB long",
+            limits::CONDITION_BYTES >> 10
+        )));
+    }
+    Ok(Some(c))
 }
 
 fn is_false(v: &bool) -> bool {

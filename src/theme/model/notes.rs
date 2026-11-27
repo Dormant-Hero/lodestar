@@ -28,6 +28,8 @@ pub enum NoteKind {
     Trimmed { count: usize, kept: usize },
     /// The number isn't finite (`nan`, `inf`): the key keeps its default.
     NotFinite,
+    /// The text was `bytes` long: its first `kept` bytes are used and saved.
+    Cut { bytes: usize, kept: usize },
 }
 
 impl ThemeFile {
