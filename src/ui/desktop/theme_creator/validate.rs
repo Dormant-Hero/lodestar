@@ -128,6 +128,9 @@ fn file_problem(folder: &ThemeFolder, path: &str) -> Option<String> {
         "leaves the theme's folder, so Lodestar doesn't use it".into()
     } else if let Some(other) = folder.other_case(rel) {
         format!("isn't in the theme folder: it holds “{other}”, and the capitals must match")
+    } else if folder.refuses(rel) {
+        "is in the theme folder, but Lodestar doesn't use it: a link leading out, a hidden name, or no plain file"
+            .into()
     } else {
         "isn't in the theme folder".into()
     })

@@ -137,6 +137,14 @@ impl ThemeFolder {
         self.files.contains(rel)
     }
 
+    /// The folder has an entry named `rel` (relative, `/`-separated, as `has` takes it) that
+    /// the index would not take: a link leading out of the folder, a hidden name, something
+    /// that is no plain file. This is the one answer the index can't give from what it holds,
+    /// and it asks the disk, so it is for the Check page to name such a file to its author.
+    pub fn refuses(&self, rel: &str) -> bool {
+        !self.has(rel) && std::fs::symlink_metadata(self.path.join(rel)).is_ok()
+    }
+
     /// The file `rel` names when case is ignored, when that is another spelling.
     pub fn other_case(&self, rel: &str) -> Option<&str> {
         self.folded.get(&rel.to_lowercase()).map(String::as_str).filter(|f| *f != rel)

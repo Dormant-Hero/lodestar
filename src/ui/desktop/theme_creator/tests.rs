@@ -510,11 +510,21 @@ fn the_check_page_tells_a_refused_path_from_a_missing_one() {
     let theme = dir.path().join("t");
     crate::test_support::write_file(&theme.join("images/Logo.PNG"), b"x");
     crate::test_support::write_file(&theme.join("images/bg.png"), b"x");
+    crate::test_support::write_file(&dir.path().join("elsewhere/out.png"), b"x");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere/out.png"), theme.join("images/out.png")).unwrap();
     let image = |p: &str| format!("[[games.elements]]\ntype = \"image\"\npath = \"{p}\"\n");
-    let src: String =
-        ["../x.png", "/etc/x.png", "~/x.png", "images/logo.png", "images/gone.png", "images/bg.png", "./images/bg.png"]
-            .map(image)
-            .concat();
+    let src: String = [
+        "../x.png",
+        "/etc/x.png",
+        "~/x.png",
+        "images/logo.png",
+        "images/gone.png",
+        "images/out.png",
+        "images/bg.png",
+        "./images/bg.png",
+    ]
+    .map(image)
+    .concat();
     let found = validate::check(&ThemeFile::parse(&src).unwrap(), Some(&crate::theme::paths::ThemeFolder::open(theme)));
     let says = |p: &str| -> Vec<&str> {
         found.iter().filter(|f| f.text.contains(&format!("“{p}”"))).map(|f| f.text.as_str()).collect()
@@ -525,6 +535,11 @@ fn the_check_page_tells_a_refused_path_from_a_missing_one() {
     assert!(matches!(&says("images/logo.png")[..], [t] if t.contains("it holds “images/Logo.PNG”")), "{found:?}");
     assert!(
         matches!(&says("images/gone.png")[..], [t] if t.ends_with("which isn't in the theme folder.")),
+        "{found:?}"
+    );
+    // A file the author sees in their file manager, which the index refuses: a link leading out.
+    assert!(
+        matches!(&says("images/out.png")[..], [t] if t.contains("is in the theme folder, but Lodestar doesn't use it")),
         "{found:?}"
     );
     assert!(says("images/bg.png").is_empty() && says("./images/bg.png").is_empty(), "{found:?}");
