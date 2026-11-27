@@ -379,7 +379,7 @@ impl Renderer {
         let longest = shown
             .iter()
             .filter_map(|&ei| entries.get(ei))
-            .map(|e| painter.layout_no_wrap(label(e), FontId::new(px, fam.clone()), text_c).size().x)
+            .map(|e| painter.layout_no_wrap(label(e), text_font(px, fam.clone()), text_c).size().x)
             .fold(0.0f32, f32::max);
         let label_px =
             if longest > label_room && label_room > 0.0 { (px * label_room / longest).max(px * 0.6) } else { px };
@@ -416,7 +416,7 @@ impl Renderer {
                 Rect::from_center_size(pos2(pill.left() + px * 1.1 + icon / 2.0, row.center().y), vec2(icon, icon));
             self.rail_icon(f, &painter, ir, e.icon(), c);
             if open > 0.02 {
-                let gl = painter.layout_no_wrap(label(e), FontId::new(label_px, fam.clone()), fade(c, open));
+                let gl = painter.layout_no_wrap(label(e), text_font(label_px, fam.clone()), fade(c, open));
                 let p = pos2(ir.right() + px * 0.8, row.center().y - gl.size().y / 2.0);
                 let shadow = style.shadow_color().map(|s| fade(s.to_egui(), a * open));
                 paint_galley(&painter, p, &gl, c, shadow, 0.0);

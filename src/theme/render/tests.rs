@@ -521,8 +521,19 @@ fn tiny_tiles_fill_big_screens() {
     assert_eq!((ts, nx, ny), (vec2(16.0, 16.0), 49, 68));
     // A whole 4K screen: bigger tiles, bounded work per frame, still covering it all.
     let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(16.0, 16.0));
-    assert!(nx * ny <= 20_000, "{nx}x{ny}");
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
     assert!(ts.x * nx as f32 >= 3840.0 && ts.y * ny as f32 >= 2160.0);
+    // A 1 px tile (drawn at least 4 px) over a 4K screen.
+    let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(1.0, 1.0));
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
+    assert!(ts.x * nx as f32 >= 3840.0 && ts.y * ny as f32 >= 2160.0);
+}
+
+#[test]
+fn text_is_drawn_no_taller_than_the_most() {
+    let f = crate::theme::render::draw::text_font(1e9, egui::FontFamily::Proportional);
+    assert_eq!(f.size, crate::theme::model::limits::FONT_PX);
+    assert_eq!(crate::theme::render::draw::text_font(40.0, egui::FontFamily::Proportional).size, 40.0);
 }
 
 /// A theme using every look field (hand-written, Playnite-like shapes).

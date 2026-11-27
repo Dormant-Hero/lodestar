@@ -117,7 +117,7 @@ fn focused_label(
     let gl = layout_line(
         &f.painter,
         t.trim(),
-        FontId::new(label_px, fam.clone()),
+        text_font(label_px, fam.clone()),
         fade(style.color.to_egui(), alpha),
         rect.width(),
     );
@@ -574,7 +574,7 @@ impl Renderer {
                     let gl = layout_line(
                         &f.painter,
                         t.trim(),
-                        FontId::new(label_px, label_fam.clone()),
+                        text_font(label_px, label_fam.clone()),
                         fade(item_text_style.color.to_egui(), a * 0.85),
                         iw,
                     );
@@ -801,7 +801,7 @@ impl Renderer {
             let gl = layout_line(
                 &painter,
                 &text,
-                FontId::new(px, fam.clone()),
+                text_font(px, fam.clone()),
                 fade(c.to_egui(), common.opacity),
                 text_row.width(),
             );

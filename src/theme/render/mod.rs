@@ -38,7 +38,7 @@ use crate::model::{ControllerSupport, Game};
 use crate::theme::fonts::FontRegistry;
 use crate::theme::*;
 use draw::*;
-use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
 use lists::*;
 use motion::*;

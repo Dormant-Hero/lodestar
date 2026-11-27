@@ -317,6 +317,20 @@ fn box_down(px: &Pixels, k: u32) -> Pixels {
     Pixels { w: ow as u32, h: oh as u32, channels: px.channels, data: out }
 }
 
+/// The pixel size of a drawing `sw` × `sh` made `target_px` on its longer side, and its scale:
+/// never past `limits::RASTER_SIDE` a side or `limits::RASTER_BYTES` in all.
+pub(super) fn raster_size(sw: f32, sh: f32, target_px: u32) -> (u32, u32, f32) {
+    use crate::theme::model::limits::{RASTER_BYTES, RASTER_SIDE};
+    let side = target_px.min(RASTER_SIDE) as f32;
+    let mut scale = side / sw.max(sh);
+    let most = (RASTER_BYTES / 4) as f32;
+    if sw * sh * scale * scale > most {
+        scale = (most / (sw * sh)).sqrt();
+    }
+    let fit = |v: f32| ((v * scale).round() as u32).clamp(1, side as u32);
+    (fit(sw), fit(sh), scale)
+}
+
 fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
     use resvg::{tiny_skia, usvg};
     let opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
@@ -326,9 +340,7 @@ fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, Decod
     if !(sw.is_finite() && sh.is_finite()) || sw <= 0.0 || sh <= 0.0 {
         return Err(DecodeError::Decode("svg has no size".into()));
     }
-    let scale = target_px as f32 / sw.max(sh);
-    let w = ((sw * scale).round() as u32).clamp(1, target_px);
-    let h = ((sh * scale).round() as u32).clamp(1, target_px);
+    let (w, h, scale) = raster_size(sw, sh, target_px);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| DecodeError::Decode("pixmap".into()))?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     // tiny-skia pixels are premultiplied RGBA already.

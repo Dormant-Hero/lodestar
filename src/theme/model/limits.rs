@@ -86,6 +86,13 @@ pub const ROWS: usize = 50;
 pub const BADGE_SLOTS: usize = 32;
 /// The stops of one gradient.
 pub const STOPS: usize = 64;
+/// The tiles one tiled picture draws; past them the tiles grow.
+pub const TILES: usize = 16_384;
+/// The tallest text drawn, in pixels.
+pub const FONT_PX: f32 = 512.0;
+/// The widest and tallest picture made from a drawing (SVG), in pixels, and its most bytes.
+pub const RASTER_SIDE: u32 = 8_192;
+pub const RASTER_BYTES: usize = 64 << 20;
 
 /// Hold the theme table `t` (current format) to the ranges, with a note for each value changed.
 pub(super) fn hold(t: &mut Table) -> Vec<Note> {
