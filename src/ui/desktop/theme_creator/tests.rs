@@ -1377,8 +1377,10 @@ fn the_check_page_names_the_palette_names_the_theme_holds_now() {
                [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n\
                [[games.elements]]\ntype = \"rect\"\nid = \"bg\"\ncolor = \"#000000\"\n";
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
-    let unknown = |d: &Doc| -> Vec<String> {
-        validate::check_doc(d).into_iter().map(|f| f.text).filter(|t| t.contains("[palette] hasn't got")).collect()
+    // What the Check page lists, through the list it shows (kept between changes).
+    let mut page = super::preview::Preview::default();
+    let mut unknown = |d: &Doc| -> Vec<String> {
+        page.findings(d).iter().map(|f| f.text.clone()).filter(|t| t.contains("[palette] hasn't got")).collect()
     };
     assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
     assert!(unknown(&d)[0].contains("acent"));
