@@ -375,28 +375,26 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             fallback_style: Some(style(Some("title"), 0.06, pal.text)),
         },
         Kind::Text | Kind::Title | Kind::Description => {
-            let (text, st, pos, size, wrap, scroll) = match kind {
+            let (text, st, pos, size, overflow) = match kind {
                 Kind::Title => (
                     title_text,
                     TextStyle { shadow: Some(Color([0, 0, 0, 128])), ..style(Some("title"), 0.06, pal.text) },
                     [0.05, 0.12],
                     [0.6, 0.0],
-                    false,
-                    false,
+                    Overflow::Ellipsis,
                 ),
                 Kind::Description => {
-                    ("{game.description}", style(None, 0.024, pal.text_dim), [0.05, 0.5], [0.4, 0.2], true, true)
+                    ("{game.description}", style(None, 0.024, pal.text_dim), [0.05, 0.5], [0.4, 0.2], Overflow::Scroll)
                 }
-                _ => ("Text", style(None, 0.03, pal.text), [0.05, 0.3], [0.0, 0.0], false, false),
+                _ => ("Text", style(None, 0.03, pal.text), [0.05, 0.3], [0.0, 0.0], Overflow::Ellipsis),
             };
             Element::Text {
                 common: common(pos, size),
                 text: text.into(),
                 style: st,
                 background: None,
-                wrap,
+                overflow,
                 max_lines: None,
-                scroll,
             }
         }
         Kind::Chips => Element::Text {
@@ -409,9 +407,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             text: "{game.genrelist}|{game.year}".into(),
             style: style(None, 0.02, pal.text),
             background: Some(pal.surface_alt.with_alpha(200)),
-            wrap: false,
+            overflow: Overflow::Ellipsis,
             max_lines: None,
-            scroll: false,
         },
         Kind::Panel => Element::Rect {
             common: Common { corner_radius: Some(Corners::all(0.016)), z: 1.0, ..common([0.05, 0.6], [0.4, 0.3]) },
@@ -572,18 +569,16 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                     text: title_text.into(),
                     style: style(Some("title"), 0.05, pal.text),
                     background: None,
-                    wrap: true,
+                    overflow: Overflow::Wrap,
                     max_lines: Some(2),
-                    scroll: false,
                 },
                 Element::Text {
                     common: Common { name: format!("{name}_info"), ..Default::default() },
                     text: if games { "{game.developer}" } else { "{collection.countlabel}" }.into(),
                     style: style(None, 0.024, pal.text_dim),
                     background: None,
-                    wrap: false,
+                    overflow: Overflow::Ellipsis,
                     max_lines: None,
-                    scroll: false,
                 },
             ],
             background: None,
@@ -623,9 +618,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             text: "{system.battery}".into(),
             style: TextStyle { align: Align::Right, ..style(None, 0.021, pal.text_dim) },
             background: None,
-            wrap: false,
+            overflow: Overflow::Ellipsis,
             max_lines: None,
-            scroll: false,
         },
         Kind::Badges => Element::Badges {
             common: common([0.05, 0.5], [0.12, 0.03]),

@@ -263,7 +263,7 @@ impl Renderer {
             _ => None,
         };
         match el {
-            Element::Text { common, text, style, background, wrap, max_lines, scroll } => {
+            Element::Text { common, text, style, background, overflow, max_lines } => {
                 if !self.opts.show_battery && is_battery_text(text) {
                     return None;
                 }
@@ -275,7 +275,8 @@ impl Renderer {
                     return None;
                 }
                 let t = t.trim_end().to_string();
-                measure_text(f, common, &t, style, *wrap, *max_lines, *scroll, con, boxed)
+                let scroll = *overflow == Overflow::Scroll;
+                measure_text(f, common, &t, style, overflow.wraps(), *max_lines, scroll, con, boxed)
             }
             Element::DateTime { common, value, style, clock, format, .. } => {
                 if *clock && !self.opts.show_clock {

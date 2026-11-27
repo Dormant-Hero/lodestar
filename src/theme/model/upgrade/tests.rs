@@ -405,6 +405,38 @@ fn a_lists_item_picture_and_its_fallbacks_are_one_chain() {
 }
 
 #[test]
+fn wrap_and_scroll_are_one_overflow() {
+    let text = |keys: &str| {
+        let t = upgraded(&format!("[[games.elements]]\ntype = \"text\"\n{keys}"));
+        t["games"]["elements"][0].as_table().unwrap().clone()
+    };
+    let overflow = |keys: &str| text(keys).get("overflow").and_then(Value::as_str).map(str::to_string);
+    for (keys, want) in [
+        ("wrap = true\n", Some("wrap")),
+        ("wrap = true\nscroll = true\n", Some("scroll")),
+        ("wrap = true\nscroll = false\n", Some("wrap")),
+        ("wrap = false\nscroll = true\nmax_lines = 3\n", Some("wrap")),
+        ("scroll = true\n", None),
+        ("max_lines = 2\n", Some("wrap")),
+        ("max_lines = 1\nwrap = false\n", None),
+        ("wrap = false\n", None),
+        ("scroll = false\n", None),
+        // Written over a base's current key: the older keys decide.
+        ("overflow = \"wrap\"\nwrap = false\n", Some("ellipsis")),
+        ("overflow = \"ellipsis\"\nwrap = true\n", Some("wrap")),
+        // The current keys alone are left as they are.
+        ("overflow = \"clip\"\nmax_lines = 3\n", Some("clip")),
+    ] {
+        assert_eq!(overflow(keys).as_deref(), want, "{keys}");
+        let t = text(keys);
+        assert!(!t.contains_key("wrap") && !t.contains_key("scroll"), "{keys}: {t:?}");
+    }
+    assert_eq!(text("max_lines = 3\n")["max_lines"].as_integer(), Some(3));
+    // A `scroll` table times a scrolling text: it stays.
+    assert!(text("overflow = \"scroll\"\nscroll = { speed = 2 }\n")["scroll"].is_table());
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

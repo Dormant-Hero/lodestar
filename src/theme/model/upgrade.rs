@@ -20,6 +20,7 @@
 //! * Easing curves have one name each (`quad_out`, `cubic_in_out` …).
 //! * An image's `video`, `path` and `fallbacks` are one `path` chain, in that order; a list's
 //!   `item_image` and `item_fallbacks` one `item_image` chain.
+//! * A text's `wrap` and bool `scroll` are one `overflow`.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -95,6 +96,7 @@ pub fn upgrade(t: &mut Table) {
         rename(e, "item_fill", "item_background");
         seconds_to_ms(e, "fade", "fade_ms");
         match e.get("type").and_then(Value::as_str) {
+            Some("text") => overflow(e),
             Some("image") => one_chain(e, "path", "fallbacks", Some("video")),
             Some("carousel" | "grid" | "rows") => one_chain(e, "item_image", "item_fallbacks", None),
             _ => {}
@@ -211,6 +213,32 @@ fn seconds_to_ms(t: &mut Table, old: &str, new: &str) {
     t.remove(old);
     let ms = (secs * 1000.0).round();
     t.insert(new.into(), Value::Integer(if ms.is_finite() { ms.clamp(0.0, u32::MAX as f64) as i64 } else { 0 }));
+}
+
+/// A text's `wrap` and bool `scroll` are one `overflow`. Master scrolled only a text that
+/// wrapped; a text with room for several lines (`max_lines` over 1) wrapped too.
+fn overflow(e: &mut Table) {
+    let wrap = e.remove("wrap");
+    let scroll = match e.get("scroll") {
+        Some(Value::Boolean(_)) => e.remove("scroll"),
+        _ => None,
+    };
+    let on = |v: &Option<Value>| v.as_ref().and_then(Value::as_bool) == Some(true);
+    let lines = e.get("max_lines").and_then(Value::as_integer).is_some_and(|n| n > 1);
+    // An `overflow` beside the older keys is a base's, which they were written over.
+    let (older, current) = (wrap.is_some() || scroll.is_some(), e.contains_key("overflow"));
+    let value = if on(&wrap) {
+        Some(if on(&scroll) { "scroll" } else { "wrap" })
+    } else if lines && (older || !current) {
+        Some("wrap")
+    } else if older && current {
+        Some("ellipsis")
+    } else {
+        None
+    };
+    if let Some(v) = value {
+        e.insert("overflow".into(), Value::String(v.into()));
+    }
 }
 
 /// `key` with `fallbacks` (and `video`, first) joined into one chain of paths. `key` may hold

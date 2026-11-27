@@ -623,13 +623,21 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             note(ui, "Plays in the box when ffmpeg is installed; the picture shows meanwhile.", pal);
         }
-        Element::Text { common, text, style, background, wrap, max_lines, scroll } => {
+        Element::Text { common, text, style, background, overflow, max_lines } => {
             heading(ui, "Text", pal);
             let tid = if ed.path.sub.is_empty() { Id::unique("ls_creator_text_field") } else { id.with("text") };
             ed.text(ui, "Says", text, &[Use::Text], true, tid);
             row(ui, "Long text", pal, |ui| {
-                ui.checkbox(wrap, "wraps");
-                ui.checkbox(scroll, "scrolls slowly");
+                widgets::choice(
+                    ui,
+                    id.with("overflow"),
+                    overflow,
+                    &[
+                        (Overflow::Ellipsis, "One line"),
+                        (Overflow::Wrap, "Wraps"),
+                        (Overflow::Scroll, "Scrolls slowly"),
+                    ],
+                )
             });
             row(ui, "At most", pal, |ui| {
                 let mut on = max_lines.is_some();
@@ -1185,9 +1193,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                     text: "{game.name}".into(),
                     style: TextStyle { font_size: 0.03, color: palette.text, ..Default::default() },
                     background: None,
-                    wrap: true,
+                    overflow: Overflow::Wrap,
                     max_lines: None,
-                    scroll: false,
                 });
             }
         });
@@ -1278,9 +1285,8 @@ fn item_title(pal: &Palette) -> Element {
         text: "{game.name}".into(),
         style: TextStyle { font: Some("bold".into()), font_size: 0.08, color: pal.text, ..Default::default() },
         background: Some(pal.background.with_alpha(200)),
-        wrap: false,
+        overflow: Overflow::Ellipsis,
         max_lines: Some(1),
-        scroll: false,
     }
 }
 
@@ -1296,9 +1302,8 @@ fn item_focus_text(pal: &Palette) -> Element {
         text: "▶".into(),
         style: TextStyle { font_size: 0.2, color: pal.accent, align: Align::Center, ..Default::default() },
         background: None,
-        wrap: false,
+        overflow: Overflow::Ellipsis,
         max_lines: None,
-        scroll: false,
     }
 }
 

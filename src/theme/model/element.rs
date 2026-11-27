@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
-    is_false, is_zero,
+    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Sides, StackAlign,
+    TextStyle, is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -54,11 +54,9 @@ pub enum Element {
         #[serde(default)]
         background: Option<Color>,
         #[serde(default)]
-        wrap: bool,
+        overflow: Overflow,
         #[serde(default)]
         max_lines: Option<u32>,
-        #[serde(default)]
-        scroll: bool,
     },
     /// Solid / bordered rectangle.
     Rect {

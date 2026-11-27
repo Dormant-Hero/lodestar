@@ -695,7 +695,7 @@ impl Renderer {
                     },
                 );
             }
-            Element::Text { common, text, style, background, wrap, max_lines, scroll } => {
+            Element::Text { common, text, style, background, overflow, max_lines } => {
                 if !self.opts.show_battery && is_battery_text(text) {
                     return;
                 }
@@ -719,7 +719,8 @@ impl Renderer {
                 }
                 // Keep leading blank lines: multi-line label/value columns must stay aligned.
                 let t = t.trim_end();
-                self.draw_text(f, (kind, idx), common, t, style, *background, *wrap, *max_lines, *scroll);
+                let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
+                self.draw_text(f, (kind, idx), common, t, style, *background, wrap, *max_lines, scroll);
             }
             Element::Rect { common, color, border_color, border_width, gradient, fill, track } => {
                 if let Some(fill) = fill {

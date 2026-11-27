@@ -1,5 +1,5 @@
-//! How text looks: `TextStyle`, held by every element that draws text. (Re-exported from
-//! model.rs.)
+//! How text looks: `TextStyle`, held by every element that draws text, and what a text
+//! element does with text too long for its box (`Overflow`). (Re-exported from model.rs.)
 
 use super::lenient::lenient_section;
 use super::{Align, Color, Unread, VAlign};
@@ -43,5 +43,31 @@ impl Default for TextStyle {
             shadow: None,
             unread: Unread::default(),
         }
+    }
+}
+
+/// What a text does when it doesn't fit its box's width. A text with no width (`size[0] = 0`)
+/// is one whole line whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Overflow {
+    /// One line, ending in "…" when cut.
+    #[default]
+    Ellipsis,
+    /// The lines that fit (the box's height, at most `max_lines`), the last one ending in "…"
+    /// when cut.
+    Wrap,
+    /// Every line, moving slowly upwards when they don't fit.
+    Scroll,
+    /// One line cut at the box's edge. Drawn as `ellipsis` until a later version.
+    Clip,
+    /// One line moving sideways. Drawn as `ellipsis` until a later version.
+    Ticker,
+}
+
+impl Overflow {
+    /// It breaks into lines (`wrap` and `scroll`).
+    pub fn wraps(self) -> bool {
+        matches!(self, Overflow::Wrap | Overflow::Scroll)
     }
 }
