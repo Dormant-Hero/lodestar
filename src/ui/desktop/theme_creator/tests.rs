@@ -546,6 +546,22 @@ fn the_check_page_tells_a_refused_path_from_a_missing_one() {
 }
 
 #[test]
+fn the_preview_pictures_come_from_the_themes_own_files() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"");
+    crate::test_support::write_file(&theme.join("previews/shot.png"), b"x");
+    crate::test_support::write_file(&dir.path().join("elsewhere/out.png"), b"x");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere/out.png"), theme.join("previews/out.png")).unwrap();
+    let doc = Doc::open("t", theme.clone()).unwrap();
+    let path = |p: &str| super::pages::preview_path(&doc, p);
+    assert_eq!(path("previews/shot.png"), Some(theme.join("previews/shot.png")));
+    for p in ["../shot.png", "/etc/x.png", "~/x.png", "previews/out.png", "previews/gone.png"] {
+        assert_eq!(path(p), None, "{p}");
+    }
+}
+
+#[test]
 fn console_pictures_are_matched_by_the_usual_file_names() {
     let colls = vec![
         crate::library::Collection {

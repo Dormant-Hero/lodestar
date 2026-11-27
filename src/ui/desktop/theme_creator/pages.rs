@@ -4,6 +4,7 @@
 
 use super::super::Pal;
 use super::super::dialogs::{Buttons, footer};
+use super::doc::Doc;
 use super::files::{self, Asset};
 use super::ops::Layer;
 use super::validate::Level;
@@ -103,6 +104,13 @@ fn is_web_link(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// The preview picture `rel` names, if the theme's own file list holds it: a shared theme may
+/// name any path in `[theme] previews`, and none of a theme's pictures comes from outside its
+/// folder.
+pub(super) fn preview_path(doc: &Doc, rel: &str) -> Option<PathBuf> {
+    doc.folder().has(rel).then(|| doc.dir().join(rel))
+}
+
 fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_mut() else { return };
     let mut m = doc.file.theme.clone();
@@ -179,10 +187,10 @@ fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     ui.horizontal_wrapped(|ui| {
         for (i, p) in m.previews.iter().enumerate() {
             ui.vertical(|ui| {
-                let path = doc.dir().join(p);
+                let path = preview_path(doc, p);
                 let (r, _) = ui.allocate_exact_size(vec2(200.0, 113.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 4.0, pal.surface_alt);
-                if let Some(tex) = st.images.get(&path, crate::images::ImgSize::Thumb) {
+                if let Some(tex) = path.and_then(|p| st.images.get(&p, crate::images::ImgSize::Thumb)) {
                     let s = tex.size_vec2();
                     let k = (r.width() / s.x).min(r.height() / s.y);
                     let ir = egui::Rect::from_center_size(r.center(), s * k);
