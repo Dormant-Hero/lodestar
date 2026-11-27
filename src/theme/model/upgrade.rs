@@ -11,6 +11,7 @@
 //! older keys over a base in the current format to change exactly that.
 //! * `[theme] controller` is `controller_mode`; a `version` of one or two numbers gets three.
 //! * `[sounds]`: the two older navigation sound names are `collection_browse` and `jump`.
+//! * `padding = [x, y]` (an element's or a desktop control look's) is `[x, y, x, y]`.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -80,6 +81,12 @@ pub fn theme_needed(theme: &Table) -> bool {
 /// Apply every rule to `t`.
 pub fn upgrade(t: &mut Table) {
     element_ids(t);
+    each_element(t, &mut |e| two_entry_padding(e));
+    if let Some(Value::Table(controls)) =
+        t.get_mut("desktop").and_then(Value::as_table_mut).and_then(|d| d.get_mut("controls"))
+    {
+        controls.iter_mut().filter_map(|(_, v)| v.as_table_mut()).for_each(two_entry_padding);
+    }
     if let Some(Value::Table(sounds)) = t.get_mut("sounds") {
         sound_names(sounds);
     }
@@ -116,6 +123,47 @@ fn three_part_version(v: &str) -> String {
 fn rename(t: &mut Table, old: &str, new: &str) {
     if let Some(v) = t.remove(old) {
         t.insert(new.into(), v);
+    }
+}
+
+/// Every element table of the file: those of the views and the desktop's parts, and the ones
+/// nested in them (children, item templates). Patches are left alone: their tables have no
+/// kind, which several rules go by.
+fn each_element(t: &mut Table, f: &mut dyn FnMut(&mut Table)) {
+    fn walk(els: &mut [Value], f: &mut dyn FnMut(&mut Table)) {
+        for e in els.iter_mut().filter_map(Value::as_table_mut) {
+            f(e);
+            for nested in ["children", "item_elements"] {
+                if let Some(Value::Array(a)) = e.get_mut(nested) {
+                    walk(a, f);
+                }
+            }
+        }
+    }
+    let mut views: Vec<&mut Table> = vec![];
+    for (k, v) in t.iter_mut() {
+        let Value::Table(v) = v else { continue };
+        if VIEWS.contains(&k.as_str()) {
+            views.push(v);
+        } else if k == "desktop"
+            && let Some(Value::Table(parts)) = v.get_mut("views")
+        {
+            views.extend(parts.iter_mut().filter_map(|(_, p)| p.as_table_mut()));
+        }
+    }
+    for view in views {
+        if let Some(Value::Array(els)) = view.get_mut("elements") {
+            walk(els, f);
+        }
+    }
+}
+
+/// `padding = [x, y]`: the same room left and right, and above and below.
+fn two_entry_padding(t: &mut Table) {
+    if let Some(Value::Array(a)) = t.get_mut("padding")
+        && a.len() == 2
+    {
+        *a = vec![a[0].clone(), a[1].clone(), a[0].clone(), a[1].clone()];
     }
 }
 

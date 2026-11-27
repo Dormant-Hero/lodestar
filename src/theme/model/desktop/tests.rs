@@ -19,7 +19,7 @@ inset = { margin = [4, 4, 4, 4], corner_radius = 8, border_color = "#00000000" }
 
 [desktop.controls.button]
 height = 30
-padding = [10, 4]
+padding = [10, 4, 10, 4]
 corner_radius = 4
 normal = { fill = "#2a2a2a", text = "#ffffff" }
 hover = { fill = "#3a3a3a" }

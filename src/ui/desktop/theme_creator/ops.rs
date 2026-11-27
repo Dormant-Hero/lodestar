@@ -414,7 +414,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             common: Common {
                 chips: true,
                 radius: Some(0.012),
-                padding: Some([0.012, 0.005]),
+                padding: Some(Sides::symmetric(0.012, 0.005)),
                 ..common([0.05, 0.3], [0.5, 0.0])
             },
             text: "{game.genrelist}|{game.year}".into(),

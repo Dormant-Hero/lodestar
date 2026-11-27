@@ -718,7 +718,7 @@ impl Renderer {
                         return;
                     }
                     let sh = f.sh();
-                    let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+                    let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
                     let family = f.fonts.family(f.theme, style.font.as_deref());
                     let color = fade(style.color.to_egui(), common.opacity);
                     let px = (style.font_size * sh * f.ts).max(4.0);

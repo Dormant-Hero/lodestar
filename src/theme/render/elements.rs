@@ -305,7 +305,7 @@ impl Renderer {
     ) {
         let (sw, sh) = (f.sw(), f.sh());
         let px = (style.font_size * sh * f.ts).max(4.0);
-        let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+        let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
         let family = f.fonts.family(f.theme, style.font.as_deref());
         let color = fade(style.color.to_egui(), common.opacity);
         let box_w = common.size[0] * sw;
@@ -725,7 +725,7 @@ impl Renderer {
             hints_width_with(&f.painter, &hints[..k], f.scene.prompts, fam.clone(), px, metrics(px))
         };
         // Room around the hints: the theme's padding, else 0.8 × the label size at each end.
-        let pad = |px: f32| common.padding.map_or(vec2(px * 0.8, 0.0), |p| vec2(p[0] * sh, p[1] * sh));
+        let pad = |px: f32| common.padding.map_or(vec2(px * 0.8, 0.0), |p| vec2(p.left * sh, p.top * sh));
         let height = |px: f32| match common.padding {
             Some(_) => metrics(px).glyph_h.max(px * 1.2) + pad(px).y * 2.0,
             None => px * 2.0,

@@ -164,7 +164,7 @@ impl Renderer {
             Direction::Vertical => (1usize, 0usize),
             Direction::Horizontal => (0, 1),
         };
-        let pad = common.padding.map(|p| [p[0] * sh, p[1] * sh]).unwrap_or([0.0, 0.0]);
+        let pad = common.padding.map(|p| [p.left * sh, p.top * sh]).unwrap_or([0.0, 0.0]);
         let inner_box = [0, 1].map(|a| boxed[a].map(|v| (v - 2.0 * pad[a]).max(0.0)));
         let inner_lim = [0, 1].map(|a| inner_box[a].or(limit[a].map(|v| (v - 2.0 * pad[a]).max(0.0))));
         let gap = (gap * sh).max(0.0);
@@ -415,7 +415,7 @@ impl Renderer {
         }
         let sh = f.sh();
         let px = (style.font_size * sh * f.ts).max(4.0);
-        let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+        let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let st = TextStyle { align: Align::Left, ..style.clone() };
         let icon_w = px * 1.25 + px * 0.4;
@@ -503,7 +503,7 @@ fn measure_text(
 ) -> Option<Sized> {
     let sh = f.sh();
     let px = (style.font_size * sh * f.ts).max(4.0);
-    let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+    let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
     let family = f.fonts.family(f.theme, style.font.as_deref());
     let line_h = line_height(px, style.line_spacing);
     let multi = wrap || max_lines.is_some_and(|m| m > 1);

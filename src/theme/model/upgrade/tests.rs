@@ -205,6 +205,53 @@ fn older_sound_names_play_the_same_files() {
 }
 
 #[test]
+fn a_two_entry_padding_is_the_same_room_on_both_sides() {
+    // On elements wherever they are, and on desktop control looks, which a format 2 build wrote
+    // with two entries too.
+    let src = r##"
+[theme]
+format = 2
+[[games.elements]]
+type = "text"
+padding = [0.02, 0.01]
+[[games.elements]]
+type = "stack"
+padding = 0.5
+[[games.elements.children]]
+type = "text"
+padding = [1, 2]
+[[games.elements]]
+type = "grid"
+[[games.elements.item_elements]]
+type = "text"
+padding = [3, 4]
+[[desktop.views.page.elements]]
+type = "box"
+padding = [5, 6]
+[desktop.controls.button]
+padding = [10, 4]
+[variants.Big.games.title]
+padding = [7, 8]
+"##;
+    let t = upgraded(src);
+    let pad = |v: &Value| v.get("padding").cloned().unwrap();
+    let four = |a: f64, b: f64| Value::Array([a, b, a, b].map(Value::Float).to_vec());
+    let ints = |a: i64, b: i64| Value::Array([a, b, a, b].map(Value::Integer).to_vec());
+    let els = t["games"]["elements"].as_array().unwrap();
+    assert_eq!(pad(&els[0]), four(0.02, 0.01));
+    assert_eq!(pad(&els[1]), Value::Float(0.5));
+    assert_eq!(pad(&els[1]["children"][0]), ints(1, 2));
+    assert_eq!(pad(&els[2]["item_elements"][0]), ints(3, 4));
+    assert_eq!(pad(&t["desktop"]["views"]["page"]["elements"][0]), ints(5, 6));
+    assert_eq!(pad(&t["desktop"]["controls"]["button"]), ints(10, 4));
+    // A patch's table has no kind: left as it is.
+    assert_eq!(pad(&t["variants"]["Big"]["games"]["title"]), Value::Array(vec![Value::Integer(7), Value::Integer(8)]));
+    let f = ThemeFile::parse(src).unwrap();
+    assert_eq!(f.games.elements[0].common().padding, Some(crate::theme::model::Sides::symmetric(0.02, 0.01)));
+    assert_eq!(f.desktop.controls.looks["button"].padding, Some(crate::theme::model::Sides::symmetric(10.0, 4.0)));
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

@@ -641,9 +641,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             if background.is_some() || common.chips {
                 row(ui, "Padding", pal, |ui| {
-                    let mut p = common.padding.unwrap_or([0.0; 2]);
+                    let mut p = common.padding.map_or([0.0; 2], |s| [s.left, s.top]);
                     if widgets::pct2(ui, &mut p, 0.0..=0.2) {
-                        common.padding = Some(p);
+                        common.padding = Some(Sides::symmetric(p[0], p[1]));
                     }
                 });
                 row(ui, "Corners", pal, |ui| widgets::opt_num(ui, &mut common.radius, 0.01, true, 0.0..=0.2, pal));
@@ -1001,9 +1001,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Corners", pal, |ui| pct(ui, corner_radius, 0.0..=0.2));
             row(ui, "Padding", pal, |ui| {
-                let mut p = common.padding.unwrap_or([0.0; 2]);
+                let mut p = common.padding.map_or([0.0; 2], |s| [s.left, s.top]);
                 if widgets::pct2(ui, &mut p, 0.0..=0.2) {
-                    common.padding = Some(p);
+                    common.padding = Some(Sides::symmetric(p[0], p[1]));
                 }
             });
             note(ui, "Its parts are listed under it in the elements panel; empty ones take no room.", pal);
@@ -1265,7 +1265,7 @@ fn item_title(pal: &Palette) -> Element {
             pos: [0.0, 1.0],
             origin: [0.0, 1.0],
             size: [1.0, 0.0],
-            padding: Some([0.06, 0.03]),
+            padding: Some(Sides::symmetric(0.06, 0.03)),
             ..Default::default()
         },
         text: "{game.name}".into(),

@@ -117,6 +117,8 @@ mod schemes;
 pub use schemes::*;
 mod text;
 pub use text::*;
+mod value;
+pub use value::*;
 pub mod upgrade;
 pub use upgrade::{NAME_PATCH_BUDGET, name_patch_copies};
 mod write;
@@ -443,9 +445,10 @@ pub struct Common {
     /// Image: blur radius (fraction of screen height). Blurred images load at thumbnail size.
     #[serde(skip_serializing_if = "is_zero")]
     pub blur: f32,
-    /// Text: padding inside `background`, [x, y] as fractions of screen height.
+    /// Text, help bar, stack: room inside `background` (`Sides`), fractions of the screen
+    /// height.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub padding: Option<[f32; 2]>,
+    pub padding: Option<Sides>,
     /// Image: cross-fade seconds when the resolved path changes. Default: 0.25 s for paths
     /// with bindings, 0 for fixed paths.
     #[serde(skip_serializing_if = "Option::is_none")]

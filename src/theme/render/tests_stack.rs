@@ -655,3 +655,20 @@ transitions = { focus = { scale = 1.3, duration_ms = 1000, easing = "linear" } }
     assert!(mid < start - 10.0 && mid > end + 10.0, "start {start} mid {mid} end {end}");
     assert!(!repaints(&rig.frame(3.15, 1)));
 }
+
+#[test]
+fn an_older_files_two_entry_padding_keeps_a_text_where_it_was() {
+    // `padding = [x, y]` of an older file is the same room on both sides: the background of a
+    // text is its box widened by x on the left and right and y above and below.
+    let src = "[[games.elements]]\ntype = \"text\"\ntext = \"PADDED\"\npos = [0.2, 0.2]\nbackground = \"#102030\"\n\
+               padding = [0.04, 0.02]\n";
+    let mut rig = Rig::new(src, vec![game(0, "Game 0")]);
+    let out = rig.frame(0.0, 0);
+    let text = text_rect(&out, "PADDED").expect("text");
+    let bg = rects(&out).into_iter().find(|r| r.fill == Color32::from_rgb(0x10, 0x20, 0x30)).expect("bg").rect;
+    let sh = 500.0;
+    assert!((text.left() - bg.left() - 0.04 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((bg.right() - text.right() - 0.04 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((text.top() - bg.top() - 0.02 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((bg.left() - 0.2 * 1000.0).abs() < 0.5 && (bg.top() - 0.2 * sh).abs() < 0.5, "{bg:?}");
+}

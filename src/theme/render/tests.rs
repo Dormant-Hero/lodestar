@@ -345,13 +345,13 @@ fn textlist_rows_and_label_word_fit() {
 #[test]
 fn datetime_background_parses() {
     let el: Element = toml::from_str(
-        "type = \"datetime\"\nclock = true\nbackground = \"#00000080\"\npadding = [0.01, 0.005]\nradius = 0.01",
+        "type = \"datetime\"\nclock = true\nbackground = \"#00000080\"\npadding = [0.01, 0.005, 0.01, 0.005]\nradius = 0.01",
     )
     .unwrap();
     match el {
         Element::DateTime { background, common, .. } => {
             assert_eq!(background, Some(Color([0, 0, 0, 0x80])));
-            assert_eq!(common.padding, Some([0.01, 0.005]));
+            assert_eq!(common.padding, Some(Sides::symmetric(0.01, 0.005)));
         }
         _ => panic!("not a datetime"),
     }

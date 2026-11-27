@@ -11,7 +11,7 @@
 //! being opened and saved by an older one.
 
 use super::allow;
-use super::{Brush, Color, Element, Unread, View, ViewKind};
+use super::{Brush, Color, Element, Sides, Unread, View, ViewKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -333,9 +333,9 @@ pub struct ControlLook {
     pub height: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
-    /// [x, y] inside the control.
+    /// Room inside the control.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub padding: Option<[f32; 2]>,
+    pub padding: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<f32>,
     /// Between the parts of a split control (0: joined).
