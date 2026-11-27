@@ -9,15 +9,24 @@ pub(super) fn carousel_slots(pos: f32, reach: f32, n: usize, wrap: bool) -> (i64
     if !wrap {
         return ((pos - reach).floor().max(0.0) as i64, ((pos + reach).ceil() as i64).min(n as i64 - 1));
     }
-    let (mut lo, mut hi) = ((pos - reach).floor() as i64, (pos + reach).ceil() as i64);
-    while hi - lo + 1 > n as i64 {
-        if (hi as f32 - pos) >= (pos - lo as f32) {
-            hi -= 1;
-        } else {
-            lo += 1;
-        }
+    let (lo, hi) = ((pos - reach).floor() as i64, (pos + reach).ceil() as i64);
+    let (len, n) = (hi as i128 - lo as i128 + 1, n as i128);
+    if len <= n {
+        return (lo, hi);
     }
-    (lo, hi)
+    // Trimmed one slot at a time, the end farther from `pos` goes (the upper one on a tie): each
+    // step moves the ends' sum `lo + hi` one toward `2 * pos`, and once there it swings between
+    // `c - 1` and `c`. So the sum after the `len - n` steps gives the window at once.
+    let (steps, sum, c) = (len - n, lo as i128 + hi as i128, (2.0 * pos).ceil() as i128);
+    let sum = if sum >= c {
+        let to_c = sum - c + 1;
+        if steps <= to_c { sum - steps } else { c - 1 + (steps - to_c) % 2 }
+    } else {
+        let to_c = c - sum;
+        if steps <= to_c { sum + steps } else { c - (steps - to_c) % 2 }
+    };
+    let lo = (sum - (n - 1)) / 2;
+    (lo as i64, (lo + n - 1) as i64)
 }
 
 /// Rows a text list shows: whole rows only (at least one).

@@ -331,6 +331,33 @@ fn carousel_wraps_without_duplicates() {
     assert!(hi - lo < 4);
 }
 
+/// The window is found in one step: the answers of the slot-by-slot trim it replaced, and a
+/// reach of billions of slots answers at once.
+#[test]
+fn carousel_slots_trim_in_one_step() {
+    fn one_at_a_time(pos: f32, reach: f32, n: usize) -> (i64, i64) {
+        let (mut lo, mut hi) = ((pos - reach).floor() as i64, (pos + reach).ceil() as i64);
+        while hi - lo + 1 > n as i64 {
+            if (hi as f32 - pos) >= (pos - lo as f32) {
+                hi -= 1;
+            } else {
+                lo += 1;
+            }
+        }
+        (lo, hi)
+    }
+    for n in 2..12 {
+        for p in -40..40 {
+            for r in 0..30 {
+                let (pos, reach) = (p as f32 / 4.0, r as f32 / 2.0);
+                assert_eq!(carousel_slots(pos, reach, n, true), one_at_a_time(pos, reach, n), "{pos} {reach} {n}");
+            }
+        }
+    }
+    let (lo, hi) = crate::test_support::within(1, || carousel_slots(3.0, 4_000_000_001.0, 5, true));
+    assert_eq!((lo, hi), (1, 5));
+}
+
 /// Text lists show whole rows; labels shrink so the longest word fits on a line.
 #[test]
 fn textlist_rows_and_label_word_fit() {
