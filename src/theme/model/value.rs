@@ -14,44 +14,148 @@ use serde::{Deserializer, Serialize, Serializer};
 use std::fmt;
 
 /// A value a `[palette]` entry can stand for: a colour, or a number.
+pub trait RefValue: Copy + PartialEq {
+    /// What a reference holds until a fill resolves its name.
+    const EMPTY: Self;
+    /// A reference to it may ask for its own transparency (`"@accent/80"`).
+    const TAKES_ALPHA: bool;
+    /// The entry's value at the transparency the reference asked for.
+    fn with_ref_alpha(self, alpha: u8) -> Self;
+}
+
+impl RefValue for super::Color {
+    const EMPTY: super::Color = super::Color::TRANSPARENT;
+    const TAKES_ALPHA: bool = true;
+
+    fn with_ref_alpha(self, alpha: u8) -> super::Color {
+        self.with_alpha(alpha)
+    }
+}
+
+/// A value that may name a `[palette]` entry instead of holding a literal: `"@accent"`, or
+/// `"@accent/80"` for that entry's colour at its own transparency.
 ///
-/// The entry is named in the file (`color = "@accent"`); fill (theme/fill.rs) puts its value
-/// in, and drawing reads `get` and knows nothing about names.
+/// The name is part of the value, so moving, copying, pasting, patching and undoing an element
+/// carry it and the writer needs no record of where the references were. Fill (theme/fill.rs)
+/// puts the entry's value in; drawing reads `get` and knows nothing about names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ref<T> {
+    /// The entry it names, if it names one; boxed, because most values name none.
+    link: Option<Box<Link<T>>>,
     value: T,
 }
 
-impl<T: Copy> Ref<T> {
+/// The `[palette]` entry a `Ref` names, and the value the last fill put in for it.
+#[derive(Clone, Debug, PartialEq)]
+struct Link<T> {
+    name: String,
+    /// `"@accent/80"`: the transparency asked of the entry.
+    alpha: Option<u8>,
+    filled: Option<T>,
+}
+
+impl<T: RefValue> Ref<T> {
     pub fn new(value: T) -> Ref<T> {
-        Ref { value }
+        Ref { link: None, value }
     }
 
-    /// The value to draw.
+    /// A reference to the entry `name`, until a fill gives it a value.
+    pub fn named(name: impl Into<String>, alpha: Option<u8>) -> Ref<T> {
+        Ref { link: Some(Box::new(Link { name: name.into(), alpha, filled: None })), value: T::EMPTY }
+    }
+
+    /// The value to draw: the literal, or what the last fill resolved the name to.
     pub fn get(&self) -> T {
         self.value
     }
 
+    /// The `[palette]` entry it names.
+    pub fn name(&self) -> Option<&str> {
+        self.link.as_ref().map(|l| l.name.as_str())
+    }
+
+    /// Put a value in, keeping the name. A value that differs from what fill set is an edit,
+    /// which the next fill finds (spec §1.10); no edit path drops a name by hand.
     pub fn set(&mut self, value: T) {
+        self.value = value;
+    }
+
+    /// Set the value its name stands for, and remember it.
+    pub(crate) fn fill(&mut self, entry: T) {
+        let value = match self.link.as_ref().and_then(|l| l.alpha) {
+            Some(a) => entry.with_ref_alpha(a),
+            None => entry,
+        };
+        if let Some(link) = &mut self.link {
+            link.filled = Some(value);
+        }
         self.value = value;
     }
 }
 
-impl<T: Copy> From<T> for Ref<T> {
+impl<T: RefValue> From<T> for Ref<T> {
     fn from(value: T) -> Ref<T> {
         Ref::new(value)
     }
 }
 
-impl<T: Serialize> Serialize for Ref<T> {
+impl<T: RefValue + Serialize> Serialize for Ref<T> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.value.serialize(s)
+        match &self.link {
+            Some(l) => match l.alpha {
+                Some(a) => format!("@{}/{a:02x}", l.name).serialize(s),
+                None => format!("@{}", l.name).serialize(s),
+            },
+            None => self.value.serialize(s),
+        }
     }
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ref<T> {
+impl<'de, T: RefValue + Deserialize<'de>> Deserialize<'de> for Ref<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(Ref { value: T::deserialize(d)? })
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form<T> {
+            Name(RefName),
+            Value(T),
+        }
+        match Form::<T>::deserialize(d)? {
+            Form::Name(RefName { name, alpha }) => {
+                if alpha.is_some() && !T::TAKES_ALPHA {
+                    return Err(de::Error::custom("only a colour takes a transparency of its own (\"@accent/80\")"));
+                }
+                Ok(Ref::named(name, alpha))
+            }
+            Form::Value(value) => Ok(Ref::new(value)),
+        }
+    }
+}
+
+/// `"@name"` or `"@name/aa"`. Only a string starting with `@` is one, so a colour's own
+/// `"#rrggbb"` reads as a value.
+struct RefName {
+    name: String,
+    alpha: Option<u8>,
+}
+
+/// A `[palette]` entry's name as a reference may write it: letters, numbers and `_`.
+pub fn is_entry_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+impl<'de> Deserialize<'de> for RefName {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        let text = s.strip_prefix('@').ok_or_else(|| de::Error::custom("not a palette name"))?;
+        let (name, alpha) = match text.split_once('/') {
+            Some((name, a)) if a.len() == 2 => (name, Some(u8::from_str_radix(a, 16).map_err(de::Error::custom)?)),
+            Some(_) => return Err(de::Error::custom(format!("“{s}” needs two hex digits after the “/”"))),
+            None => (text, None),
+        };
+        if !is_entry_name(name) {
+            return Err(de::Error::custom(format!("“{s}” isn't a palette entry's name")));
+        }
+        Ok(RefName { name: name.to_string(), alpha })
     }
 }
 

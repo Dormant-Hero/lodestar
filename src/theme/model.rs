@@ -206,10 +206,34 @@ pub struct Palette {
     pub border: Color,
     pub favorite: Color,
     pub danger: Color,
+    /// Names of the theme's own, holding a colour or a number its keys can name ("@glass").
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, PaletteValue>,
     #[serde(skip)]
     pub unread: Unread,
 }
 lenient_section!(Palette);
+
+/// An extra `[palette]` entry: a colour (`glass = "#ffffff14"`) or a number (`gap = 12`),
+/// which a key of the format may name instead of holding its own value (§1.7). Palette
+/// entries are literals; a reference in one is an entry that can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "a colour or a number")]
+pub enum PaletteValue {
+    Color(Color),
+    Number(f32),
+}
+
+impl Palette {
+    /// The colour the entry `name` holds: one of the slots, or an extra colour.
+    pub fn color_named(&self, name: &str) -> Option<Color> {
+        match (palette_slot(self, name), self.extra.get(name)) {
+            (Some(c), _) => Some(c),
+            (None, Some(PaletteValue::Color(c))) => Some(*c),
+            _ => None,
+        }
+    }
+}
 
 impl Default for Palette {
     fn default() -> Self {
@@ -226,6 +250,7 @@ impl Default for Palette {
             border: Color::parse("#2a3240").unwrap(),
             favorite: Color::parse("#ffc857").unwrap(),
             danger: Color::parse("#ff5d5d").unwrap(),
+            extra: BTreeMap::new(),
             unread: Unread::default(),
         }
     }

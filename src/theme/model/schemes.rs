@@ -179,6 +179,9 @@ impl ThemeFile {
             whole.try_into()?
         };
         out.palette = new_pal;
+        // The model came back through serde, which doesn't fill: the references it holds name
+        // the new palette's entries and have to be resolved again.
+        crate::theme::fill::load(&mut out);
         Ok(out)
     }
 }

@@ -28,6 +28,8 @@ pub enum NoteKind {
     Trimmed { count: usize, kept: usize },
     /// The number isn't finite (`nan`, `inf`): the key keeps its default.
     NotFinite,
+    /// The key names a `[palette]` entry the theme hasn't got: it keeps nothing.
+    UnknownName { name: String },
     /// The text was `bytes` long: its first `kept` bytes are used and saved.
     Cut { bytes: usize, kept: usize },
 }
@@ -56,6 +58,10 @@ impl ThemeFile {
                 out.push(Note { key, kind: NoteKind::Unread { reason: u.reason.clone() } });
             }
         }
+        for name in self.palette.extra.keys().filter(|n| !super::is_entry_name(n)) {
+            let reason = "a palette name a key can ask for holds letters, numbers and “_”";
+            out.push(Note { key: format!("[palette] {name}"), kind: NoteKind::Unused { reason } });
+        }
         for (coll, art) in &self.collection_art {
             for kind in crate::theme::console_art::ArtKind::ALL {
                 let Some(v) = art.get(kind.name()).filter(|v| v.contains('{')) else { continue };
@@ -81,13 +87,12 @@ impl ThemeFile {
 
     /// Every element of every view, nested ones included, with its place as notes name it.
     pub(super) fn each_element(&self, f: &mut dyn FnMut(&str, &Element)) {
-        fn walk(view: &str, parent: &str, els: &[Element], f: &mut dyn FnMut(&str, &Element)) {
+        fn walk(place: &str, els: &[Element], f: &mut dyn FnMut(&str, &Element)) {
             for (i, e) in els.iter().enumerate() {
-                let own = if e.common().id.is_empty() { format!("#{i}") } else { e.common().id.clone() };
-                let at = if parent.is_empty() { own } else { format!("{parent}/{own}") };
-                f(&format!("[{view}] {at}"), e);
-                walk(view, &at, e.children(), f);
-                walk(view, &at, &e.common().item_elements, f);
+                let at = element_place(place, i, &e.common().id);
+                f(&at, e);
+                walk(&at, e.children(), f);
+                walk(&at, &e.common().item_elements, f);
             }
         }
         let views: [(&str, Option<&View>); 4] = [
@@ -98,15 +103,23 @@ impl ThemeFile {
         ];
         for (name, view) in views {
             if let Some(v) = view {
-                walk(name, "", &v.elements, f);
+                walk(&format!("[{name}] "), &v.elements, f);
             }
         }
         for part in super::DeskPart::ALL {
             if let Some(v) = self.desktop.views.get(part) {
-                walk(&format!("desktop.views.{}", part.key()), "", &v.elements, f);
+                walk(&format!("[desktop.views.{}] ", part.key()), &v.elements, f);
             }
         }
     }
+}
+
+/// Where an element is, as a note names it: its view and its id (its position, `#2`, when it
+/// has none), after its parent's (`[games] info/title`). `place` is the view's (`[games] `,
+/// with the separator) or its parent's.
+pub(crate) fn element_place(place: &str, i: usize, id: &str) -> String {
+    let own = if id.is_empty() { format!("#{i}") } else { id.to_string() };
+    if place.ends_with(' ') { format!("{place}{own}") } else { format!("{place}/{own}") }
 }
 
 /// The keys of `e` this Lodestar reads but draws as something else, and what it draws.

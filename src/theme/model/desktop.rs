@@ -118,6 +118,13 @@ impl DesktopViews {
             DeskView::Broken { .. } => None,
         }
     }
+
+    pub fn get_mut(&mut self, part: DeskPart) -> Option<&mut View> {
+        match self.parts.get_mut(&part)? {
+            DeskView::Ok(v) => Some(v),
+            DeskView::Broken { .. } => None,
+        }
+    }
 }
 
 impl DesktopViews {

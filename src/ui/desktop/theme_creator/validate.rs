@@ -161,6 +161,10 @@ pub fn note_finding(note: &Note) -> Finding {
         NoteKind::NotFinite => {
             (Level::Warning, format!("{key} isn't a number Lodestar can draw: its default is used."))
         }
+        NoteKind::UnknownName { name } => (
+            Level::Problem,
+            format!("{key} names “{name}”, which the theme's [palette] hasn't got: nothing is drawn for it."),
+        ),
         NoteKind::Cut { bytes, kept } => (
             Level::Warning,
             format!("{key} is {} KB long: Lodestar uses its first {} KB, and saves those.", bytes >> 10, kept >> 10),

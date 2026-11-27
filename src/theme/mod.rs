@@ -5,6 +5,7 @@
 pub mod builtin;
 pub mod catalog;
 pub mod console_art;
+pub mod fill;
 pub mod folders;
 pub mod fonts;
 pub mod identities;
