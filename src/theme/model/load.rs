@@ -133,12 +133,18 @@ impl ThemeFile {
 
     /// `deserialize_table`, with a note for each value held to its range or filled on the way.
     pub fn read(t: &Table) -> anyhow::Result<(ThemeFile, Vec<super::Note>)> {
-        check_depth(t)?;
-        let mut t = upgraded(t);
-        let mut notes = super::limits::hold(&mut t);
-        let mut file = ThemeFile::from_root(t);
+        let (mut file, mut notes) = ThemeFile::read_held(t)?;
         notes.extend(crate::theme::fill::load(&mut file));
         Ok((file, notes))
+    }
+
+    /// `read` up to the fill: the model with its values held to their ranges, a note for each,
+    /// and its references not filled yet.
+    pub fn read_held(t: &Table) -> anyhow::Result<(ThemeFile, Vec<super::Note>)> {
+        check_depth(t)?;
+        let mut t = upgraded(t);
+        let notes = super::limits::hold(&mut t);
+        Ok((ThemeFile::from_root(t), notes))
     }
 
     /// Read a table of the current format.

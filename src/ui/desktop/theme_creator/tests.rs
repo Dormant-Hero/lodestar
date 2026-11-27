@@ -1407,6 +1407,13 @@ fn the_check_page_names_the_palette_names_the_theme_holds_now() {
     fix(&mut d, 1, "backgroud");
     assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
     assert!(unknown(&d)[0].contains("backgroud"));
+    // Undo and redo show the theme each step puts back.
+    assert!(d.undo());
+    assert!(unknown(&d).is_empty(), "{:?}", unknown(&d));
+    assert!(d.undo());
+    assert!(unknown(&d)[0].contains("acent"), "{:?}", unknown(&d));
+    assert!(d.redo() && d.redo());
+    assert!(unknown(&d)[0].contains("backgroud"), "{:?}", unknown(&d));
 }
 
 #[test]
