@@ -39,13 +39,12 @@ background = "#1b1e24"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.022
 opacity = 0.6
-fade = 0.45
+fade_ms = 450
 
 [[collections.elements]]
 type = "rect"
@@ -122,8 +121,7 @@ selected_position = 0.5
 item_align = 0.5
 selected_scale = 1.16
 unselected_opacity = 0.5
-item_image = "{collection.hero}"
-item_fallbacks = ["{collection.banner}", "{collection.cover}"]
+item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "bold", font_size = 0.038, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
@@ -150,13 +148,12 @@ background = "#1b1e24"
 [[games.elements]]
 type = "image"
 name = "backdrop"
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.025
 opacity = 0.5
-fade = 0.35
+fade_ms = 350
 
 [[games.elements]]
 type = "image"
@@ -167,7 +164,7 @@ size = [1.0, 0.7]
 fit = "cover"
 opacity = 0.95
 mask = [0.0, 0.0, 0.0, 0.5]
-fade = 0.3
+fade_ms = 300
 
 [[games.elements]]
 type = "rect"
@@ -231,7 +228,7 @@ pos = [0.045, 0.335]
 origin = [0.0, 1.0]
 size = [0.36, 0.2]
 fit = "contain"
-fade = 0.25
+fade_ms = 250
 
 [[games.elements]]
 type = "text"

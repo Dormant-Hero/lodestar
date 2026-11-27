@@ -41,13 +41,12 @@ background = "#0f1115"
 [[home.elements]]
 type = "image"
 name = "backdrop"
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.018
 opacity = 0.55
-fade = 0.35
+fade_ms = 350
 
 # The selected game's artwork, sharp, top right, fading into the page (a game without any
 # gets a wash in its console's colour with the console's outline instead of an empty corner).
@@ -62,7 +61,7 @@ origin = [1.0, 0.0]
 size = [0.72, 0.66]
 fit = "cover"
 mask = [0.45, 0.0, 0.0, 0.45]
-fade = 0.3
+fade_ms = 300
 
 [[home.elements]]
 type = "rect"
@@ -141,7 +140,7 @@ pos = [0.19, 0.3]
 origin = [0.0, 1.0]
 size = [0.3, 0.17]
 fit = "contain"
-fade = 0.25
+fade_ms = 250
 
 [[home.elements]]
 type = "text"
@@ -241,13 +240,12 @@ background = "#0f1115"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.022
 opacity = 0.4
-fade = 0.45
+fade_ms = 450
 
 [[collections.elements]]
 type = "rect"
@@ -329,8 +327,7 @@ size = [0.775, 0.68]
 columns = 4
 item_aspect = 0.5625
 spacing = 0.024
-item_image = "{collection.hero}"
-item_fallbacks = ["{collection.banner}", "{collection.cover}"]
+item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "bold", font_size = 0.025, color = "#f1f3f7" }
 item_subtext = "{collection.countlabel}"
@@ -360,13 +357,12 @@ background = "#0f1115"
 [[games.elements]]
 type = "image"
 name = "backdrop"
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.022
 opacity = 0.35
-fade = 0.35
+fade_ms = 350
 
 [[games.elements]]
 type = "rect"

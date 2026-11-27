@@ -59,13 +59,12 @@ color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 type = "image"
 name = "pn_backdrop"
 z = -1
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.02
 opacity = 0.12
-fade = 0.4
+fade_ms = 400
 
 [[collections.elements]]
 type = "rect"
@@ -132,8 +131,7 @@ size = [0.8958, 0.735]
 columns = 4
 item_aspect = 0.5625
 spacing = 0.026
-item_image = "{collection.hero}"
-item_fallbacks = ["{collection.banner}", "{collection.cover}"]
+item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "semibold", font_size = 0.026, color = "#ebebeb" }
 item_subtext = "{collection.countlabel}"
@@ -291,11 +289,10 @@ type = "image"
 name = "pn_picture"
 z = -1
 placeholder = true
-path = "{art.hero}"
-fallbacks = ["{art.banner}"]
+path = ["{art.hero}", "{art.banner}"]
 size = [1.0, 1.0]
 fit = "cover"
-fade = 0.3
+fade_ms = 300
 
 [[details.elements]]
 type = "rect"

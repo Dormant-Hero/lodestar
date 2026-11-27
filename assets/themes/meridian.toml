@@ -42,11 +42,10 @@ background = "#0d1016"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.art.hero}"
-fallbacks = ["{collection.hero}", "{collection.cover}"]
+path = ["{collection.art.hero}", "{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
-fade = 0.4
+fade_ms = 400
 
 # Game artwork stands in for collections without console art: keep it calm.
 [[collections.elements]]
@@ -104,7 +103,7 @@ pos = [0.05, 0.42]
 origin = [0.0, 1.0]
 size = [0.0, 0.15]
 fit = "contain"
-fade = 0.3
+fade_ms = 300
 
 [[collections.elements]]
 type = "text"
@@ -144,8 +143,7 @@ item_align = 0.5
 selected_scale = 1.18
 unselected_opacity = 0.85
 saturation = 0.85
-item_image = "{collection.art.card}"
-item_fallbacks = ["{collection.cover}"]
+item_image = ["{collection.art.card}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "title", font_size = 0.026, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
@@ -172,12 +170,11 @@ background = "#0d1016"
 [[games.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.art.hero}"
-fallbacks = ["{game.consoleart.hero}"]
+path = ["{collection.art.hero}", "{game.consoleart.hero}"]
 size = [1.0, 1.0]
 fit = "cover"
 opacity = 0.75
-fade = 0.4
+fade_ms = 400
 
 [[games.elements]]
 type = "rect"
@@ -265,14 +262,13 @@ type = "image"
 name = "art"
 z = 3
 placeholder = true
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 pos = [0.505, 0.15]
 size = [0.445, 0.40]
 fit = "cover"
 corner_radius = 0.016
 mask = [0.0, 0.0, 0.0, 0.35]
-fade = 0.3
+fade_ms = 300
 
 [[games.elements]]
 type = "image"
@@ -283,7 +279,7 @@ pos = [0.525, 0.53]
 origin = [0.0, 1.0]
 size = [0.22, 0.12]
 fit = "contain"
-fade = 0.25
+fade_ms = 250
 
 [[games.elements]]
 type = "text"

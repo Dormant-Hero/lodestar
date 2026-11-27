@@ -42,13 +42,12 @@ background = "#101319"
 [[collections.elements]]
 type = "image"
 name = "wash"
-path = "{collection.art.hero}"
-fallbacks = ["{collection.hero}", "{collection.cover}"]
+path = ["{collection.art.hero}", "{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.03
 opacity = 0.55
-fade = 0.5
+fade_ms = 500
 
 [[collections.elements]]
 type = "rect"
@@ -105,8 +104,7 @@ size = [0.9, 0.72]
 columns = 6
 item_aspect = 1.3333
 spacing = 0.026
-item_image = "{collection.art.card}"
-item_fallbacks = ["{collection.cover}"]
+item_image = ["{collection.art.card}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "title", font_size = 0.026, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
@@ -144,13 +142,12 @@ background = "#101319"
 [[games.elements]]
 type = "image"
 name = "wash"
-path = "{collection.art.hero}"
-fallbacks = ["{art.hero}"]
+path = ["{collection.art.hero}", "{art.hero}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.03
 opacity = 0.45
-fade = 0.5
+fade_ms = 500
 
 [[games.elements]]
 type = "rect"

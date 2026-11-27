@@ -37,13 +37,12 @@ background = "#121316"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.03
 opacity = 0.16
-fade = 0.4
+fade_ms = 400
 
 [[collections.elements]]
 type = "text"
@@ -190,8 +189,7 @@ color = "#e8a33d55"
 type = "image"
 name = "strip_icon"
 z = 5
-path = "{art.icon}"
-fallbacks = ["{art.cover}"]
+path = ["{art.icon}", "{art.cover}"]
 pos = [0.03, 0.9525]
 origin = [0.0, 0.5]
 size = [0.0, 0.056]

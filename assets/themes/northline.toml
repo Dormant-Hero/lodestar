@@ -94,15 +94,14 @@ corner_radius = 0.012
 type = "image"
 name = "card"
 z = 3
-path = "{collection.art.card}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.art.card}", "{collection.cover}"]
 fallback_text = "{collection.name}"
 pos = [0.69, 0.53]
 origin = [0.5, 0.5]
 size = [0.0, 0.66]
 fit = "contain"
 corner_radius = 0.018
-fade = 0.3
+fade_ms = 300
 
 [[collections.elements]]
 type = "text"
@@ -178,13 +177,12 @@ type = "image"
 name = "cover"
 z = 4
 placeholder = true
-path = "{art.cover}"
-fallbacks = ["{art.hero}"]
+path = ["{art.cover}", "{art.hero}"]
 pos = [0.53, 0.2]
 size = [0.17, 0.45]
 fit = "cover"
 corner_radius = 0.012
-fade = 0.25
+fade_ms = 250
 
 # Name, then the facts right under it (a stack: a short name leaves no gap).
 [[games.elements]]

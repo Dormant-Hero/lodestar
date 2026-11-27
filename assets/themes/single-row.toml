@@ -51,11 +51,10 @@ type = "image"
 name = "pn_picture"
 z = -1
 placeholder = true
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
-fade = 0.35
+fade_ms = 350
 
 [[home.elements]]
 type = "rect"
@@ -120,7 +119,7 @@ pos = [0.07, 0.4]
 origin = [0.0, 1.0]
 size = [0.32, 0.18]
 fit = "contain"
-fade = 0.25
+fade_ms = 250
 
 [[home.elements]]
 type = "text"
@@ -218,13 +217,12 @@ color = "#0c0f14"
 type = "image"
 name = "pn_picture"
 z = -1
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.02
 opacity = 0.35
-fade = 0.45
+fade_ms = 450
 
 [[collections.elements]]
 type = "rect"
@@ -292,8 +290,7 @@ size = [0.895, 0.66]
 columns = 4
 item_aspect = 0.5625
 spacing = 0.024
-item_image = "{collection.hero}"
-item_fallbacks = ["{collection.banner}", "{collection.cover}"]
+item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "bold", font_size = 0.025, color = "#f2f4f8" }
 item_subtext = "{collection.countlabel}"
@@ -330,13 +327,12 @@ color = "#0c0f14"
 type = "image"
 name = "pn_picture"
 z = -1
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.02
 opacity = 0.3
-fade = 0.35
+fade_ms = 350
 
 [[games.elements]]
 type = "rect"
