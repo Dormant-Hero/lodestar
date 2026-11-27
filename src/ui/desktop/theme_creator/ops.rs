@@ -863,6 +863,14 @@ pub fn in_layer(base: &Element, patch: Option<&toml::Table>, palette: &Palette) 
     Ok(e)
 }
 
+/// The element `e` of view `kind` as the inspector and the element list show it in `layer`
+/// (`in_layer`): the theme's own where the layer has no patch for it, or one that can't be laid
+/// over it.
+pub fn shown_in_layer(file: &ThemeFile, layer: &Layer, kind: ViewKind, e: &Element) -> Element {
+    let patch = layer.set(file).and_then(|o| tables(o, kind).get(&e.common().id));
+    in_layer(e, patch, &file.palette).unwrap_or_else(|_| e.clone())
+}
+
 /// Change the element `p` of view `kind` for `layer` only: `f` edits the element as that
 /// layer shows it, and the difference from the theme's own element is stored as the layer's
 /// patch for it (by id: an element without one is given one first). Returns the settings the

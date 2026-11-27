@@ -1346,6 +1346,14 @@ fn a_value_typed_into_a_palette_reference_is_kept_in_every_layer() {
         let patch = &ops::tables(layer.set(&f).unwrap(), ViewKind::Games)["title"];
         assert!(!patch.contains_key("background") && !patch.contains_key("padding"), "{layer:?}: {patch:?}");
         assert_eq!(patch["opacity"].as_float(), Some(0.5));
+
+        // The inspector and the element list show the element as the layer draws it.
+        let shown = ops::shown_in_layer(&f, &layer, ViewKind::Games, &f.games.elements[0]);
+        let Element::Text { style, background, common, .. } = &shown else { panic!("{shown:?}") };
+        assert_eq!((style.color.get(), common.opacity.get()), (red, 0.5), "{layer:?}");
+        assert_eq!(background.as_ref().map(Brush::average), Some(accent), "{layer:?}");
+        assert_eq!(common.padding.as_ref().map(|p| p.left.get()), Some(0.02), "{layer:?}");
+        assert_eq!(ops::shown_in_layer(&f, &Layer::Base, ViewKind::Games, &f.games.elements[0]), f.games.elements[0]);
     }
 }
 

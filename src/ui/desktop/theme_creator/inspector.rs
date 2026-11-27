@@ -1065,8 +1065,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     };
     // The element as the current layer has it.
-    let patch = d.layer.set(&doc.file).and_then(|o| ops::tables(o, d.view).get(&base_top.common().id)).cloned();
-    let shown_top = ops::in_layer(base_top, patch.as_ref(), &doc.file.palette).unwrap_or_else(|_| base_top.clone());
+    let patched = d.layer.set(&doc.file).is_some_and(|o| ops::tables(o, d.view).contains_key(&base_top.common().id));
+    let shown_top = ops::shown_in_layer(&doc.file, &d.layer, d.view, base_top);
     let sub = ElPath { top: 0, sub: p.sub.clone() };
     let Some(shown) = ops::get(std::slice::from_ref(&shown_top), &sub).cloned() else {
         d.sel = None;
@@ -1145,7 +1145,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                 ui.checkbox(&mut el.common_mut().visible, "Shown");
             });
         }
-        if let Some(_t) = &patch {
+        if patched {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("● Changed for {}", super::preview::layer_label(&d.layer, st)))
@@ -1206,7 +1206,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         });
     }
     // Patch reset.
-    if patch.is_some()
+    if patched
         && !nested
         && ui.button(format!("Undo the changes for {}", super::preview::layer_label(&d.layer, st))).clicked()
         && let Some(doc) = d.doc.as_mut()

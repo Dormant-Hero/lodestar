@@ -214,16 +214,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(view) = doc.file.view(d.view) else { return };
     // In a layer, show the elements as that layer has them (hidden ones dimmed).
-    let shown: Vec<Element> = match d.layer.set(&doc.file) {
-        Some(o) => {
-            let t = ops::tables(o, d.view);
-            view.elements
-                .iter()
-                .map(|e| ops::in_layer(e, t.get(&e.common().id), &doc.file.palette).unwrap_or_else(|_| e.clone()))
-                .collect()
-        }
-        None => view.elements.clone(),
-    };
+    let shown: Vec<Element> =
+        view.elements.iter().map(|e| ops::shown_in_layer(&doc.file, &d.layer, d.view, e)).collect();
     let patched: Vec<bool> = match d.layer.set(&doc.file) {
         Some(o) => view.elements.iter().map(|e| ops::tables(o, d.view).contains_key(&e.common().id)).collect(),
         None => vec![false; shown.len()],
