@@ -467,7 +467,7 @@ impl Renderer {
         }
         let sh = f.sh();
         let sel = f.scene.selected.min(n - 1);
-        let cols = (*columns).max(1) as usize;
+        let cols = columns.count();
         let g = spacing * sh;
         let s_scale = focus_scale(common, *selected_scale);
         let iw0 = ((r.width() - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);

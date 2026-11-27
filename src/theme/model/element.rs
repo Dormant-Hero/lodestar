@@ -151,8 +151,8 @@ pub enum Element {
         #[serde(flatten)]
         common: Common,
         /// Columns; rows follow from `item_aspect` and the box height.
-        #[serde(default = "default_columns")]
-        columns: u32,
+        #[serde(default)]
+        columns: Columns,
         /// Item height / width.
         #[serde(default = "default_item_aspect")]
         item_aspect: f32,
@@ -585,8 +585,53 @@ fn half() -> f32 {
 fn default_wheel_angle() -> f32 {
     12.0
 }
-fn default_columns() -> u32 {
-    6
+/// A grid's columns: a number, or `"fit"`, as many as its items' size leaves room for. That is
+/// worked out by a later version; until then `"fit"` lays out the default number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Columns {
+    Count(u32),
+    Fit,
+}
+
+impl Serialize for Columns {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Columns::Count(n) => n.serialize(s),
+            Columns::Fit => "fit".serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Columns {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "a number of columns or \"fit\"")]
+        enum Form {
+            Count(u32),
+            Word(String),
+        }
+        match Form::deserialize(d)? {
+            Form::Count(n) => Ok(Columns::Count(n)),
+            Form::Word(w) if w == "fit" => Ok(Columns::Fit),
+            Form::Word(w) => Err(serde::de::Error::custom(format!("“{w}” isn't a number of columns or \"fit\""))),
+        }
+    }
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        Columns::Count(6)
+    }
+}
+
+impl Columns {
+    /// The number laid out.
+    pub fn count(self) -> usize {
+        match self {
+            Columns::Count(n) => n.max(1) as usize,
+            Columns::Fit => Columns::default().count(),
+        }
+    }
 }
 fn default_item_aspect() -> f32 {
     1.5

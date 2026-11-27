@@ -398,6 +398,21 @@ fn a_selector_colour_is_a_colour_or_a_gradient() {
 }
 
 #[test]
+fn grid_columns_are_a_number_or_fit() {
+    use crate::theme::model::Columns;
+    let columns = |v: &str| {
+        let t = ThemeFile::parse(&format!("[[games.elements]]\ntype = \"grid\"\ncolumns = {v}\n")).unwrap();
+        let Element::Grid { columns, common, .. } = &t.games.elements[0] else { panic!() };
+        assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t, "{v}");
+        (*columns, common.unread.is_empty())
+    };
+    assert_eq!(columns("4"), (Columns::Count(4), true));
+    assert_eq!(columns("\"fit\""), (Columns::Fit, true));
+    assert_eq!((Columns::Count(4).count(), Columns::Fit.count()), (4, 6));
+    assert!(!columns("\"wide\"").1, "another word is a value that can't be read");
+}
+
+#[test]
 fn children_of_the_wrong_shape_are_one_unread_key() {
     let src = "[[games.elements]]\ntype = \"stack\"\nchildren = 5\n\n[[games.elements]]\ntype = \"grid\"\nitem_elements = [1]\n";
     let t = ThemeFile::parse(src).unwrap();

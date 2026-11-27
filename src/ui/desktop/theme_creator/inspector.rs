@@ -771,7 +771,12 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             ..
         } => {
             heading(ui, "Grid", pal);
-            row(ui, "Columns", pal, |ui| ui.add(egui::DragValue::new(columns).range(1..=20)));
+            row(ui, "Columns", pal, |ui| {
+                let mut n = columns.count();
+                if ui.add(egui::DragValue::new(&mut n).range(1..=20)).changed() {
+                    *columns = Columns::Count(n as u32);
+                }
+            });
             row(ui, "Item shape", pal, |ui| {
                 ui.add(egui::DragValue::new(item_aspect).speed(0.01).range(0.2..=4.0).fixed_decimals(2))
                     .on_hover_text("Height ÷ width (1.5 = a cover)");

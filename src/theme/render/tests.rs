@@ -39,7 +39,7 @@ fn overrides_merge_and_cache() {
     let p = prepare_view(&file, ViewKind::Games, Some(&steam), None).unwrap();
     // Steam matches "steam" first; only that override applies.
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 7),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(7)),
         _ => panic!(),
     }
     assert_eq!(p.order, vec![0, 2, 1]);
@@ -56,12 +56,12 @@ fn overrides_merge_and_cache() {
     // Variant first, then collection override on top.
     let p = prepare_view(&file, ViewKind::Games, Some(&desktop), Some("big")).unwrap();
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 3),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(3)),
         _ => panic!(),
     }
     let p = prepare_view(&file, ViewKind::Games, Some(&steam), Some("big")).unwrap();
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 7),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(7)),
         _ => panic!(),
     }
     assert!(prepare_view(&file, ViewKind::Details, None, None).is_none());
@@ -90,7 +90,7 @@ columns = "lots"
     let all = Collection { kind: CollectionKind::All, name: "All".into() };
     let p = prepare_view(&file, ViewKind::Games, Some(&all), None).unwrap();
     match &p.view.elements[0] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 5),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(5)),
         _ => panic!(),
     }
 }

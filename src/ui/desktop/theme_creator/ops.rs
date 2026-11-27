@@ -497,7 +497,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 favorite_badge: games,
                 ..common([0.05, 0.2], [0.9, 0.72])
             },
-            columns: 6,
+            columns: Columns::Count(6),
             item_aspect: 1.5,
             spacing: 0.02,
             item_image: Chain::one(if games { "{art.cover}" } else { "{collection.cover}" }),

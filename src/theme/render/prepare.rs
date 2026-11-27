@@ -29,7 +29,7 @@ impl Prepared {
                 FocusInfo { kind: FocusKind::Carousel { vertical }, page: (visible_items.floor() as usize).max(1) }
             }
             Element::Grid { columns, item_aspect, spacing, show_labels, item_text_style, .. } => {
-                let cols = (*columns).max(1) as usize;
+                let cols = columns.count();
                 let (sw, sh) = (screen.width(), screen.height());
                 let g = spacing * sh;
                 let iw = ((c.size[0] * sw - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);
