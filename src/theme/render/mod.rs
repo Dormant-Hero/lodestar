@@ -691,7 +691,7 @@ impl Renderer {
                     rest,
                     *fit,
                     tint.as_ref(),
-                    *tile,
+                    tile.is_some(),
                     common.radius().unwrap_or(0.0),
                     overlay.as_ref(),
                     ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },

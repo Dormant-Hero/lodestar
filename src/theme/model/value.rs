@@ -5,6 +5,7 @@
 //! * `Corners`: a radius at each corner (`corner_radius`): one number for all four, or
 //!   `[top_left, top_right, bottom_right, bottom_left]`.
 //! * `Chain`: where a picture comes from (`path`): one path, or several tried in order.
+//! * `Tile`: a picture repeated over its box (`tile`): `true`, or a size and an anchor.
 
 use serde::Deserialize;
 use serde::de::{self, SeqAccess, Visitor};
@@ -177,6 +178,45 @@ impl<'de> serde::Deserialize<'de> for Chain {
     }
 }
 
+/// A picture repeated to fill its box: `true` (at its natural size, from the top left), or
+/// `{ size = [w, h], anchor = [x, y] }`. A size or anchor is drawn by a later version: until
+/// then the table form is drawn as `true`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<[f32; 2]>,
+}
+
+/// `tile` as a field: `true` / `false` or the table (`#[serde(with = "tile")]`).
+pub mod tile {
+    use super::Tile;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &Option<Tile>, s: S) -> Result<S::Ok, S::Error> {
+        match t {
+            None => false.serialize(s),
+            Some(t) if *t == Tile::default() => true.serialize(s),
+            Some(t) => t.serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Tile>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "true, false or { size = [w, h], anchor = [x, y] }")]
+        enum Form {
+            On(bool),
+            Table(Tile),
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::On(on) => on.then(Tile::default),
+            Form::Table(t) => Some(t),
+        })
+    }
+}
+
 /// Four numbers as the shortest value that reads back the same: one number when they agree.
 fn write_four<S: Serializer>(v: [f32; 4], s: S) -> Result<S::Ok, S::Error> {
     if v.iter().all(|x| x.to_bits() == v[0].to_bits()) { v[0].serialize(s) } else { v.serialize(s) }
@@ -279,6 +319,26 @@ mod tests {
         c.set_video(Some("w.mp4".into()));
         c.set_rest(vec![]);
         assert_eq!(c.0, ["video:w.mp4", "x.png"]);
+    }
+
+    #[test]
+    fn a_tile_is_true_or_a_size_and_an_anchor() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct I {
+            #[serde(default, with = "tile")]
+            tile: Option<Tile>,
+        }
+        let read = |v: &str| toml::from_str::<I>(&format!("tile = {v}")).map(|i| i.tile);
+        assert_eq!(read("true").unwrap(), Some(Tile::default()));
+        assert_eq!(read("false").unwrap(), None);
+        let sized = read("{ size = [64, 32], anchor = [0.5, 1] }").unwrap().unwrap();
+        assert_eq!((sized.size, sized.anchor), (Some([64.0, 32.0]), Some([0.5, 1.0])));
+        assert!(read("{ glow = 1 }").unwrap_err().message().contains("true, false or {"));
+        for t in [None, Some(Tile::default()), Some(sized)] {
+            let text = toml::to_string(&I { tile: t }).unwrap();
+            assert_eq!(toml::from_str::<I>(&text).unwrap().tile, t, "{text}");
+        }
+        assert_eq!(toml::to_string(&I { tile: Some(Tile::default()) }).unwrap(), "tile = true\n");
     }
 
     #[test]

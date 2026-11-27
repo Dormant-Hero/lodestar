@@ -575,7 +575,12 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.3));
             row(ui, "Tint", pal, |ui| widgets::opt_brush(ui, tint, Color::WHITE, ed.palette, pal));
-            row(ui, "Repeat", pal, |ui| ui.checkbox(tile, "tile it"));
+            row(ui, "Repeat", pal, |ui| {
+                let mut on = tile.is_some();
+                if ui.checkbox(&mut on, "tile it").changed() {
+                    *tile = on.then(Tile::default);
+                }
+            });
             row(ui, "Blur", pal, |ui| pct(ui, &mut common.blur, 0.0..=0.1));
             row(ui, "Brightness", pal, |ui| {
                 ui.add(egui::Slider::new(&mut common.brightness, -2.0..=2.0).fixed_decimals(2))

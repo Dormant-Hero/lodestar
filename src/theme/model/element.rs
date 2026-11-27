@@ -3,7 +3,7 @@
 
 use super::{
     Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Shadow, Sides,
-    StackAlign, TextStyle, is_false, is_zero,
+    StackAlign, TextStyle, Tile, is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,9 +27,9 @@ pub enum Element {
         /// changing tint leaves out the edge `mask`.
         #[serde(default)]
         tint: Option<Brush>,
-        /// Repeat the image to fill the box at its natural size.
-        #[serde(default)]
-        tile: bool,
+        /// Repeat the picture to fill the box (`Tile`).
+        #[serde(default, with = "super::value::tile")]
+        tile: Option<Tile>,
         /// Laid over the picture (a gradient, usually, to make text over it readable).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         overlay: Option<Brush>,
