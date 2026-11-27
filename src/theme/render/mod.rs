@@ -29,7 +29,7 @@ mod video;
 pub use bind::{Binder, CollectionItem};
 pub use rows::{pick_rows, rail_entries};
 pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
-// Public: merge_table, merge_element, prepare_view.
+// Public: merge_element, prepare_view.
 pub use prepare::*;
 
 use crate::images::{Adjust, ImageCache, ImgSize};

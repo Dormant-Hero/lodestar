@@ -47,18 +47,6 @@ impl Prepared {
     }
 }
 
-/// Merge `patch` over `base` recursively (tables merge, everything else replaces).
-pub fn merge_table(base: &mut toml::Table, patch: &toml::Table) {
-    for (k, v) in patch {
-        match (base.get_mut(k), v) {
-            (Some(toml::Value::Table(b)), toml::Value::Table(p)) => merge_table(b, p),
-            _ => {
-                base.insert(k.clone(), v.clone());
-            }
-        }
-    }
-}
-
 /// Apply a partial table to an element (serialize → merge → deserialize). A patch value that
 /// can't be read is left out, so the element keeps its own value for that key.
 pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Element> {

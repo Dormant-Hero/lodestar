@@ -726,6 +726,18 @@ pub struct CollectionOverride {
 }
 lenient_section!(CollectionOverride);
 
+/// Merge `patch` over `base` recursively (tables merge, everything else replaces).
+pub fn merge_table(base: &mut toml::Table, patch: &toml::Table) {
+    for (k, v) in patch {
+        match (base.get_mut(k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(p)) => merge_table(b, p),
+            _ => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
 /// A theme's own pictures for one collection, replacing Lodestar's console artwork in the
 /// `{collection.art.*}` / `{game.consoleart.*}` bindings. Keyed in `ThemeFile::collection_art`
 /// by the collection key ("all", "favorites", "recent", "installed", "controller", "pc", a store
