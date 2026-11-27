@@ -452,10 +452,10 @@ pub struct Common {
     /// height.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<Sides>,
-    /// Image: cross-fade seconds when the resolved path changes. Default: 0.25 s for paths
-    /// with bindings, 0 for fixed paths.
+    /// Image: how long the cross-fade takes when the resolved path changes, in milliseconds.
+    /// Default: 250 for paths with bindings, 0 for fixed paths.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fade: Option<f32>,
+    pub fade_ms: Option<u32>,
     /// Image / rect: `gradient` runs left → right instead of top → bottom.
     #[serde(skip_serializing_if = "is_false")]
     pub gradient_horizontal: bool,
@@ -649,7 +649,7 @@ impl Default for Common {
             item_subtext: None,
             blur: 0.0,
             padding: None,
-            fade: None,
+            fade_ms: None,
             gradient_horizontal: false,
             item_caption: None,
             chips: false,

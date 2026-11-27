@@ -574,7 +574,12 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             if fade_edges != common.mask.unwrap_or([0.0; 4]) {
                 common.mask = (fade_edges != [0.0; 4]).then_some(fade_edges);
             }
-            row(ui, "Cross-fade", pal, |ui| widgets::opt_num(ui, &mut common.fade, 0.3, false, 0.0..=3.0, pal));
+            row(ui, "Cross-fade", pal, |ui| {
+                let mut secs = common.fade_ms.map(|ms| ms as f32 / 1000.0);
+                if widgets::opt_num(ui, &mut secs, 0.3, false, 0.0..=3.0, pal) {
+                    common.fade_ms = secs.map(|s| (s * 1000.0).round() as u32);
+                }
+            });
             let mut g = gradient.is_some();
             row(ui, "Shade over it", pal, |ui| {
                 if ui.checkbox(&mut g, "").changed() {

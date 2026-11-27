@@ -314,6 +314,22 @@ fn every_list_calls_the_card_behind_its_items_item_background() {
 }
 
 #[test]
+fn a_cross_fade_in_seconds_is_written_in_milliseconds() {
+    for (was, ms) in [("0.25", Some(250)), ("0.3337", Some(334)), ("1", Some(1000)), ("0", Some(0)), ("\"slow\"", None)]
+    {
+        let t = upgraded(&format!("[[games.elements]]\ntype = \"image\"\nfade = {was}\n"));
+        let e = &t["games"]["elements"][0];
+        assert_eq!(e.get("fade_ms").and_then(Value::as_integer), ms, "{was}");
+        assert_eq!(e.get("fade").is_some(), ms.is_none(), "{was}");
+    }
+    // Both: the seconds were written over a base in milliseconds.
+    let f = ThemeFile::parse("[[games.elements]]\ntype = \"image\"\nfade_ms = 900\nfade = 0.25\n").unwrap();
+    assert_eq!(f.games.elements[0].common().fade_ms, Some(250));
+    let f = ThemeFile::parse("[[games.elements]]\ntype = \"image\"\n").unwrap();
+    assert_eq!(f.games.elements[0].common().fade_ms, None, "unset keeps the kind's default");
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

@@ -16,6 +16,7 @@
 //!   too, that one was drawn and is kept. `[desktop] rows.radius` is `rows.corner_radius`.
 //! * A text list's `margin` is `item_padding`, the badges' `badge_gap`: `margin` is the room
 //!   kept around any element. A list's `item_fill` is `item_background`, as on grids.
+//! * An image's `fade` in seconds is `fade_ms`, in milliseconds.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -89,6 +90,7 @@ pub fn upgrade(t: &mut Table) {
         two_entry_padding(e);
         one_corner_radius(e);
         rename(e, "item_fill", "item_background");
+        seconds_to_ms(e, "fade", "fade_ms");
         match e.get("type").and_then(Value::as_str) {
             Some("textlist") => rename(e, "margin", "item_padding"),
             Some("badges") => rename(e, "margin", "badge_gap"),
@@ -181,6 +183,19 @@ fn two_entry_padding(t: &mut Table) {
     {
         *a = vec![a[0].clone(), a[1].clone(), a[0].clone(), a[1].clone()];
     }
+}
+
+/// `old` seconds → `new` milliseconds, a whole number. A value that is no number is left to be
+/// named as one that can't be read.
+fn seconds_to_ms(t: &mut Table, old: &str, new: &str) {
+    let secs = match t.get(old) {
+        Some(Value::Float(s)) => *s,
+        Some(Value::Integer(s)) => *s as f64,
+        _ => return,
+    };
+    t.remove(old);
+    let ms = (secs * 1000.0).round();
+    t.insert(new.into(), Value::Integer(if ms.is_finite() { ms.clamp(0.0, u32::MAX as f64) as i64 } else { 0 }));
 }
 
 /// Kinds whose corners came from their own `corner_radius`; the others' came from `radius`.

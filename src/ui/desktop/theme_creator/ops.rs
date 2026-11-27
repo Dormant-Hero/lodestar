@@ -330,7 +330,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
     let title_text = if games { "{game.name}" } else { "{collection.name}" };
     match kind {
         Kind::Backdrop => Element::Image {
-            common: Common { z: 0.0, blur: 0.02, opacity: 0.6, fade: Some(0.35), ..common([0.0, 0.0], [1.0, 1.0]) },
+            common: Common { z: 0.0, blur: 0.02, opacity: 0.6, fade_ms: Some(350), ..common([0.0, 0.0], [1.0, 1.0]) },
             path: art.into(),
             fallbacks: vec![cover.into()],
             fit: Fit::Cover,

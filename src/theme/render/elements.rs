@@ -109,7 +109,7 @@ impl Renderer {
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
         let bound = path.contains('{') || fallbacks.iter().any(|p| p.contains('{'));
-        let fade_secs = common.fade.unwrap_or(if bound { 0.25 } else { 0.0 }).max(0.0) as f64;
+        let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
         let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));
         let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
