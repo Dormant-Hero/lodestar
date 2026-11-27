@@ -172,15 +172,6 @@ impl Source {
             Source::Romm => "RomM",
         }
     }
-
-    /// The name a source was shown under before it was renamed, for themes that still look it up
-    /// by that name (a `Desktop.png` logo, `{game.source} == Desktop`).
-    pub fn former_name(self) -> Option<&'static str> {
-        match self {
-            Source::Desktop => Some("Desktop"),
-            _ => None,
-        }
-    }
 }
 
 /// How to start a game.
