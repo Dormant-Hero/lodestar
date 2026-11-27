@@ -41,7 +41,7 @@ name = "band"
 z = 1
 pos = [0.0, 0.36]
 size = [1.0, 0.26]
-gradient = ["#1d242d", "#181e25"]
+color = { stops = [["#1d242d", 0], ["#181e25", 1]] }
 
 [[collections.elements]]
 type = "rect"
@@ -83,7 +83,7 @@ unselected_opacity = 0.35
 item_image = "{collection.art.mark}"
 item_text = "{collection.name}"
 item_text_style = { font = "bold", font_size = 0.05, color = "#e3e8ee", uppercase = true, letter_spacing = 0.06 }
-item_fill = "#00000000"
+item_background = "#00000000"
 
 [[collections.elements]]
 type = "text"
@@ -199,7 +199,7 @@ pos = [0.51, 0.13]
 size = [0.465, 0.27]
 fit = "cover"
 corner_radius = 0.012
-gradient = ["#1b202700", "#1b2027ff"]
+overlay = { stops = [["#1b202700", 0], ["#1b2027ff", 1]] }
 
 [[games.elements]]
 type = "image"

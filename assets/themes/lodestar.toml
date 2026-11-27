@@ -52,15 +52,14 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#1b1e2480", "#1b1e24f5"]
+color = { stops = [["#1b1e2480", 0], ["#1b1e24f5", 1]] }
 
 [[collections.elements]]
 type = "rect"
 name = "scrim_left"
 z = 1
 size = [0.7, 1.0]
-gradient = ["#15171ccc", "#15171c00"]
-gradient_horizontal = true
+color = { stops = [["#15171ccc", 0], ["#15171c00", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "text"
@@ -131,7 +130,7 @@ item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
 corner_radius = 0.016
-item_fill = "#2b3039"
+item_background = "#2b3039"
 selected_border = "#69a2ff"
 
 [[collections.elements]]
@@ -175,8 +174,7 @@ type = "rect"
 name = "scrim_left"
 z = 2
 size = [0.68, 1.0]
-gradient = ["#16181df2", "#16181d00"]
-gradient_horizontal = true
+color = { stops = [["#16181df2", 0], ["#16181d00", 1]], angle = 0 }
 
 [[games.elements]]
 type = "rect"
@@ -184,7 +182,7 @@ name = "scrim_bottom"
 z = 2
 pos = [0.0, 0.55]
 size = [1.0, 0.45]
-gradient = ["#1b1e2400", "#1b1e24f0"]
+color = { stops = [["#1b1e2400", 0], ["#1b1e24f0", 1]] }
 
 # Keeps the header (collection name, clock) legible over bright artwork.
 [[games.elements]]
@@ -192,7 +190,7 @@ type = "rect"
 name = "scrim_top"
 z = 2
 size = [1.0, 0.16]
-gradient = ["#16181db0", "#16181d00"]
+color = { stops = [["#16181db0", 0], ["#16181d00", 1]] }
 
 [[games.elements]]
 type = "text"
@@ -311,7 +309,7 @@ item_fit = "cover"
 corner_radius = 0.009
 controller_badge = true
 favorite_badge = true
-item_fill = "#2b3039"
+item_background = "#2b3039"
 selected_border = "#69a2ff"
 
 [[games.elements]]

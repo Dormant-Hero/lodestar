@@ -55,7 +55,7 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#10131980", "#101319f0"]
+color = { stops = [["#10131980", 0], ["#101319f0", 1]] }
 
 [[collections.elements]]
 type = "text"
@@ -125,7 +125,7 @@ name = "fade_bottom"
 z = 5
 pos = [0.0, 0.86]
 size = [1.0, 0.14]
-gradient = ["#10131900", "#101319"]
+color = { stops = [["#10131900", 0], ["#101319", 1]] }
 
 [[collections.elements]]
 type = "helpbar"
@@ -157,7 +157,7 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#10131990", "#101319f2"]
+color = { stops = [["#10131990", 0], ["#101319f2", 1]] }
 
 [[games.elements]]
 type = "image"
@@ -217,7 +217,7 @@ name = "bar"
 z = 3
 pos = [0.0, 0.82]
 size = [1.0, 0.18]
-gradient = ["#10131900", "#101319f5"]
+color = { stops = [["#10131900", 0], ["#101319f5", 1]] }
 
 [[games.elements]]
 type = "text"

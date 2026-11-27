@@ -69,8 +69,7 @@ type = "rect"
 name = "scrim_left"
 z = 2
 size = [0.75, 1.0]
-gradient = ["#0f1115f5", "#0f111500"]
-gradient_horizontal = true
+color = { stops = [["#0f1115f5", 0], ["#0f111500", 1]], angle = 0 }
 
 [[home.elements]]
 type = "rect"
@@ -78,22 +77,21 @@ name = "scrim_bottom"
 z = 2
 pos = [0.0, 0.42]
 size = [1.0, 0.58]
-gradient = ["#0f111500", "#0f1115f7"]
+color = { stops = [["#0f111500", 0], ["#0f1115f7", 1]] }
 
 [[home.elements]]
 type = "rect"
 name = "scrim_top"
 z = 2
 size = [1.0, 0.14]
-gradient = ["#0f1115a0", "#0f111500"]
+color = { stops = [["#0f1115a0", 0], ["#0f111500", 1]] }
 
 [[home.elements]]
 type = "rect"
 name = "rail_panel"
 z = 3
 size = [0.165, 1.0]
-gradient = ["#0b0d10e6", "#0b0d1000"]
-gradient_horizontal = true
+color = { stops = [["#0b0d10e6", 0], ["#0b0d1000", 1]], angle = 0 }
 
 [[home.elements]]
 type = "text"
@@ -209,7 +207,7 @@ item_text = "{game.name}"
 item_text_style = { font = "bold", font_size = 0.019, color = "#f1f3f7" }
 item_fit = "cover"
 corner_radius = 0.008
-item_fill = "#20242c"
+item_background = "#20242c"
 selected_scale = 1.1
 selected_border = "#ffffff"
 unselected_opacity = 0.72
@@ -223,7 +221,7 @@ name = "scrim_hints"
 z = 6
 pos = [0.0, 0.9]
 size = [1.0, 0.1]
-gradient = ["#0f111500", "#0f1115e6"]
+color = { stops = [["#0f111500", 0], ["#0f1115e6", 1]] }
 
 [[home.elements]]
 type = "helpbar"
@@ -256,15 +254,14 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#0f1115b0", "#0f1115f5"]
+color = { stops = [["#0f1115b0", 0], ["#0f1115f5", 1]] }
 
 [[collections.elements]]
 type = "rect"
 name = "rail_panel"
 z = 3
 size = [0.165, 1.0]
-gradient = ["#0b0d10e6", "#0b0d1000"]
-gradient_horizontal = true
+color = { stops = [["#0b0d10e6", 0], ["#0b0d1000", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "text"
@@ -376,15 +373,14 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#0f1115b8", "#0f1115f5"]
+color = { stops = [["#0f1115b8", 0], ["#0f1115f5", 1]] }
 
 [[games.elements]]
 type = "rect"
 name = "rail_panel"
 z = 3
 size = [0.165, 1.0]
-gradient = ["#0b0d10e6", "#0b0d1000"]
-gradient_horizontal = true
+color = { stops = [["#0b0d10e6", 0], ["#0b0d1000", 1]], angle = 0 }
 
 [[games.elements]]
 type = "text"

@@ -62,8 +62,7 @@ type = "rect"
 name = "pn_scrim_left"
 z = 1
 size = [0.7, 1.0]
-gradient = ["#0c0f14e0", "#0c0f1400"]
-gradient_horizontal = true
+color = { stops = [["#0c0f14e0", 0], ["#0c0f1400", 1]], angle = 0 }
 
 [[home.elements]]
 type = "rect"
@@ -71,14 +70,14 @@ name = "pn_scrim_bottom"
 z = 1
 pos = [0.0, 0.38]
 size = [1.0, 0.62]
-gradient = ["#0c0f1400", "#0c0f14f2"]
+color = { stops = [["#0c0f1400", 0], ["#0c0f14f2", 1]] }
 
 [[home.elements]]
 type = "rect"
 name = "pn_topbar"
 z = 2
 size = [1.0, 0.1019]
-gradient = ["#0c0f14a0", "#0c0f1400"]
+color = { stops = [["#0c0f14a0", 0], ["#0c0f1400", 1]] }
 
 [[home.elements]]
 type = "rail"
@@ -179,7 +178,7 @@ item_text = "{game.name}"
 item_text_style = { font = "bold", font_size = 0.018, color = "#f2f4f8" }
 item_fit = "cover"
 corner_radius = 0.008
-item_fill = "#1f2530"
+item_background = "#1f2530"
 selected_scale = 1.12
 selected_border = "#ffffff"
 unselected_opacity = 0.8
@@ -192,7 +191,7 @@ name = "pn_bottombar"
 z = 3
 pos = [0.0, 0.92]
 size = [1.0, 0.08]
-gradient = ["#0c0f1400", "#0c0f14d0"]
+color = { stops = [["#0c0f1400", 0], ["#0c0f14d0", 1]] }
 
 [[home.elements]]
 type = "helpbar"
@@ -232,7 +231,7 @@ type = "rect"
 name = "pn_scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#0c0f14a0", "#0c0f14f0"]
+color = { stops = [["#0c0f14a0", 0], ["#0c0f14f0", 1]] }
 
 [[collections.elements]]
 type = "rail"
@@ -344,7 +343,7 @@ type = "rect"
 name = "pn_scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#0c0f14b0", "#0c0f14f2"]
+color = { stops = [["#0c0f14b0", 0], ["#0c0f14f2", 1]] }
 
 [[games.elements]]
 type = "rail"

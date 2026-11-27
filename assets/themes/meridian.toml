@@ -55,7 +55,7 @@ name = "game_art_scrim"
 z = 1
 hidden_if = "{collection.art.hero}"
 size = [1.0, 1.0]
-gradient = ["#0d1016b0", "#0d1016f0"]
+color = { stops = [["#0d1016b0", 0], ["#0d1016f0", 1]] }
 
 [[collections.elements]]
 type = "rect"
@@ -63,7 +63,7 @@ name = "scrim_bottom"
 z = 1
 pos = [0.0, 0.5]
 size = [1.0, 0.5]
-gradient = ["#0d101600", "#0d1016e6"]
+color = { stops = [["#0d101600", 0], ["#0d1016e6", 1]] }
 
 [[collections.elements]]
 type = "text"
@@ -151,7 +151,7 @@ item_text_style = { font = "title", font_size = 0.026, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
 item_fit = "cover"
 corner_radius = 0.012
-item_fill = "#20252f"
+item_background = "#20252f"
 selected_border = "#ffffff"
 selected_border_width = 0.003
 
@@ -184,8 +184,7 @@ type = "rect"
 name = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#0d1016d0", "#0d101640"]
-gradient_horizontal = true
+color = { stops = [["#0d1016d0", 0], ["#0d101640", 1]], angle = 0 }
 
 [[games.elements]]
 type = "rect"
@@ -193,7 +192,7 @@ name = "scrim_bottom"
 z = 1
 pos = [0.0, 0.7]
 size = [1.0, 0.3]
-gradient = ["#0d101600", "#0d1016c0"]
+color = { stops = [["#0d101600", 0], ["#0d1016c0", 1]] }
 
 [[games.elements]]
 type = "image"

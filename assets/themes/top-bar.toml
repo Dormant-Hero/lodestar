@@ -53,8 +53,7 @@ type = "rect"
 name = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = "#0b1027"
-gradient = ["#091f51", "#0b1027"]
+color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 
 [[collections.elements]]
 type = "image"
@@ -73,9 +72,7 @@ type = "rect"
 name = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
-color = "#091f51"
-gradient = ["#091f51", "#0b1027aa"]
-gradient_horizontal = true
+color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "text"
@@ -154,9 +151,7 @@ name = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
-color = "#091f51"
-gradient = ["#091f51", "#0b1027aa"]
-gradient_horizontal = true
+color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "helpbar"
@@ -179,17 +174,14 @@ type = "rect"
 name = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = "#0b1027"
-gradient = ["#091f51", "#0b1027"]
+color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 
 [[games.elements]]
 type = "rect"
 name = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
-color = "#091f51"
-gradient = ["#091f51", "#0b1027aa"]
-gradient_horizontal = true
+color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 
 [[games.elements]]
 type = "text"
@@ -268,9 +260,7 @@ name = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
-color = "#091f51"
-gradient = ["#091f51", "#0b1027aa"]
-gradient_horizontal = true
+color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
 
 [[games.elements]]
 type = "helpbar"
@@ -294,8 +284,7 @@ type = "rect"
 name = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = "#0b1027"
-gradient = ["#091f51", "#0b1027"]
+color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
 
 [[details.elements]]
 type = "image"
@@ -314,7 +303,7 @@ name = "pn_band_fade"
 z = 1
 pos = [0.0, 0.4286]
 size = [1.0, 0.1829]
-gradient = ["#091f5100", "#0b1027ee"]
+color = { stops = [["#091f5100", 0], ["#0b1027ee", 1]] }
 
 [[details.elements]]
 type = "rect"
