@@ -477,6 +477,7 @@ impl Walk<'_> {
             w.opt_color("selected_image_color", t.selected_image_color.as_mut());
             w.opt_color("selected_text_color", t.selected_text_color.as_mut());
             w.opt_color("selected_text_background", t.selected_text_background.as_mut());
+            w.corners("corner_radius", Some(&mut t.corner_radius));
         });
     }
 
@@ -522,16 +523,25 @@ impl Walk<'_> {
                 w.opt_color("selected_text", r.selected_text.as_mut());
                 w.opt_color("text", r.text.as_mut());
                 w.opt_color("text_uninstalled", r.text_uninstalled.as_mut());
+                w.corners("corner_radius", r.corner_radius.as_mut());
             });
         }
         if let Some(s) = &mut d.frame.separators {
             self.table("frame", |w| w.table("separators", |w| w.opt_color("color", s.color.as_mut())));
         }
         if let Some(i) = &mut d.frame.inset {
-            self.table("frame", |w| w.table("inset", |w| w.opt_color("border_color", i.border_color.as_mut())));
+            self.table("frame", |w| {
+                w.table("inset", |w| {
+                    w.sides("margin", i.margin.as_mut());
+                    w.corners("corner_radius", i.corner_radius.as_mut());
+                    w.opt_color("border_color", i.border_color.as_mut());
+                })
+            });
         }
         for (name, look) in d.controls.looks.iter_mut() {
             self.at = format!("[desktop.controls.{name}] ");
+            self.sides("padding", look.padding.as_mut());
+            self.corners("corner_radius", look.corner_radius.as_mut());
             for (key, state) in [
                 ("normal", look.normal.as_mut()),
                 ("hover", look.hover.as_mut()),

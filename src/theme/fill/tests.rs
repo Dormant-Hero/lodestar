@@ -439,6 +439,7 @@ spacing = '@probe'
 columns = '@probe'
 item_aspect = '@probe'
 selected_scale = '@probe'
+tiles = { corner_radius = '@probe' }
 [[games.elements]]
 type = 'carousel'
 id = 'c'
@@ -467,6 +468,13 @@ type = 'helpbar'
 id = 'h'
 entry_spacing = '@probe'
 label_spacing = '@probe'
+[desktop]
+rows = { corner_radius = '@probe' }
+[desktop.frame]
+inset = { margin = '@probe', corner_radius = '@probe' }
+[desktop.controls.button]
+padding = '@probe'
+corner_radius = '@probe'
 [[desktop.views.topbar.elements]]
 type = 'box'
 id = 'x'
@@ -478,14 +486,38 @@ width = '@probe'
     let mut found: Vec<String> = file.references().into_iter().map(|(key, name)| format!("{key} = {name}")).collect();
     found.sort();
     let want = [
+        "[desktop.controls.button] corner_radius.bottom_left = probe",
+        "[desktop.controls.button] corner_radius.bottom_right = probe",
+        "[desktop.controls.button] corner_radius.top_left = probe",
+        "[desktop.controls.button] corner_radius.top_right = probe",
+        "[desktop.controls.button] padding.bottom = probe",
+        "[desktop.controls.button] padding.left = probe",
+        "[desktop.controls.button] padding.right = probe",
+        "[desktop.controls.button] padding.top = probe",
         "[desktop.views.topbar] x.border_width.bottom = probe",
         "[desktop.views.topbar] x.border_width.left = probe",
         "[desktop.views.topbar] x.border_width.right = probe",
         "[desktop.views.topbar] x.border_width.top = probe",
         "[desktop.views.topbar] x.gap = probe",
+        "[desktop] frame.inset.corner_radius.bottom_left = probe",
+        "[desktop] frame.inset.corner_radius.bottom_right = probe",
+        "[desktop] frame.inset.corner_radius.top_left = probe",
+        "[desktop] frame.inset.corner_radius.top_right = probe",
+        "[desktop] frame.inset.margin.bottom = probe",
+        "[desktop] frame.inset.margin.left = probe",
+        "[desktop] frame.inset.margin.right = probe",
+        "[desktop] frame.inset.margin.top = probe",
+        "[desktop] rows.corner_radius.bottom_left = probe",
+        "[desktop] rows.corner_radius.bottom_right = probe",
+        "[desktop] rows.corner_radius.top_left = probe",
+        "[desktop] rows.corner_radius.top_right = probe",
         "[games] b.badge_gap.0 = probe",
         "[games] b.badge_gap.1 = probe",
         "[games] g.spacing = probe",
+        "[games] g.tiles.corner_radius.bottom_left = probe",
+        "[games] g.tiles.corner_radius.bottom_right = probe",
+        "[games] g.tiles.corner_radius.top_left = probe",
+        "[games] g.tiles.corner_radius.top_right = probe",
         "[games] h.entry_spacing = probe",
         "[games] h.label_spacing = probe",
         "[games] l.item_padding = probe",
@@ -533,6 +565,10 @@ width = '@probe'
         "[games] w.spacing = probe",
     ];
     assert_eq!(found, want);
+    // Listed is filled: the walk that lists a key is the one that puts the entry's value in.
+    let button = &file.desktop.controls.looks["button"];
+    assert_eq!(button.corner_radius.as_ref().map(|c| c.top_left.get()), Some(7.0));
+    assert_eq!(button.padding.as_ref().map(|p| p.bottom.get()), Some(7.0));
     // A place, a count or a size that holds a name is a value that can't be read: the key
     // keeps its default and the file keeps the text (§14.2), as for any wrongly typed value.
     let mut unread: Vec<&str> =
