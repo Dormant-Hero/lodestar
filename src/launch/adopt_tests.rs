@@ -395,6 +395,58 @@ fn steams_own_programs_without_their_client_are_no_game() {
     }
 }
 
+/// Steam's web helper left behind when the Steam client an earlier launch started went away
+/// (quit, crashed, `steam -shutdown`): Steam names it `./steamwebhelper` and its own processes
+/// `/proc/self/exe`, so only what they really run says they are Steam's. They are no game, and a
+/// game beside them still is.
+#[test]
+fn a_web_helper_left_behind_by_steam_is_no_game() {
+    let games = vec![
+        game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 }),
+        game(63, Source::Manual, "n", sh()),
+    ];
+    let t = tag(FAKE + 1, 61);
+    let steam = Path::new("/home/u/.local/share/Steam");
+    let fresh = || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proc");
+        fake::boot(&root, 1_700_000_000);
+        (dir, root)
+    };
+    let exe = |root: &Path, pid: i32, program: &Path| {
+        std::os::unix::fs::symlink(program, root.join(pid.to_string()).join("exe")).unwrap();
+    };
+    let helper = steam.join("ubuntu12_64/steamwebhelper");
+    let (_d, root) = fresh();
+    fake::add(&root, P::new(FAKE + 11, 101, &["./steamwebhelper", "-nocrashdialog"]).env(&[&t]));
+    exe(&root, FAKE + 11, &helper);
+    let child = P::new(FAKE + 12, 102, &["/proc/self/exe", "--type=utility"]);
+    fake::add(&root, child.parent(FAKE + 11, FAKE + 11, FAKE + 11).env(&[&t]));
+    exe(&root, FAKE + 12, &helper);
+    assert!(!others_seen_on(&root, &games));
+    assert!(plan(&root, &games, |_, _| false).is_empty());
+    // A game beside them counts.
+    fake::add(&root, P::new(FAKE + 31, 110, &["/usr/bin/gzdoom"]).env(&[&tag(FAKE + 1, 63)]));
+    assert!(others_seen_on(&root, &games));
+    // Without its executable to read: by its relative name in its working folder.
+    let (_d, root) = fresh();
+    let folder = steam.join("ubuntu12_64");
+    fake::add(&root, P::new(FAKE + 11, 101, &["./steamwebhelper"]).cwd(&folder).env(&[&t]));
+    assert!(!others_seen_on(&root, &games));
+    // A game run by a relative name from its own folder, or by a bare name looked up in PATH
+    // while in Steam's folder, is still a game.
+    let game_folder = steam.join("steamapps/common/Foo");
+    for (argv, cwd) in [(&["./foo.x86_64"][..], game_folder.as_path()), (&["gzdoom"][..], folder.as_path())] {
+        let (_d, root) = fresh();
+        fake::add(&root, P::new(FAKE + 20, 100, argv).cwd(cwd).env(&[&t]));
+        assert!(others_seen_on(&root, &games), "{argv:?}");
+    }
+    let (_d, root) = fresh();
+    fake::add(&root, P::new(FAKE + 20, 100, &["./foo.x86_64"]).env(&[&t]));
+    exe(&root, FAKE + 20, &game_folder.join("foo.x86_64"));
+    assert!(others_seen_on(&root, &games));
+}
+
 /// `--running` says it plainly: a Steam an earlier launch opened is no game; a game beside it is.
 #[test]
 fn running_report_in_plain_words() {

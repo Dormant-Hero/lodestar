@@ -1052,11 +1052,12 @@ pub fn running_report(
 /// says nothing about a game). Lodestar launching something through Steam while Steam was closed
 /// makes its launch command the Steam client, and Steam and everything it runs keep that launch's
 /// tag for as long as Steam runs. A game running in that Steam is seen by its reaper and by the
-/// checks on every process (`other_game`), so only Steam's own processes ([`steam_own`]) and what
-/// the Steam client itself started are left out. Every other process keeps the launch counted,
-/// whatever game the tag names (a tag names the game, not which of its actions ran: a Steam
-/// game's extra action may run a native source port), and also when the launch started Steam
-/// besides its own program. `roots`: [`steam_roots`].
+/// checks on every process (`other_game`), so only Steam's own processes ([`steam_own`], or
+/// [`runs_steam_program`] by what really runs) and what the Steam client itself started are left
+/// out. Every other process keeps the launch counted, whatever game the tag names (a tag names
+/// the game, not which of its actions ran: a Steam game's extra action may run a native source
+/// port), and also when the launch started Steam besides its own program. `roots`:
+/// [`steam_roots`].
 pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roots: &[PathBuf]) -> Option<Found> {
     if !matches!(f.what, FoundKind::Tagged { .. }) {
         return Some(f.clone());
@@ -1068,7 +1069,7 @@ pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roo
     // "parent" that started after its child is a reused pid, not the parent.
     let from_steam = |pid: i32| {
         let Some(me) = by_pid.get(&pid) else { return false };
-        if steam_own(argv(me), in_flatpak_steam(proc_root, pid), roots) {
+        if steam_own(argv(me), in_flatpak_steam(proc_root, pid), roots) || runs_steam_program(proc_root, me, roots) {
             return true;
         }
         let mut child = *me;
@@ -1085,11 +1086,22 @@ pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roo
         false
     };
     let rest: Vec<(i32, u64)> = f.procs.iter().copied().filter(|&(pid, _)| !from_steam(pid)).collect();
-    if rest.is_empty() {
-        return None;
-    }
-    let since = rest.iter().map(|k| k.1).min().unwrap_or(f.since);
+    let since = rest.iter().map(|k| k.1).min()?;
     Some(Found { what: f.what.clone(), procs: rest, since })
+}
+
+/// What process `p` really runs is one of Steam's own programs ([`in_steam_folder`]): its
+/// executable, or the program it names by a relative path in its working folder. Steam starts its
+/// web helper as `./steamwebhelper` and the helper's own processes as `/proc/self/exe`, names that
+/// say nothing by themselves: when the Steam client is gone and they linger, only this tells
+/// they are Steam's.
+fn runs_steam_program(proc_root: &Path, p: &ProcInfo, roots: &[PathBuf]) -> bool {
+    let dir = proc_root.join(p.pid.to_string());
+    let steams = |path: PathBuf| path.to_str().is_some_and(|path| in_steam_folder(path, roots));
+    // A bare name was looked up in PATH, not in the working folder.
+    let relative = argv(p).first().filter(|a| !a.starts_with('/') && a.contains('/'));
+    std::fs::read_link(dir.join("exe")).is_ok_and(steams)
+        || relative.is_some_and(|a| std::fs::read_link(dir.join("cwd")).is_ok_and(|cwd| steams(cwd.join(a))))
 }
 
 /// One of the Steam client's own processes: its launcher scripts (`/usr/bin/steam`, `steam.sh`),
@@ -1401,8 +1413,9 @@ mod tests {
             &["/home/u/.local/share/Steam/linux64/MyGame/game.x86_64"][..],
             &["/home/u/.local/share/Steam/linux64/MyGame/steamerrorreporter"][..],
             &["/run/media/u/Steam/linux64/steamerrorreporter"][..],
-            // A drive or folder someone called Steam, a web helper outside Steam (by itself
-            // `./steamwebhelper` is Steam's only as the client's child).
+            // A drive or folder someone called Steam, a web helper outside Steam (by its name
+            // alone `./steamwebhelper` says nothing: it is Steam's as the client's child, or by
+            // what it really runs, `runs_steam_program`).
             &["/run/media/u/Steam/Games/Foo/foo.x86_64"][..],
             &["/run/media/u/Steam/ubuntu12_32/foo"][..],
             &["/home/u/.steam/games/foo"][..],
