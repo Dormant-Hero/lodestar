@@ -154,12 +154,11 @@ needs = "0.17"               # the oldest Lodestar it works with
 [color_schemes.light]
 label = "Light"
 palette = { dark = false, background = "#eef0f4", text = "#1b1e24" }
-swap = { "#15171c" = "#ffffff" }   # optional: other colours to replace
 ```
 
-A scheme replaces the palette colours it names; every colour in the theme's screens that is
-the same as a palette colour that changed follows it (keeping its own transparency). `swap`
-replaces any other colour.
+A scheme replaces the palette colours it names; every colour in the theme's screens that
+names one of them (`"@text"`, `"@accent/80"`, a colour picked from the palette in the
+inspector) follows it, at its own transparency. A colour written out stays as it is.
 
 ## Coming from another frontend?
 
