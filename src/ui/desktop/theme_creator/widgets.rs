@@ -280,8 +280,8 @@ pub fn opt_gradient(ui: &mut Ui, b: &mut Option<Brush>, on: Gradient, p: &Palett
 
 /// A gradient's two colours and their direction, when it is a gradient of two along an axis.
 fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
-    let Some(([a, b], mut horizontal)) = g.two_colours() else { return };
-    let (mut a, mut b) = (Ref::new(a), Ref::new(b));
+    let Some((_, mut horizontal)) = g.two_colours() else { return };
+    let [mut a, mut b] = two_stops(g);
     let changed = ui
         .vertical(|ui| {
             color(ui, &mut a, p, pal)
@@ -290,8 +290,23 @@ fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
         })
         .inner;
     if changed {
-        *g = Gradient::two(a.get(), b.get(), horizontal);
+        *g = two_stop_gradient(a, b, horizontal);
     }
+}
+
+/// The two colours of a gradient `Gradient::two_colours` takes, with the palette entries they
+/// follow.
+pub(super) fn two_stops(g: &Gradient) -> [Ref<Color>; 2] {
+    let stops = g.sorted_stops();
+    [stops[0].color.clone(), stops[1].color.clone()]
+}
+
+/// A gradient from `a` to `b`, each keeping the palette entry it follows.
+pub(super) fn two_stop_gradient(a: Ref<Color>, b: Ref<Color>, horizontal: bool) -> Gradient {
+    let mut g = Gradient::two(a.get(), b.get(), horizontal);
+    g.stops[0].color = a;
+    g.stops[1].color = b;
+    g
 }
 
 /// An optional number (a switch, then the value).

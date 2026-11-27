@@ -1263,6 +1263,27 @@ fn picking_a_palette_colour_makes_a_colour_follow_it() {
 }
 
 #[test]
+fn a_two_colour_gradient_keeps_the_palette_colours_it_follows() {
+    let src = "[palette]\naccent = \"#4c8dff\"\nbackground = \"#101010\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\n\
+               color = { stops = [[\"@accent\", 0.0], [\"#000000\", 1.0]] }\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    // The gradient's editor: one colour picked from the palette, the other left alone.
+    assert!(d.change("Pick", |f| {
+        let palette = f.palette.clone();
+        let Element::Rect { color: Brush::Gradient(g), .. } = &mut f.games.elements[0] else { panic!() };
+        let [a, mut b] = super::widgets::two_stops(g);
+        super::widgets::link(&mut b, &palette, "background");
+        *g = super::widgets::two_stop_gradient(a, b, true);
+    }));
+    let text = d.text().unwrap();
+    assert!(text.contains("[\"@accent\", 0.0]") && text.contains("[\"@background\", 1.0]"), "{text}");
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    let Element::Rect { color: Brush::Gradient(g), .. } = &d.file.games.elements[0] else { panic!() };
+    assert_eq!(g.two_colours(), Some(([Color::parse("#ff8a3d").unwrap(), Color::parse("#101010").unwrap()], true)));
+}
+
+#[test]
 fn a_value_typed_into_a_palette_reference_is_kept_in_every_layer() {
     let src = "[palette]\naccent = \"#4c8dff\"\ngap = 0.02\n\
                [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\n\
