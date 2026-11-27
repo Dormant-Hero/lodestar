@@ -195,6 +195,11 @@ impl Sides {
         self.to_array() == [0.0; 4]
     }
 
+    /// Its four values, to fill or to list (left, top, right, bottom).
+    pub(crate) fn each_mut(&mut self) -> [(&'static str, &mut Ref<f32>); 4] {
+        [("left", &mut self.left), ("top", &mut self.top), ("right", &mut self.right), ("bottom", &mut self.bottom)]
+    }
+
     pub fn to_array(&self) -> [f32; 4] {
         [self.left.get(), self.top.get(), self.right.get(), self.bottom.get()]
     }
@@ -246,6 +251,16 @@ impl Corners {
             bottom_right: Ref::new(bottom_right),
             bottom_left: Ref::new(bottom_left),
         }
+    }
+
+    /// Its four values, to fill or to list (clockwise from the top left).
+    pub(crate) fn each_mut(&mut self) -> [(&'static str, &mut Ref<f32>); 4] {
+        [
+            ("top_left", &mut self.top_left),
+            ("top_right", &mut self.top_right),
+            ("bottom_right", &mut self.bottom_right),
+            ("bottom_left", &mut self.bottom_left),
+        ]
     }
 }
 

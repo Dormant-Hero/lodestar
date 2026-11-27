@@ -1,7 +1,8 @@
 //! Fill: where a theme's references become the values it draws with.
 //!
-//! A colour of the format may name a `[palette]` entry instead of holding a literal
-//! (`color = "@accent"`, spec §1.7). The loader reads the name into the value (`Ref`), and this
+//! A colour or a length of the format may name a `[palette]` entry instead of holding a
+//! literal (`color = "@accent"`, `gap = "@gap"`, spec §1.7). The loader reads the name into the
+//! value (`Ref`), and this
 //! is the one walk that puts the entry's value in: at load with the theme's own palette, again
 //! with a colour scheme's palette over it, on a view when it is prepared, and in the creator
 //! after every change.
@@ -10,8 +11,11 @@
 //! (`ThemeFile::references`): a field is a reference field exactly when its type holds a `Ref`,
 //! so no list of them is kept by hand anywhere.
 
+use super::model::limits::{self, Range, Unit};
 use super::model::notes::{Note, NoteKind, element_place};
-use super::model::{Brush, Color, Common, Element, GridTiles, Palette, Ref, Shadow, TextStyle, ThemeFile, View};
+use super::model::{
+    Brush, Color, Common, Corners, Element, GridTiles, Palette, Ref, Shadow, Sides, TextStyle, ThemeFile, View,
+};
 
 /// Fill every reference in `file` from `palette`, with a note for each name the palette
 /// hasn't got (that key keeps nothing and the Check page names it).
@@ -30,6 +34,10 @@ pub fn load(file: &mut ThemeFile) -> Vec<Note> {
 /// What a walk does at each reference.
 trait Visit {
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>);
+    /// `range`: the values the key may take, for the keys that have one (§14.6 rule 4). A
+    /// literal was already held to it on the table; a number that comes from the palette is
+    /// held here.
+    fn number(&mut self, at: &str, key: &str, r: &mut Ref<f32>, range: Option<Range>);
 }
 
 /// Puts each entry's value in, naming the entries the palette hasn't got.
@@ -38,16 +46,38 @@ struct Fill<'a> {
     notes: Vec<Note>,
 }
 
+impl Fill<'_> {
+    fn unknown(&mut self, at: &str, key: &str, name: &str) {
+        let kind = NoteKind::UnknownName { name: name.to_string() };
+        self.notes.push(Note { key: format!("{at}{key}"), kind });
+    }
+}
+
 impl Visit for Fill<'_> {
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>) {
         let Some(name) = r.name() else { return };
         match self.palette.color_named(name) {
             Some(entry) => r.fill(entry),
-            None => {
-                let kind = NoteKind::UnknownName { name: name.to_string() };
-                self.notes.push(Note { key: format!("{at}{key}"), kind });
-            }
+            None => self.unknown(at, key, name),
         }
+    }
+
+    fn number(&mut self, at: &str, key: &str, r: &mut Ref<f32>, range: Option<Range>) {
+        let Some(name) = r.name() else { return };
+        let Some(entry) = self.palette.number_named(name) else {
+            let name = name.to_string();
+            return self.unknown(at, key, &name);
+        };
+        let held = range.map_or(entry, |range| range.hold(entry));
+        if held != entry {
+            let kind = NoteKind::Clamped {
+                value: f64::from(entry),
+                range: range.expect("a value is held only against a range"),
+                entry: Some(name.to_string()),
+            };
+            self.notes.push(Note { key: format!("{at}{key}"), kind });
+        }
+        r.fill(held);
     }
 }
 
@@ -56,6 +86,12 @@ struct Names(Vec<(String, String)>);
 
 impl Visit for Names {
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>) {
+        if let Some(name) = r.name() {
+            self.0.push((format!("{at}{key}"), name.to_string()));
+        }
+    }
+
+    fn number(&mut self, at: &str, key: &str, r: &mut Ref<f32>, _range: Option<Range>) {
         if let Some(name) = r.name() {
             self.0.push((format!("{at}{key}"), name.to_string()));
         }
@@ -83,18 +119,18 @@ impl ThemeFile {
 
 /// Walk every reference of `file`.
 fn walk(file: &mut ThemeFile, v: &mut dyn Visit) {
-    let mut w = Walk { at: String::new(), v };
+    let mut w = Walk { at: String::new(), unit: Unit::Screen, v };
     for (name, view) in [("collections", Some(&mut file.collections)), ("games", Some(&mut file.games))]
         .into_iter()
         .chain([("details", file.details.as_mut()), ("home", file.home.as_mut())])
     {
         if let Some(view) = view {
-            w.view(name, view);
+            w.view(name, view, Unit::Screen);
         }
     }
     for part in super::DeskPart::ALL {
         if let Some(view) = file.desktop.views.get_mut(part) {
-            w.view(&format!("desktop.views.{}", part.key()), view);
+            w.view(&format!("desktop.views.{}", part.key()), view, Unit::Points);
         }
     }
     w.desktop(&mut file.desktop);
@@ -105,6 +141,9 @@ fn walk(file: &mut ThemeFile, v: &mut dyn Visit) {
 /// made into a key only where a visitor asks for one.
 struct Walk<'a> {
     at: String,
+    /// The unit the view sizes its keys in: a desktop part's are points, a screen's fractions
+    /// of its height (§1.9), and the ranges of some keys differ by unit.
+    unit: Unit,
     v: &'a mut dyn Visit,
 }
 
@@ -120,6 +159,53 @@ impl Walk<'_> {
 
     fn color(&mut self, key: &str, r: &mut Ref<Color>) {
         self.v.color(&self.at, key, r);
+    }
+
+    /// A number with no range of its own.
+    fn number(&mut self, key: &str, r: &mut Ref<f32>) {
+        self.v.number(&self.at, key, r, None);
+    }
+
+    fn held(&mut self, key: &str, r: &mut Ref<f32>, range: Range) {
+        self.v.number(&self.at, key, r, Some(range));
+    }
+
+    fn opt_number(&mut self, key: &str, r: Option<&mut Ref<f32>>) {
+        if let Some(r) = r {
+            self.number(key, r);
+        }
+    }
+
+    /// The four values of a `padding`, a `margin`, a `border_width` or a `corner_radius`.
+    fn sides(&mut self, key: &str, s: Option<&mut Sides>) {
+        if let Some(s) = s {
+            self.table(key, |w| {
+                for (side, r) in s.each_mut() {
+                    w.number(side, r);
+                }
+            });
+        }
+    }
+
+    fn corners(&mut self, key: &str, c: Option<&mut Corners>) {
+        if let Some(c) = c {
+            self.table(key, |w| {
+                for (corner, r) in c.each_mut() {
+                    w.number(corner, r);
+                }
+            });
+        }
+    }
+
+    /// A pair of numbers (`badge_gap`, `min`, `max`, a shadow's `offset`).
+    fn pair(&mut self, key: &str, p: Option<&mut [Ref<f32>; 2]>) {
+        if let Some(p) = p {
+            self.table(key, |w| {
+                for (i, r) in p.iter_mut().enumerate() {
+                    w.number(&i.to_string(), r);
+                }
+            });
+        }
     }
 
     fn opt_color(&mut self, key: &str, r: Option<&mut Ref<Color>>) {
@@ -148,19 +234,34 @@ impl Walk<'_> {
 
     fn shadow(&mut self, key: &str, s: Option<&mut Shadow>) {
         if let Some(s) = s {
-            self.table(key, |w| w.opt_color("color", s.color.as_mut()));
+            let (blur, spread) = (limits::SHADOW_BLUR.of(self.unit), limits::SHADOW_SPREAD.of(self.unit));
+            self.table(key, |w| {
+                w.opt_color("color", s.color.as_mut());
+                if let Some(r) = s.blur.as_mut() {
+                    w.held("blur", r, blur);
+                }
+                if let Some(r) = s.spread.as_mut() {
+                    w.held("spread", r, spread);
+                }
+                w.pair("offset", s.offset.as_mut());
+            });
         }
     }
 
     fn text_style(&mut self, key: &str, s: &mut TextStyle) {
+        let size = limits::FONT_SIZE.of(self.unit);
         self.table(key, |w| {
             w.color("color", &mut s.color);
+            w.held("font_size", &mut s.font_size, size);
+            w.held("line_spacing", &mut s.line_spacing, limits::LINE_SPACING);
+            w.held("letter_spacing", &mut s.letter_spacing, limits::LETTER_SPACING);
             w.shadow("shadow", s.shadow.as_mut());
         });
     }
 
-    fn view(&mut self, name: &str, view: &mut View) {
+    fn view(&mut self, name: &str, view: &mut View, unit: Unit) {
         self.at = if name.is_empty() { String::new() } else { format!("[{name}] ") };
+        self.unit = unit;
         self.opt_brush("background", view.background.as_mut());
         let place = self.at.clone();
         elements(self, &place, &mut view.elements);
@@ -181,9 +282,10 @@ impl Walk<'_> {
                 self.text_style("style", style);
                 self.opt_brush("background", background.as_mut());
             }
-            Element::Rect { color, border_color, track, shadow, .. } => {
+            Element::Rect { color, border_color, border_width, track, shadow, .. } => {
                 self.brush("color", color);
                 self.opt_color("border_color", border_color.as_mut());
+                self.sides("border_width", Some(border_width));
                 self.opt_color("track", track.as_mut());
                 self.shadow("shadow", shadow.as_mut());
             }
@@ -193,21 +295,33 @@ impl Walk<'_> {
                 self.opt_color("selected_border", selected_border.as_mut());
                 self.opt_color("item_tint", item_tint.as_mut());
             }
-            Element::Grid { item_text_style, selected_border, tiles, .. } => {
+            Element::Grid { item_text_style, selected_border, spacing, tiles, .. } => {
                 self.text_style("item_text_style", item_text_style);
                 self.opt_color("selected_border", selected_border.as_mut());
+                self.number("spacing", spacing);
                 if let Some(t) = tiles {
                     self.tiles(t);
                 }
             }
             Element::TextList {
-                style, selected_color, selector_color, favorite_color, selected_background, ..
+                style,
+                selected_color,
+                selector_color,
+                favorite_color,
+                selected_background,
+                item_padding,
+                selector_width,
+                selector_offset,
+                ..
             } => {
                 self.text_style("style", style);
                 self.opt_color("selected_color", selected_color.as_mut());
                 self.opt_brush("selector_color", selector_color.as_mut());
                 self.opt_color("favorite_color", favorite_color.as_mut());
                 self.opt_color("selected_background", selected_background.as_mut());
+                self.number("item_padding", item_padding);
+                self.opt_number("selector_width", selector_width.as_mut());
+                self.number("selector_offset", selector_offset);
             }
             Element::Rating { color, .. } => self.color("color", color),
             Element::DateTime { style, background, .. } => {
@@ -220,25 +334,37 @@ impl Walk<'_> {
                 self.opt_brush("selector_color", selector_color.as_mut());
                 self.opt_brush("background", background.as_mut());
             }
-            Element::Rows { title_style, item_text_style, selected_border, .. } => {
+            Element::Rows { title_style, item_text_style, selected_border, spacing, row_spacing, .. } => {
                 self.text_style("title_style", title_style);
                 self.text_style("item_text_style", item_text_style);
                 self.opt_color("selected_border", selected_border.as_mut());
+                self.number("spacing", spacing);
+                self.number("row_spacing", row_spacing);
             }
-            Element::Badges { color, .. } => self.opt_color("color", color.as_mut()),
-            Element::Stack { background, border_color, shadow, .. } => {
+            Element::Badges { color, badge_gap, .. } => {
+                self.opt_color("color", color.as_mut());
+                self.pair("badge_gap", Some(badge_gap));
+            }
+            Element::Stack { background, border_color, border_width, gap, max_width, shadow, .. } => {
                 self.opt_brush("background", background.as_mut());
                 self.opt_color("border_color", border_color.as_mut());
+                self.sides("border_width", Some(border_width));
+                self.number("gap", gap);
+                self.number("max_width", max_width);
                 self.shadow("shadow", shadow.as_mut());
             }
-            Element::HelpBar { style, icon_color, background, .. } => {
+            Element::HelpBar { style, icon_color, background, entry_spacing, label_spacing, .. } => {
                 self.text_style("style", style);
                 self.opt_color("icon_color", icon_color.as_mut());
                 self.opt_brush("background", background.as_mut());
+                self.opt_number("entry_spacing", entry_spacing.as_mut());
+                self.opt_number("label_spacing", label_spacing.as_mut());
             }
             Element::Box { keys, .. } | Element::Scroll { keys, .. } => {
                 self.opt_brush("background", keys.background.as_mut());
                 self.opt_color("border_color", keys.border_color.as_mut());
+                self.sides("border_width", keys.border_width.as_mut());
+                self.opt_number("gap", keys.gap.as_mut());
                 self.shadow("shadow", keys.shadow.as_mut());
             }
             Element::Slot { .. } | Element::Unknown { .. } => {}
@@ -249,9 +375,23 @@ impl Walk<'_> {
         self.opt_brush("item_background", c.item_background.as_mut());
         self.opt_brush("caption_background", c.caption_background.as_mut());
         self.opt_color("uninstalled_scrim", c.uninstalled_scrim.as_mut());
+        let glow_blur = limits::GLOW_BLUR.of(self.unit);
         if let Some(g) = &mut c.selected_glow {
-            self.table("selected_glow", |w| w.color("color", &mut g.color));
+            self.table("selected_glow", |w| {
+                w.color("color", &mut g.color);
+                w.held("blur", &mut g.blur, glow_blur);
+            });
         }
+        self.number("opacity", &mut c.opacity);
+        let blur = limits::BLUR.of(self.unit);
+        self.held("blur", &mut c.blur, blur);
+        self.sides("padding", c.padding.as_mut());
+        self.sides("margin", c.margin.as_mut());
+        self.corners("corner_radius", c.corner_radius.as_mut());
+        self.opt_number("selected_border_width", c.selected_border_width.as_mut());
+        self.opt_number("selected_radius", c.selected_radius.as_mut());
+        self.pair("min", c.min.as_mut());
+        self.pair("max", c.max.as_mut());
     }
 
     fn tiles(&mut self, t: &mut GridTiles) {

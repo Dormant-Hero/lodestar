@@ -225,6 +225,15 @@ pub enum PaletteValue {
 }
 
 impl Palette {
+    /// The number the entry `name` holds. Only an extra entry holds one: the eleven slots
+    /// are colours.
+    pub fn number_named(&self, name: &str) -> Option<f32> {
+        match self.extra.get(name) {
+            Some(PaletteValue::Number(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
     /// The colour the entry `name` holds: one of the slots, or an extra colour.
     pub fn color_named(&self, name: &str) -> Option<Color> {
         match (palette_slot(self, name), self.extra.get(name)) {

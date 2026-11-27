@@ -27,6 +27,11 @@ impl Range {
     const fn new(min: f32, max: f32) -> Range {
         Range { min, max }
     }
+
+    /// `v` brought into the range (both ends included).
+    pub fn hold(self, v: f32) -> f32 {
+        v.clamp(self.min, self.max)
+    }
 }
 
 /// A range per unit of the view that holds the key. `widest` takes either unit, for a value
@@ -376,7 +381,7 @@ impl Clamp<'_> {
         let held = value.clamp(min, max);
         // A whole number stays one (a count reads only those); an end between them is written as it is.
         *v = if v.is_integer() && held.fract() == 0.0 { Value::Integer(held as i64) } else { Value::Float(held) };
-        self.note(key, NoteKind::Clamped { value, range });
+        self.note(key, NoteKind::Clamped { value, range, entry: None });
     }
 
     /// Keep the first `most` entries of the list at `key`.
@@ -498,7 +503,7 @@ mod tests {
                 let (_, notes) = limited(&el(kind, &line(key, value)));
                 assert_eq!(
                     notes,
-                    [Note { key: format!("[games] e.{key}"), kind: NoteKind::Clamped { value, range } }],
+                    [Note { key: format!("[games] e.{key}"), kind: NoteKind::Clamped { value, range, entry: None } }],
                     "{kind} {key} = {value}"
                 );
             }

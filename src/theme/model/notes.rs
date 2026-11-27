@@ -23,7 +23,8 @@ pub enum NoteKind {
     /// The value is read and kept, but not used, for `reason`.
     Unused { reason: &'static str },
     /// The number `value` was past the key's `range`: the nearer end of it is used and saved.
-    Clamped { value: f64, range: super::limits::Range },
+    /// `entry`: the `[palette]` entry it came from, when the key names one.
+    Clamped { value: f64, range: super::limits::Range, entry: Option<String> },
     /// The list held `count` entries: its first `kept` are used and saved.
     Trimmed { count: usize, kept: usize },
     /// The number isn't finite (`nan`, `inf`): the key keeps its default.

@@ -148,11 +148,13 @@ pub fn note_finding(note: &Note) -> Finding {
             format!("{key}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}."),
         ),
         NoteKind::Unused { reason } => (Level::Problem, format!("{key}: kept in the file, but not used: {reason}.")),
-        NoteKind::Clamped { value, range } => (
+        NoteKind::Clamped { value, range, entry } => (
             Level::Warning,
             format!(
-                "{key} was {value}, past what Lodestar draws ({} to {}): the nearer end is used, and saved.",
-                range.min, range.max
+                "{key} was {value}{}, past what Lodestar draws ({} to {}): the nearer end is used.",
+                entry.as_ref().map_or(String::new(), |e| format!(" (the palette's “{e}”)")),
+                range.min,
+                range.max
             ),
         ),
         NoteKind::Trimmed { count, kept } => {

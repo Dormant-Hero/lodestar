@@ -306,3 +306,227 @@ shadow = '@probe'
     ];
     assert_eq!(found, want);
 }
+
+#[test]
+fn a_size_takes_the_number_of_the_palette_entry_it_names() {
+    let (file, notes) = load(
+        "[[games.elements]]\ntype = \"stack\"\nid = \"s\"\ngap = \"@gap\"\npadding = \"@gap\"\n\
+         [[games.elements]]\ntype = \"text\"\nid = \"t\"\nstyle = { letter_spacing = \"@nope\" }\n",
+    );
+    let Element::Stack { gap, common, .. } = &file.games.elements[0] else { panic!("not a stack") };
+    assert_eq!(gap.get(), 12.0);
+    // One value stands for all four sides, the name with it.
+    let padding = common.padding.as_ref().expect("padding");
+    assert_eq!(padding.to_array(), [12.0; 4]);
+    assert_eq!(padding.bottom.name(), Some("gap"));
+    // A number naming an entry the theme hasn't got keeps nothing, and is named.
+    let Element::Text { style, .. } = &file.games.elements[1] else { panic!("not a text") };
+    assert_eq!(style.letter_spacing.get(), 0.0);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].key, "[games] t.style.letter_spacing");
+    // A colour's name is no use to a number, and the other way round.
+    let (_, notes) = load("[[games.elements]]\ntype = \"stack\"\nid = \"s\"\ngap = \"@accent\"\n");
+    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name } if name == "accent"), "{notes:?}");
+}
+
+#[test]
+fn a_palette_number_a_key_cant_draw_is_held_to_the_keys_range_and_named() {
+    let src = "[palette]\nhuge = 50\n[[games.elements]]\ntype = \"text\"\nid = \"t\"\n\
+               style = { font_size = \"@huge\" }\n";
+    let (file, notes) = ThemeFile::load(src).unwrap();
+    let Element::Text { style, .. } = &file.games.elements[0] else { panic!("not a text") };
+    assert_eq!(style.font_size.get(), crate::theme::model::limits::FONT_SIZE.screen.max);
+    // The name stays, so the file is written back as it was and follows the entry again.
+    assert_eq!(style.font_size.name(), Some("huge"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].key, "[games] t.style.font_size");
+    assert!(
+        matches!(&notes[0].kind, NoteKind::Clamped { value, range, entry }
+            if *value == 50.0 && *range == crate::theme::model::limits::FONT_SIZE.screen && entry.as_deref() == Some("huge")),
+        "{notes:?}"
+    );
+    // The same entry in a desktop part is a size in points, where 50 is within the range.
+    let desk = "[palette]\nhuge = 50\n[[desktop.views.topbar.elements]]\ntype = \"text\"\nid = \"t\"\n\
+                style = { font_size = \"@huge\" }\n";
+    let (file, notes) = ThemeFile::load(desk).unwrap();
+    let el = &file.desktop.views.get(crate::theme::DeskPart::Topbar).expect("topbar").elements[0];
+    assert_eq!(el.text_styles()[0].1.font_size.get(), 50.0);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_palette_number_that_isnt_a_number_lodestar_can_draw_is_left_out_and_named() {
+    let (file, notes) = ThemeFile::load("[palette]\nbad = nan\ngap = 12\n").unwrap();
+    assert!(!file.palette.extra.contains_key("bad"));
+    assert_eq!(file.palette.extra.get("gap"), Some(&PaletteValue::Number(12.0)));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].key, "palette.bad");
+    assert_eq!(notes[0].kind, NoteKind::NotFinite);
+}
+
+/// Every number-or-reference key of §1.7, as one `"@probe"` each, and the numbers that are not
+/// references (counts, places, sizes). The expected list is written out by hand.
+#[test]
+fn every_size_and_spacing_is_a_reference_field_and_no_count_or_place_is() {
+    let src = "
+[palette]
+probe = 7
+[[games.elements]]
+type = 'rect'
+id = 'r'
+pos = ['@probe', '@probe']
+size = ['@probe', '@probe']
+origin = ['@probe', '@probe']
+z = '@probe'
+opacity = '@probe'
+blur = '@probe'
+padding = ['@probe', '@probe', '@probe', '@probe']
+margin = '@probe'
+corner_radius = '@probe'
+border_width = '@probe'
+selected_border_width = '@probe'
+selected_radius = '@probe'
+selected_glow = { color = '#ffffff', blur = '@probe' }
+min = ['@probe', '@probe']
+max = ['@probe', '@probe']
+shadow = { color = '#000000', blur = '@probe', spread = '@probe', offset = ['@probe', '@probe'] }
+[[games.elements]]
+type = 'text'
+id = 't'
+max_lines = '@probe'
+style = { font_size = '@probe', line_spacing = '@probe', letter_spacing = '@probe' }
+[[games.elements]]
+type = 'stack'
+id = 's'
+gap = '@probe'
+max_width = '@probe'
+border_width = '@probe'
+[[games.elements]]
+type = 'grid'
+id = 'g'
+spacing = '@probe'
+columns = '@probe'
+item_aspect = '@probe'
+selected_scale = '@probe'
+[[games.elements]]
+type = 'carousel'
+id = 'c'
+item_size = ['@probe', '@probe']
+visible_items = '@probe'
+[[games.elements]]
+type = 'rows'
+id = 'w'
+spacing = '@probe'
+row_spacing = '@probe'
+item_size = ['@probe', '@probe']
+[[games.elements]]
+type = 'textlist'
+id = 'l'
+item_padding = '@probe'
+selector_width = '@probe'
+selector_offset = '@probe'
+row_height = '@probe'
+[[games.elements]]
+type = 'badges'
+id = 'b'
+badge_gap = ['@probe', '@probe']
+lines = '@probe'
+[[games.elements]]
+type = 'helpbar'
+id = 'h'
+entry_spacing = '@probe'
+label_spacing = '@probe'
+[[desktop.views.topbar.elements]]
+type = 'box'
+id = 'x'
+gap = '@probe'
+border_width = '@probe'
+width = '@probe'
+";
+    let (file, notes) = ThemeFile::load(src).expect("loads");
+    let mut found: Vec<String> = file.references().into_iter().map(|(key, name)| format!("{key} = {name}")).collect();
+    found.sort();
+    let want = [
+        "[desktop.views.topbar] x.border_width.bottom = probe",
+        "[desktop.views.topbar] x.border_width.left = probe",
+        "[desktop.views.topbar] x.border_width.right = probe",
+        "[desktop.views.topbar] x.border_width.top = probe",
+        "[desktop.views.topbar] x.gap = probe",
+        "[games] b.badge_gap.0 = probe",
+        "[games] b.badge_gap.1 = probe",
+        "[games] g.spacing = probe",
+        "[games] h.entry_spacing = probe",
+        "[games] h.label_spacing = probe",
+        "[games] l.item_padding = probe",
+        "[games] l.selector_offset = probe",
+        "[games] l.selector_width = probe",
+        "[games] r.blur = probe",
+        "[games] r.border_width.bottom = probe",
+        "[games] r.border_width.left = probe",
+        "[games] r.border_width.right = probe",
+        "[games] r.border_width.top = probe",
+        "[games] r.corner_radius.bottom_left = probe",
+        "[games] r.corner_radius.bottom_right = probe",
+        "[games] r.corner_radius.top_left = probe",
+        "[games] r.corner_radius.top_right = probe",
+        "[games] r.margin.bottom = probe",
+        "[games] r.margin.left = probe",
+        "[games] r.margin.right = probe",
+        "[games] r.margin.top = probe",
+        "[games] r.max.0 = probe",
+        "[games] r.max.1 = probe",
+        "[games] r.min.0 = probe",
+        "[games] r.min.1 = probe",
+        "[games] r.opacity = probe",
+        "[games] r.padding.bottom = probe",
+        "[games] r.padding.left = probe",
+        "[games] r.padding.right = probe",
+        "[games] r.padding.top = probe",
+        "[games] r.selected_border_width = probe",
+        "[games] r.selected_glow.blur = probe",
+        "[games] r.selected_radius = probe",
+        "[games] r.shadow.blur = probe",
+        "[games] r.shadow.offset.0 = probe",
+        "[games] r.shadow.offset.1 = probe",
+        "[games] r.shadow.spread = probe",
+        "[games] s.border_width.bottom = probe",
+        "[games] s.border_width.left = probe",
+        "[games] s.border_width.right = probe",
+        "[games] s.border_width.top = probe",
+        "[games] s.gap = probe",
+        "[games] s.max_width = probe",
+        "[games] t.style.font_size = probe",
+        "[games] t.style.letter_spacing = probe",
+        "[games] t.style.line_spacing = probe",
+        "[games] w.row_spacing = probe",
+        "[games] w.spacing = probe",
+    ];
+    assert_eq!(found, want);
+    // A place, a count or a size that holds a name is a value that can't be read: the key
+    // keeps its default and the file keeps the text (§14.2), as for any wrongly typed value.
+    let mut unread: Vec<&str> =
+        notes.iter().filter(|n| matches!(n.kind, NoteKind::Unread { .. })).map(|n| n.key.as_str()).collect();
+    unread.sort();
+    assert_eq!(
+        unread,
+        [
+            "[games] b.lines",
+            "[games] c.item_size",
+            "[games] c.visible_items",
+            "[games] g.columns",
+            "[games] g.item_aspect",
+            "[games] g.selected_scale",
+            "[games] l.row_height",
+            "[games] r.origin",
+            "[games] r.pos",
+            "[games] r.size",
+            "[games] r.z",
+            "[games] t.max_lines",
+            "[games] w.item_size",
+        ]
+    );
+    // A box's own size is the one key whose name lives in its word form ("auto", "*", "@gap"),
+    // which the box layout resolves when it is built: it is a string, not a `Ref`.
+    let topbar = file.desktop.views.get(crate::theme::DeskPart::Topbar).expect("topbar");
+    assert_eq!(topbar.elements[0].common().width, Some(crate::theme::Length::Word("@probe".into())));
+}
