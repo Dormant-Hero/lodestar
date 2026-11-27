@@ -9,7 +9,7 @@
 //! CONTRACT:
 //!   pub const BANNERS: &str = "banners.toml";
 //!   pub struct Banners { placement, shown, sources, platforms, default }  — `Banners::load(theme_dir)`,
-//!       `image(source_key, platform)` → the file to draw
+//!       `image(source_key, platform)` → its theme path, `file(theme, …)` → the file to draw
 //!   pub(crate) struct Extras — `Extras::read(&Source, &files, banner_look)`, `write(&Source, dir)`
 //!       (copies the pictures)
 
@@ -98,6 +98,11 @@ impl Banners {
             return Some(format!("images/banners/platform/{name}.png"));
         }
         self.default.then(|| "images/banners/default.png".to_string())
+    }
+
+    /// The file of `theme`'s folder that [`Banners::image`] names, when its index holds it.
+    pub fn file(&self, theme: &crate::theme::Theme, source_key: &str, platform: Option<&str>) -> Option<PathBuf> {
+        theme.resolve(&self.image(source_key, platform)?)
     }
 
     /// [`Banners::load`] once per theme folder (again when the file changes); shown banners
@@ -519,6 +524,20 @@ mod tests {
         for s in &b.sources {
             assert!(out.path().join(format!("images/banners/source/{s}.png")).is_file());
         }
+        // Drawn from the theme's file index: a name in banners.toml that leads out draws nothing.
+        let theme = crate::theme::Theme::new(
+            "t",
+            Default::default(),
+            Some(crate::theme::paths::ThemeFolder::open(out.path().into())),
+        );
+        assert_eq!(b.file(&theme, "steam", None), Some(out.path().join("images/banners/source/steam.png")));
+        let outside = Banners { platforms: vec!["../../../../x".into()], ..Default::default() };
+        std::fs::write(out.path().join("x.png"), &p).unwrap();
+        assert_eq!(
+            outside.image("emulator", Some("../../../../x")).as_deref(),
+            Some("images/banners/platform/../../../../x.png")
+        );
+        assert_eq!(outside.file(&theme, "emulator", Some("../../../../x")), None);
     }
 
     #[test]

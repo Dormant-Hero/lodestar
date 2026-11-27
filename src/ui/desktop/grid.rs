@@ -88,9 +88,9 @@ impl DesktopUi {
         let running = st.running_game();
         let look = super::style::CoverLook::of(&st.desktop_theme.file.desktop, &pal);
         // Store / console banners of an imported Playnite theme (its themeExtras.yaml).
-        let theme_dir = st.desktop_theme.dir().map(std::path::Path::to_path_buf);
-        let banners = theme_dir.as_deref().and_then(crate::theme::playnite::extras::Banners::cached);
-        let banners = banners.as_deref().zip(theme_dir.as_deref());
+        let theme = st.desktop_theme.clone();
+        let banners = theme.dir().and_then(crate::theme::playnite::extras::Banners::cached);
+        let banners = banners.as_deref().map(|b| (b, &*theme));
         // The user's "Show game names" switch, then the theme's place for them.
         let title = if self.show_names { look.title } else { crate::theme::CoverTitle::None };
         let show_names = title == crate::theme::CoverTitle::Under;
@@ -241,7 +241,7 @@ impl DesktopUi {
             &Pal,
             &super::style::CoverLook,
             crate::theme::CoverTitle,
-            Option<(&crate::theme::playnite::extras::Banners, &std::path::Path)>,
+            Option<(&crate::theme::playnite::extras::Banners, &crate::theme::Theme)>,
         ),
     ) {
         // A game shown in several groups (genres, tags …) is one widget per group: with one id
@@ -273,10 +273,10 @@ impl DesktopUi {
         paint_game_cover(p, images, g, cover, radius, pal, ImgSize::Thumb, !g.installed);
         // A banner along the bottom lifts the badges and pills above it.
         let (mut banner_top, mut banner_h) = (0.0, 0.0);
-        if let Some((b, dir)) = banners
-            && let Some(rel) = b.image(g.source.key(), g.platform.as_deref())
+        if let Some((b, theme)) = banners
+            && let Some(file) = b.file(theme, g.source.key(), g.platform.as_deref())
         {
-            (banner_top, banner_h) = banner(p, images, cover, radius, &dir.join(rel), b.placement);
+            (banner_top, banner_h) = banner(p, images, cover, radius, &file, b.placement);
         }
         if hover > 0.0 {
             let shade = match look.hover_darken {
