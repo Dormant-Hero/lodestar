@@ -78,6 +78,10 @@ impl Doc {
         let before = self.file.clone();
         f(&mut self.file);
         self.file.drop_edited_unread();
+        // Every change is followed by a fill: a key that was given a palette entry's name gets
+        // its value at once, an edit of a key that followed one stops following it, and an edit
+        // of a palette entry reaches every key that names it (spec §1.10).
+        crate::theme::fill::load(&mut self.file);
         if self.file == before {
             return false;
         }

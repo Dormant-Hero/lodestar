@@ -25,7 +25,10 @@ pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
     f.notes
 }
 
-/// The load's fill: the theme's own `[palette]`, no choices (spec §1.10, step 1).
+/// The load's fill: the theme's own `[palette]`, no choices (spec §1.10, step 1). It is also
+/// the creator's fill after every change, which is where the edit finding earns its keep: a
+/// value that differs from what the last fill set has been typed in, and its key stops
+/// following the palette.
 pub fn load(file: &mut ThemeFile) -> Vec<Note> {
     let palette = file.palette.clone();
     fill(file, &palette)
@@ -55,6 +58,9 @@ impl Fill<'_> {
 
 impl Visit for Fill<'_> {
     fn color(&mut self, at: &str, key: &str, r: &mut Ref<Color>) {
+        if r.edited() {
+            return r.unlink();
+        }
         let Some(name) = r.name() else { return };
         match self.palette.color_named(name) {
             Some(entry) => r.fill(entry),
@@ -63,6 +69,9 @@ impl Visit for Fill<'_> {
     }
 
     fn number(&mut self, at: &str, key: &str, r: &mut Ref<f32>, range: Option<Range>) {
+        if r.edited() {
+            return r.unlink();
+        }
         let Some(name) = r.name() else { return };
         let Some(entry) = self.palette.number_named(name) else {
             let name = name.to_string();

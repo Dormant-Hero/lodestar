@@ -1153,3 +1153,83 @@ visible_if = "{collection.key} == all"
     assert_eq!(unknown.len(), 1, "{found:#?}");
     assert_eq!(unknown[0].at.as_ref().map(|(_, p)| p.clone()), Some(ElPath::top(0).child(ops::Nest::Children, 0)));
 }
+
+#[test]
+fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 12\n\
+               [[games.elements]]\ntype = \"stack\"\nid = \"row\"\nbackground = \"@accent\"\ngap = \"@gap\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@accent\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let back = |d: &Doc| -> toml::Table { toml::from_str(&d.text().unwrap()).unwrap() };
+    let paint = |d: &Doc, i: usize| match &d.file.games.elements[i] {
+        Element::Stack { background: Some(b), .. } | Element::Rect { color: b, .. } => b.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&d, 0), Color::parse("#4c8dff").unwrap());
+
+    // A palette edit reaches every key that names the entry, in the model and in the file.
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    assert_eq!((paint(&d, 0), paint(&d, 1)), (Color::parse("#ff8a3d").unwrap(), Color::parse("#ff8a3d").unwrap()));
+    assert_eq!(back(&d)["games"]["elements"][0]["background"].as_str(), Some("@accent"), "still follows it");
+
+    // Picking a swatch links a key; the fill after the change gives it the entry's value.
+    assert!(d.change("Pick", |f| {
+        if let Element::Rect { border_color, .. } = &mut f.games.elements[1] {
+            *border_color = Some(crate::theme::Ref::named("accent", None));
+        }
+    }));
+    let Element::Rect { border_color, .. } = &d.file.games.elements[1] else { panic!() };
+    assert_eq!(border_color.as_ref().map(crate::theme::Ref::get), Color::parse("#ff8a3d"));
+
+    // Typing a colour into a key that followed the palette unlinks it: the value is the typed
+    // one, the name is gone, and the file holds the colour.
+    assert!(d.change("Colour", |f| {
+        if let Element::Rect { color, .. } = &mut f.games.elements[1] {
+            *color = crate::theme::Brush::solid(Color::parse("#112233").unwrap());
+        }
+    }));
+    assert_eq!(back(&d)["games"]["elements"][1]["color"].as_str(), Some("#112233"));
+    assert!(d.file.references().iter().all(|(key, _)| key != "[games] bar.color"), "{:?}", d.file.references());
+
+    // A number is the same: typing one in unlinks it, and the one that wasn't touched stays.
+    assert!(d.change("Gap", |f| {
+        if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
+            gap.set(0.05);
+        }
+    }));
+    assert_eq!(back(&d)["games"]["elements"][0]["gap"].as_float(), Some(0.05));
+    assert_eq!(
+        d.file.references(),
+        [
+            ("[games] row.background".to_string(), "accent".to_string()),
+            ("[games] bar.border_color".into(), "accent".into())
+        ]
+    );
+
+    // A reference goes through a move, a copy and an undo with its element.
+    assert!(d.change("Move", |f| f.games.elements.swap(0, 1)));
+    assert!(d.change("Copy", |f| {
+        let mut c = f.games.elements[1].clone();
+        c.common_mut().id = "row2".into();
+        f.games.elements.push(c);
+    }));
+    assert_eq!(back(&d)["games"]["elements"][2]["background"].as_str(), Some("@accent"));
+    assert!(d.undo() && d.undo());
+    assert_eq!(back(&d)["games"]["elements"][0]["background"].as_str(), Some("@accent"));
+}
+
+#[test]
+fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
+    // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
+    // edit at the next fill, or the save would take the writer's fallback (write.rs).
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@accent\"\nopacity = nan\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert_eq!(d.file.games.elements[0].common().opacity.get(), 1.0);
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\""), "{text}");
+    assert!(!text.contains("opacity"), "{text}");
+    // The normal writer wrote it: it reads back as the model it was written from.
+    assert_eq!(crate::theme::ThemeFile::parse(&text).unwrap(), d.file);
+}
