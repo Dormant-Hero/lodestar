@@ -296,7 +296,8 @@ impl Renderer {
                 }
                 measure_text(f, common, &text, style, false, Some(1), false, con, boxed)
             }
-            Element::Image { common, path, fallbacks, fallback_text, video, .. } => {
+            Element::Image { common, path: chain, fallback_text, .. } => {
+                let (path, fallbacks) = chain.split();
                 let own_any = con.own[0].is_some() || con.own[1].is_some();
                 // Load at the size class the drawn copy will ask for (`place` keeps an automatic
                 // side automatic); a stretched picture by the width it gets.
@@ -311,7 +312,7 @@ impl Renderer {
                     // No picture: the fallback text, the stand-in or a video still needs a box.
                     let other = fallback_text.as_deref().is_some_and(|t| !b.resolve(t, false).trim().is_empty())
                         || (common.placeholder && b.game.is_some())
-                        || (video.is_some() && self.opts.videos);
+                        || (chain.video().is_some() && self.opts.videos);
                     return if other { both(if own_any { con.own } else { boxed }) } else { None };
                 };
                 let Some(tex) = f.images.get(&p, size) else {

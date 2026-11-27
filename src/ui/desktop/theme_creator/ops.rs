@@ -234,7 +234,7 @@ impl Kind {
 /// A short word for an element's kind (the elements panel).
 pub fn kind_word(e: &Element) -> &'static str {
     match e {
-        Element::Image { video: Some(_), .. } => "Video",
+        Element::Image { path, .. } if path.video().is_some() => "Video",
         Element::Image { .. } => "Picture",
         Element::Text { common, .. } if common.chips => "Pills",
         Element::Text { .. } => "Text",
@@ -262,7 +262,7 @@ pub fn kind_word(e: &Element) -> &'static str {
 /// What an element shows, for the elements panel ("{game.name}", "{art.hero}").
 pub fn summary(e: &Element) -> String {
     let s = match e {
-        Element::Image { path, video, .. } => video.as_deref().unwrap_or(path),
+        Element::Image { path, .. } => path.video().unwrap_or(path.split().0),
         Element::Text { text, .. } => text,
         Element::Carousel { item_image, item_text, .. }
         | Element::Grid { item_image, item_text, .. }
@@ -331,8 +331,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
     match kind {
         Kind::Backdrop => Element::Image {
             common: Common { z: 0.0, blur: 0.02, opacity: 0.6, fade_ms: Some(350), ..common([0.0, 0.0], [1.0, 1.0]) },
-            path: art.into(),
-            fallbacks: vec![cover.into()],
+            path: Chain(vec![art.into(), cover.into()]),
             fit: Fit::Cover,
             tint: None,
             tile: false,
@@ -340,12 +339,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
-            video: None,
         },
         Kind::Picture | Kind::Video => Element::Image {
             common: common([0.4, 0.35], [0.2, 0.0]),
-            path: String::new(),
-            fallbacks: vec![],
+            path: Chain(if kind == Kind::Video { vec!["video:".into()] } else { vec![] }),
             fit: Fit::Contain,
             tint: None,
             tile: false,
@@ -353,7 +350,6 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
-            video: (kind == Kind::Video).then(String::new),
         },
         Kind::GameArt => Element::Image {
             common: Common {
@@ -361,8 +357,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 placeholder: true,
                 ..common([0.06, 0.25], [0.18, 0.4])
             },
-            path: cover.into(),
-            fallbacks: vec![],
+            path: Chain::one(cover),
             fit: Fit::Contain,
             tint: None,
             tile: false,
@@ -370,12 +365,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
-            video: None,
         },
         Kind::Logo => Element::Image {
             common: Common { origin: [0.0, 1.0], ..common([0.05, 0.4], [0.3, 0.16]) },
-            path: logo.into(),
-            fallbacks: vec![],
+            path: Chain::one(logo),
             fit: Fit::Contain,
             tint: None,
             tile: false,
@@ -383,7 +376,6 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: Some(title_text.into()),
             fallback_style: Some(style(Some("title"), 0.06, pal.text)),
-            video: None,
         },
         Kind::Text | Kind::Title | Kind::Description => {
             let (text, st, pos, size, wrap, scroll) = match kind {

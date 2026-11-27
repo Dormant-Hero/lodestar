@@ -2,7 +2,7 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
+    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Sides, StackAlign, TextStyle,
     is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
@@ -12,14 +12,14 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "lowercase")]
 pub enum Element {
-    /// A picture. `path` may be a binding (`{art.cover}`) or a theme file.
+    /// A picture: the first of `path`'s entries that gives one (each a binding such as
+    /// `{art.cover}`, or a theme file), or the video its first entry names (`"video:<file>"`),
+    /// played when videos can play (ffmpeg installed, Settings → Visuals → Theme videos).
     Image {
         #[serde(flatten)]
         common: Common,
         #[serde(default)]
-        path: String,
-        #[serde(default)]
-        fallbacks: Vec<String>,
+        path: Chain,
         #[serde(default)]
         fit: Fit,
         /// Multiply colour.
@@ -42,11 +42,6 @@ pub enum Element {
         /// Style of `fallback_text` (its size is fitted to the box; None = the theme's text).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fallback_style: Option<TextStyle>,
-        /// A theme video (theme file) played in the element's box
-        /// when videos can play (ffmpeg installed, Settings → Visuals → Theme videos); the
-        /// picture (`path`, `fallbacks`) shows while it starts and without ffmpeg.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        video: Option<String>,
     },
     /// Text with bindings. Long text wraps inside `size`; `scroll` auto-scrolls overflow slowly.
     Text {

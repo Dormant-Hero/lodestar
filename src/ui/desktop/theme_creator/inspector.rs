@@ -28,8 +28,8 @@ pub enum Slot {
 /// Put theme path `rel` into slot `s` of `e`.
 pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
     match (s, e) {
-        (Slot::Path, Element::Image { path, .. }) => *path = rel,
-        (Slot::Video, Element::Image { video, .. }) => *video = Some(rel),
+        (Slot::Path, Element::Image { path, .. }) => path.set_first(rel),
+        (Slot::Video, Element::Image { path, .. }) => path.set_video(Some(rel)),
         (Slot::ItemImage, Element::Carousel { item_image, .. })
         | (Slot::ItemImage, Element::Grid { item_image, .. })
         | (Slot::ItemImage, Element::Rows { item_image, .. }) => *item_image = rel,
@@ -539,13 +539,16 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
     let games = ed.view != ViewKind::Collections;
     let pal = ed.pal;
     match e {
-        Element::Image { common, path, fallbacks, fit, tint, tile, gradient, fallback_text, video, .. } => {
+        Element::Image { common, path, fit, tint, tile, gradient, fallback_text, .. } => {
             heading(ui, "Picture", pal);
-            ed.picture(ui, "Shows", path, Slot::Path, id.with("path"));
-            let mut fb = fallbacks.join("\n");
+            let mut first = path.split().0.to_string();
+            if ed.picture(ui, "Shows", &mut first, Slot::Path, id.with("path")) {
+                path.set_first(first);
+            }
+            let mut fb = path.split().1.join("\n");
             ui.label(RichText::new("If it's missing, try (one per line)").size(12.5).color(pal.dim));
             if ui.add(egui::TextEdit::multiline(&mut fb).desired_rows(1).desired_width(f32::INFINITY)).changed() {
-                *fallbacks = fb.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+                path.set_rest(fb.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect());
             }
             row(ui, "Fit", pal, |ui| {
                 widgets::choice(
@@ -593,7 +596,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     });
                 }
             });
-            if path.contains("{art.") || path.contains("{collection.") {
+            if path.0.iter().any(|p| p.contains("{art.") || p.contains("{collection.")) {
                 row(ui, "No art", pal, |ui| ui.checkbox(&mut common.placeholder, "draw a soft stand-in"));
             }
             let mut ft = fallback_text.clone().unwrap_or_default();
@@ -602,13 +605,13 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             }
             heading(ui, "Video", pal);
             row(ui, "Video", pal, |ui| {
-                let label = video.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| "none".into());
+                let label = path.video().filter(|v| !v.is_empty()).unwrap_or("none").to_string();
                 ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate());
                 if ui.small_button("File…").on_hover_text("Pick a video file (copied into the theme)").clicked() {
                     ed.files.push((Asset::Video, Slot::Video, "Choose a video"));
                 }
-                if video.is_some() && ui.small_button("✕").clicked() {
-                    *video = None;
+                if path.video().is_some() && ui.small_button("✕").clicked() {
+                    path.set_video(None);
                 }
             });
             note(ui, "Plays in the box when ffmpeg is installed; the picture shows meanwhile.", pal);

@@ -4,7 +4,9 @@
 //!   for all four sides, or `[left, top, right, bottom]`.
 //! * `Corners`: a radius at each corner (`corner_radius`): one number for all four, or
 //!   `[top_left, top_right, bottom_right, bottom_left]`.
+//! * `Chain`: where a picture comes from (`path`): one path, or several tried in order.
 
+use serde::Deserialize;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserializer, Serialize, Serializer};
 use std::fmt;
@@ -85,6 +87,96 @@ impl<'de> serde::Deserialize<'de> for Corners {
     }
 }
 
+/// Where a picture comes from: `"bg.png"`, or a list tried in order until one gives a picture
+/// (`["{art.hero}", "{art.cover}", "bg.png"]`). A first entry `"video:<file>"` plays that video
+/// in the box, the pictures showing while it starts or when videos can't play. Empty entries
+/// name nothing and are left out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chain(pub Vec<String>);
+
+impl Chain {
+    pub fn one(path: impl Into<String>) -> Chain {
+        Chain::from_entries(vec![path.into()])
+    }
+
+    fn from_entries(mut entries: Vec<String>) -> Chain {
+        entries.retain(|e| !e.is_empty());
+        Chain(entries)
+    }
+
+    /// The video the first entry names, if it names one.
+    pub fn video(&self) -> Option<&str> {
+        self.0.first()?.strip_prefix("video:")
+    }
+
+    /// The entries tried for a picture, in order.
+    pub fn pictures(&self) -> &[String] {
+        &self.0[usize::from(self.video().is_some())..]
+    }
+
+    /// The first picture entry ("" when there is none) and the ones tried after it.
+    pub fn split(&self) -> (&str, &[String]) {
+        match self.pictures().split_first() {
+            Some((first, rest)) => (first, rest),
+            None => ("", &[]),
+        }
+    }
+
+    /// Some entry has a binding in it (`{art.cover}`), so what it shows changes with the game.
+    pub fn is_bound(&self) -> bool {
+        self.0.iter().any(|e| e.contains('{'))
+    }
+
+    pub fn set_video(&mut self, video: Option<String>) {
+        let mut entries: Vec<String> = video.map(|v| format!("video:{v}")).into_iter().collect();
+        entries.extend(self.pictures().iter().cloned());
+        self.0 = entries;
+    }
+
+    /// Put `first` in place of the first picture entry, keeping the video and the rest.
+    pub fn set_first(&mut self, first: String) {
+        let (_, rest) = self.split();
+        self.set_pictures(std::iter::once(first).chain(rest.iter().cloned()).collect());
+    }
+
+    /// Put `rest` in place of the entries after the first picture.
+    pub fn set_rest(&mut self, rest: Vec<String>) {
+        let (first, _) = self.split();
+        self.set_pictures(std::iter::once(first.to_string()).chain(rest).collect());
+    }
+
+    /// Put `pictures` in place of the entries tried for a picture, keeping the video.
+    pub fn set_pictures(&mut self, pictures: Vec<String>) {
+        let video = self.video().map(|v| format!("video:{v}"));
+        self.0 = Chain::from_entries(video.into_iter().chain(pictures).collect()).0;
+    }
+}
+
+impl Serialize for Chain {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0.as_slice() {
+            [] => "".serialize(s),
+            [one] => one.serialize(s),
+            all => all.serialize(s),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Chain {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "a path or a list of paths")]
+        enum Form {
+            One(String),
+            Many(Vec<String>),
+        }
+        Ok(Chain::from_entries(match Form::deserialize(d)? {
+            Form::One(p) => vec![p],
+            Form::Many(all) => all,
+        }))
+    }
+}
+
 /// Four numbers as the shortest value that reads back the same: one number when they agree.
 fn write_four<S: Serializer>(v: [f32; 4], s: S) -> Result<S::Ok, S::Error> {
     if v.iter().all(|x| x.to_bits() == v[0].to_bits()) { v[0].serialize(s) } else { v.serialize(s) }
@@ -160,6 +252,33 @@ mod tests {
         assert!(read("[1, 2]").unwrap_err().message().contains("[top_left, top_right, bottom_right, bottom_left]"));
         assert_eq!(toml::to_string(&C { c: Corners::all(0.5) }).unwrap(), "c = 0.5\n");
         assert_eq!(read(toml::to_string(&C { c: full }).unwrap().trim_start_matches("c = ")).unwrap(), full);
+    }
+
+    #[test]
+    fn a_chain_reads_one_path_or_a_list_and_writes_the_shortest() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct P {
+            path: Chain,
+        }
+        let read = |v: &str| toml::from_str::<P>(&format!("path = {v}")).map(|p| p.path);
+        let text = |c: Chain| toml::to_string(&P { path: c }).unwrap();
+        assert_eq!(read("\"bg.png\"").unwrap(), Chain::one("bg.png"));
+        assert_eq!(read("\"\"").unwrap(), Chain::default());
+        let full = read("[\"video:v.mp4\", \"\", \"{art.hero}\", \"bg.png\"]").unwrap();
+        assert_eq!(full.0, ["video:v.mp4", "{art.hero}", "bg.png"]);
+        assert_eq!((full.video(), full.split()), (Some("v.mp4"), ("{art.hero}", &["bg.png".to_string()][..])));
+        assert!(read("5").unwrap_err().message().contains("a path or a list of paths"));
+        assert_eq!(text(Chain::default()), "path = \"\"\n");
+        assert_eq!(text(Chain::one("a.png")), "path = \"a.png\"\n");
+        assert_eq!(read(text(full.clone()).trim_start_matches("path = ")).unwrap(), full);
+        // The creator's fields: the video, the first picture, the rest.
+        let mut c = full;
+        c.set_video(None);
+        c.set_first("x.png".into());
+        assert_eq!(c.0, ["x.png", "bg.png"]);
+        c.set_video(Some("w.mp4".into()));
+        c.set_rest(vec![]);
+        assert_eq!(c.0, ["video:w.mp4", "x.png"]);
     }
 
     #[test]

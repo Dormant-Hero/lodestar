@@ -836,7 +836,7 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
         if let Some(v) = doc.file.view(k) {
             for (i, e) in v.elements.iter().enumerate() {
                 let uses = match e {
-                    Element::Image { path, .. } => Some(path == &binding),
+                    Element::Image { path, .. } => Some(path.split().0 == binding),
                     Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } => {
                         Some(item_image == &binding)
                     }
@@ -882,7 +882,11 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
                     }
                 };
                 match e {
-                    Element::Image { path, fallbacks, .. } => chain(path, fallbacks),
+                    Element::Image { path, .. } if path.split().0 != binding => {
+                        let mut pictures = vec![binding.clone()];
+                        pictures.extend(path.pictures().iter().cloned());
+                        path.set_pictures(pictures);
+                    }
                     Element::Carousel { item_image, item_fallbacks, .. }
                     | Element::Grid { item_image, item_fallbacks, .. } => chain(item_image, item_fallbacks),
                     _ => {}

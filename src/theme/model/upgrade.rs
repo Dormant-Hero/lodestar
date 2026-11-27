@@ -18,6 +18,7 @@
 //!   kept around any element. A list's `item_fill` is `item_background`, as on grids.
 //! * An image's `fade` in seconds is `fade_ms`, in milliseconds.
 //! * Easing curves have one name each (`quad_out`, `cubic_in_out` …).
+//! * An image's `video`, `path` and `fallbacks` are one `path` chain, in that order.
 //! * Element ids. Patches used to find elements by `name`; they now go by `id`. Every element
 //!   with a name and no id gets one (`ident::IdScope::claim`, the same search the creator uses);
 //!   an id repeated in its scope is replaced the same way, the first in file order keeping it.
@@ -92,6 +93,9 @@ pub fn upgrade(t: &mut Table) {
         one_corner_radius(e);
         rename(e, "item_fill", "item_background");
         seconds_to_ms(e, "fade", "fade_ms");
+        if e.get("type").and_then(Value::as_str) == Some("image") {
+            one_chain(e, "path", "fallbacks", Some("video"));
+        }
         if let Some(Value::Table(ts)) = e.get_mut("transitions") {
             for (_, tr) in ts.iter_mut() {
                 if let Some(Value::String(name)) = tr.get_mut("easing") {
@@ -204,6 +208,36 @@ fn seconds_to_ms(t: &mut Table, old: &str, new: &str) {
     t.remove(old);
     let ms = (secs * 1000.0).round();
     t.insert(new.into(), Value::Integer(if ms.is_finite() { ms.clamp(0.0, u32::MAX as f64) as i64 } else { 0 }));
+}
+
+/// `key` with `fallbacks` (and `video`, first) joined into one chain of paths. `key` may hold
+/// a chain already (a table of the current format the importer added to): its entries stand
+/// where it stands.
+fn one_chain(e: &mut Table, key: &str, fallbacks: &str, video: Option<&str>) {
+    let video = video.and_then(|v| e.remove(v));
+    let rest = e.remove(fallbacks);
+    if video.is_none() && rest.is_none() {
+        return;
+    }
+    let mut chain: Vec<Value> = vec![];
+    if let Some(Value::String(v)) = video {
+        chain.push(Value::String(format!("video:{v}")));
+    }
+    match e.remove(key) {
+        Some(Value::Array(a)) => chain.extend(a),
+        Some(one) => chain.push(one),
+        None => {}
+    }
+    if let Some(Value::Array(a)) = rest {
+        chain.extend(a);
+    }
+    chain.retain(|v| v.as_str() != Some(""));
+    let value = match chain.len() {
+        0 => Value::String(String::new()),
+        1 => chain.remove(0),
+        _ => Value::Array(chain),
+    };
+    e.insert(key.into(), value);
 }
 
 /// The one name of an easing curve that had several.

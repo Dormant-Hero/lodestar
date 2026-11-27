@@ -93,12 +93,13 @@ impl Renderer {
             };
             let view = own.as_deref().unwrap_or(prepared);
             for &ei in &view.order {
-                let Element::Image { common, path, fallbacks, .. } = &view.view.elements[ei] else {
+                let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                     continue;
                 };
-                if !(path.contains('{') || fallbacks.iter().any(|p| p.contains('{'))) || !b.visible(common) {
+                if !path.is_bound() || !b.visible(common) {
                     continue;
                 }
+                let (path, fallbacks) = path.split();
                 let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
                     && !out.iter().any(|(q, s)| *q == p && *s == size)
@@ -153,12 +154,13 @@ impl Renderer {
                     collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
                 };
                 for &ei in &view.order {
-                    let Element::Image { common, path, fallbacks, .. } = &view.view.elements[ei] else {
+                    let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                         continue;
                     };
-                    if !(path.contains('{') || fallbacks.iter().any(|p| p.contains('{'))) || !b.visible(common) {
+                    if !path.is_bound() || !b.visible(common) {
                         continue;
                     }
+                    let (path, fallbacks) = path.split();
                     let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
                     if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
                         && !out.iter().any(|(q, s)| *q == p && *s == size)

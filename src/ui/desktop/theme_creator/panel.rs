@@ -52,23 +52,20 @@ pub fn set_background(f: &mut ThemeFile, k: ViewKind, path: Option<String>, vide
             0
         }
     };
-    if let Element::Image { path: p, fallbacks, video: v, common, .. } = &mut view.elements[i] {
+    if let Element::Image { path: p, common, .. } = &mut view.elements[i] {
         common.visible = true;
         match (path, video) {
-            (Some(file), true) => {
-                *v = Some(file);
-            }
+            (Some(file), true) => p.set_video(Some(file)),
             (Some(file), false) => {
-                *p = file;
-                fallbacks.clear();
+                p.set_pictures(vec![file]);
                 common.blur = 0.0;
                 common.opacity = 1.0;
             }
             (None, _) => {
                 let games = k != ViewKind::Collections;
-                *p = if games { "{art.hero}" } else { "{collection.hero}" }.into();
-                *fallbacks = vec![if games { "{art.cover}" } else { "{collection.cover}" }.into()];
-                *v = None;
+                let (art, cover) =
+                    if games { ("{art.hero}", "{art.cover}") } else { ("{collection.hero}", "{collection.cover}") };
+                *p = Chain(vec![art.into(), cover.into()]);
             }
         }
     }

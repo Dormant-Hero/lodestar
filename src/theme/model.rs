@@ -77,7 +77,7 @@
 //!   (its store's for PC games without a platform).
 //!   A theme replaces any of them per collection with `[collection_art.<key>]` (see
 //!   `CollectionArt`); `{collection.cover}` and friends stay the collection's game artwork.
-//! An image may list `fallbacks`; the first existing/non-empty candidate wins.
+//! An image's `path` may list several pictures (a chain); the first that exists wins.
 //! Relative paths are relative to the theme directory.
 //!
 //! Choices for the player (all optional):

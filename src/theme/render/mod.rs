@@ -670,30 +670,19 @@ impl Renderer {
     fn draw_element(&mut self, f: &mut Frame, idx: usize, el: &Element, focused: bool) {
         let kind = f.scene.kind;
         match el {
-            Element::Image {
-                common,
-                path,
-                fallbacks,
-                fit,
-                tint,
-                tile,
-                gradient,
-                tint_end,
-                fallback_text,
-                fallback_style,
-                video,
-            } => {
-                if let Some(v) = video
+            Element::Image { common, path, fit, tint, tile, gradient, tint_end, fallback_text, fallback_style } => {
+                if let Some(v) = path.video()
                     && self.draw_video(f, common, v, *fit, *tint, common.radius().unwrap_or(0.0))
                 {
                     return;
                 }
+                let (first, rest) = path.split();
                 self.draw_image(
                     f,
                     idx,
                     common,
-                    path,
-                    fallbacks,
+                    first,
+                    rest,
                     *fit,
                     *tint,
                     *tile,

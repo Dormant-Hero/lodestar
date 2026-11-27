@@ -363,6 +363,35 @@ fn every_older_spelling_of_an_easing_curve_has_one_name() {
 }
 
 #[test]
+fn an_images_video_path_and_fallbacks_are_one_chain() {
+    let chain = |src: &str| {
+        let f = ThemeFile::parse(&format!("[[games.elements]]\ntype = \"image\"\n{src}")).unwrap();
+        match &f.games.elements[0] {
+            Element::Image { path, common, .. } => {
+                assert!(common.extra.is_empty() && common.unread.is_empty(), "{src}");
+                path.0.clone()
+            }
+            e => panic!("{e:?}"),
+        }
+    };
+    assert_eq!(
+        chain("path = \"bg.png\"\nfallbacks = [\"{art.banner}\", \"x.png\"]\nvideo = \"v.mp4\"\n"),
+        ["video:v.mp4", "bg.png", "{art.banner}", "x.png"]
+    );
+    assert_eq!(chain("path = \"\"\nfallbacks = [\"{art.banner}\"]\n"), ["{art.banner}"]);
+    assert_eq!(chain("video = \"v.mp4\"\n"), ["video:v.mp4"]);
+    assert_eq!(chain("path = \"bg.png\"\n"), ["bg.png"]);
+    // A chain the importer added to: its entries stand where `path` stands.
+    assert_eq!(
+        chain("path = [\"{art.hero}\", \"{art.cover}\"]\nfallbacks = [\"{art.banner}\"]\n"),
+        ["{art.hero}", "{art.cover}", "{art.banner}"]
+    );
+    // Only images had these keys: a rect's are left to be named.
+    let t = upgraded("[[games.elements]]\ntype = \"rect\"\nfallbacks = [\"x\"]\n");
+    assert!(t["games"]["elements"][0].get("fallbacks").is_some());
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

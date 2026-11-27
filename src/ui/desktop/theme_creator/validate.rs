@@ -49,9 +49,8 @@ fn texts(e: &Element) -> Vec<&str> {
     v.extend(c.item_subtext.as_deref());
     v.extend(c.item_caption.as_deref());
     match e {
-        Element::Image { path, fallbacks, fallback_text, .. } => {
-            v.push(path);
-            v.extend(fallbacks.iter().map(String::as_str));
+        Element::Image { path, fallback_text, .. } => {
+            v.extend(path.0.iter().map(String::as_str));
             v.extend(fallback_text.as_deref());
         }
         Element::Text { text, .. } => v.push(text),
@@ -79,14 +78,14 @@ fn texts(e: &Element) -> Vec<&str> {
 fn files(e: &Element) -> Vec<&str> {
     let mut v: Vec<&str> = vec![];
     match e {
-        Element::Image { path, fallbacks, video, .. } => {
-            // Only the first picture must exist (the others are fallbacks); a fixed path is
-            // checked.
-            if !path.contains('{') {
-                v.push(path);
+        Element::Image { path, .. } => {
+            // Only the first picture must exist (the others are tried after it); a fixed path
+            // is checked.
+            let first = path.split().0;
+            if !first.is_empty() && !first.contains('{') {
+                v.push(first);
             }
-            let _ = fallbacks;
-            v.extend(video.as_deref().filter(|p| !p.contains('{')));
+            v.extend(path.video().filter(|p| !p.contains('{')));
         }
         Element::TextList { selector_image: Some(p), .. } => v.push(p),
         Element::Rating { filled_path, unfilled_path, .. } => {

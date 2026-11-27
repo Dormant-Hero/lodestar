@@ -225,7 +225,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     assert_eq!(std::fs::read(rep.dir.join("images/Backdrop.png")).unwrap(), b"\x89PNG backdrop");
     for v in [&f.collections, &f.games] {
         let pic = v.elements.iter().find(|e| e.common().name == "pn_theme_picture").expect("picture layer");
-        assert!(matches!(pic, Element::Image { path, .. } if path == "images/Backdrop.png"));
+        assert!(matches!(pic, Element::Image { path, .. } if path.split().0 == "images/Backdrop.png"));
         let bg = v.elements.iter().find(|e| e.common().name == "pn_background").expect("background");
         assert!(bg.common().z < pic.common().z);
         assert!(v.elements.iter().all(|e| e.common().z >= bg.common().z));
@@ -329,7 +329,7 @@ fn a_row_theme_gets_single_row_with_its_videos_and_sounds() {
     assert_eq!(f.sounds.get("select").map(String::as_str), Some("media/activation.wav"));
     assert_eq!(f.music, vec!["media/background.mp3".to_string()]);
     let pic = f.home.as_ref().unwrap().elements.iter().find(|e| e.common().name == "pn_theme_picture").unwrap();
-    assert!(matches!(pic, Element::Image { video: Some(v), .. } if v == "media/Waves.mp4"));
+    assert!(matches!(pic, Element::Image { path, .. } if path.video() == Some("media/Waves.mp4")));
     assert!(rep.dir.join("media/Waves.mp4").is_file());
     // Logos: the theme hooks Extra Metadata Loader's logo.
     let t = raw(&rep.dir);
@@ -605,7 +605,7 @@ fn classic_imports_open_on_all_games_over_the_games_picture() {
     // over the theme's own picture and under the grid.
     let t = raw(&rep.dir);
     let pic = el(&t, "games", "pn_game_picture").expect("game picture");
-    assert_eq!(pic["path"].as_str(), Some("{art.hero}"));
+    assert_eq!(pic["path"], toml::Value::try_from(["{art.hero}", "{art.banner}"]).unwrap());
     let z = |n: &str| el(&t, "games", n).unwrap()["z"].as_float().unwrap();
     assert!(z("pn_theme_picture") < z("pn_game_picture"));
     assert!(z("pn_game_picture") < z("pn_game_picture_dim") && z("pn_game_picture_dim") < z("pn_list"));
@@ -679,7 +679,7 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
     // The details page is the theme's GameDetails (Playnite's default here), with hints.
     let d = f.details.as_ref().unwrap();
     assert!(d.elements.iter().any(|e| matches!(e, Element::HelpBar { .. })));
-    assert!(d.elements.iter().any(|e| matches!(e, Element::Image { path, .. } if path == "{art.cover}")));
+    assert!(d.elements.iter().any(|e| matches!(e, Element::Image { path, .. } if path.split().0 == "{art.cover}")));
     // A layout family on request, and the translation offered again.
     let classic =
         import_with(&pkg, &tmp.path().join("themes"), &ImportOptions { family: Some(Family::Classic), media: None })
