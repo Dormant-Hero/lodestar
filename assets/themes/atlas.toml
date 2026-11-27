@@ -38,7 +38,7 @@ light = "builtin:titillium-web-light"
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#101319"
+background = "@background"
 
 # The selected console's backdrop, blurred into a wash of its colours.
 [[collections.elements]]
@@ -58,7 +58,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#10131980", 0], ["#101319f0", 1]] }
+color = { stops = [["@background/80", 0], ["@background/f0", 1]] }
 
 [[collections.elements]]
 type = "text"
@@ -79,7 +79,7 @@ id = "count"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.05, 0.128]
-style = { font = "medium", font_size = 0.022, color = "#ffb454" }
+style = { font = "medium", font_size = 0.022, color = "@accent" }
 
 [[collections.elements]]
 type = "datetime"
@@ -121,8 +121,8 @@ item_fit = "cover"
 selected_scale = 1.07
 unselected_opacity = 0.82
 corner_radius = 0.014
-item_background = "#212631"
-selected_border = "#ffb454"
+item_background = "@surface_alt"
+selected_border = "@selection"
 selected_border_width = 0.0045
 
 # The next row peeks out under the wall and fades away.
@@ -133,7 +133,7 @@ id = "fade_bottom"
 z = 5
 pos = [0.0, 0.86]
 size = [1.0, 0.14]
-color = { stops = [["#10131900", 0], ["#101319", 1]] }
+color = { stops = [["@background/00", 0], ["@background", 1]] }
 
 [[collections.elements]]
 type = "helpbar"
@@ -148,7 +148,7 @@ style = { font = "medium", font_size = 0.019, color = "#d4dae4", align = "right"
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#101319"
+background = "@background"
 
 [[games.elements]]
 type = "image"
@@ -167,7 +167,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#10131990", 0], ["#101319f2", 1]] }
+color = { stops = [["@background/90", 0], ["@background/f2", 1]] }
 
 [[games.elements]]
 type = "image"
@@ -199,7 +199,7 @@ z = 5
 text = "{list.countlabel}"
 pos = [0.95, 0.085]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#ffb454", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@accent", align = "right" }
 
 [[games.elements]]
 type = "grid"
@@ -218,8 +218,8 @@ item_fit = "cover"
 selected_scale = 1.08
 unselected_opacity = 0.9
 corner_radius = 0.008
-item_background = "#212631"
-selected_border = "#ffb454"
+item_background = "@surface_alt"
+selected_border = "@selection"
 selected_border_width = 0.004
 controller_badge = true
 favorite_badge = true
@@ -232,7 +232,7 @@ id = "bar"
 z = 3
 pos = [0.0, 0.82]
 size = [1.0, 0.18]
-color = { stops = [["#10131900", 0], ["#101319f5", 1]] }
+color = { stops = [["@background/00", 0], ["@background/f5", 1]] }
 
 [[games.elements]]
 type = "text"

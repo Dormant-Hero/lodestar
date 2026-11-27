@@ -104,6 +104,29 @@ mod tests {
     }
 
     #[test]
+    fn every_builtin_takes_its_colours_from_its_palette() {
+        use crate::theme::model::notes::NoteKind;
+        for (key, src) in SOURCES {
+            let (file, notes) = ThemeFile::load(src).unwrap_or_else(|e| panic!("{key}: {e:#}"));
+            let refs = file.references();
+            assert!(refs.len() > 10, "{key}: {} references", refs.len());
+            // Every name is one of the theme's own palette entries.
+            let unknown: Vec<&crate::theme::Note> =
+                notes.iter().filter(|n| matches!(n.kind, NoteKind::UnknownName { .. })).collect();
+            assert!(unknown.is_empty(), "{key}: {unknown:?}");
+            // So a palette change carries: a copy of a built-in with another accent draws it.
+            let mut other = file.clone();
+            other.palette.accent = crate::theme::Color::parse("#ff00ff").unwrap();
+            other.palette.text = crate::theme::Color::parse("#00ff00").unwrap();
+            other.palette.background = crate::theme::Color::parse("#ff0000").unwrap();
+            crate::theme::fill::load(&mut other);
+            assert_ne!(other.games, file.games, "{key}: the games view follows the palette");
+            // And the names are still in the file afterwards.
+            assert_eq!(other.references(), refs, "{key}");
+        }
+    }
+
+    #[test]
     fn a_renamed_builtin_still_loads_under_its_old_name() {
         assert_eq!(current_key("Playnite Classic"), "Top Bar");
         assert_eq!(current_key("playnite classic"), "Top Bar");
@@ -127,11 +150,15 @@ mod tests {
             if let Some(h) = &t.home {
                 assert!(h.focus_index().is_some(), "{key}: the home view needs a focusable element");
             }
-            // Every element survives the override merge path unchanged.
+            // Every element survives the override merge path unchanged. Laying a patch on an
+            // element takes it through a table, which leaves its references without values, so
+            // the view is filled afterwards, as `prepare` fills it.
             let home = t.home.iter().flat_map(|h| &h.elements);
             for el in t.collections.elements.iter().chain(&t.games.elements).chain(home) {
                 let merged = crate::theme::render::merge_element(el, &toml::Table::new()).unwrap();
-                assert_eq!(&merged, el, "{key}: {}", el.common().name);
+                let mut view = crate::theme::View { elements: vec![merged], ..Default::default() };
+                crate::theme::fill::fill_view(&mut view, &t.palette);
+                assert_eq!(&view.elements[0], el, "{key}: {}", el.common().name);
             }
         }
         let all = all();

@@ -38,7 +38,7 @@ medium = "system:sans-semibold"
 # ------------------------------------------------------------------ home
 
 [home]
-background = "#0f1115"
+background = "@background"
 
 [[home.elements]]
 type = "image"
@@ -73,7 +73,7 @@ name = "scrim_left"
 id = "scrim_left"
 z = 2
 size = [0.75, 1.0]
-color = { stops = [["#0f1115f5", 0], ["#0f111500", 1]], angle = 0 }
+color = { stops = [["@background/f5", 0], ["@background/00", 1]], angle = 0 }
 
 [[home.elements]]
 type = "rect"
@@ -82,7 +82,7 @@ id = "scrim_bottom"
 z = 2
 pos = [0.0, 0.42]
 size = [1.0, 0.58]
-color = { stops = [["#0f111500", 0], ["#0f1115f7", 1]] }
+color = { stops = [["@background/00", 0], ["@background/f7", 1]] }
 
 [[home.elements]]
 type = "rect"
@@ -90,7 +90,7 @@ name = "scrim_top"
 id = "scrim_top"
 z = 2
 size = [1.0, 0.14]
-color = { stops = [["#0f1115a0", 0], ["#0f111500", 1]] }
+color = { stops = [["@background/a0", 0], ["@background/00", 1]] }
 
 [[home.elements]]
 type = "rect"
@@ -108,7 +108,7 @@ z = 6
 text = "LODESTAR"
 pos = [0.03, 0.075]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#3d8bfd", letter_spacing = 0.3 }
+style = { font = "bold", font_size = 0.02, color = "@accent", letter_spacing = 0.3 }
 
 [[home.elements]]
 type = "rail"
@@ -117,9 +117,9 @@ id = "rail"
 z = 6
 pos = [0.012, 0.16]
 size = [0.15, 0.6]
-style = { font = "medium", font_size = 0.024, color = "#f1f3f7" }
-current_color = "#ffffff"
-selector_color = "#3d8bfd"
+style = { font = "medium", font_size = 0.024, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
 
 [[home.elements]]
 type = "datetime"
@@ -130,7 +130,7 @@ clock = true
 format = "%H:%M"
 pos = [0.965, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f1f3f7", align = "right", shadow = "#00000080" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right", shadow = "#00000080" }
 
 [[home.elements]]
 type = "text"
@@ -141,7 +141,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.915, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a4acb9", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[home.elements]]
 type = "image"
@@ -181,7 +181,7 @@ size = [0.55, 0.0]
 background = "#ffffff1f"
 padding = [0.012, 0.006, 0.012, 0.006]
 corner_radius = 0.016
-style = { font = "medium", font_size = 0.0195, color = "#f1f3f7" }
+style = { font = "medium", font_size = 0.0195, color = "@text" }
 
 [[home.elements]]
 type = "rating"
@@ -218,15 +218,15 @@ item_size = [0.078, 0.208]
 spacing = 0.009
 row_spacing = 0.012
 title = "{collection.name}"
-title_style = { font = "bold", font_size = 0.023, color = "#f1f3f7", shadow = "#00000080" }
+title_style = { font = "bold", font_size = 0.023, color = "@text", shadow = "#00000080" }
 item_image = "{art.cover}"
 item_text = "{game.name}"
-item_text_style = { font = "bold", font_size = 0.019, color = "#f1f3f7" }
+item_text_style = { font = "bold", font_size = 0.019, color = "@text" }
 item_fit = "cover"
 corner_radius = 0.008
-item_background = "#20242c"
+item_background = "@surface_alt"
 selected_scale = 1.1
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.72
 controller_badge = true
 favorite_badge = true
@@ -239,7 +239,7 @@ id = "scrim_hints"
 z = 6
 pos = [0.0, 0.9]
 size = [1.0, 0.1]
-color = { stops = [["#0f111500", 0], ["#0f1115e6", 1]] }
+color = { stops = [["@background/00", 0], ["@background/e6", 1]] }
 
 [[home.elements]]
 type = "helpbar"
@@ -255,7 +255,7 @@ style = { font = "medium", font_size = 0.02, color = "#c3cad6", align = "right" 
 # One rail section: its platforms, stores, collections or filters as cards.
 
 [collections]
-background = "#0f1115"
+background = "@background"
 
 [[collections.elements]]
 type = "image"
@@ -274,7 +274,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#0f1115b0", 0], ["#0f1115f5", 1]] }
+color = { stops = [["@background/b0", 0], ["@background/f5", 1]] }
 
 [[collections.elements]]
 type = "rect"
@@ -292,7 +292,7 @@ z = 6
 text = "LODESTAR"
 pos = [0.03, 0.075]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#3d8bfd", letter_spacing = 0.3 }
+style = { font = "bold", font_size = 0.02, color = "@accent", letter_spacing = 0.3 }
 
 [[collections.elements]]
 type = "rail"
@@ -301,9 +301,9 @@ id = "rail"
 z = 6
 pos = [0.012, 0.16]
 size = [0.15, 0.6]
-style = { font = "medium", font_size = 0.024, color = "#f1f3f7" }
-current_color = "#ffffff"
-selector_color = "#3d8bfd"
+style = { font = "medium", font_size = 0.024, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
 
 [[collections.elements]]
 type = "datetime"
@@ -314,7 +314,7 @@ clock = true
 format = "%H:%M"
 pos = [0.965, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f1f3f7", align = "right" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -325,7 +325,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.915, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a4acb9", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -345,7 +345,7 @@ z = 5
 text = "{collection.name} · {collection.countlabel}"
 pos = [0.19, 0.185]
 origin = [0.0, 0.5]
-style = { font = "medium", font_size = 0.023, color = "#a4acb9" }
+style = { font = "medium", font_size = 0.023, color = "@text_dim" }
 
 [[collections.elements]]
 type = "grid"
@@ -359,14 +359,14 @@ item_aspect = 0.5625
 spacing = 0.024
 item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
-item_text_style = { font = "bold", font_size = 0.025, color = "#f1f3f7" }
+item_text_style = { font = "bold", font_size = 0.025, color = "@text" }
 item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
-item_background = "#20242c"
+item_background = "@surface_alt"
 corner_radius = 0.012
 selected_scale = 1.06
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.75
 
 [[collections.elements]]
@@ -383,7 +383,7 @@ style = { font = "medium", font_size = 0.02, color = "#c3cad6", align = "right" 
 # The full grid of one collection, with its game count.
 
 [games]
-background = "#0f1115"
+background = "@background"
 
 [[games.elements]]
 type = "image"
@@ -402,7 +402,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#0f1115b8", 0], ["#0f1115f5", 1]] }
+color = { stops = [["@background/b8", 0], ["@background/f5", 1]] }
 
 [[games.elements]]
 type = "rect"
@@ -420,7 +420,7 @@ z = 6
 text = "LODESTAR"
 pos = [0.03, 0.075]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#3d8bfd", letter_spacing = 0.3 }
+style = { font = "bold", font_size = 0.02, color = "@accent", letter_spacing = 0.3 }
 
 [[games.elements]]
 type = "rail"
@@ -429,9 +429,9 @@ id = "rail"
 z = 6
 pos = [0.012, 0.16]
 size = [0.15, 0.6]
-style = { font = "medium", font_size = 0.024, color = "#f1f3f7" }
-current_color = "#ffffff"
-selector_color = "#3d8bfd"
+style = { font = "medium", font_size = 0.024, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
 
 [[games.elements]]
 type = "datetime"
@@ -442,7 +442,7 @@ clock = true
 format = "%H:%M"
 pos = [0.965, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f1f3f7", align = "right" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right" }
 
 [[games.elements]]
 type = "text"
@@ -453,7 +453,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.915, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a4acb9", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[games.elements]]
 type = "text"
@@ -474,7 +474,7 @@ z = 5
 text = "{list.countlabel}"
 pos = [0.19, 0.185]
 origin = [0.0, 0.5]
-style = { font = "medium", font_size = 0.023, color = "#a4acb9" }
+style = { font = "medium", font_size = 0.023, color = "@text_dim" }
 
 # The selected game, top right.
 [[games.elements]]
@@ -500,7 +500,7 @@ pos = [0.965, 0.18]
 origin = [1.0, 0.5]
 size = [0.4, 0.0]
 max_lines = 1
-style = { font = "medium", font_size = 0.02, color = "#a4acb9", align = "right" }
+style = { font = "medium", font_size = 0.02, color = "@text_dim", align = "right" }
 
 # The same line with the achievement count at its end, when the library knows it.
 [[games.elements]]
@@ -520,7 +520,7 @@ size = [0.4, 0.0]
 type = "text"
 text = "{game.year}   {game.playtimelabel}"
 shrink = true
-style = { font = "medium", font_size = 0.02, color = "#a4acb9" }
+style = { font = "medium", font_size = 0.02, color = "@text_dim" }
 
 [[games.elements.children]]
 type = "stack"
@@ -533,11 +533,11 @@ corner_radius = 0.004
 [[games.elements.children.children]]
 type = "text"
 text = "{game.achievementslabel}"
-style = { font = "medium", font_size = 0.017, color = "#f1f3f7" }
+style = { font = "medium", font_size = 0.017, color = "@text" }
 [[games.elements.children.children]]
 type = "rect"
 size = [0.0, 0.003]
-color = "#3d8bfd"
+color = "@accent"
 track = "#ffffff2e"
 fill = "{game.achievementspercent}"
 corner_radius = 0.0015
@@ -557,10 +557,10 @@ item_text = "{game.name}"
 item_text_style = { font = "medium", font_size = 0.017, color = "#dfe3ea", align = "center" }
 show_labels = true
 item_fit = "cover"
-item_background = "#20242c"
+item_background = "@surface_alt"
 corner_radius = 0.008
 selected_scale = 1.07
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.85
 controller_badge = true
 favorite_badge = true

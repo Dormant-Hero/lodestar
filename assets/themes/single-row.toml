@@ -39,7 +39,7 @@ medium = "system:sans-semibold"
 # ------------------------------------------------------------------ home
 
 [home]
-background = "#0c0f14"
+background = "@background"
 
 [[home.elements]]
 type = "rect"
@@ -47,7 +47,7 @@ name = "pn_background"
 id = "pn_background"
 z = -3
 size = [1.0, 1.0]
-color = "#0c0f14"
+color = "@background"
 
 [[home.elements]]
 type = "image"
@@ -66,7 +66,7 @@ name = "pn_scrim_left"
 id = "pn_scrim_left"
 z = 1
 size = [0.7, 1.0]
-color = { stops = [["#0c0f14e0", 0], ["#0c0f1400", 1]], angle = 0 }
+color = { stops = [["@background/e0", 0], ["@background/00", 1]], angle = 0 }
 
 [[home.elements]]
 type = "rect"
@@ -75,7 +75,7 @@ id = "pn_scrim_bottom"
 z = 1
 pos = [0.0, 0.38]
 size = [1.0, 0.62]
-color = { stops = [["#0c0f1400", 0], ["#0c0f14f2", 1]] }
+color = { stops = [["@background/00", 0], ["@background/f2", 1]] }
 
 [[home.elements]]
 type = "rect"
@@ -83,7 +83,7 @@ name = "pn_topbar"
 id = "pn_topbar"
 z = 2
 size = [1.0, 0.1019]
-color = { stops = [["#0c0f14a0", 0], ["#0c0f1400", 1]] }
+color = { stops = [["@background/a0", 0], ["@background/00", 1]] }
 
 [[home.elements]]
 type = "rail"
@@ -93,10 +93,10 @@ z = 6
 compact = true
 pos = [0.008, 0.2]
 size = [0.15, 0.36]
-style = { font = "medium", font_size = 0.022, color = "#f2f4f8" }
-current_color = "#ffffff"
-selector_color = "#4c8dff"
-background = "#0c0f14e6"
+style = { font = "medium", font_size = 0.022, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
+background = "@background/e6"
 
 [[home.elements]]
 type = "text"
@@ -107,7 +107,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.905, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a7afbd", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[home.elements]]
 type = "datetime"
@@ -118,7 +118,7 @@ clock = true
 format = "%H:%M"
 pos = [0.955, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f2f4f8", align = "right", shadow = "#00000080" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right", shadow = "#00000080" }
 
 [[home.elements]]
 type = "image"
@@ -158,7 +158,7 @@ size = [0.6, 0.0]
 background = "#ffffff1f"
 padding = [0.012, 0.006, 0.012, 0.006]
 corner_radius = 0.016
-style = { font = "medium", font_size = 0.0195, color = "#f2f4f8" }
+style = { font = "medium", font_size = 0.0195, color = "@text" }
 
 [[home.elements]]
 type = "text"
@@ -186,15 +186,15 @@ item_size = [0.088, 0.235]
 spacing = 0.008
 row_spacing = 0.03
 title = "{collection.name}"
-title_style = { font = "bold", font_size = 0.022, color = "#f2f4f8", shadow = "#00000080" }
+title_style = { font = "bold", font_size = 0.022, color = "@text", shadow = "#00000080" }
 item_image = "{art.cover}"
 item_text = "{game.name}"
-item_text_style = { font = "bold", font_size = 0.018, color = "#f2f4f8" }
+item_text_style = { font = "bold", font_size = 0.018, color = "@text" }
 item_fit = "cover"
 corner_radius = 0.008
-item_background = "#1f2530"
+item_background = "@surface_alt"
 selected_scale = 1.12
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.8
 controller_badge = true
 favorite_badge = true
@@ -206,7 +206,7 @@ id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.92]
 size = [1.0, 0.08]
-color = { stops = [["#0c0f1400", 0], ["#0c0f14d0", 1]] }
+color = { stops = [["@background/00", 0], ["@background/d0", 1]] }
 
 [[home.elements]]
 type = "helpbar"
@@ -221,7 +221,7 @@ style = { font = "medium", font_size = 0.02, color = "#c9cfda", align = "right" 
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#0c0f14"
+background = "@background"
 
 [[collections.elements]]
 type = "rect"
@@ -229,7 +229,7 @@ name = "pn_background"
 id = "pn_background"
 z = -3
 size = [1.0, 1.0]
-color = "#0c0f14"
+color = "@background"
 
 [[collections.elements]]
 type = "image"
@@ -249,7 +249,7 @@ name = "pn_scrim"
 id = "pn_scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#0c0f14a0", 0], ["#0c0f14f0", 1]] }
+color = { stops = [["@background/a0", 0], ["@background/f0", 1]] }
 
 [[collections.elements]]
 type = "rail"
@@ -259,10 +259,10 @@ z = 6
 compact = true
 pos = [0.008, 0.2]
 size = [0.15, 0.6]
-style = { font = "medium", font_size = 0.022, color = "#f2f4f8" }
-current_color = "#ffffff"
-selector_color = "#4c8dff"
-background = "#0c0f14e6"
+style = { font = "medium", font_size = 0.022, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
+background = "@background/e6"
 
 [[collections.elements]]
 type = "datetime"
@@ -273,7 +273,7 @@ clock = true
 format = "%H:%M"
 pos = [0.955, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f2f4f8", align = "right" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -284,7 +284,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.905, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a7afbd", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -304,7 +304,7 @@ z = 5
 text = "{collection.name} · {collection.countlabel}"
 pos = [0.07, 0.185]
 origin = [0.0, 0.5]
-style = { font = "medium", font_size = 0.023, color = "#a7afbd" }
+style = { font = "medium", font_size = 0.023, color = "@text_dim" }
 
 [[collections.elements]]
 type = "grid"
@@ -318,14 +318,14 @@ item_aspect = 0.5625
 spacing = 0.024
 item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
-item_text_style = { font = "bold", font_size = 0.025, color = "#f2f4f8" }
+item_text_style = { font = "bold", font_size = 0.025, color = "@text" }
 item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
-item_background = "#1f2530"
+item_background = "@surface_alt"
 corner_radius = 0.01
 selected_scale = 1.06
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.8
 
 [[collections.elements]]
@@ -341,7 +341,7 @@ style = { font = "medium", font_size = 0.02, color = "#c9cfda", align = "right" 
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#0c0f14"
+background = "@background"
 
 [[games.elements]]
 type = "rect"
@@ -349,7 +349,7 @@ name = "pn_background"
 id = "pn_background"
 z = -3
 size = [1.0, 1.0]
-color = "#0c0f14"
+color = "@background"
 
 [[games.elements]]
 type = "image"
@@ -369,7 +369,7 @@ name = "pn_scrim"
 id = "pn_scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#0c0f14b0", 0], ["#0c0f14f2", 1]] }
+color = { stops = [["@background/b0", 0], ["@background/f2", 1]] }
 
 [[games.elements]]
 type = "rail"
@@ -379,10 +379,10 @@ z = 6
 compact = true
 pos = [0.008, 0.2]
 size = [0.15, 0.6]
-style = { font = "medium", font_size = 0.022, color = "#f2f4f8" }
-current_color = "#ffffff"
-selector_color = "#4c8dff"
-background = "#0c0f14e6"
+style = { font = "medium", font_size = 0.022, color = "@text" }
+current_color = "@accent_text"
+selector_color = "@accent"
+background = "@background/e6"
 
 [[games.elements]]
 type = "datetime"
@@ -393,7 +393,7 @@ clock = true
 format = "%H:%M"
 pos = [0.955, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.028, color = "#f2f4f8", align = "right" }
+style = { font = "medium", font_size = 0.028, color = "@text", align = "right" }
 
 [[games.elements]]
 type = "text"
@@ -404,7 +404,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.905, 0.051]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#a7afbd", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[games.elements]]
 type = "text"
@@ -453,11 +453,11 @@ corner_radius = 0.004
 [[games.elements.children.children]]
 type = "text"
 text = "{game.achievementslabel}"
-style = { font = "medium", font_size = 0.017, color = "#f2f4f8" }
+style = { font = "medium", font_size = 0.017, color = "@text" }
 [[games.elements.children.children]]
 type = "rect"
 size = [0.0, 0.003]
-color = "#4c8dff"
+color = "@accent"
 track = "#ffffff2e"
 fill = "{game.achievementspercent}"
 corner_radius = 0.0015
@@ -470,7 +470,7 @@ z = 5
 text = "{list.countlabel}"
 pos = [0.07, 0.185]
 origin = [0.0, 0.5]
-style = { font = "medium", font_size = 0.023, color = "#a7afbd" }
+style = { font = "medium", font_size = 0.023, color = "@text_dim" }
 
 [[games.elements]]
 type = "grid"
@@ -487,10 +487,10 @@ item_text = "{game.name}"
 item_text_style = { font = "medium", font_size = 0.017, color = "#e2e6ee", align = "center" }
 show_labels = true
 item_fit = "cover"
-item_background = "#1f2530"
+item_background = "@surface_alt"
 corner_radius = 0.008
 selected_scale = 1.07
-selected_border = "#ffffff"
+selected_border = "@selection"
 unselected_opacity = 0.85
 controller_badge = true
 favorite_badge = true

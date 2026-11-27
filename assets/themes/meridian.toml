@@ -39,7 +39,7 @@ light = "builtin:titillium-web-light"
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#0d1016"
+background = "@background"
 
 [[collections.elements]]
 type = "image"
@@ -58,7 +58,7 @@ id = "game_art_scrim"
 z = 1
 hidden_if = "{collection.art.hero}"
 size = [1.0, 1.0]
-color = { stops = [["#0d1016b0", 0], ["#0d1016f0", 1]] }
+color = { stops = [["@background/b0", 0], ["@background/f0", 1]] }
 
 [[collections.elements]]
 type = "rect"
@@ -67,7 +67,7 @@ id = "scrim_bottom"
 z = 1
 pos = [0.0, 0.5]
 size = [1.0, 0.5]
-color = { stops = [["#0d101600", 0], ["#0d1016e6", 1]] }
+color = { stops = [["@background/00", 0], ["@background/e6", 1]] }
 
 [[collections.elements]]
 type = "text"
@@ -161,8 +161,8 @@ item_text_style = { font = "title", font_size = 0.026, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
 item_fit = "cover"
 corner_radius = 0.012
-item_background = "#20252f"
-selected_border = "#ffffff"
+item_background = "@surface_alt"
+selected_border = "@selection"
 selected_border_width = 0.003
 
 [[collections.elements]]
@@ -178,7 +178,7 @@ style = { font = "medium", font_size = 0.02, color = "#d4dae4", align = "right" 
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#0d1016"
+background = "@background"
 
 [[games.elements]]
 type = "image"
@@ -196,7 +196,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#0d1016d0", 0], ["#0d101640", 1]], angle = 0 }
+color = { stops = [["@background/d0", 0], ["@background/40", 1]], angle = 0 }
 
 [[games.elements]]
 type = "rect"
@@ -205,7 +205,7 @@ id = "scrim_bottom"
 z = 1
 pos = [0.0, 0.7]
 size = [1.0, 0.3]
-color = { stops = [["#0d101600", 0], ["#0d1016c0", 1]] }
+color = { stops = [["@background/00", 0], ["@background/c0", 1]] }
 
 [[games.elements]]
 type = "image"
@@ -261,7 +261,7 @@ size = [0.44, 0.76]
 item_text = "{game.name}"
 style = { font = "medium", font_size = 0.029, color = "#dfe4ec" }
 selected_color = "#0d1016"
-selector_color = "#ffffffeb"
+selector_color = "@selection/eb"
 favorite_color = "#ffd27a"
 row_height = 1.6
 item_padding = 0.014
@@ -276,7 +276,7 @@ id = "panel"
 z = 2
 pos = [0.505, 0.15]
 size = [0.445, 0.76]
-color = "#0d1016e6"
+color = "@background/e6"
 corner_radius = 0.016
 
 [[games.elements]]

@@ -36,7 +36,7 @@ medium = "system:sans-semibold"
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#1b1e24"
+background = "@background"
 
 [[collections.elements]]
 type = "image"
@@ -55,7 +55,7 @@ name = "scrim"
 id = "scrim"
 z = 1
 size = [1.0, 1.0]
-color = { stops = [["#1b1e2480", 0], ["#1b1e24f5", 1]] }
+color = { stops = [["@background/80", 0], ["@background/f5", 1]] }
 
 [[collections.elements]]
 type = "rect"
@@ -84,7 +84,7 @@ clock = true
 format = "%H:%M"
 pos = [0.955, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.026, color = "#e6e9ef", align = "right" }
+style = { font = "medium", font_size = 0.026, color = "@text", align = "right" }
 
 # The battery level on laptops and handhelds (nothing without a battery), left of the clock.
 [[collections.elements]]
@@ -116,7 +116,7 @@ id = "subtitle"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.047, 0.255]
-style = { font = "medium", font_size = 0.027, color = "#9aa3b2" }
+style = { font = "medium", font_size = 0.027, color = "@text_dim" }
 
 [[collections.elements]]
 type = "carousel"
@@ -139,8 +139,8 @@ item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
 corner_radius = 0.016
-item_background = "#2b3039"
-selected_border = "#69a2ff"
+item_background = "@surface_alt"
+selected_border = "@selection"
 
 [[collections.elements]]
 type = "helpbar"
@@ -155,7 +155,7 @@ style = { font = "medium", font_size = 0.021, color = "#c3cad6", align = "right"
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#1b1e24"
+background = "@background"
 
 [[games.elements]]
 type = "image"
@@ -195,7 +195,7 @@ id = "scrim_bottom"
 z = 2
 pos = [0.0, 0.55]
 size = [1.0, 0.45]
-color = { stops = [["#1b1e2400", 0], ["#1b1e24f0", 1]] }
+color = { stops = [["@background/00", 0], ["@background/f0", 1]] }
 
 # Keeps the header (collection name, clock) legible over bright artwork.
 [[games.elements]]
@@ -225,7 +225,7 @@ clock = true
 format = "%H:%M"
 pos = [0.955, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.026, color = "#e6e9ef", align = "right" }
+style = { font = "medium", font_size = 0.026, color = "@text", align = "right" }
 
 # The battery level on laptops and handhelds (nothing without a battery), left of the clock.
 [[games.elements]]
@@ -276,7 +276,7 @@ pos = [0.045, 0.36]
 size = [0.6, 0.0]
 background = "#ffffff1c"
 padding = [0.013, 0.0065, 0.013, 0.0065]
-style = { font = "medium", font_size = 0.019, color = "#e6e9ef" }
+style = { font = "medium", font_size = 0.019, color = "@text" }
 
 [[games.elements]]
 type = "text"
@@ -298,7 +298,7 @@ z = 5
 text = "{collection.name}"
 pos = [0.045, 0.585]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.021, color = "#e6e9ef" }
+style = { font = "bold", font_size = 0.021, color = "@text" }
 
 [[games.elements]]
 type = "text"
@@ -309,7 +309,7 @@ text = "{list.index} / {list.count}"
 visible_if = "{list.index}"
 pos = [0.955, 0.585]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.019, color = "#9aa3b2", align = "right" }
+style = { font = "medium", font_size = 0.019, color = "@text_dim", align = "right" }
 
 [[games.elements]]
 type = "carousel"
@@ -327,14 +327,14 @@ selected_scale = 1.12
 unselected_opacity = 0.78
 item_image = "{art.cover}"
 item_text = "{game.name}"
-item_text_style = { font = "bold", font_size = 0.021, color = "#e6e9ef" }
+item_text_style = { font = "bold", font_size = 0.021, color = "@text" }
 item_subtext = "{game.source}"
 item_fit = "cover"
 corner_radius = 0.009
 controller_badge = true
 favorite_badge = true
-item_background = "#2b3039"
-selected_border = "#69a2ff"
+item_background = "@surface_alt"
+selected_border = "@selection"
 
 [[games.elements]]
 type = "helpbar"

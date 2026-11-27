@@ -48,7 +48,7 @@ semibold = "builtin:titillium-web-semibold"
 # frame the collections as cards.
 
 [collections]
-background = "#0b1027"
+background = "@background"
 
 [[collections.elements]]
 type = "rect"
@@ -56,7 +56,7 @@ name = "pn_background"
 id = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
+color = { stops = [["#091f51", 0], ["@background", 1]] }
 
 [[collections.elements]]
 type = "image"
@@ -76,7 +76,7 @@ name = "pn_topbar"
 id = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
-color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
+color = { stops = [["#091f51", 0], ["@background/aa", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "text"
@@ -98,7 +98,7 @@ z = 5
 text = "{collection.countlabel}"
 pos = [0.0521, 0.086]
 origin = [0.0, 0.5]
-style = { font_size = 0.0167, color = "#8d919d" }
+style = { font_size = 0.0167, color = "@text_dim" }
 
 [[collections.elements]]
 type = "text"
@@ -109,7 +109,7 @@ text = "▮ {system.battery}"
 visible_if = "{system.battery}"
 pos = [0.862, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
+style = { font_size = 0.0204, color = "@text", align = "right" }
 
 [[collections.elements]]
 type = "datetime"
@@ -120,7 +120,7 @@ clock = true
 format = "%H:%M"
 pos = [0.912, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
+style = { font_size = 0.0204, color = "@text", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -130,7 +130,7 @@ z = 5
 text = "☰"
 pos = [0.948, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.032, color = "#ffaa00", align = "right" }
+style = { font_size = 0.032, color = "@favorite", align = "right" }
 
 [[collections.elements]]
 type = "grid"
@@ -144,14 +144,14 @@ item_aspect = 0.5625
 spacing = 0.026
 item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
-item_text_style = { font = "semibold", font_size = 0.026, color = "#ebebeb" }
+item_text_style = { font = "semibold", font_size = 0.026, color = "@text" }
 item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
-item_background = "#2b354d"
+item_background = "@surface_alt"
 corner_radius = 0.0028
 selected_scale = 1.06
-selected_border = "#ffaa00"
+selected_border = "@selection"
 unselected_opacity = 1.0
 
 [[collections.elements]]
@@ -161,7 +161,7 @@ id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
-color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
+color = { stops = [["#091f51", 0], ["@background/aa", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "helpbar"
@@ -171,14 +171,14 @@ z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]
 size = [0.85, 0.042]
-style = { font_size = 0.0204, color = "#ebebeb" }
-icon_color = "#ebebeb"
+style = { font_size = 0.0204, color = "@text" }
+icon_color = "@text"
 
 # ------------------------------------------------------------------ games
 # Playnite's main screen: top bar, the cover grid, bottom bar.
 
 [games]
-background = "#0b1027"
+background = "@background"
 
 [[games.elements]]
 type = "rect"
@@ -186,7 +186,7 @@ name = "pn_background"
 id = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
+color = { stops = [["#091f51", 0], ["@background", 1]] }
 
 [[games.elements]]
 type = "rect"
@@ -194,7 +194,7 @@ name = "pn_topbar"
 id = "pn_topbar"
 z = 3
 size = [1.0, 0.1019]
-color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
+color = { stops = [["#091f51", 0], ["@background/aa", 1]], angle = 0 }
 
 [[games.elements]]
 type = "text"
@@ -216,7 +216,7 @@ z = 5
 text = "{list.index} / {list.count}"
 pos = [0.0521, 0.086]
 origin = [0.0, 0.5]
-style = { font_size = 0.0167, color = "#8d919d" }
+style = { font_size = 0.0167, color = "@text_dim" }
 
 [[games.elements]]
 type = "text"
@@ -227,7 +227,7 @@ text = "▮ {system.battery}"
 visible_if = "{system.battery}"
 pos = [0.862, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
+style = { font_size = 0.0204, color = "@text", align = "right" }
 
 [[games.elements]]
 type = "datetime"
@@ -238,7 +238,7 @@ clock = true
 format = "%H:%M"
 pos = [0.912, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.0204, color = "#ebebeb", align = "right" }
+style = { font_size = 0.0204, color = "@text", align = "right" }
 
 [[games.elements]]
 type = "text"
@@ -248,7 +248,7 @@ z = 5
 text = "☰"
 pos = [0.948, 0.051]
 origin = [1.0, 0.5]
-style = { font_size = 0.032, color = "#ffaa00", align = "right" }
+style = { font_size = 0.032, color = "@favorite", align = "right" }
 
 [[games.elements]]
 type = "grid"
@@ -262,13 +262,13 @@ item_aspect = 1.5
 spacing = 0.0185
 item_image = "{art.cover}"
 item_text = "{game.name}"
-item_text_style = { font_size = 0.0167, color = "#ebebeb", align = "center" }
+item_text_style = { font_size = 0.0167, color = "@text", align = "center" }
 item_caption = "{game.name}"
 item_fit = "cover"
-item_background = "#2b354d"
+item_background = "@surface_alt"
 corner_radius = 0.0028
 selected_scale = 1.06
-selected_border = "#ffaa00"
+selected_border = "@selection"
 unselected_opacity = 1.0
 controller_badge = true
 favorite_badge = true
@@ -280,7 +280,7 @@ id = "pn_bottombar"
 z = 3
 pos = [0.0, 0.9074]
 size = [1.0, 0.0926]
-color = { stops = [["#091f51", 0], ["#0b1027aa", 1]], angle = 0 }
+color = { stops = [["#091f51", 0], ["@background/aa", 1]], angle = 0 }
 
 [[games.elements]]
 type = "helpbar"
@@ -290,15 +290,15 @@ z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]
 size = [0.85, 0.042]
-style = { font_size = 0.0204, color = "#ebebeb" }
-icon_color = "#ebebeb"
+style = { font_size = 0.0204, color = "@text" }
+icon_color = "@text"
 
 # ------------------------------------------------------------------ details
 # Playnite's GameDetails: the game's artwork across the top, a band from 3/7 of the height
 # down (fading in over its first third), the cover on the left, name and facts next to it.
 
 [details]
-background = "#0b1027"
+background = "@background"
 
 [[details.elements]]
 type = "rect"
@@ -306,7 +306,7 @@ name = "pn_background"
 id = "pn_background"
 z = -2
 size = [1.0, 1.0]
-color = { stops = [["#091f51", 0], ["#0b1027", 1]] }
+color = { stops = [["#091f51", 0], ["@background", 1]] }
 
 [[details.elements]]
 type = "image"
@@ -326,7 +326,7 @@ id = "pn_band_fade"
 z = 1
 pos = [0.0, 0.4286]
 size = [1.0, 0.1829]
-color = { stops = [["#091f5100", 0], ["#0b1027ee", 1]] }
+color = { stops = [["#091f5100", 0], ["@background/ee", 1]] }
 
 [[details.elements]]
 type = "rect"
@@ -335,7 +335,7 @@ id = "pn_band"
 z = 1
 pos = [0.0, 0.6114]
 size = [1.0, 0.3886]
-color = "#0b1027ee"
+color = "@background/ee"
 
 [[details.elements]]
 type = "image"
@@ -379,7 +379,7 @@ id = "pn_label_playtime"
 z = 4
 text = "Time played"
 pos = [0.2948, 0.5185]
-style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
+style = { font = "bold", font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -388,7 +388,7 @@ id = "pn_playtime"
 z = 4
 text = "{game.playtime}"
 pos = [0.2948, 0.5509]
-style = { font_size = 0.0204, color = "#ebebeb" }
+style = { font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -397,7 +397,7 @@ id = "pn_label_lastplayed"
 z = 4
 text = "Last played"
 pos = [0.4115, 0.5185]
-style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
+style = { font = "bold", font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -406,7 +406,7 @@ id = "pn_lastplayed"
 z = 4
 text = "{game.lastplayed}"
 pos = [0.4115, 0.5509]
-style = { font_size = 0.0204, color = "#ebebeb" }
+style = { font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -415,7 +415,7 @@ id = "pn_label_release"
 z = 4
 text = "Release date"
 pos = [0.5281, 0.5185]
-style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
+style = { font = "bold", font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -424,7 +424,7 @@ id = "pn_release"
 z = 4
 text = "{game.year}"
 pos = [0.5281, 0.5509]
-style = { font_size = 0.0204, color = "#ebebeb" }
+style = { font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -433,7 +433,7 @@ id = "pn_label_platform"
 z = 4
 text = "Platform"
 pos = [0.6448, 0.5185]
-style = { font = "bold", font_size = 0.0204, color = "#ebebeb" }
+style = { font = "bold", font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -444,7 +444,7 @@ text = "{game.platform}"
 pos = [0.6448, 0.5509]
 size = [0.25, 0.0]
 max_lines = 1
-style = { font_size = 0.0204, color = "#ebebeb" }
+style = { font_size = 0.0204, color = "@text" }
 
 [[details.elements]]
 type = "text"
@@ -455,7 +455,7 @@ text = "{game.description}"
 pos = [0.2948, 0.615]
 size = [0.6, 0.27]
 overflow = "scroll"
-style = { font_size = 0.0167, color = "#ebebeb", line_spacing = 1.35 }
+style = { font_size = 0.0167, color = "@text", line_spacing = 1.35 }
 
 [[details.elements]]
 type = "rect"
@@ -474,5 +474,5 @@ z = 6
 pos = [0.0625, 0.9537]
 origin = [0.0, 0.5]
 size = [0.85, 0.042]
-style = { font_size = 0.0204, color = "#ebebeb" }
-icon_color = "#ebebeb"
+style = { font_size = 0.0204, color = "@text" }
+icon_color = "@text"

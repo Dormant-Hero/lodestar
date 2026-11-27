@@ -38,7 +38,7 @@ light = "builtin:titillium-web-light"
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#eef0f3"
+background = "@background"
 
 [[collections.elements]]
 type = "text"
@@ -48,7 +48,7 @@ z = 5
 text = "Library"
 pos = [0.06, 0.1]
 origin = [0.0, 0.5]
-style = { font = "light", font_size = 0.05, color = "#1c2129" }
+style = { font = "light", font_size = 0.05, color = "@text" }
 
 [[collections.elements]]
 type = "datetime"
@@ -59,7 +59,7 @@ clock = true
 format = "%H:%M"
 pos = [0.94, 0.1]
 origin = [1.0, 0.5]
-style = { font = "light", font_size = 0.034, color = "#1c2129", align = "right" }
+style = { font = "light", font_size = 0.034, color = "@text", align = "right" }
 
 [[collections.elements]]
 type = "text"
@@ -70,7 +70,7 @@ text = "{system.battery}"
 visible_if = "{system.battery}"
 pos = [0.875, 0.1]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.022, color = "#646d7a", align = "right" }
+style = { font = "medium", font_size = 0.022, color = "@text_dim", align = "right" }
 
 [[collections.elements]]
 type = "rect"
@@ -79,7 +79,7 @@ id = "rule"
 z = 2
 pos = [0.06, 0.16]
 size = [0.88, 0.0015]
-color = "#1c212922"
+color = "@text/22"
 
 [[collections.elements]]
 type = "textlist"
@@ -90,7 +90,7 @@ pos = [0.05, 0.2]
 size = [0.36, 0.7]
 item_text = "{collection.name}"
 style = { font = "medium", font_size = 0.032, color = "#2a303a" }
-selected_color = "#ffffff"
+selected_color = "@accent_text"
 selector_color = "#1c2129"
 row_height = 1.7
 item_padding = 0.014
@@ -119,7 +119,7 @@ z = 5
 text = "{collection.countlabel}"
 pos = [0.69, 0.9]
 origin = [0.5, 0.5]
-style = { font = "medium", font_size = 0.024, color = "#646d7a", align = "center" }
+style = { font = "medium", font_size = 0.024, color = "@text_dim", align = "center" }
 
 [[collections.elements]]
 type = "helpbar"
@@ -134,7 +134,7 @@ style = { font = "medium", font_size = 0.019, color = "#4a525e", align = "right"
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#eef0f3"
+background = "@background"
 
 [[games.elements]]
 type = "text"
@@ -146,7 +146,7 @@ pos = [0.06, 0.1]
 origin = [0.0, 0.5]
 size = [0.6, 0.0]
 max_lines = 1
-style = { font = "light", font_size = 0.05, color = "#1c2129" }
+style = { font = "light", font_size = 0.05, color = "@text" }
 
 [[games.elements]]
 type = "image"
@@ -166,7 +166,7 @@ id = "rule"
 z = 2
 pos = [0.06, 0.16]
 size = [0.88, 0.0015]
-color = "#1c212922"
+color = "@text/22"
 
 [[games.elements]]
 type = "textlist"
@@ -177,7 +177,7 @@ pos = [0.05, 0.2]
 size = [0.43, 0.7]
 item_text = "{game.name}"
 style = { font = "medium", font_size = 0.029, color = "#2a303a" }
-selected_color = "#ffffff"
+selected_color = "@accent_text"
 selector_color = "#1c2129"
 favorite_color = "#b57d05"
 row_height = 1.65
@@ -210,12 +210,12 @@ gap = 0.01
 pos = [0.72, 0.2]
 size = [0.22, 0.0]
 children = [
-    { type = "text", name = "title", id = "title", text = "{game.name}", overflow = "wrap", max_lines = 3, style = { font = "title", font_size = 0.038, color = "#1c2129", line_spacing = 1.05 }, margin = [0.0, 0.0, 0.0, 0.012] },
-    { type = "text", name = "platform", id = "platform", text = "{game.platform}", style = { font = "medium", font_size = 0.02, color = "#2f6fdc" } },
-    { type = "text", name = "year", id = "year", text = "{game.year}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "playtime", id = "playtime", text = "{game.playtimelabel}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "last", id = "last", text = "{game.lastplayedlabel}", style = { font_size = 0.02, color = "#646d7a" } },
-    { type = "text", name = "controller", id = "controller", text = "{game.controllerlabel}", style = { font_size = 0.02, color = "#646d7a" } },
+    { type = "text", name = "title", id = "title", text = "{game.name}", overflow = "wrap", max_lines = 3, style = { font = "title", font_size = 0.038, color = "@text", line_spacing = 1.05 }, margin = [0.0, 0.0, 0.0, 0.012] },
+    { type = "text", name = "platform", id = "platform", text = "{game.platform}", style = { font = "medium", font_size = 0.02, color = "@accent" } },
+    { type = "text", name = "year", id = "year", text = "{game.year}", style = { font_size = 0.02, color = "@text_dim" } },
+    { type = "text", name = "playtime", id = "playtime", text = "{game.playtimelabel}", style = { font_size = 0.02, color = "@text_dim" } },
+    { type = "text", name = "last", id = "last", text = "{game.lastplayedlabel}", style = { font_size = 0.02, color = "@text_dim" } },
+    { type = "text", name = "controller", id = "controller", text = "{game.controllerlabel}", style = { font_size = 0.02, color = "@text_dim" } },
 ]
 
 [[games.elements]]
