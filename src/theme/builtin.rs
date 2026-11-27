@@ -132,6 +132,7 @@ mod tests {
                 gradient: None,
                 fill: None,
                 track: None,
+                shadow: None,
             })
             .unwrap()
             .contains("favorite_badge")

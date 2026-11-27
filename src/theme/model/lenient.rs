@@ -313,6 +313,11 @@ impl Element {
             Some(Value::String(_)) => match isolate(&t, &["type"], Element::deserialize) {
                 Ok((mut e, unread)) => {
                     e.common_mut().unread = unread;
+                    if let Element::Text { common, .. } = &mut e
+                        && let Some(v) = common.extra.remove("shadow")
+                    {
+                        common.unread.insert("shadow".into(), v, "a text's shadow is its style's: style.shadow".into());
+                    }
                     if let Some(v) = children {
                         e.set_children(v);
                     }

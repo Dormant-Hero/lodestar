@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Sides, StackAlign,
-    TextStyle, is_false, is_zero,
+    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Shadow, Sides,
+    StackAlign, TextStyle, is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,6 +42,9 @@ pub enum Element {
         /// Style of `fallback_text` (its size is fitted to the box; None = the theme's text).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fallback_style: Option<TextStyle>,
+        /// Drawn by a later version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
     },
     /// Text with bindings. Long text wraps inside `size`; `scroll` auto-scrolls overflow slowly.
     Text {
@@ -79,6 +82,9 @@ pub enum Element {
         /// With `fill`: the colour of the rest of the bar (default: none).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<Color>,
+        /// Drawn by a later version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
     },
     /// Scrolling strip of items (collections or games). Focusable.
     Carousel {
@@ -397,6 +403,9 @@ pub enum Element {
         /// so a row of tabs never runs into what sits beside it.
         #[serde(default, skip_serializing_if = "is_zero")]
         max_width: f32,
+        /// Drawn by a later version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
     },
     /// Controller button hints for the current screen ("A Launch  B Back  X Favourite …").
     HelpBar {

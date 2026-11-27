@@ -670,7 +670,9 @@ impl Renderer {
     fn draw_element(&mut self, f: &mut Frame, idx: usize, el: &Element, focused: bool) {
         let kind = f.scene.kind;
         match el {
-            Element::Image { common, path, fit, tint, tile, gradient, tint_end, fallback_text, fallback_style } => {
+            Element::Image {
+                common, path, fit, tint, tile, gradient, tint_end, fallback_text, fallback_style, ..
+            } => {
                 if let Some(v) = path.video()
                     && self.draw_video(f, common, v, *fit, *tint, common.radius().unwrap_or(0.0))
                 {
@@ -722,7 +724,7 @@ impl Renderer {
                 let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
                 self.draw_text(f, (kind, idx), common, t, style, *background, wrap, *max_lines, scroll);
             }
-            Element::Rect { common, color, border_color, border_width, gradient, fill, track } => {
+            Element::Rect { common, color, border_color, border_width, gradient, fill, track, .. } => {
                 if let Some(fill) = fill {
                     // A progress bar: nothing when the value isn't known.
                     let v = f.base.resolve(fill, true);

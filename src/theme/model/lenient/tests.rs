@@ -335,6 +335,31 @@ fn a_deep_tree_with_a_wrong_key_at_every_level_reads_in_time() {
 }
 
 #[test]
+fn rects_stacks_and_images_keep_a_shadow_and_a_text_names_its_style_shadow() {
+    for kind in ["rect", "stack", "image"] {
+        for shadow in ["\"#00000080\"", "{ color = \"#000000aa\", blur = 0.02, offset = [0, 0.01], spread = 0.004 }"] {
+            let src = format!("[[games.elements]]\ntype = \"{kind}\"\nshadow = {shadow}\n");
+            let t = ThemeFile::parse(&src).unwrap();
+            let e = &t.games.elements[0];
+            let read = match e {
+                Element::Rect { shadow, .. } | Element::Stack { shadow, .. } | Element::Image { shadow, .. } => *shadow,
+                e => panic!("{e:?}"),
+            };
+            assert!(read.is_some() && e.common().extra.is_empty() && e.common().unread.is_empty(), "{kind}");
+            let text = t.to_theme_toml(None).unwrap();
+            let written = if shadow.starts_with('{') { "shadow = { blur = 0.02, " } else { shadow };
+            assert!(text.contains(written), "{kind}: {text}");
+            assert_eq!(ThemeFile::parse(&text).unwrap(), t, "{kind}");
+        }
+    }
+    let t = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\nshadow = \"#000000\"\n").unwrap();
+    let c = t.games.elements[0].common();
+    assert!(c.extra.is_empty());
+    assert!(c.unread.iter().any(|(k, u)| k == "shadow" && u.reason.contains("style.shadow")), "{:?}", c.unread);
+    assert!(t.to_theme_toml(None).unwrap().contains("shadow = \"#000000\""));
+}
+
+#[test]
 fn children_of_the_wrong_shape_are_one_unread_key() {
     let src = "[[games.elements]]\ntype = \"stack\"\nchildren = 5\n\n[[games.elements]]\ntype = \"grid\"\nitem_elements = [1]\n";
     let t = ThemeFile::parse(src).unwrap();

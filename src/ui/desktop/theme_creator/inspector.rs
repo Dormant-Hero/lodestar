@@ -672,7 +672,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                 row(ui, "Corners", pal, |ui| widgets::opt_corners(ui, &mut common.corner_radius, 0.01, 0.0..=0.2, pal));
             }
         }
-        Element::Rect { common, color: c, border_color, border_width, gradient, fill, track } => {
+        Element::Rect { common, color: c, border_color, border_width, gradient, fill, track, .. } => {
             heading(ui, "Shape", pal);
             row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
             row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.5));

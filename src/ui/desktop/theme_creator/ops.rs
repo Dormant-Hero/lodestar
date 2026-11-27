@@ -336,6 +336,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
+            shadow: None,
         },
         Kind::Picture | Kind::Video => Element::Image {
             common: common([0.4, 0.35], [0.2, 0.0]),
@@ -347,6 +348,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
+            shadow: None,
         },
         Kind::GameArt => Element::Image {
             common: Common {
@@ -362,6 +364,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: None,
             fallback_style: None,
+            shadow: None,
         },
         Kind::Logo => Element::Image {
             common: Common { origin: [0.0, 1.0], ..common([0.05, 0.4], [0.3, 0.16]) },
@@ -373,6 +376,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             tint_end: None,
             fallback_text: Some(title_text.into()),
             fallback_style: Some(style(Some("title"), 0.06, pal.text)),
+            shadow: None,
         },
         Kind::Text | Kind::Title | Kind::Description => {
             let (text, st, pos, size, overflow) = match kind {
@@ -421,6 +425,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             gradient: None,
             fill: None,
             track: None,
+            shadow: None,
         },
         Kind::Fade => Element::Rect {
             common: Common { z: 1.0, ..common([0.0, 0.5], [1.0, 0.5]) },
@@ -430,6 +435,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             gradient: Some([pal.background.with_alpha(0), pal.background.with_alpha(240)]),
             fill: None,
             track: None,
+            shadow: None,
         },
         Kind::ProgressBar => Element::Rect {
             common: Common {
@@ -443,6 +449,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             gradient: None,
             fill: Some("{game.achievementspercent}".into()),
             track: Some(pal.surface_alt),
+            shadow: None,
         },
         Kind::Carousel | Kind::Wheel => {
             let wheel = kind == Kind::Wheel;
@@ -588,6 +595,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             border_color: None,
             border_width: Sides::default(),
             max_width: 0.0,
+            shadow: None,
         },
         Kind::Rating => Element::Rating {
             common: common([0.05, 0.4], [0.0, 0.03]),

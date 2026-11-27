@@ -218,6 +218,7 @@ fn reordering_changes_only_the_moved_element() {
         gradient: None,
         fill: None,
         track: None,
+        shadow: None,
     };
     let names =
         |els: &[Element]| ops::draw_order(els).into_iter().map(|i| els[i].common().name.clone()).collect::<Vec<_>>();
