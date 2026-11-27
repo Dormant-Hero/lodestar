@@ -195,7 +195,9 @@ impl<'de> Deserialize<'de> for RefName {
         let s = String::deserialize(d)?;
         let text = s.strip_prefix('@').ok_or_else(|| de::Error::custom("not a palette name"))?;
         let (name, alpha) = match text.split_once('/') {
-            Some((name, a)) if a.len() == 2 => (name, Some(u8::from_str_radix(a, 16).map_err(de::Error::custom)?)),
+            Some((name, a)) if a.len() == 2 && a.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                (name, Some(u8::from_str_radix(a, 16).map_err(de::Error::custom)?))
+            }
             Some(_) => return Err(de::Error::custom(format!("“{s}” needs two hex digits after the “/”"))),
             None => (text, None),
         };

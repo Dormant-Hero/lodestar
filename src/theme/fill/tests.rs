@@ -128,6 +128,19 @@ fn a_reference_is_written_back_as_the_name_it_was_read_as() {
     assert_eq!(ThemeFile::parse(&file.to_theme_toml(Some(&raw)).unwrap()).unwrap(), file);
 }
 
+#[test]
+fn a_transparency_after_a_name_is_two_hex_digits() {
+    for bad in ["+f", "-1", "f", "fff", "zz"] {
+        let (file, notes) =
+            load(&format!("[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"@accent/{bad}\"\n"));
+        assert!(matches!(&notes[..], [n] if matches!(n.kind, NoteKind::Unread { .. })), "{bad}: {notes:?}");
+        // Kept as it was written, and drawn as the default.
+        assert!(file.to_theme_toml(None).unwrap().contains(&format!("\"@accent/{bad}\"")), "{bad}");
+    }
+    let (_, notes) = load("[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"@accent/0F\"\n");
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
 /// Every colour key of the format, as one `"@probe"` reference each, and the keys that look
 /// like references but are text. The expected list is written out by hand (not read from the
 /// walk under test).
