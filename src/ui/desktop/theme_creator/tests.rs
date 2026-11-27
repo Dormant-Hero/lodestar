@@ -97,6 +97,19 @@ fn a_save_just_over_the_limit_says_it_is_more_than_the_most() {
 }
 
 #[test]
+fn a_value_that_cant_be_read_is_a_note_and_on_the_check_page() {
+    let d = Doc::new(
+        "t".into(),
+        "/tmp/nowhere".into(),
+        "[[games.elements]]\ntype = \"stack\"\nid = \"row\"\ngap = \"wide\"\n",
+    )
+    .unwrap();
+    assert_eq!(d.file.notes().iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), ["[games] row.gap"]);
+    let found = validate::check(&d.file, None);
+    assert_eq!(found.iter().filter(|f| f.text.contains("“gap” can't be read")).count(), 1, "{found:?}");
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));

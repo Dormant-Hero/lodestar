@@ -220,18 +220,18 @@ impl ThemeManager {
                         return (Arc::new(Theme { key: k.to_string(), file, dir: None }), None);
                     }
                 }
-                Some(dir) => match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT)
-                    .and_then(|t| ThemeFile::parse(&t))
-                {
-                    Ok(file) => {
-                        log_unread(&info.key, &file);
-                        return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
+                Some(dir) => {
+                    match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
+                        Ok((file, notes)) => {
+                            log_notes(&info.key, &file, &notes);
+                            return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
+                        }
+                        Err(e) => {
+                            log::warn!("loading theme {key}: {e:#}");
+                            problem = Some(format!("Theme “{key}” couldn't be loaded"));
+                        }
                     }
-                    Err(e) => {
-                        log::warn!("loading theme {key}: {e:#}");
-                        problem = Some(format!("Theme “{key}” couldn't be loaded"));
-                    }
-                },
+                }
             }
         }
         let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
@@ -244,18 +244,19 @@ impl ThemeManager {
 }
 
 /// One log line per theme for what it couldn't read (the creator's Check page lists each).
-fn log_unread(key: &str, file: &ThemeFile) {
-    let mut keys = file.unread_sections().iter().map(|(_, u)| u.iter().count()).sum::<usize>();
+/// One line for a theme that loaded with parts it can't use or notes for its author (the
+/// creator's Check page lists them).
+fn log_notes(key: &str, file: &ThemeFile, notes: &[Note]) {
     let mut unknown = 0;
     let views = [Some(&file.collections), Some(&file.games), file.details.as_ref(), file.home.as_ref()];
     for e in views.into_iter().flatten().flat_map(|v| &v.elements) {
-        e.for_each_nested(&mut |x| {
-            keys += x.common().unread.iter().count();
-            unknown += usize::from(matches!(x, Element::Unknown { .. }));
-        });
+        e.for_each_nested(&mut |x| unknown += usize::from(matches!(x, Element::Unknown { .. })));
     }
-    if keys + unknown > 0 {
-        log::warn!("theme {key}: {unknown} part(s) and {keys} value(s) couldn't be read and are not used");
+    if unknown + notes.len() > 0 {
+        log::warn!(
+            "theme {key}: {unknown} part(s) it can't use and {} note(s) on the creator's Check page",
+            notes.len()
+        );
     }
 }
 

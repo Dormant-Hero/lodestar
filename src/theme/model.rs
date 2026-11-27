@@ -113,6 +113,8 @@ mod look;
 pub use look::*;
 mod motion;
 pub use motion::*;
+pub mod notes;
+pub use notes::Note;
 mod schemes;
 pub use schemes::*;
 mod text;
