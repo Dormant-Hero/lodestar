@@ -17,6 +17,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// One line of a console's emulator picker ([`Catalog::console_lines`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConsoleLine {
+    pub label: String,
+    /// What is saved when it's picked (None: automatic).
+    pub value: Option<String>,
+    pub selected: bool,
+}
+
 /// One emulator found, with the profiles it can use.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CatEmu {
@@ -173,6 +182,46 @@ impl Catalog {
             && !v.contains(&u)
         {
             v.push(u);
+        }
+        v
+    }
+
+    /// The lines of a console's emulator picker, `saved` being its choice in the settings
+    /// (`platform_emulator`): "Eden (automatic)" (the best one found; it follows what is
+    /// installed), then every emulator + profile for the console, the automatic one too (picking
+    /// it keeps that one). Marked when it can't start ("not allowed to run yet", "program not
+    /// found").
+    pub fn console_lines(&self, platform: &str, saved: Option<&str>) -> Vec<ConsoleLine> {
+        let label = |(e, p): &(String, String)| {
+            let text = self.choice_label(e, p, platform).unwrap_or_else(|| format!("{e} (not found)"));
+            match self.emu(e).map(|c| &c.emu) {
+                Some(x) if x.blocked => format!("{text} (not allowed to run yet)"),
+                Some(x) if x.missing => format!("{text} (program not found)"),
+                _ => text,
+            }
+        };
+        // A choice saved without a profile stands for the emulator's first one for the console.
+        let cur = saved.map(|v| {
+            let (e, p) = split_choice(v);
+            let p = match self.emu(e) {
+                Some(c) if p.is_empty() => {
+                    c.profiles.iter().find(|x| platform_matches(x, platform)).map(|x| x.id.as_str()).unwrap_or("")
+                }
+                _ => p,
+            };
+            (e.to_string(), p.to_string())
+        });
+        let mut v = vec![];
+        if let Some(a) = self.auto.get(platform) {
+            v.push(ConsoleLine { label: Catalog::automatic_label(&label(a)), value: None, selected: cur.is_none() });
+        }
+        let mut choices = self.choices(platform);
+        if let Some(c) = cur.as_ref().filter(|c| !choices.contains(c)) {
+            choices.push(c.clone());
+        }
+        for x in choices {
+            let selected = cur.as_ref() == Some(&x);
+            v.push(ConsoleLine { label: label(&x), value: Some(choice_value(&x.0, &x.1)), selected });
         }
         v
     }

@@ -727,23 +727,12 @@ fn choice_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, pf: 
     ch
 }
 
-/// The console's emulator: "Eden (automatic)" (what Lodestar picks by itself) or one of the
-/// others. Picking the automatic one = automatic (the console follows the best one found).
+/// The console's emulator: "Eden (automatic)" (what Lodestar picks by itself, it follows what
+/// you install) or one emulator, the automatic one too, kept whatever else is installed later.
 fn choice_combo(ui: &mut Ui, st: &mut AppState, c: &Catalog, pf: &str, narrow: bool) -> bool {
-    let label = |(e, pr): &(String, String)| c.choice_label(e, pr, pf).unwrap_or_else(|| format!("{e} (not found)"));
-    let auto = c.auto.get(pf).cloned();
-    let cur = st.config.emulation.platform_emulator.get(pf).map(|v| {
-        let (e, pr) = catalog::split_choice(v);
-        (e.to_string(), pr.to_string())
-    });
-    // A saved choice that is the automatic one counts as automatic.
-    let cur =
-        cur.filter(|x| Some(x) != auto.as_ref() && !(x.1.is_empty() && auto.as_ref().is_some_and(|a| a.0 == x.0)));
-    let selected = match (&cur, &auto) {
-        (Some(x), _) => label(x),
-        (None, Some(a)) => Catalog::automatic_label(&label(a)),
-        (None, None) => "Automatic".to_string(),
-    };
+    let saved = st.config.emulation.platform_emulator.get(pf).cloned();
+    let lines = c.console_lines(pf, saved.as_deref());
+    let selected = lines.iter().find(|l| l.selected).map_or_else(|| "Automatic".to_string(), |l| l.label.clone());
     let mut pick: Option<Option<String>> = None;
     let (shown, width) = if narrow { (Catalog::short_label(&selected), 190.0) } else { (selected.clone(), 240.0) };
     let full = (shown != selected).then_some(selected);
@@ -751,17 +740,14 @@ fn choice_combo(ui: &mut Ui, st: &mut AppState, c: &Catalog, pf: &str, narrow: b
         .width(width)
         .selected_text(shown)
         .show_ui(ui, |ui| {
-            if let Some(a) = &auto
-                && ui
-                    .selectable_label(cur.is_none(), Catalog::automatic_label(&label(a)))
-                    .on_hover_text("The best one found; it follows what you install")
-                    .clicked()
-            {
-                pick = Some(None);
-            }
-            for x in c.choices(pf).into_iter().filter(|x| Some(x) != auto.as_ref()) {
-                if ui.selectable_label(cur.as_ref() == Some(&x), label(&x)).clicked() {
-                    pick = Some(Some(catalog::choice_value(&x.0, &x.1)));
+            for l in &lines {
+                let r = ui.selectable_label(l.selected, &l.label);
+                let r = match l.value {
+                    None => r.on_hover_text("The best one found; it follows what you install"),
+                    Some(_) => r.on_hover_text("Always this one, also when you install others"),
+                };
+                if r.clicked() {
+                    pick = Some(l.value.clone());
                 }
             }
         })
@@ -771,17 +757,9 @@ fn choice_combo(ui: &mut Ui, st: &mut AppState, c: &Catalog, pf: &str, narrow: b
         Some(f) => r.on_hover_text(format!("{f}\n\n{tip}")),
         None => r.on_hover_text(tip),
     };
-    let saved = st.config.emulation.platform_emulator.get(pf).cloned();
     match pick {
-        Some(None) if saved.is_some() => {
-            st.config.emulation.platform_emulator.remove(pf);
-            true
-        }
-        Some(Some(v)) if saved.as_deref() != Some(v.as_str()) => {
-            st.config.emulation.platform_emulator.insert(pf.to_string(), v);
-            true
-        }
-        _ => false,
+        Some(v) => crate::emu_app::set_console_emulator(&mut st.config.emulation, pf, v),
+        None => false,
     }
 }
 

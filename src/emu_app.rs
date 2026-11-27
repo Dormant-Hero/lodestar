@@ -70,6 +70,20 @@ pub fn play_emulator(reg: &Registry, g: &Game) -> Option<Emulator> {
     }
 }
 
+/// Set the emulator a console's games start with (Settings → Emulation and controller mode
+/// save the same setting): `Some("<emulator>/<profile>")` keeps that one whatever else is
+/// installed later, None = automatic. Returns whether it changed.
+pub fn set_console_emulator(cfg: &mut crate::config::EmulationConfig, platform: &str, pick: Option<String>) -> bool {
+    match pick {
+        None => cfg.platform_emulator.remove(platform).is_some(),
+        Some(v) if cfg.platform_emulator.get(platform) == Some(&v) => false,
+        Some(v) => {
+            cfg.platform_emulator.insert(platform.to_string(), v);
+            true
+        }
+    }
+}
+
 /// [`choices`] against the published registry.
 pub fn choices_now(g: &Game) -> Vec<PlayWith> {
     registry::current().map(|r| choices(&r, g)).unwrap_or_default()
