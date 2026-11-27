@@ -377,6 +377,29 @@ fn a_size_takes_the_number_of_the_palette_entry_it_names() {
 }
 
 #[test]
+fn a_shorthand_naming_an_entry_the_theme_hasnt_got_is_one_note() {
+    let (_, notes) = load(
+        "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\npadding = \"@nope\"\ncorner_radius = \"@nope\"\n\
+         margin = [\"@a\", \"@b\", \"@a\", \"@a\"]\n",
+    );
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    // Written once for all four sides or corners: one note for the key. Four names: four.
+    assert_eq!(
+        keys,
+        [
+            "[games] r.padding",
+            "[games] r.margin.left",
+            "[games] r.margin.top",
+            "[games] r.margin.right",
+            "[games] r.margin.bottom",
+            "[games] r.corner_radius"
+        ],
+        "{notes:?}"
+    );
+    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name } if name == "nope"));
+}
+
+#[test]
 fn a_palette_number_a_key_cant_draw_is_held_to_the_keys_range_and_named() {
     let src = "[palette]\nhuge = 50\n[[games.elements]]\ntype = \"text\"\nid = \"t\"\n\
                style = { font_size = \"@huge\" }\n";

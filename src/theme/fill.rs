@@ -20,7 +20,7 @@ use super::model::{
 /// Fill every reference in `file` from `palette`, with a note for each name the palette
 /// hasn't got (that key keeps nothing and the Check page names it).
 pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
-    let mut f = Fill { palette, notes: Vec::new() };
+    let mut f = Fill::new(palette);
     walk(file, &mut f);
     f.notes
 }
@@ -29,7 +29,7 @@ pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
 /// step 4). A patch is a table laid over the element's own, so a patched element comes back
 /// from serde with its names and no values, and the whole view is filled again.
 pub fn fill_view(view: &mut View, palette: &Palette) {
-    let mut f = Fill { palette, notes: Vec::new() };
+    let mut f = Fill::new(palette);
     let mut w = Walk { at: String::new(), unit: Unit::Screen, v: &mut f };
     w.view("", view, Unit::Screen);
 }
@@ -39,7 +39,7 @@ pub fn fill_view(view: &mut View, palette: &Palette) {
 /// like `fill_view`'s. A value changed since this fill set it is an edit, and the next fill
 /// of the same element unlinks it, as in the theme's own elements.
 pub fn fill_element(e: &mut Element, palette: &Palette) {
-    let mut f = Fill { palette, notes: Vec::new() };
+    let mut f = Fill::new(palette);
     let mut w = Walk { at: String::new(), unit: Unit::Screen, v: &mut f };
     elements(&mut w, "", std::slice::from_mut(e));
 }
@@ -76,22 +76,56 @@ trait Visit {
 
     /// A table that may take its keys from another by name (`model/based.rs`).
     fn based(&mut self, _style: &mut TextStyle) {}
+
+    /// The values of one shorthand key (a `padding`, a `corner_radius`) come next, until
+    /// `shorthand_done`.
+    fn shorthand(&mut self) {}
+
+    /// The values of the shorthand `{at}{key}` were visited. One value written once for all
+    /// four sides is one thing to tell its author, not four.
+    fn shorthand_done(&mut self, _at: &str, _key: &str) {}
 }
 
 /// Puts each entry's value in, naming the entries the palette hasn't got.
 struct Fill<'a> {
     palette: &'a Palette,
     notes: Vec<Note>,
+    /// The notes of the shorthand being visited, if one is.
+    shorthand: Option<Vec<Note>>,
 }
 
-impl Fill<'_> {
+impl<'a> Fill<'a> {
+    fn new(palette: &'a Palette) -> Fill<'a> {
+        Fill { palette, notes: Vec::new(), shorthand: None }
+    }
+
+    fn note(&mut self, note: Note) {
+        match &mut self.shorthand {
+            Some(notes) => notes.push(note),
+            None => self.notes.push(note),
+        }
+    }
+
     fn unknown(&mut self, at: &str, key: &str, name: &str) {
         let kind = NoteKind::UnknownName { name: name.to_string() };
-        self.notes.push(Note { key: format!("{at}{key}"), kind });
+        self.note(Note { key: format!("{at}{key}"), kind });
     }
 }
 
 impl Visit for Fill<'_> {
+    fn shorthand(&mut self) {
+        self.shorthand = Some(Vec::new());
+    }
+
+    fn shorthand_done(&mut self, at: &str, key: &str) {
+        let mut made = self.shorthand.take().unwrap_or_default();
+        if made.len() > 1 && made.iter().all(|n| n.kind == made[0].kind) {
+            let kind = made.swap_remove(0).kind;
+            made = vec![Note { key: format!("{at}{key}"), kind }];
+        }
+        self.notes.extend(made);
+    }
+
     /// F7c fills a based style's other keys from `[text_styles]`; until then a base reaches
     /// nothing, so a key that differs from the defaults is one someone set, and it is the
     /// style's own (based.rs). The writer keeps exactly those.
@@ -131,7 +165,7 @@ impl Visit for Fill<'_> {
                 range: range.expect("a value is held only against a range"),
                 entry: Some(name.to_string()),
             };
-            self.notes.push(Note { key: format!("{at}{key}"), kind });
+            self.note(Note { key: format!("{at}{key}"), kind });
         }
         r.fill(held);
     }
@@ -253,21 +287,25 @@ impl Walk<'_> {
     /// The four values of a `padding`, a `margin`, a `border_width` or a `corner_radius`.
     fn sides(&mut self, key: &str, s: Option<&mut Sides>) {
         if let Some(s) = s {
+            self.v.shorthand();
             self.table(key, |w| {
                 for (side, r) in s.each_mut() {
                     w.number(side, r);
                 }
             });
+            self.v.shorthand_done(&self.at, key);
         }
     }
 
     fn corners(&mut self, key: &str, c: Option<&mut Corners>) {
         if let Some(c) = c {
+            self.v.shorthand();
             self.table(key, |w| {
                 for (corner, r) in c.each_mut() {
                     w.number(corner, r);
                 }
             });
+            self.v.shorthand_done(&self.at, key);
         }
     }
 
