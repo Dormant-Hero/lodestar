@@ -368,7 +368,7 @@ impl Renderer {
         let pal = &f.theme.file.palette;
         let text_c = style.color.to_egui();
         let cur_c = current_color.unwrap_or(pal.accent).to_egui();
-        let sel_bg = selector_color.unwrap_or(pal.accent).to_egui();
+        let sel_bg = selector_color.as_ref().map_or(pal.accent, Brush::average).to_egui();
         let sel_text = pal.accent_text.to_egui();
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let painter = f.painter.with_clip_rect(panel.intersect(f.bounds));

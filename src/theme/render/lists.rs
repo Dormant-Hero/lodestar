@@ -719,7 +719,7 @@ impl Renderer {
             let p = self.pick_image(f.theme, f.images, &b, img, &[], ImgSize::Medium)?;
             f.images.get(&p, ImgSize::Medium)
         });
-        match (&picture, selector_color) {
+        match (&picture, selector_color.as_ref().map(Brush::average)) {
             (Some(t), c) => {
                 let tint = c.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
                 paint_image(&painter, bar, t, Fit::Stretch, fade(tint, common.opacity), rad, 0.0);
@@ -766,7 +766,7 @@ impl Renderer {
                 let gw = px * 1.1;
                 text_row.max.x -= gw + px * 0.7;
                 let cut = if is_sel {
-                    selector_color.unwrap_or(f.theme.file.palette.background)
+                    selector_color.as_ref().map_or(f.theme.file.palette.background, Brush::average)
                 } else {
                     f.view_bg.unwrap_or(f.theme.file.palette.background)
                 };

@@ -349,7 +349,7 @@ impl Renderer {
         let radius = t.corner_radius.top_left * f.sh();
         let selector = (focus > 0.01 && (t.selector_image.is_some() || t.selector_color.is_some())).then_some((
             t.selector_image.as_deref(),
-            t.selector_color,
+            t.selector_color.as_ref().map(Brush::average),
             t.selector_scale,
             alpha * focus,
         ));

@@ -300,7 +300,7 @@ pub struct GridTiles {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selector_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selector_color: Option<Color>,
+    pub selector_color: Option<Brush>,
     pub selector_scale: f32,
     pub selector_layer: TileLayer,
     /// Corner radius of the background and selector boxes, fraction of the screen height.

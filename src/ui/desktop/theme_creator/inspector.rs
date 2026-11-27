@@ -815,7 +815,9 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Inner margin", pal, |ui| pct(ui, item_padding, 0.0..=0.2));
             row(ui, "Selected text", pal, |ui| opt_color(ui, selected_color, ed.palette.accent_text, ed.palette, pal));
-            row(ui, "Selection bar", pal, |ui| opt_color(ui, selector_color, ed.palette.accent, ed.palette, pal));
+            row(ui, "Selection bar", pal, |ui| {
+                widgets::opt_brush(ui, selector_color, ed.palette.accent, ed.palette, pal)
+            });
             row(ui, "Bar width", pal, |ui| widgets::opt_num(ui, selector_width, 0.006, true, 0.0..=1.0, pal));
             row(ui, "Bar corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.1));
             row(ui, "Favourites", pal, |ui| opt_color(ui, favorite_color, ed.palette.favorite, ed.palette, pal));
@@ -898,7 +900,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             row(ui, "Open section", pal, |ui| opt_color(ui, current_color, ed.palette.accent, ed.palette, pal));
             row(ui, "Selection", pal, |ui| {
-                opt_color(ui, selector_color, ed.palette.accent.with_alpha(60), ed.palette, pal)
+                widgets::opt_brush(ui, selector_color, ed.palette.accent.with_alpha(60), ed.palette, pal)
             });
             row(ui, "Panel", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
             ui.label(RichText::new("Sections").size(12.5).color(pal.dim));

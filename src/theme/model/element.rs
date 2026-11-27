@@ -193,7 +193,7 @@ pub enum Element {
         selected_color: Option<Color>,
         /// Selector bar colour (its corners: `corner_radius`).
         #[serde(default)]
-        selector_color: Option<Color>,
+        selector_color: Option<Brush>,
         /// Selector image (stretched over the row) instead of / on top of the colour.
         #[serde(default)]
         selector_image: Option<String>,
@@ -275,7 +275,7 @@ pub enum Element {
         current_color: Option<Color>,
         /// Selector colour while the rail has the focus.
         #[serde(default)]
-        selector_color: Option<Color>,
+        selector_color: Option<Brush>,
         /// Panel colour behind the rail (None = transparent).
         #[serde(default)]
         background: Option<Brush>,

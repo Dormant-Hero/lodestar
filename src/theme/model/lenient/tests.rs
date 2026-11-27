@@ -377,6 +377,27 @@ fn every_background_is_a_colour_or_a_gradient() {
 }
 
 #[test]
+fn a_selector_colour_is_a_colour_or_a_gradient() {
+    use crate::theme::model::Brush;
+    let src = "[[games.elements]]\ntype = \"textlist\"\nselector_color = \"#ff0000\"\n\
+               [[games.elements]]\ntype = \"rail\"\nselector_color = { stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }\n\
+               [[games.elements]]\ntype = \"grid\"\ntiles = { selector_color = \"#00ff00\" }\n";
+    let t = ThemeFile::parse(src).unwrap();
+    let brushes: Vec<Brush> = match &t.games.elements[..] {
+        [
+            Element::TextList { selector_color: Some(a), .. },
+            Element::Rail { selector_color: Some(b), .. },
+            Element::Grid { tiles: Some(tiles), .. },
+        ] => {
+            vec![a.clone(), b.clone(), tiles.selector_color.clone().unwrap()]
+        }
+        els => panic!("{els:?}"),
+    };
+    assert_eq!(brushes.iter().map(|b| b.gradient().is_some()).collect::<Vec<_>>(), [false, true, false]);
+    assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);
+}
+
+#[test]
 fn children_of_the_wrong_shape_are_one_unread_key() {
     let src = "[[games.elements]]\ntype = \"stack\"\nchildren = 5\n\n[[games.elements]]\ntype = \"grid\"\nitem_elements = [1]\n";
     let t = ThemeFile::parse(src).unwrap();
