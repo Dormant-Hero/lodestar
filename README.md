@@ -36,11 +36,44 @@ Playnite-style desktop mode and a fullscreen controller mode for the couch.
   and lets you pick the emulator per console or per game.
 - **Achievements**: Steam achievements from the Steam app's own files, RetroAchievements with your own Web API key.
 - **Themes**: built-in themes with Lodestar's own console artwork, a visual **theme creator** for making your
-  own, and Playnite themes imported on your computer. Making themes: [THEMES.md](THEMES.md).
+  own (an early preview), and Playnite themes imported on your computer. Making themes: [THEMES.md](THEMES.md).
 - **Launching done properly**: Steam-style launch options, game options (Gamescope, MangoHud, GameMode …), and
   store launchers kept out of sight while their game runs.
 - **Light**: one self-contained binary. SQLite, image decoding, TLS, fonts and controller input are built in. It
   needs nothing but a normal Linux desktop (graphics driver, Wayland or X11, udev). Idle = no CPU.
+
+## Roadmap
+
+What's being worked on and what might come later. There are no dates, and plans can change.
+
+**A new theme creator** is the main work now. With it you will be able to:
+
+- pick anything on screen and see all of its settings in one panel, search them, see what you've changed and put
+  any of it back
+- edit desktop mode as well as controller mode, including moving and resizing parts of the window
+- make desktop themes that restyle much more of the window: the game tiles, the game panel and the bars
+
+**Better Playnite theme import** builds on the new creator, so imported themes come out closer to their originals
+and are easier to adjust afterwards.
+
+| Settings panel | Editing desktop mode |
+| --- | --- |
+| ![Mockup of the new settings panel](docs/mockups/creator-panel.png) | ![Mockup of moving and resizing parts of the desktop window](docs/mockups/creator-desktop-editing.png) |
+
+![Mockup of a desktop theme that restyles the tiles, game panel and bars](docs/mockups/desktop-theme-example.png)
+
+*These are mockups of planned work, not screenshots: the settings panel, editing desktop mode and a desktop theme
+that restyles the window. The finished look may differ.*
+
+**Ideas for later.** These are ideas, not promises:
+
+- installing store games from inside Lodestar
+- sharing games and saves between your own PCs running Lodestar on the same network
+- animations for start-up, sleep and wake, plus sound packs
+- the controller's Home button bringing up the quit menu even inside an emulator's own settings
+
+Got an idea or a wish? Share it on the [Discord](https://discord.gg/vdykSBfcB4) or as a suggestion in
+[Issues](https://github.com/Dormant-Hero/lodestar/issues).
 
 ## Install
 
@@ -143,6 +176,9 @@ already have.
 **Make your own:** menu → **Theme creator** starts from any theme and lets you change it while you watch, then
 share it as a `.zip` ([docs/theme-creator.md](docs/theme-creator.md)). Themes live in
 `~/.local/share/lodestar/themes/<name>/theme.toml` and can also be edited by hand: [THEMES.md](THEMES.md).
+
+Today's creator is an early preview to try things out with. It works well for changing an existing theme but isn't
+the finished tool: a much fuller one is being built (see [Roadmap](#roadmap)).
 
 ### Art and descriptions
 
