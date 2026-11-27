@@ -1440,6 +1440,28 @@ fn the_check_page_names_the_palette_names_the_theme_holds_now() {
 }
 
 #[test]
+fn the_check_page_says_what_a_palette_name_it_cant_use_draws() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 0.02\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@gap\"\nopacity = \"@accent\"\n\
+               padding = \"@nope\"\nborder_color = \"@nope\"\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found: Vec<String> =
+        validate::check_doc(&d).into_iter().map(|f| f.text).filter(|t| t.contains("[palette]")).collect();
+    assert_eq!(
+        found,
+        [
+            "[games] bar.opacity names “accent”, a colour in the theme's [palette], where a number is needed: \
+             0 is used for it.",
+            "[games] bar.padding names “nope”, which the theme's [palette] hasn't got: 0 is used for it.",
+            "[games] bar.color names “gap”, a number in the theme's [palette], where a colour is needed: \
+             nothing is drawn in that colour.",
+            "[games] bar.border_color names “nope”, which the theme's [palette] hasn't got: \
+             nothing is drawn in that colour.",
+        ]
+    );
+}
+
+#[test]
 fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
     use crate::theme::model::limits::NOTES;
     let el = "{ type = \"rect\", blur = 1e9, padding = \"@a\" },\n";

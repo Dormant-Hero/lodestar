@@ -12,13 +12,13 @@
 //! so no list of them is kept by hand anywhere.
 
 use super::model::limits::{self, Range, Unit};
-use super::model::notes::{Note, NoteKind, Notes, element_place};
+use super::model::notes::{Note, NoteKind, Notes, Wants, element_place};
 use super::model::{
     Brush, Color, Common, Corners, Element, GridTiles, Palette, Ref, Shadow, Sides, TextStyle, ThemeFile, View,
 };
 
 /// Fill every reference in `file` from `palette`, with a note for each name the palette
-/// hasn't got (that key keeps nothing and the Check page names it).
+/// hasn't got as the kind the key takes (that key keeps nothing and the Check page names it).
 pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
     let mut f = Fill::new(palette);
     walk(file, &mut f);
@@ -106,8 +106,15 @@ impl<'a> Fill<'a> {
         }
     }
 
-    fn unknown(&mut self, at: &str, key: &str, name: &str) {
-        let kind = NoteKind::UnknownName { name: name.to_string() };
+    /// The key `{at}{key}`, which `wants` a colour or a number, names `name`, which the
+    /// palette hasn't got as one.
+    fn unknown(&mut self, at: &str, key: &str, name: &str, wants: Wants) {
+        let other_kind = match wants {
+            Wants::Colour => self.palette.number_named(name).is_some(),
+            Wants::Number => self.palette.color_named(name).is_some(),
+        };
+        let name = name.to_string();
+        let kind = if other_kind { NoteKind::OtherKind { name, wants } } else { NoteKind::UnknownName { name, wants } };
         self.note(Note { key: format!("{at}{key}"), kind });
     }
 }
@@ -145,7 +152,7 @@ impl Visit for Fill<'_> {
         let Some(name) = r.name() else { return };
         match self.palette.color_named(name) {
             Some(entry) => r.fill(entry),
-            None => self.unknown(at, key, name),
+            None => self.unknown(at, key, name, Wants::Colour),
         }
     }
 
@@ -156,7 +163,7 @@ impl Visit for Fill<'_> {
         let Some(name) = r.name() else { return };
         let Some(entry) = self.palette.number_named(name) else {
             let name = name.to_string();
-            return self.unknown(at, key, &name);
+            return self.unknown(at, key, &name, Wants::Number);
         };
         let held = range.map_or(entry, |range| range.hold(entry));
         if held != entry {

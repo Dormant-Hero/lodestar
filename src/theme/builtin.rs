@@ -111,8 +111,10 @@ mod tests {
             let refs = file.references();
             assert!(refs.len() > 10, "{key}: {} references", refs.len());
             // Every name is one of the theme's own palette entries.
-            let unknown: Vec<&crate::theme::Note> =
-                notes.iter().filter(|n| matches!(n.kind, NoteKind::UnknownName { .. })).collect();
+            let unknown: Vec<&crate::theme::Note> = notes
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::UnknownName { .. } | NoteKind::OtherKind { .. }))
+                .collect();
             assert!(unknown.is_empty(), "{key}: {unknown:?}");
             // So a palette change carries: a copy of a built-in with another accent draws it.
             let mut other = file.clone();

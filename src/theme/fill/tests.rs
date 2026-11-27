@@ -1,4 +1,4 @@
-use crate::theme::model::notes::NoteKind;
+use crate::theme::model::notes::{NoteKind, Wants};
 use crate::theme::{Color, Element, PaletteValue, ThemeFile};
 
 /// A theme whose palette has a slot, an extra colour and an extra number.
@@ -34,7 +34,7 @@ fn a_colour_naming_an_entry_the_theme_hasnt_got_draws_nothing_and_is_named() {
     assert_eq!(rect(&file).0.average(), Color::TRANSPARENT);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].key, "[games] r.color");
-    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name } if name == "nope"));
+    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name, .. } if name == "nope"));
     // The name stays in the model, so the file keeps it.
     assert!(file.to_theme_toml(None).unwrap().contains("color = \"@nope\""));
 }
@@ -264,7 +264,10 @@ shadow = '@probe'
 ";
     let (file, notes) = ThemeFile::load(src).expect("loads");
     // Every name is in the palette, so nothing is unknown (the `shadow` notes are D4's).
-    assert!(!notes.iter().any(|n| matches!(n.kind, NoteKind::UnknownName { .. })), "{notes:?}");
+    assert!(
+        !notes.iter().any(|n| matches!(n.kind, NoteKind::UnknownName { .. } | NoteKind::OtherKind { .. })),
+        "{notes:?}"
+    );
     let mut found: Vec<String> = file.references().into_iter().map(|(key, name)| format!("{key} = {name}")).collect();
     found.sort();
     let want = [
@@ -372,8 +375,19 @@ fn a_size_takes_the_number_of_the_palette_entry_it_names() {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].key, "[games] t.style.letter_spacing");
     // A colour's name is no use to a number, and the other way round.
-    let (_, notes) = load("[[games.elements]]\ntype = \"stack\"\nid = \"s\"\ngap = \"@accent\"\n");
-    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name } if name == "accent"), "{notes:?}");
+    let (_, notes) = load(
+        "[[games.elements]]\ntype = \"stack\"\nid = \"s\"\ngap = \"@accent\"\n\
+         [[games.elements]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"@gap\"\nopacity = \"@nope\"\n",
+    );
+    assert_eq!(
+        notes.iter().map(|n| n.kind.clone()).collect::<Vec<_>>(),
+        [
+            NoteKind::OtherKind { name: "accent".into(), wants: Wants::Number },
+            NoteKind::UnknownName { name: "nope".into(), wants: Wants::Number },
+            NoteKind::OtherKind { name: "gap".into(), wants: Wants::Colour },
+        ],
+        "{notes:?}"
+    );
 }
 
 #[test]
@@ -396,7 +410,7 @@ fn a_shorthand_naming_an_entry_the_theme_hasnt_got_is_one_note() {
         ],
         "{notes:?}"
     );
-    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name } if name == "nope"));
+    assert!(matches!(&notes[0].kind, NoteKind::UnknownName { name, .. } if name == "nope"));
 }
 
 #[test]

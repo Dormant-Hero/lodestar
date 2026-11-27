@@ -37,9 +37,9 @@ and the creator writes it back as the name.
 | `padding = "@gap"` | the palette's own `gap` number, on all four sides |
 | `padding = ["@gap", 0.01, "@gap", 0.01]` | one side at a time |
 
-A `[palette]` entry holds a colour or a number of its own, never a name. An entry the theme hasn't got leaves
-its key with nothing and is named on the Check page; a number from an entry is held to the key's range like any
-other. A key that isn't a colour or one of those lengths (`pos`, `columns`, `text`, `path`, `visible_if` …)
+A `[palette]` entry holds a colour or a number of its own, never a name. An entry the theme hasn't got, or one
+of the other kind (a number named by a colour key), leaves its key with nothing (no colour, or 0) and is named
+on the Check page; a number from an entry is held to the key's range like any other. A key that isn't a colour or one of those lengths (`pos`, `columns`, `text`, `path`, `visible_if` …)
 reads `"@name"` as what it is: text, or a value it can't read.
 
 A text style takes the name of another style, `style = "strong"` or

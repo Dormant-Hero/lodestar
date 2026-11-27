@@ -29,13 +29,24 @@ pub enum NoteKind {
     Trimmed { count: usize, kept: usize },
     /// The number isn't finite (`nan`, `inf`): the key keeps its default.
     NotFinite,
-    /// The key names a `[palette]` entry the theme hasn't got: it keeps nothing.
-    UnknownName { name: String },
+    /// The key names a `[palette]` entry the theme hasn't got: it keeps nothing (`wants`
+    /// says what that draws as).
+    UnknownName { name: String, wants: Wants },
+    /// The key names a `[palette]` entry of the other kind, a number where it `wants` a
+    /// colour or a colour where it wants a number: it keeps nothing, as for an unknown name.
+    OtherKind { name: String, wants: Wants },
     /// The text was `bytes` long: its first `kept` bytes are used and saved.
     Cut { bytes: usize, kept: usize },
     /// `count` more notes than a list keeps (`limits::NOTES`) were found and not listed. Its
     /// key is empty: it is about the whole theme.
     More { count: usize },
+}
+
+/// What a key that names a `[palette]` entry takes from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wants {
+    Colour,
+    Number,
 }
 
 /// Notes as a list keeps them: the first `limits::NOTES`, then a count of the rest in one

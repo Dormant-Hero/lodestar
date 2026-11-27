@@ -3,7 +3,7 @@
 
 use super::bindings;
 use super::ops::ElPath;
-use crate::theme::model::notes::{Note, NoteKind};
+use crate::theme::model::notes::{Note, NoteKind, Wants};
 use crate::theme::paths::ThemeFolder;
 use crate::theme::*;
 use std::path::Path;
@@ -163,10 +163,23 @@ pub fn note_finding(note: &Note) -> Finding {
         NoteKind::NotFinite => {
             (Level::Warning, format!("{key} isn't a number Lodestar can draw: its default is used."))
         }
-        NoteKind::UnknownName { name } => (
+        NoteKind::UnknownName { name, wants } => (
             Level::Problem,
-            format!("{key} names “{name}”, which the theme's [palette] hasn't got: nothing is drawn for it."),
+            format!("{key} names “{name}”, which the theme's [palette] hasn't got: {}.", unfilled(*wants)),
         ),
+        NoteKind::OtherKind { name, wants } => {
+            let (has, needed) = match wants {
+                Wants::Colour => ("a number", "a colour"),
+                Wants::Number => ("a colour", "a number"),
+            };
+            (
+                Level::Problem,
+                format!(
+                    "{key} names “{name}”, {has} in the theme's [palette], where {needed} is needed: {}.",
+                    unfilled(*wants)
+                ),
+            )
+        }
         NoteKind::Cut { bytes, kept } => (
             Level::Warning,
             format!("{key} is {} KB long: Lodestar uses its first {} KB, and saves those.", bytes >> 10, kept >> 10),
@@ -176,6 +189,14 @@ pub fn note_finding(note: &Note) -> Finding {
         }
     };
     Finding { level, text, at: None }
+}
+
+/// What a key that names no entry it can take draws.
+fn unfilled(wants: Wants) -> &'static str {
+    match wants {
+        Wants::Colour => "nothing is drawn in that colour",
+        Wants::Number => "0 is used for it",
+    }
 }
 
 /// The Check page of an open theme: `check`, what opening it changed, and what its last fill
