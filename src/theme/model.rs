@@ -107,6 +107,7 @@ mod element;
 pub use element::*;
 pub mod ident;
 mod lenient;
+pub mod limits;
 pub use lenient::Unread;
 pub mod load;
 mod look;

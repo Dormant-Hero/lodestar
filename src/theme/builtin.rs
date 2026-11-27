@@ -75,6 +75,14 @@ mod tests {
     }
 
     #[test]
+    fn every_builtin_is_inside_every_range() {
+        for (key, src) in SOURCES {
+            let (_, held) = ThemeFile::read(&crate::theme::load::read_table(src).unwrap()).unwrap();
+            assert!(held.is_empty(), "{key}: {held:?}");
+        }
+    }
+
+    #[test]
     fn every_builtin_is_written_in_the_current_format_under_its_own_identity() {
         let starter = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/themes/starter/theme.toml"));
         for (key, src) in SOURCES.iter().copied().chain([("Starter", starter)]) {

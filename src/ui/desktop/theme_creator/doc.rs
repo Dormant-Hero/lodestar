@@ -29,14 +29,17 @@ pub(crate) struct Doc {
     last_tag: Option<String>,
     /// Bumped on every change (the preview rebuilds its theme).
     pub rev: u64,
+    /// The values opening the theme changed (held to their ranges), for the Check page.
+    pub opened: Vec<crate::theme::Note>,
 }
 
 impl Doc {
     pub fn new(key: String, dir: PathBuf, text: &str) -> anyhow::Result<Doc> {
         let raw = crate::theme::load::read_table(text)?;
-        let file = ThemeFile::deserialize_table(&raw)?;
+        let (file, opened) = ThemeFile::read(&raw)?;
         let folder = ThemeFolder::open(dir);
-        Ok(Doc { key, folder, saved: file.clone(), file, raw, undo: vec![], redo: vec![], last_tag: None, rev: 1 })
+        let (undo, redo) = (vec![], vec![]);
+        Ok(Doc { key, folder, saved: file.clone(), file, raw, undo, redo, last_tag: None, rev: 1, opened })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {

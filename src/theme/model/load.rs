@@ -128,8 +128,15 @@ impl ThemeFile {
     /// Parse an already-read table. Its depth is checked again: it may not have come from
     /// `read_table` (a table built from several files).
     pub fn deserialize_table(t: &Table) -> anyhow::Result<ThemeFile> {
+        Ok(ThemeFile::read(t)?.0)
+    }
+
+    /// `deserialize_table`, with a note for each value held to its range on the way.
+    pub fn read(t: &Table) -> anyhow::Result<(ThemeFile, Vec<super::Note>)> {
         check_depth(t)?;
-        Ok(ThemeFile::from_root(upgraded(t)))
+        let mut t = upgraded(t);
+        let notes = super::limits::hold(&mut t);
+        Ok((ThemeFile::from_root(t), notes))
     }
 
     /// Read a table of the current format.

@@ -22,17 +22,30 @@ pub enum NoteKind {
     LaterVersion { drawn_as: &'static str },
     /// The value is read and kept, but not used, for `reason`.
     Unused { reason: &'static str },
+    /// The number `value` was past the key's `range`: the nearer end of it is used and saved.
+    Clamped { value: f64, range: super::limits::Range },
+    /// The list held `count` entries: its first `kept` are used and saved.
+    Trimmed { count: usize, kept: usize },
+    /// The number isn't finite (`nan`, `inf`): the key keeps its default.
+    NotFinite,
 }
 
 impl ThemeFile {
     /// Read a whole theme, with what its author should know about it.
     pub fn load(text: &str) -> anyhow::Result<(ThemeFile, Vec<Note>)> {
-        let file = ThemeFile::parse(text)?;
-        let notes = file.notes();
+        ThemeFile::load_table(&super::load::read_table(text)?)
+    }
+
+    /// `load` for a table already read: the values loading changed (held to their ranges,
+    /// `limits.rs`), then the notes of the model.
+    pub fn load_table(t: &toml::Table) -> anyhow::Result<(ThemeFile, Vec<Note>)> {
+        let (file, mut notes) = ThemeFile::read(t)?;
+        notes.extend(file.notes());
         Ok((file, notes))
     }
 
-    /// The notes the model shows: they follow it as the creator edits it.
+    /// The notes the model shows: they follow it as the creator edits it. The values loading
+    /// changed are named only by `load`: the model holds their new values.
     pub fn notes(&self) -> Vec<Note> {
         let mut out = vec![];
         for (place, unread) in self.unread_sections() {

@@ -3,6 +3,7 @@
 
 use super::bindings;
 use super::ops::ElPath;
+use crate::theme::model::notes::{Note, NoteKind};
 use crate::theme::paths::ThemeFolder;
 use crate::theme::*;
 use std::path::Path;
@@ -130,6 +131,35 @@ fn file_problem(folder: &ThemeFolder, path: &str) -> Option<String> {
     } else {
         "isn't in the theme folder".into()
     })
+}
+
+/// The Check page's line for one of the notes loading gives (`ThemeFile::load`).
+pub fn note_finding(note: &Note) -> Finding {
+    let key = &note.key;
+    let (level, text) = match &note.kind {
+        NoteKind::Unread { reason } => {
+            (Level::Warning, format!("{key} can't be read ({reason}); it is kept in the file as it is."))
+        }
+        NoteKind::LaterVersion { drawn_as } => (
+            Level::Note,
+            format!("{key}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}."),
+        ),
+        NoteKind::Unused { reason } => (Level::Problem, format!("{key}: kept in the file, but not used: {reason}.")),
+        NoteKind::Clamped { value, range } => (
+            Level::Warning,
+            format!(
+                "{key} was {value}, past what Lodestar draws ({} to {}): the nearer end is used, and saved.",
+                range.min, range.max
+            ),
+        ),
+        NoteKind::Trimmed { count, kept } => {
+            (Level::Warning, format!("{key} lists {count}: Lodestar uses the first {kept}, and saves those."))
+        }
+        NoteKind::NotFinite => {
+            (Level::Warning, format!("{key} isn't a number Lodestar can draw: its default is used."))
+        }
+    };
+    Finding { level, text, at: None }
 }
 
 /// Check the whole theme. `folder`: its folder's index (None: files aren't checked).
@@ -314,21 +344,10 @@ pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
             );
         }
     }
-    for note in file.notes() {
-        match note.kind {
-            model::notes::NoteKind::LaterVersion { drawn_as } => add(
-                Level::Note,
-                format!(
-                    "{}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}.",
-                    note.key
-                ),
-                None,
-            ),
-            model::notes::NoteKind::Unused { reason } => {
-                add(Level::Problem, format!("{}: kept in the file, but not used: {reason}.", note.key), None)
-            }
-            model::notes::NoteKind::Unread { .. } => {}
-        }
+    // Unread values are listed above, by section.
+    for note in file.notes().iter().filter(|n| !matches!(n.kind, NoteKind::Unread { .. })) {
+        let f = note_finding(note);
+        add(f.level, f.text, f.at);
     }
     for (set_name, sets) in
         [("variant", &file.variants), ("screen shape", &file.aspects), ("console look", &file.overrides)]
