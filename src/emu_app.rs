@@ -196,6 +196,23 @@ impl AppState {
         self.notify("Play asks what to play again");
     }
 
+    /// "Allow it to run": mark the AppImage executable (the user clicked), then look again.
+    pub fn allow_emulator_to_run(&mut self, e: &Emulator) {
+        let Some(path) = e.program_path().map(std::path::Path::to_path_buf) else { return };
+        if self.no_launch {
+            self.notify(format!("Skipped (screenshot run): allow {} to run", e.name));
+            return;
+        }
+        match crate::emulation::detect::allow_to_run(&path) {
+            Ok(()) => {
+                self.notify(format!("{} can run now", e.name));
+                registry::mark_allowed(&e.id);
+                self.refresh_emulation(true);
+            }
+            Err(err) => self.notify_error(format!("Couldn't allow {} to run: {err}", e.name)),
+        }
+    }
+
     /// Play with `emulator` / `profile` this once (`always`: from now on, saved as the game's
     /// choice). Goes through Play's usual path (one game at a time, scripts, playtime).
     pub fn launch_with(&mut self, id: GameId, emulator: &str, profile: &str, always: bool) {

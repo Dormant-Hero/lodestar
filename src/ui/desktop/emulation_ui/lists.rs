@@ -496,21 +496,9 @@ pub(super) fn toggle(cur: &Option<(String, EmuPanel)>, id: &str, what: EmuPanel)
     }
 }
 
-/// "Allow it to run": mark the AppImage executable (the user clicked), then look again.
+/// "Allow it to run" (the user clicked).
 pub(in crate::ui::desktop) fn allow_to_run(st: &mut AppState, e: &Emulator) {
-    let Some(path) = e.program_path().map(Path::to_path_buf) else { return };
-    if st.no_launch {
-        st.notify(format!("Skipped (screenshot run): allow {} to run", e.name));
-        return;
-    }
-    match crate::emulation::detect::allow_to_run(&path) {
-        Ok(()) => {
-            st.notify(format!("{} can run now", e.name));
-            crate::emulation::registry::mark_allowed(&e.id);
-            st.refresh_emulation(true);
-        }
-        Err(err) => st.notify_error(format!("Couldn't allow {} to run: {err}", e.name)),
-    }
+    st.allow_emulator_to_run(e);
 }
 
 /// Remove an emulator: a user entry is deleted (with its profiles and console choices); one

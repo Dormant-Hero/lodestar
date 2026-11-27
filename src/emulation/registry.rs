@@ -415,6 +415,11 @@ fn platform_has_folder_games(platform: &str) -> bool {
     super::platforms::by_id(platform).is_some_and(|p| p.folder_games)
 }
 
+/// The "<emulator>/<profile>" value a per-console choice is saved as.
+pub fn choice_value(emu: &str, profile: &str) -> String {
+    format!("{emu}/{profile}")
+}
+
 /// "emu/profile" or "emu" → (emu, profile).
 fn split_choice(s: &str) -> Option<(&str, Option<&str>)> {
     let s = s.trim();

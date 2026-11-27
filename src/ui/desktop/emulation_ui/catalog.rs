@@ -740,10 +740,7 @@ pub(crate) fn parse_extensions(s: &str) -> Vec<String> {
     v
 }
 
-/// The "<emulator>/<profile>" value a per-console choice is saved as.
-pub(crate) fn choice_value(emu: &str, profile: &str) -> String {
-    format!("{emu}/{profile}")
-}
+pub(crate) use crate::emulation::registry::choice_value;
 
 /// Split a saved choice ("pcsx2/default" → ("pcsx2", "default"); no `/` → whole emulator).
 pub(crate) fn split_choice(v: &str) -> (&str, &str) {
