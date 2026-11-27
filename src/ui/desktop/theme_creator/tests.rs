@@ -1189,7 +1189,7 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
         let palette = f.palette.clone();
         if let Element::Rect { border_color, .. } = &mut f.games.elements[1] {
             let mut c = crate::theme::Ref::new(Color::WHITE);
-            super::widgets::link(&mut c, &palette, "accent");
+            assert!(super::widgets::apply_colour(&mut c, Color::WHITE, Some("accent"), &palette));
             *border_color = Some(c);
         }
     }));
@@ -1197,11 +1197,12 @@ fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
     assert_eq!(border_color.as_ref().map(crate::theme::Ref::get), Color::parse("#ff8a3d"));
 
     // Typing a colour into a key that followed the palette unlinks it: the value is the typed
-    // one, the name is gone, and the file holds the colour. Typed as the colour field types,
-    // which keeps the name for the fill to find the edit.
+    // one, the name is gone, and the file holds the colour. Typed through the colour field's
+    // own ending, which keeps the name for the fill to find the edit.
     assert!(d.change("Colour", |f| {
+        let palette = f.palette.clone();
         let Element::Rect { color: crate::theme::Brush::Solid(c), .. } = &mut f.games.elements[1] else { panic!() };
-        c.set(Color::parse("#112233").unwrap());
+        assert!(super::widgets::apply_colour(c, Color::parse("#112233").unwrap(), None, &palette));
     }));
     assert_eq!(back(&d)["games"]["elements"][1]["color"].as_str(), Some("#112233"));
     assert!(d.file.references().iter().all(|(key, _)| key != "[games] bar.color"), "{:?}", d.file.references());
@@ -1244,7 +1245,8 @@ fn picking_a_palette_colour_makes_a_colour_follow_it() {
         assert!(d.change("Pick", |f| {
             let palette = f.palette.clone();
             let Element::Rect { color: Brush::Solid(c), .. } = &mut f.games.elements[i] else { panic!() };
-            super::widgets::link(c, &palette, "accent");
+            // What the colour field does when Accent is picked from its menu.
+            assert!(super::widgets::apply_colour(c, c.get(), Some("accent"), &palette));
         }));
     };
     pick(&mut d, 0);

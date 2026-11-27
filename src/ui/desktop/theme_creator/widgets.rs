@@ -151,7 +151,6 @@ pub fn slot_label(k: &str) -> &'static str {
 pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bool {
     let mut value = target.get();
     let c = &mut value;
-    let before = *c;
     let mut picked = None;
     let id = ui.next_auto_id();
     let mut rgba = c.0;
@@ -196,13 +195,20 @@ pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bo
             ui.add(egui::Label::new(RichText::new(label).size(11.5).color(pal.dim)).truncate());
         }
     });
-    if let Some(k) = picked {
-        link(target, p, k);
+    apply_colour(target, value, picked, p)
+}
+
+/// How a colour field ends a frame: a palette colour picked from its menu makes the colour
+/// follow it (`link`); otherwise the value from the picker or the hex field is taken, which the
+/// next fill reads as an edit and unlinks. True when the colour changed.
+pub(super) fn apply_colour(target: &mut Ref<Color>, typed: Color, picked: Option<&str>, p: &Palette) -> bool {
+    if let Some(name) = picked {
+        link(target, p, name);
         return true;
     }
-    let changed = *c != before;
+    let changed = typed != target.get();
     if changed {
-        target.set(value);
+        target.set(typed);
     }
     changed
 }
