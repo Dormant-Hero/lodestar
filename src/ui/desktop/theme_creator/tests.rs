@@ -49,10 +49,11 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
     std::fs::write(src.join(crate::theme::catalog::RECORD), "index = 1").unwrap();
     std::fs::write(src.join("playnite-options.toml"), "x").unwrap();
     std::fs::write(src.join("playnite-import.toml"), "playnite_id = \"Orig_1\"\n").unwrap();
+    crate::test_support::write_file(&src.join("playnite-source/theme.yaml"), b"Name: Orig\n");
     let k = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap();
     let new = dir.path().join(&k);
     assert!(new.join("pictures/bg.png").is_file());
-    for name in [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-import.toml"] {
+    for name in ["install.toml", "playnite-options.toml", "playnite-import.toml", "playnite-source"] {
         assert!(!new.join(name).exists(), "{name}");
     }
     let t = ThemeFile::parse(&std::fs::read_to_string(new.join("theme.toml")).unwrap()).unwrap();
@@ -661,12 +662,14 @@ fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
                 ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
                 ("row/playnite-import.toml", record.as_bytes(), true),
                 ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+                ("row/install.toml", b"index = \"playnite\"\nid = \"Row_1\"\n", true),
+                ("row/playnite-source/theme.yaml", b"Id: Row_1\nName: Row\n", true),
             ],
         );
         let imp = super::zip::import(&zip, &themes).unwrap();
         // Only an older install may have themes away.
         assert_eq!(crate::theme::identities::take_away_notice(&themes), older);
-        for name in crate::theme::catalog::LODESTAR_RECORDS {
+        for name in ["install.toml", "playnite-import.toml", "playnite-options.toml", "playnite-source"] {
             assert!(!themes.join(&imp.key).join(name).exists(), "{name}");
         }
         list.refresh();
@@ -713,9 +716,15 @@ fn a_zip_added_while_the_themes_folder_is_away_never_takes_an_imports_grant() {
         &[
             ("aniki/theme.toml", b"[theme]\nname = \"aniki\"\norigin = \"playnite\"\n", true),
             ("aniki/playnite-import.toml", record.as_bytes(), true),
+            ("aniki/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+            ("aniki/install.toml", b"index = \"playnite\"\nid = \"Aniki_1\"\n", true),
+            ("aniki/playnite-source/theme.yaml", b"Id: Aniki_1\nName: aniki\n", true),
         ],
     );
     assert_eq!(super::zip::import(&zip, &themes).unwrap().key, "aniki");
+    for name in ["install.toml", "playnite-import.toml", "playnite-options.toml", "playnite-source"] {
+        assert!(!themes.join("aniki").join(name).exists(), "{name}");
+    }
     m.refresh();
     let info = m.list().iter().find(|i| i.key == "aniki").unwrap();
     assert!(!info.imported, "{info:?}");
