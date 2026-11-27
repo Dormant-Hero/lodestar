@@ -437,6 +437,35 @@ fn wrap_and_scroll_are_one_overflow() {
 }
 
 #[test]
+fn upper_case_text_is_case_upper() {
+    use crate::theme::model::Case;
+    let case = |src: &str| {
+        let f = ThemeFile::parse(src).unwrap();
+        match &f.games.elements[0] {
+            Element::Text { style, common, .. } => {
+                assert!(style.unread.is_empty() && common.unread.is_empty(), "{src}");
+                style.case
+            }
+            Element::Rows { title_style, item_text_style, .. } => {
+                assert_eq!(title_style.case, item_text_style.case);
+                title_style.case
+            }
+            e => panic!("{e:?}"),
+        }
+    };
+    let text = |style: &str| format!("[[games.elements]]\ntype = \"text\"\nstyle = {{ {style} }}\n");
+    assert_eq!(case(&text("uppercase = true")), Case::Upper);
+    assert_eq!(case(&text("uppercase = false")), Case::None);
+    // Written over a base's case: the older key decides.
+    assert_eq!(case(&text("case = \"upper\", uppercase = false")), Case::None);
+    assert_eq!(case(&text("case = \"title\", uppercase = true")), Case::Upper);
+    let rows = "[[games.elements]]\ntype = \"rows\"\ntitle_style = { uppercase = true }\nitem_text_style = { uppercase = true }\n";
+    assert_eq!(case(rows), Case::Upper);
+    let t = upgraded(&text("uppercase = false"));
+    assert!(t["games"]["elements"][0]["style"].as_table().unwrap().is_empty(), "nothing left behind");
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

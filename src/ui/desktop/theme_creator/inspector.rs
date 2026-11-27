@@ -225,7 +225,10 @@ impl Ed<'_> {
             );
         });
         row(ui, "Letters", self.pal, |ui| {
-            ui.checkbox(&mut st.uppercase, "CAPITALS");
+            let mut upper = st.upper();
+            if ui.checkbox(&mut upper, "CAPITALS").changed() {
+                st.case = if upper { Case::Upper } else { Case::None };
+            }
             ui.add(
                 egui::DragValue::new(&mut st.letter_spacing)
                     .speed(0.005)

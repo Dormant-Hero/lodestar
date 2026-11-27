@@ -372,7 +372,7 @@ impl Renderer {
         let sel_text = pal.accent_text.to_egui();
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let painter = f.painter.with_clip_rect(panel.intersect(f.bounds));
-        let label = |e: &RailEntry| if style.uppercase { e.label().to_uppercase() } else { e.label().to_string() };
+        let label = |e: &RailEntry| if style.upper() { e.label().to_uppercase() } else { e.label().to_string() };
         // The labels fit the open rail (a bigger text size, a narrow screen): the longest one
         // sets a smaller label size rather than being cut off.
         let label_room = r.width() - (inset + px * 1.1 + icon + px * 0.8) - inset * 1.5;

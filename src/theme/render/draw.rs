@@ -466,7 +466,7 @@ pub fn layout(
     wrap_width: Option<f32>,
     max_rows: Option<u32>,
 ) -> Arc<Galley> {
-    let text = if style.uppercase { text.to_uppercase() } else { text.to_string() };
+    let text = if style.upper() { text.to_uppercase() } else { text.to_string() };
     let format = TextFormat {
         font_id: FontId::new(px.max(1.0), family),
         color,

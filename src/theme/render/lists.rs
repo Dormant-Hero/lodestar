@@ -749,7 +749,7 @@ impl Renderer {
                 style.color
             };
             let t = b.resolve(item_text, false);
-            let text = if style.uppercase { t.trim().to_uppercase() } else { t.trim().to_string() };
+            let text = if style.upper() { t.trim().to_uppercase() } else { t.trim().to_string() };
             let badge =
                 common.controller_badge && b.game.is_some_and(|g| g.controller() == Some(ControllerSupport::Full));
             let mut text_row = row;

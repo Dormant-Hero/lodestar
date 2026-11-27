@@ -169,7 +169,7 @@ impl Renderer {
             layout(&f.painter, text.trim(), fam.clone(), px, color, &style, Some(rect.width() - pad.x * 2.0), Some(1));
         let sub = spec.subtext.map(|s| b.resolve(s, false)).filter(|s| !s.trim().is_empty());
         let sub_g = sub.map(|s| {
-            let st2 = TextStyle { uppercase: false, letter_spacing: 0.0, ..style.clone() };
+            let st2 = TextStyle { case: Case::None, letter_spacing: 0.0, ..style.clone() };
             layout(
                 &f.painter,
                 s.trim(),
@@ -300,7 +300,7 @@ impl Renderer {
         let sub = spec.subtext.map(|s| b.resolve(s, false)).filter(|s| !s.trim().is_empty());
         let sub_g = sub.map(|s| {
             let mut st2 = style.clone();
-            st2.uppercase = false;
+            st2.case = Case::None;
             st2.letter_spacing = 0.0;
             layout(&f.painter, s.trim(), fam, px * 0.55, fade(color, 0.7), &st2, Some(inner.width()), Some(1))
         });

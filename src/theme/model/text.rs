@@ -16,7 +16,8 @@ pub struct TextStyle {
     pub color: Color,
     pub align: Align,
     pub valign: VAlign,
-    pub uppercase: bool,
+    /// Letter case it is drawn in.
+    pub case: Case,
     /// Line height multiplier.
     pub line_spacing: f32,
     /// Letter spacing in fractions of the font size.
@@ -37,7 +38,7 @@ impl Default for TextStyle {
             color: Color::WHITE,
             align: Align::Left,
             valign: VAlign::Top,
-            uppercase: false,
+            case: Case::None,
             line_spacing: 1.2,
             letter_spacing: 0.0,
             shadow: None,
@@ -69,5 +70,28 @@ impl Overflow {
     /// It breaks into lines (`wrap` and `scroll`).
     pub fn wraps(self) -> bool {
         matches!(self, Overflow::Wrap | Overflow::Scroll)
+    }
+}
+
+/// The letter case a text is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Case {
+    /// As the text has it.
+    #[default]
+    None,
+    Upper,
+    /// Drawn as `none` until a later version.
+    Lower,
+    /// Each word starting with a capital. Drawn as `none` until a later version.
+    Title,
+    /// Small letters as small capitals. Drawn as `none` until a later version.
+    SmallCaps,
+}
+
+impl TextStyle {
+    /// It is drawn in capitals.
+    pub fn upper(&self) -> bool {
+        self.case == Case::Upper
     }
 }

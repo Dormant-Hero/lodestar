@@ -687,7 +687,7 @@ impl Renderer {
             // A theme's own prompt: the button whatever the screen's hints are, no label.
             shown = buttons.iter().filter_map(|b| button_named(b)).map(|b| Hint::new(b, "")).collect();
             &shown
-        } else if buttons.is_empty() && !style.uppercase {
+        } else if buttons.is_empty() && !style.upper() {
             f.scene.hints
         } else {
             let wanted: Vec<Button> = buttons.iter().filter_map(|b| button_named(b)).collect();
@@ -704,7 +704,7 @@ impl Renderer {
                 .iter()
                 .filter(|h| buttons.is_empty() || wanted.contains(&h.button) || orphan(h))
                 .map(|h| Hint {
-                    label: if style.uppercase { h.label.to_uppercase() } else { h.label.clone() },
+                    label: if style.upper() { h.label.to_uppercase() } else { h.label.clone() },
                     ..h.clone()
                 })
                 .collect();
