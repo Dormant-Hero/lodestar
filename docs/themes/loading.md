@@ -104,6 +104,48 @@ Links must start with `https://` or `http://`; Lodestar opens them only when you
 ## Safe by design
 
 A theme is data: it has no scripts, plugins or commands, and nothing in it is run. Its `theme.toml` is read only
-from inside its folder: a link out of it, a device and a file over 4 MB are refused. The fonts, sounds, music and
-background picture it names must be paths inside its folder, without `..`. (Element pictures can still name an
-absolute path; they are only ever shown.)
+from inside its folder: a link out of it, a device and a file over 4 MB are refused.
+
+### The files a theme uses
+
+When a theme is opened, Lodestar lists its folder once: every regular file below it, by its path relative to the
+folder. Hidden files and folders are left out, the list goes at most 32 folders deep and holds at most 10,000
+files (the Check page says when a folder has more), a linked folder is never entered, and a linked file is taken
+only when it is a regular file inside the folder.
+
+Every path a theme writes (pictures, videos, fonts, sounds, music, console pictures, banners) is a path in that
+list, or it isn't used: an absolute path, `~`, `..`, a backslash or a drive letter never leads out of the folder.
+`{theme.dir}/` in front names the folder itself. The one exception is a picture entry that is exactly one value
+Lodestar stored, such as `{art.cover}`, `{collection.hero}` or `{collection.art.card}`: that file is used where
+Lodestar keeps it. The creator's Check page names a path that leaves the folder, a file that is missing, and a
+name that differs from the file's only in its capitals.
+
+A console picture in `[collection_art]` is a file of the folder too, with no value in braces; a missing one shows
+Lodestar's own artwork. `{theme.user_dir}/…` is kept for a later version and shows Lodestar's artwork for now.
+
+### Limits
+
+A value that would make drawing slow or huge is brought into its range when the theme loads; the Check page names
+the key, the value and the range, and saving writes the new value. A number that isn't finite (`nan`, `inf`)
+leaves its key at the default.
+
+| Key | Range |
+|---|---|
+| carousel `items_around` | 0 to 50 a side |
+| carousel `visible_items` | 1 to 50 |
+| grid `columns` | 1 to 50 |
+| rows `max_rows`, `row_items`, `rows` | 1 to 50, 1 to 200, at most 50 rows |
+| badges `lines`, `per_line`, `slots` | 1 to 20, 1 to 50, at most 32 badges |
+| text list `row_height` | at least 0.005 |
+| text `max_lines` | 1 to 500 |
+| `font_size` | 0.002 to 0.5 of the screen; 1 to 400 points in a desktop part |
+| `line_spacing`, `letter_spacing` | 0.3 to 10, -1 to 10 |
+| `blur`, `shadow.blur`, `shadow.spread`, `selected_glow.blur` | 0 to 0.1 of the screen; 0 to 100 points |
+| `selected_scale` | 0.05 to 8 |
+| a gradient's `stops` | at most 64 |
+| elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
+| one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
+
+The patches of variants, screen shapes and console looks are held to the ranges of the element they change.
+Elements nest at most 31 deep. While drawing, text is at most 512 pixels tall, a tiled picture draws at most
+16,384 tiles (past them the tiles grow), and a drawing (SVG) is made at most 8,192 pixels a side and 64 MB.

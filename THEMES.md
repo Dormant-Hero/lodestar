@@ -23,7 +23,8 @@ Keys that take a short and a full form, and keys an older Lodestar spelt differe
 ```
 
 Lodestar finds every folder there with a `theme.toml` in it. Pick a theme in Settings → Visuals (controller
-mode) or Settings → Appearance (desktop). Paths inside the file are relative to the theme's folder.
+mode) or Settings → Appearance (desktop). Paths inside the file are relative to the theme's folder, and only files
+inside it are used ([loading.md](docs/themes/loading.md#the-files-a-theme-uses)).
 
 ## The shape of a theme
 
