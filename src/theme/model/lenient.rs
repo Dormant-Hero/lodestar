@@ -234,6 +234,7 @@ macro_rules! lenient_section {
         $crate::theme::model::lenient::lenient_section!(@write $t);
     };
     (@write $t:ty) => {
+        $crate::theme::model::lenient::lenient_section!(@drop $t);
         impl serde::Serialize for $t {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $t);
@@ -251,6 +252,8 @@ macro_rules! lenient_section {
             }
         }
 
+    };
+    (@drop $t:ty) => {
         impl $t {
             /// Forget the unread values of keys the creator has set since (see lenient.rs).
             pub fn drop_edited_unread(&mut self) {

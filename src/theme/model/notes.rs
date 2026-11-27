@@ -150,6 +150,9 @@ fn drawn_later(e: &Element) -> Vec<(String, &'static str)> {
         if !matches!(style.case, Case::None | Case::Upper) {
             out.push((format!("{key}.case"), "the text as it is"));
         }
+        if style.based_on.is_some() {
+            out.push((format!("{key}.based_on"), "the style's own keys only"));
+        }
     }
     out
 }

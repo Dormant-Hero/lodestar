@@ -267,6 +267,15 @@ impl Walk<'_> {
     }
 
     fn text_style(&mut self, key: &str, s: &mut TextStyle) {
+        // F7c fills a based style's other keys from `[text_styles]`; until then a base reaches
+        // nothing, so a key that differs from the defaults is one someone set, and it is the
+        // style's own (based.rs). The writer keeps exactly those.
+        if s.based_on.is_some() {
+            let set: Vec<&'static str> = s.set_keys().collect();
+            for key in set {
+                s.own.add(key);
+            }
+        }
         let size = limits::FONT_SIZE.of(self.unit);
         self.table(key, |w| {
             w.color("color", &mut s.color);
