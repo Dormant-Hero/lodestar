@@ -209,9 +209,9 @@ pub enum Element {
         /// Row height as a multiple of the font size (about 1.5 reads well).
         #[serde(default = "default_row_height")]
         row_height: f32,
-        /// Horizontal padding inside rows, fraction of screen width.
+        /// Horizontal room inside rows, fraction of screen width.
         #[serde(default)]
-        margin: f32,
+        item_padding: f32,
         /// Text colour for favourites; None = style.color.
         #[serde(default)]
         favorite_color: Option<Color>,
@@ -363,7 +363,7 @@ pub enum Element {
         per_line: u32,
         /// Gap between badges [x, y], fractions of the screen.
         #[serde(default)]
-        margin: [f32; 2],
+        badge_gap: [f32; 2],
         /// `Right`: rows start at the right edge.
         #[serde(default)]
         align: Align,

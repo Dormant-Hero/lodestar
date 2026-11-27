@@ -597,7 +597,7 @@ impl Renderer {
     /// `Element::Badges`: the badges that apply to the shown game, packed from the start; a
     /// theme picture where the theme has one, else a drawn mark on a dark disc.
     pub(super) fn draw_badges(&mut self, f: &mut Frame, el: &Element) {
-        let Element::Badges { common, slots, column, lines, per_line, margin, align, icons, color } = el else {
+        let Element::Badges { common, slots, column, lines, per_line, badge_gap, align, icons, color } = el else {
             return;
         };
         let Some(g) = f.base.game else {
@@ -609,7 +609,7 @@ impl Renderer {
         }
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         let (sw, sh) = (f.sw(), f.sh());
-        let (mx, my) = (margin[0] * sw, margin[1] * sh);
+        let (mx, my) = (badge_gap[0] * sw, badge_gap[1] * sh);
         let per = (*per_line).max(1) as usize;
         let lines = (*lines).max(1) as usize;
         let (cols, rows) = if *column { (lines, per) } else { (per, lines) };

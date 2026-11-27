@@ -782,7 +782,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             selected_color,
             selector_color,
             row_height,
-            margin,
+            item_padding,
             favorite_color,
             selector_width,
             selector_image,
@@ -794,7 +794,7 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             row(ui, "Row height", pal, |ui| {
                 ui.add(egui::DragValue::new(row_height).speed(0.01).range(0.8..=5.0).suffix("× text"))
             });
-            row(ui, "Inner margin", pal, |ui| pct(ui, margin, 0.0..=0.2));
+            row(ui, "Inner margin", pal, |ui| pct(ui, item_padding, 0.0..=0.2));
             row(ui, "Selected text", pal, |ui| opt_color(ui, selected_color, ed.palette.accent_text, ed.palette, pal));
             row(ui, "Selection bar", pal, |ui| opt_color(ui, selector_color, ed.palette.accent, ed.palette, pal));
             row(ui, "Bar width", pal, |ui| widgets::opt_num(ui, selector_width, 0.006, true, 0.0..=1.0, pal));

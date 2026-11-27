@@ -288,6 +288,22 @@ fn the_desktop_rows_radius_is_their_corner_radius() {
 }
 
 #[test]
+fn the_text_lists_and_the_badges_margins_have_names_of_their_own() {
+    let src = "[[games.elements]]\ntype = \"textlist\"\nmargin = 0.02\n\
+               [[games.elements]]\ntype = \"badges\"\nmargin = [0.01, 0.02]\n\
+               [[games.elements]]\ntype = \"text\"\nmargin = [0, 1, 0, 1]\n";
+    let f = ThemeFile::parse(src).unwrap();
+    match (&f.games.elements[0], &f.games.elements[1]) {
+        (Element::TextList { item_padding, common: a, .. }, Element::Badges { badge_gap, common: b, .. }) => {
+            assert_eq!((*item_padding, *badge_gap), (0.02, [0.01, 0.02]));
+            assert_eq!((a.margin, b.margin), (None, None));
+        }
+        e => panic!("{e:?}"),
+    }
+    assert!(f.games.elements[2].common().margin.is_some(), "an element's own margin stays");
+}
+
+#[test]
 fn a_file_saved_as_format_2_is_upgraded_like_an_older_one() {
     // Format 2 was written over the older key shapes, so its files go through every rule.
     let loaded = crate::theme::model::load::upgraded(

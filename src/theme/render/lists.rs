@@ -662,7 +662,7 @@ impl Renderer {
             selector_color,
             selector_image,
             row_height,
-            margin,
+            item_padding,
             favorite_color,
             selector_width,
             selector_offset,
@@ -731,7 +731,7 @@ impl Renderer {
             painter.rect_filled(bar, cr(rad), fade(bg.to_egui(), common.opacity));
         }
         let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let m = margin * sw;
+        let m = item_padding * sw;
         let lo = top.floor().max(0.0) as usize;
         let hi = ((top + vis).ceil() as usize + 1).min(n);
         for i in lo..hi {
