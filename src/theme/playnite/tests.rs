@@ -99,7 +99,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
     let d = &f.desktop;
     assert!(d.see_through_panels && d.background_image && d.background_image_details_only);
     assert!((d.background_dim - 0.7).abs() < 0.01, "{}", d.background_dim);
-    assert_eq!(d.background_dim_color, Some(Color::BLACK));
+    assert_eq!(d.background_dim_color.as_ref().map(Ref::get), Some(Color::BLACK));
     assert_eq!(d.tile_fill, None);
     assert!(!rep.dir.join("fonts").exists(), "no text font to copy");
     // Lodestar's theme list picks it up and it loads.
@@ -126,7 +126,7 @@ fn light_window_fades_the_game_art_towards_its_background() {
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
     assert!(!f.palette.dark);
     // Playnite's darkening towards black would turn the see-through window grey.
-    assert_eq!(f.desktop.background_dim_color, Some(f.palette.background));
+    assert_eq!(f.desktop.background_dim_color.as_ref().map(Ref::get), Some(f.palette.background));
 }
 
 /// A desktop window painted with a small tiled texture at half opacity: the palette's
@@ -229,7 +229,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
         let bg = v.elements.iter().find(|e| e.common().name == "pn_background").expect("background");
         assert!(bg.common().z < pic.common().z);
         assert!(v.elements.iter().all(|e| e.common().z >= bg.common().z));
-        assert_eq!(v.background, Some(Brush::Solid(f.palette.background)));
+        assert_eq!(v.background, Some(Brush::solid(f.palette.background)));
         assert!(v.focus_index().is_some(), "still navigable");
     }
     // The bundled family: light for text, bold for titles; only used files are copied.

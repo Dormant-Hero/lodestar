@@ -501,7 +501,7 @@ fn a_rects_gradient_keys_are_its_color_brush() {
         paint("gradient_stops = [[\"#ffffff\", 0.0], [\"#000000\", 1.0]]\ngradient_radial = [0.5, 0.5, 0.5, 0.5]");
     assert!(radial.gradient().unwrap().radial.is_some() && radial.gradient().unwrap().two_colours().is_none());
     // No gradient: the colour stays.
-    assert_eq!(paint("gradient_horizontal = true"), Brush::Solid(Color::parse("#123456").unwrap()));
+    assert_eq!(paint("gradient_horizontal = true"), Brush::solid(Color::parse("#123456").unwrap()));
     // A progress bar drew its colour and no gradient.
     let f = ThemeFile::parse(
         "[[games.elements]]\ntype = \"rect\"\nfill = \"{game.achievementspercent}\"\ncolor = \"#123456\"\ngradient = [\"#000000\", \"#ffffff\"]\n",
@@ -538,7 +538,7 @@ fn an_images_gradient_is_its_overlay_and_a_tint_end_makes_a_tint_of_two() {
     // From white when there was no tint.
     let (tint, _) = image("tint_end = \"#0000ff\"");
     assert_eq!(tint.unwrap().gradient().unwrap().two_colours(), Some(([Color::WHITE, blue], false)));
-    assert_eq!(image("tint = \"#ff0000\"").0, Some(Brush::Solid(red)));
+    assert_eq!(image("tint = \"#ff0000\"").0, Some(Brush::solid(red)));
     // Other kinds never drew these keys.
     let t = upgraded(
         "[[games.elements]]\ntype = \"text\"\ngradient_stops = [[\"#000000\", 0]]\ngradient_horizontal = true\n",

@@ -503,7 +503,7 @@ pub struct Common {
     /// Carousel / grid / rows: colour laid over games that aren't installed (when the user's
     /// "Darken not-installed games" is on) instead of the default grey dimming.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub uninstalled_scrim: Option<Color>,
+    pub uninstalled_scrim: Option<Ref<Color>>,
     /// Carousel / grid / rows: background of the `item_caption` strip (default a dark fade
     /// from the bottom).
     #[serde(skip_serializing_if = "Option::is_none")]

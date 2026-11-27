@@ -342,7 +342,7 @@ fn rects_stacks_and_images_keep_a_shadow_and_a_text_names_its_style_shadow() {
             let t = ThemeFile::parse(&src).unwrap();
             let e = &t.games.elements[0];
             let read = match e {
-                Element::Rect { shadow, .. } | Element::Stack { shadow, .. } | Element::Image { shadow, .. } => *shadow,
+                Element::Rect { shadow, .. } | Element::Stack { shadow, .. } | Element::Image { shadow, .. } => shadow,
                 e => panic!("{e:?}"),
             };
             assert!(read.is_some() && e.common().extra.is_empty() && e.common().unread.is_empty(), "{kind}");

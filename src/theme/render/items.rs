@@ -85,7 +85,7 @@ impl Renderer {
                         &f.painter,
                         Rect::from_center_size(rect.center(), vec2(side, side)),
                         crate::ui::platform_icons::game_shape(g),
-                        fade(spec.style.color.to_egui(), alpha * 0.35),
+                        fade(spec.style.color.get().to_egui(), alpha * 0.35),
                     );
                 } else if !loading {
                     // Consoles / the user's collections without art: their device icon.
@@ -93,7 +93,7 @@ impl Renderer {
                         &f.painter,
                         rect,
                         b.collection.filter(|_| b.game.is_none()).map(|c| &c.collection),
-                        fade(spec.style.color.to_egui(), alpha * 0.85),
+                        fade(spec.style.color.get().to_egui(), alpha * 0.85),
                         angle,
                     );
                     self.item_label(f, label_rect, b, spec, alpha, angle);
@@ -164,7 +164,7 @@ impl Renderer {
         let pad = vec2(px * 0.8, px * 0.6);
         let mut style = spec.style.clone();
         style.align = Align::Left;
-        let color = fade(spec.style.color.to_egui(), alpha);
+        let color = fade(spec.style.color.get().to_egui(), alpha);
         let g =
             layout(&f.painter, text.trim(), fam.clone(), px, color, &style, Some(rect.width() - pad.x * 2.0), Some(1));
         let sub = spec.subtext.map(|s| b.resolve(s, false)).filter(|s| !s.trim().is_empty());
@@ -191,7 +191,7 @@ impl Renderer {
                 match bg {
                     Brush::Solid(c) => {
                         let rr = egui::CornerRadius { nw: 0, ne: 0, sw: cr(r).sw, se: cr(r).se };
-                        f.painter.rect_filled(strip, rr, fade(c.to_egui(), alpha));
+                        f.painter.rect_filled(strip, rr, fade(c.get().to_egui(), alpha));
                     }
                     Brush::Gradient(g) => {
                         self.gradients.paint(&f.painter, strip, [0.0, 0.0, r, r], g, alpha);
@@ -239,7 +239,7 @@ impl Renderer {
         let scale = (rect.height() / spec.base_h.max(1.0)).clamp(0.3, 3.0);
         let mut px = (spec.style.font_size * sh * f.ts * scale).max(6.0);
         let fam = f.fonts.family(f.theme, spec.style.font.as_deref());
-        let color = fade(spec.style.color.to_egui(), alpha);
+        let color = fade(spec.style.color.get().to_egui(), alpha);
         let pad = rect.width() * 0.08;
         let inner = rect.shrink(pad);
         let mut style = spec.style.clone();
@@ -357,7 +357,15 @@ impl Renderer {
         if let Some((img, c, s, a)) = layer(TileLayer::Bottom) {
             self.tile_layer(f, rect, img, c, s, radius, a);
         }
-        self.tile_layer(f, rect, t.background_image.as_deref(), t.background_color, t.background_scale, radius, alpha);
+        self.tile_layer(
+            f,
+            rect,
+            t.background_image.as_deref(),
+            t.background_color.as_ref().map(Ref::get),
+            t.background_scale,
+            radius,
+            alpha,
+        );
         if let Some((img, c, s, a)) = layer(TileLayer::Middle) {
             self.tile_layer(f, rect, img, c, s, radius, a);
         }

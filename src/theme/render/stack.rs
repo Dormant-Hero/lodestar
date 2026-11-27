@@ -91,14 +91,14 @@ impl Renderer {
         let rad = common.radius().unwrap_or(0.0) * f.sh();
         match background {
             Some(Brush::Solid(c)) => {
-                f.painter.rect_filled(r, cr(rad), fade(c.to_egui(), a));
+                f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), a));
             }
             Some(Brush::Gradient(g)) => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
             None => {}
         }
         if let Some(bc) = border_color {
             let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
-            f.painter.rect_stroke(r, cr(rad), Stroke::new(w, fade(bc.to_egui(), a)), StrokeKind::Inside);
+            f.painter.rect_stroke(r, cr(rad), Stroke::new(w, fade(bc.get().to_egui(), a)), StrokeKind::Inside);
         }
         let saved = (a < 1.0).then(|| {
             let s = f.painter.clone();

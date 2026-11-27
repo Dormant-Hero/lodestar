@@ -214,7 +214,7 @@ impl Renderer {
                     None => self.gradients.paint(&f.painter, r, [rad; 4], g, alpha),
                 },
                 Brush::Solid(c) => {
-                    f.painter.rect_filled(r, cr(rad), fade(c.to_egui(), alpha));
+                    f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), alpha));
                 }
             }
         }
@@ -245,12 +245,13 @@ impl Renderer {
             return;
         }
         let sh = f.sh();
-        let mut st =
-            style.cloned().unwrap_or_else(|| TextStyle { color: f.theme.file.palette.text, ..Default::default() });
+        let mut st = style
+            .cloned()
+            .unwrap_or_else(|| TextStyle { color: Ref::new(f.theme.file.palette.text), ..Default::default() });
         st.align = Align::Center;
         st.line_spacing = st.line_spacing.min(1.1);
         let fam = f.fonts.family(f.theme, st.font.as_deref());
-        let color = fade(st.color.to_egui(), common.opacity);
+        let color = fade(st.color.get().to_egui(), common.opacity);
         let inner = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
         // The theme's size when it set one, else what fills the box; never wider than the box.
         let wanted = if style.is_some_and(|s| s.font_size > 0.0) {
@@ -313,7 +314,7 @@ impl Renderer {
         let px = (style.font_size * sh * f.ts).max(4.0);
         let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
         let family = f.fonts.family(f.theme, style.font.as_deref());
-        let color = fade(style.color.to_egui(), common.opacity);
+        let color = fade(style.color.get().to_egui(), common.opacity);
         let box_w = common.size[0] * sw;
         let box_h = common.size[1] * sh;
         let line_h = line_height(px, style.line_spacing);
@@ -625,7 +626,7 @@ impl Renderer {
             return;
         }
         let a = common.opacity;
-        let tint = color.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
+        let tint = color.as_ref().map_or(Color32::WHITE, |c| c.get().to_egui());
         let size = size_class(side * f.ppp);
         for (i, slot) in active.iter().enumerate().take(cols * rows) {
             let (cx, cy) = if *column { (i / per, i % per) } else { (i % per, i / per) };
@@ -753,8 +754,8 @@ impl Renderer {
             let rad = common.radius().map_or(0.0, |r| r * sh).min(r.height() / 2.0);
             f.painter.rect_filled(r, cr(rad), fade(bg.average().to_egui(), common.opacity));
         }
-        let text = fade(style.color.to_egui(), common.opacity);
-        let icon = icon_color.map(|c| c.to_egui()).unwrap_or_else(|| fade(style.color.to_egui(), 0.92));
+        let text = fade(style.color.get().to_egui(), common.opacity);
+        let icon = icon_color.as_ref().map_or_else(|| fade(style.color.get().to_egui(), 0.92), |c| c.get().to_egui());
         let icon_text = if luminance(icon) > 0.5 { Color32::from_rgb(20, 22, 28) } else { Color32::WHITE };
         let inner = r.intersect(f.screen).shrink2(vec2(pad(px).x, 0.0));
         paint_hints_shadow(

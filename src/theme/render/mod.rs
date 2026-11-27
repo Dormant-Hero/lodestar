@@ -422,8 +422,8 @@ impl<'e> FocusLook<'e> {
         FocusLook {
             border_width: c.selected_border_width.and_then(px),
             radius: c.selected_radius.and_then(px),
-            glow: c.selected_glow.map(|g| (g.color.to_egui(), (g.blur.max(0.0) * sh).clamp(0.0, 255.0))),
-            scrim: c.uninstalled_scrim.map(|c| c.to_egui()),
+            glow: c.selected_glow.as_ref().map(|g| (g.color.get().to_egui(), (g.blur.max(0.0) * sh).clamp(0.0, 255.0))),
+            scrim: c.uninstalled_scrim.as_ref().map(|c| c.get().to_egui()),
             caption_bg: c.caption_background.as_ref(),
         }
     }
@@ -709,7 +709,7 @@ impl Renderer {
                     let sh = f.sh();
                     let pad = common.padding.map(|p| vec2(p.left * sh, p.top * sh)).unwrap_or(Vec2::ZERO);
                     let family = f.fonts.family(f.theme, style.font.as_deref());
-                    let color = fade(style.color.to_egui(), common.opacity);
+                    let color = fade(style.color.get().to_egui(), common.opacity);
                     let px = (style.font_size * sh * f.ts).max(4.0);
                     self.draw_chips(
                         f,
@@ -752,7 +752,7 @@ impl Renderer {
                     let a = common.opacity;
                     let rad = common.radius().unwrap_or(0.0) * f.sh();
                     if let Some(t) = track {
-                        f.painter.rect_filled(own, cr(rad), fade(t.to_egui(), a));
+                        f.painter.rect_filled(own, cr(rad), fade(t.get().to_egui(), a));
                     }
                     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
                     if v > 0.0 {
@@ -780,7 +780,7 @@ impl Renderer {
                         None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
                     },
                     Brush::Solid(c) => {
-                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.to_egui(), a));
+                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));
                         if common.rotation != 0.0 {
                             shape = shape.with_angle(common.rotation.to_radians());
                         }
@@ -789,7 +789,12 @@ impl Renderer {
                 }
                 if let Some(bc) = border_color {
                     let w = (border_width.left * f.sh()).max(1.0 / f.ppp);
-                    f.painter.rect_stroke(own, cr(rad), Stroke::new(w, fade(bc.to_egui(), a)), StrokeKind::Inside);
+                    f.painter.rect_stroke(
+                        own,
+                        cr(rad),
+                        Stroke::new(w, fade(bc.get().to_egui(), a)),
+                        StrokeKind::Inside,
+                    );
                 }
             }
             Element::Rating { common, value, filled_path, unfilled_path, color } => {
@@ -797,7 +802,15 @@ impl Renderer {
                 let h = common.size[1] * f.sh();
                 let h = if h > 0.0 { h } else { common.size[0] * f.sw() / 5.0 };
                 let r = Self::elem_rect(f, common, vec2(h * 5.0, h));
-                self.draw_rating(f, r, v, filled_path.as_deref(), unfilled_path.as_deref(), *color, common.opacity);
+                self.draw_rating(
+                    f,
+                    r,
+                    v,
+                    filled_path.as_deref(),
+                    unfilled_path.as_deref(),
+                    color.get(),
+                    common.opacity,
+                );
             }
             Element::DateTime { common, value, style, clock, format, background } => {
                 if *clock && !self.opts.show_clock {

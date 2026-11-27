@@ -2,7 +2,7 @@
 //! element does with text too long for its box (`Overflow`). (Re-exported from model.rs.)
 
 use super::lenient::lenient_section;
-use super::{Align, Color, Shadow, Unread, VAlign};
+use super::{Align, Color, Ref, Shadow, Unread, VAlign};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Text styling shared by text-bearing elements.
@@ -13,7 +13,7 @@ pub struct TextStyle {
     pub font: Option<String>,
     /// Fraction of screen height.
     pub font_size: f32,
-    pub color: Color,
+    pub color: Ref<Color>,
     pub align: Align,
     pub valign: VAlign,
     /// Letter case it is drawn in.
@@ -36,7 +36,7 @@ impl Default for TextStyle {
         TextStyle {
             font: None,
             font_size: 0.035,
-            color: Color::WHITE,
+            color: Ref::new(Color::WHITE),
             align: Align::Left,
             valign: VAlign::Top,
             case: Case::None,
@@ -93,7 +93,7 @@ pub enum Case {
 /// A text's shadow: any shadow but one with a `spread`, which only boxes and pictures have.
 fn text_shadow<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shadow>, D::Error> {
     let s = Option::<Shadow>::deserialize(d)?;
-    if s.is_some_and(|s| s.spread.is_some()) {
+    if s.as_ref().is_some_and(|s| s.spread.is_some()) {
         return Err(serde::de::Error::custom("text has no spread: a shadow's spread is for boxes and pictures"));
     }
     Ok(s)
@@ -102,7 +102,7 @@ fn text_shadow<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shadow>, D::Err
 impl TextStyle {
     /// The colour of the soft shadow behind the glyphs, when there is one.
     pub fn shadow_color(&self) -> Option<Color> {
-        self.shadow.map(|s| s.color.unwrap_or(Shadow::TEXT_COLOR))
+        self.shadow.as_ref().map(|s| s.color.as_ref().map_or(Shadow::TEXT_COLOR, Ref::get))
     }
 
     /// It is drawn in capitals.

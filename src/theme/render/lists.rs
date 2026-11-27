@@ -118,7 +118,7 @@ fn focused_label(
         &f.painter,
         t.trim(),
         text_font(label_px, fam.clone()),
-        fade(style.color.to_egui(), alpha),
+        fade(style.color.get().to_egui(), alpha),
         rect.width(),
     );
     let shadow = style.shadow_color().map(|c| fade(c.to_egui(), alpha));
@@ -288,7 +288,7 @@ impl Renderer {
         let size = size_class(iw.max(ih) * s_scale * f.ppp);
         self.item_sizes.insert((f.scene.kind, idx), size);
         let spec = ItemSpec {
-            tint: item_tint.map(|c| c.to_egui()),
+            tint: item_tint.as_ref().map(|c| c.get().to_egui()),
             image: item_image,
             fallbacks: item_fallbacks,
             fit,
@@ -298,7 +298,7 @@ impl Renderer {
             subtext: common.item_subtext.as_deref(),
             caption: common.item_caption.as_deref(),
             style: item_text_style,
-            border: selected_border.map(|c| c.to_egui()),
+            border: selected_border.as_ref().map(|c| c.get().to_egui()),
             base_h: ih,
             size,
             badge: common.controller_badge,
@@ -511,7 +511,7 @@ impl Renderer {
         let size = size_class(iw.max(ih) * s_scale * f.ppp);
         self.item_sizes.insert((f.scene.kind, idx), size);
         let spec = ItemSpec {
-            tint: tiles.and_then(|t| t.image_color).map(|c| c.to_egui()),
+            tint: tiles.and_then(|t| t.image_color.as_ref()).map(|c| c.get().to_egui()),
             image: item_image,
             fallbacks: item_fallbacks,
             fit: common.item_fit.unwrap_or(Fit::Contain),
@@ -521,7 +521,7 @@ impl Renderer {
             subtext: common.item_subtext.as_deref(),
             caption: common.item_caption.as_deref(),
             style: item_text_style,
-            border: selected_border.map(|c| c.to_egui()),
+            border: selected_border.as_ref().map(|c| c.get().to_egui()),
             base_h: ih,
             size,
             badge: common.controller_badge,
@@ -533,12 +533,13 @@ impl Renderer {
             adjust: picture_adjust(common),
         };
         // Tiles: the focused item's own picture tint, name colour and card.
-        let sel_style =
-            tiles.and_then(|t| t.selected_text_color).map(|color| TextStyle { color, ..item_text_style.clone() });
+        let sel_style = tiles
+            .and_then(|t| t.selected_text_color.clone())
+            .map(|color| TextStyle { color, ..item_text_style.clone() });
         let sel_spec = match tiles {
             Some(t) => ItemSpec {
-                tint: t.selected_image_color.or(t.image_color).map(|c| c.to_egui()),
-                fill: t.selected_text_background.map(|c| c.to_egui()).or(spec.fill),
+                tint: t.selected_image_color.as_ref().or(t.image_color.as_ref()).map(|c| c.get().to_egui()),
+                fill: t.selected_text_background.as_ref().map(|c| c.get().to_egui()).or(spec.fill),
                 style: sel_style.as_ref().unwrap_or(item_text_style),
                 ..spec
             },
@@ -575,7 +576,7 @@ impl Renderer {
                         &f.painter,
                         t.trim(),
                         text_font(label_px, label_fam.clone()),
-                        fade(item_text_style.color.to_egui(), a * 0.85),
+                        fade(item_text_style.color.get().to_egui(), a * 0.85),
                         iw,
                     );
                     let shadow = item_text_style.shadow_color().map(|c| fade(c.to_egui(), a));
@@ -740,7 +741,7 @@ impl Renderer {
         }
         if let (Some(bg), None) = (selected_background, selected_background_margins) {
             // The selected row's own box over the bar, as wide as the bar.
-            painter.rect_filled(bar, cr(rad), fade(bg.to_egui(), common.opacity));
+            painter.rect_filled(bar, cr(rad), fade(bg.get().to_egui(), common.opacity));
         }
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let m = item_padding * sw;
@@ -755,11 +756,11 @@ impl Renderer {
             // show the target row in the bar's text colour before the bar gets there.
             let is_sel = (i as f32 - sel_anim).abs() < 0.5;
             let c = if is_sel {
-                selected_color.unwrap_or(style.color)
+                selected_color.as_ref().map_or(style.color.get(), Ref::get)
             } else if fav {
-                favorite_color.unwrap_or(style.color)
+                favorite_color.as_ref().map_or(style.color.get(), Ref::get)
             } else {
-                style.color
+                style.color.get()
             };
             let t = b.resolve(item_text, false);
             let text = if style.upper() { t.trim().to_uppercase() } else { t.trim().to_string() };
@@ -809,7 +810,7 @@ impl Renderer {
             if is_sel && let (Some(bg), Some([l, r])) = (selected_background, selected_background_margins) {
                 // Around the selected text, at the bar's height.
                 let bx = Rect::from_x_y_ranges((pos.x - l * sw)..=(pos.x + gl.size().x + r * sw), bar.y_range());
-                painter.rect_filled(bx, cr(corner.min(bx.height() / 2.0)), fade(bg.to_egui(), common.opacity));
+                painter.rect_filled(bx, cr(corner.min(bx.height() / 2.0)), fade(bg.get().to_egui(), common.opacity));
             }
             let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity));
             paint_galley(&painter, pos, &gl, Color32::WHITE, shadow, 0.0);

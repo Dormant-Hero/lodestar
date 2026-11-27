@@ -224,11 +224,11 @@ swap = { "#123456" = "#654321" }
         assert_eq!(w.palette.accent_text, Color::WHITE);
         let crate::theme::Element::Rect { color, border_color, .. } = &w.games.elements[0] else { panic!() };
         assert_eq!(color.average().to_hex(), "#ff8a3d80");
-        assert_eq!(border_color.unwrap().to_hex(), "#654321");
+        assert_eq!(border_color.as_ref().unwrap().get().to_hex(), "#654321");
         let crate::theme::Element::Text { text, style, .. } = &w.games.elements[1] else { panic!() };
         // Text that only looks like a colour is a colour string too: replaced (documented).
         assert_eq!(text, "#ff8a3d");
-        assert_eq!(style.color.to_hex(), "#fff4e0");
+        assert_eq!(style.color.get().to_hex(), "#fff4e0");
         assert_eq!(w.overrides["steam"].games["bar"]["color"].as_str(), Some("#ff8a3d"));
         // Unknown scheme: unchanged.
         assert_eq!(t.with_color_scheme("nope"), t);

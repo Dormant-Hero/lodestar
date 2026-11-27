@@ -1376,7 +1376,7 @@ mod tests {
         let red = Color::parse("#ff0000").unwrap();
         let v = recolored(&view, &[([255, 255, 255], red)]).unwrap();
         let colour = |i: usize| match &v.elements[i] {
-            Element::Text { style, .. } => style.color,
+            Element::Text { style, .. } => style.color.get(),
             e => panic!("{e:?}"),
         };
         assert_eq!((colour(0), colour(1)), (red, red.with_alpha(0x80)));

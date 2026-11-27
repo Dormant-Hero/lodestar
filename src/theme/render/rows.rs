@@ -111,7 +111,7 @@ fn row_title(
     at: Pos2,
     width: f32,
 ) {
-    let color = fade(style.color.to_egui(), alpha);
+    let color = fade(style.color.get().to_egui(), alpha);
     let gl = layout(&f.painter, text, family.clone(), px, color, style, Some(width), Some(1));
     let shadow = style.shadow_color().map(|c| fade(c.to_egui(), alpha));
     paint_galley(&f.painter, at, &gl, color, shadow, 0.0);
@@ -183,7 +183,7 @@ impl Renderer {
             subtext: common.item_subtext.as_deref(),
             caption: common.item_caption.as_deref(),
             style: item_text_style,
-            border: selected_border.map(|c| c.to_egui()),
+            border: selected_border.as_ref().map(|c| c.get().to_egui()),
             base_h: ih,
             size,
             badge: common.controller_badge,
@@ -366,8 +366,8 @@ impl Renderer {
             f.painter.rect_filled(panel, 0.0, fade(bg.average().to_egui(), a));
         }
         let pal = &f.theme.file.palette;
-        let text_c = style.color.to_egui();
-        let cur_c = current_color.unwrap_or(pal.accent).to_egui();
+        let text_c = style.color.get().to_egui();
+        let cur_c = current_color.as_ref().map_or(pal.accent, Ref::get).to_egui();
         let sel_bg = selector_color.as_ref().map_or(pal.accent, Brush::average).to_egui();
         let sel_text = pal.accent_text.to_egui();
         let fam = f.fonts.family(f.theme, style.font.as_deref());

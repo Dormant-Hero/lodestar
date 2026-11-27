@@ -311,7 +311,7 @@ pub fn unique_name(els: &[Element], base: &str) -> String {
 }
 
 fn style(font: Option<&str>, size: f32, color: Color) -> TextStyle {
-    TextStyle { font: font.map(str::to_string), font_size: size, color, ..Default::default() }
+    TextStyle { font: font.map(str::to_string), font_size: size, color: Ref::new(color), ..Default::default() }
 }
 
 /// A new element of `kind` for a view, placed and styled to look right straight away
@@ -379,7 +379,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 Kind::Title => (
                     title_text,
                     TextStyle {
-                        shadow: Some(Shadow { color: Some(Color([0, 0, 0, 128])), ..Default::default() }),
+                        shadow: Some(Shadow { color: Some(Ref::new(Color([0, 0, 0, 128]))), ..Default::default() }),
                         ..style(Some("title"), 0.06, pal.text)
                     },
                     [0.05, 0.12],
@@ -409,13 +409,13 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             },
             text: "{game.genrelist}|{game.year}".into(),
             style: style(None, 0.02, pal.text),
-            background: Some(Brush::Solid(pal.surface_alt.with_alpha(200))),
+            background: Some(Brush::solid(pal.surface_alt.with_alpha(200))),
             overflow: Overflow::Ellipsis,
             max_lines: None,
         },
         Kind::Panel => Element::Rect {
             common: Common { corner_radius: Some(Corners::all(0.016)), z: 1.0, ..common([0.05, 0.6], [0.4, 0.3]) },
-            color: Brush::Solid(pal.surface.with_alpha(220)),
+            color: Brush::solid(pal.surface.with_alpha(220)),
             border_color: None,
             border_width: Sides::default(),
             fill: None,
@@ -437,11 +437,11 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 visible_if: Some("{game.achievements}".into()),
                 ..common([0.05, 0.45], [0.2, 0.008])
             },
-            color: Brush::Solid(pal.accent),
+            color: Brush::solid(pal.accent),
             border_color: None,
             border_width: Sides::default(),
             fill: Some("{game.achievementspercent}".into()),
-            track: Some(pal.surface_alt),
+            track: Some(Ref::new(pal.surface_alt)),
             shadow: None,
         },
         Kind::Carousel | Kind::Wheel => {
@@ -455,7 +455,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 common: Common {
                     item_fit: Some(Fit::Cover),
                     corner_radius: Some(Corners::all(0.014)),
-                    item_background: Some(Brush::Solid(pal.surface_alt)),
+                    item_background: Some(Brush::solid(pal.surface_alt)),
                     controller_badge: games,
                     favorite_badge: games,
                     item_caption: (!games).then(|| "{collection.name}".to_string()),
@@ -479,7 +479,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 item_align: 0.5,
                 selected_position: 0.5,
                 wheel_angle: 12.0,
-                selected_border: Some(pal.selection),
+                selected_border: Some(Ref::new(pal.selection)),
                 wheel_origin: None,
                 wheel_align: None,
                 cross_offset: 0.0,
@@ -491,7 +491,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Grid => Element::Grid {
             common: Common {
                 item_fit: Some(Fit::Cover),
-                item_background: Some(Brush::Solid(pal.surface_alt)),
+                item_background: Some(Brush::solid(pal.surface_alt)),
                 corner_radius: Some(Corners::all(0.01)),
                 controller_badge: games,
                 favorite_badge: games,
@@ -505,7 +505,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             item_text_style: style(None, 0.022, pal.text),
             show_labels: false,
             selected_scale: 1.06,
-            selected_border: Some(pal.selection),
+            selected_border: Some(Ref::new(pal.selection)),
             unselected_opacity: 0.85,
             tiles: None,
         },
@@ -518,8 +518,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             },
             item_text: title_text.into(),
             style: style(None, 0.03, pal.text),
-            selected_color: Some(pal.accent_text),
-            selector_color: Some(Brush::Solid(pal.accent)),
+            selected_color: Some(Ref::new(pal.accent_text)),
+            selector_color: Some(Brush::solid(pal.accent)),
             selector_image: None,
             row_height: 1.6,
             item_padding: 0.01,
@@ -547,7 +547,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             item_text: "{game.name}".into(),
             item_text_style: style(None, 0.022, pal.text),
             selected_scale: 1.06,
-            selected_border: Some(pal.selection),
+            selected_border: Some(Ref::new(pal.selection)),
             unselected_opacity: 0.6,
         },
         Kind::Rail => Element::Rail {
@@ -555,9 +555,9 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             entries: vec![],
             style: style(None, 0.022, pal.text),
             row_height: 2.4,
-            current_color: Some(pal.accent),
-            selector_color: Some(Brush::Solid(pal.accent.with_alpha(60))),
-            background: Some(Brush::Solid(pal.surface.with_alpha(235))),
+            current_color: Some(Ref::new(pal.accent)),
+            selector_color: Some(Brush::solid(pal.accent.with_alpha(60))),
+            background: Some(Brush::solid(pal.surface.with_alpha(235))),
             compact: true,
         },
         Kind::Stack => Element::Stack {
@@ -595,7 +595,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             value: "{game.rating}".into(),
             filled_path: None,
             unfilled_path: None,
-            color: pal.favorite,
+            color: Ref::new(pal.favorite),
         },
         Kind::Clock => Element::DateTime {
             common: Common { origin: [1.0, 0.5], ..common([0.955, 0.065], [0.0, 0.0]) },

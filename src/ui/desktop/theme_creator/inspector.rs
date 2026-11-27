@@ -243,9 +243,9 @@ impl Ed<'_> {
             );
         });
         row(ui, "Shadow", self.pal, |ui| {
-            let mut c = st.shadow_color();
+            let mut c = st.shadow_color().map(Ref::new);
             if opt_color(ui, &mut c, Color([0, 0, 0, 140]), self.palette, self.pal) {
-                st.shadow = c.map(|c| Shadow { color: Some(c), ..st.shadow.unwrap_or_default() });
+                st.shadow = c.map(|c| Shadow { color: Some(c), ..st.shadow.clone().unwrap_or_default() });
             }
         });
         *st != before
@@ -1198,7 +1198,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
                 children.push(Element::Text {
                     common: Common::default(),
                     text: "{game.name}".into(),
-                    style: TextStyle { font_size: 0.03, color: palette.text, ..Default::default() },
+                    style: TextStyle { font_size: 0.03, color: Ref::new(palette.text), ..Default::default() },
                     background: None,
                     overflow: Overflow::Wrap,
                     max_lines: None,
@@ -1290,8 +1290,13 @@ fn item_title(pal: &Palette) -> Element {
             ..Default::default()
         },
         text: "{game.name}".into(),
-        style: TextStyle { font: Some("bold".into()), font_size: 0.08, color: pal.text, ..Default::default() },
-        background: Some(Brush::Solid(pal.background.with_alpha(200))),
+        style: TextStyle {
+            font: Some("bold".into()),
+            font_size: 0.08,
+            color: Ref::new(pal.text),
+            ..Default::default()
+        },
+        background: Some(Brush::solid(pal.background.with_alpha(200))),
         overflow: Overflow::Ellipsis,
         max_lines: Some(1),
     }
@@ -1307,7 +1312,7 @@ fn item_focus_text(pal: &Palette) -> Element {
             ..Default::default()
         },
         text: "▶".into(),
-        style: TextStyle { font_size: 0.2, color: pal.accent, align: Align::Center, ..Default::default() },
+        style: TextStyle { font_size: 0.2, color: Ref::new(pal.accent), align: Align::Center, ..Default::default() },
         background: None,
         overflow: Overflow::Ellipsis,
         max_lines: None,

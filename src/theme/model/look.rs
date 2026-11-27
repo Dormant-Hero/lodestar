@@ -12,31 +12,31 @@
 //!     the GradientOrigin at the centre): offset 0 at the centre, 1 on the ellipse, the last
 //!     colour beyond it. Replaces `angle`.
 
-use super::{Color, ControlLooks, Corners, DesktopFrame, DesktopViews, Fit, Unread, is_false};
+use super::{Color, ControlLooks, Corners, DesktopFrame, DesktopViews, Fit, Ref, Unread, is_false};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One colour stop: `[colour, offset]` in TOML.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GradientStop {
-    pub color: Color,
+    pub color: Ref<Color>,
     pub offset: f32,
 }
 
 impl GradientStop {
     pub fn new(color: Color, offset: f32) -> GradientStop {
-        GradientStop { color, offset }
+        GradientStop { color: Ref::new(color), offset }
     }
 }
 
 impl Serialize for GradientStop {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        (self.color, self.offset).serialize(s)
+        (&self.color, self.offset).serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for GradientStop {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (color, offset) = <(Color, f32)>::deserialize(d)?;
+        let (color, offset) = <(Ref<Color>, f32)>::deserialize(d)?;
         Ok(GradientStop { color, offset })
     }
 }
@@ -72,7 +72,7 @@ impl Gradient {
 
     /// Stops sorted by offset (stable), non-finite offsets dropped.
     pub fn sorted_stops(&self) -> Vec<GradientStop> {
-        let mut v: Vec<GradientStop> = self.stops.iter().copied().filter(|s| s.offset.is_finite()).collect();
+        let mut v: Vec<GradientStop> = self.stops.iter().filter(|s| s.offset.is_finite()).cloned().collect();
         v.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal));
         v
     }
@@ -130,7 +130,7 @@ impl Gradient {
         };
         match self.sorted_stops().as_slice() {
             [a, b] if self.radial.is_none() && a.offset == 0.0 && b.offset == 1.0 => {
-                Some(([a.color, b.color], horizontal))
+                Some(([a.color.get(), b.color.get()], horizontal))
             }
             _ => None,
         }
@@ -138,7 +138,7 @@ impl Gradient {
 
     /// Fully transparent everywhere.
     pub fn is_invisible(&self) -> bool {
-        self.stops.iter().all(|s| s.color.0[3] == 0)
+        self.stops.iter().all(|s| s.color.get().0[3] == 0)
     }
 }
 
@@ -148,34 +148,39 @@ pub fn gradient_color_at(stops: &[GradientStop], t: f32) -> Color {
         return Color::TRANSPARENT;
     };
     if t <= first.offset || stops.len() == 1 {
-        return first.color;
+        return first.color.get();
     }
     for w in stops.windows(2) {
-        let (a, b) = (w[0], w[1]);
+        let (a, b) = (&w[0], &w[1]);
         if t <= b.offset {
             let span = b.offset - a.offset;
             let f = if span > 1e-6 { (t - a.offset) / span } else { 1.0 };
             let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round().clamp(0.0, 255.0) as u8;
-            let (p, q) = (a.color.0, b.color.0);
+            let (p, q) = (a.color.get().0, b.color.get().0);
             return Color([l(p[0], q[0]), l(p[1], q[1]), l(p[2], q[2]), l(p[3], q[3])]);
         }
     }
-    stops[stops.len() - 1].color
+    stops[stops.len() - 1].color.get()
 }
 
 /// A fill: one colour (`"#rrggbb"`) or a gradient (`{ stops = [...], angle = 90 }`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Brush {
-    Solid(Color),
+    Solid(Ref<Color>),
     Gradient(Gradient),
 }
 
 impl Brush {
+    /// One colour.
+    pub fn solid(color: Color) -> Brush {
+        Brush::Solid(Ref::new(color))
+    }
+
     /// The colour that stands in where only one can be drawn.
     pub fn average(&self) -> Color {
         match self {
-            Brush::Solid(c) => *c,
+            Brush::Solid(c) => c.get(),
             Brush::Gradient(g) => g.average(),
         }
     }
@@ -183,8 +188,8 @@ impl Brush {
     /// The colour, or the first stop's (where a tint can only be one colour).
     pub fn first(&self) -> Color {
         match self {
-            Brush::Solid(c) => *c,
-            Brush::Gradient(g) => g.sorted_stops().first().map_or(Color::TRANSPARENT, |s| s.color),
+            Brush::Solid(c) => c.get(),
+            Brush::Gradient(g) => g.sorted_stops().first().map_or(Color::TRANSPARENT, |s| s.color.get()),
         }
     }
 
@@ -200,10 +205,10 @@ impl Brush {
 /// A shadow, or a glow when its offset is `[0, 0]`: a colour (`"#000000aa"`), or `{ color,
 /// blur, offset, spread }`. What it leaves out is its kind's default; on text, a colour alone
 /// is the soft shadow behind the glyphs, and there is no `spread`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "ShadowForm", into = "ShadowForm")]
 pub struct Shadow {
-    pub color: Option<Color>,
+    pub color: Option<Ref<Color>>,
     pub blur: Option<f32>,
     pub offset: Option<[f32; 2]>,
     pub spread: Option<f32>,
@@ -215,18 +220,18 @@ impl Shadow {
 }
 
 /// How a shadow is written: the colour alone when that is all it sets.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged, expecting = "a colour or { color, blur, offset, spread }")]
 enum ShadowForm {
-    Color(Color),
+    Color(Ref<Color>),
     Full(ShadowTable),
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ShadowTable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    color: Option<Color>,
+    color: Option<Ref<Color>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     blur: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,10 +259,10 @@ impl From<Shadow> for ShadowForm {
 }
 
 /// A soft glow around a focused item (WPF `DropShadowEffect` with no offset).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Glow {
     /// Glow colour; its alpha is the glow's strength.
-    pub color: Color,
+    pub color: Ref<Color>,
     /// How far the glow reaches past the focus border, fraction of the screen height
     /// (WPF BlurRadius px / 1080).
     #[serde(default = "default_glow_blur")]
@@ -294,7 +299,7 @@ pub struct GridTiles {
     pub background_image: Option<String>,
     /// Box behind every item; with `background_image`, the picture's tint.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub background_color: Option<Color>,
+    pub background_color: Option<Ref<Color>>,
     pub background_scale: f32,
     /// Picture on the focused item (theme file); without one, a box in `selector_color`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -309,16 +314,16 @@ pub struct GridTiles {
     pub image_scale: f32,
     /// Tint of the pictures, and of the focused item's.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_color: Option<Color>,
+    pub image_color: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_image_color: Option<Color>,
+    pub selected_image_color: Option<Ref<Color>>,
     /// Name colour of the focused item (others use `item_text_style`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_text_color: Option<Color>,
+    pub selected_text_color: Option<Ref<Color>>,
     /// Card behind the focused item's name when it has no picture (others use the grid's
     /// `item_background`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_text_background: Option<Color>,
+    pub selected_text_background: Option<Ref<Color>>,
 }
 
 impl Default for GridTiles {
@@ -359,11 +364,11 @@ pub enum CoverTitle {
 }
 
 /// The border around the selected cover in the desktop grid.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SelectionBorder {
     /// None = the palette's `selection`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<Color>,
+    pub color: Option<Ref<Color>>,
     /// Points (default 3).
     #[serde(default = "default_selection_width")]
     pub width: f32,
@@ -371,23 +376,23 @@ pub struct SelectionBorder {
 
 /// How the desktop game lists draw a row: the selected one's fill, bar along its left edge and
 /// text, its corners, and the text of installed and uninstalled games.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RowStyle {
     /// None: no fill when a bar marks the selection, else the palette's selection fill.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_fill: Option<Color>,
+    pub selected_fill: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_bar: Option<SelectionBorder>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_text: Option<Color>,
+    pub selected_text: Option<Ref<Color>>,
     /// Corner radius in points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<Corners>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<Color>,
+    pub text: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text_uninstalled: Option<Color>,
+    pub text_uninstalled: Option<Ref<Color>>,
 }
 
 fn default_selection_width() -> f32 {
@@ -461,7 +466,7 @@ pub struct DesktopStyle {
     /// The colour the game's art is darkened towards, evenly over the whole picture (default
     /// the palette's background, a little more towards the bottom).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub background_dim_color: Option<Color>,
+    pub background_dim_color: Option<Ref<Color>>,
     /// Opacity masks over the game's art (the stops' alpha; several multiply), so it fades
     /// out towards its edges.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -673,7 +678,7 @@ radial = [0.5, 0.5, 0.6, 0.4]
         assert_eq!(t.g.stops.len(), 3);
         assert_eq!(t.g.stops[1], GradientStop::new(c("#00ff0080"), 0.4));
         assert_eq!(t.g.angle, Some(45.0));
-        assert_eq!(t.s, Brush::Solid(c("#102030")));
+        assert_eq!(t.s, Brush::solid(c("#102030")));
         assert_eq!(t.b.gradient().unwrap().radial, Some([0.5, 0.5, 0.6, 0.4]));
         let again: T = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
         assert_eq!(again.g, t.g);
@@ -689,11 +694,11 @@ radial = [0.5, 0.5, 0.6, 0.4]
         }
         let read = |v: &str| toml::from_str::<T>(&format!("s = {v}")).map(|t| t.s);
         let soft = read("\"#00000080\"").unwrap();
-        assert_eq!(soft, Shadow { color: Some(c("#00000080")), ..Default::default() });
-        assert_eq!(toml::to_string(&T { s: soft }).unwrap(), "s = \"#00000080\"\n");
+        assert_eq!(soft, Shadow { color: Some(Ref::new(c("#00000080"))), ..Default::default() });
+        assert_eq!(toml::to_string(&T { s: soft.clone() }).unwrap(), "s = \"#00000080\"\n");
         let full = read("{ color = \"#000000aa\", blur = 24, offset = [0, 6], spread = 2 }").unwrap();
         assert_eq!((full.blur, full.offset, full.spread), (Some(24.0), Some([0.0, 6.0]), Some(2.0)));
-        assert_eq!(toml::from_str::<T>(&toml::to_string(&T { s: full }).unwrap()).unwrap().s, full);
+        assert_eq!(toml::from_str::<T>(&toml::to_string(&T { s: full.clone() }).unwrap()).unwrap().s, full);
         assert!(read("{ glowz = 1 }").unwrap_err().message().contains("a colour or { color, blur, offset, spread }"));
         // A text's colour alone is its soft shadow; one with a spread is a key it can't read.
         let style = |s: &str| {
@@ -721,7 +726,7 @@ radial = [0.5, 0.5, 0.6, 0.4]
         assert_eq!(g.color_at(1.0), c("#ffffff"));
         assert_eq!(g.color_at(0.3), c("#404040"));
         // Unsorted stops are sorted.
-        let g2 = Gradient { stops: vec![g.stops[1], g.stops[0]], ..Default::default() };
+        let g2 = Gradient { stops: vec![g.stops[1].clone(), g.stops[0].clone()], ..Default::default() };
         assert_eq!(g2.color_at(0.3), c("#404040"));
         assert_eq!(Gradient::default().color_at(0.5), Color::TRANSPARENT);
     }
@@ -770,12 +775,12 @@ font_scale = { normal = 1.1 }
         .unwrap();
         assert_eq!(d.control_radius(), 2);
         assert_eq!(d.cover_title(), CoverTitle::Overlay);
-        assert_eq!(d.selection_border.unwrap().width, 2.0);
+        assert_eq!(d.selection_border.as_ref().unwrap().width, 2.0);
         assert!(matches!(d.sidebar_fill, Some(Brush::Solid(_))));
         assert!(d.topbar_fill.as_ref().unwrap().gradient().is_some());
         assert_eq!(d.background_picture.as_ref().unwrap().fit, Fit::Cover);
         assert!(d.has_backdrop());
-        assert!((d.font_scale.unwrap().pt(1.0) - 15.4).abs() < 1e-3);
+        assert!((d.font_scale.expect("font_scale").pt(1.0) - 15.4).abs() < 1e-3);
         assert_eq!(d.window_radius(), 8);
     }
 }

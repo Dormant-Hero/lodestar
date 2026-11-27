@@ -11,7 +11,7 @@
 //! being opened and saved by an older one.
 
 use super::allow;
-use super::{Brush, Color, Corners, Element, Sides, Unread, View, ViewKind};
+use super::{Brush, Color, Corners, Element, Ref, Sides, Unread, View, ViewKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -261,7 +261,7 @@ pub struct Region {
 #[serde(default, deny_unknown_fields)]
 pub struct Separators {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<Color>,
+    pub color: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
 }
@@ -274,7 +274,7 @@ pub struct Inset {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<Corners>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<Color>,
+    pub border_color: Option<Ref<Color>>,
 }
 
 /// `[desktop.controls]`: how each kind of control looks, by its name (`button`, `play`,
@@ -358,11 +358,11 @@ pub struct ControlLook {
     pub selected: Option<StateLook>,
     /// A scroll bar's thumb and track.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thumb: Option<Color>,
+    pub thumb: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thumb_hover: Option<Color>,
+    pub thumb_hover: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub track: Option<Color>,
+    pub track: Option<Ref<Color>>,
     /// Kept as they are: keys of a newer Lodestar.
     #[serde(flatten)]
     pub extra: Table,
@@ -378,9 +378,9 @@ pub struct StateLook {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<Color>,
+    pub text: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border: Option<Color>,
+    pub border: Option<Ref<Color>>,
 }
 
 #[cfg(test)]

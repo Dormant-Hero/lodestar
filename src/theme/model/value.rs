@@ -1,5 +1,6 @@
 //! Value types several keys share. (Re-exported from model.rs.)
 //!
+//! * `Ref`: a value a `[palette]` entry can stand for.
 //! * `Sides`: a length on each side of a box (`padding`, `margin`, `border_width`): one number
 //!   for all four sides, or `[left, top, right, bottom]`.
 //! * `Corners`: a radius at each corner (`corner_radius`): one number for all four, or
@@ -11,6 +12,48 @@ use serde::Deserialize;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserializer, Serialize, Serializer};
 use std::fmt;
+
+/// A value a `[palette]` entry can stand for: a colour, or a number.
+///
+/// The entry is named in the file (`color = "@accent"`); fill (theme/fill.rs) puts its value
+/// in, and drawing reads `get` and knows nothing about names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ref<T> {
+    value: T,
+}
+
+impl<T: Copy> Ref<T> {
+    pub fn new(value: T) -> Ref<T> {
+        Ref { value }
+    }
+
+    /// The value to draw.
+    pub fn get(&self) -> T {
+        self.value
+    }
+
+    pub fn set(&mut self, value: T) {
+        self.value = value;
+    }
+}
+
+impl<T: Copy> From<T> for Ref<T> {
+    fn from(value: T) -> Ref<T> {
+        Ref::new(value)
+    }
+}
+
+impl<T: Serialize> Serialize for Ref<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.value.serialize(s)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ref<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Ref { value: T::deserialize(d)? })
+    }
+}
 
 /// A length on each side of a box: `12`, or `[left, top, right, bottom]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

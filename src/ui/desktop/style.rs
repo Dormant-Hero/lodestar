@@ -99,12 +99,12 @@ pub struct CoverLook {
 
 impl CoverLook {
     pub fn of(d: &DesktopStyle, pal: &Pal) -> CoverLook {
-        let sel = d.selection_border;
+        let sel = d.selection_border.as_ref();
         CoverLook {
             radius: d.cover_radius(),
             gap: d.cover_gap.filter(|g| g.is_finite()).map(|g| g.clamp(0.0, 80.0)),
             title: d.cover_title(),
-            sel_color: sel.and_then(|s| s.color).map_or(pal.selection, |c| c.to_egui()),
+            sel_color: sel.and_then(|s| s.color.as_ref()).map_or(pal.selection, |c| c.get().to_egui()),
             sel_width: sel.map_or(3.0, |s| if s.width.is_finite() { s.width.clamp(0.0, 12.0) } else { 3.0 }),
             hover_darken: d.hover_darken.filter(|h| h.is_finite()).map(|h| h.clamp(0.0, 1.0)),
             tile: d.tile_fill.as_ref().map(|b| b.average().to_egui()),
@@ -148,16 +148,19 @@ impl RowLook {
         };
         let Some(r) = &d.rows else { return own };
         let width = |w: f32| if w.is_finite() { w.clamp(1.0, 12.0) } else { 3.0 };
-        let sel_bar = r.selected_bar.map(|b| (width(b.width), b.color.map_or(pal.selection, |c| c.to_egui())));
+        let sel_bar = r
+            .selected_bar
+            .as_ref()
+            .map(|b| (width(b.width), b.color.as_ref().map_or(pal.selection, |c| c.get().to_egui())));
         // With neither a fill nor a bar the selected row would look like any other: it keeps
         // Lodestar's own fill.
         let unmarked = if sel_bar.is_none() { own.sel_fill } else { Color32::TRANSPARENT };
         RowLook {
-            sel_fill: r.selected_fill.map_or(unmarked, |c| c.to_egui()),
+            sel_fill: r.selected_fill.as_ref().map_or(unmarked, |c| c.get().to_egui()),
             sel_bar,
-            sel_text: r.selected_text.map_or(own.sel_text, |c| c.to_egui()),
-            text: r.text.map_or(own.text, |c| c.to_egui()),
-            text_uninstalled: r.text_uninstalled.map_or(own.text_uninstalled, |c| c.to_egui()),
+            sel_text: r.selected_text.as_ref().map_or(own.sel_text, |c| c.get().to_egui()),
+            text: r.text.as_ref().map_or(own.text, |c| c.get().to_egui()),
+            text_uninstalled: r.text_uninstalled.as_ref().map_or(own.text_uninstalled, |c| c.get().to_egui()),
             radius: r.corner_radius.map(|c| crate::theme::radius_u8(c.top_left)),
             selected_wins: true,
         }
@@ -338,7 +341,7 @@ pub fn apply_style(ctx: &egui::Context, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{Color, FontScale, SelectionBorder};
+    use crate::theme::{Color, FontScale, Ref, SelectionBorder};
 
     #[test]
     fn the_play_button_takes_its_control_looks_fill() {
@@ -386,9 +389,9 @@ mod tests {
         assert_eq!(own.text_for(true, true), pal.text);
         // A theme's: a bar and no fill; its selected text wins.
         let rows = crate::theme::RowStyle {
-            selected_bar: Some(SelectionBorder { color: Some(Color::parse("#55cdff").unwrap()), width: 5.0 }),
-            selected_text: Some(Color::parse("#55cdff").unwrap()),
-            text_uninstalled: Some(Color::parse("#a3a3a3").unwrap()),
+            selected_bar: Some(SelectionBorder { color: Some(Ref::new(Color::parse("#55cdff").unwrap())), width: 5.0 }),
+            selected_text: Some(Ref::new(Color::parse("#55cdff").unwrap())),
+            text_uninstalled: Some(Ref::new(Color::parse("#a3a3a3").unwrap())),
             ..Default::default()
         };
         let d = DesktopStyle { rows: Some(rows), ..Default::default() };
@@ -398,7 +401,8 @@ mod tests {
         assert_eq!(look.text_for(true, false), Color32::from_rgb(0x55, 0xcd, 0xff));
         assert_eq!(look.text_for(false, false), Color32::from_gray(0xa3));
         // Neither a fill nor a bar: the selected row keeps the palette's fill.
-        let rows = crate::theme::RowStyle { text: Some(Color::parse("#a3a3a3").unwrap()), ..Default::default() };
+        let rows =
+            crate::theme::RowStyle { text: Some(Ref::new(Color::parse("#a3a3a3").unwrap())), ..Default::default() };
         let look = RowLook::of(&DesktopStyle { rows: Some(rows), ..Default::default() }, &pal);
         assert_eq!((look.sel_fill, look.sel_bar), (pal.sel_bg, None));
     }
@@ -409,10 +413,13 @@ mod tests {
             cover_radius: Some(14.0),
             cover_gap: Some(30.0),
             cover_title: Some(CoverTitle::Hover),
-            selection_border: Some(SelectionBorder { color: Some(Color::parse("#ff8800").unwrap()), width: 2.0 }),
+            selection_border: Some(SelectionBorder {
+                color: Some(Ref::new(Color::parse("#ff8800").unwrap())),
+                width: 2.0,
+            }),
             hover_darken: Some(1.7),
             font_scale: Some(FontScale { normal: 1.2, larger: 2.0, ..Default::default() }),
-            caption_fill: Some(crate::theme::Brush::Solid(Color::parse("#202020").unwrap())),
+            caption_fill: Some(crate::theme::Brush::solid(Color::parse("#202020").unwrap())),
             ..Default::default()
         };
         let look = CoverLook::of(&d, &Pal::default());

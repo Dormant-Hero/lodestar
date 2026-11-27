@@ -2,7 +2,7 @@
 //! the palette's swatches, optional values, text with a value picker.
 
 use super::super::Pal;
-use crate::theme::{Brush, Color, Corners, Gradient, Palette, SLOT_ORDER, palette_slot};
+use crate::theme::{Brush, Color, Corners, Gradient, Palette, Ref, SLOT_ORDER, palette_slot};
 use egui::{RichText, Ui, vec2};
 
 /// Width of the label column of a property row.
@@ -101,7 +101,9 @@ pub fn slot_label(k: &str) -> &'static str {
 
 /// A colour: a swatch that opens a picker with the palette's colours (picking one keeps the
 /// colour's transparency), the colour itself and a hex field. Shows which palette colour it is.
-pub fn color(ui: &mut Ui, c: &mut Color, p: &Palette, pal: &Pal) -> bool {
+pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bool {
+    let mut value = target.get();
+    let c = &mut value;
     let before = *c;
     let id = ui.next_auto_id();
     let mut rgba = c.0;
@@ -142,16 +144,20 @@ pub fn color(ui: &mut Ui, c: &mut Color, p: &Palette, pal: &Pal) -> bool {
             ui.add(egui::Label::new(RichText::new(slot_label(k)).size(11.5).color(pal.dim)).truncate());
         }
     });
-    *c != before
+    let changed = *c != before;
+    if changed {
+        target.set(value);
+    }
+    changed
 }
 
 /// An optional colour: a switch and the colour.
-pub fn opt_color(ui: &mut Ui, c: &mut Option<Color>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let before = *c;
+pub fn opt_color(ui: &mut Ui, c: &mut Option<Ref<Color>>, default: Color, p: &Palette, pal: &Pal) -> bool {
+    let before = c.as_ref().map(Ref::get);
     ui.horizontal(|ui| {
         let mut on = c.is_some();
         if ui.checkbox(&mut on, "").changed() {
-            *c = on.then_some(default);
+            *c = on.then(|| Ref::new(default));
         }
         if let Some(v) = c {
             color(ui, v, p, pal);
@@ -159,13 +165,13 @@ pub fn opt_color(ui: &mut Ui, c: &mut Option<Color>, default: Color, p: &Palette
             ui.label(RichText::new("none").size(12.0).color(pal.dim));
         }
     });
-    *c != before
+    c.as_ref().map(Ref::get) != before
 }
 
 /// An optional fill as one colour (`opt_color`); a gradient shows its average, and choosing a
 /// colour replaces it.
 pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let mut c = b.as_ref().map(Brush::average);
+    let mut c = b.as_ref().map(|b| Ref::new(b.average()));
     let changed = opt_color(ui, &mut c, default, p, pal);
     if changed {
         *b = c.map(Brush::Solid);
@@ -180,8 +186,8 @@ pub fn two_colour_gradient(ui: &mut Ui, paint: &mut Brush, p: &Palette, pal: &Pa
     let mut on = matches!(paint, Brush::Gradient(_));
     if ui.checkbox(&mut on, "").changed() {
         *paint = match &*paint {
-            Brush::Solid(c) => Brush::Gradient(Gradient::two(c.with_alpha(0), *c, false)),
-            Brush::Gradient(g) => Brush::Solid(g.two_colours().map_or_else(|| g.average(), |([_, b], _)| b)),
+            Brush::Solid(c) => Brush::Gradient(Gradient::two(c.get().with_alpha(0), c.get(), false)),
+            Brush::Gradient(g) => Brush::solid(g.two_colours().map_or_else(|| g.average(), |([_, b], _)| b)),
         };
     }
     if let Brush::Gradient(g) = paint {
@@ -203,7 +209,8 @@ pub fn opt_gradient(ui: &mut Ui, b: &mut Option<Brush>, on: Gradient, p: &Palett
 
 /// A gradient's two colours and their direction, when it is a gradient of two along an axis.
 fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
-    let Some(([mut a, mut b], mut horizontal)) = g.two_colours() else { return };
+    let Some(([a, b], mut horizontal)) = g.two_colours() else { return };
+    let (mut a, mut b) = (Ref::new(a), Ref::new(b));
     let changed = ui
         .vertical(|ui| {
             color(ui, &mut a, p, pal)
@@ -212,7 +219,7 @@ fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
         })
         .inner;
     if changed {
-        *g = Gradient::two(a, b, horizontal);
+        *g = Gradient::two(a.get(), b.get(), horizontal);
     }
 }
 

@@ -155,7 +155,7 @@ mod tests {
         assert!(
             !toml::to_string(&Element::Rect {
                 common: Common::default(),
-                color: Brush::Solid(Color::WHITE),
+                color: Brush::solid(Color::WHITE),
                 border_color: None,
                 border_width: Sides::default(),
                 fill: None,
