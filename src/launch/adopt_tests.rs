@@ -371,6 +371,27 @@ fn a_tagged_program_besides_steam_is_still_a_game() {
     assert!(others_seen_on(&root, &games));
 }
 
+/// Steam's own programs that outlive the Steam client an earlier launch started, or that Steam
+/// ran after it crashed, keep that launch's tag with no client left to be the child of. Where
+/// they run from says they are Steam's: they are no game.
+#[test]
+fn steams_own_programs_without_their_client_are_no_game() {
+    let games = vec![game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 })];
+    let t = tag(FAKE + 1, 61);
+    for argv in [
+        &["/home/u/.local/share/Steam/steamrt32/fossilize_replay", "x.foz"][..],
+        &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
+        &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proc");
+        fake::boot(&root, 1_700_000_000);
+        fake::add(&root, P::new(FAKE + 20, 100, argv).env(&[&t]));
+        assert!(!others_seen_on(&root, &games), "{argv:?}");
+        assert!(plan(&root, &games, |_, _| false).is_empty(), "{argv:?}");
+    }
+}
+
 /// `--running` says it plainly: a Steam an earlier launch opened is no game; a game beside it is.
 #[test]
 fn running_report_in_plain_words() {

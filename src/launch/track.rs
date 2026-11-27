@@ -1128,23 +1128,35 @@ fn argv(p: &ProcInfo) -> &[String] {
 }
 
 /// Steam's program folders (what runs from them is Steam's own).
-const STEAM_PROGRAM_DIRS: [&str; 3] = ["ubuntu12_32", "ubuntu12_64", "steamrt64"];
+const STEAM_PROGRAM_DIRS: [&str; 4] = ["ubuntu12_32", "ubuntu12_64", "steamrt32", "steamrt64"];
 
-/// `path` (`.` and `..` resolved by its text) is in one of Steam's own program folders
-/// ([`STEAM_PROGRAM_DIRS`]) right under a Steam install: `~/.local/share/Steam` (also Flatpak's and
-/// Snap's), `~/.steam/steam`, `~/.steam/root`, `~/.steam/debian-installation`, or one of `roots`
-/// (where those really are, [`steam_roots`]). Not just any folder called Steam: people name
-/// drives that, and install games by hand into Steam's folder.
+/// `rest`, the parts of a path below a Steam install, is one of Steam's own programs: anything in
+/// its program folders, or its crash reporter. The crash reporter is the one program in the
+/// folders that otherwise hold Steam's libraries (`linux32`, `linux64`); it runs when the client
+/// has crashed, so there is no client left to know it by. A game someone put into those folders
+/// by hand stays a game.
+fn steam_program_at(rest: &[&str]) -> bool {
+    rest.first().is_some_and(|dir| STEAM_PROGRAM_DIRS.contains(dir))
+        || matches!(rest, ["linux32" | "linux64", "steamerrorreporter"])
+}
+
+/// `path` (`.` and `..` resolved by its text) is one of Steam's own programs ([`steam_program_at`])
+/// under a Steam install: a `.local/share/Steam` (also Flatpak's and Snap's) or a
+/// `.steam/steam`, `.steam/root` or `.steam/debian-installation` anywhere in the path, or one of
+/// `roots` (where those really are, [`steam_roots`]). Not just any folder called Steam: people
+/// name drives that, and install games by hand into Steam's folder.
 fn in_steam_folder(path: &str, roots: &[PathBuf]) -> bool {
     let path = normalized(path);
     let parts: Vec<&str> = path.split('/').collect();
-    let usual = parts.windows(4).any(|w| {
+    let usual = (0..parts.len().saturating_sub(3)).any(|i| {
+        let w = &parts[i..];
         let root = (w[0] == ".local" && w[1] == "share" && w[2] == "Steam")
             || (w[1] == ".steam" && matches!(w[2], "steam" | "root" | "debian-installation"));
-        root && STEAM_PROGRAM_DIRS.contains(&w[3])
+        root && steam_program_at(&w[3..])
     });
     let path = Path::new(&path);
-    usual || roots.iter().any(|r| STEAM_PROGRAM_DIRS.iter().any(|d| path.starts_with(r.join(d))))
+    let below = |r: &PathBuf| path.strip_prefix(r).ok()?.to_str().map(|rest| rest.split('/').collect::<Vec<_>>());
+    usual || roots.iter().filter_map(below).any(|rest| steam_program_at(&rest))
 }
 
 /// `path` with `.`, `..` and repeated `/` resolved by its text alone (no link is followed).
@@ -1354,6 +1366,11 @@ mod tests {
             &["/home/u/.steam/steam/ubuntu12_64/steamwebhelper", "--type=zygote"][..],
             &["/home/u/.local/share/Steam/steamrt64/pv-runtime/steam-runtime-steamrt/srt-logger"][..],
             &["/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam/ubuntu12_32/steam"][..],
+            // The 32-bit runtime's shader work and game launcher, and the crash reporter.
+            &["/home/u/.local/share/Steam/steamrt32/fossilize_replay"][..],
+            &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
+            &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
+            &["/home/u/.steam/root/linux64/steamerrorreporter"][..],
             // As Steam itself writes it, and with doubled or `.` parts.
             &["/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay"][..],
             &["/home/u/.local/share//Steam/./ubuntu12_32/steam"][..],
@@ -1367,9 +1384,12 @@ mod tests {
             &["/home/u/.local/share/Steam/steamapps/common/Celeste/Celeste"][..],
             &["/mnt/g/SteamLibrary/steamapps/common/Doom/gzdoom"][..],
             // Out of Steam's program folders by `..`; a game put by hand into Steam's folder
-            // (linux32 / linux64 hold only Steam's libraries, nothing runs from them).
+            // (linux32 / linux64 hold Steam's libraries, and of its programs only the crash
+            // reporter).
             &["/home/u/.local/share/Steam/ubuntu12_32/../steamapps/common/Doom/gzdoom"][..],
             &["/home/u/.local/share/Steam/linux64/MyGame/game.x86_64"][..],
+            &["/home/u/.local/share/Steam/linux64/MyGame/steamerrorreporter"][..],
+            &["/run/media/u/Steam/linux64/steamerrorreporter"][..],
             // A drive or folder someone called Steam, a web helper outside Steam (by itself
             // `./steamwebhelper` is Steam's only as the client's child).
             &["/run/media/u/Steam/Games/Foo/foo.x86_64"][..],
@@ -1413,8 +1433,11 @@ mod tests {
         let client = real.join("steamrt64/steam").to_string_lossy().into_owned();
         assert!(steam_client(std::slice::from_ref(&client), &roots));
         assert!(!steam_client(&[client], &[]), "not without looking it up");
-        let game = real.join("steamapps/common/Foo/foo").to_string_lossy().into_owned();
-        assert!(!steam_own(&[game], false, &roots));
+        let program = |rel: &str| vec![real.join(rel).to_string_lossy().into_owned()];
+        assert!(steam_own(&program("steamrt32/fossilize_replay"), false, &roots));
+        assert!(steam_own(&program("linux32/steamerrorreporter"), false, &roots));
+        assert!(!steam_own(&program("linux32/MyGame/game"), false, &roots));
+        assert!(!steam_own(&program("steamapps/common/Foo/foo"), false, &roots));
     }
 
     /// Flatpak Steam's processes are told by their app scope; a game started beside it isn't in it.
