@@ -25,6 +25,15 @@ pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
     f.notes
 }
 
+/// Fill one view's references, for a view a patch may have brought its own into (spec §1.10,
+/// step 4). A patch is a table laid over the element's own, so a patched element comes back
+/// from serde with its names and no values, and the whole view is filled again.
+pub fn fill_view(view: &mut View, palette: &Palette) {
+    let mut f = Fill { palette, notes: Vec::new() };
+    let mut w = Walk { at: String::new(), unit: Unit::Screen, v: &mut f };
+    w.view("", view, Unit::Screen);
+}
+
 /// The load's fill: the theme's own `[palette]`, no choices (spec §1.10, step 1). It is also
 /// the creator's fill after every change, which is where the edit finding earns its keep: a
 /// value that differs from what the last fill set has been typed in, and its key stops

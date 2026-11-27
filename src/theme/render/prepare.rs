@@ -127,11 +127,14 @@ pub fn prepare_view_for(
         return Some(Prepared::from_view(file.view_ref(view)?.clone(), None));
     };
     let mut view = file.view(kind)?.clone();
+    let mut patched = false;
     if let Some(v) = variant.and_then(|v| file.variants.get(v)) {
         apply_tables(&mut view, override_tables(v, kind));
+        patched = true;
     }
     if let Some(a) = aspect.and_then(|a| file.aspects.get(a)) {
         apply_tables(&mut view, override_tables(a, kind));
+        patched = true;
     }
     let mut display_name = None;
     if let Some(c) = coll {
@@ -139,7 +142,13 @@ pub fn prepare_view_for(
         if let Some(o) = file.overrides.get(&key) {
             apply_tables(&mut view, override_tables(o, kind));
             display_name.clone_from(&o.display_name);
+            patched = true;
         }
+    }
+    // A patch may name a palette entry, and laying one on an element takes its element through
+    // a table and back, which leaves every name in it unfilled: so a patched view is filled.
+    if patched {
+        crate::theme::fill::fill_view(&mut view, &file.palette);
     }
     Some(Prepared::from_view(view, display_name))
 }

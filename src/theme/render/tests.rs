@@ -850,3 +850,20 @@ fn pictures_come_from_the_themes_folder_or_as_lodestar_stored_them() {
     // Only the stored path was looked up on the disk; the theme's own file came from its index.
     assert_eq!(r.exists.keys().collect::<Vec<_>>(), [&art]);
 }
+
+#[test]
+fn a_patch_that_names_a_palette_entry_is_filled_with_the_view() {
+    let src = "[palette]\naccent = \"#ff8a3d\"\nglass = \"#ffffff14\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@glass\"\n\
+               [variants.big.games.bar]\ncolor = \"@accent\"\nborder_color = \"@glass\"\n";
+    let file = ThemeFile::parse(src).unwrap();
+    let paint = |variant| {
+        let p = prepare_view(&file, ViewKind::Games, None, variant).unwrap();
+        let Element::Rect { color, border_color, .. } = &p.view.elements[0] else { panic!() };
+        (color.average(), border_color.as_ref().map(crate::theme::Ref::get))
+    };
+    // The patch's own name, and the view's own, both hold their values after the patch is laid
+    // on (which takes the element through a table and back).
+    assert_eq!(paint(Some("big")), (Color::parse("#ff8a3d").unwrap(), Color::parse("#ffffff14")));
+    assert_eq!(paint(None), (Color::parse("#ffffff14").unwrap(), None));
+}
