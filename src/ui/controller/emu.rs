@@ -103,9 +103,7 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
         let item = Item::value(c.label, value, Act::SetConsoleEmulator(id, Some(pick)));
         v.push(match c.ready {
             Ready::Yes => item.with_help("Always this one, also when you install others."),
-            Ready::NotAllowed => {
-                item.with_help("It isn't marked as a program yet. A marks it (like chmod u+x) and picks it.")
-            }
+            Ready::NotAllowed => item.with_help("It's not allowed to run yet. A allows it to run and picks it."),
             Ready::NotFound => {
                 item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
             }
@@ -211,9 +209,7 @@ fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
     let item = Item::value(c.label, value, Act::PlayWith(id, c.emulator, c.profile));
     match c.ready {
         Ready::Yes => item,
-        Ready::NotAllowed => {
-            item.with_help("It isn't marked as a program yet. A marks it (like chmod u+x) and plays the game.")
-        }
+        Ready::NotAllowed => item.with_help("It's not allowed to run yet. A allows it to run and plays the game."),
         Ready::NotFound => {
             item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
         }
