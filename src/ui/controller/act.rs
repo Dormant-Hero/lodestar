@@ -240,6 +240,7 @@ impl ControllerUi {
             | Act::CycleOneGame
             | Act::CycleCloseWhilePlaying
             | Act::ToggleTrayIcon => self.step_launchers_setting(st, &act),
+            Act::ToggleAutostart | Act::CycleAutostart | Act::ReplaceAutostart => self.step_autostart(st, &act),
             Act::SetSort(s) => self.set_sort(s),
             Act::ToggleDescending => {
                 self.descending = !self.descending;

@@ -65,6 +65,13 @@ pub(crate) fn menu_button_name(st: &AppState) -> String {
     st.config.controller.menu_button_name()
 }
 
+/// The next way to open at login, among those Settings offers (`OpenIn::choices`).
+fn next_open_in(o: crate::autostart::OpenIn, tray: bool) -> crate::autostart::OpenIn {
+    let choices = crate::autostart::OpenIn::choices(tray, o);
+    let at = choices.iter().position(|&c| c == o).unwrap_or(0);
+    choices[(at + 1) % choices.len()]
+}
+
 fn on(b: bool) -> &'static str {
     if b { "On" } else { "Off" }
 }
@@ -102,6 +109,7 @@ impl ControllerUi {
                     },
                     Act::Setting(Setting::StartMode),
                 ));
+                Self::autostart_items(st, &mut v);
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
             }
@@ -189,6 +197,48 @@ impl ControllerUi {
             }
         }
         v
+    }
+
+    /// Settings → General: start at login, and how Lodestar opens then (autostart.rs), as in
+    /// desktop Settings → General.
+    fn autostart_items(st: &AppState, v: &mut Vec<Item>) {
+        use crate::autostart::State;
+        let state = st.autostart();
+        v.push(Item::value("Start Lodestar when you log in", on(matches!(state, State::On(_))), Act::ToggleAutostart));
+        for note in st.autostart_notes() {
+            v.push(Item::info("Start at login", note));
+        }
+        match state {
+            State::On(open_in) => {
+                v.push(Item::value("At login, open in", open_in.label(), Act::CycleAutostart));
+                if let Some(note) = st.autostart_tray_note(open_in) {
+                    v.push(Item::info("Hidden in the tray", note));
+                }
+            }
+            State::Foreign => {
+                v.push(Item::info(
+                    "Login entry",
+                    "There is already a login entry called lodestar.desktop that Lodestar didn't make, so it \
+                     was left alone.",
+                ));
+                v.push(Item::action("Replace it with Lodestar's", Act::ReplaceAutostart));
+            }
+            State::Off => {}
+        }
+    }
+
+    /// One of the start-at-login rows: change it, redraw Settings.
+    pub(super) fn step_autostart(&mut self, st: &mut AppState, act: &Act) {
+        use crate::autostart::State;
+        match (act, st.autostart()) {
+            (Act::ToggleAutostart, State::On(_)) => st.set_autostart(None, false),
+            // Someone else's entry is kept: the toast says so, and Replace is offered below.
+            (Act::ToggleAutostart, _) => st.set_autostart(Some(st.autostart_default()), false),
+            (Act::CycleAutostart, State::On(o)) => st.set_autostart(Some(next_open_in(o, st.tray_shown())), false),
+            (Act::ReplaceAutostart, _) => st.set_autostart(Some(st.autostart_default()), true),
+            _ => {}
+        }
+        self.refresh_settings(st);
     }
 
     /// Settings → Audio.
@@ -548,6 +598,19 @@ text = "{system.battery}"
         assert!(theme_has_battery(&t, Some(ViewKind::Games)));
         let plain = crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"stack\"").unwrap();
         assert!(!theme_has_clock(&plain, Some(ViewKind::Games)));
+    }
+
+    #[test]
+    fn opening_at_login_cycles_through_the_tray_only_where_there_is_one() {
+        use crate::autostart::OpenIn::*;
+        assert_eq!(
+            [next_open_in(Desktop, true), next_open_in(Controller, true), next_open_in(Tray, true)],
+            [Controller, Tray, Desktop]
+        );
+        assert_eq!(
+            [next_open_in(Desktop, false), next_open_in(Controller, false), next_open_in(Tray, false)],
+            [Controller, Desktop, Desktop]
+        );
     }
 
     #[test]

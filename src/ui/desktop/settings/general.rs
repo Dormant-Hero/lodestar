@@ -11,6 +11,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         ch |= ui.radio_value(&mut c.start_mode, StartMode::Desktop, "Desktop mode").changed();
         ch |= ui.radio_value(&mut c.start_mode, StartMode::Controller, "Controller mode").changed();
     });
+    login_start(ui, st, pal);
     ui.add_space(8.0);
     heading(ui, "Updates", pal);
     ch |= crate::ui::desktop::update_ui::settings_section(ui, st, pal);
@@ -101,6 +102,50 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.test_script(&t);
     }
     ch
+}
+
+/// Startup → "Start Lodestar when you log in", and how it opens then (autostart.rs). Saved in
+/// the login entry itself, not the config.
+fn login_start(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    use crate::autostart::{OpenIn, State};
+    let state = st.autostart();
+    let mut on = matches!(state, State::On(_));
+    if ui.checkbox(&mut on, "Start Lodestar when you log in").changed() {
+        st.set_autostart(on.then(|| st.autostart_default()), false);
+    }
+    for note in st.autostart_notes() {
+        hint_text(ui, note, pal);
+    }
+    match state {
+        State::On(open_in) => {
+            let tray = st.tray_shown();
+            let mut pick = open_in;
+            ui.horizontal(|ui| {
+                ui.label("Open in");
+                for v in OpenIn::choices(tray, open_in) {
+                    ui.radio_value(&mut pick, v, v.label());
+                }
+            });
+            if pick != open_in {
+                st.set_autostart(Some(pick), false);
+            }
+            if let Some(note) = st.autostart_tray_note(open_in) {
+                hint_text(ui, note, pal);
+            }
+        }
+        State::Foreign => {
+            hint_text(
+                ui,
+                "There is already a login entry called lodestar.desktop that Lodestar didn't make, so it \
+                 was left alone.",
+                pal,
+            );
+            if ui.button("Replace it with Lodestar's").clicked() {
+                st.set_autostart(Some(st.autostart_default()), true);
+            }
+        }
+        State::Off => {}
+    }
 }
 
 /// "Show Lodestar in the system tray" and "When closing Lodestar" (tray / minimise / quit / ask).

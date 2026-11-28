@@ -156,6 +156,10 @@ impl App {
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
+            autostart: crate::autostart_app::AutostartState::new(
+                crate::autostart::dir(),
+                crate::autostart::in_test_home(),
+            ),
             paths,
             config,
             db,
@@ -166,10 +170,15 @@ impl App {
         st.init_welcome(had_games);
         // The tray and answering later starts: the real GUI only (never screenshot runs).
         st.init_shell(opts.screenshot.is_none(), instance);
+        if opts.in_tray && st.start_in_tray() {
+            st.start_out_of_sight();
+        }
         st.apply_launcher_settings();
         st.init_game_options();
         // Lodestar's own updates: the daily check (never in screenshot runs).
         st.init_updates(opts.screenshot.is_none());
+        // Starting at login starts this Lodestar, wherever it was started from now.
+        st.refresh_autostart(&opts);
         // A theme named in the config that isn't there (deleted, typo): say so once, for the
         // mode it shows in first (the other one's message would be a stale toast by then).
         let problem = if mode == Mode::Controller {

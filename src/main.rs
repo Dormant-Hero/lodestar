@@ -7,6 +7,8 @@ mod app;
 mod app_locate;
 mod art;
 mod art_app;
+mod autostart;
+mod autostart_app;
 mod cli;
 mod client_launch;
 mod cloud;
@@ -120,11 +122,7 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
     // One window per library: a second start shows the running one and exits (instance.rs).
     // Screenshot runs are always their own.
     let instance = if opts.screenshot.is_none() {
-        let message = match opts.force_mode {
-            Some(Mode::Controller) => "activate controller",
-            Some(Mode::Desktop) => "activate desktop",
-            None => "activate",
-        };
+        let message = tray_app::instance_message(&opts);
         let key = instance::key(&paths.data_dir);
         match instance::acquire(&instance::runtime_dir(), &key, message, std::time::Duration::from_secs(4)) {
             instance::Start::First(i) => Some(i),

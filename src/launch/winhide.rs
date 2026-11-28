@@ -15,14 +15,18 @@
 //! `activate_window_of(display, pids) -> anyhow::Result<bool>`: ask the window manager to bring
 //! the first normal window of `pids` to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
+//! `keep_out_of_sight(display, pid, on) -> anyhow::Result<usize>`: Lodestar's own window, before
+//! it first maps, is taken in minimised and out of the taskbar (`--tray`); off undoes it.
 
 use anyhow::Context as _;
 use std::collections::HashSet;
 use x11rb::connection::Connection;
+use x11rb::properties::{WmHints, WmHintsState};
 use x11rb::protocol::xproto::{
     AtomEnum, CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask, MapState,
-    Window,
+    PropMode, Window,
 };
+use x11rb::wrapper::ConnectionExt as _;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -35,6 +39,9 @@ x11rb::atom_manager! {
         _NET_WM_NAME,
         UTF8_STRING,
         _NET_ACTIVE_WINDOW,
+        _NET_WM_STATE,
+        _NET_WM_STATE_SKIP_TASKBAR,
+        _NET_WM_STATE_SKIP_PAGER,
     }
 }
 
@@ -114,6 +121,73 @@ pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result
         return Ok(true);
     }
     Ok(false)
+}
+
+/// `_NET_WM_STATE` client message actions.
+const NET_WM_STATE_REMOVE: u32 = 0;
+
+/// Before Lodestar's own window maps for the first time (`--tray`): the window manager is asked
+/// to take it in minimised (ICCCM initial state Iconic) and out of the taskbar and pager, so it
+/// never shows before Lodestar hides it. `on = false` undoes that before the window is shown:
+/// initial state Normal, and the two states taken out of the property (a hidden, unmapped
+/// window) and asked off from the window manager (a window it already manages). Returns how
+/// many windows of `pid` were changed; no display at all → Ok(0).
+pub fn keep_out_of_sight(display: Option<&str>, pid: u32, on: bool) -> anyhow::Result<usize> {
+    let env_display = std::env::var("DISPLAY").ok();
+    let Some(name) = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()) else {
+        return Ok(0);
+    };
+    let (conn, screen) = x11rb::connect(Some(name)).with_context(|| format!("X display {name}"))?;
+    let root = conn.setup().roots.get(screen).map(|s| s.root).context("no X screen")?;
+    let atoms = Atoms::new(&conn)?.reply()?;
+    let skip = [atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER];
+    let want = HashSet::from([pid]);
+    let mut changed = 0;
+    for w in own_windows(&conn, root, &atoms)? {
+        if !is_main_window_of(&conn, w, &atoms, &want, true)? {
+            continue;
+        }
+        let mut hints = WmHints::get(&conn, w)?.reply().ok().flatten().unwrap_or_default();
+        hints.initial_state = Some(if on { WmHintsState::Iconic } else { WmHintsState::Normal });
+        hints.set(&conn, w)?;
+        let state = conn.get_property(false, w, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)?.reply().ok();
+        let state: Vec<u32> = state.and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default();
+        let kept = state.iter().copied().filter(|a| !skip.contains(a));
+        let new: Vec<u32> = if on { kept.chain(skip).collect() } else { kept.collect() };
+        conn.change_property32(PropMode::REPLACE, w, atoms._NET_WM_STATE, AtomEnum::ATOM, &new)?;
+        if !on {
+            let ev = ClientMessageEvent {
+                response_type: CLIENT_MESSAGE_EVENT,
+                format: 32,
+                sequence: 0,
+                window: w,
+                type_: atoms._NET_WM_STATE,
+                data: ClientMessageData::from([NET_WM_STATE_REMOVE, skip[0], skip[1], SOURCE_PAGER, 0]),
+            };
+            conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
+        }
+        changed += 1;
+    }
+    // A round trip: done before the window is mapped.
+    conn.get_input_focus()?.reply()?;
+    Ok(changed)
+}
+
+/// Every top-level window, managed or not: the window manager's client list, the root's
+/// children (an unmapped window isn't in that list) and their children (a frame's client).
+fn own_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::Result<Vec<Window>> {
+    let mut out: Vec<Window> = vec![];
+    let list = conn.get_property(false, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, 0, 1 << 16)?.reply()?;
+    out.extend(list.value32().into_iter().flatten());
+    for child in conn.query_tree(root)?.reply()?.children {
+        out.push(child);
+        if let Ok(t) = conn.query_tree(child)?.reply() {
+            out.extend(t.children);
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|w| seen.insert(*w));
+    Ok(out)
 }
 
 /// Diagnostics (`lodestar --list-windows`): every managed window as
@@ -221,9 +295,8 @@ mod tests {
     use std::os::fd::FromRawFd;
     use std::time::{Duration, Instant};
     use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, CreateWindowAux, PropMode, WindowClass};
+    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, CreateWindowAux, WindowClass};
     use x11rb::rust_connection::RustConnection;
-    use x11rb::wrapper::ConnectionExt as _;
 
     /// A private Xvfb (no window manager) for one test; killed on drop.
     struct Xvfb {
@@ -391,6 +464,68 @@ mod tests {
         assert_eq!(got, vec![(game, SOURCE_PAGER)]);
         assert!(!activate_window_of(Some(&x.display), &[12345]).unwrap());
         assert!(!activate_window_of(Some(&x.display), &[]).unwrap());
+    }
+
+    #[test]
+    fn keeps_its_own_window_out_of_sight_until_shown_under_xvfb() {
+        let Some(x) = xvfb() else {
+            eprintln!("Xvfb not available; skipping");
+            return;
+        };
+        let (conn, screen) = x11rb::connect(Some(&x.display)).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+        let (obs, _) = x11rb::connect(Some(&x.display)).unwrap();
+        obs.change_window_attributes(
+            root,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+        )
+        .unwrap();
+        obs.flush().unwrap();
+        // Not mapped yet, as eframe creates it; already maximised (a state that must stay).
+        let me = conn.generate_id().unwrap();
+        conn.create_window(0, me, root, 0, 0, 50, 50, 0, WindowClass::INPUT_OUTPUT, 0, &CreateWindowAux::new())
+            .unwrap();
+        conn.change_property32(PropMode::REPLACE, me, atoms._NET_WM_PID, AtomEnum::CARDINAL, &[4_000_021]).unwrap();
+        let maxed = conn.intern_atom(false, b"_NET_WM_STATE_MAXIMIZED_VERT").unwrap().reply().unwrap().atom;
+        conn.change_property32(PropMode::REPLACE, me, atoms._NET_WM_STATE, AtomEnum::ATOM, &[maxed]).unwrap();
+        let input = WmHints { input: Some(true), ..WmHints::new() };
+        input.set(&conn, me).unwrap();
+        let other = window_with_pid(&conn, root, 4_000_022, &atoms);
+        conn.get_input_focus().unwrap().reply().unwrap();
+        let state = |w: Window| -> Vec<u32> {
+            let r = conn.get_property(false, w, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64).unwrap().reply().unwrap();
+            r.value32().map(|v| v.collect()).unwrap_or_default()
+        };
+        let hints = |w: Window| WmHints::get(&conn, w).unwrap().reply().unwrap().unwrap_or_default();
+
+        assert_eq!(keep_out_of_sight(Some(&x.display), 4_000_021, true).unwrap(), 1);
+        assert!(matches!(hints(me).initial_state, Some(WmHintsState::Iconic)));
+        assert_eq!(hints(me).input, Some(true), "winit's own hints kept");
+        let skip = [atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER];
+        assert_eq!(state(me), vec![maxed, skip[0], skip[1]]);
+        assert_eq!(keep_out_of_sight(Some(&x.display), 4_000_021, true).unwrap(), 1);
+        assert_eq!(state(me), vec![maxed, skip[0], skip[1]], "not added twice");
+        assert!(state(other).is_empty() && hints(other).initial_state.is_none(), "other programs' windows untouched");
+
+        // Shown: back to normal, and the window manager is asked to drop the two states too.
+        while obs.poll_for_event().unwrap().is_some() {}
+        assert_eq!(keep_out_of_sight(Some(&x.display), 4_000_021, false).unwrap(), 1);
+        assert!(matches!(hints(me).initial_state, Some(WmHintsState::Normal)));
+        assert_eq!(state(me), vec![maxed]);
+        let t = Instant::now();
+        let mut asked = vec![];
+        while t.elapsed() < Duration::from_millis(400) {
+            match obs.poll_for_event().unwrap() {
+                Some(Event::ClientMessage(e)) if e.type_ == atoms._NET_WM_STATE => {
+                    asked.push((e.window, e.data.as_data32()[..3].to_vec()))
+                }
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(asked, vec![(me, vec![NET_WM_STATE_REMOVE, skip[0], skip[1]])]);
+        assert_eq!(keep_out_of_sight(Some(""), 4_000_021, true).unwrap(), 0, "no display");
     }
 
     #[test]

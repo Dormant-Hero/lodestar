@@ -23,11 +23,24 @@
 //! `activate_pids(ctx, p, pids, on_fail)` brings another program's window (the running game,
 //! the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route worked.
 //!
+//! `--tray` starts hidden: `start_out_of_sight(p)` runs before the window first shows (else it
+//! would show until Lodestar hides it in that first frame).
+//! * X11: the window manager takes the window in minimised and out of the taskbar and pager;
+//!   the next `show` undoes that first.
+//! * KDE Plasma on Wayland: a KWin script hides the window (as `hide` does) the moment KWin
+//!   adds it, before it is drawn; `show` clears that as always.
+//! * Other Wayland compositors: nothing to do before; the first frame minimises it.
+//!
 //! CONTRACT: `platform(wayland, compositor) -> Platform` (pure); `hide(ctx, p)` / `show(ctx, p)`
 //! / `activate_pids` never block the caller (KWin / X11 / tool calls run on a short-lived
-//! thread).
+//! thread), except `show` undoing `start_out_of_sight` on X11 (one quick X round trip, which
+//! must be done before the window maps). `out_of_sight()`: whether that is still to undo.
 
 use crate::launch::winhide_wayland::{self, Compositor};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The window was kept out of sight before it first mapped, and not shown since (X11).
+static OUT_OF_SIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -94,10 +107,75 @@ pub fn hide(ctx: &egui::Context, p: Platform) {
     }
 }
 
+/// The KWin script that hides the window of `pid` as soon as KWin adds it (or at once, when it
+/// is there already), like [`kwin_script`] does: KWin 6 (`windowAdded`) and 5 (`clientAdded`).
+pub fn kwin_arrival_script(pid: u32) -> String {
+    format!(
+        "const added = workspace.windowAdded || workspace.clientAdded;\n\
+         function hide(w) {{\n\
+         \x20   if (w.pid !== {pid} || !w.normalWindow) {{\n\
+         \x20       return false;\n\
+         \x20   }}\n\
+         \x20   w.skipTaskbar = true;\n\
+         \x20   w.skipSwitcher = true;\n\
+         \x20   w.minimized = true;\n\
+         \x20   return true;\n\
+         }}\n\
+         function onAdded(w) {{\n\
+         \x20   if (hide(w)) {{\n\
+         \x20       added.disconnect(onAdded);\n\
+         \x20   }}\n\
+         }}\n\
+         let there = false;\n\
+         const all = workspace.windowList ? workspace.windowList() : workspace.clientList();\n\
+         for (const w of all) {{\n\
+         \x20   there = hide(w) || there;\n\
+         }}\n\
+         if (!there) {{\n\
+         \x20   added.connect(onAdded);\n\
+         }}\n"
+    )
+}
+
+/// `--tray`, before the window first shows: keep it out of sight from the start (see the
+/// module docs). Blocks for the X round trip or the KWin D-Bus calls (tens of ms).
+pub fn start_out_of_sight(p: Platform) {
+    if p == Platform::Kwin {
+        // KWin unloads it a few seconds later; the window arrives well before.
+        let ok = winhide_wayland::run_kwin_script("arrive-hidden", &kwin_arrival_script(std::process::id()));
+        log::info!(
+            "starting out of sight: KWin script {}",
+            if ok { "loaded" } else { "refused (hidden in the first frame instead)" }
+        );
+        return;
+    }
+    if p != Platform::X11 {
+        return;
+    }
+    match crate::launch::winhide::keep_out_of_sight(None, std::process::id(), true) {
+        Ok(n) => {
+            log::info!("starting out of sight: {n} window(s) taken in minimised, out of the taskbar");
+            OUT_OF_SIGHT.store(n > 0, Ordering::SeqCst);
+        }
+        Err(e) => log::warn!("couldn't keep the window out of sight at the start: {e:#}"),
+    }
+}
+
+/// The window is still kept out of sight from the start (X11).
+pub fn out_of_sight() -> bool {
+    OUT_OF_SIGHT.load(Ordering::SeqCst)
+}
+
 /// Show the window again and bring it to the front (see the module docs).
 pub fn show(ctx: &egui::Context, p: Platform) {
     match p {
         Platform::X11 => {
+            // Before it maps again: else the window manager would take it in minimised.
+            if OUT_OF_SIGHT.swap(false, Ordering::SeqCst)
+                && let Err(e) = crate::launch::winhide::keep_out_of_sight(None, std::process::id(), false)
+            {
+                log::warn!("couldn't undo keeping the window out of sight: {e:#}");
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -198,8 +276,17 @@ mod tests {
         let s = kwin_script(4321, false);
         assert!(s.contains("w.skipTaskbar = false") && s.contains("w.minimized = false"));
         assert!(s.contains("workspace.activeWindow = w") && s.contains("workspace.activeClient = w"));
+        let a = kwin_arrival_script(4321);
+        assert!(a.contains("if (w.pid !== 4321 || !w.normalWindow)"), "{a}");
+        assert!(
+            a.contains("w.skipTaskbar = true")
+                && a.contains("w.skipSwitcher = true")
+                && a.contains("w.minimized = true")
+        );
+        assert!(a.contains("workspace.windowAdded || workspace.clientAdded"));
+        assert!(a.contains("added.connect(onAdded)") && a.contains("added.disconnect(onAdded)"));
         // Balanced braces: a syntax error would make KWin refuse the whole script.
-        for t in [&h, &s] {
+        for t in [&h, &s, &a] {
             assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
         }
     }

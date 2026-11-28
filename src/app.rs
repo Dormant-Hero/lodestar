@@ -119,6 +119,8 @@ pub struct LaunchOptions {
     pub windowed: bool,
     /// Command-line override: never minimise on launch this session (not saved to config).
     pub no_minimize: bool,
+    /// `--tray`: start hidden in the system tray.
+    pub in_tray: bool,
 }
 
 pub struct AppState {
@@ -222,6 +224,8 @@ pub struct AppState {
     pub update: crate::update_app::UpdateState,
     /// The first start's welcome step (welcome_app.rs).
     pub welcome: crate::welcome_app::WelcomeState,
+    /// Starting at login (autostart_app.rs).
+    pub autostart: crate::autostart_app::AutostartState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -1116,6 +1120,7 @@ impl AppState {
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
+            autostart: crate::autostart_app::AutostartState::new(root.join("autostart"), false),
             paths,
             config,
             db,

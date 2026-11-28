@@ -47,6 +47,12 @@ pub enum Act {
     CycleOneGame,
     CycleCloseWhilePlaying,
     ToggleTrayIcon,
+    /// Settings → General: start Lodestar when you log in, on / off.
+    ToggleAutostart,
+    /// How Lodestar opens at login: desktop mode → controller mode → hidden in the tray.
+    CycleAutostart,
+    /// Replace someone else's `lodestar.desktop` with Lodestar's login entry.
+    ReplaceAutostart,
     Quit,
     Play(GameId),
     /// Emulated games: Play with the emulator in a window.
