@@ -809,6 +809,8 @@ impl ControllerUi {
                             | Act::CycleOneGame
                             | Act::CycleCloseWhilePlaying
                             | Act::ToggleTrayIcon
+                            | Act::ToggleAutostart
+                            | Act::CycleAutostart
                             | Act::ToggleDescending
                             | Act::ToggleShowHidden
                             | Act::ToggleCategory(_)

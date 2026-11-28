@@ -26,6 +26,45 @@ fn closing_and_tray_settings_cycle() {
 }
 
 #[test]
+fn start_at_login_in_controller_settings() {
+    use crate::autostart::{FILE, OpenIn, State};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    let labels = |st: &AppState| -> Vec<(String, Option<String>)> {
+        ControllerUi::settings_items(st, 0)
+            .into_iter()
+            .filter(|i| matches!(i.act, Some(Act::ToggleAutostart | Act::CycleAutostart | Act::ReplaceAutostart)))
+            .map(|i| (i.label, i.value))
+            .collect()
+    };
+    let row = |l: &str, v: &str| (l.to_string(), Some(v.to_string()));
+    assert_eq!(labels(&st), vec![row("Start Lodestar when you log in", "Off")]);
+    ui.menu_act(&mut st, Act::ToggleAutostart, 0.0);
+    assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
+    assert_eq!(
+        labels(&st),
+        vec![row("Start Lodestar when you log in", "On"), row("At login, open in", "Desktop mode")]
+    );
+    // No tray in tests: desktop and controller mode only.
+    ui.menu_act(&mut st, Act::CycleAutostart, 0.0);
+    assert_eq!(st.autostart(), State::On(OpenIn::Controller));
+    ui.menu_act(&mut st, Act::CycleAutostart, 0.0);
+    assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
+    ui.menu_act(&mut st, Act::ToggleAutostart, 0.0);
+    assert_eq!(st.autostart(), State::Off);
+    // Someone else's entry: switching on keeps it and says so; Replace replaces it.
+    std::fs::create_dir_all(dir.path().join("autostart")).unwrap();
+    std::fs::write(dir.path().join("autostart").join(FILE), "[Desktop Entry]\nExec=mine\n").unwrap();
+    ui.menu_act(&mut st, Act::ToggleAutostart, 0.0);
+    assert_eq!(st.autostart(), State::Foreign);
+    assert!(st.toasts.iter().any(|t| t.text.contains("didn't make")));
+    assert_eq!(labels(&st).last().unwrap(), &("Replace it with Lodestar's".to_string(), None));
+    ui.menu_act(&mut st, Act::ReplaceAutostart, 0.0);
+    assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
+}
+
+#[test]
 fn steam_settings_in_the_launchers_menu() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
