@@ -518,6 +518,21 @@ fn detection_remembers_the_emulators_the_user_removed() {
 }
 
 #[test]
+fn the_detection_cache_is_not_locked_while_detection_looks_at_the_files() {
+    let (_t, roots, _ctx) = machine();
+    // Whether the cache could be read meanwhile, each time the signature is worked out.
+    let free = std::cell::RefCell::new(vec![]);
+    let sig = |_: &[Emulator]| {
+        free.borrow_mut().push(AUTO.try_lock_for(std::time::Duration::from_secs(1)).is_some());
+        vec![]
+    };
+    // Found, then (unless another test emptied the cache meanwhile) from the cache.
+    cached(&roots, sig, Vec::new);
+    cached(&roots, sig, Vec::new);
+    assert_eq!(*free.borrow(), [true, true]);
+}
+
+#[test]
 fn user_emulators_override_hide_and_add() {
     let (_t, roots, mut ctx) = machine();
     let cfg = &mut ctx.emulation;

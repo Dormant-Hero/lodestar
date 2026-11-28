@@ -1024,13 +1024,26 @@ pub fn invalidate() {
 /// [`steam::signature`]).
 fn detect_auto_cached(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Emulator> {
     let sig = |found: &[Emulator]| [signature(roots), steam::signature(ctx, found)].concat();
-    if let Some((s, v)) = AUTO.lock().as_ref().and_then(|m| m.get(roots))
-        && *s == sig(v)
+    cached(roots, sig, || detect_auto(ctx, roots))
+}
+
+/// What `detect` finds in `roots`, from the cache while `sig` of it is still the same. The cache
+/// isn't locked while `sig` or `detect` look at the files: [`found_before`] reads it on the UI
+/// thread.
+fn cached(
+    roots: &ProbeRoots,
+    sig: impl Fn(&[Emulator]) -> Vec<Option<SystemTime>>,
+    detect: impl FnOnce() -> Vec<Emulator>,
+) -> Vec<Emulator> {
+    let before = AUTO.lock().as_ref().and_then(|m| m.get(roots)).cloned();
+    if let Some((s, v)) = before
+        && s == sig(&v)
     {
-        return v.clone();
+        return v;
     }
-    let v = detect_auto(ctx, roots);
-    AUTO.lock().get_or_insert_with(HashMap::new).insert(roots.clone(), (sig(&v), v.clone()));
+    let v = detect();
+    let s = sig(&v);
+    AUTO.lock().get_or_insert_with(HashMap::new).insert(roots.clone(), (s, v.clone()));
     v
 }
 
