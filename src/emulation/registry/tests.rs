@@ -915,3 +915,42 @@ fn steams_retroarch_without_its_runtime_is_never_used_quietly() {
         "Needs a Steam runtime Lodestar doesn't know yet (steamrt9)."
     );
 }
+
+#[test]
+fn a_rom_folder_outside_home_is_given_to_steams_runtime() {
+    let ra = steam_retroarch(sniper());
+    let reg = reg_of(vec![ra.clone()]);
+    let share = |rom: &str| -> Result<Option<String>, String> {
+        let e = snes(rom);
+        let (emu, p) = choose(&reg, "nintendo_super_nes", Path::new(rom), None, None, None).unwrap();
+        build(&reg, &emu, &p, &e, &BuildOpts::default()).map(|s| match s {
+            LaunchSpec::Command { env, .. } => {
+                env.into_iter().find(|(k, _)| k == "PRESSURE_VESSEL_FILESYSTEMS_RW").map(|(_, v)| v)
+            }
+            other => panic!("{other:?}"),
+        })
+    };
+    // Another drive (the container shares /mnt itself; sharing it again does no harm).
+    assert_eq!(share("/var/tmp/SteamLibrary/roms/a.sfc"), Ok(Some("/var/tmp/SteamLibrary/roms".into())));
+    // In the home folder: the container sees it already.
+    assert_eq!(share("/home/u/ROMs/snes/a.sfc"), Ok(None));
+    // Another user's folder that only starts with the same letters.
+    assert_eq!(share("/home/u2/ROMs/a.sfc"), Ok(Some("/home/u2/ROMs".into())));
+    // A ':' can't go into the variable: a plain reason instead of a launch that can't see it.
+    let why = share("/srv/Games: Best Of/a.sfc").unwrap_err();
+    assert_eq!(why, "Steam's runtime can't be given a folder whose name contains ':' (/srv/Games: Best Of)");
+    let mut game = Game::blank("A");
+    game.emu = Some(snes("/srv/Games: Best Of/a.sfc"));
+    assert_eq!(missing_reason_with(Some(&reg), &game), Some(format!("{why}.")));
+    game.emu = Some(snes("/home/u/ROMs/a.sfc"));
+    assert_eq!(missing_reason_with(Some(&reg), &game), None);
+    // Scout runs no container: nothing to share.
+    let scout = steam_retroarch(detect::SteamRun::Scout { run_sh: "/s/run.sh".into() });
+    let reg = reg_of(vec![scout.clone()]);
+    let (emu, p) = choose(&reg, "nintendo_super_nes", Path::new("/var/tmp/a.sfc"), None, None, None).unwrap();
+    let Ok(LaunchSpec::Command { env, .. }) = build(&reg, &emu, &p, &snes("/var/tmp/a.sfc"), &BuildOpts::default())
+    else {
+        panic!()
+    };
+    assert!(!env.iter().any(|(k, _)| k == "PRESSURE_VESSEL_FILESYSTEMS_RW"));
+}

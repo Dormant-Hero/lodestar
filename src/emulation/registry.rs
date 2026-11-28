@@ -586,9 +586,10 @@ pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
 /// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
 pub fn no_fallback(game: &Game) -> bool {
     unplayable(game).is_some()
-        || current()
-            .and_then(|r| picked(&r, game).map(|x| x.blocked || x.missing || x.problem.is_some()))
-            .unwrap_or(false)
+        || current().is_some_and(|r| {
+            picked(&r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
+                || share_problem(&r, game).is_some()
+        })
 }
 
 /// [`choose`] for an emulated game (its edits and ROM folder).
@@ -879,9 +880,12 @@ pub fn build(
         };
         return Ok(LaunchSpec::Command { program, args, cwd, env: vec![] });
     }
-    if let Some(steam) = steam_start(&emu.kind) {
+    if let Some(mut steam) = steam_start(&emu.kind) {
         if !profile.cwd.trim().is_empty() {
             log::debug!("emulation: {} starts in its install folder, not {:?}", emu.name, profile.cwd);
+        }
+        if let Some(dir) = steam_share(reg, emu, profile, e)? {
+            steam.env.push(("PRESSURE_VESSEL_FILESYSTEMS_RW".to_string(), dir));
         }
         return Ok(steam.with(args));
     }
@@ -930,6 +934,36 @@ impl SteamStart {
         all.extend(args);
         LaunchSpec::Command { program: self.program, args: all, cwd: Some(self.cwd), env: self.env }
     }
+}
+
+/// The folder Steam's runtime container must be given for this game
+/// (`PRESSURE_VESSEL_FILESYSTEMS_RW`, read-write: RetroArch may save beside the game). The
+/// container shares the home folder by itself (and /mnt, /run/media, /opt, /srv, but sharing
+/// one of those again does no harm), so only a ROM folder outside the home folder is given.
+/// Err: a folder whose name contains ':' can't be (the variable is a ':'-separated list).
+fn steam_share(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Result<Option<String>, String> {
+    if !matches!(&emu.kind, InstallKind::Steam { run: detect::SteamRun::Container { .. }, .. })
+        || profile.program.is_some()
+    {
+        return Ok(None);
+    }
+    let dir = grant_dir(reg, e, &launch_file(profile, e));
+    // Whole folder names: /home/marko2 isn't in /home/marko.
+    if !dir.is_absolute() || dir.starts_with(&reg.home) {
+        return Ok(None);
+    }
+    let d = s_of(&dir);
+    if d.contains(':') {
+        return Err(format!("Steam's runtime can't be given a folder whose name contains ':' ({d})"));
+    }
+    Ok(Some(d))
+}
+
+/// Why the emulator chosen for a game can't be given the game's folder ([`steam_share`]).
+fn share_problem(reg: &Registry, game: &Game) -> Option<String> {
+    let e = &super::roms::default_ref(game, game.emu.as_ref()?);
+    let (emu, prof) = choose_for(reg, Some(game), e)?;
+    steam_share(reg, &emu, &prof, e).err()
 }
 
 /// [`SteamStart`] for a Steam install with a runtime (None: not Steam's, or no runtime found).
@@ -1210,6 +1244,9 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
         && let Some(p) = &x.problem
     {
         return Some(p.message(&x.name, Some(&x.label_in_text())));
+    }
+    if let Some(why) = share_problem(reg, game) {
+        return Some(format!("{why}."));
     }
     if choose_for(reg, Some(game), e).is_some() {
         return None;
