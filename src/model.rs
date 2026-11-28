@@ -533,6 +533,9 @@ pub struct UserEdits {
     /// so moving the logo on one layout never puts it somewhere odd on the other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub themed_logo_placement: Option<LogoPlacement>,
+    /// The logo (or the name) is left off the game page (Arrange mode → Hide logo).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logo_hidden: bool,
     /// Which part of the background shows (Arrange mode, panned / zoomed by the user); None =
     /// automatic. Used by every box the background fills (header, ambient, controller mode).
     #[serde(
