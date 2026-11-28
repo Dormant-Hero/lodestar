@@ -70,6 +70,9 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     let r = launch::resolve(&game)?;
     println!("kind:     {:?}", r.kind);
     println!("will run: {}", r.display);
+    if let Some(cwd) = &r.cwd {
+        println!("in:       {}", cwd.display());
+    }
     for n in &r.notes {
         println!("note:     {n}");
     }
