@@ -484,6 +484,29 @@ fn the_registry_published_after_a_console_pick_has_the_new_emulator() {
 }
 
 #[test]
+fn a_console_pick_in_controller_mode_is_published_at_once() {
+    use crate::emulation::registry;
+    let reg = crate::emu_app::tests::gba_registry();
+    let game = crate::emu_app::tests::gba_game();
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library.replace(vec![game.clone()]);
+    let mut ui = ControllerUi::new();
+    let mut published = None;
+    let pick = || Some("mgba/default".to_string());
+    super::emu::set_console_emulator_with(&mut ui, &mut st, Some(&reg), 7, pick(), |cfg| {
+        published = Some(registry::with_console_choices(&reg, cfg));
+    });
+    let new = published.expect("published");
+    let e = game.emu.clone().unwrap();
+    assert_eq!(registry::choose_for(&new, Some(&game), &e).map(|(x, _)| x.id).as_deref(), Some("mgba"));
+    // The same pick again changes nothing and publishes nothing.
+    let mut again = false;
+    super::emu::set_console_emulator_with(&mut ui, &mut st, Some(&reg), 7, pick(), |_| again = true);
+    assert!(!again);
+}
+
+#[test]
 fn play_with_opens_on_the_emulator_play_uses_now() {
     let reg = crate::emu_app::tests::gba_registry();
     let mut game = crate::emu_app::tests::gba_game();

@@ -154,6 +154,19 @@ pub(super) fn set_console_emulator(
     id: GameId,
     pick: Option<String>,
 ) {
+    set_console_emulator_with(ui, st, reg, id, pick, registry::publish_console_choices);
+}
+
+/// [`set_console_emulator`], the saved choices handed to `publish` (the app publishes them at
+/// once, so the game's menu and Play use the new emulator before detection is done).
+pub(super) fn set_console_emulator_with(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    pick: Option<String>,
+    publish: impl FnOnce(&EmulationConfig),
+) {
     let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
     let picked = pick.as_deref().and_then(|v| reg?.emulator(v.split('/').next()?).cloned());
     if let Some(e) = picked.as_ref().filter(|e| e.missing) {
@@ -173,7 +186,7 @@ pub(super) fn set_console_emulator(
     }
     if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
         st.save_config();
-        registry::publish_console_choices(&st.config.emulation);
+        publish(&st.config.emulation);
         let name = match &picked {
             Some(e) => reg.map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
             None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
