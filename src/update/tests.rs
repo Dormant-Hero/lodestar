@@ -412,6 +412,37 @@ fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
 }
 
 #[test]
+fn a_stale_file_under_the_running_versions_kept_name_makes_way_for_the_link() {
+    use std::os::unix::fs::MetadataExt;
+    for finish in [false, true] {
+        let (dir, target, download, old, new) = ready_to_replace();
+        // Left from an earlier update to this same version.
+        let (stale, _) = keep(&target, &current().to_string(), 9);
+        if finish {
+            replace(&target, &download, &current()).unwrap();
+            assert!(std::fs::read(&target).unwrap() == new, "the new version is in place");
+            assert!(std::fs::read(&stale).unwrap() == old, "the running version is kept");
+            assert_eq!(
+                names(dir.path()),
+                ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]
+            );
+            continue;
+        }
+        // Stopped right after the link: the AppImage is still this version and the kept name is a
+        // second name for it (the update didn't fall back to renaming it away).
+        let mut steps = 0;
+        let stopped = replace_steps(&target, &download, &current(), &mut || {
+            steps += 1;
+            steps <= 2
+        });
+        assert!(stopped.is_err());
+        assert!(std::fs::read(&target).unwrap() == old, "the update fell back to renaming");
+        let (linked, kept_now) = (std::fs::metadata(&target).unwrap(), std::fs::metadata(&stale).unwrap());
+        assert_eq!((linked.nlink(), linked.ino()), (2, kept_now.ino()));
+    }
+}
+
+#[test]
 fn an_update_that_cannot_be_put_in_place_keeps_the_earlier_versions() {
     let (dir, target, download, old, _) = ready_to_replace();
     std::fs::remove_file(&download).unwrap();
