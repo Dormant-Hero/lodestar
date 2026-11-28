@@ -107,9 +107,17 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
             Ready::NotFound => {
                 item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
             }
+            Ready::CantStart => item.with_help(cant_start_help(reg, &c.emulator)),
         });
     }
     v
+}
+
+/// What a line of an emulator that can't start says ([`Ready::CantStart`]): why, in plain words.
+fn cant_start_help(reg: &Registry, emu: &str) -> String {
+    reg.emulator(emu)
+        .and_then(|e| e.problem.as_ref().map(|p| p.message(&e.name, None)))
+        .unwrap_or_else(|| "It can't start yet. Settings → Emulation in desktop mode says why.".into())
 }
 
 /// Act::ConsoleEmulatorMenu (`reg`: the published registry).
@@ -152,6 +160,12 @@ pub(super) fn set_console_emulator(
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
         return;
     }
+    if let Some(e) = &picked
+        && let Some(p) = &e.problem
+    {
+        st.notify_error(p.message(&e.name, Some(&e.label_in_text())));
+        return;
+    }
     if let Some(e) = picked.as_ref().filter(|e| e.blocked)
         && !st.allow_emulator_to_run(e)
     {
@@ -192,7 +206,7 @@ pub(super) fn play_with_items(st: &AppState, reg: Option<&Registry>, id: GameId)
         })
         .into_iter()
         .collect();
-    v.extend(crate::emu_app::choices(reg, g).into_iter().map(|c| play_with_item(id, c)));
+    v.extend(crate::emu_app::choices(reg, g).into_iter().map(|c| play_with_item(reg, id, c)));
     if !v.is_empty() {
         v.push(Item::value(
             "Always use this for this game",
@@ -204,8 +218,9 @@ pub(super) fn play_with_items(st: &AppState, reg: Option<&Registry>, id: GameId)
 }
 
 /// One line of Play with: "Current", or why it can't start yet (A then says what to do).
-fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
+fn play_with_item(reg: &Registry, id: GameId, c: crate::emu_app::PlayWith) -> Item {
     let value = if c.current { "Current" } else { c.ready.note().unwrap_or("") };
+    let help = (c.ready == Ready::CantStart).then(|| cant_start_help(reg, &c.emulator));
     let item = Item::value(c.label, value, Act::PlayWith(id, c.emulator, c.profile));
     match c.ready {
         Ready::Yes => item,
@@ -213,6 +228,7 @@ fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
         Ready::NotFound => {
             item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
         }
+        Ready::CantStart => item.with_help(help.unwrap_or_default()),
     }
 }
 
@@ -230,6 +246,12 @@ pub(super) fn play_with(
     let found = reg.and_then(|r| r.emulator(emu).cloned());
     if let Some(e) = found.as_ref().filter(|e| e.missing) {
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
+        return;
+    }
+    if let Some(e) = &found
+        && let Some(p) = &e.problem
+    {
+        st.notify_error(p.message(&e.name, Some(&e.label_in_text())));
         return;
     }
     let always = always(st, id);
@@ -323,6 +345,10 @@ pub(super) fn open(st: &mut AppState, id: GameId) {
         st.notify_error(why);
         return;
     };
+    if let Some(p) = &emu.problem {
+        st.notify_error(p.message(&emu.name, Some(&emu.label_in_text())));
+        return;
+    }
     if st.no_launch {
         log::warn!("screenshot run: not opening {}", emu.name);
         st.notify(format!("Open skipped (screenshot run): {}", emu.name));

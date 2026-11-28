@@ -578,6 +578,34 @@ fn a_on_a_play_with_emulator_that_cannot_start_says_why_and_starts_nothing() {
 }
 
 #[test]
+fn an_emulator_that_cannot_start_says_why_in_both_lists_and_starts_nothing() {
+    let pf = "nintendo_gameboyadvance";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut reg, mut st) = gba_state(dir.path(), &dir.path().join("SkyEmu"));
+    let mut ui = ControllerUi::new();
+    // Steam's runtime for it isn't installed.
+    reg.emulators[1].problem = Some(crate::emulation::detect::Problem::NeedsSteamRuntime {
+        label: "Steam Linux Runtime 3.0",
+        appid: 1_628_350,
+    });
+    let why =
+        "Needs Steam Linux Runtime 3.0, which isn't installed. Start SkyEmu once from Steam and Steam installs it.";
+    let line =
+        super::emu::console_items(&reg, 7, pf, None).into_iter().find(|i| i.label.starts_with("SkyEmu —")).unwrap();
+    assert_eq!((line.value.as_deref(), line.help.as_deref()), (Some("Can't start yet"), Some(why)));
+    super::emu::open_play_with(&mut ui, &mut st, Some(&reg), 7, 0.0);
+    let line = ui.menus.last().unwrap().items.iter().find(|i| i.label.starts_with("SkyEmu —")).cloned().unwrap();
+    assert_eq!((line.value.as_deref(), line.help.as_deref()), (Some("Can't start yet"), Some(why)));
+    // A on it: says why; nothing starts, nothing is saved.
+    super::emu::play_with(&mut ui, &mut st, Some(&reg), 7, "skyemu", "default");
+    let (text, error) = last_toast(&st);
+    assert!(error && text.contains("needs Steam Linux Runtime 3.0"), "{text}");
+    assert!(st.switch.play_with.is_none(), "nothing started");
+    super::emu::set_console_emulator(&mut ui, &mut st, Some(&reg), 7, Some("skyemu/default".into()));
+    assert!(!st.config.emulation.platform_emulator.contains_key(pf));
+}
+
+#[test]
 fn the_console_picker_lists_one_copy_of_an_emulator_as_desktop_mode_does() {
     let pf = "nintendo_gameboyadvance";
     let mut reg = crate::emu_app::tests::gba_registry();

@@ -926,6 +926,10 @@ fn flatpak_chooser(ctx: &egui::Context, st: &AppState, p: &mut EmuPage, filter: 
 /// Start an emulator on its own (its settings, controllers, firmware): a plain detached program,
 /// no playtime, nothing tracked.
 pub(crate) fn open_emulator(st: &mut AppState, emu: &Emulator) {
+    if let Some(p) = &emu.problem {
+        st.notify_error(p.message(&emu.name, Some(&emu.label_in_text())));
+        return;
+    }
     let spec = crate::emulation::registry::open_spec(emu);
     run_detached(st, spec, &emu.name, &format!("Opening {}", emu.name));
 }
@@ -992,6 +996,7 @@ pub(super) fn play_menu_entries(
                         Ready::NotFound => {
                             (format!("{text} (program not found)"), "Settings → Emulation: change its program")
                         }
+                        Ready::CantStart => (format!("{text} (can't start yet)"), "Settings → Emulation says why"),
                     };
                     let r = ui.add_enabled(c.ready == Ready::Yes, egui::Button::new(text));
                     if r.on_hover_text(tip).on_disabled_hover_text(why).clicked() {
