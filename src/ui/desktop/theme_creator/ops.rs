@@ -234,7 +234,7 @@ impl Kind {
 /// A short word for an element's kind (the elements panel).
 pub fn kind_word(e: &Element) -> &'static str {
     match e {
-        Element::Image { video: Some(_), .. } => "Video",
+        Element::Image { path, .. } if path.video().is_some() => "Video",
         Element::Image { .. } => "Picture",
         Element::Text { common, .. } if common.chips => "Pills",
         Element::Text { .. } => "Text",
@@ -262,17 +262,14 @@ pub fn kind_word(e: &Element) -> &'static str {
 /// What an element shows, for the elements panel ("{game.name}", "{art.hero}").
 pub fn summary(e: &Element) -> String {
     let s = match e {
-        Element::Image { path, video, .. } => video.as_deref().unwrap_or(path),
+        Element::Image { path, .. } => path.video().unwrap_or(path.split().0),
         Element::Text { text, .. } => text,
         Element::Carousel { item_image, item_text, .. }
         | Element::Grid { item_image, item_text, .. }
-        | Element::Rows { item_image, item_text, .. } => {
-            if item_image.is_empty() {
-                item_text
-            } else {
-                item_image
-            }
-        }
+        | Element::Rows { item_image, item_text, .. } => match item_image.split().0 {
+            "" => item_text,
+            first => first,
+        },
         Element::TextList { item_text, .. } => item_text,
         Element::Rating { value, .. } => value,
         Element::DateTime { value, clock, format, .. } => {
@@ -314,7 +311,12 @@ pub fn unique_name(els: &[Element], base: &str) -> String {
 }
 
 fn style(font: Option<&str>, size: f32, color: Color) -> TextStyle {
-    TextStyle { font: font.map(str::to_string), font_size: size, color, ..Default::default() }
+    TextStyle {
+        font: font.map(str::to_string),
+        font_size: Ref::new(size),
+        color: Ref::new(color),
+        ..Default::default()
+    }
 }
 
 /// A new element of `kind` for a view, placed and styled to look right straight away
@@ -330,129 +332,128 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
     let title_text = if games { "{game.name}" } else { "{collection.name}" };
     match kind {
         Kind::Backdrop => Element::Image {
-            common: Common { z: 0.0, blur: 0.02, opacity: 0.6, fade: Some(0.35), ..common([0.0, 0.0], [1.0, 1.0]) },
-            path: art.into(),
-            fallbacks: vec![cover.into()],
+            common: Common {
+                z: 0.0,
+                blur: Ref::new(0.02),
+                opacity: Ref::new(0.6),
+                fade_ms: Some(350),
+                ..common([0.0, 0.0], [1.0, 1.0])
+            },
+            path: Chain(vec![art.into(), cover.into()]),
             fit: Fit::Cover,
             tint: None,
-            tile: false,
-            corner_radius: 0.0,
-            gradient: None,
-            tint_end: None,
+            tile: None,
+            overlay: None,
             fallback_text: None,
             fallback_style: None,
-            video: None,
+            shadow: None,
         },
         Kind::Picture | Kind::Video => Element::Image {
             common: common([0.4, 0.35], [0.2, 0.0]),
-            path: String::new(),
-            fallbacks: vec![],
+            path: Chain(if kind == Kind::Video { vec!["video:".into()] } else { vec![] }),
             fit: Fit::Contain,
             tint: None,
-            tile: false,
-            corner_radius: 0.0,
-            gradient: None,
-            tint_end: None,
+            tile: None,
+            overlay: None,
             fallback_text: None,
             fallback_style: None,
-            video: (kind == Kind::Video).then(String::new),
+            shadow: None,
         },
         Kind::GameArt => Element::Image {
-            common: Common { placeholder: true, ..common([0.06, 0.25], [0.18, 0.4]) },
-            path: cover.into(),
-            fallbacks: vec![],
+            common: Common {
+                corner_radius: Some(Corners::all(0.012)),
+                placeholder: true,
+                ..common([0.06, 0.25], [0.18, 0.4])
+            },
+            path: Chain::one(cover),
             fit: Fit::Contain,
             tint: None,
-            tile: false,
-            corner_radius: 0.012,
-            gradient: None,
-            tint_end: None,
+            tile: None,
+            overlay: None,
             fallback_text: None,
             fallback_style: None,
-            video: None,
+            shadow: None,
         },
         Kind::Logo => Element::Image {
             common: Common { origin: [0.0, 1.0], ..common([0.05, 0.4], [0.3, 0.16]) },
-            path: logo.into(),
-            fallbacks: vec![],
+            path: Chain::one(logo),
             fit: Fit::Contain,
             tint: None,
-            tile: false,
-            corner_radius: 0.0,
-            gradient: None,
-            tint_end: None,
+            tile: None,
+            overlay: None,
             fallback_text: Some(title_text.into()),
             fallback_style: Some(style(Some("title"), 0.06, pal.text)),
-            video: None,
+            shadow: None,
         },
         Kind::Text | Kind::Title | Kind::Description => {
-            let (text, st, pos, size, wrap, scroll) = match kind {
+            let (text, st, pos, size, overflow) = match kind {
                 Kind::Title => (
                     title_text,
-                    TextStyle { shadow: Some(Color([0, 0, 0, 128])), ..style(Some("title"), 0.06, pal.text) },
+                    TextStyle {
+                        shadow: Some(Shadow { color: Some(Ref::new(Color([0, 0, 0, 128]))), ..Default::default() }),
+                        ..style(Some("title"), 0.06, pal.text)
+                    },
                     [0.05, 0.12],
                     [0.6, 0.0],
-                    false,
-                    false,
+                    Overflow::Ellipsis,
                 ),
                 Kind::Description => {
-                    ("{game.description}", style(None, 0.024, pal.text_dim), [0.05, 0.5], [0.4, 0.2], true, true)
+                    ("{game.description}", style(None, 0.024, pal.text_dim), [0.05, 0.5], [0.4, 0.2], Overflow::Scroll)
                 }
-                _ => ("Text", style(None, 0.03, pal.text), [0.05, 0.3], [0.0, 0.0], false, false),
+                _ => ("Text", style(None, 0.03, pal.text), [0.05, 0.3], [0.0, 0.0], Overflow::Ellipsis),
             };
             Element::Text {
                 common: common(pos, size),
                 text: text.into(),
                 style: st,
                 background: None,
-                wrap,
+                overflow,
                 max_lines: None,
-                scroll,
             }
         }
         Kind::Chips => Element::Text {
             common: Common {
                 chips: true,
-                radius: Some(0.012),
-                padding: Some([0.012, 0.005]),
+                corner_radius: Some(Corners::all(0.012)),
+                padding: Some(Sides::symmetric(0.012, 0.005)),
                 ..common([0.05, 0.3], [0.5, 0.0])
             },
             text: "{game.genrelist}|{game.year}".into(),
             style: style(None, 0.02, pal.text),
-            background: Some(pal.surface_alt.with_alpha(200)),
-            wrap: false,
+            background: Some(Brush::solid(pal.surface_alt.with_alpha(200))),
+            overflow: Overflow::Ellipsis,
             max_lines: None,
-            scroll: false,
         },
         Kind::Panel => Element::Rect {
-            common: Common { z: 1.0, ..common([0.05, 0.6], [0.4, 0.3]) },
-            color: pal.surface.with_alpha(220),
-            corner_radius: 0.016,
+            common: Common { corner_radius: Some(Corners::all(0.016)), z: 1.0, ..common([0.05, 0.6], [0.4, 0.3]) },
+            color: Brush::solid(pal.surface.with_alpha(220)),
             border_color: None,
-            border_width: 0.0,
-            gradient: None,
+            border_width: Sides::default(),
             fill: None,
             track: None,
+            shadow: None,
         },
         Kind::Fade => Element::Rect {
             common: Common { z: 1.0, ..common([0.0, 0.5], [1.0, 0.5]) },
-            color: pal.background.with_alpha(0),
-            corner_radius: 0.0,
+            color: Brush::Gradient(Gradient::two(pal.background.with_alpha(0), pal.background.with_alpha(240), false)),
             border_color: None,
-            border_width: 0.0,
-            gradient: Some([pal.background.with_alpha(0), pal.background.with_alpha(240)]),
+            border_width: Sides::default(),
             fill: None,
             track: None,
+            shadow: None,
         },
         Kind::ProgressBar => Element::Rect {
-            common: Common { visible_if: Some("{game.achievements}".into()), ..common([0.05, 0.45], [0.2, 0.008]) },
-            color: pal.accent,
-            corner_radius: 0.004,
+            common: Common {
+                corner_radius: Some(Corners::all(0.004)),
+                visible_if: Some("{game.achievements}".into()),
+                ..common([0.05, 0.45], [0.2, 0.008])
+            },
+            color: Brush::solid(pal.accent),
             border_color: None,
-            border_width: 0.0,
-            gradient: None,
+            border_width: Sides::default(),
             fill: Some("{game.achievementspercent}".into()),
-            track: Some(pal.surface_alt),
+            track: Some(Ref::new(pal.surface_alt)),
+            shadow: None,
         },
         Kind::Carousel | Kind::Wheel => {
             let wheel = kind == Kind::Wheel;
@@ -464,8 +465,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             Element::Carousel {
                 common: Common {
                     item_fit: Some(Fit::Cover),
-                    radius: Some(0.014),
-                    item_fill: Some(pal.surface_alt),
+                    corner_radius: Some(Corners::all(0.014)),
+                    item_background: Some(Brush::solid(pal.surface_alt)),
                     controller_badge: games,
                     favorite_badge: games,
                     item_caption: (!games).then(|| "{collection.name}".to_string()),
@@ -480,8 +481,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                     [0.24, 0.24]
                 },
                 visible_items: if wheel { 7.0 } else { 5.0 },
-                item_image: image.into(),
-                item_fallbacks: fallbacks,
+                item_image: Chain(std::iter::once(image.to_string()).chain(fallbacks).collect()),
                 item_text: text.into(),
                 item_text_style: style(Some("bold"), 0.028, pal.text),
                 selected_scale: 1.15,
@@ -490,7 +490,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 item_align: 0.5,
                 selected_position: 0.5,
                 wheel_angle: 12.0,
-                selected_border: Some(pal.selection),
+                selected_border: Some(Ref::new(pal.selection)),
                 wheel_origin: None,
                 wheel_align: None,
                 cross_offset: 0.0,
@@ -502,57 +502,63 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Grid => Element::Grid {
             common: Common {
                 item_fit: Some(Fit::Cover),
+                item_background: Some(Brush::solid(pal.surface_alt)),
+                corner_radius: Some(Corners::all(0.01)),
                 controller_badge: games,
                 favorite_badge: games,
                 ..common([0.05, 0.2], [0.9, 0.72])
             },
-            columns: 6,
+            columns: Columns::Count(6),
             item_aspect: 1.5,
-            spacing: 0.02,
-            item_image: if games { "{art.cover}" } else { "{collection.cover}" }.into(),
-            item_fallbacks: vec![],
+            spacing: Ref::new(0.02),
+            item_image: Chain::one(if games { "{art.cover}" } else { "{collection.cover}" }),
             item_text: title_text.into(),
             item_text_style: style(None, 0.022, pal.text),
             show_labels: false,
             selected_scale: 1.06,
-            selected_border: Some(pal.selection),
-            item_background: Some(pal.surface_alt),
-            corner_radius: 0.01,
+            selected_border: Some(Ref::new(pal.selection)),
             unselected_opacity: 0.85,
             tiles: None,
         },
         Kind::List => Element::TextList {
-            common: Common { controller_badge: games, favorite_badge: games, ..common([0.05, 0.2], [0.4, 0.7]) },
+            common: Common {
+                corner_radius: Some(Corners::all(0.008)),
+                controller_badge: games,
+                favorite_badge: games,
+                ..common([0.05, 0.2], [0.4, 0.7])
+            },
             item_text: title_text.into(),
             style: style(None, 0.03, pal.text),
-            selected_color: Some(pal.accent_text),
-            selector_color: Some(pal.accent),
+            selected_color: Some(Ref::new(pal.accent_text)),
+            selector_color: Some(Brush::solid(pal.accent)),
             selector_image: None,
             row_height: 1.6,
-            margin: 0.01,
+            item_padding: Ref::new(0.01),
             favorite_color: None,
-            corner_radius: 0.008,
             selector_width: None,
-            selector_offset: 0.0,
+            selector_offset: Ref::new(0.0),
             selected_background: None,
             selected_background_margins: None,
         },
         Kind::CoverRows => Element::Rows {
-            common: Common { item_fit: Some(Fit::Cover), radius: Some(0.01), ..common([0.08, 0.42], [0.9, 0.55]) },
+            common: Common {
+                item_fit: Some(Fit::Cover),
+                corner_radius: Some(Corners::all(0.01)),
+                ..common([0.08, 0.42], [0.9, 0.55])
+            },
             rows: vec!["recent".into(), "favorites".into(), "platforms".into()],
             max_rows: 6,
             row_items: 30,
             item_size: [0.1, 0.24],
-            spacing: 0.012,
-            row_spacing: 0.03,
+            spacing: Ref::new(0.012),
+            row_spacing: Ref::new(0.03),
             title: "{collection.name}".into(),
             title_style: style(Some("bold"), 0.026, pal.text),
-            item_image: "{art.cover}".into(),
-            item_fallbacks: vec![],
+            item_image: Chain::one("{art.cover}"),
             item_text: "{game.name}".into(),
             item_text_style: style(None, 0.022, pal.text),
             selected_scale: 1.06,
-            selected_border: Some(pal.selection),
+            selected_border: Some(Ref::new(pal.selection)),
             unselected_opacity: 0.6,
         },
         Kind::Rail => Element::Rail {
@@ -560,15 +566,15 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             entries: vec![],
             style: style(None, 0.022, pal.text),
             row_height: 2.4,
-            current_color: Some(pal.accent),
-            selector_color: Some(pal.accent.with_alpha(60)),
-            background: Some(pal.surface.with_alpha(235)),
+            current_color: Some(Ref::new(pal.accent)),
+            selector_color: Some(Brush::solid(pal.accent.with_alpha(60))),
+            background: Some(Brush::solid(pal.surface.with_alpha(235))),
             compact: true,
         },
         Kind::Stack => Element::Stack {
             common: common([0.05, 0.3], [0.4, 0.0]),
             direction: Direction::Vertical,
-            gap: 0.012,
+            gap: Ref::new(0.012),
             align: StackAlign::Start,
             justify: StackAlign::Start,
             children: vec![
@@ -577,32 +583,30 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                     text: title_text.into(),
                     style: style(Some("title"), 0.05, pal.text),
                     background: None,
-                    wrap: true,
+                    overflow: Overflow::Wrap,
                     max_lines: Some(2),
-                    scroll: false,
                 },
                 Element::Text {
                     common: Common { name: format!("{name}_info"), ..Default::default() },
                     text: if games { "{game.developer}" } else { "{collection.countlabel}" }.into(),
                     style: style(None, 0.024, pal.text_dim),
                     background: None,
-                    wrap: false,
+                    overflow: Overflow::Ellipsis,
                     max_lines: None,
-                    scroll: false,
                 },
             ],
             background: None,
-            corner_radius: 0.0,
             border_color: None,
-            border_width: 0.0,
-            max_width: 0.0,
+            border_width: Sides::default(),
+            max_width: Ref::new(0.0),
+            shadow: None,
         },
         Kind::Rating => Element::Rating {
             common: common([0.05, 0.4], [0.0, 0.03]),
             value: "{game.rating}".into(),
             filled_path: None,
             unfilled_path: None,
-            color: pal.favorite,
+            color: Ref::new(pal.favorite),
         },
         Kind::Clock => Element::DateTime {
             common: Common { origin: [1.0, 0.5], ..common([0.955, 0.065], [0.0, 0.0]) },
@@ -629,9 +633,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             text: "{system.battery}".into(),
             style: TextStyle { align: Align::Right, ..style(None, 0.021, pal.text_dim) },
             background: None,
-            wrap: false,
+            overflow: Overflow::Ellipsis,
             max_lines: None,
-            scroll: false,
         },
         Kind::Badges => Element::Badges {
             common: common([0.05, 0.5], [0.12, 0.03]),
@@ -639,7 +642,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             column: false,
             lines: 1,
             per_line: 4,
-            margin: [0.006, 0.0],
+            badge_gap: [Ref::new(0.006), Ref::new(0.0)],
             align: Align::Left,
             icons: Default::default(),
             color: None,
@@ -851,6 +854,23 @@ fn to_table(e: &Element) -> toml::Table {
     }
 }
 
+/// The element `base` as a layer that holds `patch` for it shows it, with the values its
+/// palette references draw (a patched element comes back from its table with names only).
+pub fn in_layer(base: &Element, patch: Option<&toml::Table>, palette: &Palette) -> anyhow::Result<Element> {
+    let Some(patch) = patch else { return Ok(base.clone()) };
+    let mut e = crate::theme::render::merge_element(base, patch)?;
+    crate::theme::fill::fill_element(&mut e, palette);
+    Ok(e)
+}
+
+/// The element `e` of view `kind` as the inspector and the element list show it in `layer`
+/// (`in_layer`): the theme's own where the layer has no patch for it, or one that can't be laid
+/// over it.
+pub fn shown_in_layer(file: &ThemeFile, layer: &Layer, kind: ViewKind, e: &Element) -> Element {
+    let patch = layer.set(file).and_then(|o| tables(o, kind).get(&e.common().id));
+    in_layer(e, patch, &file.palette).unwrap_or_else(|_| e.clone())
+}
+
 /// Change the element `p` of view `kind` for `layer` only: `f` edits the element as that
 /// layer shows it, and the difference from the theme's own element is stored as the layer's
 /// patch for it (by id: an element without one is given one first). Returns the settings the
@@ -879,16 +899,16 @@ pub fn edit_in_layer(
     view.elements[p.top] = top;
     let base = view.elements[p.top].clone();
     let name = base.common().id.clone();
+    let palette = file.palette.clone();
     let set = layer.set_mut(file).ok_or(())?;
     let tables = tables_mut(set, kind);
-    let shown = match tables.get(&name) {
-        Some(t) => crate::theme::render::merge_element(&base, t).map_err(|_| ())?,
-        None => base.clone(),
-    };
-    let mut edited = shown;
+    let mut edited = in_layer(&base, tables.get(&name), &palette).map_err(|_| ())?;
     let sub = ElPath { top: 0, sub: p.sub.clone() };
     let target = get_mut(std::slice::from_mut(&mut edited), &sub).ok_or(())?;
     f(target);
+    // A value typed into a key that follows the palette keeps its name until a fill finds the
+    // edit; the patch is the difference of what is written, so that fill comes first.
+    crate::theme::fill::fill_element(&mut edited, &palette);
     let (patch, lost) = diff(&to_table(&base), &to_table(&edited));
     if patch.is_empty() {
         tables.remove(&name);

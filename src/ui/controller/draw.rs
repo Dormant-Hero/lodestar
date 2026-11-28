@@ -262,8 +262,11 @@ impl ControllerUi {
         };
         let g = p.layout_no_wrap(title.into(), look.title(0.05), look.text);
         p.galley(pos2(c.x - g.size().x / 2.0, c.y - look.h(0.06)), g, look.text);
-        let style =
-            crate::theme::TextStyle { align: crate::theme::Align::Center, line_spacing: 1.4, ..Default::default() };
+        let style = crate::theme::TextStyle {
+            align: crate::theme::Align::Center,
+            line_spacing: crate::theme::Ref::new(1.4),
+            ..Default::default()
+        };
         let sg = rd::layout(p, &sub, look.regular.clone(), look.h(0.022), look.dim, &style, Some(look.sw * 0.6), None);
         p.galley(pos2(c.x, c.y + look.h(0.02)), sg, look.dim);
         if st.scan.running {

@@ -846,7 +846,7 @@ mod tests {
     use crate::theme::ThemeFile;
 
     fn theme(key: &str, file: ThemeFile, dir: Option<PathBuf>) -> Theme {
-        Theme { key: key.into(), file, dir }
+        Theme::new(key, file, dir.map(crate::theme::paths::ThemeFolder::open))
     }
 
     #[test]
@@ -883,17 +883,15 @@ style = { font = "fonts/nested.ttf" }
 
     #[test]
     fn a_font_named_only_in_a_desktop_view_is_found() {
-        let file = ThemeFile::parse(
+        let file = ThemeFile::parse(&crate::test_support::current_theme(
             r#"
-[theme]
-format = 2
 [[desktop.views.page.elements]]
 type = "box"
 children = [
     { type = "text", text = "x", style = { font = "fonts/page.ttf" } },
 ]
 "#,
-        )
+        ))
         .unwrap();
         let mut out = vec![];
         theme_element_fonts(&theme("t", file, None), &mut out);
@@ -939,12 +937,17 @@ children = [
         let mut f = ThemeFile::default();
         f.fonts.regular = Some("system:sans".into());
         f.fonts.bold = Some("fonts/B.ttf".into());
-        let t = theme("T", f, Some(PathBuf::from("/themes/T")));
+        let td = dir.path().join("T");
+        for font in ["fonts/B.ttf", "fonts/x.otf"] {
+            crate::test_support::write_file(&td.join(font), b"x");
+        }
+        let t = theme("T", f, Some(td.clone()));
         assert_eq!(resolve_ref(&t, "regular"), Some(FontSource::System("sans".into())));
-        assert_eq!(resolve_ref(&t, "bold"), Some(FontSource::File(PathBuf::from("/themes/T/fonts/B.ttf"))));
+        assert_eq!(resolve_ref(&t, "bold"), Some(FontSource::File(td.join("fonts/B.ttf"))));
         assert_eq!(resolve_ref(&t, "title"), None);
         assert_eq!(resolve_ref(&t, "nonsense"), None);
-        assert_eq!(resolve_ref(&t, "fonts/x.otf"), Some(FontSource::File(PathBuf::from("/themes/T/fonts/x.otf"))));
+        assert_eq!(resolve_ref(&t, "fonts/x.otf"), Some(FontSource::File(td.join("fonts/x.otf"))));
+        assert_eq!(resolve_ref(&t, "../fonts/x.otf"), None);
     }
 
     #[test]

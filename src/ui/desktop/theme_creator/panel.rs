@@ -52,23 +52,20 @@ pub fn set_background(f: &mut ThemeFile, k: ViewKind, path: Option<String>, vide
             0
         }
     };
-    if let Element::Image { path: p, fallbacks, video: v, common, .. } = &mut view.elements[i] {
+    if let Element::Image { path: p, common, .. } = &mut view.elements[i] {
         common.visible = true;
         match (path, video) {
-            (Some(file), true) => {
-                *v = Some(file);
-            }
+            (Some(file), true) => p.set_video(Some(file)),
             (Some(file), false) => {
-                *p = file;
-                fallbacks.clear();
-                common.blur = 0.0;
-                common.opacity = 1.0;
+                p.set_pictures(vec![file]);
+                common.blur.set(0.0);
+                common.opacity.set(1.0);
             }
             (None, _) => {
                 let games = k != ViewKind::Collections;
-                *p = if games { "{art.hero}" } else { "{collection.hero}" }.into();
-                *fallbacks = vec![if games { "{art.cover}" } else { "{collection.cover}" }.into()];
-                *v = None;
+                let (art, cover) =
+                    if games { ("{art.hero}", "{art.cover}") } else { ("{collection.hero}", "{collection.cover}") };
+                *p = Chain(vec![art.into(), cover.into()]);
             }
         }
     }
@@ -217,20 +214,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(view) = doc.file.view(d.view) else { return };
     // In a layer, show the elements as that layer has them (hidden ones dimmed).
-    let shown: Vec<Element> = match d.layer.set(&doc.file) {
-        Some(o) => {
-            let t = ops::tables(o, d.view);
-            view.elements
-                .iter()
-                .map(|e| {
-                    t.get(&e.common().id)
-                        .and_then(|p| crate::theme::render::merge_element(e, p).ok())
-                        .unwrap_or_else(|| e.clone())
-                })
-                .collect()
-        }
-        None => view.elements.clone(),
-    };
+    let shown: Vec<Element> =
+        view.elements.iter().map(|e| ops::shown_in_layer(&doc.file, &d.layer, d.view, e)).collect();
     let patched: Vec<bool> = match d.layer.set(&doc.file) {
         Some(o) => view.elements.iter().map(|e| ops::tables(o, d.view).contains_key(&e.common().id)).collect(),
         None => vec![false; shown.len()],

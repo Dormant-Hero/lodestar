@@ -67,21 +67,18 @@ impl Renderer {
         adjust: Adjust,
     ) -> Option<PathBuf> {
         let mut cands = std::mem::take(&mut self.candidates);
-        cands.clear();
-        b.path_candidates(tpl, &mut cands);
-        for f in fallbacks {
-            b.path_candidates(f, &mut cands);
-        }
         let mut found = None;
-        for c in &cands {
-            let Some(p) = Self::to_path(theme, c) else {
-                continue;
-            };
-            if !self.exists(&p) || images.is_failed_adjusted(&p, size, adjust) {
-                continue;
+        for entry in std::iter::once(tpl).chain(fallbacks.iter().map(String::as_str)) {
+            let stored = crate::theme::paths::is_stored_binding(entry);
+            cands.clear();
+            b.path_candidates(entry, &mut cands);
+            found = cands
+                .iter()
+                .filter_map(|c| self.candidate_path(theme, stored, c))
+                .find(|p| !images.is_failed_adjusted(p, size, adjust));
+            if found.is_some() {
+                break;
             }
-            found = Some(p);
-            break;
         }
         self.candidates = cands;
         found
@@ -96,10 +93,10 @@ impl Renderer {
         path: &str,
         fallbacks: &[String],
         fit: Fit,
-        tint: Option<Color>,
+        tint: Option<&Brush>,
         tile: bool,
         corner_radius: f32,
-        gradient: Option<[Color; 2]>,
+        overlay: Option<&Brush>,
         extra: ImageExtra,
     ) {
         let common = &*self.look_switches(common);
@@ -109,7 +106,7 @@ impl Renderer {
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
         let bound = path.contains('{') || fallbacks.iter().any(|p| p.contains('{'));
-        let fade_secs = common.fade.unwrap_or(if bound { 0.25 } else { 0.0 }).max(0.0) as f64;
+        let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
         let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));
         let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
@@ -121,9 +118,11 @@ impl Renderer {
         }
         // A game's background placement for elements bound to its background (Arrange mode).
         let crop = chosen.as_deref().and_then(|c| b.image_crop(path, fallbacks, c));
-        let opaque = common.blur > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
-        let alpha = common.opacity;
-        let tint = tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
+        let opaque = common.blur.get() > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
+        let alpha = common.opacity.get();
+        // A tint changing across the picture (two colours along an axis); else its first colour.
+        let changing = tint.and_then(Brush::gradient).and_then(Gradient::two_colours);
+        let tint = tint.map_or(Color32::WHITE, |b| b.first().to_egui());
         let ease = |x: f32| x * x * (3.0 - 2.0 * x);
         let te = ease(t);
         let mut drew_any = false;
@@ -136,18 +135,18 @@ impl Renderer {
                 return rect;
             }
             let tint = fade(tint, a);
-            if common.blur > 0.0 {
-                paint_blurred(&f.painter, rect, tex, fit, tint, common.blur * sh, crop);
+            if common.blur.get() > 0.0 {
+                paint_blurred(&f.painter, rect, tex, fit, tint, common.blur.get() * sh, crop);
             } else if tile {
                 paint_tiled(&f.painter, rect, tex, natural, tint);
-            } else if let Some(end) = extra.tint_end {
+            } else if let Some(([from, to], horizontal)) = changing {
                 return paint_image_tinted(
                     &f.painter,
                     rect,
                     tex,
                     fit,
-                    [tint, fade(end.to_egui(), a)],
-                    common.gradient_horizontal,
+                    [fade(from.to_egui(), a), fade(to.to_egui(), a)],
+                    horizontal,
                     common.rotation,
                     Vec2::from(common.origin),
                     crop,
@@ -200,17 +199,24 @@ impl Renderer {
                 f.out.animating = true;
             }
         }
-        if let (true, Some(r), Some(g)) = (drew_any, last_rect, common.gradient_spec(gradient)) {
-            // N stops / an angle / radial (mesh, cached per size).
-            self.gradients.paint(&f.painter, r, [corner_radius * sh; 4], &g, alpha);
-        } else if let (true, Some(r), Some([g0, g1])) = (drew_any, last_rect, gradient) {
-            gradient_rect(
-                &f.painter,
-                r,
-                corner_radius * sh,
-                [fade(g0.to_egui(), alpha), fade(g1.to_egui(), alpha)],
-                common.gradient_horizontal,
-            );
+        if let (true, Some(r), Some(o)) = (drew_any, last_rect, overlay) {
+            let rad = corner_radius * sh;
+            match o {
+                Brush::Gradient(g) => match g.two_colours() {
+                    Some(([g0, g1], horizontal)) => gradient_rect(
+                        &f.painter,
+                        r,
+                        rad,
+                        [fade(g0.to_egui(), alpha), fade(g1.to_egui(), alpha)],
+                        horizontal,
+                    ),
+                    // More stops, an angle, radial: the mesh, cached per size.
+                    None => self.gradients.paint(&f.painter, r, [rad; 4], g, alpha),
+                },
+                Brush::Solid(c) => {
+                    f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), alpha));
+                }
+            }
         }
     }
 
@@ -218,15 +224,17 @@ impl Renderer {
     /// full strength.
     fn look_switches<'c>(&self, common: &'c Common) -> std::borrow::Cow<'c, Common> {
         let full_screen = |c: &Common| c.size[0] >= 0.95 && c.size[1] >= 0.95;
-        if !(!self.opts.blur_background && common.blur > 0.0 || !self.opts.darken_background && full_screen(common)) {
+        if !(!self.opts.blur_background && common.blur.get() > 0.0
+            || !self.opts.darken_background && full_screen(common))
+        {
             return std::borrow::Cow::Borrowed(common);
         }
         let mut c = common.clone();
         if !self.opts.blur_background {
-            c.blur = 0.0;
+            c.blur.set(0.0);
         }
         if !self.opts.darken_background && full_screen(&c) {
-            c.opacity = 1.0;
+            c.opacity.set(1.0);
         }
         std::borrow::Cow::Owned(c)
     }
@@ -239,16 +247,17 @@ impl Renderer {
             return;
         }
         let sh = f.sh();
-        let mut st =
-            style.cloned().unwrap_or_else(|| TextStyle { color: f.theme.file.palette.text, ..Default::default() });
+        let mut st = style
+            .cloned()
+            .unwrap_or_else(|| TextStyle { color: Ref::new(f.theme.file.palette.text), ..Default::default() });
         st.align = Align::Center;
-        st.line_spacing = st.line_spacing.min(1.1);
+        st.line_spacing.set(st.line_spacing.get().min(1.1));
         let fam = f.fonts.family(f.theme, st.font.as_deref());
-        let color = fade(st.color.to_egui(), common.opacity);
+        let color = fade(st.color.get().to_egui(), common.opacity.get());
         let inner = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
         // The theme's size when it set one, else what fills the box; never wider than the box.
-        let wanted = if style.is_some_and(|s| s.font_size > 0.0) {
-            (st.font_size * sh * f.ts).min(inner.height() * 0.8)
+        let wanted = if style.is_some_and(|s| s.font_size.get() > 0.0) {
+            (st.font_size.get() * sh * f.ts).min(inner.height() * 0.8)
         } else {
             inner.height() * 0.5
         };
@@ -258,10 +267,10 @@ impl Renderer {
             .map(|w| layout(&f.painter, w, fam.clone(), px, color, &st, None, None).size().x)
             .fold(0.0f32, f32::max);
         px = word_fit_px(px, longest, inner.width()).max(6.0);
-        let rows = if line_height(px, st.line_spacing) * 2.0 <= inner.height() { 2 } else { 1 };
+        let rows = if line_height(px, st.line_spacing.get()) * 2.0 <= inner.height() { 2 } else { 1 };
         let g = layout(&f.painter, text, fam, px, color, &st, Some(inner.width()), Some(rows));
         let pos = galley_pos(inner, &g, Align::Center, VAlign::Center);
-        paint_galley(&f.painter, pos, &g, color, st.shadow.map(|c| c.to_egui()), common.rotation);
+        paint_galley(&f.painter, pos, &g, color, st.shadow_color().map(|c| c.to_egui()), common.rotation);
     }
 
     /// The stand-in for a game without the artwork an image asks for (`Common::placeholder`):
@@ -273,7 +282,7 @@ impl Renderer {
             return;
         }
         let tint = placeholder_tint(g);
-        let a = common.opacity;
+        let a = common.opacity.get();
         let fades_left = common.mask.is_some_and(|m| m[0] > 0.0);
         if fades_left {
             gradient_rect(&f.painter, rect, 0.0, [fade(tint, 0.0), fade(tint, 0.5 * a)], true);
@@ -304,13 +313,13 @@ impl Renderer {
         scroll: bool,
     ) {
         let (sw, sh) = (f.sw(), f.sh());
-        let px = (style.font_size * sh * f.ts).max(4.0);
-        let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+        let px = (style.font_size.get() * sh * f.ts).max(4.0);
+        let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
         let family = f.fonts.family(f.theme, style.font.as_deref());
-        let color = fade(style.color.to_egui(), common.opacity);
+        let color = fade(style.color.get().to_egui(), common.opacity.get());
         let box_w = common.size[0] * sw;
         let box_h = common.size[1] * sh;
-        let line_h = line_height(px, style.line_spacing);
+        let line_h = line_height(px, style.line_spacing.get());
         let (wrap_w, rows) = if box_w > 0.0 {
             let inner = (box_w - pad.x * 2.0).max(1.0);
             if wrap || max_lines.is_some_and(|m| m > 1) {
@@ -335,11 +344,11 @@ impl Renderer {
         let natural = galley.size() + pad * 2.0;
         let rect = Self::text_rect(f, common, natural);
         if let Some(bg) = background {
-            let rad = common.radius.unwrap_or(0.0) * sh;
-            f.painter.rect_filled(rect, cr(rad), fade(bg.to_egui(), common.opacity));
+            let rad = common.radius().unwrap_or(0.0) * sh;
+            f.painter.rect_filled(rect, cr(rad), fade(bg.to_egui(), common.opacity.get()));
         }
         let inner = rect.shrink2(pad);
-        let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
+        let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity.get()));
         let overflow = galley.size().y - inner.height();
         if scroll && wrap && box_h > 0.0 && overflow > 1.0 {
             // Auto-scroll: wait, scroll down slowly, hold, fade back to the top.
@@ -461,9 +470,9 @@ impl Renderer {
                 + gap * (galleys.len() - 1) as f32;
         let max_w = if common.size[0] > 0.0 { common.size[0] * f.sw() } else { f32::INFINITY };
         let row = Self::text_rect(f, common, vec2(total.min(max_w), h));
-        let rad = common.radius.map(|r| r * sh).unwrap_or(h / 2.0);
-        let bg = background.map(|c| fade(c.to_egui(), common.opacity));
-        let shadow = style.shadow.map(|c| fade(c.to_egui(), common.opacity));
+        let rad = common.radius().map(|r| r * sh).unwrap_or(h / 2.0);
+        let bg = background.map(|c| fade(c.to_egui(), common.opacity.get()));
+        let shadow = style.shadow_color().map(|c| fade(c.to_egui(), common.opacity.get()));
         let mut x = match style.align {
             Align::Left => row.left(),
             Align::Center => row.center().x - total.min(max_w) / 2.0,
@@ -495,15 +504,19 @@ impl Renderer {
                 // Cut-outs show the chip (or, without one, a dark tone that reads over art).
                 let cut = match bg {
                     Some(bg) if bg.a() > 200 => bg,
-                    _ => fade(Color32::from_rgb(24, 26, 31), common.opacity),
+                    _ => fade(Color32::from_rgb(24, 26, 31), common.opacity.get()),
                 };
                 match *icon {
                     ChipIcon::Gamepad => gamepad_glyph(&f.painter, c, icon_w, color, cut),
-                    ChipIcon::Deck(r) => {
-                        deck_glyph(&f.painter, c, px * 0.48, r, fade(Color32::from_rgb(20, 22, 26), common.opacity))
-                    }
+                    ChipIcon::Deck(r) => deck_glyph(
+                        &f.painter,
+                        c,
+                        px * 0.48,
+                        r,
+                        fade(Color32::from_rgb(20, 22, 26), common.opacity.get()),
+                    ),
                     ChipIcon::ProtonDb([r, g, b]) => {
-                        f.painter.circle_filled(c, px * 0.3, fade(Color32::from_rgb(r, g, b), common.opacity));
+                        f.painter.circle_filled(c, px * 0.3, fade(Color32::from_rgb(r, g, b), common.opacity.get()));
                     }
                     ChipIcon::Progress(_) => {}
                 }
@@ -521,7 +534,7 @@ impl Renderer {
                 let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
                 if v > 0.0 {
                     let fill = Rect::from_min_size(track.min, vec2((track.width() * v).max(bar_h), bar_h));
-                    let accent = fade(f.theme.file.palette.accent.to_egui(), common.opacity);
+                    let accent = fade(f.theme.file.palette.accent.to_egui(), common.opacity.get());
                     f.painter.rect_filled(fill, bar_h / 2.0, accent);
                 }
             }
@@ -597,7 +610,7 @@ impl Renderer {
     /// `Element::Badges`: the badges that apply to the shown game, packed from the start; a
     /// theme picture where the theme has one, else a drawn mark on a dark disc.
     pub(super) fn draw_badges(&mut self, f: &mut Frame, el: &Element) {
-        let Element::Badges { common, slots, column, lines, per_line, margin, align, icons, color } = el else {
+        let Element::Badges { common, slots, column, lines, per_line, badge_gap, align, icons, color } = el else {
             return;
         };
         let Some(g) = f.base.game else {
@@ -609,7 +622,7 @@ impl Renderer {
         }
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         let (sw, sh) = (f.sw(), f.sh());
-        let (mx, my) = (margin[0] * sw, margin[1] * sh);
+        let (mx, my) = (badge_gap[0].get() * sw, badge_gap[1].get() * sh);
         let per = (*per_line).max(1) as usize;
         let lines = (*lines).max(1) as usize;
         let (cols, rows) = if *column { (lines, per) } else { (per, lines) };
@@ -618,8 +631,8 @@ impl Renderer {
         if side < 4.0 {
             return;
         }
-        let a = common.opacity;
-        let tint = color.map(|c| c.to_egui()).unwrap_or(Color32::WHITE);
+        let a = common.opacity.get();
+        let tint = color.as_ref().map_or(Color32::WHITE, |c| c.get().to_egui());
         let size = size_class(side * f.ppp);
         for (i, slot) in active.iter().enumerate().take(cols * rows) {
             let (cx, cy) = if *column { (i / per, i % per) } else { (i % per, i / per) };
@@ -628,10 +641,7 @@ impl Renderer {
                 _ => r.left() + cx as f32 * (side + mx),
             };
             let cell = Rect::from_min_size(pos2(x, r.top() + cy as f32 * (side + my)), vec2(side, side));
-            let picture = icons
-                .get(*slot)
-                .and_then(|p| Self::to_path(f.theme, p))
-                .filter(|p| self.exists(p) && !f.images.is_failed(p, size));
+            let picture = icons.get(*slot).and_then(|p| f.theme.resolve(p)).filter(|p| !f.images.is_failed(p, size));
             if let Some(p) = picture {
                 if let Some(tex) = f.images.get(&p, size) {
                     paint_image(&f.painter, cell, &tex, Fit::Contain, fade(tint, a), 0.0, 0.0);
@@ -687,7 +697,7 @@ impl Renderer {
             // A theme's own prompt: the button whatever the screen's hints are, no label.
             shown = buttons.iter().filter_map(|b| button_named(b)).map(|b| Hint::new(b, "")).collect();
             &shown
-        } else if buttons.is_empty() && !style.uppercase {
+        } else if buttons.is_empty() && !style.upper() {
             f.scene.hints
         } else {
             let wanted: Vec<Button> = buttons.iter().filter_map(|b| button_named(b)).collect();
@@ -704,7 +714,7 @@ impl Renderer {
                 .iter()
                 .filter(|h| buttons.is_empty() || wanted.contains(&h.button) || orphan(h))
                 .map(|h| Hint {
-                    label: if style.uppercase { h.label.to_uppercase() } else { h.label.clone() },
+                    label: if style.upper() { h.label.to_uppercase() } else { h.label.clone() },
                     ..h.clone()
                 })
                 .collect();
@@ -714,19 +724,21 @@ impl Renderer {
             return;
         }
         let (sw, sh) = (f.sw(), f.sh());
-        let px0 = style.font_size * sh * f.ts;
+        let px0 = style.font_size.get() * sh * f.ts;
         let metrics = |px: f32| HintMetrics {
             glyph_h: px * button_scale.unwrap_or(1.35),
-            gap: if *glyphs { 0.0 } else { label_spacing.map_or(px * 0.45, |s| s * sw) },
-            spacing: entry_spacing.map_or(px * 1.5, |s| s * sw),
+            gap: if *glyphs { 0.0 } else { label_spacing.as_ref().map_or(px * 0.45, |s| s.get() * sw) },
+            spacing: entry_spacing.as_ref().map_or(px * 1.5, |s| s.get() * sw),
         };
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let width = |k: usize, px: f32| {
             hints_width_with(&f.painter, &hints[..k], f.scene.prompts, fam.clone(), px, metrics(px))
         };
         // Room around the hints: the theme's padding, else 0.8 × the label size at each end.
-        let pad = |px: f32| common.padding.map_or(vec2(px * 0.8, 0.0), |p| vec2(p[0] * sh, p[1] * sh));
-        let height = |px: f32| match common.padding {
+        let pad = |px: f32| {
+            common.padding.as_ref().map_or(vec2(px * 0.8, 0.0), |p| vec2(p.left.get() * sh, p.top.get() * sh))
+        };
+        let height = |px: f32| match &common.padding {
             Some(_) => metrics(px).glyph_h.max(px * 1.2) + pad(px).y * 2.0,
             None => px * 2.0,
         };
@@ -747,11 +759,11 @@ impl Renderer {
             r
         };
         if let Some(bg) = background {
-            let rad = common.radius.map_or(0.0, |r| r * sh).min(r.height() / 2.0);
-            f.painter.rect_filled(r, cr(rad), fade(bg.to_egui(), common.opacity));
+            let rad = common.radius().map_or(0.0, |r| r * sh).min(r.height() / 2.0);
+            f.painter.rect_filled(r, cr(rad), fade(bg.average().to_egui(), common.opacity.get()));
         }
-        let text = fade(style.color.to_egui(), common.opacity);
-        let icon = icon_color.map(|c| c.to_egui()).unwrap_or_else(|| fade(style.color.to_egui(), 0.92));
+        let text = fade(style.color.get().to_egui(), common.opacity.get());
+        let icon = icon_color.as_ref().map_or_else(|| fade(style.color.get().to_egui(), 0.92), |c| c.get().to_egui());
         let icon_text = if luminance(icon) > 0.5 { Color32::from_rgb(20, 22, 28) } else { Color32::WHITE };
         let inner = r.intersect(f.screen).shrink2(vec2(pad(px).x, 0.0));
         paint_hints_shadow(
@@ -761,8 +773,8 @@ impl Renderer {
             f.scene.prompts,
             fam,
             (px, metrics(px)),
-            (text, style.shadow.map(|c| fade(c.to_egui(), common.opacity))),
-            fade(icon, common.opacity),
+            (text, style.shadow_color().map(|c| fade(c.to_egui(), common.opacity.get()))),
+            fade(icon, common.opacity.get()),
             icon_text,
             style.align,
         );

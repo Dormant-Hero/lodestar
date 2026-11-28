@@ -18,7 +18,7 @@ use crate::theme::render::gradient::GradientCache;
 use crate::theme::{Brush, DesktopStyle, Gradient, gradient_color_at};
 use crate::ui::widgets::{mix, vgradient_mesh, with_alpha};
 use egui::{Color32, Rect, Stroke, vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FADE_SECS: f64 = 0.45;
 /// Lodestar's own corner radius of the boxes on a game page.
@@ -120,7 +120,7 @@ impl DesktopUi {
         if !ambient && !d.see_through_panels {
             // The theme's window background shows through the game area.
             if let Some(Brush::Solid(c)) = &d.window_gradient {
-                f.center = c.to_egui();
+                f.center = c.get().to_egui();
                 f.page = f.center;
             }
             if d.has_backdrop() {
@@ -172,8 +172,8 @@ impl DesktopUi {
         if let Some(b) = &d.card_fill {
             f.card = b.average().to_egui();
         }
-        if let Some(b) = d.card_border.filter(|b| b.width.is_finite() && b.width > 0.0) {
-            let color = b.color.map_or(self.pal.border, |c| c.to_egui());
+        if let Some(b) = d.card_border.as_ref().filter(|b| b.width.is_finite() && b.width > 0.0) {
+            let color = b.color.as_ref().map_or(self.pal.border, |c| c.get().to_egui());
             f.card_border = Stroke::new(b.width.clamp(0.0, 8.0), color);
         }
         if let Some(r) = d.card_radius {
@@ -277,7 +277,7 @@ impl DesktopUi {
         self.ambient.grads.next_frame();
         let d = &st.desktop_theme.file.desktop;
         let base = match &d.window_gradient {
-            Some(Brush::Solid(c)) => c.to_egui(),
+            Some(Brush::Solid(c)) => c.get().to_egui(),
             _ => self.pal.bg,
         };
         p.rect_filled(rect, 0.0, base);
@@ -302,8 +302,9 @@ impl DesktopUi {
             return;
         };
         let theme = &st.desktop_theme;
-        if self.ambient.picture.as_ref().is_none_or(|(dir, k, _)| *k != pic.path || *dir != theme.dir) {
-            self.ambient.picture = Some((theme.dir.clone(), pic.path.clone(), theme.resolve(&pic.path)));
+        if self.ambient.picture.as_ref().is_none_or(|(dir, k, _)| *k != pic.path || dir.as_deref() != theme.dir()) {
+            self.ambient.picture =
+                Some((theme.dir().map(Path::to_path_buf), pic.path.clone(), theme.resolve(&pic.path)));
         }
         if let Some((_, _, Some(path))) = &self.ambient.picture
             && let Some(tex) = st.images.get(path, ImgSize::Full)
@@ -431,7 +432,7 @@ impl<'a> ArtLook<'a> {
             rect,
             opacity,
             dim,
-            dim_color: d.background_dim_color.map(|c| c.to_egui()),
+            dim_color: d.background_dim_color.as_ref().map(|c| c.get().to_egui()),
             masks: &d.background_image_masks,
         }
     }
@@ -517,8 +518,8 @@ mod tests {
     use super::*;
     use crate::model::Source;
     use crate::theme::{
-        BackgroundPicture, Color, CoverTitle, DesktopStyle, FontScale, Gradient, GradientStop, SelectionBorder, Theme,
-        ThemeFile,
+        BackgroundPicture, Color, CoverTitle, DesktopStyle, FontScale, Gradient, GradientStop, Ref, SelectionBorder,
+        Theme, ThemeFile,
     };
     use std::sync::Arc;
 
@@ -535,16 +536,20 @@ mod tests {
     }
 
     fn themed(dir: &std::path::Path) -> Theme {
+        crate::test_support::write_file(&dir.join("images/bg.png"), b"x");
         let desktop = DesktopStyle {
             control_radius: Some(2.0),
             window_radius: Some(12.0),
             cover_radius: Some(10.0),
             cover_gap: Some(26.0),
             cover_title: Some(CoverTitle::Overlay),
-            selection_border: Some(SelectionBorder { color: Some(Color::parse("#ff8800").unwrap()), width: 2.0 }),
+            selection_border: Some(SelectionBorder {
+                color: Some(Ref::new(Color::parse("#ff8800").unwrap())),
+                width: 2.0,
+            }),
             hover_darken: Some(0.3),
             window_gradient: Some(Brush::Gradient(Gradient::radial(grad().stops, [0.5, 0.0], [1.0, 1.0]))),
-            sidebar_fill: Some(Brush::Solid(Color::parse("#101418").unwrap())),
+            sidebar_fill: Some(Brush::solid(Color::parse("#101418").unwrap())),
             topbar_fill: Some(Brush::Gradient(grad())),
             details_fill: Some(Brush::Gradient(grad())),
             background_picture: Some(BackgroundPicture {
@@ -555,28 +560,27 @@ mod tests {
             details_background_dim: Some(0.4),
             details_background_fade: Some(0.8),
             font_scale: Some(FontScale { normal: 1.1, ..Default::default() }),
-            tile_fill: Some(Brush::Solid(Color::parse("#151e3d").unwrap())),
-            caption_fill: Some(Brush::Solid(Color::parse("#202020").unwrap())),
+            tile_fill: Some(Brush::solid(Color::parse("#151e3d").unwrap())),
+            caption_fill: Some(Brush::solid(Color::parse("#202020").unwrap())),
             list_fill: Some(Brush::Gradient(grad())),
-            card_fill: Some(Brush::Solid(Color::parse("#18141e").unwrap())),
-            card_border: Some(SelectionBorder { color: Some(Color::parse("#c8a040").unwrap()), width: 1.0 }),
+            card_fill: Some(Brush::solid(Color::parse("#18141e").unwrap())),
+            card_border: Some(SelectionBorder { color: Some(Ref::new(Color::parse("#c8a040").unwrap())), width: 1.0 }),
             card_radius: Some(4.0),
             rows: Some(crate::theme::RowStyle {
-                selected_fill: Some(Color::parse("#303a50").unwrap()),
+                selected_fill: Some(Ref::new(Color::parse("#303a50").unwrap())),
                 selected_bar: Some(SelectionBorder { color: None, width: 3.0 }),
-                radius: Some(4.0),
+                corner_radius: Some(crate::theme::Corners::all(4.0)),
                 ..Default::default()
             }),
-            play_fill: Some(Brush::Gradient(grad())),
-            background_dim_color: Some(Color::parse("#100808").unwrap()),
+            background_dim_color: Some(Ref::new(Color::parse("#100808").unwrap())),
             background_image_masks: vec![grad()],
-            background_image_layers: vec![Brush::Gradient(grad()), Brush::Solid(Color::parse("#00000040").unwrap())],
+            background_image_layers: vec![Brush::Gradient(grad()), Brush::solid(Color::parse("#00000040").unwrap())],
             background_image_below_bar: true,
             background_picture_over_art: true,
             ..Default::default()
         };
         let file = ThemeFile { desktop, ..Default::default() };
-        Theme { key: "pn".into(), file, dir: Some(dir.to_path_buf()) }
+        Theme::new("pn", file, Some(crate::theme::paths::ThemeFolder::open(dir.to_path_buf())))
     }
 
     #[test]
@@ -632,7 +636,7 @@ mod tests {
         };
         let d = DesktopStyle {
             background_dim: 0.5,
-            background_dim_color: Some(Color::BLACK),
+            background_dim_color: Some(Ref::new(Color::BLACK)),
             background_image_masks: vec![fade],
             ..Default::default()
         };
@@ -659,12 +663,11 @@ mod tests {
             see_through_panels: true,
             background_image: true,
             background_image_details_only: true,
-            sidebar_fill: Some(Brush::Solid(Color::parse("#101418").unwrap())),
-            window_gradient: Some(Brush::Solid(Color::parse("#202020").unwrap())),
+            sidebar_fill: Some(Brush::solid(Color::parse("#101418").unwrap())),
+            window_gradient: Some(Brush::solid(Color::parse("#202020").unwrap())),
             ..Default::default()
         };
-        st.desktop_theme =
-            Arc::new(Theme { key: "pn".into(), file: ThemeFile { desktop, ..Default::default() }, dir: None });
+        st.desktop_theme = Arc::new(Theme::new("pn", ThemeFile { desktop, ..Default::default() }, None));
         assert!(DesktopUi::backdrop_wanted(&st), "the window is painted before the clear panels");
         let f = ui.fills(&st, false);
         for clear in [f.bar, f.surface, f.center, f.list, f.page] {

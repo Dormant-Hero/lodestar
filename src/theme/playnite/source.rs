@@ -130,17 +130,17 @@ impl Source {
 
     /// Put one file at `dest`: a hard link when this is a theme's kept copy inside Lodestar's
     /// own themes folder (re-applying theme options), else a copy. False: not there / too big.
+    /// Only a file really inside the copy is linked: a folder in it may be a link elsewhere.
     pub fn put(&self, rel: &str, dest: &Path, limit: u64) -> bool {
         if let Source::Dir(root) = self
             && root.file_name().is_some_and(|n| n == super::options::SNAPSHOT)
             && !rel.split('/').any(|c| c == ".." || c.is_empty())
+            && let (Ok(real), Ok(top)) = (root.join(rel).canonicalize(), root.canonicalize())
+            && real.starts_with(&top)
+            && std::fs::metadata(&real).is_ok_and(|m| m.is_file() && m.len() <= limit)
+            && std::fs::hard_link(&real, dest).is_ok()
         {
-            let p = root.join(rel);
-            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() <= limit)
-                && std::fs::hard_link(&p, dest).is_ok()
-            {
-                return true;
-            }
+            return true;
         }
         match self.read(rel, limit) {
             Some(b) => std::fs::write(dest, b).is_ok(),

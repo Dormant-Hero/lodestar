@@ -4,6 +4,7 @@ use super::geom::{self, Handle, Snap};
 use super::ops::{self, ElPath, Kind, Layer};
 use super::validate::{self, Level};
 use crate::emulation::zipread::tests::write_zip;
+use crate::test_support::current_theme;
 use crate::theme::*;
 use egui::{Rect, pos2, vec2};
 
@@ -25,7 +26,7 @@ fn every_builtin_theme_duplicated_and_saved_reads_back_the_same() {
         assert_eq!(doc.file.theme.author, "Me");
         // Opening and saving without changes: the same theme.
         let text = doc.text().unwrap();
-        files::save(&doc.dir, &text).unwrap();
+        files::save(doc.dir(), &text).unwrap();
         let again = Doc::open(&k, dir.path().join(&k)).unwrap();
         assert_eq!(again.file, doc.file, "{key}");
         assert!(!again.dirty());
@@ -48,10 +49,11 @@ fn a_user_theme_is_copied_with_its_files_but_not_its_download_record() {
     std::fs::write(src.join(crate::theme::catalog::RECORD), "index = 1").unwrap();
     std::fs::write(src.join("playnite-options.toml"), "x").unwrap();
     std::fs::write(src.join("playnite-import.toml"), "playnite_id = \"Orig_1\"\n").unwrap();
+    crate::test_support::write_file(&src.join("playnite-source/theme.yaml"), b"Name: Orig\n");
     let k = files::create(dir.path(), &Template::Folder(src.clone()), "Mine", "").unwrap();
     let new = dir.path().join(&k);
     assert!(new.join("pictures/bg.png").is_file());
-    for name in [crate::theme::catalog::RECORD, "playnite-options.toml", "playnite-import.toml"] {
+    for name in ["install.toml", "playnite-options.toml", "playnite-import.toml", "playnite-source"] {
         assert!(!new.join(name).exists(), "{name}");
     }
     let t = ThemeFile::parse(&std::fs::read_to_string(new.join("theme.toml")).unwrap()).unwrap();
@@ -67,12 +69,12 @@ fn a_theme_too_large_to_open_again_is_never_written() {
     let dir = themes_dir();
     let src = dir.path().join("shared");
     std::fs::create_dir_all(&src).unwrap();
+    // Each text is under the longest one a theme may hold.
+    let notes = format!("[[games.elements]]\ntype = \"text\"\ntext = \"{}\"\n", "x".repeat(60_000)).repeat(50);
+    let patch: String = (0..17).map(|i| format!("k{i} = \"{}\"\n", "y".repeat(60_000))).collect();
     let text = format!(
-        "[theme]\nname = \"Shared\"\n[[games.elements]]\ntype = \"text\"\nid = \"note\"\ntext = \"{}\"\n\
-         {}[variants.Big.games.title]\ntext = \"{}\"\n",
-        "x".repeat(3_000_000),
+        "[theme]\nname = \"Shared\"\n{notes}{}[variants.Big.games.title]\n{patch}",
         "[[games.elements]]\ntype = \"text\"\nname = \"title\"\n".repeat(2),
-        "y".repeat(1_000_000)
     );
     assert!((text.len() as u64) < crate::theme::load::THEME_FILE_LIMIT);
     std::fs::write(src.join("theme.toml"), &text).unwrap();
@@ -81,8 +83,77 @@ fn a_theme_too_large_to_open_again_is_never_written() {
     let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left, ["shared"]);
     let doc = Doc::open("shared", src.clone()).unwrap();
-    assert!(files::save(&doc.dir, &doc.text().unwrap()).is_err());
+    assert!(files::save(doc.dir(), &doc.text().unwrap()).is_err());
     assert_eq!(std::fs::read_to_string(src.join("theme.toml")).unwrap(), text);
+}
+
+#[test]
+fn a_save_just_over_the_limit_says_it_is_more_than_the_most() {
+    let dir = themes_dir();
+    let e = files::save(dir.path(), &"x".repeat(4_194_305)).unwrap_err().to_string();
+    assert!(e.contains("would be more than 4.0 MB") && e.contains("the most is 4.0 MB"), "{e}");
+    let e = files::save(dir.path(), &"x".repeat(5 << 20)).unwrap_err().to_string();
+    assert!(e.contains("would be 5.0 MB"), "{e}");
+}
+
+#[test]
+fn a_value_that_cant_be_read_is_a_note_and_on_the_check_page() {
+    let d = Doc::new(
+        "t".into(),
+        "/tmp/nowhere".into(),
+        "[[games.elements]]\ntype = \"stack\"\nid = \"row\"\ngap = \"wide\"\n",
+    )
+    .unwrap();
+    assert_eq!(d.file.notes().iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), ["[games] row.gap"]);
+    let found = validate::check(&d.file, None);
+    assert_eq!(found.iter().filter(|f| f.text.contains("“gap” can't be read")).count(), 1, "{found:?}");
+    let d = Doc::new(
+        "t".into(),
+        "/tmp/nowhere".into(),
+        "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\ncolumns = \"fit\"\n",
+    )
+    .unwrap();
+    let found = validate::check(&d.file, None);
+    assert!(
+        found.iter().any(|f| f.text.starts_with("[games] g.columns: kept in the file, and drawn by a later version")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_value_a_text_style_cant_read_is_on_the_check_page_with_its_element() {
+    let src = "[[games.elements]]\ntype = \"stack\"\nid = \"s\"\n\
+               [[games.elements.children]]\ntype = \"text\"\nid = \"t\"\nstyle = { font_size = \"big\" }\n\
+               [[games.elements]]\ntype = \"grid\"\nid = \"g\"\nitem_text_style = { shadow = { spread = 0.01 } }\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let line = |key: &str| found.iter().find(|f| f.text.contains(&format!("“{key}” can't be read")));
+    let size = line("style.font_size").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(size.level, Level::Warning);
+    assert_eq!(size.at, Some((ViewKind::Games, ElPath::top(0).child(ops::Nest::Children, 0))));
+    let spread = line("item_text_style.shadow").unwrap_or_else(|| panic!("{found:#?}"));
+    assert!(spread.text.contains("no spread"), "{}", spread.text);
+    assert_eq!(spread.at, Some((ViewKind::Games, ElPath::top(1))));
+}
+
+#[test]
+fn the_check_page_says_why_a_desktop_part_cant_be_used() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nopacity = \"x\"\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let line = found.iter().find(|f| f.text.starts_with("[desktop.views.tile] can't be read (“opacity” on a rect"));
+    assert_eq!(line.map(|f| f.level), Some(Level::Warning), "{found:#?}");
+}
+
+#[test]
+fn the_check_page_lists_what_a_desktop_parts_element_cant_read_or_use() {
+    let src = "[[desktop.views.topbar.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n\
+               style = { color = 9 }\nbogus = 1\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let level = |start: &str| found.iter().find(|f| f.text.starts_with(start)).map(|f| f.level);
+    assert_eq!(level("[desktop.views.topbar] t: “style.color” can't be read ("), Some(Level::Warning), "{found:#?}");
+    assert_eq!(level("[desktop.views.topbar] t has settings Lodestar doesn't use: bogus"), Some(Level::Note));
 }
 
 #[test]
@@ -201,13 +272,12 @@ fn every_kind_of_element_starts_valid_and_survives_a_save() {
 fn reordering_changes_only_the_moved_element() {
     let el = |name: &str, z: f32| Element::Rect {
         common: Common { name: name.into(), z, ..Default::default() },
-        color: Color::BLACK,
-        corner_radius: 0.0,
+        color: Brush::solid(Color::BLACK),
         border_color: None,
-        border_width: 0.0,
-        gradient: None,
+        border_width: Sides::default(),
         fill: None,
         track: None,
+        shadow: None,
     };
     let names =
         |els: &[Element]| ops::draw_order(els).into_iter().map(|i| els[i].common().name.clone()).collect::<Vec<_>>();
@@ -249,9 +319,8 @@ fn duplicate_delete_and_nested_parts() {
 
     // A copy made inside an item template needs an id free in the template, which is a scope
     // of its own: `title_copy` is taken there, while the view around it knows nothing of it.
-    let src = r##"
-[theme]
-format = 2
+    let src = current_theme(
+        r##"
 [[games.elements]]
 type = "grid"
 id = "grid"
@@ -264,8 +333,9 @@ name = "Title"
 type = "text"
 id = "title_copy"
 name = "Spare"
-"##;
-    let mut view = ThemeFile::parse(src).unwrap().games;
+"##,
+    );
+    let mut view = ThemeFile::parse(&src).unwrap().games;
     let p = ElPath::top(0).child(ops::Nest::Items, 0);
     let np = ops::duplicate(&mut view.elements, &p).unwrap();
     let copy = ops::get(&view.elements, &np).unwrap().common();
@@ -274,9 +344,8 @@ name = "Spare"
 
     // The parts inside a copied group share the screen's scope with the originals, so they get
     // new ids too; an item template inside is a scope of its own and keeps its ids.
-    let src = r##"
-[theme]
-format = 2
+    let src = current_theme(
+        r##"
 [[games.elements]]
 type = "stack"
 id = "info"
@@ -301,8 +370,9 @@ name = "Shots"
 type = "text"
 id = "caption"
 name = "Caption"
-"##;
-    let mut view = ThemeFile::parse(src).unwrap().games;
+"##,
+    );
+    let mut view = ThemeFile::parse(&src).unwrap().games;
     // Boxes are for desktop views, so this one is made the way the creator holds it.
     let genres = "type = \"box\"\nid = \"genres\"\nname = \"Genres\"\nrepeat = \"{game.genres}\"\n\
                   [[children]]\ntype = \"text\"\nid = \"title\"\nname = \"Chip\"\n";
@@ -374,7 +444,7 @@ size = [1.0, 0.7]
     let lost = ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
         e.common_mut().pos[1] = 0.2;
         if let Element::Text { style, .. } = e {
-            style.font_size = 0.08;
+            style.font_size.set(0.08);
         }
     })
     .unwrap();
@@ -388,7 +458,7 @@ size = [1.0, 0.7]
     let p = crate::theme::render::prepare_view_for(&f, ViewKind::Games.into(), None, Some("Big"), None).unwrap();
     assert_eq!(p.view.elements[0].common().pos, [0.1, 0.2]);
     // Editing again builds on the variant's version.
-    ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity = 0.5).unwrap();
+    ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| e.common_mut().opacity.set(0.5)).unwrap();
     assert_eq!(f.variants["Big"].games["title"].len(), 3);
     // An element without an id is given one for its patch.
     ops::edit_in_layer(&mut f, &Layer::Aspect("4:3".into()), ViewKind::Games, &ElPath::top(1), |e| {
@@ -437,6 +507,94 @@ fn a_picture_is_copied_into_the_theme_folder() {
     let font = dir.path().join("Nice.ttf");
     std::fs::write(&font, b"font").unwrap();
     assert!(files::bring_in(&theme, &font, Asset::Font).unwrap().starts_with("fonts/nice-"));
+}
+
+#[test]
+fn files_the_creator_writes_are_in_the_themes_index_at_once() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"");
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let ctx = egui::Context::default();
+    let mut dlg = super::CreatorDlg::new();
+    dlg.doc = Some(Doc::open("t", theme.clone()).unwrap());
+    let indexed = |dlg: &super::CreatorDlg| {
+        Theme::new("t", ThemeFile::default(), Some(dlg.doc.as_ref().unwrap().folder().clone()))
+    };
+    for f in ["fonts/a.ttf", "previews/shot.png", "consoles/card/ps2.png"] {
+        crate::test_support::write_file(&theme.join(f), b"x");
+    }
+    dlg.finished(
+        &ctx,
+        &mut st,
+        super::Done::Brought(super::AssetFor::Font("regular".into()), Ok("fonts/a.ttf".into())),
+    );
+    assert_eq!(indexed(&dlg).resolve("fonts/a.ttf"), Some(theme.join("fonts/a.ttf")));
+    dlg.finished(&ctx, &mut st, super::Done::Captured(Ok("previews/shot.png".into())));
+    assert!(indexed(&dlg).resolve("previews/shot.png").is_some());
+    let ok = vec![("sony_playstation2".to_string(), "consoles/card/ps2.png".to_string())];
+    dlg.finished(&ctx, &mut st, super::Done::ConsolePictures("card".into(), ok, vec![]));
+    let d = dlg.doc.as_ref().unwrap();
+    let t = Theme::new("t", d.file.clone(), Some(d.folder().clone()));
+    let own = &t.own_art()["sony_playstation2"];
+    assert_eq!(own.get(console_art::ArtKind::Card), Some(theme.join("consoles/card/ps2.png").as_path()));
+}
+
+#[test]
+fn the_check_page_tells_a_refused_path_from_a_missing_one() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("images/Logo.PNG"), b"x");
+    crate::test_support::write_file(&theme.join("images/bg.png"), b"x");
+    crate::test_support::write_file(&dir.path().join("elsewhere/out.png"), b"x");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere/out.png"), theme.join("images/out.png")).unwrap();
+    let image = |p: &str| format!("[[games.elements]]\ntype = \"image\"\npath = \"{p}\"\n");
+    let src: String = [
+        "../x.png",
+        "/etc/x.png",
+        "~/x.png",
+        "images/logo.png",
+        "images/gone.png",
+        "images/out.png",
+        "images/bg.png",
+        "./images/bg.png",
+    ]
+    .map(image)
+    .concat();
+    let found = validate::check(&ThemeFile::parse(&src).unwrap(), Some(&crate::theme::paths::ThemeFolder::open(theme)));
+    let says = |p: &str| -> Vec<&str> {
+        found.iter().filter(|f| f.text.contains(&format!("“{p}”"))).map(|f| f.text.as_str()).collect()
+    };
+    for p in ["../x.png", "/etc/x.png", "~/x.png"] {
+        assert!(matches!(&says(p)[..], [t] if t.contains("leaves the theme's folder")), "{p}: {found:?}");
+    }
+    assert!(matches!(&says("images/logo.png")[..], [t] if t.contains("it holds “images/Logo.PNG”")), "{found:?}");
+    assert!(
+        matches!(&says("images/gone.png")[..], [t] if t.ends_with("which isn't in the theme folder.")),
+        "{found:?}"
+    );
+    // A file the author sees in their file manager, which the index refuses: a link leading out.
+    assert!(
+        matches!(&says("images/out.png")[..], [t] if t.contains("is in the theme folder, but Lodestar doesn't use it")),
+        "{found:?}"
+    );
+    assert!(says("images/bg.png").is_empty() && says("./images/bg.png").is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_preview_pictures_come_from_the_themes_own_files() {
+    let dir = themes_dir();
+    let theme = dir.path().join("t");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"");
+    crate::test_support::write_file(&theme.join("previews/shot.png"), b"x");
+    crate::test_support::write_file(&dir.path().join("elsewhere/out.png"), b"x");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere/out.png"), theme.join("previews/out.png")).unwrap();
+    let doc = Doc::open("t", theme.clone()).unwrap();
+    let path = |p: &str| super::pages::preview_path(&doc, p);
+    assert_eq!(path("previews/shot.png"), Some(theme.join("previews/shot.png")));
+    for p in ["../shot.png", "/etc/x.png", "~/x.png", "previews/out.png", "previews/gone.png"] {
+        assert_eq!(path(p), None, "{p}");
+    }
 }
 
 #[test]
@@ -651,12 +809,14 @@ fn a_zip_added_to_a_themes_folder_lodestar_made_is_never_taken_for_an_import() {
                 ("row/theme.toml", b"[theme]\nname = \"Row\"\norigin = \"playnite\"\n", true),
                 ("row/playnite-import.toml", record.as_bytes(), true),
                 ("row/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+                ("row/install.toml", b"index = \"playnite\"\nid = \"Row_1\"\n", true),
+                ("row/playnite-source/theme.yaml", b"Id: Row_1\nName: Row\n", true),
             ],
         );
         let imp = super::zip::import(&zip, &themes).unwrap();
         // Only an older install may have themes away.
         assert_eq!(crate::theme::identities::take_away_notice(&themes), older);
-        for name in crate::theme::catalog::LODESTAR_RECORDS {
+        for name in ["install.toml", "playnite-import.toml", "playnite-options.toml", "playnite-source"] {
             assert!(!themes.join(&imp.key).join(name).exists(), "{name}");
         }
         list.refresh();
@@ -703,9 +863,15 @@ fn a_zip_added_while_the_themes_folder_is_away_never_takes_an_imports_grant() {
         &[
             ("aniki/theme.toml", b"[theme]\nname = \"aniki\"\norigin = \"playnite\"\n", true),
             ("aniki/playnite-import.toml", record.as_bytes(), true),
+            ("aniki/playnite-options.toml", b"[[options]]\nkey = \"x\"\neffect = true\n", true),
+            ("aniki/install.toml", b"index = \"playnite\"\nid = \"Aniki_1\"\n", true),
+            ("aniki/playnite-source/theme.yaml", b"Id: Aniki_1\nName: aniki\n", true),
         ],
     );
     assert_eq!(super::zip::import(&zip, &themes).unwrap().key, "aniki");
+    for name in ["install.toml", "playnite-import.toml", "playnite-options.toml", "playnite-source"] {
+        assert!(!themes.join("aniki").join(name).exists(), "{name}");
+    }
     m.refresh();
     let info = m.list().iter().find(|i| i.key == "aniki").unwrap();
     assert!(!info.imported, "{info:?}");
@@ -744,6 +910,31 @@ fn a_theme_exported_as_zip_imports_as_a_new_theme() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(left.iter().all(|n| !n.starts_with('.')), "{left:?}");
+}
+
+#[test]
+fn an_exported_theme_leaves_lodestars_own_records_out() {
+    let dir = themes_dir();
+    let k = files::create(dir.path(), &Template::Builtin("Shelf".into()), "Shared", "").unwrap();
+    let tdir = dir.path().join(&k);
+    for rel in [
+        "install.toml",
+        "playnite-import.toml",
+        "playnite-options.toml",
+        "playnite-source/theme.yaml",
+        "pictures/install.toml",
+    ] {
+        crate::test_support::write_file(&tdir.join(rel), b"x = 1\n");
+    }
+    let zip = dir.path().join("out.zip");
+    assert_eq!(super::zip::export(&tdir, &k, &zip).unwrap(), 2);
+    let mut names: Vec<String> =
+        crate::emulation::zipread::list_uncached(&zip).unwrap().into_iter().map(|e| e.name).collect();
+    names.sort();
+    // A file of that name deeper down is the theme's own.
+    assert_eq!(names, [format!("{k}/pictures/install.toml"), format!("{k}/theme.toml")]);
+    let toml = std::fs::metadata(tdir.join("theme.toml")).unwrap().len();
+    assert_eq!(super::zip::export_size(&tdir), (2, toml + 6));
 }
 
 #[test]
@@ -800,10 +991,8 @@ fn hostile_or_wrong_zips_are_refused_and_leave_nothing() {
 
 #[test]
 fn the_check_explains_problems_in_plain_words() {
-    let src = r##"
-[theme]
-name = ""
-format = 2
+    let src = current_theme(
+        r##"name = ""
 [games]
 [[games.elements]]
 type = "text"
@@ -821,10 +1010,11 @@ sparkle = 3
 opacity = 0.5
 [aspects.wide.games.t]
 opacity = 0.5
-"##;
-    let f = ThemeFile::parse(src).unwrap();
+"##,
+    );
+    let f = ThemeFile::parse(&src).unwrap();
     let dir = themes_dir();
-    let found = validate::check(&f, Some(dir.path()));
+    let found = validate::check(&f, Some(&crate::theme::paths::ThemeFolder::open(dir.path().to_path_buf())));
     let texts: Vec<&str> = found.iter().map(|x| x.text.as_str()).collect();
     let has = |s: &str| texts.iter().any(|t| t.contains(s));
     assert!(has("needs a name"), "{texts:#?}");
@@ -890,13 +1080,25 @@ fn sharing_details_are_checked_and_suggested() {
 }
 
 #[test]
-fn a_light_scheme_recolours_a_dark_theme() {
+fn a_light_scheme_recolours_what_a_theme_takes_from_its_palette() {
     let (_, src) = builtin::SOURCES[0];
     let mut f = ThemeFile::parse(src).unwrap();
     f.color_schemes.insert("light".into(), super::pages::light_scheme(&f.palette));
+    // A key that names a palette entry follows the scheme; a colour written out stays.
+    let rect = ThemeFile::parse("[[games.elements]]\ntype = \"rect\"\ncolor = \"@surface\"\n").unwrap();
+    f.games.elements.push(rect.games.elements[0].clone());
+    // The element came from a file of its own, so this theme is filled again (as the creator's
+    // every change is) before its colours mean anything here.
+    crate::theme::fill::load(&mut f);
     let l = f.with_color_scheme("light");
     assert!(!l.palette.dark);
-    assert_ne!(l.games, f.games, "element colours that were palette colours follow");
+    assert_ne!(l.palette.surface, f.palette.surface);
+    let paint = |f: &ThemeFile| match f.games.elements.last().expect("the rect") {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&l), l.palette.surface);
+    assert_eq!(paint(&f), f.palette.surface);
     assert_eq!(ThemeFile::parse(&f.to_theme_toml(None).unwrap()).unwrap(), f);
 }
 
@@ -935,7 +1137,7 @@ fn a_value_that_cant_be_read_follows_its_element_through_moves_copies_and_undo()
     // Editing the key writes the new value; the Check page named it before.
     assert!(validate::check(&d.file, None).iter().any(|f| f.text.contains("“gap” can't be read")));
     assert!(d.change("Gap", |f| if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
-        *gap = 0.01;
+        gap.set(0.01);
     }));
     assert_eq!(gap_of(&d, "row1").as_deref(), Some("0.01"));
 }
@@ -998,4 +1200,383 @@ visible_if = "{collection.key} == all"
     let unknown: Vec<_> = found.iter().filter(|x| x.text.contains("can't be read")).collect();
     assert_eq!(unknown.len(), 1, "{found:#?}");
     assert_eq!(unknown[0].at.as_ref().map(|(_, p)| p.clone()), Some(ElPath::top(0).child(ops::Nest::Children, 0)));
+}
+
+#[test]
+fn a_reference_follows_the_palette_until_the_author_types_a_value_in() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 12\n\
+               [[games.elements]]\ntype = \"stack\"\nid = \"row\"\nbackground = \"@accent\"\ngap = \"@gap\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@accent\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let back = |d: &Doc| -> toml::Table { toml::from_str(&d.text().unwrap()).unwrap() };
+    let paint = |d: &Doc, i: usize| match &d.file.games.elements[i] {
+        Element::Stack { background: Some(b), .. } | Element::Rect { color: b, .. } => b.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&d, 0), Color::parse("#4c8dff").unwrap());
+
+    // A palette edit reaches every key that names the entry, in the model and in the file.
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    assert_eq!((paint(&d, 0), paint(&d, 1)), (Color::parse("#ff8a3d").unwrap(), Color::parse("#ff8a3d").unwrap()));
+    assert_eq!(back(&d)["games"]["elements"][0]["background"].as_str(), Some("@accent"), "still follows it");
+
+    // Picking a swatch links a key; the fill after the change gives it the entry's value.
+    assert!(d.change("Pick", |f| {
+        let palette = f.palette.clone();
+        if let Element::Rect { border_color, .. } = &mut f.games.elements[1] {
+            let mut c = crate::theme::Ref::new(Color::WHITE);
+            assert!(super::widgets::apply_colour(&mut c, Color::WHITE, Some("accent"), &palette));
+            *border_color = Some(c);
+        }
+    }));
+    let Element::Rect { border_color, .. } = &d.file.games.elements[1] else { panic!() };
+    assert_eq!(border_color.as_ref().map(crate::theme::Ref::get), Color::parse("#ff8a3d"));
+
+    // Typing a colour into a key that followed the palette unlinks it: the value is the typed
+    // one, the name is gone, and the file holds the colour. Typed through the colour field's
+    // own ending, which keeps the name for the fill to find the edit.
+    assert!(d.change("Colour", |f| {
+        let palette = f.palette.clone();
+        let Element::Rect { color: crate::theme::Brush::Solid(c), .. } = &mut f.games.elements[1] else { panic!() };
+        assert!(super::widgets::apply_colour(c, Color::parse("#112233").unwrap(), None, &palette));
+    }));
+    assert_eq!(back(&d)["games"]["elements"][1]["color"].as_str(), Some("#112233"));
+    assert!(d.file.references().iter().all(|(key, _)| key != "[games] bar.color"), "{:?}", d.file.references());
+
+    // A number is the same: typing one in unlinks it, and the one that wasn't touched stays.
+    assert!(d.change("Gap", |f| {
+        if let Element::Stack { gap, .. } = &mut f.games.elements[0] {
+            gap.set(0.05);
+        }
+    }));
+    assert_eq!(back(&d)["games"]["elements"][0]["gap"].as_float(), Some(0.05));
+    assert_eq!(
+        d.file.references(),
+        [
+            ("[games] row.background".to_string(), "accent".to_string()),
+            ("[games] bar.border_color".into(), "accent".into())
+        ]
+    );
+
+    // A reference goes through a move, a copy and an undo with its element.
+    assert!(d.change("Move", |f| f.games.elements.swap(0, 1)));
+    assert!(d.change("Copy", |f| {
+        let mut c = f.games.elements[1].clone();
+        c.common_mut().id = "row2".into();
+        f.games.elements.push(c);
+    }));
+    assert_eq!(back(&d)["games"]["elements"][2]["background"].as_str(), Some("@accent"));
+    assert!(d.undo() && d.undo());
+    assert_eq!(back(&d)["games"]["elements"][0]["background"].as_str(), Some("@accent"));
+}
+
+#[test]
+fn picking_a_palette_colour_makes_a_colour_follow_it() {
+    // A colour as a 0.18 creator theme wrote it: the accent's value, typed out.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"glass\"\ncolor = \"#ffffff80\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let pick = |d: &mut Doc, i: usize| {
+        assert!(d.change("Pick", |f| {
+            let palette = f.palette.clone();
+            let Element::Rect { color: Brush::Solid(c), .. } = &mut f.games.elements[i] else { panic!() };
+            // What the colour field does when Accent is picked from its menu.
+            assert!(super::widgets::apply_colour(c, c.get(), Some("accent"), &palette));
+        }));
+    };
+    pick(&mut d, 0);
+    pick(&mut d, 1);
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\""), "{text}");
+    // A colour that wasn't opaque keeps its own transparency.
+    assert!(text.contains("color = \"@accent/80\""), "{text}");
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    let paint = |d: &Doc, i: usize| match &d.file.games.elements[i] {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(paint(&d, 0), Color::parse("#ff8a3d").unwrap());
+    assert_eq!(paint(&d, 1), Color::parse("#ff8a3d80").unwrap());
+}
+
+#[test]
+fn picking_a_palette_colour_over_a_name_the_palette_hasnt_got_draws_it() {
+    // A typo the Check page names; the author picks Accent from the colour field's menu.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"glass\"\ncolor = \"@acent/80\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    for i in 0..2 {
+        assert!(d.change("Pick", |f| {
+            let palette = f.palette.clone();
+            let Element::Rect { color: Brush::Solid(c), .. } = &mut f.games.elements[i] else { panic!() };
+            assert!(super::widgets::apply_colour(c, c.get(), Some("accent"), &palette));
+        }));
+    }
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\"\n") && text.contains("color = \"@accent/80\""), "{text}");
+    let paint = |i: usize| match &d.file.games.elements[i] {
+        Element::Rect { color, .. } => color.average(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!((paint(0), paint(1)), (Color::parse("#4c8dff").unwrap(), Color::parse("#4c8dff80").unwrap()));
+}
+
+#[test]
+fn an_optional_fill_shows_the_palette_colour_it_follows() {
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\nbackground = \"@accent/80\"\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"sub\"\ntext = \"y\"\n\
+               background = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]] }\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let fill = |i: usize| match &d.file.games.elements[i] {
+        Element::Text { background: Some(b), .. } => b.clone(),
+        e => panic!("{e:?}"),
+    };
+    // The field names the entry, and holds the colour drawn.
+    let solid = super::widgets::brush_colour(&fill(0));
+    assert_eq!(solid.name(), Some("accent"));
+    assert_eq!(solid.get(), Color::parse("#4c8dff80").unwrap());
+    // Handed back unchanged, it is the fill the theme has, name and all.
+    assert_eq!(Brush::Solid(solid), fill(0));
+    // A gradient is shown as its average, which follows nothing.
+    let average = super::widgets::brush_colour(&fill(1));
+    assert_eq!((average.name(), average.get()), (None, fill(1).average()));
+}
+
+#[test]
+fn a_two_colour_gradient_keeps_the_palette_colours_it_follows() {
+    let src = "[palette]\naccent = \"#4c8dff\"\nbackground = \"#101010\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\n\
+               color = { stops = [[\"@accent\", 0.0], [\"#000000\", 1.0]] }\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    // The gradient's editor: one colour picked from the palette, the other left alone.
+    assert!(d.change("Pick", |f| {
+        let palette = f.palette.clone();
+        let Element::Rect { color: Brush::Gradient(g), .. } = &mut f.games.elements[0] else { panic!() };
+        super::widgets::edit_two_stops(g, |[_, b], horizontal| {
+            *horizontal = true;
+            super::widgets::apply_colour(b, b.get(), Some("background"), &palette)
+        });
+    }));
+    let text = d.text().unwrap();
+    assert!(text.contains("[\"@accent\", 0.0]") && text.contains("[\"@background\", 1.0]"), "{text}");
+    assert!(d.change("Accent", |f| f.palette.accent = Color::parse("#ff8a3d").unwrap()));
+    let Element::Rect { color: Brush::Gradient(g), .. } = &d.file.games.elements[0] else { panic!() };
+    assert_eq!(g.two_colours(), Some(([Color::parse("#ff8a3d").unwrap(), Color::parse("#101010").unwrap()], true)));
+}
+
+#[test]
+fn a_value_typed_into_a_palette_reference_is_kept_in_every_layer() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 0.02\n\
+               [[games.elements]]\ntype = \"text\"\nid = \"title\"\ntext = \"x\"\n\
+               background = \"@accent\"\npadding = \"@gap\"\nstyle = { color = \"@accent\", font_size = \"@gap\" }\n";
+    let accent = Color::parse("#4c8dff").unwrap();
+    let red = Color::parse("#ff0000").unwrap();
+    for layer in [Layer::Aspect("16:10".into()), Layer::Variant("Big".into()), Layer::Console("steam".into())] {
+        let mut f = ThemeFile::parse(src).unwrap();
+        let base = f.games.clone();
+        // Typed the way the inspector's fields type: the value changes, the name is still there.
+        ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
+            if let Element::Text { style, .. } = e {
+                style.color.set(red);
+                style.font_size.set(0.05);
+            }
+        })
+        .unwrap();
+        assert_eq!(f.games, base, "{layer:?}: the theme's own element is untouched");
+        let patch = ops::tables(layer.set(&f).unwrap(), ViewKind::Games)["title"].clone();
+        let style = patch["style"].as_table().expect("the edit is the layer's");
+        assert_eq!(style["color"].as_str(), Some("#ff0000"), "{layer:?}: {patch:?}");
+        assert_eq!(style["font_size"].as_float().map(|v| v as f32), Some(0.05), "{layer:?}: {patch:?}");
+        assert_eq!(patch.len(), 1, "{layer:?}: only what was typed: {patch:?}");
+
+        // Under that patch the element still draws its other references' values, and an edit of
+        // something else leaves them following the palette.
+        ops::edit_in_layer(&mut f, &layer, ViewKind::Games, &ElPath::top(0), |e| {
+            let Element::Text { style, background, .. } = &*e else { panic!("{e:?}") };
+            assert_eq!(style.color.get(), red);
+            assert_eq!(background.as_ref().map(Brush::average), Some(accent), "{layer:?}");
+            assert_eq!(e.common().padding.as_ref().map(|p| p.left.get()), Some(0.02), "{layer:?}");
+            e.common_mut().opacity.set(0.5);
+        })
+        .unwrap();
+        let patch = &ops::tables(layer.set(&f).unwrap(), ViewKind::Games)["title"];
+        assert!(!patch.contains_key("background") && !patch.contains_key("padding"), "{layer:?}: {patch:?}");
+        assert_eq!(patch["opacity"].as_float(), Some(0.5));
+
+        // The inspector and the element list show the element as the layer draws it.
+        let shown = ops::shown_in_layer(&f, &layer, ViewKind::Games, &f.games.elements[0]);
+        let Element::Text { style, background, common, .. } = &shown else { panic!("{shown:?}") };
+        assert_eq!((style.color.get(), common.opacity.get()), (red, 0.5), "{layer:?}");
+        assert_eq!(background.as_ref().map(Brush::average), Some(accent), "{layer:?}");
+        assert_eq!(common.padding.as_ref().map(|p| p.left.get()), Some(0.02), "{layer:?}");
+        assert_eq!(ops::shown_in_layer(&f, &Layer::Base, ViewKind::Games, &f.games.elements[0]), f.games.elements[0]);
+    }
+}
+
+#[test]
+fn a_value_typed_into_a_name_the_palette_hasnt_got_is_kept() {
+    // A typo: no fill gives either key a value, and the author types one in.
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\nopacity = \"@fade\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert!(d.change("Type", |f| {
+        let Element::Rect { color: Brush::Solid(c), common, .. } = &mut f.games.elements[0] else { panic!() };
+        c.set(Color::parse("#ff0000").unwrap());
+        common.opacity.set(0.5);
+    }));
+    assert!(d.file.references().is_empty(), "{:?}", d.file.references());
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"#ff0000\"") && text.contains("opacity = 0.5"), "{text}");
+    // The normal writer wrote it: it reads back as the model it was written from.
+    assert_eq!(ThemeFile::parse(&text).unwrap(), d.file);
+    // An unrelated change leaves an unknown name alone: it holds nothing, and nothing was typed.
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    assert!(d.text().unwrap().contains("color = \"@acent\""));
+}
+
+#[test]
+fn the_check_page_names_the_palette_names_the_theme_holds_now() {
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@acent\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bg\"\ncolor = \"#000000\"\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    // What the Check page lists, through the list it shows (kept between changes).
+    let mut page = super::preview::Preview::default();
+    let mut unknown = |d: &Doc| -> Vec<String> {
+        page.findings(d).iter().map(|f| f.text.clone()).filter(|t| t.contains("[palette] hasn't got")).collect()
+    };
+    assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
+    assert!(unknown(&d)[0].contains("acent"));
+    // Fixed in the raw pane: the name follows the entry, and the Check page stops naming it.
+    let fix = |d: &mut Doc, i: usize, name: &str| {
+        let name = name.to_string();
+        assert!(d.change("Raw", move |f| {
+            let Element::Rect { color, .. } = &mut f.games.elements[i] else { panic!() };
+            *color = Brush::Solid(Ref::named(name, None));
+        }));
+    };
+    fix(&mut d, 0, "accent");
+    assert!(unknown(&d).is_empty(), "{:?}", unknown(&d));
+    // A name mistyped after opening is named too.
+    fix(&mut d, 1, "backgroud");
+    assert_eq!(unknown(&d).len(), 1, "{:?}", unknown(&d));
+    assert!(unknown(&d)[0].contains("backgroud"));
+    // Undo and redo show the theme each step puts back.
+    assert!(d.undo());
+    assert!(unknown(&d).is_empty(), "{:?}", unknown(&d));
+    assert!(d.undo());
+    assert!(unknown(&d)[0].contains("acent"), "{:?}", unknown(&d));
+    assert!(d.redo() && d.redo());
+    assert!(unknown(&d)[0].contains("backgroud"), "{:?}", unknown(&d));
+}
+
+#[test]
+fn the_check_page_says_what_a_palette_name_it_cant_use_draws() {
+    let src = "[palette]\naccent = \"#4c8dff\"\ngap = 0.02\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@gap\"\nopacity = \"@accent\"\n\
+               padding = \"@nope\"\nborder_color = \"@nope\"\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found: Vec<String> =
+        validate::check_doc(&d).into_iter().map(|f| f.text).filter(|t| t.contains("[palette]")).collect();
+    assert_eq!(
+        found,
+        [
+            "[games] bar.opacity names “accent”, a colour in the theme's [palette], where a number is needed: \
+             0 is used for it.",
+            "[games] bar.padding names “nope”, which the theme's [palette] hasn't got: 0 is used for it.",
+            "[games] bar.color names “gap”, a number in the theme's [palette], where a colour is needed: \
+             nothing is drawn in that colour.",
+            "[games] bar.border_color names “nope”, which the theme's [palette] hasn't got: \
+             nothing is drawn in that colour.",
+        ]
+    );
+}
+
+#[test]
+fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
+    use crate::theme::model::limits::NOTES;
+    // Each element has a value it can't read, one opening held to its range and a name the
+    // fill can't find: the page lists the first of them, the problems first, and one line
+    // counts the rest.
+    let el = "{ type = \"rect\", z = \"top\", blur = 1e9, padding = \"@a\" },\n";
+    let src = format!("[games]\nelements = [\n{}]\n", el.repeat(5_000));
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let more = |d: &Doc| -> Vec<String> {
+        validate::check_doc(d).into_iter().map(|f| f.text).filter(|t| t.contains("more notes")).collect()
+    };
+    let found = validate::check_doc(&d);
+    assert!(found.len() <= NOTES + 1 + 5, "{}", found.len());
+    assert_eq!(found.iter().filter(|f| f.level == Level::Problem && f.text.contains("“a”")).count(), NOTES);
+    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), 0);
+    assert_eq!(
+        more(&d),
+        [format!("…and {} more notes, not listed here: fix the ones above and check again.", 15_000 - NOTES)]
+    );
+    // A change keeps the fill's notes to the same count.
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    assert_eq!(d.filled.len(), NOTES + 1);
+}
+
+#[test]
+fn the_line_counting_the_notes_left_out_is_the_last_on_the_check_page() {
+    let el = "{ type = \"rect\", z = \"top\" },\n";
+    let src = format!("[games]\nelements = [\n{}{{ type = \"rect\", opacity = 0.0 }}]\n", el.repeat(1_200));
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    assert!(found.iter().any(|f| f.level == Level::Note && f.text.contains("fully transparent")), "{found:#?}");
+    assert!(found.last().is_some_and(|f| f.text.starts_with("…and 200 more notes")), "{:#?}", found.last());
+}
+
+#[test]
+fn a_problem_past_a_thousand_warnings_is_still_on_the_check_page() {
+    use crate::theme::model::limits::NOTES;
+    let el = "{ type = \"rect\", z = \"top\" },\n";
+    let src = format!(
+        "[games]\nelements = [\n{}{{ type = \"rect\", id = \"last\", color = \"@nope\" }}]\n",
+        el.repeat(1_200)
+    );
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    let nope: Vec<&validate::Finding> = found.iter().filter(|f| f.text.contains("“nope”")).collect();
+    assert_eq!(nope.len(), 1, "{:#?}", &found[..5]);
+    assert_eq!(nope[0].level, Level::Problem);
+    // It took a warning's place: the page lists as many lines, and counts one more.
+    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), NOTES - 1);
+    assert!(found.iter().any(|f| f.text.starts_with("…and 201 more notes")), "{:#?}", found.last());
+}
+
+#[test]
+fn a_problem_past_a_thousand_numbers_held_to_their_range_is_still_on_the_check_page() {
+    let el = "{ type = \"rect\", blur = \"@big\" },\n";
+    let src = format!(
+        "[palette]\nbig = 5.0\n[games]\nelements = [\n{}{{ type = \"rect\", id = \"last\", color = \"@nope\" }}]\n",
+        el.repeat(1_200)
+    );
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    let nope: Vec<&validate::Finding> = found.iter().filter(|f| f.text.contains("“nope”")).collect();
+    assert_eq!(nope.len(), 1, "{:#?}", &found[..5]);
+    assert_eq!(nope[0].level, Level::Problem);
+    assert!(found.iter().any(|f| f.text.starts_with("…and 201 more notes")), "{:#?}", found.last());
+}
+
+#[test]
+fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
+    // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
+    // edit at the next fill, or the save would take the writer's fallback (write.rs).
+    let src = "[palette]\naccent = \"#4c8dff\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@accent\"\nopacity = nan\n";
+    let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    assert_eq!(d.file.games.elements[0].common().opacity.get(), 1.0);
+    assert!(d.change("Name", |f| f.theme.name = "B".into()));
+    let text = d.text().unwrap();
+    assert!(text.contains("color = \"@accent\""), "{text}");
+    assert!(!text.contains("opacity"), "{text}");
+    // The normal writer wrote it: it reads back as the model it was written from.
+    assert_eq!(crate::theme::ThemeFile::parse(&text).unwrap(), d.file);
 }

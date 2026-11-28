@@ -561,15 +561,16 @@ opacity = 0.5
 
     #[test]
     fn a_newer_formats_file_is_saved_tidy_and_keeps_its_marker() {
-        let src = newer_file("3");
+        let newer = super::super::FORMAT + 1;
+        let src = newer_file(&newer.to_string());
         let raw: Table = toml::from_str(&src).unwrap();
         let t = ThemeFile::parse(&src).unwrap();
-        assert_eq!(t.theme.format, 3);
+        assert_eq!(t.theme.format, newer);
         let text = t.to_theme_toml(Some(&raw)).unwrap();
         // The tidy form, not the serializer's fallback.
         assert!(!text.contains("rotation = "), "{text}");
         let back: Table = toml::from_str(&text).unwrap();
-        assert_eq!(back["theme"]["format"].as_integer(), Some(3), "the newer format is kept: {text}");
+        assert_eq!(back["theme"]["format"].as_integer(), Some(newer.into()), "the newer format is kept: {text}");
         assert_eq!(back["palette"]["glow"].as_str(), Some("#00ff00"), "{text}");
         assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
         assert_eq!(ThemeFile::parse(&text).unwrap(), t);
@@ -586,7 +587,7 @@ opacity = 0.5
             let text = t.to_theme_toml(Some(&raw)).unwrap();
             assert!(!text.contains("rotation = "), "{text}");
             let back: Table = toml::from_str(&text).unwrap();
-            assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
+            assert_eq!(back["theme"]["format"].as_integer(), Some(super::super::FORMAT.into()), "{text}");
             assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
         }
     }
@@ -605,7 +606,7 @@ opacity = 0.5
         assert!(text.contains("rotation = "), "the last resort: {text}");
         let back: Table = toml::from_str(&text).unwrap();
         assert_eq!(back["future_section"]["a"].as_integer(), Some(1), "{text}");
-        assert_eq!(back["theme"]["format"].as_integer(), Some(2), "{text}");
+        assert_eq!(back["theme"]["format"].as_integer(), Some(super::super::FORMAT.into()), "{text}");
     }
 
     #[test]

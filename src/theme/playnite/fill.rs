@@ -238,11 +238,14 @@ fn floats(v: &[f32]) -> Value {
 
 /// Paint a rect / image table with a brush: `color` (solid or average), a two-colour
 /// `gradient` along the nearest axis, and the full gradient (`gradient_stops`,
-/// `gradient_angle` / `gradient_radial`). Returns false for brushes a rect can't draw
-/// (pictures).
+/// `gradient_angle` / `gradient_radial`). The layout's own gradient goes first, its `color`
+/// with it when that holds one. Returns false for brushes a rect can't draw (pictures).
 pub(crate) fn paint(t: &mut Table, b: &LookBrush) -> bool {
     for k in ["gradient", "gradient_horizontal", "gradient_stops", "gradient_angle", "gradient_radial"] {
         t.remove(k);
+    }
+    if t.get("color").is_some_and(Value::is_table) {
+        t.remove("color");
     }
     match b {
         LookBrush::Solid { color } => {
@@ -462,23 +465,26 @@ pub(crate) fn controller(
     use super::report::Area;
     let all = crate::theme::builtin::all();
     let find = |k: &str| all.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, f)| f.clone());
-    let base = find(family.builtin()).or_else(|| find("Top Bar")).unwrap_or_else(|| all[0].1.clone());
-    let classic = find("Top Bar").unwrap_or_else(|| base.clone());
-    let file = controller_file(family, &base, &classic, inp);
-
-    let mut v: Value = toml::from_str(&file.to_toml()?)?;
-    let Value::Table(root) = &mut v else {
-        anyhow::bail!("theme isn't a table");
-    };
+    let base = plain(&find(family.builtin()).or_else(|| find("Top Bar")).unwrap_or_else(|| all[0].1.clone()));
+    let classic = find("Top Bar").map_or_else(|| base.clone(), |f| plain(&f));
+    let mut file = controller_file(family, &base, &classic, inp);
     // The layout's own colours → the theme's (details: from Top Bar's palette).
     let base_pairs = map::pairs(&base.palette, &inp.palette);
     let classic_pairs = map::pairs(&classic.palette, &inp.palette);
-    for k in VIEWS {
-        if let Some(view) = root.get_mut(k) {
+    for (k, view) in [("collections", Some(&mut file.collections)), ("games", Some(&mut file.games))]
+        .into_iter()
+        .chain([("details", file.details.as_mut()), ("home", file.home.as_mut())])
+    {
+        if let Some(view) = view {
             let pairs = if k == "details" && family != Family::Classic { &classic_pairs } else { &base_pairs };
-            map::recolor(view, pairs);
+            *view = recolored(view, pairs)?;
         }
     }
+
+    let mut v = base_table(&file)?;
+    let Value::Table(root) = &mut v else {
+        anyhow::bail!("theme isn't a table");
+    };
 
     let restyle = Restyle::new(family, look, inp);
     for k in VIEWS {
@@ -526,6 +532,31 @@ pub(crate) fn controller(
     Ok(v)
 }
 
+/// A built-in as the table an import is laid over, written by the theme writer: in the current
+/// format and the shortest form, so a key it leaves out has its default. Without the
+/// built-in's `[theme] id`: an import is never the built-in.
+fn base_table(file: &ThemeFile) -> anyhow::Result<Value> {
+    let mut file = file.clone();
+    file.theme.id.clear();
+    Ok(Value::Table(crate::theme::load::read_table(&file.to_theme_toml(None)?)?))
+}
+
+/// A built-in as the import's starting point: plain values, so that the import's own palette
+/// doesn't change what the built-in's layout draws (`fill::flatten`).
+fn plain(file: &ThemeFile) -> ThemeFile {
+    let mut file = file.clone();
+    crate::theme::fill::flatten(&mut file);
+    file
+}
+
+/// `view` with every colour that equals a colour of `pairs` replaced (`map::recolor`), the
+/// colours it holds by default included.
+fn recolored(view: &View, pairs: &[([u8; 3], Color)]) -> anyhow::Result<View> {
+    let mut v = Value::try_from(view)?;
+    map::recolor(&mut v, pairs);
+    Ok(v.try_into()?)
+}
+
 /// The layout family's built-in theme with the import's name, fonts, palette and sounds.
 fn controller_file(family: Family, base: &ThemeFile, classic: &ThemeFile, inp: &Inputs) -> ThemeFile {
     let mut file = base.clone();
@@ -534,7 +565,7 @@ fn controller_file(family: Family, base: &ThemeFile, classic: &ThemeFile, inp: &
     file.theme.version = inp.version.clone();
     file.theme.description = inp.description.clone();
     file.theme.origin = "playnite".into();
-    file.theme.controller = true;
+    file.theme.controller_mode = true;
     // Playnite Fullscreen opens on its game list (filter presets are a menu away): so does the
     // Classic grid of an import. (The built-in Top Bar keeps Lodestar's collections.)
     if family == Family::Classic {
@@ -662,10 +693,14 @@ impl<'a> Restyle<'a> {
         match name {
             "pn_background" => {
                 let b = if details { look.details.background.as_ref() } else { None }.or(look.main.background.as_ref());
-                if let Some(b) = b
-                    && paint(t, b)
-                {
-                    after.extend(split_axis(t, b));
+                if let Some(b) = b {
+                    if paint(t, b) {
+                        after.extend(split_axis(t, b));
+                    } else {
+                        // A picture (drawn by its own element) over the layout's background
+                        // colour, without the layout's gradient.
+                        t.insert("color".into(), hex(self.inp.palette.background.with_alpha(255)));
+                    }
                 }
             }
             "pn_topbar" if !details => match self.top {
@@ -938,18 +973,34 @@ fn game_picture(p: &super::look::BackgroundPicture) -> Table {
     t
 }
 
+/// The text style table `key` of an element table, made when the table leaves it out (its
+/// keys all at their defaults).
+fn style_mut<'t>(t: &'t mut Table, key: &str) -> Option<&'t mut Table> {
+    t.entry(key).or_insert_with(|| Value::Table(Table::new())).as_table_mut()
+}
+
+/// The text styles an element of `kind` has.
+fn style_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "text" | "textlist" | "datetime" | "rail" | "helpbar" => &["style"],
+        "carousel" | "grid" => &["item_text_style"],
+        "rows" => &["title_style", "item_text_style"],
+        _ => &[],
+    }
+}
+
 fn style_size(t: &mut Table, size: f32) {
-    if let Some(Value::Table(s)) = t.get_mut("style") {
+    if let Some(s) = style_mut(t, "style") {
         set_f(s, "font_size", size);
     }
 }
 
 fn scale_text(t: &mut Table, k: f32) {
-    for key in ["style", "item_text_style", "title_style"] {
-        if let Some(Value::Table(s)) = t.get_mut(key)
-            && let Some(v) = s.get("font_size").and_then(Value::as_float)
-        {
-            set_f(s, "font_size", v as f32 * k);
+    for key in style_keys(kind_of(t)) {
+        if let Some(s) = style_mut(t, key) {
+            let v =
+                s.get("font_size").and_then(Value::as_float).map_or(TextStyle::default().font_size.get(), |v| v as f32);
+            set_f(s, "font_size", v * k);
         }
     }
 }
@@ -1005,7 +1056,7 @@ pub(crate) fn item_look(t: &mut Table, item: &ItemLook, collections: bool) {
             if let Some(b) = c.background.as_ref().and_then(brush_value) {
                 t.insert("caption_background".into(), b);
             }
-            if let (Some(sz), Some(Value::Table(s))) = (c.font_size, t.get_mut("item_text_style")) {
+            if let (Some(sz), Some(s)) = (c.font_size, style_mut(t, "item_text_style")) {
                 set_f(s, "font_size", (sz / H).clamp(0.01, 0.05));
             }
         }
@@ -1026,18 +1077,18 @@ pub(crate) fn item_look(t: &mut Table, item: &ItemLook, collections: bool) {
 /// The desktop theme: Lodestar's layout with the theme's palette, fonts and desktop style.
 pub(crate) fn desktop(look: &PlayniteLook, inp: &Inputs, notes: &mut Notes) -> anyhow::Result<Value> {
     use super::report::Area;
-    let mut file = crate::theme::builtin::all().into_iter().next().map(|(_, f)| f).unwrap_or_default();
+    let mut file = crate::theme::builtin::all().into_iter().next().map_or_else(ThemeFile::default, |(_, f)| plain(&f));
     file.theme.name = inp.name.clone();
     file.theme.author = inp.author.clone();
     file.theme.version = inp.version.clone();
     file.theme.description = inp.description.clone();
     file.theme.origin = "playnite".into();
-    file.theme.controller = false;
+    file.theme.controller_mode = false;
     file.palette = inp.palette.clone();
     if let Some(f) = &inp.fonts {
         f.apply(&mut file.fonts);
     }
-    let mut v: Value = toml::from_str(&file.to_toml()?)?;
+    let mut v = base_table(&file)?;
     let Value::Table(root) = &mut v else {
         anyhow::bail!("theme isn't a table");
     };
@@ -1305,6 +1356,87 @@ mod tests {
         set_pair(&mut desc, "pos", [0.07, 0.485]);
         mid.apply(&mut desc, "pn_description");
         assert_eq!(desc.get("visible").and_then(Value::as_bool), Some(false));
+    }
+
+    #[test]
+    fn the_base_is_the_built_in_as_the_writer_writes_it_without_its_id() {
+        for (key, file) in crate::theme::builtin::all() {
+            if !["Top Bar", "Single Row", "Fullscreen", "Lodestar"].contains(&key) {
+                continue;
+            }
+            assert!(!file.theme.id.is_empty(), "{key}");
+            let Value::Table(t) = base_table(&file).unwrap() else { panic!("{key}") };
+            assert!(t["theme"].get("id").is_none(), "{key}");
+            assert_eq!(t["theme"]["format"].as_integer(), Some(FORMAT.into()), "{key}");
+            let mut unclaimed = file.clone();
+            unclaimed.theme.id.clear();
+            assert_eq!(ThemeFile::deserialize_table(&t).unwrap(), unclaimed, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_base_an_import_is_laid_over_holds_plain_values_only() {
+        for (key, file) in crate::theme::builtin::all() {
+            let base = plain(&file);
+            assert!(base.references().is_empty(), "{key}: {:?}", base.references());
+            let mut styles = 0;
+            base.each_element(&mut |place, e| {
+                for (k, style) in e.text_styles() {
+                    styles += 1;
+                    assert!(style.based_on.is_none(), "{key} {place}.{k}");
+                }
+            });
+            assert!(styles > 0, "{key}");
+            // A reference's value is what it drew: a flattened base draws as the built-in does.
+            let mut filled = file.clone();
+            crate::theme::fill::flatten(&mut filled);
+            assert_eq!(base, filled, "{key}");
+        }
+    }
+
+    #[test]
+    fn recolouring_reaches_the_colours_a_view_holds_by_default() {
+        // A text whose colour is the default white follows the layout's white (Single Row's
+        // selection) as one that writes it does: the writer leaves defaults out of the base.
+        let view: View = toml::from_str(
+            "[[elements]]\ntype = \"text\"\nid = \"a\"\n[[elements]]\ntype = \"text\"\nid = \"b\"\nstyle = { color = \"#ffffff80\" }\n",
+        )
+        .unwrap();
+        let red = Color::parse("#ff0000").unwrap();
+        let v = recolored(&view, &[([255, 255, 255], red)]).unwrap();
+        let colour = |i: usize| match &v.elements[i] {
+            Element::Text { style, .. } => style.color.get(),
+            e => panic!("{e:?}"),
+        };
+        assert_eq!((colour(0), colour(1)), (red, red.with_alpha(0x80)));
+    }
+
+    #[test]
+    fn text_sizes_scale_from_the_default_a_base_leaves_out() {
+        let mut t: Table = toml::from_str("type = \"rows\"\ntitle_style = { font_size = 0.05 }\n").unwrap();
+        scale_text(&mut t, 2.0);
+        let size = |k: &str| t[k]["font_size"].as_float().map(|v| v as f32);
+        assert_eq!((size("title_style"), size("item_text_style")), (Some(0.1), Some(0.07)));
+        let mut image: Table = toml::from_str("type = \"image\"\n").unwrap();
+        scale_text(&mut image, 2.0);
+        assert_eq!(image.len(), 1);
+    }
+
+    #[test]
+    fn painting_takes_the_layouts_gradient_away_whatever_it_paints() {
+        // The layout's gradient is its `color` now: a picture brush, which paints nothing,
+        // still takes it away, as it took the older gradient keys.
+        let base = || -> Table {
+            toml::from_str("type = \"rect\"\ncolor = { stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }\n").unwrap()
+        };
+        let picture =
+            LookBrush::Image { file: None, source: "bg.png".into(), stretch: Default::default(), opacity: 1.0 };
+        let mut t = base();
+        assert!(!paint(&mut t, &picture));
+        assert!(t.get("color").is_none(), "{t:?}");
+        let mut t = base();
+        assert!(paint(&mut t, &LookBrush::solid(Color::parse("#102030").unwrap())));
+        assert_eq!(t["color"].as_str(), Some("#102030"));
     }
 
     #[test]

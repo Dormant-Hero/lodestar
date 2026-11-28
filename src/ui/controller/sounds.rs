@@ -66,10 +66,10 @@ pub(super) fn sound_for(nav: Nav, a: &Snap, b: &Snap) -> Option<Sound> {
         std::cmp::Ordering::Equal => {}
     }
     Some(match nav {
-        Nav::PageUp | Nav::PageDown | Nav::JumpUp | Nav::JumpDown => Sound::QuickSysSelect,
+        Nav::PageUp | Nav::PageDown | Nav::JumpUp | Nav::JumpDown => Sound::Jump,
         Nav::Accept => Sound::Select,
         Nav::Back => Sound::Back,
-        _ if a.menus == 0 && a.overlays == 0 && a.screen == Screen::Collections => Sound::SystemBrowse,
+        _ if a.menus == 0 && a.overlays == 0 && a.screen == Screen::Collections => Sound::CollectionBrowse,
         _ => Sound::Scroll,
     })
 }
@@ -109,7 +109,7 @@ mod tests {
         assert_eq!(sound_for(Nav::Down, &a, &a), None, "end of the list: silent");
         let b = Snap { game: 4, ..a.clone() };
         assert_eq!(sound_for(Nav::Down, &a, &b), Some(Sound::Scroll));
-        assert_eq!(sound_for(Nav::PageDown, &a, &b), Some(Sound::QuickSysSelect));
+        assert_eq!(sound_for(Nav::PageDown, &a, &b), Some(Sound::Jump));
         let d = Snap { screen: Screen::Details, details_focus: Some(0), ..a.clone() };
         assert_eq!(sound_for(Nav::Accept, &a, &d), Some(Sound::Select));
         assert_eq!(sound_for(Nav::Back, &d, &a), Some(Sound::Back));
@@ -124,7 +124,7 @@ mod tests {
         // Collections: browsing systems.
         let c = Snap { screen: Screen::Collections, ..a.clone() };
         let c2 = Snap { coll: 1, ..c.clone() };
-        assert_eq!(sound_for(Nav::Right, &c, &c2), Some(Sound::SystemBrowse));
+        assert_eq!(sound_for(Nav::Right, &c, &c2), Some(Sound::CollectionBrowse));
         // A settings value changed with ← / →.
         let s = Snap { menus: 1, menu: Some((2, 4, Some("Off".into()))), ..a.clone() };
         let s2 = Snap { library_gen: 5, ..s.clone() };

@@ -35,9 +35,9 @@ pub struct Binder<'a> {
     /// Drawing a game's page: `{game.achievements…}` show the page's own answer (the library's
     /// count elsewhere).
     pub page: bool,
-    /// The theme's own pictures per collection (`[collection_art]`) for `{collection.art.*}` /
+    /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
-    pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::CollectionArt>>,
+    pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
 }
 
 impl<'a> Binder<'a> {
@@ -78,9 +78,9 @@ impl<'a> Binder<'a> {
             (c.collection.key(), console_art::key_for(&c.collection))
         };
         if let Some(map) = self.collection_art
-            && let Some(own) = map.get(&full).or_else(|| key.and_then(|k| map.get(k))).and_then(|a| a.get(kind))
+            && let Some(own) = map.get(&full).or_else(|| key.and_then(|k| map.get(k))).and_then(|a| a.get(art_kind))
         {
-            out.push_str(own);
+            out.push_str(&own.to_string_lossy());
             return;
         }
         if let Some(p) = key.and_then(|k| console_art::path(k, art_kind)) {
@@ -487,10 +487,7 @@ impl<'a> Binder<'a> {
         }
         let mut s = String::with_capacity(tpl.len() + 16);
         self.resolve_into(tpl, false, &mut s, true);
-        // A theme made before a source was renamed has its picture under the old name.
-        let renamed = self.renamed_source(tpl).map(|src| s.replace(src.display(), src.former_name().unwrap_or("")));
         out.push(s);
-        out.extend(renamed);
         // A theme's own console picture that is missing falls back to Lodestar's.
         if self.collection_art.is_some() && (tpl.contains("{collection.art.") || tpl.contains("{game.consoleart.")) {
             let mut s = String::with_capacity(tpl.len() + 16);
@@ -499,17 +496,6 @@ impl<'a> Binder<'a> {
                 out.push(s);
             }
         }
-    }
-
-    /// The renamed source `tpl` prints by name (`{game.source}`, a source's `{collection.name}`).
-    fn renamed_source(&self, tpl: &str) -> Option<Source> {
-        let game = self.game.filter(|g| g.emu.is_none() && tpl.contains("{game.source}")).map(|g| g.source);
-        let coll =
-            self.collection.filter(|_| tpl.contains("{collection.name}")).and_then(|c| match c.collection.kind {
-                crate::library::CollectionKind::Source(s) => Some(s),
-                _ => None,
-            });
-        game.into_iter().chain(coll).find(|s| s.former_name().is_some())
     }
 
     /// The part of the picture an image element shows ("focus"): the game's background
@@ -533,7 +519,7 @@ impl<'a> Binder<'a> {
 
     /// Visibility rules of an element.
     pub fn visible(&self, c: &crate::theme::Common) -> bool {
-        if !c.visible || c.opacity <= 0.0 {
+        if !c.visible || c.opacity.get() <= 0.0 {
             return false;
         }
         if let Some(v) = &c.visible_if
@@ -626,17 +612,9 @@ impl<'a> Binder<'a> {
     }
 }
 
-/// Text comparison of conditions: equal ignoring case, and a renamed source's old name equals
-/// its new one (a theme's `{game.source} == Desktop` still matches).
+/// Text comparison of conditions: equal ignoring case.
 fn same_text(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
-        || Source::ALL.into_iter().any(|s| {
-            s.former_name().is_some_and(|old| {
-                let new = s.display();
-                (a.eq_ignore_ascii_case(new) && b.eq_ignore_ascii_case(old))
-                    || (a.eq_ignore_ascii_case(old) && b.eq_ignore_ascii_case(new))
-            })
-        })
 }
 
 /// Stable machine key of a completion status (`{game.completionkey}`, image paths, `visible_if`).
@@ -1001,18 +979,16 @@ mod tests {
         assert_eq!(b(&g), "1-4");
     }
 
-    /// The "Desktop" source is shown as "Shortcuts" now; a theme written for the old name keeps
-    /// its `Desktop.png` logo and its `== Desktop` rules.
+    /// A source is matched by the name it has today, never by one it had before.
     #[test]
-    fn a_renamed_source_still_finds_what_its_old_name_found() {
+    fn a_source_is_found_by_its_name_today_only() {
         let g = Game { source: Source::Desktop, ..Game::blank("Doom") };
         let b = Binder::default().with_game(Some(&g));
         assert_eq!(b.resolve("{game.source}", false), "Shortcuts");
         let mut out = vec![];
         b.path_candidates("logos/{game.source}.png", &mut out);
-        assert_eq!(out, ["logos/Shortcuts.png", "logos/Desktop.png"]);
-        assert!(b.condition("{game.source} == Desktop") && b.condition("{game.source} == shortcuts"));
-        assert!(!b.condition("{game.source} != Desktop"));
+        assert_eq!(out, ["logos/Shortcuts.png"]);
+        assert!(b.condition("{game.source} == shortcuts") && !b.condition("{game.source} == Desktop"));
         assert_eq!(b.resolve("{game.sourcekey}", false), "desktop", "the key never changes");
         let item = CollectionItem {
             collection: Collection {
@@ -1025,13 +1001,7 @@ mod tests {
         };
         let mut out = vec![];
         Binder::default().with_collection(Some(&item)).path_candidates("art/{collection.name}.png", &mut out);
-        assert_eq!(out, ["art/Shortcuts.png", "art/Desktop.png"]);
-        // Other sources get no second guess.
-        let steam = Game { source: Source::Steam, ..Game::blank("Doom") };
-        let mut out = vec![];
-        Binder::default().with_game(Some(&steam)).path_candidates("logos/{game.source}.png", &mut out);
-        assert_eq!(out, ["logos/Steam.png"]);
-        assert!(!Binder::default().with_game(Some(&steam)).condition("{game.source} == Desktop"));
+        assert_eq!(out, ["art/Shortcuts.png"]);
     }
 
     #[test]

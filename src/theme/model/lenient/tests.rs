@@ -1,15 +1,20 @@
 use super::*;
-use crate::theme::model::ThemeFile;
+use crate::theme::model::{FORMAT, ThemeFile};
 
 /// A theme in the writer's own layout (so writing it back gives the same text), with one element of a kind this Lodestar doesn't
 /// know and one stack whose `gap` holds a word.
-const VIEW: &str = r##"[theme]
+fn view() -> String {
+    format!("{VIEW_HEAD}format = {FORMAT}\n{VIEW_REST}")
+}
+
+const VIEW_HEAD: &str = r##"[theme]
 aspect = 1.7777778
 author = ""
-controller = true
+controller_mode = true
 description = ""
-format = 2
-name = "Lenient"
+"##;
+
+const VIEW_REST: &str = r##"name = "Lenient"
 origin = "lodestar"
 version = "1"
 
@@ -61,7 +66,7 @@ text = "{game.name}"
 
 #[test]
 fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
-    let t = ThemeFile::parse(VIEW).unwrap();
+    let t = ThemeFile::parse(&view()).unwrap();
     let els = &t.games.elements;
     assert_eq!(els.len(), 3);
     match &els[1] {
@@ -74,7 +79,7 @@ fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
     }
     match &els[2] {
         Element::Stack { gap, children, common, .. } => {
-            assert_eq!(*gap, 0.0, "the key that failed keeps its default");
+            assert_eq!(gap.get(), 0.0, "the key that failed keeps its default");
             assert_eq!(children.len(), 1);
             assert_eq!(common.pos, [0.1, 0.8]);
             assert!(common.unread.contains("gap"));
@@ -85,13 +90,13 @@ fn an_unknown_kind_and_a_wrongly_typed_key_cost_only_themselves() {
 
 #[test]
 fn both_are_written_back_byte_equal() {
-    let t = ThemeFile::parse(VIEW).unwrap();
-    assert_eq!(t.to_theme_toml(None).unwrap(), VIEW);
+    let t = ThemeFile::parse(&view()).unwrap();
+    assert_eq!(t.to_theme_toml(None).unwrap(), view());
 }
 
 #[test]
 fn a_moved_element_takes_its_unread_value_along() {
-    let mut t = ThemeFile::parse(VIEW).unwrap();
+    let mut t = ThemeFile::parse(&view()).unwrap();
     let stack = t.games.elements.remove(2);
     t.games.elements.insert(0, stack);
     // Another stack now sits where the first one was; it must not get the word.
@@ -106,9 +111,9 @@ fn a_moved_element_takes_its_unread_value_along() {
 
 #[test]
 fn an_edit_of_the_key_replaces_the_raw_value() {
-    let mut t = ThemeFile::parse(VIEW).unwrap();
+    let mut t = ThemeFile::parse(&view()).unwrap();
     if let Element::Stack { gap, .. } = &mut t.games.elements[2] {
-        *gap = 0.02;
+        gap.set(0.02);
     }
     t.games.elements[2].drop_edited_unread();
     let text = t.to_theme_toml(None).unwrap();
@@ -278,6 +283,44 @@ fn a_style_table_keeps_its_own_unread_keys() {
 }
 
 #[test]
+fn a_key_a_style_doesnt_know_is_kept_and_named() {
+    let src = "[[games.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n\
+               style = { colour = \"#ff0000\", font_size = 0.05 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] t.style.colour"]);
+    let Element::Text { style, .. } = &t.games.elements[0] else { panic!() };
+    assert_eq!(style.font_size.get(), 0.05, "the rest of the style is read");
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.games.elements[0].drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["games"]["elements"][0]["style"]["colour"].as_str(), Some("#ff0000"));
+}
+
+#[test]
+fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
+    for (kind, line, key) in [
+        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles"),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow"),
+        ("rect", "transitions = { zzkey = 1 }", "transitions"),
+        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions"),
+        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color"),
+        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries"),
+    ] {
+        let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
+        let (mut t, notes) = ThemeFile::load(&src).unwrap();
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, [format!("[games] e.{key}")], "{line}");
+        t.games.elements[0].common_mut().pos[0] = 0.3;
+        t.games.elements[0].drop_edited_unread();
+        let text = t.to_theme_toml(None).unwrap();
+        let back: Table = toml::from_str(&text).unwrap();
+        let want: Table = toml::from_str(line).unwrap();
+        assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
+    }
+}
+
+#[test]
 fn numbers_keep_their_short_form_through_the_lenient_writers() {
     let src = "[[games.elements]]\ntype = \"image\"\nblur = 0.022\nopacity = 0.6\nstyle_note = 1\n";
     let t = ThemeFile::parse(src).unwrap();
@@ -323,10 +366,88 @@ fn a_deep_tree_with_a_wrong_key_at_every_level_reads_in_time() {
 
     // A desktop page from a newer Lodestar whose boxes all have a key this one reads as the
     // wrong type: the part falls back as a whole, but just as quickly.
-    let src = nested("desktop.views.page.elements", "box", "corner_radius = [4, 4, 0, 0]", 20);
+    let src = nested("desktop.views.page.elements", "box", "gap = \"wide\"", 20);
     let t = parse_in_time(src);
     assert!(t.desktop.views.get(crate::theme::model::DeskPart::Page).is_none());
     assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);
+}
+
+#[test]
+fn rects_stacks_and_images_keep_a_shadow_and_a_text_names_its_style_shadow() {
+    for kind in ["rect", "stack", "image"] {
+        for shadow in ["\"#00000080\"", "{ color = \"#000000aa\", blur = 0.02, offset = [0, 0.01], spread = 0.004 }"] {
+            let src = format!("[[games.elements]]\ntype = \"{kind}\"\nshadow = {shadow}\n");
+            let t = ThemeFile::parse(&src).unwrap();
+            let e = &t.games.elements[0];
+            let read = match e {
+                Element::Rect { shadow, .. } | Element::Stack { shadow, .. } | Element::Image { shadow, .. } => shadow,
+                e => panic!("{e:?}"),
+            };
+            assert!(read.is_some() && e.common().extra.is_empty() && e.common().unread.is_empty(), "{kind}");
+            let text = t.to_theme_toml(None).unwrap();
+            let written = if shadow.starts_with('{') { "shadow = { blur = 0.02, " } else { shadow };
+            assert!(text.contains(written), "{kind}: {text}");
+            assert_eq!(ThemeFile::parse(&text).unwrap(), t, "{kind}");
+        }
+    }
+    let t = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\nshadow = \"#000000\"\n").unwrap();
+    let c = t.games.elements[0].common();
+    assert!(c.extra.is_empty());
+    assert!(c.unread.iter().any(|(k, u)| k == "shadow" && u.reason.contains("style.shadow")), "{:?}", c.unread);
+    assert!(t.to_theme_toml(None).unwrap().contains("shadow = \"#000000\""));
+}
+
+#[test]
+fn every_background_is_a_colour_or_a_gradient() {
+    use crate::theme::model::Brush;
+    for kind in ["text", "datetime", "carousel", "rail", "helpbar"] {
+        for (bg, gradient) in [("\"#102030\"", false), ("{ stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }", true)] {
+            let src = format!("[games]\nbackground = {bg}\n[[games.elements]]\ntype = \"{kind}\"\nbackground = {bg}\n");
+            let t = ThemeFile::parse(&src).unwrap();
+            let e = t.games.elements[0].to_table().unwrap();
+            let read: Brush = e["background"].clone().try_into().unwrap();
+            assert_eq!(read.gradient().is_some(), gradient, "{kind}");
+            assert!(t.games.elements[0].common().unread.is_empty(), "{kind}");
+            assert_eq!(t.games.background.as_ref().map(Brush::gradient).map(|g| g.is_some()), Some(gradient));
+            assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t, "{kind}");
+        }
+    }
+}
+
+#[test]
+fn a_selector_colour_is_a_colour_or_a_gradient() {
+    use crate::theme::model::Brush;
+    let src = "[[games.elements]]\ntype = \"textlist\"\nselector_color = \"#ff0000\"\n\
+               [[games.elements]]\ntype = \"rail\"\nselector_color = { stops = [[\"#000000\", 0], [\"#ffffff\", 1]] }\n\
+               [[games.elements]]\ntype = \"grid\"\ntiles = { selector_color = \"#00ff00\" }\n";
+    let t = ThemeFile::parse(src).unwrap();
+    let brushes: Vec<Brush> = match &t.games.elements[..] {
+        [
+            Element::TextList { selector_color: Some(a), .. },
+            Element::Rail { selector_color: Some(b), .. },
+            Element::Grid { tiles: Some(tiles), .. },
+        ] => {
+            vec![a.clone(), b.clone(), tiles.selector_color.clone().unwrap()]
+        }
+        els => panic!("{els:?}"),
+    };
+    assert_eq!(brushes.iter().map(|b| b.gradient().is_some()).collect::<Vec<_>>(), [false, true, false]);
+    assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t);
+}
+
+#[test]
+fn grid_columns_are_a_number_or_fit() {
+    use crate::theme::model::Columns;
+    let columns = |v: &str| {
+        let t = ThemeFile::parse(&format!("[[games.elements]]\ntype = \"grid\"\ncolumns = {v}\n")).unwrap();
+        let Element::Grid { columns, common, .. } = &t.games.elements[0] else { panic!() };
+        assert_eq!(ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap(), t, "{v}");
+        (*columns, common.unread.is_empty())
+    };
+    assert_eq!(columns("4"), (Columns::Count(4), true));
+    assert_eq!(columns("\"fit\""), (Columns::Fit, true));
+    assert_eq!((Columns::Count(4).count(), Columns::Fit.count()), (4, 6));
+    assert!(!columns("\"wide\"").1, "another word is a value that can't be read");
 }
 
 #[test]

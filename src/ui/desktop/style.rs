@@ -57,10 +57,11 @@ impl Pal {
         }
     }
 
-    /// The palette plus what the theme's desktop style recolours (the Play button).
+    /// The palette plus what the theme's desktop style recolours (the Play button's look).
     pub fn of_theme(theme: &Theme) -> Pal {
         let mut pal = Pal::from_palette(&theme.file.palette);
-        if let Some(fill) = &theme.file.desktop.play_fill {
+        let play = theme.file.desktop.controls.looks.get("play");
+        if let Some(fill) = play.and_then(|l| l.normal.as_ref()?.fill.as_ref()) {
             pal.play = fill.average().to_egui();
             let dark = Color32::from_rgb(0x10, 0x10, 0x12);
             pal.play_text = if contrast_ratio(Color32::WHITE, pal.play) >= contrast_ratio(dark, pal.play) {
@@ -98,12 +99,12 @@ pub struct CoverLook {
 
 impl CoverLook {
     pub fn of(d: &DesktopStyle, pal: &Pal) -> CoverLook {
-        let sel = d.selection_border;
+        let sel = d.selection_border.as_ref();
         CoverLook {
             radius: d.cover_radius(),
             gap: d.cover_gap.filter(|g| g.is_finite()).map(|g| g.clamp(0.0, 80.0)),
             title: d.cover_title(),
-            sel_color: sel.and_then(|s| s.color).map_or(pal.selection, |c| c.to_egui()),
+            sel_color: sel.and_then(|s| s.color.as_ref()).map_or(pal.selection, |c| c.get().to_egui()),
             sel_width: sel.map_or(3.0, |s| if s.width.is_finite() { s.width.clamp(0.0, 12.0) } else { 3.0 }),
             hover_darken: d.hover_darken.filter(|h| h.is_finite()).map(|h| h.clamp(0.0, 1.0)),
             tile: d.tile_fill.as_ref().map(|b| b.average().to_egui()),
@@ -147,17 +148,20 @@ impl RowLook {
         };
         let Some(r) = &d.rows else { return own };
         let width = |w: f32| if w.is_finite() { w.clamp(1.0, 12.0) } else { 3.0 };
-        let sel_bar = r.selected_bar.map(|b| (width(b.width), b.color.map_or(pal.selection, |c| c.to_egui())));
+        let sel_bar = r
+            .selected_bar
+            .as_ref()
+            .map(|b| (width(b.width), b.color.as_ref().map_or(pal.selection, |c| c.get().to_egui())));
         // With neither a fill nor a bar the selected row would look like any other: it keeps
         // Lodestar's own fill.
         let unmarked = if sel_bar.is_none() { own.sel_fill } else { Color32::TRANSPARENT };
         RowLook {
-            sel_fill: r.selected_fill.map_or(unmarked, |c| c.to_egui()),
+            sel_fill: r.selected_fill.as_ref().map_or(unmarked, |c| c.get().to_egui()),
             sel_bar,
-            sel_text: r.selected_text.map_or(own.sel_text, |c| c.to_egui()),
-            text: r.text.map_or(own.text, |c| c.to_egui()),
-            text_uninstalled: r.text_uninstalled.map_or(own.text_uninstalled, |c| c.to_egui()),
-            radius: r.radius.map(crate::theme::radius_u8),
+            sel_text: r.selected_text.as_ref().map_or(own.sel_text, |c| c.get().to_egui()),
+            text: r.text.as_ref().map_or(own.text, |c| c.get().to_egui()),
+            text_uninstalled: r.text_uninstalled.as_ref().map_or(own.text_uninstalled, |c| c.get().to_egui()),
+            radius: r.corner_radius.as_ref().map(|c| crate::theme::radius_u8(c.top_left.get())),
             selected_wins: true,
         }
     }
@@ -337,7 +341,28 @@ pub fn apply_style(ctx: &egui::Context, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{Color, FontScale, SelectionBorder};
+    use crate::theme::{Color, FontScale, Ref, SelectionBorder};
+
+    #[test]
+    fn the_play_button_takes_its_control_looks_fill() {
+        let pal = |src: &str| {
+            let file = crate::theme::ThemeFile::parse(src).unwrap();
+            Pal::of_theme(&crate::theme::Theme::new("t", file, None)).play
+        };
+        let red = Color32::from_rgb(255, 0, 0);
+        // An older file's play_fill, alone and over a look (it was written over it).
+        assert_eq!(pal("[desktop]\nplay_fill = \"#ff0000\"\n"), red);
+        assert_eq!(
+            pal("[desktop]\nplay_fill = \"#ff0000\"\n[desktop.controls.play]\nnormal = { fill = \"#00ff00\" }\n"),
+            red
+        );
+        let current = format!(
+            "[theme]\nformat = {}\n[desktop.controls.play]\nnormal = {{ fill = \"#ff0000\" }}\n",
+            crate::theme::model::FORMAT
+        );
+        assert_eq!(pal(&current), red);
+        assert_eq!(pal("[desktop]\nbackground_image = true\n"), Pal::default().play);
+    }
 
     #[test]
     fn default_desktop_style_keeps_lodestars_sizes() {
@@ -357,13 +382,16 @@ mod tests {
         // Lodestar's own rows: the palette's selection fill, uninstalled games stay dim.
         let own = RowLook::of(&DesktopStyle::default(), &pal);
         assert_eq!((own.sel_fill, own.sel_bar, own.radius), (pal.sel_bg, None, None));
+        // An older theme's rows radius rounds them as before.
+        let older = crate::theme::ThemeFile::parse("[desktop.rows]\nradius = 6\n").unwrap();
+        assert_eq!(RowLook::of(&older.desktop, &pal).radius, Some(6));
         assert_eq!(own.text_for(true, false), pal.dim);
         assert_eq!(own.text_for(true, true), pal.text);
         // A theme's: a bar and no fill; its selected text wins.
         let rows = crate::theme::RowStyle {
-            selected_bar: Some(SelectionBorder { color: Some(Color::parse("#55cdff").unwrap()), width: 5.0 }),
-            selected_text: Some(Color::parse("#55cdff").unwrap()),
-            text_uninstalled: Some(Color::parse("#a3a3a3").unwrap()),
+            selected_bar: Some(SelectionBorder { color: Some(Ref::new(Color::parse("#55cdff").unwrap())), width: 5.0 }),
+            selected_text: Some(Ref::new(Color::parse("#55cdff").unwrap())),
+            text_uninstalled: Some(Ref::new(Color::parse("#a3a3a3").unwrap())),
             ..Default::default()
         };
         let d = DesktopStyle { rows: Some(rows), ..Default::default() };
@@ -373,7 +401,8 @@ mod tests {
         assert_eq!(look.text_for(true, false), Color32::from_rgb(0x55, 0xcd, 0xff));
         assert_eq!(look.text_for(false, false), Color32::from_gray(0xa3));
         // Neither a fill nor a bar: the selected row keeps the palette's fill.
-        let rows = crate::theme::RowStyle { text: Some(Color::parse("#a3a3a3").unwrap()), ..Default::default() };
+        let rows =
+            crate::theme::RowStyle { text: Some(Ref::new(Color::parse("#a3a3a3").unwrap())), ..Default::default() };
         let look = RowLook::of(&DesktopStyle { rows: Some(rows), ..Default::default() }, &pal);
         assert_eq!((look.sel_fill, look.sel_bar), (pal.sel_bg, None));
     }
@@ -384,10 +413,13 @@ mod tests {
             cover_radius: Some(14.0),
             cover_gap: Some(30.0),
             cover_title: Some(CoverTitle::Hover),
-            selection_border: Some(SelectionBorder { color: Some(Color::parse("#ff8800").unwrap()), width: 2.0 }),
+            selection_border: Some(SelectionBorder {
+                color: Some(Ref::new(Color::parse("#ff8800").unwrap())),
+                width: 2.0,
+            }),
             hover_darken: Some(1.7),
             font_scale: Some(FontScale { normal: 1.2, larger: 2.0, ..Default::default() }),
-            caption_fill: Some(crate::theme::Brush::Solid(Color::parse("#202020").unwrap())),
+            caption_fill: Some(crate::theme::Brush::solid(Color::parse("#202020").unwrap())),
             ..Default::default()
         };
         let look = CoverLook::of(&d, &Pal::default());

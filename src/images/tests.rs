@@ -1,4 +1,4 @@
-use super::decode::{fit, load_pixels, thumb_cache_path};
+use super::decode::{fit, load_pixels, raster_size, thumb_cache_path};
 use super::*;
 use std::time::Instant;
 
@@ -513,4 +513,14 @@ fn colour_adjustments_follow_es_de() {
     // Neutral settings key the plain texture.
     assert!(Adjust::new(0.0, 1.0).is_none());
     assert!(!Adjust::new(0.0, 0.99).is_none());
+}
+
+#[test]
+fn a_drawing_is_made_no_bigger_than_the_most() {
+    use crate::theme::model::limits::{RASTER_BYTES, RASTER_SIDE};
+    assert_eq!(raster_size(600.0, 800.0, 1000), (750, 1000, 1.25));
+    let (w, h, _) = raster_size(100.0, 1.0, 1_000_000);
+    assert_eq!((w, h), (RASTER_SIDE, 82));
+    let (w, h, _) = raster_size(1.0, 1.0, RASTER_SIDE);
+    assert!(w <= RASTER_SIDE && (w as usize * h as usize * 4) <= RASTER_BYTES, "{w}x{h}");
 }

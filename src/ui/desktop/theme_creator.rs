@@ -229,7 +229,7 @@ impl CreatorDlg {
     pub fn open(st: &AppState, key: &str) -> CreatorDlg {
         let mut d = CreatorDlg::new();
         d.open_key(st, key);
-        if d.doc.as_ref().is_some_and(|doc| doc.dir.join("playnite-options.toml").is_file()) {
+        if d.doc.as_ref().is_some_and(|doc| doc.dir().join("playnite-options.toml").is_file()) {
             d.banner = Some(Banner {
                 text: "This theme was imported from Playnite: changing its Playnite theme options later imports it again and undoes changes made here. Making a copy (◀ Themes → Edit a copy) keeps them.".into(),
                 error: false,
@@ -353,7 +353,7 @@ impl CreatorDlg {
 
     /// Bring `src` into the theme folder for `target` (helper thread).
     pub fn bring_in(&mut self, ctx: &egui::Context, src: PathBuf, kind: files::Asset, target: AssetFor) {
-        let Some(dir) = self.doc.as_ref().map(|d| d.dir.clone()) else { return };
+        let Some(dir) = self.doc.as_ref().map(|d| d.dir().to_path_buf()) else { return };
         self.spawn(ctx, "Adding the file to the theme…", move || {
             Done::Brought(target, files::bring_in(&dir, &src, kind).map_err(|e| format!("{e:#}")))
         });
@@ -395,7 +395,7 @@ impl CreatorDlg {
                 });
             }
             PickFor::ConsoleFolder(set) => {
-                let Some(dir) = self.doc.as_ref().map(|d| d.dir.clone()) else { return };
+                let Some(dir) = self.doc.as_ref().map(|d| d.dir().to_path_buf()) else { return };
                 let colls: Vec<crate::library::Collection> = st.library.collections();
                 self.spawn(ctx, "Adding console pictures…", move || {
                     let (ok, rest) = pages::import_console_folder(&dir, &set, &p, &colls);
@@ -408,7 +408,7 @@ impl CreatorDlg {
 
     /// Copy a picture for one console's `slot` into the theme (helper thread).
     pub fn pick_done_console(&mut self, ctx: &egui::Context, slot: String, key: String, p: PathBuf) {
-        let Some(dir) = self.doc.as_ref().map(|d| d.dir.clone()) else { return };
+        let Some(dir) = self.doc.as_ref().map(|d| d.dir().to_path_buf()) else { return };
         self.spawn(ctx, "Adding the picture…", move || match files::copy_console_picture(&dir, &slot, &key, &p) {
             Ok(rel) => Done::ConsolePictures(slot, vec![(key, rel)], vec![]),
             Err(e) => Done::Failed(format!("{e:#}")),
@@ -453,7 +453,7 @@ impl CreatorDlg {
             },
             Done::SavePath(Some(path)) => {
                 if let Some(doc) = &self.doc {
-                    let dir = doc.dir.clone();
+                    let dir = doc.dir().to_path_buf();
                     let top = doc.key.clone();
                     self.spawn(ctx, "Exporting…", move || {
                         Done::Exported(path.clone(), zip::export(&dir, &top, &path).map_err(|e| format!("{e:#}")))
@@ -472,19 +472,16 @@ impl CreatorDlg {
                 self.banner = Some(Banner { text: format!("Couldn't add the theme: {e}"), error: true })
             }
             Done::ConsolePictures(slot, ok, rest) => {
-                if let Some(doc) = &mut self.doc {
-                    for (_, rel) in &ok {
-                        st.images.invalidate(&doc.dir.join(rel));
-                    }
-                    if !ok.is_empty() {
-                        doc.change("Add console pictures", |f| {
-                            for (key, rel) in &ok {
-                                pages::set_art(f, key, &slot, Some(rel.clone()));
-                            }
-                        });
-                    }
+                self.files_added(st, ok.iter().map(|(_, rel)| rel.as_str()));
+                if let Some(doc) = &mut self.doc
+                    && !ok.is_empty()
+                {
+                    doc.change("Add console pictures", |f| {
+                        for (key, rel) in &ok {
+                            pages::set_art(f, key, &slot, Some(rel.clone()));
+                        }
+                    });
                 }
-                self.pv.forget_files();
                 if ok.len() != 1 || !rest.is_empty() {
                     self.consoles.after_import(ok.len(), rest);
                 }
@@ -503,8 +500,8 @@ impl CreatorDlg {
             }
             Done::Failed(e) => self.banner = Some(Banner { text: e, error: true }),
             Done::Captured(Ok(rel)) => {
+                self.files_added(st, [rel.as_str()]);
                 if let Some(doc) = &mut self.doc {
-                    st.images.invalidate(&doc.dir.join(&rel));
                     doc.change("Add a preview picture", |f| {
                         if !f.theme.previews.contains(&rel) {
                             f.theme.previews.push(rel.clone());
@@ -519,11 +516,20 @@ impl CreatorDlg {
         }
     }
 
-    fn place_asset(&mut self, ctx: &egui::Context, st: &mut AppState, target: AssetFor, rel: String) {
-        if let Some(doc) = &self.doc {
-            st.images.invalidate(&doc.dir.join(&rel));
+    /// The files `rels` (theme paths) were written into the open theme's folder: index them, and
+    /// let the preview and the picture cache see them.
+    fn files_added<'a>(&mut self, st: &mut AppState, rels: impl IntoIterator<Item = &'a str>) {
+        let Some(doc) = &mut self.doc else { return };
+        let rels: Vec<&str> = rels.into_iter().collect();
+        for rel in &rels {
+            st.images.invalidate(&doc.dir().join(rel));
         }
+        doc.add_files(rels);
         self.pv.forget_files();
+    }
+
+    fn place_asset(&mut self, ctx: &egui::Context, st: &mut AppState, target: AssetFor, rel: String) {
+        self.files_added(st, [rel.as_str()]);
         match target {
             AssetFor::Element(view, path, slot) => {
                 let Some(doc) = self.doc.as_mut() else { return };
@@ -590,7 +596,7 @@ impl CreatorDlg {
         let mut file = doc.file.clone();
         file.theme.made_with = env!("CARGO_PKG_VERSION").to_string();
         let raw = doc.raw.clone();
-        let dir = doc.dir.clone();
+        let dir = doc.dir().to_path_buf();
         let rev = doc.rev;
         let saved_as = doc.file.clone();
         self.saving = true;
@@ -606,7 +612,7 @@ impl CreatorDlg {
         let Some(doc) = &self.doc else { return };
         if doc.dirty()
             && let Ok(t) = doc.text()
-            && let Err(e) = files::save(&doc.dir, &t)
+            && let Err(e) = files::save(doc.dir(), &t)
         {
             log::warn!("saving theme {}: {e:#}", doc.key);
         }
@@ -723,7 +729,7 @@ pub(crate) fn show(
             // The save was started just now: write the same text here too, so controller mode
             // loads this version (a few kB, atomic).
             if let Ok(t) = doc.text() {
-                let _ = files::save(&doc.dir, &t);
+                let _ = files::save(doc.dir(), &t);
             }
             return CreatorOutcome::Test(doc.key.clone());
         }

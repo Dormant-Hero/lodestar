@@ -75,6 +75,77 @@ mod tests {
     }
 
     #[test]
+    fn every_builtin_is_inside_every_range() {
+        for (key, src) in SOURCES {
+            let (_, held) = ThemeFile::read(&crate::theme::load::read_table(src).unwrap()).unwrap();
+            assert!(held.is_empty(), "{key}: {held:?}");
+        }
+    }
+
+    #[test]
+    fn every_builtin_is_written_in_the_current_format_under_its_own_identity() {
+        let starter = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/themes/starter/theme.toml"));
+        for (key, src) in SOURCES.iter().copied().chain([("Starter", starter)]) {
+            let table = crate::theme::model::load::read_table(src).unwrap();
+            assert!(!crate::theme::model::upgrade::needed(&table), "{key}: in the current format");
+            let t = ThemeFile::parse(src).unwrap();
+            let id = if key == "Starter" { String::new() } else { crate::theme::model::ident::builtin_identity(key) };
+            assert_eq!((t.theme.id.as_str(), t.theme.version.as_str()), (id.as_str(), "1.0.0"), "{key}");
+            assert!(t.unread_sections().is_empty(), "{key}: {:?}", t.unread_sections());
+            for v in [Some(&t.collections), Some(&t.games), t.details.as_ref(), t.home.as_ref()].into_iter().flatten() {
+                for e in &v.elements {
+                    e.for_each_nested(&mut |x| {
+                        let c = x.common();
+                        assert!(c.extra.is_empty() && c.unread.is_empty(), "{key}: {} {:?}", c.id, c.extra);
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_builtin_takes_its_colours_from_its_palette() {
+        use crate::theme::model::notes::NoteKind;
+        for (key, src) in SOURCES {
+            let (file, notes) = ThemeFile::load(src).unwrap_or_else(|e| panic!("{key}: {e:#}"));
+            let refs = file.references();
+            assert!(refs.len() > 10, "{key}: {} references", refs.len());
+            // Every name is one of the theme's own palette entries.
+            let unknown: Vec<&crate::theme::Note> = notes
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::UnknownName { .. } | NoteKind::OtherKind { .. }))
+                .collect();
+            assert!(unknown.is_empty(), "{key}: {unknown:?}");
+            // So a palette change carries: a copy of a built-in with another accent draws it.
+            let mut other = file.clone();
+            other.palette.accent = crate::theme::Color::parse("#ff00ff").unwrap();
+            other.palette.text = crate::theme::Color::parse("#00ff00").unwrap();
+            other.palette.background = crate::theme::Color::parse("#ff0000").unwrap();
+            crate::theme::fill::load(&mut other);
+            assert_ne!(other.games, file.games, "{key}: the games view follows the palette");
+            // And the names are still in the file afterwards.
+            assert_eq!(other.references(), refs, "{key}");
+        }
+    }
+
+    /// A colour drawn in exactly a palette colour that means it there follows it by name: 0.18
+    /// recoloured these with a scheme by their value, and a copy with a scheme still should.
+    #[test]
+    fn the_labels_and_selectors_drawn_in_a_palette_colour_follow_it() {
+        let named = |key: &str, at: &str| {
+            let (_, src) = SOURCES.iter().find(|(k, _)| *k == key).expect("a built-in");
+            let refs = ThemeFile::parse(src).unwrap().references();
+            refs.into_iter().find(|(k, _)| k == at).map(|(_, name)| name)
+        };
+        for key in ["Lodestar", "Lodestar Ambient"] {
+            assert_eq!(named(key, "[collections] wordmark.style.color").as_deref(), Some("selection"), "{key}");
+            assert_eq!(named(key, "[games] collection.style.color").as_deref(), Some("selection"), "{key}");
+        }
+        assert_eq!(named("Northline", "[collections] list.selector_color").as_deref(), Some("text"));
+        assert_eq!(named("Northline", "[games] gamelist.selector_color").as_deref(), Some("text"));
+    }
+
+    #[test]
     fn a_renamed_builtin_still_loads_under_its_old_name() {
         assert_eq!(current_key("Playnite Classic"), "Top Bar");
         assert_eq!(current_key("playnite classic"), "Top Bar");
@@ -92,17 +163,21 @@ mod tests {
             assert_eq!(t.theme.name, key);
             assert!(t.collections.focus_index().is_some(), "{key}: collections view needs a focusable element");
             assert!(t.games.focus_index().is_some(), "{key}: games view needs a focusable element");
-            // Round-trips through the serializer (the ES converter and overrides rely on it).
-            let again = ThemeFile::parse(&t.to_toml().unwrap()).unwrap();
+            // Round-trips through the writer.
+            let again = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
             assert_eq!(t, again, "{key} round-trip");
             if let Some(h) = &t.home {
                 assert!(h.focus_index().is_some(), "{key}: the home view needs a focusable element");
             }
-            // Every element survives the override merge path unchanged.
+            // Every element survives the override merge path unchanged. Laying a patch on an
+            // element takes it through a table, which leaves its references without values, so
+            // the view is filled afterwards, as `prepare` fills it.
             let home = t.home.iter().flat_map(|h| &h.elements);
             for el in t.collections.elements.iter().chain(&t.games.elements).chain(home) {
                 let merged = crate::theme::render::merge_element(el, &toml::Table::new()).unwrap();
-                assert_eq!(&merged, el, "{key}: {}", el.common().name);
+                let mut view = crate::theme::View { elements: vec![merged], ..Default::default() };
+                crate::theme::fill::fill_view(&mut view, &t.palette);
+                assert_eq!(&view.elements[0], el, "{key}: {}", el.common().name);
             }
         }
         let all = all();
@@ -126,13 +201,12 @@ mod tests {
         assert!(
             !toml::to_string(&Element::Rect {
                 common: Common::default(),
-                color: Color::WHITE,
-                corner_radius: 0.0,
+                color: Brush::solid(Color::WHITE),
                 border_color: None,
-                border_width: 0.0,
-                gradient: None,
+                border_width: Sides::default(),
                 fill: None,
                 track: None,
+                shadow: None,
             })
             .unwrap()
             .contains("favorite_badge")
@@ -144,7 +218,7 @@ mod tests {
         let all = all();
         for key in ["Meridian", "Atlas", "Northline"] {
             let (_, t) = all.iter().find(|(k, _)| *k == key).unwrap_or_else(|| panic!("{key} missing"));
-            let text = t.to_toml().unwrap();
+            let text = t.to_theme_toml(None).unwrap();
             assert!(text.contains("{collection.art.card}"), "{key}: the collections show the console cards");
             // Every collection reads: one without console art shows its name.
             let focus = t.collections.focus_index().unwrap();

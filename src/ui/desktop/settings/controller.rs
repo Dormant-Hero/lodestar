@@ -406,7 +406,7 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
             .map(|t| theme_choice_label(&t.meta.name, &t.meta.origin))
             .unwrap_or_else(|| st.controller_theme.file.theme.name.clone());
         egui::ComboBox::from_id_salt("ls_ctl_look").width(260.0).selected_text(cur).show_ui(ui, |ui| {
-            for t in st.themes.list().iter().filter(|t| t.meta.controller) {
+            for t in st.themes.list().iter().filter(|t| t.meta.controller_mode) {
                 let label = theme_choice_label(&t.meta.name, &t.meta.origin);
                 let r = ui.selectable_label(t.key == st.config.controller.theme, label);
                 let r = if t.meta.description.is_empty() { r } else { r.on_hover_text(&t.meta.description) };

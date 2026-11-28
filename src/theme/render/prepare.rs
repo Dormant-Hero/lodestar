@@ -29,32 +29,20 @@ impl Prepared {
                 FocusInfo { kind: FocusKind::Carousel { vertical }, page: (visible_items.floor() as usize).max(1) }
             }
             Element::Grid { columns, item_aspect, spacing, show_labels, item_text_style, .. } => {
-                let cols = (*columns).max(1) as usize;
+                let cols = columns.count();
                 let (sw, sh) = (screen.width(), screen.height());
-                let g = spacing * sh;
+                let g = spacing.get() * sh;
                 let iw = ((c.size[0] * sw - (cols as f32 - 1.0) * g) / cols as f32).max(1.0);
-                let label = if *show_labels { item_text_style.font_size * sh * 1.7 } else { 0.0 };
+                let label = if *show_labels { item_text_style.font_size.get() * sh * 1.7 } else { 0.0 };
                 let row_h = iw * item_aspect.max(0.05) + label + g;
                 let rows = ((c.size[1] * sh + g) / row_h).floor().max(1.0) as usize;
                 FocusInfo { kind: FocusKind::Grid { columns: cols }, page: cols * rows }
             }
             Element::TextList { style, row_height, .. } => {
-                let rh = (style.font_size * row_height).max(0.001);
+                let rh = (style.font_size.get() * row_height).max(0.001);
                 FocusInfo { kind: FocusKind::List, page: ((c.size[1] / rh).floor() as usize).max(1) }
             }
             _ => FocusInfo { kind: FocusKind::None, page: 10 },
-        }
-    }
-}
-
-/// Merge `patch` over `base` recursively (tables merge, everything else replaces).
-pub fn merge_table(base: &mut toml::Table, patch: &toml::Table) {
-    for (k, v) in patch {
-        match (base.get_mut(k), v) {
-            (Some(toml::Value::Table(b)), toml::Value::Table(p)) => merge_table(b, p),
-            _ => {
-                base.insert(k.clone(), v.clone());
-            }
         }
     }
 }
@@ -139,11 +127,14 @@ pub fn prepare_view_for(
         return Some(Prepared::from_view(file.view_ref(view)?.clone(), None));
     };
     let mut view = file.view(kind)?.clone();
+    let mut patched = false;
     if let Some(v) = variant.and_then(|v| file.variants.get(v)) {
         apply_tables(&mut view, override_tables(v, kind));
+        patched = true;
     }
     if let Some(a) = aspect.and_then(|a| file.aspects.get(a)) {
         apply_tables(&mut view, override_tables(a, kind));
+        patched = true;
     }
     let mut display_name = None;
     if let Some(c) = coll {
@@ -151,7 +142,13 @@ pub fn prepare_view_for(
         if let Some(o) = file.overrides.get(&key) {
             apply_tables(&mut view, override_tables(o, kind));
             display_name.clone_from(&o.display_name);
+            patched = true;
         }
+    }
+    // A patch may name a palette entry, and laying one on an element takes its element through
+    // a table and back, which leaves every name in it unfilled: so a patched view is filled.
+    if patched {
+        crate::theme::fill::fill_view(&mut view, &file.palette);
     }
     Some(Prepared::from_view(view, display_name))
 }

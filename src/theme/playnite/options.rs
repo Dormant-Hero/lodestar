@@ -18,6 +18,7 @@
 //!
 //! CONTRACT:
 //!   pub const SNAPSHOT: &str  — the kept source folder inside an imported theme
+//!   pub fn kept_copy(dir) -> Option<PathBuf>  — that folder, when it is a folder and no link
 //!   pub const FILE: &str      — `playnite-options.toml` (the spec + the chosen values)
 //!   pub struct OptionsSpec { options: Vec<ThemeOption>, values: BTreeMap<key, value>, other }
 //!   /// The options of an imported theme (None: it has none Lodestar can use).
@@ -34,10 +35,17 @@ use super::tree::{Texts, Tree, Value, tag};
 use crate::theme::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The theme's own files kept inside the imported theme (for re-applying options).
 pub const SNAPSHOT: &str = "playnite-source";
+
+/// The kept copy inside the imported theme `dir`, when it is a folder of its own. A link in
+/// its place, which a copied folder can carry, would point the rebuild anywhere on the disk.
+pub fn kept_copy(dir: &Path) -> Option<PathBuf> {
+    let kept = dir.join(SNAPSHOT);
+    std::fs::symlink_metadata(&kept).is_ok_and(|m| m.is_dir()).then_some(kept)
+}
 /// The options and the values chosen.
 pub const FILE: &str = "playnite-options.toml";
 /// Most options read from one thememodifier.yaml.

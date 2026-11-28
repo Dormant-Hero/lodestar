@@ -2,7 +2,7 @@
 //! the palette's swatches, optional values, text with a value picker.
 
 use super::super::Pal;
-use crate::theme::{Color, Palette, SLOT_ORDER, palette_slot};
+use crate::theme::{Brush, Color, Corners, Gradient, Palette, Ref, SLOT_ORDER, palette_slot};
 use egui::{RichText, Ui, vec2};
 
 /// Width of the label column of a property row.
@@ -40,6 +40,83 @@ pub fn pct(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> eg
     r
 }
 
+/// `pct` for a number that may follow a palette entry: the value is shown and edited, the name
+/// stays, and the next fill decides whether the edit unlinks it (spec §1.10).
+pub fn pct_ref(ui: &mut Ui, v: &mut Ref<f32>, range: std::ops::RangeInclusive<f32>) -> egui::Response {
+    let mut one = v.get();
+    let r = pct(ui, &mut one, range);
+    if r.changed() {
+        v.set(one);
+    }
+    r
+}
+
+/// `num` for one of those.
+pub fn num_ref(
+    ui: &mut Ui,
+    v: &mut Ref<f32>,
+    speed: f64,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+) -> egui::Response {
+    let mut one = v.get();
+    let r = num(ui, &mut one, speed, range, decimals);
+    if r.changed() {
+        v.set(one);
+    }
+    r
+}
+
+/// `opt_num` for one of those.
+pub fn opt_num_ref(
+    ui: &mut Ui,
+    v: &mut Option<Ref<f32>>,
+    default: f32,
+    percent: bool,
+    range: std::ops::RangeInclusive<f32>,
+    pal: &Pal,
+) -> bool {
+    let mut one = v.as_ref().map(Ref::get);
+    let changed = opt_num(ui, &mut one, default, percent, range, pal);
+    if changed {
+        *v = match (one, v.take()) {
+            (Some(x), Some(mut r)) => {
+                r.set(x);
+                Some(r)
+            }
+            (Some(x), None) => Some(Ref::new(x)),
+            (None, _) => None,
+        };
+    }
+    changed
+}
+
+/// One radius for every corner, as a percentage (`pct`); 0 leaves the kind's square corners.
+pub fn pct_corners(ui: &mut Ui, v: &mut Option<Corners>, range: std::ops::RangeInclusive<f32>) -> egui::Response {
+    let mut one = v.as_ref().map_or(0.0, |c| c.top_left.get());
+    let r = pct(ui, &mut one, range);
+    if r.changed() {
+        *v = (one != 0.0).then(|| Corners::all(one));
+    }
+    r
+}
+
+/// One radius for every corner, or the kind's own (`opt_num`).
+pub fn opt_corners(
+    ui: &mut Ui,
+    v: &mut Option<Corners>,
+    default: f32,
+    range: std::ops::RangeInclusive<f32>,
+    pal: &Pal,
+) -> bool {
+    let mut one = v.as_ref().map(|c| c.top_left.get());
+    let changed = opt_num(ui, &mut one, default, true, range, pal);
+    if changed {
+        *v = one.map(Corners::all);
+    }
+    changed
+}
+
 /// A plain number.
 pub fn num(
     ui: &mut Ui,
@@ -49,11 +126,6 @@ pub fn num(
     decimals: usize,
 ) -> egui::Response {
     ui.add(egui::DragValue::new(v).speed(speed).range(range).fixed_decimals(decimals))
-}
-
-/// The palette colour a colour is (same red / green / blue), for "Accent" labels.
-pub fn slot_of(p: &Palette, c: Color) -> Option<&'static str> {
-    SLOT_ORDER.into_iter().find(|k| palette_slot(p, k).is_some_and(|s| s.0[..3] == c.0[..3]))
 }
 
 pub fn slot_label(k: &str) -> &'static str {
@@ -73,10 +145,13 @@ pub fn slot_label(k: &str) -> &'static str {
     }
 }
 
-/// A colour: a swatch that opens a picker with the palette's colours (picking one keeps the
-/// colour's transparency), the colour itself and a hex field. Shows which palette colour it is.
-pub fn color(ui: &mut Ui, c: &mut Color, p: &Palette, pal: &Pal) -> bool {
-    let before = *c;
+/// A colour: a swatch that opens a picker with the palette's colours, the colour itself and a
+/// hex field. Picking a palette colour makes the colour follow it (`link`); the field then says
+/// which one it follows. Typing a value in leaves the name for the next fill, which unlinks it.
+pub fn color(ui: &mut Ui, target: &mut Ref<Color>, p: &Palette, pal: &Pal) -> bool {
+    let mut value = target.get();
+    let c = &mut value;
+    let mut picked = None;
     let id = ui.next_auto_id();
     let mut rgba = c.0;
     ui.horizontal(|ui| {
@@ -97,7 +172,7 @@ pub fn color(ui: &mut Ui, c: &mut Color, p: &Palette, pal: &Pal) -> bool {
                     ui.painter().rect_filled(rect, 3.0, s.to_egui());
                     let l = ui.selectable_label(false, slot_label(k));
                     if resp.clicked() || l.clicked() {
-                        *c = Color([s.0[0], s.0[1], s.0[2], c.0[3]]);
+                        picked = Some(k);
                         ui.close();
                     }
                 });
@@ -110,22 +185,55 @@ pub fn color(ui: &mut Ui, c: &mut Color, p: &Palette, pal: &Pal) -> bool {
         {
             *c = n;
         }
-        if let Some(k) = slot_of(p, *c)
+        if let Some(name) = target.name()
             && ui.available_width() > 50.0
         {
-            ui.add(egui::Label::new(RichText::new(slot_label(k)).size(11.5).color(pal.dim)).truncate());
+            let label = match slot_label(name) {
+                "" => name,
+                l => l,
+            };
+            ui.add(egui::Label::new(RichText::new(label).size(11.5).color(pal.dim)).truncate());
         }
     });
-    *c != before
+    apply_colour(target, value, picked, p)
+}
+
+/// How a colour field ends a frame: a palette colour picked from its menu makes the colour
+/// follow it (`link`); otherwise the value from the picker or the hex field is taken, which the
+/// next fill reads as an edit and unlinks. True when the colour changed.
+pub(super) fn apply_colour(target: &mut Ref<Color>, typed: Color, picked: Option<&str>, p: &Palette) -> bool {
+    if let Some(name) = picked {
+        link(target, p, name);
+        return true;
+    }
+    let changed = typed != target.get();
+    if changed {
+        target.set(typed);
+    }
+    changed
+}
+
+/// Make `target` follow the palette entry `name` at the transparency it has now: written
+/// `"@accent"`, or `"@accent/80"` when it isn't opaque. The entry's value goes in at once, so
+/// the field and the preview show it before the next fill. A colour naming an entry the
+/// palette hasn't got draws nothing, so its transparency is the one its name asked for.
+fn link(target: &mut Ref<Color>, p: &Palette, name: &str) {
+    let unresolved = target.name().is_some_and(|n| p.color_named(n).is_none());
+    let alpha = if unresolved { target.alpha().unwrap_or(0xff) } else { target.get().0[3] };
+    let mut linked = Ref::named(name, (alpha != 0xff).then_some(alpha));
+    if let Some(entry) = p.color_named(name) {
+        linked.fill(entry);
+    }
+    *target = linked;
 }
 
 /// An optional colour: a switch and the colour.
-pub fn opt_color(ui: &mut Ui, c: &mut Option<Color>, default: Color, p: &Palette, pal: &Pal) -> bool {
-    let before = *c;
+pub fn opt_color(ui: &mut Ui, c: &mut Option<Ref<Color>>, default: Color, p: &Palette, pal: &Pal) -> bool {
+    let before = c.clone();
     ui.horizontal(|ui| {
         let mut on = c.is_some();
         if ui.checkbox(&mut on, "").changed() {
-            *c = on.then_some(default);
+            *c = on.then(|| Ref::new(default));
         }
         if let Some(v) = c {
             color(ui, v, p, pal);
@@ -134,6 +242,80 @@ pub fn opt_color(ui: &mut Ui, c: &mut Option<Color>, default: Color, p: &Palette
         }
     });
     *c != before
+}
+
+/// An optional fill as one colour (`opt_color`); a gradient shows its average, and choosing a
+/// colour replaces it.
+pub fn opt_brush(ui: &mut Ui, b: &mut Option<Brush>, default: Color, p: &Palette, pal: &Pal) -> bool {
+    let mut c = b.as_ref().map(brush_colour);
+    let changed = opt_color(ui, &mut c, default, p, pal);
+    if changed {
+        *b = c.map(Brush::Solid);
+    }
+    changed
+}
+
+/// The one colour `opt_brush` shows for a fill: a solid fill's own, with the palette entry it
+/// follows, so switching the fill off and on or editing beside it keeps the name; a
+/// gradient's average.
+pub(super) fn brush_colour(b: &Brush) -> Ref<Color> {
+    match b {
+        Brush::Solid(r) => r.clone(),
+        Brush::Gradient(g) => Ref::new(g.average()),
+    }
+}
+
+/// A paint as one colour or a gradient between two: a switch, then the two colours and their
+/// direction. A gradient of more colours is shown as its average and becomes one colour when
+/// switched off.
+pub fn two_colour_gradient(ui: &mut Ui, paint: &mut Brush, p: &Palette, pal: &Pal) {
+    let mut on = matches!(paint, Brush::Gradient(_));
+    if ui.checkbox(&mut on, "").changed() {
+        *paint = match &*paint {
+            Brush::Solid(c) => Brush::Gradient(Gradient::two(c.get().with_alpha(0), c.get(), false)),
+            Brush::Gradient(g) => Brush::solid(g.two_colours().map_or_else(|| g.average(), |([_, b], _)| b)),
+        };
+    }
+    if let Brush::Gradient(g) = paint {
+        two_colours(ui, g, p, pal);
+    }
+}
+
+/// An optional gradient laid over something: a switch (on: `on`), then its two colours and
+/// their direction.
+pub fn opt_gradient(ui: &mut Ui, b: &mut Option<Brush>, on: Gradient, p: &Palette, pal: &Pal) {
+    let mut is_on = b.is_some();
+    if ui.checkbox(&mut is_on, "").changed() {
+        *b = is_on.then_some(Brush::Gradient(on));
+    }
+    if let Some(Brush::Gradient(g)) = b {
+        two_colours(ui, g, p, pal);
+    }
+}
+
+/// A gradient's two colours and their direction, when it is a gradient of two along an axis.
+fn two_colours(ui: &mut Ui, g: &mut Gradient, p: &Palette, pal: &Pal) {
+    edit_two_stops(g, |[a, b], horizontal| {
+        ui.vertical(|ui| {
+            color(ui, a, p, pal) | color(ui, b, p, pal) | ui.checkbox(horizontal, "left to right").changed()
+        })
+        .inner
+    });
+}
+
+/// Hand a gradient of two along an axis to `edit` as its two colours, each with the palette
+/// entry it follows, and its direction; when `edit` says it changed them, the gradient is
+/// made again from them, so an end nobody touched keeps its name.
+pub(super) fn edit_two_stops(g: &mut Gradient, edit: impl FnOnce(&mut [Ref<Color>; 2], &mut bool) -> bool) {
+    let Some((_, mut horizontal)) = g.two_colours() else { return };
+    let stops = g.sorted_stops();
+    let mut ends = [stops[0].color.clone(), stops[1].color.clone()];
+    if edit(&mut ends, &mut horizontal) {
+        let [a, b] = ends;
+        *g = Gradient::two(a.get(), b.get(), horizontal);
+        g.stops[0].color = a;
+        g.stops[1].color = b;
+    }
 }
 
 /// An optional number (a switch, then the value).

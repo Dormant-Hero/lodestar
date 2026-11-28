@@ -1,7 +1,7 @@
 //! Boxes: elements that lay out their children (`box`, `scroll`), and the keys that place an
 //! element inside one. Sizes are in the view's unit: points in desktop views.
 
-use super::{Brush, Color, Direction};
+use super::{Brush, Color, Direction, Ref, Shadow, Sides};
 use serde::{Deserialize, Serialize};
 
 /// How a box lays out its children.
@@ -55,19 +55,6 @@ pub struct LimitedTrack {
     pub share: Option<String>,
 }
 
-/// A shadow behind a box.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Shadow {
-    pub color: Color,
-    #[serde(default)]
-    pub blur: f32,
-    #[serde(default)]
-    pub offset: [f32; 2],
-    #[serde(default)]
-    pub spread: f32,
-}
-
 /// The keys of a `box` (and of a `scroll`, which is a box whose content scrolls).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,15 +68,13 @@ pub struct BoxKeys {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gap: Option<f32>,
+    pub gap: Option<Ref<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f32>,
+    pub border_color: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f32>,
+    pub border_width: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
     /// Children are cut at the box's edge.

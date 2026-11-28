@@ -39,7 +39,7 @@ fn overrides_merge_and_cache() {
     let p = prepare_view(&file, ViewKind::Games, Some(&steam), None).unwrap();
     // Steam matches "steam" first; only that override applies.
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 7),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(7)),
         _ => panic!(),
     }
     assert_eq!(p.order, vec![0, 2, 1]);
@@ -48,7 +48,7 @@ fn overrides_merge_and_cache() {
     let p = prepare_view(&file, ViewKind::Games, Some(&desktop), None).unwrap();
     match &p.view.elements[2] {
         Element::Text { style, .. } => {
-            assert_eq!(style.font_size, 0.08);
+            assert_eq!(style.font_size.get(), 0.08);
             assert_eq!(style.align, Align::Center);
         }
         _ => panic!(),
@@ -56,17 +56,17 @@ fn overrides_merge_and_cache() {
     // Variant first, then collection override on top.
     let p = prepare_view(&file, ViewKind::Games, Some(&desktop), Some("big")).unwrap();
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 3),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(3)),
         _ => panic!(),
     }
     let p = prepare_view(&file, ViewKind::Games, Some(&steam), Some("big")).unwrap();
     match &p.view.elements[1] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 7),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(7)),
         _ => panic!(),
     }
     assert!(prepare_view(&file, ViewKind::Details, None, None).is_none());
 
-    let theme = Theme { key: "t".into(), file, dir: None };
+    let theme = Theme::new("t", file, None);
     let mut r = Renderer::new();
     let a = r.prepare(&theme, ViewKind::Games, Some(&steam), None).unwrap();
     let b = r.prepare(&theme, ViewKind::Games, Some(&steam), None).unwrap();
@@ -90,7 +90,7 @@ columns = "lots"
     let all = Collection { kind: CollectionKind::All, name: "All".into() };
     let p = prepare_view(&file, ViewKind::Games, Some(&all), None).unwrap();
     match &p.view.elements[0] {
-        Element::Grid { columns, .. } => assert_eq!(*columns, 5),
+        Element::Grid { columns, .. } => assert_eq!(*columns, Columns::Count(5)),
         _ => panic!(),
     }
 }
@@ -150,10 +150,14 @@ fn renders_all_builtin_views_headless() {
             })
             .collect();
     let mut themes: Vec<Theme> =
-        crate::theme::builtin::all().into_iter().map(|(k, file)| Theme { key: k.into(), file, dir: None }).collect();
+        crate::theme::builtin::all().into_iter().map(|(k, file)| Theme::new(k, file, None)).collect();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/controller/wheeltest");
     let text = std::fs::read_to_string(fixture.join("theme.toml")).unwrap();
-    themes.push(Theme { key: "wheeltest".into(), file: ThemeFile::parse(&text).unwrap(), dir: Some(fixture) });
+    themes.push(Theme::new(
+        "wheeltest",
+        ThemeFile::parse(&text).unwrap(),
+        Some(crate::theme::paths::ThemeFolder::open(fixture)),
+    ));
     // Every button in every prompt style (and swapped) goes through the help bars.
     let hints: Vec<Hint> =
         [Button::A, Button::B, Button::X, Button::Y, Button::LB, Button::RB, Button::Start, Button::Select]
@@ -290,7 +294,7 @@ fn autoscroll_settles_and_is_throttled() {
     let classic = crate::theme::builtin::all()
         .into_iter()
         .find(|(k, _)| *k == "Classic")
-        .map(|(k, file)| Theme { key: k.into(), file, dir: None })
+        .map(|(k, file)| Theme::new(k, file, None))
         .unwrap();
     let games: Vec<Game> = (0..3).map(|i| fake_game(i, &format!("Game {i}"))).collect();
     let indices: Vec<usize> = (0..games.len()).collect();
@@ -327,6 +331,33 @@ fn carousel_wraps_without_duplicates() {
     assert!(hi - lo < 4);
 }
 
+/// The window is found in one step: the answers of the slot-by-slot trim it replaced, and a
+/// reach of billions of slots answers at once.
+#[test]
+fn carousel_slots_trim_in_one_step() {
+    fn one_at_a_time(pos: f32, reach: f32, n: usize) -> (i64, i64) {
+        let (mut lo, mut hi) = ((pos - reach).floor() as i64, (pos + reach).ceil() as i64);
+        while hi - lo + 1 > n as i64 {
+            if (hi as f32 - pos) >= (pos - lo as f32) {
+                hi -= 1;
+            } else {
+                lo += 1;
+            }
+        }
+        (lo, hi)
+    }
+    for n in 2..12 {
+        for p in -40..40 {
+            for r in 0..30 {
+                let (pos, reach) = (p as f32 / 4.0, r as f32 / 2.0);
+                assert_eq!(carousel_slots(pos, reach, n, true), one_at_a_time(pos, reach, n), "{pos} {reach} {n}");
+            }
+        }
+    }
+    let (lo, hi) = crate::test_support::within(1, || carousel_slots(3.0, 4_000_000_001.0, 5, true));
+    assert_eq!((lo, hi), (1, 5));
+}
+
 /// Text lists show whole rows; labels shrink so the longest word fits on a line.
 #[test]
 fn textlist_rows_and_label_word_fit() {
@@ -345,13 +376,13 @@ fn textlist_rows_and_label_word_fit() {
 #[test]
 fn datetime_background_parses() {
     let el: Element = toml::from_str(
-        "type = \"datetime\"\nclock = true\nbackground = \"#00000080\"\npadding = [0.01, 0.005]\nradius = 0.01",
+        "type = \"datetime\"\nclock = true\nbackground = \"#00000080\"\npadding = [0.01, 0.005, 0.01, 0.005]\nradius = 0.01",
     )
     .unwrap();
     match el {
         Element::DateTime { background, common, .. } => {
-            assert_eq!(background, Some(Color([0, 0, 0, 0x80])));
-            assert_eq!(common.padding, Some([0.01, 0.005]));
+            assert_eq!(background, Some(Brush::solid(Color([0, 0, 0, 0x80]))));
+            assert_eq!(common.padding, Some(Sides::symmetric(0.01, 0.005)));
         }
         _ => panic!("not a datetime"),
     }
@@ -375,8 +406,8 @@ fn textlist_selector_geometry() {
     let el: Element = toml::from_str("type = \"textlist\"\nselector_width = 0.004\nselector_offset = 0.002").unwrap();
     match el {
         Element::TextList { selector_width, selector_offset, .. } => {
-            assert_eq!(selector_width, Some(0.004));
-            assert_eq!(selector_offset, 0.002);
+            assert_eq!(selector_width.as_ref().map(Ref::get), Some(0.004));
+            assert_eq!(selector_offset.get(), 0.002);
         }
         _ => panic!("not a textlist"),
     }
@@ -490,8 +521,22 @@ fn tiny_tiles_fill_big_screens() {
     assert_eq!((ts, nx, ny), (vec2(16.0, 16.0), 49, 68));
     // A whole 4K screen: bigger tiles, bounded work per frame, still covering it all.
     let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(16.0, 16.0));
-    assert!(nx * ny <= 20_000, "{nx}x{ny}");
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
     assert!(ts.x * nx as f32 >= 3840.0 && ts.y * ny as f32 >= 2160.0);
+    // Between 16,384 and 20,000 small tiles: grown to stay under the most.
+    let (_, nx, ny) = tile_grid(vec2(720.0, 400.0), vec2(4.0, 4.0));
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
+    // A 1 px tile (drawn at least 4 px) over a 4K screen.
+    let (ts, nx, ny) = tile_grid(vec2(3840.0, 2160.0), vec2(1.0, 1.0));
+    assert!(nx * ny <= crate::theme::model::limits::TILES, "{nx}x{ny}");
+    assert!(ts.x * nx as f32 >= 3840.0 && ts.y * ny as f32 >= 2160.0);
+}
+
+#[test]
+fn text_is_drawn_no_taller_than_the_most() {
+    let f = crate::theme::render::draw::text_font(1e9, egui::FontFamily::Proportional);
+    assert_eq!(f.size, crate::theme::model::limits::FONT_PX);
+    assert_eq!(crate::theme::render::draw::text_font(40.0, egui::FontFamily::Proportional).size, 40.0);
 }
 
 /// A theme using every look field (hand-written, Playnite-like shapes).
@@ -519,7 +564,7 @@ name = "turned"
 pos = [0.0, 0.1]
 size = [0.2, 0.1]
 gradient = ["#000000", "#ffffff"]
-gradient_angle = 0
+gradient_angle = 45
 [[games.elements]]
 type = "grid"
 name = "grid"
@@ -560,28 +605,34 @@ selected_glow = { color = "#00000000" }
 fn look_fields_parse_and_round_trip() {
     let file = ThemeFile::parse(LOOK).unwrap();
     let c = file.games.elements[3].common();
-    assert_eq!(c.selected_border_width, Some(0.01));
-    assert_eq!(c.selected_radius, Some(0.02));
-    assert_eq!(c.selected_glow, Some(Glow { color: Color::parse("#ff880080").unwrap(), blur: 0.03 }));
-    assert_eq!(c.uninstalled_scrim, Color::parse("#00000099"));
+    assert_eq!(c.selected_border_width.as_ref().map(Ref::get), Some(0.01));
+    assert_eq!(c.selected_radius.as_ref().map(Ref::get), Some(0.02));
+    assert_eq!(
+        c.selected_glow,
+        Some(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) })
+    );
+    assert_eq!(c.uninstalled_scrim.as_ref().map(Ref::get), Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());
-    let bar = file.games.elements[0].common();
-    let g = bar.gradient_spec(None).unwrap();
+    let paint = |i: usize| match &file.games.elements[i] {
+        Element::Rect { color: Brush::Gradient(g), .. } => g.clone(),
+        e => panic!("{e:?}"),
+    };
+    let g = paint(0);
     assert_eq!((g.stops.len(), g.angle, g.radial), (3, Some(30.0), None));
-    let radial = file.games.elements[1].common().gradient_spec(None).unwrap();
-    assert_eq!(radial.radial, Some([0.5, 0.5, 0.5, 0.5]));
-    // A two-colour gradient with an angle goes through the mesh too; without one it doesn't.
-    let two = [Color::BLACK, Color::WHITE];
-    assert_eq!(file.games.elements[2].common().gradient_spec(Some(two)).unwrap().angle, Some(0.0));
-    assert!(Common::default().gradient_spec(Some(two)).is_none());
+    assert_eq!(paint(1).radial, Some([0.5, 0.5, 0.5, 0.5]));
+    // Two colours off an axis go through the mesh; along one, the cheaper way.
+    let turned = paint(2);
+    assert_eq!((turned.stops.len(), turned.angle, turned.two_colours()), (2, Some(45.0), None));
+    let along = Gradient { angle: Some(0.0), ..turned };
+    assert_eq!(along.two_colours(), Some(([Color::BLACK, Color::WHITE], true)));
     // Rows: a solid caption strip and a glow turned off.
     let rows = file.games.elements[6].common();
     assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));
-    assert_eq!(rows.selected_glow.unwrap().blur, 0.02);
-    let again = ThemeFile::parse(&file.to_toml().unwrap()).unwrap();
+    assert_eq!(rows.selected_glow.as_ref().unwrap().blur.get(), 0.02);
+    let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);
     // Unset fields don't appear in a saved theme (old themes stay byte-identical).
-    let plain = ThemeFile::parse(SRC).unwrap().to_toml().unwrap();
+    let plain = ThemeFile::parse(SRC).unwrap().to_theme_toml(None).unwrap();
     for k in ["gradient_stops", "selected_glow", "uninstalled_scrim", "caption_background", "selected_radius"] {
         assert!(!plain.contains(k), "{k}");
     }
@@ -598,7 +649,7 @@ fn look_fields_render() {
         g.installed = g.id % 2 == 0;
     }
     let indices: Vec<usize> = (0..games.len()).collect();
-    let theme = Theme { key: "look".into(), file: ThemeFile::parse(LOOK).unwrap(), dir: None };
+    let theme = Theme::new("look", ThemeFile::parse(LOOK).unwrap(), None);
     let coll = CollectionItem {
         collection: Collection { kind: CollectionKind::All, name: "All".into() },
         name: "All".into(),
@@ -675,7 +726,7 @@ fn gradient_meshes_are_reused_between_frames() {
     let dir = tempfile::tempdir().unwrap();
     let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
     let fonts = FontRegistry::new();
-    let theme = Theme { key: "look".into(), file: ThemeFile::parse(LOOK).unwrap(), dir: None };
+    let theme = Theme::new("look", ThemeFile::parse(LOOK).unwrap(), None);
     let mut r = Renderer::new();
     let p = r.prepare(&theme, ViewKind::Games, None, None).unwrap();
     let scene = Scene {
@@ -740,7 +791,7 @@ size = [0.2, 0.1]
     let fonts = FontRegistry::new();
     let games = vec![fake_game(1, "One")];
     let indices = vec![0];
-    let theme = Theme { key: "lenient".into(), file: ThemeFile::parse(SRC).unwrap(), dir: None };
+    let theme = Theme::new("lenient", ThemeFile::parse(SRC).unwrap(), None);
     let mut r = Renderer::new();
     let p = r.prepare(&theme, ViewKind::Games, None, None).unwrap();
     let scene = Scene {
@@ -771,4 +822,48 @@ size = [0.2, 0.1]
         .collect();
     assert!(fills.contains(&Color32::from_rgb(255, 136, 0)), "{fills:?}");
     assert!(fills.contains(&Color32::from_rgb(0, 255, 0)), "the stack draws its child: {fills:?}");
+}
+
+#[test]
+fn pictures_come_from_the_themes_folder_or_as_lodestar_stored_them() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("theme");
+    crate::test_support::write_file(&dir.join("images/a.png"), b"x");
+    let art = d.path().join("art/cover.png");
+    crate::test_support::write_file(&art, b"x");
+    crate::test_support::write_file(&d.path().join("x.png"), b"x");
+    let theme = Theme::new("t", ThemeFile::default(), Some(crate::theme::paths::ThemeFolder::open(dir.clone())));
+    let ctx = egui::Context::default();
+    let mut images = ImageCache::new(&ctx, d.path().join("cache"));
+    let mut g = fake_game(1, "Doom");
+    g.art.cover = Some(art.clone());
+    let b = Binder { theme_dir: theme.dir(), ..Binder::default() }.with_game(Some(&g));
+    let mut r = Renderer::new();
+    let mut pick = |p: &str| r.pick_image(&theme, &mut images, &b, p, &[], ImgSize::Thumb);
+    assert_eq!(pick("images/a.png"), Some(dir.join("images/a.png")));
+    assert_eq!(pick("{art.cover}"), Some(art.clone()), "a stored path, wherever it is");
+    assert_eq!(pick("{theme.dir}/images/a.png"), Some(dir.join("images/a.png")));
+    let outside = d.path().join("x.png").display().to_string();
+    for refused in ["../x.png", outside.as_str(), "~/x.png", "x{art.cover}", "images/missing.png"] {
+        assert_eq!(pick(refused), None, "{refused}");
+    }
+    // Only the stored path was looked up on the disk; the theme's own file came from its index.
+    assert_eq!(r.exists.keys().collect::<Vec<_>>(), [&art]);
+}
+
+#[test]
+fn a_patch_that_names_a_palette_entry_is_filled_with_the_view() {
+    let src = "[palette]\naccent = \"#ff8a3d\"\nglass = \"#ffffff14\"\n\
+               [[games.elements]]\ntype = \"rect\"\nid = \"bar\"\ncolor = \"@glass\"\n\
+               [variants.big.games.bar]\ncolor = \"@accent\"\nborder_color = \"@glass\"\n";
+    let file = ThemeFile::parse(src).unwrap();
+    let paint = |variant| {
+        let p = prepare_view(&file, ViewKind::Games, None, variant).unwrap();
+        let Element::Rect { color, border_color, .. } = &p.view.elements[0] else { panic!() };
+        (color.average(), border_color.as_ref().map(crate::theme::Ref::get))
+    };
+    // The patch's own name, and the view's own, both hold their values after the patch is laid
+    // on (which takes the element through a table and back).
+    assert_eq!(paint(Some("big")), (Color::parse("#ff8a3d").unwrap(), Color::parse("#ffffff14")));
+    assert_eq!(paint(None), (Color::parse("#ffffff14").unwrap(), None));
 }

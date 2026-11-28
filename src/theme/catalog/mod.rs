@@ -278,7 +278,8 @@ pub struct Record {
 pub const RECORD: &str = "install.toml";
 
 /// Lodestar's own records in a theme folder (where it was installed or imported from, and an
-/// import's options). They are never part of the theme: a copy or an added .zip leaves them out.
+/// import's options). They are never part of the theme: a copy, an exported .zip and an added
+/// one leave them out.
 pub const LODESTAR_RECORDS: [&str; 4] = [RECORD, "playnite-import.toml", "playnite-options.toml", "playnite-source"];
 
 pub fn read_record(theme_dir: &Path) -> Option<Record> {

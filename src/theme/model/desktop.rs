@@ -11,7 +11,7 @@
 //! being opened and saved by an older one.
 
 use super::allow;
-use super::{Brush, Color, Element, Unread, View, ViewKind};
+use super::{Brush, Color, Corners, Element, Ref, Sides, Unread, View, ViewKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -114,6 +114,13 @@ impl DesktopViews {
     /// The part's view, when the theme has one Lodestar can use.
     pub fn get(&self, part: DeskPart) -> Option<&View> {
         match self.parts.get(&part)? {
+            DeskView::Ok(v) => Some(v),
+            DeskView::Broken { .. } => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, part: DeskPart) -> Option<&mut View> {
+        match self.parts.get_mut(&part)? {
             DeskView::Ok(v) => Some(v),
             DeskView::Broken { .. } => None,
         }
@@ -261,7 +268,7 @@ pub struct Region {
 #[serde(default, deny_unknown_fields)]
 pub struct Separators {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<Color>,
+    pub color: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
 }
@@ -269,13 +276,12 @@ pub struct Separators {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Inset {
-    /// [left, top, right, bottom].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<[f32; 4]>,
+    pub margin: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f32>,
+    pub corner_radius: Option<Corners>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<Color>,
+    pub border_color: Option<Ref<Color>>,
 }
 
 /// `[desktop.controls]`: how each kind of control looks, by its name (`button`, `play`,
@@ -333,11 +339,11 @@ pub struct ControlLook {
     pub height: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
-    /// [x, y] inside the control.
+    /// Room inside the control.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub padding: Option<[f32; 2]>,
+    pub padding: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f32>,
+    pub corner_radius: Option<Corners>,
     /// Between the parts of a split control (0: joined).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<f32>,
@@ -359,11 +365,11 @@ pub struct ControlLook {
     pub selected: Option<StateLook>,
     /// A scroll bar's thumb and track.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thumb: Option<Color>,
+    pub thumb: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thumb_hover: Option<Color>,
+    pub thumb_hover: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub track: Option<Color>,
+    pub track: Option<Ref<Color>>,
     /// Kept as they are: keys of a newer Lodestar.
     #[serde(flatten)]
     pub extra: Table,
@@ -379,9 +385,9 @@ pub struct StateLook {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<Color>,
+    pub text: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border: Option<Color>,
+    pub border: Option<Ref<Color>>,
 }
 
 #[cfg(test)]

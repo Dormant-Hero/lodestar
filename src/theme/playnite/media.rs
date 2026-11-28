@@ -230,7 +230,12 @@ mod tests {
         assert_eq!(c.sounds.get("select").map(String::as_str), Some("media/activation.ogg"));
         assert_eq!(c.sounds.get("back").map(String::as_str), Some("media/navigation.wav"));
         assert_eq!(std::fs::read(out.path().join("media/Main_BG.mp4")).unwrap(), b"vid");
-        for k in c.sounds.keys() {
+        // Every name is one Lodestar plays once the import is upgraded, as it is before it is
+        // written.
+        let mut t = toml::Table::new();
+        t.insert("sounds".into(), toml::Value::try_from(&c.sounds).unwrap());
+        crate::theme::model::upgrade::upgrade(&mut t);
+        for k in t["sounds"].as_table().unwrap().keys() {
             assert!(crate::media::audio::Sound::from_key(k).is_some(), "{k}");
         }
     }

@@ -111,9 +111,9 @@ fn row_title(
     at: Pos2,
     width: f32,
 ) {
-    let color = fade(style.color.to_egui(), alpha);
+    let color = fade(style.color.get().to_egui(), alpha);
     let gl = layout(&f.painter, text, family.clone(), px, color, style, Some(width), Some(1));
-    let shadow = style.shadow.map(|c| fade(c.to_egui(), alpha));
+    let shadow = style.shadow_color().map(|c| fade(c.to_egui(), alpha));
     paint_galley(&f.painter, at, &gl, color, shadow, 0.0);
 }
 
@@ -127,7 +127,6 @@ impl Renderer {
             title,
             title_style,
             item_image,
-            item_fallbacks,
             item_text,
             item_text_style,
             selected_scale,
@@ -138,6 +137,7 @@ impl Renderer {
         else {
             return;
         };
+        let (item_image, item_fallbacks) = item_image.split();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
         f.out.focus_rect = Some(r);
         let ex = f.scene.extra;
@@ -152,14 +152,14 @@ impl Renderer {
         let grow = (s_scale - 1.0).max(0.0);
         let iw = (item_size[0] * sw).max(4.0);
         let ih = (item_size[1] * sh).max(4.0);
-        let g = spacing * sw;
-        let title_px = (title_style.font_size * sh * f.ts).max(6.0);
+        let g = spacing.get() * sw;
+        let title_px = (title_style.font_size.get() * sh * f.ts).max(6.0);
         let has_title = !title.trim().is_empty();
         let title_h = if has_title { title_px * 1.75 } else { 0.0 };
         // Room for the scaled-up selection (and its glow) inside the box.
         let pad_x = iw * grow / 2.0 + (sh * 0.006).max(3.0);
         let pad_y = ih * grow / 2.0 + (sh * 0.004).max(2.0);
-        let pitch = title_h + ih + pad_y * 2.0 + row_spacing * sh;
+        let pitch = title_h + ih + pad_y * 2.0 + row_spacing.get() * sh;
         let vis = (r.height() / pitch).max(1.0);
         let vis_full = vis.floor().max(1.0);
         let n = rows.len();
@@ -177,13 +177,13 @@ impl Renderer {
             image: item_image,
             fallbacks: item_fallbacks,
             fit: common.item_fit.unwrap_or(Fit::Cover),
-            radius: common.radius.unwrap_or(0.0) * sh,
-            fill: common.item_fill.map(|c| c.to_egui()),
+            radius: common.radius().unwrap_or(0.0) * sh,
+            fill: common.item_background.as_ref().map(|b| b.average().to_egui()),
             text: item_text,
             subtext: common.item_subtext.as_deref(),
             caption: common.item_caption.as_deref(),
             style: item_text_style,
-            border: selected_border.map(|c| c.to_egui()),
+            border: selected_border.as_ref().map(|c| c.get().to_egui()),
             base_h: ih,
             size,
             badge: common.controller_badge,
@@ -219,7 +219,7 @@ impl Renderer {
             let row_alpha = if row_focus { 1.0 } else { unselected_opacity.clamp(0.0, 1.0) };
             if has_title {
                 let t = rb.resolve(title, false);
-                let a = common.opacity * if row_focus { 1.0 } else { 0.75 };
+                let a = common.opacity.get() * if row_focus { 1.0 } else { 0.75 };
                 let width = r.width() - pad_x * 2.0;
                 row_title(f, t.trim(), title_style, &title_fam, title_px, a, pos2(r.left() + pad_x, y0), width);
             }
@@ -241,10 +241,10 @@ impl Renderer {
                     continue;
                 }
                 if prev_id == Some(row_id(ri, i)) {
-                    prev_item = Some((rect, b, ri, i, row_alpha * common.opacity));
+                    prev_item = Some((rect, b, ri, i, row_alpha * common.opacity.get()));
                     continue;
                 }
-                self.draw_item(f, rect, &b, &spec, row_alpha * common.opacity, 0.0, 0.0);
+                self.draw_item(f, rect, &b, &spec, row_alpha * common.opacity.get(), 0.0, 0.0);
                 if f.scene.interactive && clip.intersects(rect) {
                     f.row_hits.push(((ri, i), rect));
                 }
@@ -258,9 +258,9 @@ impl Renderer {
             }
         }
         if let (Some((_, tr)), Some(am)) = (ft, amounts) {
-            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity;
+            let full = tr.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * common.opacity.get();
             let shift = tr.translate.map_or(Vec2::ZERO, |t| vec2(t[0] * sw, t[1] * sh));
-            let sel_item = sel_item.map(|(r, b, ri, i)| (r, b, ri, i, common.opacity));
+            let sel_item = sel_item.map(|(r, b, ri, i)| (r, b, ri, i, common.opacity.get()));
             for (rect, b, ri, i, rest) in [prev_item, sel_item].into_iter().flatten() {
                 let amount = am.of(row_id(ri, i));
                 let (rect, a) = focus_item(rect, rest, full, s_scale, shift, amount);
@@ -273,7 +273,7 @@ impl Renderer {
             // While the rail has the focus the selection stays visible, unscaled and softer.
             let (rect, fo) =
                 if focused { (Rect::from_center_size(rect.center(), rect.size() * s_scale), 1.0) } else { (rect, 0.0) };
-            self.draw_item(f, rect, &b, &spec, common.opacity, fo, 0.0);
+            self.draw_item(f, rect, &b, &spec, common.opacity.get(), fo, 0.0);
             if f.scene.interactive {
                 f.row_hits.push(((ri, i), rect));
             }
@@ -339,7 +339,7 @@ impl Renderer {
         };
         let sh = f.sh();
         let r = Self::elem_rect(f, common, Vec2::ZERO);
-        let px = (style.font_size * sh * f.ts).max(6.0);
+        let px = (style.font_size.get() * sh * f.ts).max(6.0);
         let row_h = px * row_height.max(1.0);
         let icon = px * 1.3;
         let inset = px * 0.5;
@@ -361,25 +361,25 @@ impl Renderer {
         };
         let w = narrow + (r.width() - narrow).max(0.0) * open;
         let panel = Rect::from_min_size(r.min, vec2(w, r.height()));
-        let a = common.opacity;
+        let a = common.opacity.get();
         if let Some(bg) = background {
-            f.painter.rect_filled(panel, 0.0, fade(bg.to_egui(), a));
+            f.painter.rect_filled(panel, 0.0, fade(bg.average().to_egui(), a));
         }
         let pal = &f.theme.file.palette;
-        let text_c = style.color.to_egui();
-        let cur_c = current_color.unwrap_or(pal.accent).to_egui();
-        let sel_bg = selector_color.unwrap_or(pal.accent).to_egui();
+        let text_c = style.color.get().to_egui();
+        let cur_c = current_color.as_ref().map_or(pal.accent, Ref::get).to_egui();
+        let sel_bg = selector_color.as_ref().map_or(pal.accent, Brush::average).to_egui();
         let sel_text = pal.accent_text.to_egui();
         let fam = f.fonts.family(f.theme, style.font.as_deref());
         let painter = f.painter.with_clip_rect(panel.intersect(f.bounds));
-        let label = |e: &RailEntry| if style.uppercase { e.label().to_uppercase() } else { e.label().to_string() };
+        let label = |e: &RailEntry| if style.upper() { e.label().to_uppercase() } else { e.label().to_string() };
         // The labels fit the open rail (a bigger text size, a narrow screen): the longest one
         // sets a smaller label size rather than being cut off.
         let label_room = r.width() - (inset + px * 1.1 + icon + px * 0.8) - inset * 1.5;
         let longest = shown
             .iter()
             .filter_map(|&ei| entries.get(ei))
-            .map(|e| painter.layout_no_wrap(label(e), FontId::new(px, fam.clone()), text_c).size().x)
+            .map(|e| painter.layout_no_wrap(label(e), text_font(px, fam.clone()), text_c).size().x)
             .fold(0.0f32, f32::max);
         let label_px =
             if longest > label_room && label_room > 0.0 { (px * label_room / longest).max(px * 0.6) } else { px };
@@ -416,9 +416,9 @@ impl Renderer {
                 Rect::from_center_size(pos2(pill.left() + px * 1.1 + icon / 2.0, row.center().y), vec2(icon, icon));
             self.rail_icon(f, &painter, ir, e.icon(), c);
             if open > 0.02 {
-                let gl = painter.layout_no_wrap(label(e), FontId::new(label_px, fam.clone()), fade(c, open));
+                let gl = painter.layout_no_wrap(label(e), text_font(label_px, fam.clone()), fade(c, open));
                 let p = pos2(ir.right() + px * 0.8, row.center().y - gl.size().y / 2.0);
-                let shadow = style.shadow.map(|s| fade(s.to_egui(), a * open));
+                let shadow = style.shadow_color().map(|s| fade(s.to_egui(), a * open));
                 paint_galley(&painter, p, &gl, c, shadow, 0.0);
             }
             if f.scene.interactive {
@@ -479,8 +479,7 @@ impl Renderer {
             }
             path => {
                 let size = ImgSize::Thumb;
-                if let Some(pb) = Self::to_path(f.theme, path)
-                    && self.exists(&pb)
+                if let Some(pb) = f.theme.resolve(path)
                     && let Some(tex) = f.images.get(&pb, size)
                 {
                     paint_image(p, rect, &tex, Fit::Contain, color, 0.0, 0.0);

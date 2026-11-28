@@ -228,7 +228,7 @@ fn offset_polygon(poly: &[Pos2], d: f32) -> Vec<Pos2> {
 
 fn hash_gradient(h: &mut impl Hasher, g: &Gradient) {
     for s in &g.stops {
-        s.color.hash(h);
+        s.color.get().hash(h);
         s.offset.to_bits().hash(h);
     }
     g.angle.map(f32::to_bits).hash(h);

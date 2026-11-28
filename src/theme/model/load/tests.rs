@@ -87,8 +87,22 @@ fn the_header_reads_an_older_file_and_skips_what_it_cant_read() {
     assert_eq!(meta.format, crate::theme::model::FORMAT);
     assert_eq!(meta.unread.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["aspect"]);
     // An older format's number is an older file to the header too, as it is to the full load.
-    let one = "[theme]\nname = \"One\"\nformat = 1\n";
-    assert_eq!(header(one).unwrap().format, ThemeFile::parse(one).unwrap().theme.format);
+    for older in ["[theme]\nname = \"One\"\nformat = 1\n", "[theme]\nname = \"Two\"\nformat = 2\n"] {
+        assert_eq!(header(older).unwrap().format, ThemeFile::parse(older).unwrap().theme.format, "{older}");
+    }
+}
+
+#[test]
+fn a_desktop_only_theme_is_kept_out_of_controller_mode_by_its_header() {
+    // What 0.18's importer and a format 2 build wrote for a desktop theme.
+    for src in
+        ["[theme]\nname = \"D\"\ncontroller = false\n", "[theme]\nname = \"D\"\nformat = 2\ncontroller = false\n"]
+    {
+        let meta = header(src).unwrap();
+        assert!(!meta.controller_mode, "{src}");
+        assert!(meta.unread.is_empty(), "{src}: {:?}", meta.unread);
+    }
+    assert!(header("[theme]\nname = \"C\"\n").unwrap().controller_mode);
 }
 
 #[test]

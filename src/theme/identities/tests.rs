@@ -108,13 +108,13 @@ fn after_the_first_run_records_in_a_folder_grant_nothing() {
     assert_eq!(import_grant(&h.themes, "clone"), None);
     // Only Lodestar's importer grants.
     h.folder("real", &[IMPORT]);
-    grant_import(&h.themes, "real", "Aniki_Lite_1f2e");
+    grant_import(&h.themes, "real", "Aniki_Lite_1f2e", false);
     let m = h.assign(&[("clone", "", "playnite"), ("real", "", "playnite")]);
     assert_eq!(id(&m, "real"), "playnite.aniki-lite-1f2e");
     assert_eq!(import_grant(&h.themes, "real").as_deref(), Some("aniki-lite-1f2e"));
     // Importing the held package again into a second folder: the first keeps it.
     h.folder("real-2", &[IMPORT]);
-    grant_import(&h.themes, "real-2", "Aniki_Lite_1f2e");
+    grant_import(&h.themes, "real-2", "Aniki_Lite_1f2e", false);
     let m = h.assign(&[("clone", "", "playnite"), ("real", "", "playnite"), ("real-2", "", "playnite")]);
     assert_eq!(id(&m, "real"), "playnite.aniki-lite-1f2e");
     assert_eq!(id(&m, "real-2"), "dir.real-2");
@@ -133,7 +133,7 @@ fn an_import_before_any_scan_keeps_the_first_runs_grants() {
     let header = ("theme.toml", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n");
     h.folder("aniki", &[IMPORT, header]);
     h.folder("row", &[(IMPORT_RECORD, "playnite_id = \"Row_1\"\n"), header]);
-    grant_import(&h.themes, "row", "Row_1");
+    grant_import(&h.themes, "row", "Row_1", false);
     assert_eq!(import_grant(&h.themes, "aniki").as_deref(), Some("aniki-lite-1f2e"));
     assert_eq!(import_grant(&h.themes, "row").as_deref(), Some("row-1"));
 }
@@ -183,7 +183,7 @@ fn a_record_that_cant_be_read_is_not_written_over() {
     // would be lost with it.
     let damaged = "this is = = not toml";
     std::fs::write(&path, damaged).unwrap();
-    grant_import(&h.themes, "row", "Row_1");
+    grant_import(&h.themes, "row", "Row_1", false);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
     // Unreadable: it holds grants we can't see, and writing what we can see over them would
     // lose the rest.
@@ -193,7 +193,7 @@ fn a_record_that_cant_be_read_is_not_written_over() {
     if std::fs::read_to_string(&path).is_ok() {
         return; // this user reads it whatever the mode says, so there is nothing to try
     }
-    grant_import(&h.themes, "row", "Row_1");
+    grant_import(&h.themes, "row", "Row_1", false);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), held);
 }

@@ -70,7 +70,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
     assert!(rep.layout.is_empty());
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
     assert_eq!(f.theme.origin, "playnite");
-    assert!(!f.theme.controller, "desktop themes aren't offered for controller mode");
+    assert!(!f.theme.controller_mode, "desktop themes aren't offered for controller mode");
     let p = &f.palette;
     assert_eq!(p.text, c("#f0f4f8"));
     assert_eq!(p.text_dim, c("#8899aa"));
@@ -99,7 +99,7 @@ fn desktop_theme_folder_becomes_a_desktop_palette() {
     let d = &f.desktop;
     assert!(d.see_through_panels && d.background_image && d.background_image_details_only);
     assert!((d.background_dim - 0.7).abs() < 0.01, "{}", d.background_dim);
-    assert_eq!(d.background_dim_color, Some(Color::BLACK));
+    assert_eq!(d.background_dim_color.as_ref().map(Ref::get), Some(Color::BLACK));
     assert_eq!(d.tile_fill, None);
     assert!(!rep.dir.join("fonts").exists(), "no text font to copy");
     // Lodestar's theme list picks it up and it loads.
@@ -126,7 +126,7 @@ fn light_window_fades_the_game_art_towards_its_background() {
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
     assert!(!f.palette.dark);
     // Playnite's darkening towards black would turn the see-through window grey.
-    assert_eq!(f.desktop.background_dim_color, Some(f.palette.background));
+    assert_eq!(f.desktop.background_dim_color.as_ref().map(Ref::get), Some(f.palette.background));
 }
 
 /// A desktop window painted with a small tiled texture at half opacity: the palette's
@@ -212,7 +212,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     assert_eq!(rep.suggested, Some(Family::Translated));
     assert_eq!(rep.layout, "Top Bar");
     let f = ThemeFile::parse(&std::fs::read_to_string(rep.dir.join("theme.toml")).unwrap()).unwrap();
-    assert!(f.theme.controller);
+    assert!(f.theme.controller_mode);
     assert_eq!(f.theme.origin, "playnite");
     assert_eq!(f.palette.text, c("#fafafa"));
     assert_eq!(f.palette.accent, c("#e63946"));
@@ -225,11 +225,11 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     assert_eq!(std::fs::read(rep.dir.join("images/Backdrop.png")).unwrap(), b"\x89PNG backdrop");
     for v in [&f.collections, &f.games] {
         let pic = v.elements.iter().find(|e| e.common().name == "pn_theme_picture").expect("picture layer");
-        assert!(matches!(pic, Element::Image { path, .. } if path == "images/Backdrop.png"));
+        assert!(matches!(pic, Element::Image { path, .. } if path.split().0 == "images/Backdrop.png"));
         let bg = v.elements.iter().find(|e| e.common().name == "pn_background").expect("background");
         assert!(bg.common().z < pic.common().z);
         assert!(v.elements.iter().all(|e| e.common().z >= bg.common().z));
-        assert_eq!(v.background, Some(f.palette.background));
+        assert_eq!(v.background, Some(Brush::solid(f.palette.background)));
         assert!(v.focus_index().is_some(), "still navigable");
     }
     // The bundled family: light for text, bold for titles; only used files are copied.
@@ -243,7 +243,7 @@ fn fullscreen_package_is_laid_onto_top_bar() {
     // The bars and the cover look of Playnite's defaults, in the theme's colours.
     let t = raw(&rep.dir);
     let top = el(&t, "games", "pn_topbar").unwrap();
-    assert!(top.get("gradient").is_some(), "{top:?}");
+    assert!(top["color"].get("stops").is_some(), "{top:?}");
     let size = top["size"].as_array().unwrap()[1].as_float().unwrap();
     assert!((size - 110.0 / 1080.0).abs() < 1e-3);
     let grid = el(&t, "games", "pn_list").unwrap();
@@ -329,7 +329,7 @@ fn a_row_theme_gets_single_row_with_its_videos_and_sounds() {
     assert_eq!(f.sounds.get("select").map(String::as_str), Some("media/activation.wav"));
     assert_eq!(f.music, vec!["media/background.mp3".to_string()]);
     let pic = f.home.as_ref().unwrap().elements.iter().find(|e| e.common().name == "pn_theme_picture").unwrap();
-    assert!(matches!(pic, Element::Image { video: Some(v), .. } if v == "media/Waves.mp4"));
+    assert!(matches!(pic, Element::Image { path, .. } if path.video() == Some("media/Waves.mp4")));
     assert!(rep.dir.join("media/Waves.mp4").is_file());
     // Logos: the theme hooks Extra Metadata Loader's logo.
     let t = raw(&rep.dir);
@@ -605,7 +605,7 @@ fn classic_imports_open_on_all_games_over_the_games_picture() {
     // over the theme's own picture and under the grid.
     let t = raw(&rep.dir);
     let pic = el(&t, "games", "pn_game_picture").expect("game picture");
-    assert_eq!(pic["path"].as_str(), Some("{art.hero}"));
+    assert_eq!(pic["path"], toml::Value::try_from(["{art.hero}", "{art.banner}"]).unwrap());
     let z = |n: &str| el(&t, "games", n).unwrap()["z"].as_float().unwrap();
     assert!(z("pn_theme_picture") < z("pn_game_picture"));
     assert!(z("pn_game_picture") < z("pn_game_picture_dim") && z("pn_game_picture_dim") < z("pn_list"));
@@ -679,7 +679,7 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
     // The details page is the theme's GameDetails (Playnite's default here), with hints.
     let d = f.details.as_ref().unwrap();
     assert!(d.elements.iter().any(|e| matches!(e, Element::HelpBar { .. })));
-    assert!(d.elements.iter().any(|e| matches!(e, Element::Image { path, .. } if path == "{art.cover}")));
+    assert!(d.elements.iter().any(|e| matches!(e, Element::Image { path, .. } if path.split().0 == "{art.cover}")));
     // A layout family on request, and the translation offered again.
     let classic =
         import_with(&pkg, &tmp.path().join("themes"), &ImportOptions { family: Some(Family::Classic), media: None })
@@ -688,6 +688,25 @@ fn a_fullscreen_theme_is_translated_from_its_own_views() {
     assert_eq!(classic.suggested, Some(Family::Translated));
     assert!(Family::ALL.contains(&Family::Translated));
     assert_eq!(Family::parse("translated"), Some(Family::Translated));
+}
+
+#[test]
+fn an_import_is_written_in_the_current_format() {
+    // Its base is a built-in and the look is laid over it in the older shapes: the whole table
+    // is upgraded before it is written, so loading it changes nothing.
+    let themes = crate::theme::TempThemes::new();
+    for (theme, mode) in [(row_theme as fn(&Path), "fullscreen"), (desktop_theme, "desktop")] {
+        let src = tempfile::tempdir().unwrap();
+        theme(src.path());
+        let rep = import(src.path(), themes.path()).unwrap();
+        let t = raw(&rep.dir);
+        assert_eq!(t["theme"]["format"].as_integer(), Some(crate::theme::model::FORMAT.into()), "{mode}");
+        assert!(!crate::theme::model::upgrade::needed(&t), "{mode}");
+        // Every key in its current shape, not only the number: upgrading it again changes nothing.
+        let mut again = t.clone();
+        crate::theme::model::upgrade::upgrade(&mut again);
+        assert_eq!(again, t, "{mode}");
+    }
 }
 
 #[test]

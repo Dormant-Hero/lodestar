@@ -11,6 +11,11 @@
 //!
 //! An element whose kind can't be read becomes `Element::Unknown`, which keeps its whole table
 //! and is written back from it.
+//!
+//! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
+//! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
+//! kept and named like any other, where serde's default would drop it unseen. A text style
+//! sets aside just that key; the others are one value of the element.
 
 use super::{Common, Element, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
@@ -234,6 +239,7 @@ macro_rules! lenient_section {
         $crate::theme::model::lenient::lenient_section!(@write $t);
     };
     (@write $t:ty) => {
+        $crate::theme::model::lenient::lenient_section!(@drop $t);
         impl serde::Serialize for $t {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $t);
@@ -251,6 +257,8 @@ macro_rules! lenient_section {
             }
         }
 
+    };
+    (@drop $t:ty) => {
         impl $t {
             /// Forget the unread values of keys the creator has set since (see lenient.rs).
             pub fn drop_edited_unread(&mut self) {
@@ -313,6 +321,11 @@ impl Element {
             Some(Value::String(_)) => match isolate(&t, &["type"], Element::deserialize) {
                 Ok((mut e, unread)) => {
                     e.common_mut().unread = unread;
+                    if let Element::Text { common, .. } = &mut e
+                        && let Some(v) = common.extra.remove("shadow")
+                    {
+                        common.unread.insert("shadow".into(), v, "a text's shadow is its style's: style.shadow".into());
+                    }
                     if let Some(v) = children {
                         e.set_children(v);
                     }
@@ -491,8 +504,9 @@ impl ThemeFile {
 impl ThemeFile {
     /// What couldn't be read outside elements, by the section it is in (`[palette]`,
     /// `[overrides.steam]` …; the file's own top level is `""`). Every lenient value of the
-    /// model has its place here, as it does in `drop_edited_unread` above: one left out is
-    /// dropped on edit but never named to the creator (the Check page, and the log line).
+    /// model outside elements has its place here, as it does in `drop_edited_unread` above, and
+    /// every one in an element or its text styles is in `Element::unread_values`: one left out
+    /// is dropped on edit but never named to the creator (the Check page, and the log line).
     pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
         let mut out = vec![
             (String::new(), &self.unread),

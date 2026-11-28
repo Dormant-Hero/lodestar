@@ -1,11 +1,11 @@
 use super::*;
-use crate::theme::model::{BoxLayout, ThemeFile};
+use crate::theme::model::{BoxLayout, FORMAT, ThemeFile};
+
+fn desk() -> String {
+    format!("[theme]\nname = \"Desk\"\nformat = {FORMAT}\n{DESK}")
+}
 
 const DESK: &str = r##"
-[theme]
-name = "Desk"
-format = 2
-
 [desktop]
 background_image = true
 
@@ -19,7 +19,7 @@ inset = { margin = [4, 4, 4, 4], corner_radius = 8, border_color = "#00000000" }
 
 [desktop.controls.button]
 height = 30
-padding = [10, 4]
+padding = [10, 4, 10, 4]
 corner_radius = 4
 normal = { fill = "#2a2a2a", text = "#ffffff" }
 hover = { fill = "#3a3a3a" }
@@ -71,12 +71,12 @@ note = "a part of a newer Lodestar"
 
 #[test]
 fn every_desktop_key_reads_and_survives_a_save() {
-    let t = ThemeFile::parse(DESK).unwrap();
+    let t = ThemeFile::parse(&desk()).unwrap();
     let d = &t.desktop;
     assert!(d.background_image);
     assert_eq!(d.frame.strip.as_ref().and_then(|s| s.width), Some(44.0));
     assert_eq!(d.frame.topbar.as_ref().and_then(|s| s.overlay), Some(true));
-    assert_eq!(d.controls.looks["button"].corner_radius, Some(4.0));
+    assert_eq!(d.controls.looks["button"].corner_radius, Some(Corners::all(4.0)));
     assert!(d.controls.looks["scrollbar"].extra.contains_key("glimmer"), "a newer key of a control is kept");
     let page = d.views.get(DeskPart::Page).expect("the page reads");
     let Element::Box { keys, children, .. } = &page.elements[0] else { panic!("{:?}", page.elements[0]) };
@@ -90,7 +90,7 @@ fn every_desktop_key_reads_and_survives_a_save() {
 
 #[test]
 fn a_broken_part_falls_back_alone_and_is_written_back_as_it_was() {
-    let t = ThemeFile::parse(DESK).unwrap();
+    let t = ThemeFile::parse(&desk()).unwrap();
     match &t.desktop.views.parts[&DeskPart::Tile] {
         DeskView::Broken { reason, .. } => assert!(reason.contains("hologram"), "{reason}"),
         v => panic!("{v:?}"),
@@ -106,10 +106,12 @@ fn a_broken_part_falls_back_alone_and_is_written_back_as_it_was() {
 
 #[test]
 fn what_the_new_desktop_sections_couldnt_read_is_named_and_written_back() {
-    let src = "[theme]\nformat = 2\n\n[desktop.frame]\nzoom_row = \"sometimes\"\n\n\
-               [desktop.controls.button]\nheight = \"tall\"\n\n\
-               [[desktop.views.row.elements]]\ntype = \"text\"\nmax_lines = \"two\"\n";
-    let t = ThemeFile::parse(src).unwrap();
+    let src = format!(
+        "[theme]\nformat = {FORMAT}\n\n[desktop.frame]\nzoom_row = \"sometimes\"\n\n\
+         [desktop.controls.button]\nheight = \"tall\"\n\n\
+         [[desktop.views.row.elements]]\ntype = \"text\"\nmax_lines = \"two\"\n"
+    );
+    let t = ThemeFile::parse(&src).unwrap();
     let named: Vec<(String, Vec<&String>)> =
         t.unread_sections().into_iter().map(|(s, u)| (s, u.iter().map(|(k, _)| k).collect())).collect();
     assert!(named.contains(&("[desktop.frame]".to_string(), vec![&"zoom_row".to_string()])), "{named:?}");
@@ -125,8 +127,8 @@ fn what_the_new_desktop_sections_couldnt_read_is_named_and_written_back() {
 
 #[test]
 fn one_control_of_the_wrong_shape_costs_only_itself() {
-    let src = "[theme]\nformat = 2\n\n[desktop.controls]\nbutton = 3\nscrollbar = { width = 8 }\n";
-    let t = ThemeFile::parse(src).unwrap();
+    let src = format!("[theme]\nformat = {FORMAT}\n\n[desktop.controls]\nbutton = 3\nscrollbar = {{ width = 8 }}\n");
+    let t = ThemeFile::parse(&src).unwrap();
     assert_eq!(t.desktop.controls.looks["scrollbar"].width, Some(8.0), "the other controls still read");
     assert!(t.desktop.unread.is_empty(), "the section itself read");
     let named = t.unread_sections();
@@ -136,14 +138,14 @@ fn one_control_of_the_wrong_shape_costs_only_itself() {
     assert_eq!(back["desktop"]["controls"]["scrollbar"]["width"].as_float(), Some(8.0));
 
     // Giving the button a look in the creator replaces what couldn't be read.
-    let mut t = ThemeFile::parse(src).unwrap();
+    let mut t = ThemeFile::parse(&src).unwrap();
     t.desktop.controls.looks.insert("button".into(), ControlLook { height: Some(30.0), ..Default::default() });
     t.drop_edited_unread();
     let text = t.to_theme_toml(None).unwrap();
     assert!(!text.contains("button = 3") && text.contains("height = 30"), "{text}");
 
     // A value that isn't a table at all: nothing to salvage, so [desktop] keeps the whole key.
-    let t = ThemeFile::parse("[theme]\nformat = 2\n\n[desktop]\ncontrols = 5\n").unwrap();
+    let t = ThemeFile::parse(&format!("[theme]\nformat = {FORMAT}\n\n[desktop]\ncontrols = 5\n")).unwrap();
     assert!(t.desktop.unread.contains("controls"));
     assert!(t.desktop.controls.is_empty());
     let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
@@ -156,7 +158,7 @@ fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
         ("[[desktop.views.row.elements]]\ntype = \"carousel\"\n", "carousel"),
         ("[desktop.views.row]\nviewbox = \"wide\"\n", "viewbox"),
     ] {
-        let t = ThemeFile::parse(&format!("[theme]\nformat = 2\n{part}")).unwrap();
+        let t = ThemeFile::parse(&format!("[theme]\nformat = {FORMAT}\n{part}")).unwrap();
         match &t.desktop.views.parts[&DeskPart::Row] {
             DeskView::Broken { reason: r, .. } => assert!(r.contains(reason), "{r}"),
             v => panic!("{v:?}"),
@@ -166,9 +168,10 @@ fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
 
 #[test]
 fn boxes_stay_out_of_controller_screens_for_now() {
-    let src =
-        "[theme]\nformat = 2\n[[games.elements]]\ntype = \"box\"\nid = \"b\"\n[[games.elements]]\ntype = \"text\"\n";
-    let t = ThemeFile::parse(src).unwrap();
+    let src = format!(
+        "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"box\"\nid = \"b\"\n[[games.elements]]\ntype = \"text\"\n"
+    );
+    let t = ThemeFile::parse(&src).unwrap();
     match &t.games.elements[0] {
         Element::Unknown { reason, raw, .. } => {
             assert!(reason.contains("controller screen"), "{reason}");
@@ -182,7 +185,7 @@ fn boxes_stay_out_of_controller_screens_for_now() {
 
 /// A box tree `depth` boxes deep, each box holding one text and the next box.
 fn deep_page(depth: usize) -> String {
-    let mut s = String::from("[theme]\nformat = 2\n");
+    let mut s = format!("[theme]\nformat = {FORMAT}\n");
     let mut path = String::from("desktop.views.page.elements");
     for d in 0..depth {
         s.push_str(&format!("\n[[{path}]]\ntype = \"box\"\nid = \"b{d}\"\n"));
@@ -216,7 +219,7 @@ fn a_twenty_deep_box_tree_round_trips() {
 fn a_page_the_size_of_a_rich_theme_stays_readable() {
     // About 300 nodes: 30 sections, each a box with a title row and a wrap of eight chips.
     let mut s =
-        String::from("[theme]\nformat = 2\n\n[[desktop.views.page.elements]]\ntype = \"scroll\"\nid = \"page\"\n");
+        format!("[theme]\nformat = {FORMAT}\n\n[[desktop.views.page.elements]]\ntype = \"scroll\"\nid = \"page\"\n");
     for i in 0..30 {
         s.push_str(&format!(
             "\n[[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"section{i}\"\nlayout = \"stack\"\n"
@@ -250,7 +253,7 @@ fn view_refs_tell_game_pages_apart() {
     assert!(ViewRef::Controller(ViewKind::Details).is_game_page());
     assert!(ViewRef::Desktop(DeskPart::Panel).is_game_page());
     assert!(!ViewRef::Desktop(DeskPart::Tile).is_game_page());
-    let t = ThemeFile::parse(DESK).unwrap();
+    let t = ThemeFile::parse(&desk()).unwrap();
     assert!(t.view_ref(ViewRef::Desktop(DeskPart::Page)).is_some());
     assert!(t.view_ref(ViewRef::Desktop(DeskPart::Tile)).is_none());
     assert!(t.view_ref(ViewKind::Games.into()).is_some());

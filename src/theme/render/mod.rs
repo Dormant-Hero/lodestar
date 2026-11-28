@@ -29,7 +29,7 @@ mod video;
 pub use bind::{Binder, CollectionItem};
 pub use rows::{pick_rows, rail_entries};
 pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
-// Public: merge_table, merge_element, prepare_view.
+// Public: merge_element, prepare_view.
 pub use prepare::*;
 
 use crate::images::{Adjust, ImageCache, ImgSize};
@@ -38,7 +38,7 @@ use crate::model::{ControllerSupport, Game};
 use crate::theme::fonts::FontRegistry;
 use crate::theme::*;
 use draw::*;
-use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
 use lists::*;
 use motion::*;
@@ -368,7 +368,6 @@ impl<'a, 'b> Frame<'a, 'b> {
 /// when no picture exists.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ImageExtra<'e> {
-    pub tint_end: Option<Color>,
     pub fallback_text: Option<&'e str>,
     pub fallback_style: Option<&'e TextStyle>,
 }
@@ -421,10 +420,13 @@ impl<'e> FocusLook<'e> {
     fn of(c: &'e Common, sh: f32) -> FocusLook<'e> {
         let px = |v: f32| (v.is_finite() && v >= 0.0).then_some(v * sh);
         FocusLook {
-            border_width: c.selected_border_width.and_then(px),
-            radius: c.selected_radius.and_then(px),
-            glow: c.selected_glow.map(|g| (g.color.to_egui(), (g.blur.max(0.0) * sh).clamp(0.0, 255.0))),
-            scrim: c.uninstalled_scrim.map(|c| c.to_egui()),
+            border_width: c.selected_border_width.as_ref().map(Ref::get).and_then(px),
+            radius: c.selected_radius.as_ref().map(Ref::get).and_then(px),
+            glow: c
+                .selected_glow
+                .as_ref()
+                .map(|g| (g.color.get().to_egui(), (g.blur.get().max(0.0) * sh).clamp(0.0, 255.0))),
+            scrim: c.uninstalled_scrim.as_ref().map(|c| c.get().to_egui()),
             caption_bg: c.caption_background.as_ref(),
         }
     }
@@ -503,18 +505,17 @@ impl Renderer {
         e
     }
 
-    fn to_path(theme: &Theme, s: &str) -> Option<PathBuf> {
-        let s = s.trim();
-        if s.is_empty() {
-            return None;
+    /// The file a picture candidate `c` names: as Lodestar stored it when its entry is one
+    /// stored-path binding (`stored`; checked on the disk once, cached), else a file of the
+    /// theme's folder index (`{theme.dir}/` in front names that folder too). None for one that
+    /// is refused or missing.
+    fn candidate_path(&mut self, theme: &Theme, stored: bool, c: &str) -> Option<PathBuf> {
+        let c = c.trim();
+        if stored && Path::new(c).is_absolute() {
+            return self.exists(Path::new(c)).then(|| PathBuf::from(c));
         }
-        if s.starts_with('/') {
-            return Some(PathBuf::from(s));
-        }
-        if let Some(home) = s.strip_prefix("~/") {
-            return dirs::home_dir().map(|h| h.join(home));
-        }
-        theme.resolve(s)
+        let rel = theme.dir().and_then(|d| Path::new(c).strip_prefix(d).ok()).and_then(Path::to_str);
+        theme.resolve(rel.unwrap_or(c))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -546,12 +547,12 @@ impl Renderer {
         let base = Binder {
             game: scene.game,
             collection: scene.collection,
-            theme_dir: theme.dir.as_deref(),
+            theme_dir: theme.dir(),
             list: Some((scene.selected, scene.items.len())),
             section: scene.extra.section,
             focused: false,
             page: scene.view_ref().is_game_page(),
-            collection_art: (!theme.file.collection_art.is_empty()).then_some(&theme.file.collection_art),
+            collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
         };
         let mut f = Frame {
             painter,
@@ -570,14 +571,14 @@ impl Renderer {
             hits: Vec::new(),
             row_hits: Vec::new(),
             rail_hits: Vec::new(),
-            view_bg: prepared.view.background,
+            view_bg: prepared.view.background.as_ref().map(Brush::average),
             ts: self.opts.text_scale.clamp(0.5, 2.0),
             frame: ui.ctx().cumulative_frame_nr(),
             bar_buttons: listed_buttons(&prepared.view),
             bar_drawn: false,
         };
-        if let Some(bg) = prepared.view.background {
-            f.painter.rect_filled(screen, 0.0, bg.to_egui());
+        if let Some(bg) = &prepared.view.background {
+            f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
         let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
         for &i in &prepared.order {
@@ -670,44 +671,35 @@ impl Renderer {
     fn draw_element(&mut self, f: &mut Frame, idx: usize, el: &Element, focused: bool) {
         let kind = f.scene.kind;
         match el {
-            Element::Image {
-                common,
-                path,
-                fallbacks,
-                fit,
-                tint,
-                tile,
-                corner_radius,
-                gradient,
-                tint_end,
-                fallback_text,
-                fallback_style,
-                video,
-            } => {
-                if let Some(v) = video
-                    && self.draw_video(f, common, v, *fit, *tint, *corner_radius)
+            Element::Image { common, path, fit, tint, tile, overlay, fallback_text, fallback_style, .. } => {
+                if let Some(v) = path.video()
+                    && self.draw_video(
+                        f,
+                        common,
+                        v,
+                        *fit,
+                        tint.as_ref().map(Brush::first),
+                        common.radius().unwrap_or(0.0),
+                    )
                 {
                     return;
                 }
+                let (first, rest) = path.split();
                 self.draw_image(
                     f,
                     idx,
                     common,
-                    path,
-                    fallbacks,
+                    first,
+                    rest,
                     *fit,
-                    *tint,
-                    *tile,
-                    *corner_radius,
-                    *gradient,
-                    ImageExtra {
-                        tint_end: *tint_end,
-                        fallback_text: fallback_text.as_deref(),
-                        fallback_style: fallback_style.as_ref(),
-                    },
+                    tint.as_ref(),
+                    tile.is_some(),
+                    common.radius().unwrap_or(0.0),
+                    overlay.as_ref(),
+                    ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
                 );
             }
-            Element::Text { common, text, style, background, wrap, max_lines, scroll } => {
+            Element::Text { common, text, style, background, overflow, max_lines } => {
                 if !self.opts.show_battery && is_battery_text(text) {
                     return;
                 }
@@ -718,11 +710,25 @@ impl Renderer {
                         return;
                     }
                     let sh = f.sh();
-                    let pad = common.padding.map(|p| vec2(p[0] * sh, p[1] * sh)).unwrap_or(Vec2::ZERO);
+                    let pad = common
+                        .padding
+                        .as_ref()
+                        .map(|p| vec2(p.left.get() * sh, p.top.get() * sh))
+                        .unwrap_or(Vec2::ZERO);
                     let family = f.fonts.family(f.theme, style.font.as_deref());
-                    let color = fade(style.color.to_egui(), common.opacity);
-                    let px = (style.font_size * sh * f.ts).max(4.0);
-                    self.draw_chips(f, common, &parts, style, *background, px, pad, family, color);
+                    let color = fade(style.color.get().to_egui(), common.opacity.get());
+                    let px = (style.font_size.get() * sh * f.ts).max(4.0);
+                    self.draw_chips(
+                        f,
+                        common,
+                        &parts,
+                        style,
+                        background.as_ref().map(Brush::average),
+                        px,
+                        pad,
+                        family,
+                        color,
+                    );
                     return;
                 }
                 let t = f.base.resolve(text, false);
@@ -731,24 +737,35 @@ impl Renderer {
                 }
                 // Keep leading blank lines: multi-line label/value columns must stay aligned.
                 let t = t.trim_end();
-                self.draw_text(f, (kind, idx), common, t, style, *background, *wrap, *max_lines, *scroll);
+                let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
+                self.draw_text(
+                    f,
+                    (kind, idx),
+                    common,
+                    t,
+                    style,
+                    background.as_ref().map(Brush::average),
+                    wrap,
+                    *max_lines,
+                    scroll,
+                );
             }
-            Element::Rect { common, color, corner_radius, border_color, border_width, gradient, fill, track } => {
+            Element::Rect { common, color, border_color, border_width, fill, track, .. } => {
                 if let Some(fill) = fill {
                     // A progress bar: nothing when the value isn't known.
                     let v = f.base.resolve(fill, true);
                     let Ok(v) = v.trim().parse::<f32>() else { return };
                     let own = Self::elem_rect(f, common, Vec2::ZERO);
-                    let a = common.opacity;
-                    let rad = corner_radius * f.sh();
+                    let a = common.opacity.get();
+                    let rad = common.radius().unwrap_or(0.0) * f.sh();
                     if let Some(t) = track {
-                        f.painter.rect_filled(own, cr(rad), fade(t.to_egui(), a));
+                        f.painter.rect_filled(own, cr(rad), fade(t.get().to_egui(), a));
                     }
                     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
                     if v > 0.0 {
                         let w = (own.width() * v).max(own.height().min(own.width()));
                         let bar = Rect::from_min_size(own.min, vec2(w, own.height()));
-                        f.painter.rect_filled(bar, cr(rad), fade(color.to_egui(), a));
+                        f.painter.rect_filled(bar, cr(rad), fade(color.average().to_egui(), a));
                     }
                     return;
                 }
@@ -756,19 +773,21 @@ impl Renderer {
                 // where the theme drew it.
                 let own = Self::elem_rect(f, common, Vec2::ZERO);
                 let r = f.bleed(own);
-                let a = common.opacity;
-                let rad = corner_radius * f.sh();
-                match (gradient, common.gradient_spec(*gradient)) {
-                    (_, Some(g)) => self.gradients.paint(&f.painter, r, [rad; 4], &g, a),
-                    (Some([a0, b0]), None) => gradient_rect(
-                        &f.painter,
-                        r,
-                        rad,
-                        [fade(a0.to_egui(), a), fade(b0.to_egui(), a)],
-                        common.gradient_horizontal,
-                    ),
-                    (None, None) => {
-                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(color.to_egui(), a));
+                let a = common.opacity.get();
+                let rad = common.radius().unwrap_or(0.0) * f.sh();
+                match color {
+                    Brush::Gradient(g) => match g.two_colours() {
+                        Some(([a0, b0], horizontal)) => gradient_rect(
+                            &f.painter,
+                            r,
+                            rad,
+                            [fade(a0.to_egui(), a), fade(b0.to_egui(), a)],
+                            horizontal,
+                        ),
+                        None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+                    },
+                    Brush::Solid(c) => {
+                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));
                         if common.rotation != 0.0 {
                             shape = shape.with_angle(common.rotation.to_radians());
                         }
@@ -776,8 +795,13 @@ impl Renderer {
                     }
                 }
                 if let Some(bc) = border_color {
-                    let w = (border_width * f.sh()).max(1.0 / f.ppp);
-                    f.painter.rect_stroke(own, cr(rad), Stroke::new(w, fade(bc.to_egui(), a)), StrokeKind::Inside);
+                    let w = (border_width.left.get() * f.sh()).max(1.0 / f.ppp);
+                    f.painter.rect_stroke(
+                        own,
+                        cr(rad),
+                        Stroke::new(w, fade(bc.get().to_egui(), a)),
+                        StrokeKind::Inside,
+                    );
                 }
             }
             Element::Rating { common, value, filled_path, unfilled_path, color } => {
@@ -785,7 +809,15 @@ impl Renderer {
                 let h = common.size[1] * f.sh();
                 let h = if h > 0.0 { h } else { common.size[0] * f.sw() / 5.0 };
                 let r = Self::elem_rect(f, common, vec2(h * 5.0, h));
-                self.draw_rating(f, r, v, filled_path.as_deref(), unfilled_path.as_deref(), *color, common.opacity);
+                self.draw_rating(
+                    f,
+                    r,
+                    v,
+                    filled_path.as_deref(),
+                    unfilled_path.as_deref(),
+                    color.get(),
+                    common.opacity.get(),
+                );
             }
             Element::DateTime { common, value, style, clock, format, background } => {
                 if *clock && !self.opts.show_clock {
@@ -808,7 +840,17 @@ impl Renderer {
                     }
                 };
                 if !text.is_empty() {
-                    self.draw_text(f, (kind, idx), common, &text, style, *background, false, Some(1), false);
+                    self.draw_text(
+                        f,
+                        (kind, idx),
+                        common,
+                        &text,
+                        style,
+                        background.as_ref().map(Brush::average),
+                        false,
+                        Some(1),
+                        false,
+                    );
                 }
             }
             Element::HelpBar { .. } => self.draw_help_bar(f, el),

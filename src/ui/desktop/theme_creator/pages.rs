@@ -4,6 +4,7 @@
 
 use super::super::Pal;
 use super::super::dialogs::{Buttons, footer};
+use super::doc::Doc;
 use super::files::{self, Asset};
 use super::ops::Layer;
 use super::validate::Level;
@@ -103,6 +104,13 @@ fn is_web_link(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// The preview picture `rel` names, if the theme's own file list holds it: a shared theme may
+/// name any path in `[theme] previews`, and none of a theme's pictures comes from outside its
+/// folder.
+pub(super) fn preview_path(doc: &Doc, rel: &str) -> Option<PathBuf> {
+    doc.folder().has(rel).then(|| doc.dir().join(rel))
+}
+
 fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_mut() else { return };
     let mut m = doc.file.theme.clone();
@@ -179,10 +187,10 @@ fn details(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     ui.horizontal_wrapped(|ui| {
         for (i, p) in m.previews.iter().enumerate() {
             ui.vertical(|ui| {
-                let path = doc.dir.join(p);
+                let path = preview_path(doc, p);
                 let (r, _) = ui.allocate_exact_size(vec2(200.0, 113.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 4.0, pal.surface_alt);
-                if let Some(tex) = st.images.get(&path, crate::images::ImgSize::Thumb) {
+                if let Some(tex) = path.and_then(|p| st.images.get(&p, crate::images::ImgSize::Thumb)) {
                     let s = tex.size_vec2();
                     let k = (r.width() / s.x).min(r.height() / s.y);
                     let ir = egui::Rect::from_center_size(r.center(), s * k);
@@ -246,14 +254,9 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     heading(ui, "Palette", pal);
     note(
         ui,
-        "The theme's colours. Controller-mode menus and the desktop use them too. Elements drawn in a palette colour follow it when it changes.",
+        "The theme's colours. Controller-mode menus and the desktop use them too. Every key written as “@accent” and the like follows the colour it names.",
         pal,
     );
-    let follow_id = egui::Id::unique("ls_creator_follow");
-    let mut follow: bool = ui.data(|m| m.get_temp(follow_id)).unwrap_or(true);
-    if ui.checkbox(&mut follow, "Elements in a palette colour change with it").changed() {
-        ui.data_mut(|m| m.insert_temp(follow_id, follow));
-    }
     let p = doc.file.palette.clone();
     let mut np = p.clone();
     ui.checkbox(&mut np.dark, "Dark theme");
@@ -287,21 +290,9 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             .or_else(|| ui.ctx().memory(|m| m.focused()))
             .map(|i| format!("{i:?}"))
             .unwrap_or_default();
-        doc.change_merged(&format!("pal{tag}"), "Change the palette", |f| {
-            if follow {
-                let mut patch = toml::Table::new();
-                if let Ok(toml::Value::Table(t)) = toml::Value::try_from(&np) {
-                    patch = t;
-                }
-                if let Ok(n) = f.recolored(&patch, &Default::default()) {
-                    let schemes = std::mem::take(&mut f.color_schemes);
-                    *f = n;
-                    f.color_schemes = schemes;
-                    return;
-                }
-            }
-            f.palette = np;
-        });
+        // Every key that names one of these colours follows it: the fill after the change
+        // (doc.rs) puts the new value in.
+        doc.change_merged(&format!("pal{tag}"), "Change the palette", |f| f.palette = np);
     }
     heading(ui, "Colour schemes", pal);
     note(
@@ -494,7 +485,7 @@ fn fonts(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         ("title".into(), doc.file.fonts.title.clone()),
     ];
     names.extend(doc.file.fonts.extra.iter().map(|(k, v)| (k.clone(), Some(v.clone()))));
-    let theme_files = files::list_assets(&doc.dir, Asset::Font);
+    let theme_files = files::list_assets(doc.dir(), Asset::Font);
     let mut set: Option<(String, Option<String>)> = None;
     let mut pick: Option<String> = None;
     for (name, v) in &names {
@@ -676,7 +667,7 @@ pub fn set_art(f: &mut ThemeFile, key: &str, slot: &str, rel: Option<String>) {
 fn consoles(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
     let Some(doc) = d.doc.as_ref() else { return };
-    let dir = doc.dir.clone();
+    let dir = doc.dir().to_path_buf();
     heading(ui, "Console pictures", pal);
     note(
         ui,
@@ -836,9 +827,9 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
         if let Some(v) = doc.file.view(k) {
             for (i, e) in v.elements.iter().enumerate() {
                 let uses = match e {
-                    Element::Image { path, .. } => Some(path == &binding),
+                    Element::Image { path, .. } => Some(path.split().0 == binding),
                     Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } => {
-                        Some(item_image == &binding)
+                        Some(item_image.split().0 == binding)
                     }
                     _ => None,
                 };
@@ -872,20 +863,15 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
             if let Some(v) = super::panel::view_mut(f, k)
                 && let Some(e) = v.elements.get_mut(i)
             {
-                let chain = |main: &mut String, fallbacks: &mut Vec<String>| {
-                    if *main == binding {
-                        return;
-                    }
-                    let old = std::mem::replace(main, binding.clone());
-                    if !old.is_empty() {
-                        fallbacks.insert(0, old);
-                    }
+                let chain = match e {
+                    Element::Image { path, .. } => path,
+                    Element::Carousel { item_image, .. } | Element::Grid { item_image, .. } => item_image,
+                    _ => return,
                 };
-                match e {
-                    Element::Image { path, fallbacks, .. } => chain(path, fallbacks),
-                    Element::Carousel { item_image, item_fallbacks, .. }
-                    | Element::Grid { item_image, item_fallbacks, .. } => chain(item_image, item_fallbacks),
-                    _ => {}
+                if chain.split().0 != binding {
+                    let mut pictures = vec![binding.clone()];
+                    pictures.extend(chain.pictures().iter().cloned());
+                    chain.set_pictures(pictures);
                 }
             }
         });
@@ -895,8 +881,8 @@ fn use_slot_row(ui: &mut Ui, d: &mut CreatorDlg, slot: &str, pal: &Pal) {
 /// Friendly names of the navigation sounds.
 const SOUNDS: [(&str, &str); 7] = [
     ("scroll", "Moving through a list"),
-    ("systembrowse", "Moving between collections"),
-    ("quicksysselect", "Jumping (letters, pages)"),
+    ("collection_browse", "Moving between collections"),
+    ("jump", "Jumping (letters, pages)"),
     ("select", "Choosing"),
     ("back", "Going back"),
     ("favorite", "Marking a favourite"),
@@ -1181,7 +1167,7 @@ pub fn export_window(
 ) -> bool {
     let Some(doc) = doc else { return false };
     let mut keep = true;
-    let (n, bytes) = super::zip::export_size(&doc.dir);
+    let (n, bytes) = super::zip::export_size(doc.dir());
     let gaps = sharing_gaps(&doc.file);
     let _ = st;
     let (_, close) = super::super::dialogs::modal(ctx, "ls_creator_export", pal, 460.0, |ui| {

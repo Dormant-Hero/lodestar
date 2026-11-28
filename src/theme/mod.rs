@@ -5,16 +5,20 @@
 pub mod builtin;
 pub mod catalog;
 pub mod console_art;
+pub mod fill;
 pub mod folders;
 pub mod fonts;
 pub mod identities;
 mod layout;
 pub mod model;
+pub mod paths;
 pub mod playnite;
 pub mod render;
 
 pub use model::*;
 
+use paths::ThemeFolder;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,25 +44,53 @@ pub struct Theme {
     /// directory name; for built-ins the built-in's name.
     pub key: String,
     pub file: ThemeFile,
-    /// Theme directory for relative paths; None for built-ins (their assets are embedded).
-    pub dir: Option<PathBuf>,
+    /// None for built-ins (their assets are embedded).
+    folder: Option<Arc<ThemeFolder>>,
+    /// `file.collection_art` as files of the folder.
+    own_art: BTreeMap<String, console_art::OwnArt>,
 }
 
 impl Theme {
-    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") inside its folder. A path
-    /// that would lead out of it (absolute, starting with `~`, holding `..` or a backslash) gives
-    /// None: a theme can come from anyone. Built-ins have no files, so every path gives None.
+    pub fn new(key: impl Into<String>, file: ThemeFile, folder: Option<Arc<ThemeFolder>>) -> Theme {
+        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new() };
+        t.own_art = console_art::own_art(&t);
+        t
+    }
+
+    /// The theme's own console pictures (`[collection_art]`) that are files of its folder.
+    pub fn own_art(&self) -> &BTreeMap<String, console_art::OwnArt> {
+        &self.own_art
+    }
+
+    /// Its folder; None for a built-in.
+    pub fn dir(&self) -> Option<&Path> {
+        self.folder.as_deref().map(ThemeFolder::path)
+    }
+
+    pub fn folder(&self) -> Option<&Arc<ThemeFolder>> {
+        self.folder.as_ref()
+    }
+
+    /// Resolve a path the theme wrote ("art/bg.png", "./_inc/x.svg") to a file of its folder:
+    /// None unless the folder's index holds it, so a path that would lead out (absolute, `~`,
+    /// `..`, a backslash, a link) never resolves. Built-ins have no files.
     pub fn resolve(&self, p: &str) -> Option<PathBuf> {
         let p = p.trim();
         let rel = p.strip_prefix("./").unwrap_or(p);
-        let inside = !rel.is_empty()
-            && !rel.starts_with('~')
-            && !rel.contains('\\')
-            && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-        if !inside {
-            return None;
+        let folder = self.folder.as_deref()?;
+        folder.has(rel).then(|| folder.path().join(rel))
+    }
+
+    /// The file `p` names, or every file below the folder `p` names, as `resolve` takes them.
+    pub fn resolve_all(&self, p: &str) -> Vec<PathBuf> {
+        let Some(folder) = self.folder.as_deref() else { return vec![] };
+        let p = p.trim();
+        let rel = p.strip_prefix("./").unwrap_or(p).trim_end_matches('/');
+        if folder.has(rel) {
+            return vec![folder.path().join(rel)];
         }
-        self.dir.as_ref().map(|d| d.join(rel))
+        let under = format!("{rel}/");
+        folder.files().filter(|f| f.starts_with(&under)).map(|f| folder.path().join(f)).collect()
     }
 }
 
@@ -190,9 +222,7 @@ impl ThemeManager {
     pub fn load_with_scheme(&self, key: &str, scheme: Option<&str>) -> (Arc<Theme>, Option<String>) {
         let (t, problem) = self.load_checked(key);
         match scheme.filter(|s| t.file.color_schemes.contains_key(*s)) {
-            Some(s) => {
-                (Arc::new(Theme { key: t.key.clone(), file: t.file.with_color_scheme(s), dir: t.dir.clone() }), problem)
-            }
+            Some(s) => (Arc::new(Theme::new(t.key.clone(), t.file.with_color_scheme(s), t.folder.clone())), problem),
             None => (t, problem),
         }
     }
@@ -217,21 +247,22 @@ impl ThemeManager {
             match &info.dir {
                 None => {
                     if let Some((k, file)) = builtin::all().into_iter().find(|(k, _)| *k == info.key) {
-                        return (Arc::new(Theme { key: k.to_string(), file, dir: None }), None);
+                        return (Arc::new(Theme::new(k, file, None)), None);
                     }
                 }
-                Some(dir) => match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT)
-                    .and_then(|t| ThemeFile::parse(&t))
-                {
-                    Ok(file) => {
-                        log_unread(&info.key, &file);
-                        return (Arc::new(Theme { key: info.key.clone(), file, dir: Some(dir.clone()) }), None);
+                Some(dir) => {
+                    match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
+                        Ok((file, notes)) => {
+                            log_notes(&info.key, &file, &notes);
+                            let folder = ThemeFolder::open(dir.clone());
+                            return (Arc::new(Theme::new(info.key.clone(), file, Some(folder))), None);
+                        }
+                        Err(e) => {
+                            log::warn!("loading theme {key}: {e:#}");
+                            problem = Some(format!("Theme “{key}” couldn't be loaded"));
+                        }
                     }
-                    Err(e) => {
-                        log::warn!("loading theme {key}: {e:#}");
-                        problem = Some(format!("Theme “{key}” couldn't be loaded"));
-                    }
-                },
+                }
             }
         }
         let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
@@ -239,23 +270,21 @@ impl ThemeManager {
         if let Some(p) = &problem {
             log::warn!("{p}");
         }
-        (Arc::new(Theme { key: k.to_string(), file, dir: None }), problem)
+        (Arc::new(Theme::new(k, file, None)), problem)
     }
 }
 
-/// One log line per theme for what it couldn't read (the creator's Check page lists each).
-fn log_unread(key: &str, file: &ThemeFile) {
-    let mut keys = file.unread_sections().iter().map(|(_, u)| u.iter().count()).sum::<usize>();
+/// One line for a theme that loaded with parts it can't use or notes for its author (the
+/// creator's Check page lists them).
+fn log_notes(key: &str, file: &ThemeFile, notes: &[Note]) {
     let mut unknown = 0;
     let views = [Some(&file.collections), Some(&file.games), file.details.as_ref(), file.home.as_ref()];
     for e in views.into_iter().flatten().flat_map(|v| &v.elements) {
-        e.for_each_nested(&mut |x| {
-            keys += x.common().unread.iter().count();
-            unknown += usize::from(matches!(x, Element::Unknown { .. }));
-        });
+        e.for_each_nested(&mut |x| unknown += usize::from(matches!(x, Element::Unknown { .. })));
     }
-    if keys + unknown > 0 {
-        log::warn!("theme {key}: {unknown} part(s) and {keys} value(s) couldn't be read and are not used");
+    let notes = model::notes::count(notes);
+    if unknown + notes > 0 {
+        log::warn!("theme {key}: {unknown} part(s) it can't use and {notes} note(s) on the creator's Check page");
     }
 }
 
@@ -399,10 +428,26 @@ mod tests {
 
     #[test]
     fn paths_a_theme_writes_stay_in_its_folder() {
-        let t = Theme { key: "t".into(), file: ThemeFile::default(), dir: Some(PathBuf::from("/themes/t")) };
-        assert_eq!(t.resolve("art/bg.png"), Some(PathBuf::from("/themes/t/art/bg.png")));
-        assert_eq!(t.resolve("./fonts/a.ttf"), Some(PathBuf::from("/themes/t/fonts/a.ttf")));
-        for out in ["/etc/passwd", "~/x.png", "../other/x.png", "art/../../x.png", "art\\x.png", ""] {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("t");
+        for f in ["art/bg.png", "fonts/a.ttf", "art/x.png"] {
+            crate::test_support::write_file(&dir.join(f), b"x");
+        }
+        crate::test_support::write_file(&d.path().join("other/x.png"), b"x");
+        let t = Theme::new("t", ThemeFile::default(), Some(crate::theme::paths::ThemeFolder::open(dir.clone())));
+        assert_eq!(t.resolve("art/bg.png"), Some(dir.join("art/bg.png")));
+        assert_eq!(t.resolve("./fonts/a.ttf"), Some(dir.join("fonts/a.ttf")));
+        let abs = dir.join("art/x.png").display().to_string();
+        for out in [
+            abs.as_str(),
+            "/etc/passwd",
+            "~/x.png",
+            "../other/x.png",
+            "art/../../other/x.png",
+            "art\\x.png",
+            "",
+            "art/missing.png",
+        ] {
             assert_eq!(t.resolve(out), None, "{out}");
         }
     }

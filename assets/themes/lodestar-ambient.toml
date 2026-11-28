@@ -5,11 +5,13 @@
 [theme]
 name = "Lodestar Ambient"
 author = "Lodestar"
-version = "1"
+version = "1.0.0"
+id = "lodestar.lodestar-ambient"
+format = 3
 description = "Lodestar with the selected game's art blended behind the whole desktop window."
 origin = "lodestar"
 aspect = 1.7778
-controller = false
+controller_mode = false
 
 [palette]
 dark = true
@@ -34,57 +36,61 @@ medium = "system:sans-semibold"
 # ------------------------------------------------------------------ collections
 
 [collections]
-background = "#1b1e24"
+background = "@background"
 
 [[collections.elements]]
 type = "image"
 name = "backdrop"
-path = "{collection.hero}"
-fallbacks = ["{collection.cover}"]
+id = "backdrop"
+path = ["{collection.hero}", "{collection.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.022
 opacity = 0.6
-fade = 0.45
+fade_ms = 450
 
 [[collections.elements]]
 type = "rect"
 name = "scrim"
+id = "scrim"
 z = 1
 size = [1.0, 1.0]
-gradient = ["#1b1e2480", "#1b1e24f5"]
+color = { stops = [["@background/80", 0], ["@background/f5", 1]] }
 
 [[collections.elements]]
 type = "rect"
 name = "scrim_left"
+id = "scrim_left"
 z = 1
 size = [0.7, 1.0]
-gradient = ["#15171ccc", "#15171c00"]
-gradient_horizontal = true
+color = { stops = [["#15171ccc", 0], ["#15171c00", 1]], angle = 0 }
 
 [[collections.elements]]
 type = "text"
 name = "wordmark"
+id = "wordmark"
 z = 5
 text = "LODESTAR"
 pos = [0.045, 0.065]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.32 }
+style = { font = "bold", font_size = 0.02, color = "@selection", letter_spacing = 0.32 }
 
 [[collections.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
 pos = [0.955, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.026, color = "#e6e9ef", align = "right" }
+style = { font = "medium", font_size = 0.026, color = "@text", align = "right" }
 
 # The battery level on laptops and handhelds (nothing without a battery), left of the clock.
 [[collections.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -95,6 +101,7 @@ style = { font = "medium", font_size = 0.021, color = "#a4acb9", align = "right"
 [[collections.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 5
 text = "{collection.name}"
 pos = [0.045, 0.235]
@@ -105,14 +112,16 @@ style = { font = "title", font_size = 0.075, color = "#ffffff", shadow = "#00000
 [[collections.elements]]
 type = "text"
 name = "subtitle"
+id = "subtitle"
 z = 5
 text = "{collection.countlabel}"
 pos = [0.047, 0.255]
-style = { font = "medium", font_size = 0.027, color = "#9aa3b2" }
+style = { font = "medium", font_size = 0.027, color = "@text_dim" }
 
 [[collections.elements]]
 type = "carousel"
 name = "carousel"
+id = "carousel"
 z = 4
 pos = [0.0, 0.34]
 size = [1.0, 0.44]
@@ -123,20 +132,20 @@ selected_position = 0.5
 item_align = 0.5
 selected_scale = 1.16
 unselected_opacity = 0.5
-item_image = "{collection.hero}"
-item_fallbacks = ["{collection.banner}", "{collection.cover}"]
+item_image = ["{collection.hero}", "{collection.banner}", "{collection.cover}"]
 item_text = "{collection.name}"
 item_text_style = { font = "bold", font_size = 0.038, color = "#ffffff" }
 item_subtext = "{collection.countlabel}"
 item_caption = "{collection.name}"
 item_fit = "cover"
-radius = 0.016
-item_fill = "#2b3039"
-selected_border = "#69a2ff"
+corner_radius = 0.016
+item_background = "@surface_alt"
+selected_border = "@selection"
 
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.955, 0.94]
 origin = [1.0, 0.5]
@@ -146,77 +155,83 @@ style = { font = "medium", font_size = 0.021, color = "#c3cad6", align = "right"
 # ------------------------------------------------------------------ games
 
 [games]
-background = "#1b1e24"
+background = "@background"
 
 [[games.elements]]
 type = "image"
 name = "backdrop"
-path = "{art.hero}"
-fallbacks = ["{art.banner}", "{art.cover}"]
+id = "backdrop"
+path = ["{art.hero}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.025
 opacity = 0.5
-fade = 0.35
+fade_ms = 350
 
 [[games.elements]]
 type = "image"
 name = "hero"
+id = "hero"
 z = 1
 path = "{art.hero}"
 size = [1.0, 0.7]
 fit = "cover"
 opacity = 0.95
 mask = [0.0, 0.0, 0.0, 0.5]
-fade = 0.3
+fade_ms = 300
 
 [[games.elements]]
 type = "rect"
 name = "scrim_left"
+id = "scrim_left"
 z = 2
 size = [0.68, 1.0]
-gradient = ["#16181df2", "#16181d00"]
-gradient_horizontal = true
+color = { stops = [["#16181df2", 0], ["#16181d00", 1]], angle = 0 }
 
 [[games.elements]]
 type = "rect"
 name = "scrim_bottom"
+id = "scrim_bottom"
 z = 2
 pos = [0.0, 0.55]
 size = [1.0, 0.45]
-gradient = ["#1b1e2400", "#1b1e24f0"]
+color = { stops = [["@background/00", 0], ["@background/f0", 1]] }
 
 # Keeps the header (collection name, clock) legible over bright artwork.
 [[games.elements]]
 type = "rect"
 name = "scrim_top"
+id = "scrim_top"
 z = 2
 size = [1.0, 0.16]
-gradient = ["#16181db0", "#16181d00"]
+color = { stops = [["#16181db0", 0], ["#16181d00", 1]] }
 
 [[games.elements]]
 type = "text"
 name = "collection"
+id = "collection"
 z = 5
 text = "{collection.name}"
 pos = [0.045, 0.065]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.02, color = "#69a2ff", letter_spacing = 0.18, uppercase = true }
+style = { font = "bold", font_size = 0.02, color = "@selection", letter_spacing = 0.18, case = "upper" }
 
 [[games.elements]]
 type = "datetime"
 name = "clock"
+id = "clock"
 z = 5
 clock = true
 format = "%H:%M"
 pos = [0.955, 0.065]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.026, color = "#e6e9ef", align = "right" }
+style = { font = "medium", font_size = 0.026, color = "@text", align = "right" }
 
 # The battery level on laptops and handhelds (nothing without a battery), left of the clock.
 [[games.elements]]
 type = "text"
 name = "battery"
+id = "battery"
 z = 5
 text = "{system.battery}"
 visible_if = "{system.battery}"
@@ -227,72 +242,79 @@ style = { font = "medium", font_size = 0.021, color = "#a4acb9", align = "right"
 [[games.elements]]
 type = "image"
 name = "logo"
+id = "logo"
 z = 5
 path = "{art.logo}"
 pos = [0.045, 0.335]
 origin = [0.0, 1.0]
 size = [0.36, 0.2]
 fit = "contain"
-fade = 0.25
+fade_ms = 250
 
 [[games.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 5
 text = "{game.name}"
 hidden_if = "{art.logo}"
 pos = [0.045, 0.335]
 origin = [0.0, 1.0]
 size = [0.55, 0.0]
-wrap = true
+overflow = "wrap"
 max_lines = 2
 style = { font = "title", font_size = 0.064, color = "#ffffff", shadow = "#00000090", line_spacing = 1.05 }
 
 [[games.elements]]
 type = "text"
 name = "chips"
+id = "chips"
 z = 5
 chips = true
 text = "{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}"
 pos = [0.045, 0.36]
 size = [0.6, 0.0]
 background = "#ffffff1c"
-padding = [0.013, 0.0065]
-style = { font = "medium", font_size = 0.019, color = "#e6e9ef" }
+padding = [0.013, 0.0065, 0.013, 0.0065]
+style = { font = "medium", font_size = 0.019, color = "@text" }
 
 [[games.elements]]
 type = "text"
 name = "description"
+id = "description"
 z = 5
 text = "{game.description}"
 pos = [0.045, 0.425]
 size = [0.43, 0.105]
-wrap = true
+overflow = "wrap"
 max_lines = 3
 style = { font_size = 0.0205, color = "#b9c1ce", line_spacing = 1.3, shadow = "#00000060" }
 
 [[games.elements]]
 type = "text"
 name = "shelf_label"
+id = "shelf_label"
 z = 5
 text = "{collection.name}"
 pos = [0.045, 0.585]
 origin = [0.0, 0.5]
-style = { font = "bold", font_size = 0.021, color = "#e6e9ef" }
+style = { font = "bold", font_size = 0.021, color = "@text" }
 
 [[games.elements]]
 type = "text"
 name = "position"
+id = "position"
 z = 5
 text = "{list.index} / {list.count}"
 visible_if = "{list.index}"
 pos = [0.955, 0.585]
 origin = [1.0, 0.5]
-style = { font = "medium", font_size = 0.019, color = "#9aa3b2", align = "right" }
+style = { font = "medium", font_size = 0.019, color = "@text_dim", align = "right" }
 
 [[games.elements]]
 type = "carousel"
 name = "shelf"
+id = "shelf"
 z = 4
 pos = [0.0, 0.615]
 size = [1.0, 0.3]
@@ -305,18 +327,19 @@ selected_scale = 1.12
 unselected_opacity = 0.78
 item_image = "{art.cover}"
 item_text = "{game.name}"
-item_text_style = { font = "bold", font_size = 0.021, color = "#e6e9ef" }
+item_text_style = { font = "bold", font_size = 0.021, color = "@text" }
 item_subtext = "{game.source}"
 item_fit = "cover"
-radius = 0.009
+corner_radius = 0.009
 controller_badge = true
 favorite_badge = true
-item_fill = "#2b3039"
-selected_border = "#69a2ff"
+item_background = "@surface_alt"
+selected_border = "@selection"
 
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 6
 pos = [0.955, 0.955]
 origin = [1.0, 0.5]

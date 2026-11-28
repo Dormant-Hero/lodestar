@@ -5,6 +5,7 @@ use super::look::Look;
 use crate::achievements::State;
 use crate::images::{ImageCache, ImgSize};
 use crate::model::*;
+use crate::theme::Ref;
 use crate::theme::render::draw::*;
 use crate::theme::{Fit, TextStyle};
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -255,7 +256,7 @@ fn paint_title(page: &Page, images: &mut ImageCache, game: &Game) {
             paint_image_aligned(p, logo_box, &t, Fit::Contain, Color32::WHITE, 0.0, 0.0, vec2(0.0, 1.0), None);
         }
         None => {
-            let style = TextStyle { line_spacing: 1.05, ..Default::default() };
+            let style = TextStyle { line_spacing: Ref::new(1.05), ..Default::default() };
             let g = layout(
                 p,
                 game.display_name(),
@@ -544,7 +545,7 @@ fn paint_description(page: &Page, game: &Game, s: &mut DetailsState, dt: f32, mo
     } else {
         d
     };
-    let style = TextStyle { line_spacing: 1.35, ..Default::default() };
+    let style = TextStyle { line_spacing: Ref::new(1.35), ..Default::default() };
     let g = layout(p, d, look.regular.clone(), look.h(0.021), look.text, &style, Some(desc_rect.width()), None);
     s.max_scroll = (g.size().y - desc_rect.height()).max(0.0);
     s.scroll = s.scroll.clamp(0.0, s.max_scroll);
@@ -590,7 +591,7 @@ fn paint_achievements(page: &Page, images: &mut ImageCache, state: &State, r: Re
     let mut y = r.top() + lg.size().y + look.h(0.008);
     let Some(pr) = progress else {
         if let State::Hint(text) = state {
-            let style = TextStyle { line_spacing: 1.25, ..Default::default() };
+            let style = TextStyle { line_spacing: Ref::new(1.25), ..Default::default() };
             let g = layout(&p, text, look.regular.clone(), look.h(0.019), look.dim, &style, Some(r.width()), None);
             p.galley(pos2(r.left(), y), g, look.dim);
         }

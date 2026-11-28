@@ -9,7 +9,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         .themes
         .list()
         .iter()
-        .map(|i| (i.key.clone(), i.meta.name.clone(), i.meta.controller, i.meta.origin.clone()))
+        .map(|i| (i.key.clone(), i.meta.name.clone(), i.meta.controller_mode, i.meta.origin.clone()))
         .collect();
     let name_of = |key: &str| infos.iter().find(|i| i.0 == key).map(|i| i.1.clone()).unwrap_or_else(|| key.to_string());
     let mut set_desktop = None;

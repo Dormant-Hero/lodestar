@@ -5,8 +5,9 @@
 name = "Starter"
 author = "Your name"
 version = "1.0.0"
+format = 3
 description = "A console carousel, then a grid of covers."
-controller = true
+controller_mode = true
 
 [palette]
 dark = true
@@ -32,6 +33,7 @@ light = "builtin:titillium-web-light"
 [[collections.elements]]
 type = "image"
 name = "backdrop"
+id = "backdrop"
 z = 0
 path = "{collection.art.hero}"
 pos = [0.0, 0.0]
@@ -40,6 +42,7 @@ size = [1.0, 1.0]
 [[collections.elements]]
 type = "rect"
 name = "shade"
+id = "shade"
 z = 1
 pos = [0.0, 0.55]
 size = [1.0, 0.45]
@@ -48,6 +51,7 @@ color = "#14171cdd"
 [[collections.elements]]
 type = "carousel"
 name = "consoles"
+id = "consoles"
 z = 2
 pos = [0.0, 0.62]
 size = [1.0, 0.3]
@@ -61,6 +65,7 @@ item_text = "{collection.name}"
 [[collections.elements]]
 type = "text"
 name = "count"
+id = "count"
 z = 3
 text = "{collection.countlabel}"
 pos = [0.05, 0.08]
@@ -69,6 +74,7 @@ style = { font = "bold", font_size = 0.035, color = "#e8ebf0" }
 [[collections.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 4
 pos = [0.95, 0.96]
 origin = [1.0, 1.0]
@@ -78,6 +84,7 @@ origin = [1.0, 1.0]
 [[games.elements]]
 type = "text"
 name = "title"
+id = "title"
 z = 2
 text = "{collection.name}"
 pos = [0.05, 0.06]
@@ -86,6 +93,7 @@ style = { font = "bold", font_size = 0.045, color = "#e8ebf0" }
 [[games.elements]]
 type = "grid"
 name = "covers"
+id = "covers"
 z = 1
 pos = [0.05, 0.15]
 size = [0.9, 0.72]
@@ -96,6 +104,7 @@ item_text = "{game.name}"
 [[games.elements]]
 type = "text"
 name = "selected"
+id = "selected"
 z = 2
 text = "{game.name}  ·  {game.playtimelabel}"
 pos = [0.05, 0.91]
@@ -104,6 +113,7 @@ style = { font = "regular", font_size = 0.026, color = "#9aa3b2" }
 [[games.elements]]
 type = "helpbar"
 name = "help"
+id = "help"
 z = 4
 pos = [0.95, 0.96]
 origin = [1.0, 1.0]

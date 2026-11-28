@@ -1,6 +1,7 @@
 //! Drawing primitives shared by the theme renderer and the controller UI's built-in screens.
 
 use crate::images::ImgSize;
+use crate::theme::model::limits;
 use crate::theme::{Align, Fit, TextStyle, VAlign};
 use egui::epaint::{Mesh, RectShape, Shadow, TextShape};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -454,6 +455,12 @@ pub fn line_height(px: f32, line_spacing: f32) -> f32 {
     px * line_spacing.clamp(0.6, 4.0) * 1.12
 }
 
+/// A theme's text font at `px`, held to the tallest text drawn (`limits::FONT_PX`): a font's
+/// glyphs are drawn into the font atlas at their size.
+pub fn text_font(px: f32, family: FontFamily) -> FontId {
+    FontId::new(px.clamp(1.0, limits::FONT_PX), family)
+}
+
 /// Lay out text with a theme TextStyle at `px` points.
 #[allow(clippy::too_many_arguments)]
 pub fn layout(
@@ -466,12 +473,12 @@ pub fn layout(
     wrap_width: Option<f32>,
     max_rows: Option<u32>,
 ) -> Arc<Galley> {
-    let text = if style.uppercase { text.to_uppercase() } else { text.to_string() };
+    let text = if style.upper() { text.to_uppercase() } else { text.to_string() };
     let format = TextFormat {
-        font_id: FontId::new(px.max(1.0), family),
+        font_id: text_font(px, family),
         color,
-        extra_letter_spacing: style.letter_spacing * px,
-        line_height: Some(line_height(px, style.line_spacing)),
+        extra_letter_spacing: style.letter_spacing.get() * px,
+        line_height: Some(line_height(px, style.line_spacing.get())),
         ..Default::default()
     };
     let mut job = LayoutJob::single_section(text, format);
@@ -578,12 +585,9 @@ pub fn rotate_around(p: Pos2, pivot: Pos2, angle_deg: f32) -> Pos2 {
 mod hints;
 pub use hints::*;
 
-/// Most tiles `paint_tiled` draws per element and frame.
-const MAX_TILES: f32 = 20_000.0;
-
 /// Repeat `tex` (`natural` = one tile's size) over `rect`, as one mesh. Themes may tint a
 /// 16 px white square into a coloured panel, which is thousands of tiles on a 1080p or 4K
-/// screen: past `MAX_TILES` the tiles grow instead (a plain square looks the same).
+/// screen: past `limits::TILES` the tiles grow instead (a plain square looks the same).
 pub fn paint_tiled(painter: &Painter, rect: Rect, tex: &TextureHandle, natural: Vec2, tint: Color32) {
     if !(rect.width() > 0.0 && rect.height() > 0.0) {
         return;
@@ -602,12 +606,13 @@ pub fn paint_tiled(painter: &Painter, rect: Rect, tex: &TextureHandle, natural: 
     painter.with_clip_rect(rect.intersect(painter.clip_rect())).add(mesh);
 }
 
-/// Tile size and columns × rows for `paint_tiled` (never more than `MAX_TILES`).
+/// Tile size and columns × rows for `paint_tiled` (never more than `limits::TILES`).
 pub fn tile_grid(area: Vec2, natural: Vec2) -> (Vec2, usize, usize) {
+    let most = limits::TILES as f32;
     let mut ts = natural.max(vec2(4.0, 4.0));
     let count = (area.x / ts.x).ceil() * (area.y / ts.y).ceil();
-    if count > MAX_TILES {
-        ts *= (count / MAX_TILES).sqrt().ceil();
+    if count > most {
+        ts *= (count / most).sqrt().ceil();
     }
     (ts, (area.x / ts.x).ceil() as usize, (area.y / ts.y).ceil() as usize)
 }

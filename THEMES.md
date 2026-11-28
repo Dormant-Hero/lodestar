@@ -9,6 +9,8 @@ collection, the list of games, and (optionally) a game's page. There are two way
   explains that file. Everything the creator does ends up in it, so you can switch between the two at any time.
 
 A ready-to-copy example lives in [examples/themes/starter/theme.toml](examples/themes/starter/theme.toml).
+Keys that take a short and a full form, and keys an older Lodestar spelt differently, are listed in
+[docs/themes/keys.md](docs/themes/keys.md).
 
 ## Where themes live
 
@@ -21,7 +23,8 @@ A ready-to-copy example lives in [examples/themes/starter/theme.toml](examples/t
 ```
 
 Lodestar finds every folder there with a `theme.toml` in it. Pick a theme in Settings → Visuals (controller
-mode) or Settings → Appearance (desktop). Paths inside the file are relative to the theme's folder.
+mode) or Settings → Appearance (desktop). Paths inside the file are relative to the theme's folder, and only files
+inside it are used ([loading.md](docs/themes/loading.md#the-files-a-theme-uses)).
 
 ## The shape of a theme
 
@@ -46,11 +49,46 @@ Each **view** is a list of **elements** drawn back to front by `z` (ties: file o
   bottom-right.
 - Text sizes (`font_size`) are fractions of the screen height, so a theme fits any resolution.
 
+### Palette names
+
+A colour or a length can name a `[palette]` entry instead of holding a value of its own, so the theme says once
+what a colour is and everything that follows it changes together:
+
+```toml
+[palette]
+accent = "#7b5cff"        # one of the eleven slots
+glass  = "#ffffff14"      # a name of your own, holding a colour
+gap    = 12               # or a number
+
+[[games.elements]]
+type = "text"
+style = { color = "@accent" }        # that entry's colour
+background = "@accent/40"            # the same colour, a quarter opaque
+padding = "@gap"
+```
+
+`"@name"` is any of the eleven palette slots (`background`, `surface`, `surface_alt`, `text`, `text_dim`,
+`accent`, `accent_text`, `selection`, `border`, `favorite`, `danger`) or a name of your own; `"@name/aa"` takes
+its colour at the transparency `aa` (two hex digits, as in `#rrggbbaa`). Names of your own use letters, digits
+and `_`, hold a colour or a number, and may not be one of the slots. A palette entry itself is always a value,
+never another name.
+
+Which keys take a name: every colour, and the lengths — `opacity`, `blur`, `padding`, `margin`,
+`border_width`, `corner_radius`, `selected_border_width`, `selected_radius`, `font_size`, `line_spacing`,
+`letter_spacing`, a stack's `gap` and `max_width`, a grid's and a rows' `spacing` and `row_spacing`, a text
+list's `item_padding`, `selector_width` and `selector_offset`, a badges' `badge_gap`, a help bar's
+`entry_spacing` and `label_spacing`, a box's `gap`, a shadow's `blur`, `spread` and `offset`, and a glow's
+`blur`. Places, sizes and counts (`pos`, `size`, `origin`, `z`, `item_size`, `columns`, `visible_items`,
+`max_lines`, `row_height`) hold their own numbers. The creator's Check page names an entry a theme asks for and
+hasn't got.
+
+The built-in themes are written this way, so a copy of one follows its palette.
+
 ### Element types
 
 | `type` | What it draws |
 | --- | --- |
-| `image` | A picture from the theme folder or a value like `{art.cover}`; `fit`, `corner_radius`, `fallbacks`, a `video` |
+| `image` | A picture from the theme folder or a value like `{art.cover}`; `path` may list several to try in order, the first a `"video:…"`; `fit`, `corner_radius` |
 | `text` | Text with values in braces: `"{game.name} · {game.year}"` |
 | `rect` | A filled box or panel (also a progress bar, see below) |
 | `carousel` | A row or column of items that scrolls around the selection |
@@ -84,9 +122,8 @@ Text, pictures and conditions can use values in braces, filled in for the select
 | System | `system.battery`, `system.charging`, `theme.dir` |
 
 A value that isn't known is empty, so `"{game.year}"` simply shows nothing for a game without a year.
-Names can change between versions (the "Desktop" library is called "Shortcuts" now), so pictures and
-conditions that must keep working are best keyed by `game.sourcekey` or `collection.key`; a theme that
-still uses the old name finds `Desktop.png` and matches `{game.source} == Desktop` all the same.
+Names can change between versions, so pictures and conditions that must keep working are best keyed by
+`game.sourcekey` or `collection.key`.
 
 Which categories controller mode lists is partly the player's choice (Settings → Categories): a theme's
 `rows` and collection lists leave out what the player hid and include what they added, so a theme should
@@ -142,7 +179,8 @@ after the usual short console names (`ps2.png`, `snes.png`, `megadrive.png` …)
 
 All optional; the player picks them in Settings without touching the file.
 
-- **Colour schemes**: `[color_schemes.<name>]` change palette colours; elements using those colours follow.
+- **Colour schemes**: `[color_schemes.<name>]` change palette colours; every key that names one follows it
+  (see "Palette names"). A colour written out stays as it is.
 - **Variants**: `[variants.<name>]` change elements by id, for example a "Grid" and a "Wheel" games screen. A
   variant can show elements the main layout keeps hidden (`visible = false`).
 - **Screen shapes**: `[aspects."16:10"]` (Steam Deck), `"4:3"`, `"21:9"` adjust the layout for other screens and
@@ -157,7 +195,6 @@ Fill in the sharing details in `[theme]` so your theme can be listed in a catalo
 ```toml
 [theme]
 name = "Starter"
-id = "your-name-starter"        # lower-case letters, digits and dashes
 author = "Your name"
 version = "1.0.0"
 license = "CC-BY-4.0"         # or "All rights reserved" …
@@ -165,6 +202,10 @@ summary = "A console carousel, then a grid of covers."
 tags = ["dark", "carousel"]
 previews = ["previews/collections.png", "previews/games.png"]
 ```
+
+Leave `id` out: the theme creator writes one when it first saves the theme, in the form
+`<author>.<name>.<tag>` (`your-name.starter.k3v9qa`), and Lodestar keeps the player's choices for your theme
+under it. You can write one by hand in that form too, with a tag of your own, so it is yours alone.
 
 Then use **Export** in the theme creator to make a `.zip`; anyone with Lodestar adds it with **Add a theme .zip…**.
 Only share pictures, fonts and music you made or may share, and credit other people's work in your description.

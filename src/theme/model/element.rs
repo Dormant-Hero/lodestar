@@ -2,8 +2,8 @@
 //! the walkers over nested elements. (Re-exported from model.rs.)
 
 use super::{
-    Align, BoxKeys, Brush, Color, Common, Direction, Fit, GridTiles, Orientation, StackAlign, TextStyle, is_false,
-    is_zero,
+    Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Ref, Shadow, Sides,
+    StackAlign, TextStyle, Tile, is_false, is_zero,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -12,32 +12,27 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "lowercase")]
 pub enum Element {
-    /// A picture. `path` may be a binding (`{art.cover}`) or a theme file.
+    /// A picture: the first of `path`'s entries that gives one (each a binding such as
+    /// `{art.cover}`, or a theme file), or the video its first entry names (`"video:<file>"`),
+    /// played when videos can play (ffmpeg installed, Settings → Visuals → Theme videos).
     Image {
         #[serde(flatten)]
         common: Common,
         #[serde(default)]
-        path: String,
-        #[serde(default)]
-        fallbacks: Vec<String>,
+        path: Chain,
         #[serde(default)]
         fit: Fit,
-        /// Multiply colour.
+        /// Multiply colour: one, or two changing across the picture (a gradient of two stops
+        /// along an axis). A blurred or tiled picture takes the first colour only, and a
+        /// changing tint leaves out the edge `mask`.
         #[serde(default)]
-        tint: Option<Color>,
-        /// Repeat the image to fill the box at its natural size.
-        #[serde(default)]
-        tile: bool,
-        /// Rounded corners, fraction of screen height.
-        #[serde(default)]
-        corner_radius: f32,
-        /// Vertical gradient overlay (top colour, bottom colour) drawn over the image.
-        #[serde(default)]
-        gradient: Option<[Color; 2]>,
-        /// With `tint`: the multiply colour at the bottom (or right, `gradient_horizontal`) end,
-        /// for a tint that changes across the picture.
+        tint: Option<Brush>,
+        /// Repeat the picture to fill the box (`Tile`).
+        #[serde(default, with = "super::value::tile")]
+        tile: Option<Tile>,
+        /// Laid over the picture (a gradient, usually, to make text over it readable).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        tint_end: Option<Color>,
+        overlay: Option<Brush>,
         /// Drawn in the image's box when none of its pictures exist, e.g. "{collection.name}"
         /// for a per-console logo the theme has no file for ("" = nothing).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,11 +40,9 @@ pub enum Element {
         /// Style of `fallback_text` (its size is fitted to the box; None = the theme's text).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fallback_style: Option<TextStyle>,
-        /// A theme video (theme file) played in the element's box
-        /// when videos can play (ffmpeg installed, Settings → Visuals → Theme videos); the
-        /// picture (`path`, `fallbacks`) shows while it starts and without ffmpeg.
+        /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        video: Option<String>,
+        shadow: Option<Shadow>,
     },
     /// Text with bindings. Long text wraps inside `size`; `scroll` auto-scrolls overflow slowly.
     Text {
@@ -60,36 +53,35 @@ pub enum Element {
         #[serde(default)]
         style: TextStyle,
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         #[serde(default)]
-        wrap: bool,
+        overflow: Overflow,
         #[serde(default)]
         max_lines: Option<u32>,
-        #[serde(default)]
-        scroll: bool,
     },
-    /// Solid / bordered rectangle.
+    /// Rectangle painted with `color`, a colour or a gradient, with an optional border.
     Rect {
         #[serde(flatten)]
         common: Common,
         #[serde(default = "default_rect_color")]
-        color: Color,
+        color: Brush,
         #[serde(default)]
-        corner_radius: f32,
+        border_color: Option<Ref<Color>>,
+        /// Fraction of screen height. Drawn with the left side's width until each side is
+        /// drawn on its own.
         #[serde(default)]
-        border_color: Option<Color>,
-        /// Fraction of screen height.
-        #[serde(default)]
-        border_width: f32,
-        #[serde(default)]
-        gradient: Option<[Color; 2]>,
+        border_width: Sides,
         /// A progress bar: a binding giving 0..1 (`"{game.achievementspercent}"`); `color` fills
-        /// that share of the box from the left (nothing when it resolves to nothing).
+        /// that share of the box from the left (nothing when it resolves to nothing), a
+        /// gradient as its average colour.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fill: Option<String>,
         /// With `fill`: the colour of the rest of the bar (default: none).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<Color>,
+        track: Option<Ref<Color>>,
+        /// Drawn by a later version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
     },
     /// Scrolling strip of items (collections or games). Focusable.
     Carousel {
@@ -103,12 +95,11 @@ pub enum Element {
         /// How many items are visible (centre one selected).
         #[serde(default = "default_visible_items")]
         visible_items: f32,
-        /// What each item shows: an image path with bindings, e.g. "{art.cover}" for games or
-        /// "{collection.logo}" for collections. Bindings resolve per *item*.
+        /// What each item shows: a picture chain (see `Image::path`) with bindings, e.g.
+        /// "{art.cover}" for games or "{collection.logo}" for collections. Bindings resolve per
+        /// *item*.
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         /// Text drawn when no item image resolves.
         #[serde(default = "default_item_text")]
         item_text: String,
@@ -119,7 +110,7 @@ pub enum Element {
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Item alignment across the strip: 0 = start, 0.5 = centre, 1 = end.
         #[serde(default = "half")]
         item_align: f32,
@@ -130,7 +121,7 @@ pub enum Element {
         #[serde(default = "default_wheel_angle")]
         wheel_angle: f32,
         #[serde(default)]
-        selected_border: Option<Color>,
+        selected_border: Option<Ref<Color>>,
         /// Wheels: the point the items turn around, in item coordinates (default
         /// [-3, 0.5]: three item widths to the left).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,7 +138,7 @@ pub enum Element {
         items_around: Option<[u32; 2]>,
         /// Multiply colour for item pictures.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        item_tint: Option<Color>,
+        item_tint: Option<Ref<Color>>,
         /// Room before and after the selected item along the strip (instead of the automatic
         /// push away from a scaled-up selection), fractions of the
         /// screen width (horizontal) or height (vertical); negative pulls the neighbour in.
@@ -160,18 +151,16 @@ pub enum Element {
         #[serde(flatten)]
         common: Common,
         /// Columns; rows follow from `item_aspect` and the box height.
-        #[serde(default = "default_columns")]
-        columns: u32,
+        #[serde(default)]
+        columns: Columns,
         /// Item height / width.
         #[serde(default = "default_item_aspect")]
         item_aspect: f32,
         /// Gap between items, fraction of screen height.
         #[serde(default = "default_spacing")]
-        spacing: f32,
+        spacing: Ref<f32>,
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         #[serde(default = "default_item_text")]
         item_text: String,
         #[serde(default)]
@@ -182,11 +171,7 @@ pub enum Element {
         #[serde(default = "default_grid_selected_scale")]
         selected_scale: f32,
         #[serde(default)]
-        selected_border: Option<Color>,
-        #[serde(default)]
-        item_background: Option<Color>,
-        #[serde(default)]
-        corner_radius: f32,
+        selected_border: Option<Ref<Color>>,
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
         /// Tiles: backgrounds behind the items, a selector, smaller pictures (see
@@ -205,37 +190,34 @@ pub enum Element {
         style: TextStyle,
         /// Colour of the selected row's text.
         #[serde(default)]
-        selected_color: Option<Color>,
-        /// Selector bar colour.
+        selected_color: Option<Ref<Color>>,
+        /// Selector bar colour (its corners: `corner_radius`).
         #[serde(default)]
-        selector_color: Option<Color>,
+        selector_color: Option<Brush>,
         /// Selector image (stretched over the row) instead of / on top of the colour.
         #[serde(default)]
         selector_image: Option<String>,
         /// Row height as a multiple of the font size (about 1.5 reads well).
         #[serde(default = "default_row_height")]
         row_height: f32,
-        /// Horizontal padding inside rows, fraction of screen width.
+        /// Horizontal room inside rows, fraction of screen width.
         #[serde(default)]
-        margin: f32,
+        item_padding: Ref<f32>,
         /// Text colour for favourites; None = style.color.
         #[serde(default)]
-        favorite_color: Option<Color>,
-        /// Selector corner radius, fraction of screen height.
-        #[serde(default)]
-        corner_radius: f32,
+        favorite_color: Option<Ref<Color>>,
         /// Selector width, fraction of screen width (None = the whole row). A small value
         /// gives a thin side marker.
         #[serde(default)]
-        selector_width: Option<f32>,
+        selector_width: Option<Ref<f32>>,
         /// Selector x offset from the list's left edge, fraction of screen width
         /// (`selectorHorizontalOffset`).
         #[serde(default)]
-        selector_offset: f32,
-        /// A box behind the selected row's text, drawn over the selector bar, with
-        /// `corner_radius`.
+        selector_offset: Ref<f32>,
+        /// A box behind the selected row's text, drawn over the selector bar, with the
+        /// selector's `corner_radius`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        selected_background: Option<Color>,
+        selected_background: Option<Ref<Color>>,
         /// How far that box reaches past the text on the left and right, fractions of the
         /// screen width (None = the whole row).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,7 +234,7 @@ pub enum Element {
         #[serde(default)]
         unfilled_path: Option<String>,
         #[serde(default = "default_rating_color")]
-        color: Color,
+        color: Ref<Color>,
     },
     /// Date/time of a binding (`{game.lastplayed}` style raw unix value) or the clock when `clock`.
     DateTime {
@@ -267,10 +249,10 @@ pub enum Element {
         /// strftime-like: %Y %m %d %H %M, or "relative" for "3 days ago".
         #[serde(default = "default_date_format")]
         format: String,
-        /// Box behind the text, like `Text::background` (uses `padding` / `radius`): a
+        /// Box behind the text, like `Text::background` (uses `padding` / `corner_radius`): a
         /// clock on a pill.
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
     },
     /// Navigation rail (Playnite Fullscreen's side menu): a vertical list of sections with
     /// icons and labels — Home, All games, Platforms, Sources, Collections, Filters. Moving
@@ -290,13 +272,13 @@ pub enum Element {
         row_height: f32,
         /// Text / icon colour of the section that is open.
         #[serde(default)]
-        current_color: Option<Color>,
+        current_color: Option<Ref<Color>>,
         /// Selector colour while the rail has the focus.
         #[serde(default)]
-        selector_color: Option<Color>,
+        selector_color: Option<Brush>,
         /// Panel colour behind the rail (None = transparent).
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Show the labels only while the rail has the focus (icons only otherwise; the
         /// panel widens over the page then).
         #[serde(default)]
@@ -326,19 +308,17 @@ pub enum Element {
         item_size: [f32; 2],
         /// Gap between items, fraction of screen width.
         #[serde(default = "default_spacing")]
-        spacing: f32,
+        spacing: Ref<f32>,
         /// Gap between rows (below a row's items), fraction of screen height.
         #[serde(default = "default_spacing")]
-        row_spacing: f32,
+        row_spacing: Ref<f32>,
         /// Row heading, e.g. "{collection.name}" ("" = none).
         #[serde(default = "default_row_title")]
         title: String,
         #[serde(default)]
         title_style: TextStyle,
         #[serde(default)]
-        item_image: String,
-        #[serde(default)]
-        item_fallbacks: Vec<String>,
+        item_image: Chain,
         /// Text drawn when no item image resolves.
         #[serde(default = "default_item_text")]
         item_text: String,
@@ -347,7 +327,7 @@ pub enum Element {
         #[serde(default = "default_grid_selected_scale")]
         selected_scale: f32,
         #[serde(default)]
-        selected_border: Option<Color>,
+        selected_border: Option<Ref<Color>>,
         /// Opacity of the items of the rows that don't have the focus.
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
@@ -372,7 +352,7 @@ pub enum Element {
         per_line: u32,
         /// Gap between badges [x, y], fractions of the screen.
         #[serde(default)]
-        margin: [f32; 2],
+        badge_gap: [Ref<f32>; 2],
         /// `Right`: rows start at the right edge.
         #[serde(default)]
         align: Align,
@@ -381,7 +361,7 @@ pub enum Element {
         icons: BTreeMap<String, String>,
         /// Multiply colour for the pictures.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        color: Option<Color>,
+        color: Option<Ref<Color>>,
     },
     /// A container: its `children` (any elements, also stacks) flow one after the other,
     /// down (`direction = "vertical"`) or across (`"horizontal"`), `gap` apart (fraction of the
@@ -401,7 +381,7 @@ pub enum Element {
         #[serde(default)]
         direction: Direction,
         #[serde(default)]
-        gap: f32,
+        gap: Ref<f32>,
         #[serde(default)]
         align: StackAlign,
         #[serde(default = "stack_start")]
@@ -410,18 +390,19 @@ pub enum Element {
         children: Vec<Element>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<Brush>,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        corner_radius: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        border_color: Option<Color>,
-        /// Fraction of screen height.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        border_width: f32,
+        border_color: Option<Ref<Color>>,
+        /// Fraction of screen height (drawn as a rect's).
+        #[serde(default, skip_serializing_if = "Sides::is_zero")]
+        border_width: Sides,
         /// A horizontal stack without a width: the most it may take (fraction of the screen
         /// width; 0 = no limit). Wider children have their text drawn smaller until they fit,
         /// so a row of tabs never runs into what sits beside it.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        max_width: f32,
+        #[serde(default, skip_serializing_if = "super::is_ref_zero")]
+        max_width: Ref<f32>,
+        /// Drawn by a later version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
     },
     /// Controller button hints for the current screen ("A Launch  B Back  X Favourite …").
     HelpBar {
@@ -430,10 +411,10 @@ pub enum Element {
         #[serde(default)]
         style: TextStyle,
         #[serde(default)]
-        icon_color: Option<Color>,
-        /// Box behind the hints (with `radius`, and `padding` around them).
+        icon_color: Option<Ref<Color>>,
+        /// Box behind the hints (with `corner_radius`, and `padding` around them).
         #[serde(default)]
-        background: Option<Color>,
+        background: Option<Brush>,
         /// Only the hints of these buttons ("a", "b", "x", "y", "start", "select", "lb",
         /// "rb"), in the screen's order; empty = all. Several bars can share a screen's hints.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -441,9 +422,9 @@ pub enum Element {
         /// Room between hints and between a button and its label, fractions of the screen
         /// width (None = 1.5 and 0.45 times the font size).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        entry_spacing: Option<f32>,
+        entry_spacing: Option<Ref<f32>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        label_spacing: Option<f32>,
+        label_spacing: Option<Ref<f32>>,
         /// Button height as a multiple of the font size (None = 1.35).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button_scale: Option<f32>,
@@ -520,6 +501,7 @@ fn default_row_title() -> String {
 
 /// One section of a `rail`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RailEntry {
     /// What it opens: "home", "all", "platforms", "sources", "collections", "filters",
     /// "search", "menu".
@@ -577,8 +559,8 @@ impl RailEntry {
     }
 }
 
-fn default_rect_color() -> Color {
-    Color([0, 0, 0, 160])
+fn default_rect_color() -> Brush {
+    Brush::solid(Color([0, 0, 0, 160]))
 }
 fn default_item_size() -> [f32; 2] {
     [0.25, 0.15]
@@ -604,14 +586,59 @@ fn half() -> f32 {
 fn default_wheel_angle() -> f32 {
     12.0
 }
-fn default_columns() -> u32 {
-    6
+/// A grid's columns: a number, or `"fit"`, as many as its items' size leaves room for. That is
+/// worked out by a later version; until then `"fit"` lays out the default number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Columns {
+    Count(u32),
+    Fit,
+}
+
+impl Serialize for Columns {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Columns::Count(n) => n.serialize(s),
+            Columns::Fit => "fit".serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Columns {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "a number of columns or \"fit\"")]
+        enum Form {
+            Count(u32),
+            Word(String),
+        }
+        match Form::deserialize(d)? {
+            Form::Count(n) => Ok(Columns::Count(n)),
+            Form::Word(w) if w == "fit" => Ok(Columns::Fit),
+            Form::Word(w) => Err(serde::de::Error::custom(format!("“{w}” isn't a number of columns or \"fit\""))),
+        }
+    }
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        Columns::Count(6)
+    }
+}
+
+impl Columns {
+    /// The number laid out.
+    pub fn count(self) -> usize {
+        match self {
+            Columns::Count(n) => n.max(1) as usize,
+            Columns::Fit => Columns::default().count(),
+        }
+    }
 }
 fn default_item_aspect() -> f32 {
     1.5
 }
-fn default_spacing() -> f32 {
-    0.02
+fn default_spacing() -> Ref<f32> {
+    Ref::new(0.02)
 }
 fn default_row_height() -> f32 {
     1.5
@@ -619,8 +646,8 @@ fn default_row_height() -> f32 {
 fn default_rating_value() -> String {
     "{game.rating}".into()
 }
-fn default_rating_color() -> Color {
-    Color::parse("#ffc857").unwrap()
+fn default_rating_color() -> Ref<Color> {
+    Ref::new(Color::RATING_DEFAULT)
 }
 
 impl Color {

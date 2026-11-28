@@ -31,7 +31,7 @@ impl Renderer {
         };
         let natural = tex.size_vec2() / f.ppp;
         let rect = f.bleed(Self::elem_rect(f, common, natural));
-        let tint = fade(tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE), common.opacity);
+        let tint = fade(tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE), common.opacity.get());
         paint_image_aligned(
             &f.painter,
             rect,
@@ -51,7 +51,8 @@ impl Renderer {
         let mut cands = std::mem::take(&mut self.candidates);
         cands.clear();
         f.base.path_candidates(video, &mut cands);
-        let found = cands.iter().filter_map(|c| Self::to_path(f.theme, c)).find(|p| self.exists(p));
+        let stored = crate::theme::paths::is_stored_binding(video);
+        let found = cands.iter().find_map(|c| self.candidate_path(f.theme, stored, c));
         self.candidates = cands;
         found
     }

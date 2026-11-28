@@ -21,10 +21,10 @@ use std::time::Duration;
 pub enum Sound {
     /// Moving in a list or grid.
     Scroll,
-    /// Moving between systems / collections.
-    SystemBrowse,
+    /// Moving between collections.
+    CollectionBrowse,
     /// Jumping (LB / RB, letters).
-    QuickSysSelect,
+    Jump,
     /// A: opening something.
     Select,
     /// B: going back, closing a menu.
@@ -37,8 +37,8 @@ pub enum Sound {
 impl Sound {
     pub const ALL: [Sound; 7] = [
         Sound::Scroll,
-        Sound::SystemBrowse,
-        Sound::QuickSysSelect,
+        Sound::CollectionBrowse,
+        Sound::Jump,
         Sound::Select,
         Sound::Back,
         Sound::Favorite,
@@ -49,8 +49,8 @@ impl Sound {
     pub fn key(self) -> &'static str {
         match self {
             Sound::Scroll => "scroll",
-            Sound::SystemBrowse => "systembrowse",
-            Sound::QuickSysSelect => "quicksysselect",
+            Sound::CollectionBrowse => "collection_browse",
+            Sound::Jump => "jump",
             Sound::Select => "select",
             Sound::Back => "back",
             Sound::Favorite => "favorite",
@@ -102,7 +102,17 @@ impl Wanted {
 
 /// Where "Automatic" looks for music.
 pub fn auto_music(theme: &crate::theme::Theme, home: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = theme.file.music.iter().filter_map(|p| theme.resolve(p)).collect();
+    // The theme's own music is listed from its folder's index: a link in a music folder of a
+    // shared theme can point anywhere. Only songs are counted towards the 5,000, or a folder of
+    // pictures would leave no room for them.
+    let mut v: Vec<PathBuf> = theme
+        .file
+        .music
+        .iter()
+        .flat_map(|p| theme.resolve_all(p))
+        .filter(|p| super::ext_in(&p.to_string_lossy(), &super::AUDIO_EXTS))
+        .take(5000)
+        .collect();
     v.push(home.join("ES-DE/music"));
     v
 }
@@ -592,18 +602,30 @@ mod tests {
         file.sounds.insert("scroll".into(), "snd/scroll.wav".into());
         file.sounds.insert("bgsound".into(), "x.wav".into());
         file.music.push("music".into());
-        let t = crate::theme::Theme { key: "t".into(), file, dir: Some(d.path().to_path_buf()) };
+        // The cover and the notes sit in the music folder; only songs are listed.
+        for f in ["snd/scroll.wav", "music/a.ogg", "music/cover.jpg", "music/notes.txt", "music/sub/b.ogg"] {
+            crate::test_support::write_file(&d.path().join(f), b"x");
+        }
+        // A shared theme's music folder holding links out: the root, and a file elsewhere.
+        let private = tempfile::tempdir().unwrap();
+        crate::test_support::write_file(&private.path().join("secret.ogg"), b"x");
+        std::os::unix::fs::symlink("/", d.path().join("music/root")).unwrap();
+        std::os::unix::fs::symlink(private.path().join("secret.ogg"), d.path().join("music/out.ogg")).unwrap();
+        let t =
+            crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
         // Automatic: the theme brings sounds and music, so both play.
         let w = Wanted::from(&c, &t, Path::new("/home/u"));
         assert!(w.sounds && w.music);
-        let plain = crate::theme::Theme { key: "p".into(), file: Default::default(), dir: None };
+        let plain = crate::theme::Theme::new("p", Default::default(), None);
         assert!(!Wanted::from(&c, &plain, Path::new("/home/u")).any(), "no theme audio: silent");
         c.nav_sounds = crate::config::AudioMode::Off;
         c.music = crate::config::AudioMode::Off;
         let w = Wanted::from(&c, &t, Path::new("/home/u"));
         assert!(!w.any());
         assert_eq!(w.sound_files, vec![(Sound::Scroll, d.path().join("snd/scroll.wav"))]);
-        assert_eq!(w.music_from, vec![d.path().join("music"), PathBuf::from("/home/u/ES-DE/music")]);
+        let music =
+            [d.path().join("music/a.ogg"), d.path().join("music/sub/b.ogg"), PathBuf::from("/home/u/ES-DE/music")];
+        assert_eq!(w.music_from, music);
         c.music_folder = Some("/m".into());
         c.music = crate::config::AudioMode::On;
         let w = Wanted::from(&c, &t, Path::new("/home/u"));

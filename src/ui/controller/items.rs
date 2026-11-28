@@ -286,7 +286,7 @@ impl ControllerUi {
         st.themes
             .list()
             .iter()
-            .filter(|t| t.meta.controller)
+            .filter(|t| t.meta.controller_mode)
             .map(|t| {
                 let tag = if t.dir.is_none() { "Built-in" } else { "" };
                 let mut it = Item::value(t.meta.name.clone(), tag, Act::SetTheme(t.key.clone()));

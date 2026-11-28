@@ -49,7 +49,7 @@ impl Rig {
             images,
             ctx,
             fonts: FontRegistry::new(),
-            theme: Theme { key: "t".into(), file: ThemeFile::parse(src).unwrap(), dir: None },
+            theme: Theme::new("t", ThemeFile::parse(src).unwrap(), None),
             r: Renderer::new(),
             games,
             coll: all(),
@@ -187,17 +187,18 @@ fn stack_parses_and_round_trips() {
         panic!()
     };
     assert_eq!(
-        (*gap, *direction, *align, *justify),
+        (gap.get(), *direction, *align, *justify),
         (0.02, Direction::Vertical, StackAlign::Stretch, StackAlign::Start)
     );
     assert_eq!(children.len(), 6);
     assert!(matches!(background, Some(Brush::Solid(_))));
-    assert_eq!(children[3].common().margin, Some([0.0, 0.01, 0.0, 0.0]));
+    assert_eq!(children[3].common().margin, Some(Sides::new([0.0, 0.01, 0.0, 0.0])));
     assert!(matches!(&children[4], Element::Stack { direction: Direction::Horizontal, align: StackAlign::Center, .. }));
-    let again = ThemeFile::parse(&file.to_toml().unwrap()).unwrap();
+    let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);
     // Unset new fields stay out of saved themes.
-    let plain = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\ntext = \"x\"").unwrap().to_toml().unwrap();
+    let plain =
+        ThemeFile::parse("[[games.elements]]\ntype = \"text\"\ntext = \"x\"").unwrap().to_theme_toml(None).unwrap();
     for k in ["transitions", "margin", "item_elements", "children"] {
         assert!(!plain.contains(k), "{k}");
     }
@@ -653,4 +654,40 @@ transitions = { focus = { scale = 1.3, duration_ms = 1000, easing = "linear" } }
     assert!(end < start - 50.0, "start {start} end {end}");
     assert!(mid < start - 10.0 && mid > end + 10.0, "start {start} mid {mid} end {end}");
     assert!(!repaints(&rig.frame(3.15, 1)));
+}
+
+#[test]
+fn an_older_files_two_entry_padding_keeps_a_text_where_it_was() {
+    // `padding = [x, y]` of an older file is the same room on both sides: the background of a
+    // text is its box widened by x on the left and right and y above and below.
+    let src = "[[games.elements]]\ntype = \"text\"\ntext = \"PADDED\"\npos = [0.2, 0.2]\nbackground = \"#102030\"\n\
+               padding = [0.04, 0.02]\n";
+    let mut rig = Rig::new(src, vec![game(0, "Game 0")]);
+    let out = rig.frame(0.0, 0);
+    let text = text_rect(&out, "PADDED").expect("text");
+    let bg = rects(&out).into_iter().find(|r| r.fill == Color32::from_rgb(0x10, 0x20, 0x30)).expect("bg").rect;
+    let sh = 500.0;
+    assert!((text.left() - bg.left() - 0.04 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((bg.right() - text.right() - 0.04 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((text.top() - bg.top() - 0.02 * sh).abs() < 1.0, "text {text:?} bg {bg:?}");
+    assert!((bg.left() - 0.2 * 1000.0).abs() < 0.5 && (bg.top() - 0.2 * sh).abs() < 0.5, "{bg:?}");
+}
+
+#[test]
+fn a_border_width_draws_one_width_however_it_is_written() {
+    for w in ["0.01", "[0.01, 0.01, 0.01, 0.01]"] {
+        let src = format!(
+            "[[games.elements]]\ntype = \"rect\"\npos = [0.1, 0.1]\nsize = [0.2, 0.2]\nborder_color = \"#ff0000\"\n\
+             border_width = {w}\n[[games.elements]]\ntype = \"stack\"\npos = [0.5, 0.1]\nsize = [0.2, 0.2]\n\
+             border_color = \"#00ff00\"\nborder_width = {w}\n"
+        );
+        let mut rig = Rig::new(&src, vec![game(0, "Game 0")]);
+        let out = rig.frame(0.0, 0);
+        for c in [Color32::from_rgb(255, 0, 0), Color32::from_rgb(0, 255, 0)] {
+            let r = rects(&out).into_iter().find(|r| r.stroke.color == c).unwrap_or_else(|| panic!("{w}: {c:?}"));
+            assert!((r.stroke.width - 5.0).abs() < 0.01, "{w}: {}", r.stroke.width);
+        }
+        let file = ThemeFile::parse(&src).unwrap();
+        assert!(file.to_theme_toml(None).unwrap().contains("border_width = 0.01\n"), "{w}");
+    }
 }

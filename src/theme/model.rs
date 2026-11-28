@@ -62,11 +62,11 @@
 //! Platforms, Sources, Collections, Filters), usable in every view.
 //! Text resolution of game.lastplayed / game.added is human ("3 days ago"); DateTime elements
 //! get unix seconds.
-//! Optional element extras live in `Common` (item_fit, radius, item_fill, item_subtext,
-//! item_caption, blur, mask, padding, chips, fade, gradient_horizontal, controller_badge,
-//! favorite_badge, placeholder, gradient_stops / gradient_angle / gradient_radial,
+//! Optional element extras live in `Common` (item_fit, corner_radius, item_background, item_subtext,
+//! item_caption, blur, mask, padding, chips, fade_ms, controller_badge, favorite_badge,
+//! placeholder,
 //! selected_border_width / selected_radius / selected_glow, uninstalled_scrim,
-//! caption_background) and `TextStyle::shadow`. Gradients, brushes and the desktop style
+//! caption_background) and `TextStyle::shadow`. Gradients, brushes, shadows and the desktop style
 //! (`DesktopStyle`) are in model_look.rs.
 //! Lodestar's own console artwork (theme/console_art.rs: original drawings for every console,
 //! store and built-in collection; none for the user's own collections and tags):
@@ -77,7 +77,7 @@
 //!   (its store's for PC games without a platform).
 //!   A theme replaces any of them per collection with `[collection_art.<key>]` (see
 //!   `CollectionArt`); `{collection.cover}` and friends stay the collection's game artwork.
-//! An image may list `fallbacks`; the first existing/non-empty candidate wins.
+//! An image's `path` may list several pictures (a chain); the first that exists wins.
 //! Relative paths are relative to the theme directory.
 //!
 //! Choices for the player (all optional):
@@ -99,6 +99,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 pub mod allow;
+mod based;
+pub use based::Own;
 mod boxes;
 pub use boxes::*;
 mod desktop;
@@ -107,22 +109,31 @@ mod element;
 pub use element::*;
 pub mod ident;
 mod lenient;
+pub mod limits;
 pub use lenient::Unread;
 pub mod load;
 mod look;
 pub use look::*;
 mod motion;
 pub use motion::*;
+pub mod notes;
+pub use notes::Note;
 mod schemes;
 pub use schemes::*;
-mod upgrade;
+mod text;
+pub use text::*;
+mod value;
+pub use value::*;
+pub mod upgrade;
 pub use upgrade::{NAME_PATCH_BUDGET, name_patch_copies};
 mod write;
 
 /// The theme format this Lodestar reads and writes (`[theme] format`). A build that changes
 /// the shape of any key raises this number, so a file an earlier build saved is upgraded by
-/// the later one (upgrade.rs reads the marker, it doesn't just look for it).
-pub const FORMAT: u32 = 2;
+/// the later one (upgrade.rs reads the marker, it doesn't just look for it). Format 2 was
+/// written over the older key shapes, so a file that says 2 is upgraded like one that says
+/// nothing.
+pub const FORMAT: u32 = 3;
 
 /// RGBA colour. Serialised as "#RRGGBB" or "#RRGGBBAA" (the same hex forms without
 /// '#' are accepted when parsing).
@@ -197,10 +208,43 @@ pub struct Palette {
     pub border: Color,
     pub favorite: Color,
     pub danger: Color,
+    /// Names of the theme's own, holding a colour or a number its keys can name ("@glass").
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, PaletteValue>,
     #[serde(skip)]
     pub unread: Unread,
 }
 lenient_section!(Palette);
+
+/// An extra `[palette]` entry: a colour (`glass = "#ffffff14"`) or a number (`gap = 12`),
+/// which a key of the format may name instead of holding its own value (§1.7). Palette
+/// entries are literals; a reference in one is an entry that can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "a colour or a number")]
+pub enum PaletteValue {
+    Color(Color),
+    Number(f32),
+}
+
+impl Palette {
+    /// The number the entry `name` holds. Only an extra entry holds one: the eleven slots
+    /// are colours.
+    pub fn number_named(&self, name: &str) -> Option<f32> {
+        match self.extra.get(name) {
+            Some(PaletteValue::Number(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// The colour the entry `name` holds: one of the slots, or an extra colour.
+    pub fn color_named(&self, name: &str) -> Option<Color> {
+        match (palette_slot(self, name), self.extra.get(name)) {
+            (Some(c), _) => Some(c),
+            (None, Some(PaletteValue::Color(c))) => Some(*c),
+            _ => None,
+        }
+    }
+}
 
 impl Default for Palette {
     fn default() -> Self {
@@ -217,6 +261,7 @@ impl Default for Palette {
             border: Color::parse("#2a3240").unwrap(),
             favorite: Color::parse("#ffc857").unwrap(),
             danger: Color::parse("#ff5d5d").unwrap(),
+            extra: BTreeMap::new(),
             unread: Unread::default(),
         }
     }
@@ -254,8 +299,8 @@ pub struct ThemeMeta {
     pub origin: String,
     /// Aspect ratio the layout was designed for (width / height). Informational.
     pub aspect: f32,
-    /// Whether the theme defines controller-mode views (desktop-only themes just set a palette).
-    pub controller: bool,
+    /// Whether the theme is offered in controller mode (desktop-only themes just set a palette).
+    pub controller_mode: bool,
     /// Where controller mode opens when the theme has no `[home]` view: "" = the collections,
     /// "games" = straight into the All games list (Playnite Fullscreen's main screen; B still
     /// goes to the collections).
@@ -313,7 +358,7 @@ impl Default for ThemeMeta {
             description: String::new(),
             origin: "lodestar".into(),
             aspect: 16.0 / 9.0,
-            controller: true,
+            controller_mode: true,
             start: String::new(),
             id: String::new(),
             summary: String::new(),
@@ -413,13 +458,15 @@ pub struct Common {
     pub z: f32,
     pub visible: bool,
     /// 0..1
-    pub opacity: f32,
+    pub opacity: Ref<f32>,
     /// Degrees, clockwise, around `rotation_origin` (fraction of the element box).
     pub rotation: f32,
     pub rotation_origin: [f32; 2],
     /// Only draw when this binding resolves to a non-empty string, e.g. "{art.logo}".
+    #[serde(deserialize_with = "read_condition")]
     pub visible_if: Option<String>,
     /// Only draw when this binding resolves to an empty string.
+    #[serde(deserialize_with = "read_condition")]
     pub hidden_if: Option<String>,
 
     // ---- Optional extras (added after v1; all default to "off"). Interpreted only by the
@@ -427,34 +474,35 @@ pub struct Common {
     /// Carousel / grid: how item images fill the item box (default `contain`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_fit: Option<Fit>,
-    /// Corner radius (fraction of screen height) for carousel items and text backgrounds.
+    /// The element's own corners (its picture, box or background; on a list, each item's card
+    /// and picture), fractions of the screen height. Unset: the kind's default, square but for
+    /// chips, which are pills.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub radius: Option<f32>,
-    /// Carousel: card colour behind items / drawn when an item has no image.
+    pub corner_radius: Option<Corners>,
+    /// Carousel / grid / rows: the card behind each item, drawn where it has no picture. A
+    /// gradient is drawn as its average colour until lists draw gradients.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub item_fill: Option<Color>,
+    pub item_background: Option<Brush>,
     /// Carousel / grid: second line on text-styled cards, e.g. "{collection.count} games".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_subtext: Option<String>,
     /// Image: blur radius (fraction of screen height). Blurred images load at thumbnail size.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub blur: f32,
-    /// Text: padding inside `background`, [x, y] as fractions of screen height.
+    #[serde(skip_serializing_if = "is_ref_zero")]
+    pub blur: Ref<f32>,
+    /// Text, help bar, stack: room inside `background` (`Sides`), fractions of the screen
+    /// height.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub padding: Option<[f32; 2]>,
-    /// Image: cross-fade seconds when the resolved path changes. Default: 0.25 s for paths
-    /// with bindings, 0 for fixed paths.
+    pub padding: Option<Sides>,
+    /// Image: how long the cross-fade takes when the resolved path changes, in milliseconds.
+    /// Default: 250 for paths with bindings, 0 for fixed paths.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fade: Option<f32>,
-    /// Image / rect: `gradient` runs left → right instead of top → bottom.
-    #[serde(skip_serializing_if = "is_false")]
-    pub gradient_horizontal: bool,
+    pub fade_ms: Option<u32>,
     /// Carousel / grid: caption drawn over the bottom of items that have an image
     /// (on a dark scrim), e.g. "{collection.name}". `item_subtext` goes under it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_caption: Option<String>,
     /// Text: split the text on "|" and draw each part that resolves non-empty as a pill
-    /// (using `background`, `radius`, `padding`), flowing left to right.
+    /// (using `background`, `corner_radius`, `padding`), flowing left to right.
     #[serde(skip_serializing_if = "is_false")]
     pub chips: bool,
     /// Image: fade the picture itself to transparent towards its edges, as fractions of the
@@ -476,25 +524,14 @@ pub struct Common {
     /// outline) instead of leaving the area empty.
     #[serde(skip_serializing_if = "is_false")]
     pub placeholder: bool,
-    /// Image / rect: a gradient with any number of stops (`[[colour, offset] …]`), replacing
-    /// `gradient` (see model_look.rs for the angle / radial conventions).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_stops: Option<Vec<GradientStop>>,
-    /// Image / rect: direction of the gradient in degrees clockwise from left → right
-    /// (90 = top → bottom). Also turns the two-colour `gradient`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_angle: Option<f32>,
-    /// Image / rect: a radial gradient, [cx, cy, rx, ry] as fractions of the element box.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gradient_radial: Option<[f32; 4]>,
     /// Carousel / grid / rows: width of the focused item's `selected_border`, fraction of the
     /// screen height (default 0.004, at least 2 px).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_border_width: Option<f32>,
+    pub selected_border_width: Option<Ref<f32>>,
     /// Carousel / grid / rows: corner radius of the focused item's border and glow, fraction
-    /// of the screen height (default the item's radius; the picture keeps its own `radius`).
+    /// of the screen height (default the item's corner radius, which its picture keeps).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_radius: Option<f32>,
+    pub selected_radius: Option<Ref<f32>>,
     /// Carousel / grid / rows: glow around the focused item (default a soft glow in the
     /// `selected_border` colour; a fully transparent colour turns it off).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -502,7 +539,7 @@ pub struct Common {
     /// Carousel / grid / rows: colour laid over games that aren't installed (when the user's
     /// "Darken not-installed games" is on) instead of the default grey dimming.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub uninstalled_scrim: Option<Color>,
+    pub uninstalled_scrim: Option<Ref<Color>>,
     /// Carousel / grid / rows: background of the `item_caption` strip (default a dark fade
     /// from the bottom).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -511,10 +548,10 @@ pub struct Common {
     /// appears / disappears (any element). See model_motion.rs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transitions: Option<Box<Transitions>>,
-    /// Inside a `stack`: room kept around the element, [left, top, right, bottom] as fractions
-    /// of the screen height (WPF Margin / 1080). Ignored elsewhere.
+    /// Inside a `stack`: room kept around the element (`Sides`), fractions of the screen
+    /// height. Ignored elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<[f32; 4]>,
+    pub margin: Option<Sides>,
     /// Grid / carousel / rows: elements drawn over each item (Playnite's item template:
     /// overlays, badges, a title strip …). Their `pos` / `size` and font sizes are fractions
     /// of the item's box (it is their "screen"), their bindings resolve to that item, and
@@ -547,9 +584,9 @@ pub struct Common {
     pub height: Option<Length>,
     /// Inside a box: the smallest and largest [width, height] it takes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<[f32; 2]>,
+    pub min: Option<[Ref<f32>; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<[f32; 2]>,
+    pub max: Option<[Ref<f32>; 2]>,
     /// Inside a box: where it sits across its cell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub halign: Option<HPlace>,
@@ -575,19 +612,10 @@ pub struct Common {
 }
 
 impl Common {
-    /// The N-stop / angled / radial gradient this element asks for, if any. `two` is the
-    /// element's two-colour `gradient`, which keeps its own (cheaper, identical) drawing
-    /// unless an angle or radial is set too.
-    pub fn gradient_spec(&self, two: Option<[Color; 2]>) -> Option<Gradient> {
-        let stops = match (&self.gradient_stops, two) {
-            (Some(s), _) if !s.is_empty() => s.clone(),
-            (_, Some([a, b])) if self.gradient_angle.is_some() || self.gradient_radial.is_some() => {
-                vec![GradientStop::new(a, 0.0), GradientStop::new(b, 1.0)]
-            }
-            _ => return None,
-        };
-        let angle = self.gradient_angle.or(Some(if self.gradient_horizontal { 0.0 } else { 90.0 }));
-        Some(Gradient { stops, angle, radial: self.gradient_radial })
+    /// The radius drawn at every corner (the top-left one's, until each corner is drawn on
+    /// its own); None when the element leaves its kind's default.
+    pub fn radius(&self) -> Option<f32> {
+        self.corner_radius.as_ref().map(|c| c.top_left.get())
     }
 }
 
@@ -600,8 +628,26 @@ fn read_element_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> 
     }
 }
 
+/// A condition is checked every frame: one longer than `limits::CONDITION_BYTES` isn't read.
+fn read_condition<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let c = String::deserialize(d)?;
+    if c.len() > limits::CONDITION_BYTES {
+        return Err(serde::de::Error::custom(format!(
+            "a condition is at most {} KB long",
+            limits::CONDITION_BYTES >> 10
+        )));
+    }
+    Ok(Some(c))
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
+}
+
+/// A number that is left out when it is 0 and holds no palette name: a reference is always
+/// written, so that the name isn't lost when the entry's value happens to be 0.
+fn is_ref_zero(v: &Ref<f32>) -> bool {
+    v.name().is_none() && v.get() == 0.0
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -622,28 +668,24 @@ impl Default for Common {
             origin: [0.0, 0.0],
             z: 0.0,
             visible: true,
-            opacity: 1.0,
+            opacity: Ref::new(1.0),
             rotation: 0.0,
             rotation_origin: [0.5, 0.5],
             visible_if: None,
             hidden_if: None,
             item_fit: None,
-            radius: None,
-            item_fill: None,
+            corner_radius: None,
+            item_background: None,
             item_subtext: None,
-            blur: 0.0,
+            blur: Ref::new(0.0),
             padding: None,
-            fade: None,
-            gradient_horizontal: false,
+            fade_ms: None,
             item_caption: None,
             chips: false,
             mask: None,
             controller_badge: false,
             favorite_badge: false,
             placeholder: false,
-            gradient_stops: None,
-            gradient_angle: None,
-            gradient_radial: None,
             selected_border_width: None,
             selected_radius: None,
             selected_glow: None,
@@ -672,52 +714,12 @@ impl Default for Common {
     }
 }
 
-/// Text styling shared by text-bearing elements.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", default)]
-pub struct TextStyle {
-    /// Font name from `[fonts]` or a relative font path. None = theme regular font.
-    pub font: Option<String>,
-    /// Fraction of screen height.
-    pub font_size: f32,
-    pub color: Color,
-    pub align: Align,
-    pub valign: VAlign,
-    pub uppercase: bool,
-    /// Line height multiplier.
-    pub line_spacing: f32,
-    /// Letter spacing in fractions of the font size.
-    pub letter_spacing: f32,
-    /// Soft drop shadow behind the glyphs (legibility over artwork).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<Color>,
-    #[serde(skip)]
-    pub unread: Unread,
-}
-lenient_section!(TextStyle);
-
-impl Default for TextStyle {
-    fn default() -> Self {
-        TextStyle {
-            font: None,
-            font_size: 0.035,
-            color: Color::WHITE,
-            align: Align::Left,
-            valign: VAlign::Top,
-            uppercase: false,
-            line_spacing: 1.2,
-            letter_spacing: 0.0,
-            shadow: None,
-            unread: Unread::default(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default)]
 pub struct View {
-    /// Background colour drawn before any element.
-    pub background: Option<Color>,
+    /// Background drawn before any element (a gradient as its average colour until views
+    /// draw gradients).
+    pub background: Option<Brush>,
     pub elements: Vec<Element>,
     /// The size of the screen the view was laid out on ([1920, 1080]), when it is to be scaled
     /// as one piece the way WPF's Viewbox scales Playnite's fullscreen views: one factor for
@@ -766,13 +768,26 @@ pub struct CollectionOverride {
 }
 lenient_section!(CollectionOverride);
 
+/// Merge `patch` over `base` recursively (tables merge, everything else replaces).
+pub fn merge_table(base: &mut toml::Table, patch: &toml::Table) {
+    for (k, v) in patch {
+        match (base.get_mut(k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(p)) => merge_table(b, p),
+            _ => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
 /// A theme's own pictures for one collection, replacing Lodestar's console artwork in the
 /// `{collection.art.*}` / `{game.consoleart.*}` bindings. Keyed in `ThemeFile::collection_art`
 /// by the collection key ("all", "favorites", "recent", "installed", "controller", "pc", a store
 /// key like "steam", "platform:sony_playstation2", "coll:<id>", "tag:RPG") or by the bare
-/// platform id ("sony_playstation2"); the collection key is tried first. Paths are relative to
-/// the theme folder (or absolute). A picture left out keeps Lodestar's; a file that doesn't
-/// exist falls back to it too.
+/// platform id ("sony_playstation2"); the collection key is tried first. Each value is a file of
+/// the theme's folder (`Theme::own_art` finds them); a picture left out, missing or outside the
+/// folder keeps Lodestar's. A value with a binding in it is left out too, `{theme.user_dir}/…`
+/// with a note that a later version shows it.
 ///
 /// ```toml
 /// [collection_art.sony_playstation2]
@@ -849,8 +864,8 @@ pub struct ThemeFile {
     /// Desktop-mode extras (ambient background).
     #[serde(skip_serializing_if = "is_default_desktop")]
     pub desktop: DesktopStyle,
-    /// Navigation sounds: sound name ("scroll", "systembrowse", "quicksysselect",
-    /// "select", "back", "favorite", "launch") → theme file. Played only when the user turns
+    /// Navigation sounds: sound name ("scroll", "collection_browse", "jump", "select", "back",
+    /// "favorite", "launch") → theme file. Played only when the user turns
     /// navigation sounds on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sounds: BTreeMap<String, String>,
@@ -907,10 +922,6 @@ impl ThemeFile {
         }
         best.1
     }
-
-    pub fn to_toml(&self) -> anyhow::Result<String> {
-        Ok(toml::to_string_pretty(self)?)
-    }
 }
 
 #[cfg(test)]
@@ -960,7 +971,7 @@ path = "steam-bg.jpg"
         assert_eq!(t.games.elements.len(), 3);
         assert_eq!(t.games.focus_index(), Some(1));
         assert_eq!(t.palette.accent, Color([255, 136, 0, 255]));
-        let again = ThemeFile::parse(&t.to_toml().unwrap()).unwrap();
+        let again = ThemeFile::parse(&t.to_theme_toml(None).unwrap()).unwrap();
         assert_eq!(t, again);
     }
 }
