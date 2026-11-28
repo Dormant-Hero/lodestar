@@ -1006,16 +1006,17 @@ pub fn invalidate() {
     *AUTO.lock() = None;
 }
 
-/// `detect_auto`, cached while nothing it looked at changed.
+/// `detect_auto`, cached while nothing it looked at changed (Steam's folders included: see
+/// [`steam::signature`]).
 fn detect_auto_cached(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Emulator> {
-    let sig = signature(roots);
+    let sig = |found: &[Emulator]| [signature(roots), steam::signature(ctx, found)].concat();
     if let Some((s, v)) = AUTO.lock().as_ref().and_then(|m| m.get(roots))
-        && *s == sig
+        && *s == sig(v)
     {
         return v.clone();
     }
     let v = detect_auto(ctx, roots);
-    AUTO.lock().get_or_insert_with(HashMap::new).insert(roots.clone(), (sig, v.clone()));
+    AUTO.lock().get_or_insert_with(HashMap::new).insert(roots.clone(), (sig(&v), v.clone()));
     v
 }
 

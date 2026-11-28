@@ -290,6 +290,59 @@ fn steams_retroarch_runs_in_the_runtime_steam_picks() {
     assert_eq!(detect(), SteamRun::Scout { run_sh: scout });
 }
 
+/// Set a file's or folder's modification time back (an hour after 1970), so the next change to
+/// it is seen whatever the clock's resolution.
+fn age(p: &Path) {
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+    std::fs::File::open(p).unwrap().set_modified(t).unwrap();
+}
+
+#[test]
+fn the_detection_cache_sees_steam_changes() {
+    let (t, roots, ctx) = machine();
+    let steam = roots.home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+    std::fs::create_dir_all(lib2.join("steamapps")).unwrap();
+    write_file(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            steam.display(),
+            lib2.display()
+        ),
+    );
+    let bin = steam_retroarch_in(&steam, "RetroArch");
+    let install = bin.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(install.join("cores")).unwrap();
+    for p in [steam.join("steamapps"), lib2.join("steamapps"), install.clone(), install.join("cores")] {
+        age(&p);
+    }
+    invalidate();
+    let run = || steam_run(&detect_with(&ctx, &roots));
+    assert!(matches!(run(), SteamRun::Unusable(_)));
+    // From here on no invalidate(): the cache must notice by itself.
+    // A runtime arrives in the other library.
+    let sniper = install_tool(&lib2, SNIPER, "SteamLinuxRuntime_sniper");
+    assert_eq!(run(), SteamRun::Container { run: sniper, label: "Steam Linux Runtime 3.0" });
+    // The user picks scout for RetroArch in Steam (config.vdf).
+    let scout = install_tool(&lib2, SCOUT_ID, "SteamLinuxRuntime");
+    write_file(
+        &steam.join("config/config.vdf"),
+        "\"InstallConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"CompatToolMapping\" { \"1118310\" { \"name\" \"scout\" } } } } } }",
+    );
+    assert_eq!(run(), SteamRun::Scout { run_sh: scout });
+    // A core DLC is added.
+    let cores = |v: Vec<Emulator>| v.into_iter().find(|e| e.def == "retroarch").map(|e| e.cores.len());
+    assert_eq!(cores(detect_with(&ctx, &roots)), Some(0));
+    write_file(&install.join("cores/mgba_libretro.so"), b"\x7fELF");
+    assert_eq!(cores(detect_with(&ctx, &roots)), Some(1));
+    // Steam swaps in the Windows version: the Linux program goes.
+    std::fs::remove_file(&bin).unwrap();
+    write_exe(&install.join("retroarch.exe"), b"MZ\x90\x00");
+    assert_eq!(cores(detect_with(&ctx, &roots)), None);
+}
+
 #[test]
 fn an_incomplete_steam_install_is_left_out() {
     let (_t, roots, ctx) = machine();

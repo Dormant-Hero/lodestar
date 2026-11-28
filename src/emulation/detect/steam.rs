@@ -4,7 +4,7 @@
 use super::*;
 use crate::emulation::defs::SteamApp;
 use crate::scan::steam::runtime::{self, Want};
-use crate::scan::steam::{appinfo, compat_tools, find_roots, tools::find_manifest};
+use crate::scan::steam::{appinfo, compat_tools, find_roots, library_folders, tools::find_manifest};
 
 /// Does the file start with the ELF magic (a Linux program)?
 fn is_elf(p: &Path) -> bool {
@@ -56,4 +56,25 @@ fn runtime(root: &Path, app: &SteamApp, branch: &str) -> SteamRun {
 /// Steam's installs of every built-in emulator Steam sells.
 pub(super) fn all_installs(ctx: &crate::scan::ScanContext) -> Vec<InstallKind> {
     defs::all().iter().filter_map(|d| d.steam.as_ref()).flat_map(|app| installs(ctx, app)).collect()
+}
+
+/// Modification times of what Steam detection depends on: each Steam root's `config/config.vdf`
+/// (the user's runtime choice; only its time is looked at here), each library's `steamapps`
+/// (manifests of apps and runtimes come and go there), and each Steam install of `found` and its
+/// `cores` (an update or a switch to the Windows version swaps files there).
+pub(super) fn signature(ctx: &crate::scan::ScanContext, found: &[Emulator]) -> Vec<Option<SystemTime>> {
+    let mut paths: Vec<PathBuf> = vec![];
+    for root in find_roots(ctx) {
+        paths.push(root.path.join("config/config.vdf"));
+        paths.extend(library_folders(&root.path).into_iter().map(|l| l.join("steamapps")));
+    }
+    for e in found {
+        if let InstallKind::Steam { path, .. } = &e.kind
+            && let Some(dir) = path.parent()
+        {
+            paths.push(dir.to_path_buf());
+            paths.push(dir.join("cores"));
+        }
+    }
+    paths.iter().map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).collect()
 }
