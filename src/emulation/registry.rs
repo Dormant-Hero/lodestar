@@ -583,13 +583,32 @@ pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
 }
 
 /// Play must not fall back to the command an earlier scan stored: the game's files can't be
-/// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
+/// opened, the emulator the user picked isn't allowed to run yet or its program is gone, or the
+/// console's emulator can't start (an older scan stored Steam's RetroArch started bare).
 pub fn no_fallback(game: &Game) -> bool {
+    no_fallback_with(current().as_deref(), game)
+}
+
+/// [`no_fallback`] against a given registry (None = nothing published yet).
+pub fn no_fallback_with(reg: Option<&Registry>, game: &Game) -> bool {
     unplayable(game).is_some()
-        || current().is_some_and(|r| {
-            picked(&r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
-                || share_problem(&r, game).is_some()
+        || reg.is_some_and(|r| {
+            picked(r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
+                || share_problem(r, game).is_some()
+                || cant_start_for(r, game).is_some()
         })
+}
+
+/// Nothing is chosen for a game, and an emulator found for its console can't start: that one.
+fn cant_start_for<'a>(reg: &'a Registry, game: &Game) -> Option<&'a Emulator> {
+    let e = game.emu.as_ref()?;
+    if choose_for(reg, Some(game), e).is_some() {
+        return None;
+    }
+    reg.emulators
+        .iter()
+        .filter(|x| x.problem.is_some())
+        .find(|x| detect::profiles(x, &reg.config).iter().any(|p| p.supports(&e.platform)))
 }
 
 /// [`choose`] for an emulated game (its edits and ROM folder).
@@ -1270,11 +1289,8 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
         ));
     }
     // Found, but it can't start (Steam's runtime for it isn't there).
-    if let Some((x, p)) = reg
-        .emulators
-        .iter()
-        .filter_map(|x| x.problem.as_ref().map(|p| (x, p)))
-        .find(|(x, _)| detect::profiles(x, &reg.config).iter().any(|p| p.supports(&e.platform)))
+    if let Some(x) = cant_start_for(reg, game)
+        && let Some(p) = &x.problem
     {
         return Some(p.message(&x.name, Some(&x.label_in_text())));
     }

@@ -901,6 +901,15 @@ fn steams_retroarch_without_its_runtime_is_never_used_quietly() {
             "RetroArch (Steam) needs Steam Linux Runtime 3.0, which isn't installed. Start RetroArch once from Steam and Steam installs it."
         )
     );
+    // A command an older scan stored (Steam's RetroArch started bare) isn't used instead.
+    game.launch = Some(LaunchSpec::Command {
+        program: format!("{STEAM_RA}/retroarch"),
+        args: vec!["/r/a.sfc".into()],
+        cwd: None,
+        env: vec![],
+    });
+    assert!(no_fallback_with(Some(&reg), &game));
+    assert!(!no_fallback_with(None, &game), "nothing published yet: the stored one");
     // Picked for the console: still not swapped for another one.
     let mut reg = reg_of(vec![ra.clone(), reg.emulators[0].clone()]);
     reg.emulators[1].id = "other".into();
