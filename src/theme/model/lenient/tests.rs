@@ -283,6 +283,21 @@ fn a_style_table_keeps_its_own_unread_keys() {
 }
 
 #[test]
+fn a_key_a_style_doesnt_know_is_kept_and_named() {
+    let src = "[[games.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n\
+               style = { colour = \"#ff0000\", font_size = 0.05 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] t.style.colour"]);
+    let Element::Text { style, .. } = &t.games.elements[0] else { panic!() };
+    assert_eq!(style.font_size.get(), 0.05, "the rest of the style is read");
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.games.elements[0].drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    assert_eq!(back["games"]["elements"][0]["style"]["colour"].as_str(), Some("#ff0000"));
+}
+
+#[test]
 fn numbers_keep_their_short_form_through_the_lenient_writers() {
     let src = "[[games.elements]]\ntype = \"image\"\nblur = 0.022\nopacity = 0.6\nstyle_note = 1\n";
     let t = ThemeFile::parse(src).unwrap();

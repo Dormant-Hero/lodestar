@@ -5,9 +5,10 @@ use super::lenient::lenient_section;
 use super::{Align, Color, Own, Ref, Shadow, Unread, VAlign};
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// Text styling shared by text-bearing elements.
+/// Text styling shared by text-bearing elements. A key it doesn't know is one it can't read
+/// (`colour` for `color`): the style keeps it and the notes name it, as for a wrong value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", default)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct TextStyle {
     /// Font name from `[fonts]` or a relative font path. None = theme regular font.
     pub font: Option<String>,
