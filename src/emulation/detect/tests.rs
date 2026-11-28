@@ -500,6 +500,24 @@ fn a_steam_entry_whose_install_went_is_missing() {
 }
 
 #[test]
+fn detection_remembers_the_emulators_the_user_removed() {
+    const NAME: &str = "emulation::detect::tests::detection_remembers_the_emulators_the_user_removed";
+    // Other tests empty the detection cache: alone.
+    if !crate::test_support::alone(NAME) {
+        crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
+        return;
+    }
+    let (_t, roots, mut ctx) = machine();
+    ctx.emulation.hidden_emulators = vec!["mgba".into()];
+    assert!(found_before("mgba").is_none());
+    let found = detect_with(&ctx, &roots);
+    assert!(!ids(&found).contains(&"mgba"));
+    // "Removed by you" names it by what detection found.
+    let mgba = found_before("mgba").expect("the removed one");
+    assert_eq!(mgba.kind, InstallKind::Flatpak { app_id: "io.mgba.mGBA".into() });
+}
+
+#[test]
 fn user_emulators_override_hide_and_add() {
     let (_t, roots, mut ctx) = machine();
     let cfg = &mut ctx.emulation;
