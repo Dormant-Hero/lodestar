@@ -54,8 +54,8 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
         let lines = crate::emu_app::console_lines(r, &e.platform, saved);
         if lines.len() >= 2 {
             let now = match lines.iter().find(|l| l.current) {
-                Some(l) => short_name(r, &l.emulator),
-                None => automatic_label(r, &e.platform),
+                Some(l) => listed_name(r, &lines, &l.emulator),
+                None => automatic_label(r, &e.platform, &lines),
             };
             v.push(
                 Item::value(format!("Emulator for {} games", console_name(&e.platform)), now, Act::ConsoleEmulatorMenu(g.id))
@@ -74,15 +74,18 @@ fn console_name(platform: &str) -> String {
         .map_or_else(|| platform.to_string(), |p| crate::emulation::console_label(p).to_string())
 }
 
-/// An emulator's name among the others ("DuckStation — Flatpak" when two share the name).
-fn short_name(reg: &Registry, id: &str) -> String {
-    reg.emulator(id).map_or_else(|| id.to_string(), |e| e.name_among(&reg.emulators))
+/// An emulator's name among the console picker's `lines`, as those lines name it: "mGBA" when no
+/// other copy of it is listed, else its folder too ("mGBA — mGBA_old").
+fn listed_name(reg: &Registry, lines: &[crate::emu_app::PlayWith], id: &str) -> String {
+    let listed = reg.emulators.iter().filter(|o| lines.iter().any(|l| l.emulator == o.id));
+    reg.emulator(id).map_or_else(|| id.to_string(), |e| e.name_among(listed))
 }
 
-/// "SkyEmu (automatic)": what the console's games start with when nothing is picked for it.
-fn automatic_label(reg: &Registry, platform: &str) -> String {
+/// "SkyEmu (automatic)": what the console's games start with when nothing is picked for it,
+/// named as the picker's `lines` name it.
+fn automatic_label(reg: &Registry, platform: &str, lines: &[crate::emu_app::PlayWith]) -> String {
     match crate::emu_app::console_automatic(reg, platform) {
-        Some(e) => format!("{} (automatic)", e.name_among(&reg.emulators)),
+        Some(e) => format!("{} (automatic)", listed_name(reg, lines, &e.id)),
         None => "Automatic".to_string(),
     }
 }
@@ -94,7 +97,7 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
     let automatic = !lines.iter().any(|l| l.current);
     let mark = |b: bool| if b { "Current" } else { "" };
     let mut v = vec![
-        Item::value(automatic_label(reg, platform), mark(automatic), Act::SetConsoleEmulator(id, None))
+        Item::value(automatic_label(reg, platform, &lines), mark(automatic), Act::SetConsoleEmulator(id, None))
             .with_help("The best one found; it follows what you install."),
     ];
     for c in lines {
@@ -187,9 +190,11 @@ pub(super) fn set_console_emulator_with(
     if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
         st.save_config();
         publish(&st.config.emulation);
+        let saved = st.config.emulation.platform_emulator.get(&pf).map(String::as_str);
+        let lines = reg.map(|r| crate::emu_app::console_lines(r, &pf, saved)).unwrap_or_default();
         let name = match &picked {
-            Some(e) => reg.map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
-            None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
+            Some(e) => reg.map_or_else(|| e.name.clone(), |r| listed_name(r, &lines, &e.id)),
+            None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf, &lines)),
         };
         st.notify(format!("{} games start with {name}", console_name(&pf)));
     }

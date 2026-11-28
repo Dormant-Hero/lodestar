@@ -668,6 +668,31 @@ fn the_console_picker_lists_one_copy_of_an_emulator_as_desktop_mode_does() {
 }
 
 #[test]
+fn the_console_picker_names_an_emulator_with_copies_as_its_line_does() {
+    let pf = "nintendo_gameboyadvance";
+    let mut reg = crate::emu_app::tests::gba_registry();
+    let mut old = reg.emulators[0].clone();
+    (old.id, old.kind) =
+        ("mgba-2".into(), crate::emulation::detect::InstallKind::Binary { path: "/e/mGBA_old/mgba-qt".into() });
+    reg.emulators.push(old);
+    // mGBA picked for the console: the game's menu names it as its line in the picker does, not
+    // by the folder of a copy that isn't listed.
+    let mut game = crate::emu_app::tests::gba_game();
+    game.source = Source::Emulator;
+    let mut cfg = reg.config.clone();
+    cfg.platform_emulator.insert(pf.into(), "mgba/default".into());
+    let value = super::emu::quick_items(Some(&reg), &game, &cfg)
+        .into_iter()
+        .find(|i| i.act == Some(Act::ConsoleEmulatorMenu(7)))
+        .and_then(|i| i.value);
+    assert_eq!(value.as_deref(), Some("mGBA"));
+    // mGBA as the automatic one (no SkyEmu): "mGBA (automatic)", as its line says "mGBA — …".
+    reg.emulators.retain(|e| e.id != "skyemu");
+    let labels: Vec<String> = super::emu::console_items(&reg, 7, pf, None).into_iter().map(|i| i.label).collect();
+    assert_eq!(labels, ["mGBA (automatic)", "mGBA — installed program · Default"]);
+}
+
+#[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators.truncate(1);
