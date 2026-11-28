@@ -624,8 +624,8 @@ fn hidden_line(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             .id_salt("ls_emu_removed")
             .default_open(false)
             .show(ui, |ui| {
-                for h in &hidden {
-                    let name = hidden_name(h);
+                let names = hidden_names(&hidden, crate::emulation::detect::found_before);
+                for (h, name) in hidden.iter().zip(names) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&name).size(12.5).color(pal.text));
                         if ui
@@ -645,6 +645,20 @@ fn hidden_line(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         return true;
     }
     false
+}
+
+/// The names "removed by you" lists `ids` by: [`hidden_name`], or, for copies of one emulator,
+/// each one's folder ("mGBA — mgba.backup") as `found` (the last detection) knew them.
+pub(super) fn hidden_names(ids: &[String], found: impl Fn(&str) -> Option<Emulator>) -> Vec<String> {
+    let emus: Vec<Option<Emulator>> = ids.iter().map(|id| found(id)).collect();
+    let copy = |e: &Emulator| emus.iter().flatten().any(|o| o.id != e.id && o.name.eq_ignore_ascii_case(&e.name));
+    ids.iter()
+        .zip(&emus)
+        .map(|(id, e)| match e {
+            Some(e) if copy(e) => e.copy_label(),
+            _ => hidden_name(id),
+        })
+        .collect()
 }
 
 /// A removed emulator's name from its id: "duckstation-appimage-2" → "DuckStation (AppImage)".

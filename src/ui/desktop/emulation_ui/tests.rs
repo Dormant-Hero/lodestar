@@ -226,6 +226,20 @@ fn removed_emulators_are_named_from_their_ids() {
 }
 
 #[test]
+fn removed_copies_of_one_emulator_say_their_folder() {
+    let found = [
+        at("mgba", "mgba", "mGBA", "/e/mgba-qt/mgba-qt"),
+        at("mgba-program", "mgba", "mGBA", "/e/mgba.backup/mgba-qt"),
+    ];
+    let by_id = |id: &str| found.iter().find(|e| e.id == id).cloned();
+    let ids = ["mgba".to_string(), "mgba-program".to_string(), "pcsx2".to_string()];
+    assert_eq!(lists::hidden_names(&ids, by_id), ["mGBA — mgba-qt", "mGBA — mgba.backup", "PCSX2"]);
+    // One copy only, or not known to detection (before it ran): the name from the id.
+    assert_eq!(lists::hidden_names(&ids[..1], by_id), ["mGBA"]);
+    assert_eq!(lists::hidden_names(&ids[..2], |_| None), ["mGBA", "mGBA (program)"]);
+}
+
+#[test]
 fn a_game_without_a_registry_choice_keeps_its_scanned_emulator() {
     let c = fake_catalog();
     let mut g = emu_game(1, "sony_playstation2", "f1", "/roms", "ps2/a.iso");

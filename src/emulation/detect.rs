@@ -1034,6 +1034,12 @@ fn detect_auto_cached(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec
     v
 }
 
+/// An emulator the last detection found, by id, hidden ones included ("removed by you" names
+/// their folder). Never touches the filesystem; None before the first detection.
+pub fn found_before(id: &str) -> Option<Emulator> {
+    AUTO.lock().as_ref()?.values().flat_map(|(_, v)| v).find(|e| e.id == id).cloned()
+}
+
 /// Emulators found automatically (when `ctx.emulation.auto_emulators`) plus the user's, without
 /// the hidden ones. May touch the filesystem: call off the UI thread.
 pub fn detect(ctx: &crate::scan::ScanContext) -> Vec<Emulator> {
