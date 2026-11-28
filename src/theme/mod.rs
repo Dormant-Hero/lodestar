@@ -274,7 +274,6 @@ impl ThemeManager {
     }
 }
 
-/// One log line per theme for what it couldn't read (the creator's Check page lists each).
 /// One line for a theme that loaded with parts it can't use or notes for its author (the
 /// creator's Check page lists them).
 fn log_notes(key: &str, file: &ThemeFile, notes: &[Note]) {
