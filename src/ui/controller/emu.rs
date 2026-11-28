@@ -49,13 +49,23 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
     if reg.is_some_and(|r| !crate::emu_app::choices(r, g).is_empty()) {
         v.push(Item::action("Play with…", Act::PlayWithMenu(g.id)));
     }
+    // The console's emulator as the line for it names it, when that line is shown.
+    let mut console = None;
     if let (Some(r), Some(e)) = (reg, g.emu.as_ref()) {
         let saved = cfg.platform_emulator.get(&e.platform).map(String::as_str);
         let lines = crate::emu_app::console_lines(r, &e.platform, saved);
         if lines.len() >= 2 {
             let now = match lines.iter().find(|l| l.current) {
-                Some(l) => listed_name(r, &lines, &l.emulator),
-                None => automatic_label(r, &e.platform, &lines),
+                Some(l) => {
+                    let name = listed_name(r, &lines, &l.emulator);
+                    console = Some((l.emulator.clone(), name.clone()));
+                    name
+                }
+                None => {
+                    console = crate::emu_app::console_automatic(r, &e.platform)
+                        .map(|a| (a.id.clone(), listed_name(r, &lines, &a.id)));
+                    automatic_label(r, &e.platform, &lines)
+                }
             };
             v.push(
                 Item::value(format!("Emulator for {} games", console_name(&e.platform)), now, Act::ConsoleEmulatorMenu(g.id))
@@ -63,7 +73,11 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
             );
         }
     }
-    let name = emu.name_among(reg.map(|r| r.emulators.as_slice()).unwrap_or_default());
+    // Named as the line above names it when it is the same emulator, else among all of them.
+    let name = match console {
+        Some((id, name)) if id == emu.id => name,
+        _ => emu.name_among(reg.map(|r| r.emulators.as_slice()).unwrap_or_default()),
+    };
     v.push(Item::action(format!("{name} settings…"), Act::OpenEmulator(g.id)));
     v
 }

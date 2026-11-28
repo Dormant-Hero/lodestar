@@ -693,6 +693,37 @@ fn the_console_picker_names_an_emulator_with_copies_as_its_line_does() {
 }
 
 #[test]
+fn the_settings_line_names_the_consoles_emulator_as_the_line_above_does() {
+    let pf = "nintendo_gameboyadvance";
+    let mut reg = crate::emu_app::tests::gba_registry();
+    let mut old = reg.emulators[0].clone();
+    (old.id, old.kind) =
+        ("mgba-2".into(), crate::emulation::detect::InstallKind::Binary { path: "/e/mGBA_old/mgba-qt".into() });
+    reg.emulators.push(old);
+    let mut game = crate::emu_app::tests::gba_game();
+    game.source = Source::Emulator;
+    let lines = |reg: &crate::emulation::registry::Registry, cfg: &crate::config::EmulationConfig| -> Vec<String> {
+        super::emu::quick_items(Some(reg), &game, cfg)
+            .into_iter()
+            .filter(|i| i.act == Some(Act::ConsoleEmulatorMenu(7)) || i.act == Some(Act::OpenEmulator(7)))
+            .map(|i| format!("{}: {}", i.label, i.value.unwrap_or_default()))
+            .collect()
+    };
+    // Picked for the console.
+    let mut cfg = reg.config.clone();
+    cfg.platform_emulator.insert(pf.into(), "mgba/default".into());
+    let reg_picked = crate::emulation::registry::with_console_choices(&reg, &cfg);
+    assert_eq!(lines(&reg_picked, &cfg), ["Emulator for Game Boy Advance games: mGBA", "mGBA settings…: "]);
+    // The automatic one, with a copy too.
+    let mut sky = reg.emulators.iter().find(|e| e.id == "skyemu").unwrap().clone();
+    (sky.id, sky.kind) =
+        ("skyemu-2".into(), crate::emulation::detect::InstallKind::Binary { path: "/e/SkyEmu_old/SkyEmu".into() });
+    reg.emulators.push(sky);
+    let cfg = reg.config.clone();
+    assert_eq!(lines(&reg, &cfg), ["Emulator for Game Boy Advance games: SkyEmu (automatic)", "SkyEmu settings…: "]);
+}
+
+#[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators.truncate(1);
