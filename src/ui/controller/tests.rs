@@ -498,6 +498,83 @@ fn play_with_opens_on_the_emulator_play_uses_now() {
     assert_eq!((at.label.as_str(), at.value.as_deref()), ("mGBA — installed program · Default", Some("Current")));
 }
 
+/// The GBA test registry with SkyEmu's program at `program`, and a state with the GBA game.
+fn gba_state(dir: &std::path::Path, program: &std::path::Path) -> (crate::emulation::registry::Registry, AppState) {
+    let mut reg = crate::emu_app::tests::gba_registry();
+    reg.emulators[1].kind = crate::emulation::detect::InstallKind::Binary { path: program.into() };
+    let mut st = AppState::for_test(dir);
+    st.library.replace(vec![crate::emu_app::tests::gba_game()]);
+    (reg, st)
+}
+
+fn last_toast(st: &AppState) -> (String, bool) {
+    st.toasts.last().map(|t| (t.text.clone(), t.error)).unwrap_or_default()
+}
+
+#[test]
+fn a_on_a_console_emulator_that_cannot_start_allows_it_or_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let pf = "nintendo_gameboyadvance";
+    let pick = || Some("skyemu/default".to_string());
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("SkyEmu");
+    crate::test_support::write_file(&program, "");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (mut reg, mut st) = gba_state(dir.path(), &program);
+    let mut ui = ControllerUi::new();
+    // Its program is gone: says where it was expected, and nothing is saved.
+    reg.emulators[1].missing = true;
+    let help = |reg: &crate::emulation::registry::Registry| {
+        super::emu::console_items(reg, 7, pf, None).into_iter().find(|i| i.label.starts_with("SkyEmu —")).unwrap()
+    };
+    assert_eq!(help(&reg).value.as_deref(), Some("Program not found"));
+    super::emu::set_console_emulator(&mut ui, &mut st, Some(&reg), 7, pick());
+    let (text, error) = last_toast(&st);
+    assert!(error && text.contains(&format!("isn't at {} any more", program.display())), "{text}");
+    assert!(!st.config.emulation.platform_emulator.contains_key(pf));
+    // Not allowed to run yet: A allows it (the user asked for it) and picks it.
+    reg.emulators[1].missing = false;
+    reg.emulators[1].blocked = true;
+    let item = help(&reg);
+    assert_eq!(item.value.as_deref(), Some("Not allowed to run yet"));
+    assert!(item.help.as_deref().is_some_and(|h| h.contains("A allows it to run")), "{:?}", item.help);
+    super::emu::set_console_emulator(&mut ui, &mut st, Some(&reg), 7, pick());
+    assert!(std::fs::metadata(&program).unwrap().permissions().mode() & 0o100 != 0, "allowed to run");
+    assert_eq!(st.config.emulation.platform_emulator.get(pf).map(String::as_str), Some("skyemu/default"));
+    // When it can't be allowed (here: a screenshot run), nothing is saved.
+    st.config.emulation.platform_emulator.clear();
+    st.no_launch = true;
+    super::emu::set_console_emulator(&mut ui, &mut st, Some(&reg), 7, pick());
+    assert!(last_toast(&st).0.starts_with("Skipped (screenshot run)"), "{:?}", last_toast(&st));
+    assert!(!st.config.emulation.platform_emulator.contains_key(pf));
+}
+
+#[test]
+fn a_on_a_play_with_emulator_that_cannot_start_says_why_and_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    // Not there: allowing it fails, and Play doesn't start the game with something else.
+    let program = dir.path().join("gone").join("SkyEmu");
+    let (mut reg, mut st) = gba_state(dir.path(), &program);
+    let mut ui = ControllerUi::new();
+    reg.emulators[1].missing = true;
+    super::emu::open_play_with(&mut ui, &mut st, Some(&reg), 7, 0.0);
+    let line = ui.menus.last().unwrap().items.iter().find(|i| i.label.starts_with("SkyEmu —")).cloned().unwrap();
+    assert_eq!(line.value.as_deref(), Some("Program not found"));
+    super::emu::play_with(&mut ui, &mut st, Some(&reg), 7, "skyemu", "default");
+    let (text, error) = last_toast(&st);
+    assert!(error && text.contains("isn't at") && text.contains("Settings → Emulation"), "{text}");
+    assert_eq!(ui.menus.len(), 1, "the list stays open to pick another");
+    assert!(st.switch.play_with.is_none(), "nothing started");
+    // Not allowed to run yet, and allowing it fails: says why, nothing starts.
+    reg.emulators[1].missing = false;
+    reg.emulators[1].blocked = true;
+    super::emu::play_with(&mut ui, &mut st, Some(&reg), 7, "skyemu", "default");
+    let (text, error) = last_toast(&st);
+    assert!(error && text.starts_with("Couldn't allow SkyEmu to run"), "{text}");
+    assert!(st.switch.play_with.is_none(), "nothing started");
+    assert!(st.library.get(7).unwrap().edits.emulator.is_none(), "nothing saved for the game");
+}
+
 #[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
