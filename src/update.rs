@@ -11,9 +11,11 @@
 //!   hosts GitHub redirects those to ([`valid_asset_url`], [`valid_redirect`]); each redirect
 //!   hop is checked before it is followed. It is streamed into a hidden file in the AppImage's
 //!   own folder, checked (the size GitHub gives, its SHA-256 when GitHub gives one, the
-//!   AppImage's ELF / `AI 2` magic), made executable and renamed over the AppImage. The old file
-//!   stays as `<name>.old` until the next start ([`clean_leftovers`]). Nothing downloaded is ever
-//!   run except the new AppImage itself, when the user asks for a restart ([`exec_restart`]).
+//!   AppImage's ELF / `AI 2` magic), made executable and renamed over the AppImage. The version
+//!   it replaced is kept beside it as `<name>.<version>.old` ([`kept_path`]) until the next
+//!   update; unfinished downloads go at the next start ([`clean_downloads`]). Nothing downloaded
+//!   is ever run except the new AppImage itself, when the user asks for a restart
+//!   ([`exec_restart`]).
 //!
 //! CONTRACT: pure parts (`Version`, `parse_release`, `pick_asset`, URL checks, `check_due`)
 //! never touch the network; `fetch_latest` and `download_and_replace` take a [`Net`] so tests
@@ -442,11 +444,32 @@ fn temp_name(name: &str) -> String {
     format!(".{name}.update-{}.tmp", std::process::id())
 }
 
-/// `<name>.old`: the version replaced, kept until the new one has started.
-pub fn old_path(target: &Path) -> PathBuf {
+/// `<name>.<version>.old`: the `version` an update replaced, kept until the next update.
+pub fn kept_path(target: &Path, version: &Version) -> PathBuf {
     let mut name = target.file_name().map(OsString::from).unwrap_or_default();
-    name.push(".old");
+    name.push(format!(".{version}.old"));
     target.with_file_name(name)
+}
+
+/// The version in `file`'s name when it is a kept version of the AppImage `name`.
+fn kept_version(name: &str, file: &str) -> Option<Version> {
+    let v = file.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".old")?;
+    Version::parse(v).filter(|p| p.to_string() == v)
+}
+
+/// Removes the files in `target`'s folder whose name `doomed` picks; how many went.
+fn remove_beside(target: &Path, doomed: impl Fn(&str) -> bool) -> usize {
+    let Some(dir) = target.parent() else { return 0 };
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let f = e.file_name();
+        let Some(f) = f.to_str() else { continue };
+        if doomed(f) && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Writes the download to the file while hashing it, keeping its first bytes, and stops at
@@ -510,7 +533,8 @@ pub fn download_and_replace(
             .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()))
             .unwrap_or(0o755);
         set_executable(&tmp, mode).map_err(|e| format!("Couldn't make the update executable: {e}"))?;
-        replace(target, &tmp).map_err(|e| format!("Couldn't put the update in place of {}: {e}", target.display()))
+        replace(target, &tmp, &current())
+            .map_err(|e| format!("Couldn't put the update in place of {}: {e}", target.display()))
     });
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -597,11 +621,15 @@ fn set_executable(path: &Path, old_mode: u32) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(m))
 }
 
-/// Keep `target` as `<name>.old` and rename `new` over it. With a hard link the AppImage path
-/// never goes missing; where links don't work (some USB-stick file systems) the old file is
-/// moved aside first and moved back if the second step fails.
-fn replace(target: &Path, new: &Path) -> std::io::Result<()> {
-    let old = old_path(target);
+/// Keep `target`, which is `version`, as `<name>.<version>.old` in place of any version kept
+/// before, and rename `new` over it. With a hard link the AppImage path never goes missing;
+/// where links don't work (some USB-stick file systems) the old file is moved aside first and
+/// moved back if the second step fails.
+fn replace(target: &Path, new: &Path, version: &Version) -> std::io::Result<()> {
+    let old = kept_path(target, version);
+    if let Some(name) = target.file_name().and_then(|n| n.to_str()) {
+        remove_beside(target, |f| kept_version(name, f).is_some());
+    }
     match std::fs::remove_file(&old) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
@@ -617,25 +645,13 @@ fn replace(target: &Path, new: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// After a start: the version an update replaced (`<name>.old`) and unfinished downloads of this
-/// AppImage are removed. Returns how many files went.
-pub fn clean_leftovers(target: &Path) -> usize {
-    let (Some(dir), Some(name)) = (target.parent(), target.file_name().and_then(|n| n.to_str())) else { return 0 };
-    let mut n = 0;
-    if std::fs::remove_file(old_path(target)).is_ok() {
-        n += 1;
-    }
-    let prefix = format!(".{name}.update-");
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let f = e.file_name();
-            let Some(f) = f.to_str() else { continue };
-            if f.starts_with(&prefix) && f.ends_with(".tmp") && std::fs::remove_file(e.path()).is_ok() {
-                n += 1;
-            }
-        }
-    }
-    n
+/// After a start: unfinished downloads of this AppImage are removed, and so is the `<name>.old`
+/// that Lodestar 0.18.1 and earlier kept (its version is unknown, so nothing can go back to it).
+/// The version an update replaced stays. Returns how many files went.
+pub fn clean_downloads(target: &Path) -> usize {
+    let Some(name) = target.file_name().and_then(|n| n.to_str()) else { return 0 };
+    let (prefix, unversioned) = (format!(".{name}.update-"), format!("{name}.old"));
+    remove_beside(target, |f| f.starts_with(&prefix) && f.ends_with(".tmp") || f == unversioned)
 }
 
 // ------------------------------------------------------------------------------------ restart

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The first automatic check waits this long after start-up (the library and its artwork come
-/// first), and so does removing what an update left behind.
+/// first), and so does removing downloads an earlier run didn't finish.
 const STARTUP_DELAY: Duration = Duration::from_secs(8);
 /// After a check that couldn't reach GitHub, the next one comes this much sooner than a day.
 const OFFLINE_RETRY_SECS: i64 = 3600;
@@ -286,11 +286,12 @@ impl AppState {
         if !self.update.cleaned {
             self.update.cleaned = true;
             if let Some(path) = self.update.install.appimage().map(PathBuf::from) {
-                // This start worked: what an earlier update left behind can go.
+                // Downloads an earlier run didn't finish can go; the version an update replaced
+                // stays, to go back to.
                 let _ = std::thread::Builder::new().name("update-clean".into()).spawn(move || {
-                    let n = update::clean_leftovers(&path);
+                    let n = update::clean_downloads(&path);
                     if n > 0 {
-                        log::info!("update: removed {n} file(s) an earlier update left");
+                        log::info!("update: removed {n} file(s) an earlier run left");
                     }
                 });
             }
