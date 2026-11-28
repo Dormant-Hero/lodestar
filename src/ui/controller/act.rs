@@ -2,6 +2,7 @@
 
 use super::power::Power;
 use super::*;
+use crate::emulation::registry;
 use crate::ui::game_name;
 
 /// A random number below `n` (xorshift seeded from the clock).
@@ -114,13 +115,22 @@ impl ControllerUi {
                 self.close_menus(st);
                 super::emu::open(st, id);
             }
-            Act::PlayWithMenu(id) => super::emu::open_play_with(self, st, id, now),
+            Act::PlayWithMenu(id) => super::emu::open_play_with(self, st, registry::current().as_deref(), id, now),
             Act::PlayWith(id, emu, profile) => {
+                super::emu::play_with(self, st, registry::current().as_deref(), id, &emu, &profile)
+            }
+            Act::PlayWithAutomatic(id) => {
                 let always = super::emu::always(st, id);
                 self.close_menus(st);
-                st.launch_with(id, &emu, &profile, always);
+                st.launch_automatic(id, always);
             }
             Act::ToggleAlwaysUse(id) => super::emu::toggle_always(self, st, id),
+            Act::ConsoleEmulatorMenu(id) => {
+                super::emu::open_console_emulator(self, st, registry::current().as_deref(), id, now)
+            }
+            Act::SetConsoleEmulator(id, pick) => {
+                super::emu::set_console_emulator(self, st, registry::current().as_deref(), id, pick)
+            }
             Act::PlayChoice(id, c) => {
                 let always = super::emu::choose_always(st, id);
                 self.close_menus(st);

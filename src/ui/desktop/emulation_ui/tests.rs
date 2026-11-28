@@ -23,6 +23,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         args: String::new(),
         auto: false,
         blocked: false,
+        missing: false,
     }
 }
 
@@ -154,7 +155,7 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     assert_eq!(ds.copies.len(), 1);
     // The one PS1 uses stands for the row, even though its folder says "backup".
     assert_eq!(c.emus[ds.main].emu.id, "duckstation");
-    assert!(catalog::looks_old(&c.emus[ds.main].emu));
+    assert!(c.emus[ds.main].emu.looks_old());
     // Names: the row's own; a copy says its kind; Ryujinx stays Ryujinx.
     assert_eq!(c.name_of(&c.emus[0].emu), "DuckStation");
     assert_eq!(c.name_of(&c.emus[1].emu), "DuckStation — DuckStation.AppImage");
@@ -167,7 +168,7 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     // Not used anywhere: the one that doesn't look old.
     let mut emus = c.emus.clone();
     emus.swap(0, 1);
-    let g = catalog::group(&emus, &Default::default());
+    let g = catalog::group(emus.iter().map(|c| &c.emu), &Default::default());
     assert_eq!(emus[g[0].main].emu.id, "duckstation-appimage");
 }
 
@@ -730,4 +731,120 @@ fn rows_wrap_when_the_name_does_not_fit() {
     // Just fits / just doesn't.
     assert!(!row_wraps(524.0, 380.0, 100.0));
     assert!(row_wraps(523.0, 380.0, 100.0));
+}
+
+/// mGBA found, SkyEmu added by hand (no built-in it follows) with its own GBA profile.
+fn gba_catalog(saved: Option<&str>) -> Catalog {
+    let gba = &["nintendo_gameboyadvance"];
+    let sky = Emulator {
+        def: String::new(),
+        kind: InstallKind::Binary { path: "/e/gba/SkyEmu".into() },
+        ..emu("skyemu", "SkyEmu", true)
+    };
+    let emus = vec![
+        CatEmu { emu: emu("mgba", "mGBA", false), profiles: vec![prof("default", "Default", gba)] },
+        CatEmu { emu: sky, profiles: vec![prof("default", "Default", gba)] },
+    ];
+    let mut config = EmulationConfig::default();
+    if let Some(v) = saved {
+        config.platform_emulator.insert("nintendo_gameboyadvance".into(), v.into());
+    }
+    let reg =
+        Registry { emulators: emus.iter().map(|c| c.emu.clone()).collect(), config, home: PathBuf::from("/home/me") };
+    let auto =
+        [("nintendo_gameboyadvance".to_string(), ("skyemu".to_string(), "default".to_string()))].into_iter().collect();
+    Catalog::from_parts(reg, emus, auto)
+}
+
+#[test]
+fn picking_the_automatic_emulator_for_a_console_keeps_it() {
+    let pf = "nintendo_gameboyadvance";
+    let c = gba_catalog(None);
+    let lines = c.console_lines(pf, None);
+    let rows: Vec<(&str, Option<&str>, bool)> =
+        lines.iter().map(|l| (l.label.as_str(), l.value.as_deref(), l.selected)).collect();
+    // The automatic one is offered on its own too, so picking it is saved.
+    assert_eq!(
+        rows,
+        [
+            ("SkyEmu (automatic)", None, true),
+            ("mGBA", Some("mgba/default"), false),
+            ("SkyEmu", Some("skyemu/default"), false),
+        ]
+    );
+    let mut cfg = EmulationConfig::default();
+    assert!(crate::emu_app::set_console_emulator(&mut cfg, pf, Some("skyemu/default".into())));
+    assert_eq!(cfg.platform_emulator.get(pf).map(String::as_str), Some("skyemu/default"));
+    assert!(!crate::emu_app::set_console_emulator(&mut cfg, pf, Some("skyemu/default".into())), "no change");
+    // Saved: the picker says SkyEmu, not "(automatic)"; also when saved without a profile.
+    for saved in ["skyemu/default", "skyemu"] {
+        let c = gba_catalog(Some(saved));
+        let sel: Vec<String> =
+            c.console_lines(pf, Some(saved)).into_iter().filter(|l| l.selected).map(|l| l.label).collect();
+        assert_eq!(sel, ["SkyEmu"], "{saved}");
+    }
+    // Kept when another emulator that would rank first shows up later.
+    let mut reg = (*gba_catalog(None).reg).clone();
+    reg.config.profiles.insert(
+        "skyemu/default".into(),
+        crate::config::ProfileEntry {
+            name: "Default".into(),
+            emulator: "skyemu".into(),
+            platforms: vec![pf.into()],
+            extensions: vec!["gba".into()],
+            ..Default::default()
+        },
+    );
+    reg.config.profiles.insert(
+        "newer/default".into(),
+        crate::config::ProfileEntry {
+            name: "Default".into(),
+            emulator: "newer".into(),
+            platforms: vec![pf.into()],
+            extensions: vec!["gba".into()],
+            ..Default::default()
+        },
+    );
+    let newer = Emulator { def: String::new(), ..emu("newer", "Newer", true) };
+    reg.emulators.insert(0, newer);
+    let rom = std::path::Path::new("/roms/gba/Test Quest.gba");
+    let pick = |reg: &Registry| crate::emulation::registry::choose(reg, pf, rom, None, None, None).map(|(e, _)| e.id);
+    assert_eq!(pick(&reg).as_deref(), Some("newer"), "automatic follows what is installed");
+    reg.config.platform_emulator = cfg.platform_emulator.clone();
+    assert_eq!(pick(&reg).as_deref(), Some("skyemu"), "the saved choice stays");
+    // Automatic again: the setting goes.
+    assert!(crate::emu_app::set_console_emulator(&mut cfg, pf, None));
+    assert!(cfg.platform_emulator.is_empty());
+}
+
+#[test]
+fn a_console_picker_marks_emulators_that_cannot_start() {
+    let pf = "nintendo_gameboyadvance";
+    let mut c = gba_catalog(None);
+    c.emus[1].emu.missing = true;
+    let labels: Vec<String> = c.console_lines(pf, None).into_iter().map(|l| l.label).collect();
+    assert!(labels.contains(&"SkyEmu (program not found)".to_string()), "{labels:?}");
+    c.emus[1].emu.missing = false;
+    c.emus[1].emu.blocked = true;
+    let labels: Vec<String> = c.console_lines(pf, None).into_iter().map(|l| l.label).collect();
+    assert!(labels.contains(&"SkyEmu (not allowed to run yet)".to_string()), "{labels:?}");
+}
+
+#[test]
+fn a_console_choice_whose_profile_is_gone_shows_the_emulator_play_uses() {
+    let pf = "nintendo_gameboyadvance";
+    let selected = |saved: &str| -> Vec<String> {
+        gba_catalog(Some(saved))
+            .console_lines(pf, Some(saved))
+            .into_iter()
+            .filter(|l| l.selected)
+            .map(|l| l.label)
+            .collect()
+    };
+    // As Play: the emulator's best profile for the console (controller mode says the same).
+    assert_eq!(selected("mgba/gone"), ["mGBA"]);
+    assert_eq!(gba_catalog(Some("mgba/gone")).uses(pf), Some(("mgba".to_string(), "default".to_string())));
+    // An emulator that is gone: its games start with the automatic one.
+    assert_eq!(selected("ghost/default"), ["SkyEmu (automatic)"]);
+    assert_eq!(gba_catalog(Some("ghost/default")).uses(pf), Some(("skyemu".to_string(), "default".to_string())));
 }

@@ -6,6 +6,7 @@
 //! work on helper threads and hand back results the pages keep.
 
 use crate::config::{EmulationConfig, EmulatorEntry, RomFolder};
+pub(crate) use crate::emu_app::{Group, group};
 use crate::emulation::bios::{self, BiosState, BiosStatus};
 use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, Registry};
@@ -16,6 +17,15 @@ use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// One line of a console's emulator picker ([`Catalog::console_lines`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConsoleLine {
+    pub label: String,
+    /// What is saved when it's picked (None: automatic).
+    pub value: Option<String>,
+    pub selected: bool,
+}
 
 /// One emulator found, with the profiles it can use.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,54 +44,6 @@ pub(crate) struct Catalog {
     pub auto: BTreeMap<String, (String, String)>,
     /// Copies of the same emulator together (indexes into `emus`), in the order found.
     pub groups: Vec<Group>,
-}
-
-/// One emulator with its copies (an old AppImage next to the current one, a backup folder): the
-/// same built-in emulator under the same name. Settings lists one row per group.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Group {
-    /// The copy the row stands for: the one a console uses, else the first that doesn't look
-    /// like an old one ("_old", "backup", "test").
-    pub main: usize,
-    pub copies: Vec<usize>,
-}
-
-/// Sort emulators into [`Group`]s. `used`: ids a console starts its games with.
-pub(crate) fn group(emus: &[CatEmu], used: &BTreeSet<String>) -> Vec<Group> {
-    let key = |e: &Emulator| -> (String, String) {
-        if e.def.is_empty() {
-            (format!("custom:{}", e.id), String::new())
-        } else {
-            (e.def.clone(), e.name.trim().to_lowercase())
-        }
-    };
-    let mut keys: Vec<(String, String)> = vec![];
-    let mut members: Vec<Vec<usize>> = vec![];
-    for (i, c) in emus.iter().enumerate() {
-        let k = key(&c.emu);
-        match keys.iter().position(|x| *x == k) {
-            Some(g) => members[g].push(i),
-            None => {
-                keys.push(k);
-                members.push(vec![i]);
-            }
-        }
-    }
-    members
-        .into_iter()
-        .map(|m| {
-            let main = *m
-                .iter()
-                .min_by_key(|&&i| (!used.contains(&emus[i].emu.id), emus[i].emu.blocked, looks_old(&emus[i].emu), i))
-                .expect("a group has members");
-            Group { main, copies: m.into_iter().filter(|&i| i != main).collect() }
-        })
-        .collect()
-}
-
-/// A copy that looks like one kept aside ([`Emulator::looks_old`]).
-pub(crate) fn looks_old(e: &Emulator) -> bool {
-    e.looks_old()
 }
 
 impl Catalog {
@@ -117,7 +79,7 @@ impl Catalog {
     fn from_parts_arc(reg: Arc<Registry>, emus: Vec<CatEmu>, auto: BTreeMap<String, (String, String)>) -> Catalog {
         let mut c = Catalog { reg, emus, auto, groups: vec![] };
         let used: BTreeSet<String> = c.covered().iter().filter_map(|p| c.uses(p)).map(|(e, _)| e).collect();
-        c.groups = group(&c.emus, &used);
+        c.groups = group(c.emus.iter().map(|x| &x.emu), &used);
         c
     }
 
@@ -143,20 +105,18 @@ impl Catalog {
     /// What a console's games start with: the user's pick (when it's still there), else the
     /// automatic one.
     pub fn uses(&self, platform: &str) -> Option<(String, String)> {
-        if let Some(v) = self.reg.config.platform_emulator.get(platform) {
-            let (e, p) = split_choice(v);
-            if let Some(c) = self.emu(e) {
-                let prof = c
-                    .profiles
-                    .iter()
-                    .find(|x| x.id == p)
-                    .or_else(|| c.profiles.iter().find(|x| platform_matches(x, platform)))
-                    .map(|x| x.id.clone())
-                    .unwrap_or_default();
-                return Some((e.to_string(), prof));
-            }
-        }
-        self.auto.get(platform).cloned()
+        let saved = self.reg.config.platform_emulator.get(platform);
+        saved.and_then(|v| self.saved_pick(platform, v)).or_else(|| self.auto.get(platform).cloned())
+    }
+
+    /// What a console's saved choice stands for, as Play resolves it
+    /// ([`registry::console_pick`], with the profiles listed here). None: its games start with
+    /// the automatic one.
+    fn saved_pick(&self, platform: &str, saved: &str) -> Option<(String, String)> {
+        let (e, p) = registry::split_choice(saved)?;
+        let c = self.emu(e)?;
+        let x = registry::picked_profile(&c.profiles, p, platform, Path::new(""))?;
+        Some((c.emu.id.clone(), x.id.clone()))
     }
 
     /// The (emulator, profile) choices for a console: each emulator row's profiles for it (not
@@ -173,6 +133,38 @@ impl Catalog {
             && !v.contains(&u)
         {
             v.push(u);
+        }
+        v
+    }
+
+    /// The lines of a console's emulator picker, `saved` being its choice in the settings
+    /// (`platform_emulator`): "Eden (automatic)" (the best one found; it follows what is
+    /// installed), then every emulator + profile for the console, the automatic one too (picking
+    /// it keeps that one). Marked when it can't start ("not allowed to run yet", "program not
+    /// found").
+    pub fn console_lines(&self, platform: &str, saved: Option<&str>) -> Vec<ConsoleLine> {
+        let label = |(e, p): &(String, String)| {
+            let text = self.choice_label(e, p, platform).unwrap_or_else(|| format!("{e} (not found)"));
+            match self.emu(e).map(|c| &c.emu) {
+                Some(x) if x.blocked => format!("{text} (not allowed to run yet)"),
+                Some(x) if x.missing => format!("{text} (program not found)"),
+                _ => text,
+            }
+        };
+        // What Play uses: a choice saved without a profile, or whose profile is gone, stands for
+        // the emulator's best one for the console; one whose emulator is gone for the automatic.
+        let cur = saved.and_then(|v| self.saved_pick(platform, v));
+        let mut v = vec![];
+        if let Some(a) = self.auto.get(platform) {
+            v.push(ConsoleLine { label: Catalog::automatic_label(&label(a)), value: None, selected: cur.is_none() });
+        }
+        let mut choices = self.choices(platform);
+        if let Some(c) = cur.as_ref().filter(|c| !choices.contains(c)) {
+            choices.push(c.clone());
+        }
+        for x in choices {
+            let selected = cur.as_ref() == Some(&x);
+            v.push(ConsoleLine { label: label(&x), value: Some(choice_value(&x.0, &x.1)), selected });
         }
         v
     }
@@ -740,10 +732,7 @@ pub(crate) fn parse_extensions(s: &str) -> Vec<String> {
     v
 }
 
-/// The "<emulator>/<profile>" value a per-console choice is saved as.
-pub(crate) fn choice_value(emu: &str, profile: &str) -> String {
-    format!("{emu}/{profile}")
-}
+pub(crate) use crate::emulation::registry::choice_value;
 
 /// Split a saved choice ("pcsx2/default" → ("pcsx2", "default"); no `/` → whole emulator).
 pub(crate) fn split_choice(v: &str) -> (&str, &str) {

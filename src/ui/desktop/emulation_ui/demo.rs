@@ -67,6 +67,7 @@ fn emu(id: &str, name: &str, app: &str) -> Emulator {
         args: String::new(),
         auto: true,
         blocked: false,
+        missing: false,
     }
 }
 

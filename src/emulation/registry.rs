@@ -415,8 +415,13 @@ fn platform_has_folder_games(platform: &str) -> bool {
     super::platforms::by_id(platform).is_some_and(|p| p.folder_games)
 }
 
+/// The "<emulator>/<profile>" value a per-console choice is saved as.
+pub fn choice_value(emu: &str, profile: &str) -> String {
+    format!("{emu}/{profile}")
+}
+
 /// "emu/profile" or "emu" → (emu, profile).
-fn split_choice(s: &str) -> Option<(&str, Option<&str>)> {
+pub fn split_choice(s: &str) -> Option<(&str, Option<&str>)> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -452,18 +457,13 @@ pub fn choose(
     }
     for (emu_id, prof_id) in explicit {
         let Some(emu) = reg.emulator(&emu_id) else { continue };
-        // Picked by the user but not allowed to run yet: never quietly another emulator
-        // (Play asks to allow it, see `blocked_choice`).
-        if emu.blocked {
+        // Picked by the user but not allowed to run yet, or its program is gone: never quietly
+        // another emulator (Play asks to allow it, see `blocked_choice`, or says what is missing).
+        if emu.blocked || emu.missing {
             return None;
         }
         let profs = detect::profiles(emu, &reg.config);
-        let pick = match &prof_id {
-            Some(pid) => profs.iter().find(|p| p.id == *pid),
-            None => None,
-        }
-        .or_else(|| profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9)));
-        if let Some(p) = pick {
+        if let Some(p) = picked_profile(&profs, prof_id.as_deref(), platform, rom) {
             return Some((emu.clone(), p.clone()));
         }
     }
@@ -474,7 +474,7 @@ pub fn choose(
     // kept aside, order found, profile order)
     type Key = (bool, bool, usize, u8, bool, usize, usize);
     let mut best: Option<(Key, &Emulator, Profile)> = None;
-    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked) {
+    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing) {
         for (pi, p) in detect::profiles(emu, &reg.config).into_iter().enumerate() {
             if !p.supports(platform) {
                 continue;
@@ -489,11 +489,46 @@ pub fn choose(
     best.map(|(_, e, p)| (e.clone(), p))
 }
 
+/// The profile a choice of one emulator stands for (`profs`: its profiles): the one it names
+/// while that is still there, else the emulator's best one for the console (a choice saved
+/// without a profile, or one whose profile went: a RetroArch core uninstalled, a profile
+/// deleted). None: the emulator runs nothing of the console.
+pub fn picked_profile<'a>(profs: &'a [Profile], id: Option<&str>, platform: &str, rom: &Path) -> Option<&'a Profile> {
+    let fg = platform_has_folder_games(platform);
+    id.and_then(|id| profs.iter().find(|p| p.id == id))
+        .or_else(|| profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9)))
+}
+
+/// The (emulator, profile) a console's saved choice (`platform_emulator`: "<emulator>/<profile>"
+/// or "<emulator>") stands for, the way Play resolves it ([`choose`]), so both modes show what
+/// Play uses. One that can't start yet still counts: it is the user's pick, and Play says why it
+/// doesn't start. None: nothing saved, or the emulator isn't found or runs nothing of the
+/// console (its games then start with the automatic one).
+pub fn console_pick(reg: &Registry, platform: &str, saved: Option<&str>) -> Option<(String, String)> {
+    let (id, prof) = split_choice(saved?)?;
+    let emu = reg.emulator(id)?;
+    let profs = detect::profiles(emu, &reg.config);
+    let p = picked_profile(&profs, prof, platform, Path::new(""))?;
+    Some((emu.id.clone(), p.id.clone()))
+}
+
 /// The emulator the user picked for this game (its own choice, else its ROM folder's, else its
 /// console's — the strongest one that is set and found) when that one isn't allowed to run yet
 /// (a downloaded AppImage without the executable bit). [`choose`] then gives nothing, and Play
 /// offers to allow it.
 pub fn blocked_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
+    picked(reg, game).filter(|x| x.blocked).cloned()
+}
+
+/// The emulator the user picked for this game (as for [`blocked_choice`]) when its program
+/// isn't there any more. [`choose`] then gives nothing, and Play says so.
+pub fn missing_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
+    picked(reg, game).filter(|x| x.missing).cloned()
+}
+
+/// The strongest choice the user made for this game that is set and found: its own, else its
+/// ROM folder's, else its console's.
+fn picked<'a>(reg: &'a Registry, game: &Game) -> Option<&'a Emulator> {
     let e = game.emu.as_ref()?;
     let folder = reg.config.rom_folders.get(&e.folder);
     let picks = [
@@ -501,13 +536,7 @@ pub fn blocked_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
         folder.map(|f| f.emulator.clone()),
         reg.config.platform_emulator.get(&e.platform).and_then(|s| split_choice(s)).map(|(e, _)| e.to_string()),
     ];
-    let first = picks
-        .into_iter()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .find_map(|id| reg.emulator(&id))?;
-    first.blocked.then(|| first.clone())
+    picks.into_iter().flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).find_map(|id| reg.emulator(&id))
 }
 
 /// [`blocked_choice`] against the published registry.
@@ -531,10 +560,26 @@ pub fn mark_allowed(id: &str) {
     }
 }
 
+/// A console's emulator was picked (controller mode): publish the registry with the consoles'
+/// choices from `cfg` right away (the re-detection that follows confirms it), so the game's
+/// menu and Play use the new one now, not the old one until detection is done.
+pub fn publish_console_choices(cfg: &EmulationConfig) {
+    let Some(cur) = current() else { return };
+    publish(with_console_choices(&cur, cfg));
+}
+
+/// `reg` with the consoles' emulator choices of `cfg`.
+pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
+    let mut reg = reg.clone();
+    reg.config.platform_emulator = cfg.platform_emulator.clone();
+    reg
+}
+
 /// Play must not fall back to the command an earlier scan stored: the game's files can't be
-/// opened, or the emulator the user picked isn't allowed to run yet.
+/// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
 pub fn no_fallback(game: &Game) -> bool {
-    unplayable(game).is_some() || blocked_choice_now(game).is_some()
+    unplayable(game).is_some()
+        || current().and_then(|r| picked(&r, game).map(|x| x.blocked || x.missing)).unwrap_or(false)
 }
 
 /// [`choose`] for an emulated game (its edits and ROM folder).
@@ -921,6 +966,9 @@ pub fn action_choice(reg: &Registry, game: &Game, a: &crate::model::GameAction) 
                 emu.label_in_text()
             ));
         }
+        if emu.missing {
+            return Err(format!("{} — pick another one", gone(emu)));
+        }
         let folder = reg.config.rom_folders.get(&e.folder);
         return choose(reg, &e.platform, &e.rom, Some(&id), some(&a.profile).as_deref(), folder)
             .filter(|(x, _)| x.id == id)
@@ -1055,6 +1103,12 @@ pub fn install_hint(platform: &str) -> Option<String> {
     })
 }
 
+/// "SkyEmu's program isn't at /mnt/games/SkyEmu any more".
+pub fn gone(emu: &Emulator) -> String {
+    let at = emu.program_path().map(|p| format!(" at {}", p.display())).unwrap_or_default();
+    format!("{}'s program isn't{at} any more", emu.name)
+}
+
 /// Why an emulated game can't start, in plain words (None: not an emulated game, or an
 /// emulator is ready for it).
 pub fn missing_reason(game: &Game) -> Option<String> {
@@ -1080,6 +1134,9 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
             "{} isn't allowed to run yet — allow it (Play asks, or Settings → Emulation → Allow it to run), or pick another emulator.",
             b.label_in_text()
         ));
+    }
+    if let Some(m) = missing_choice(reg, game) {
+        return Some(format!("{} — pick another emulator, or change its program in Settings → Emulation.", gone(&m)));
     }
     if choose_for(reg, Some(game), e).is_some() {
         return None;

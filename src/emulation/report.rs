@@ -195,6 +195,13 @@ fn emulators_section(out: &mut String, reg: &Registry) {
                 ""
             );
         }
+        if e.missing {
+            let _ = writeln!(
+                out,
+                "  {:<16} program not found: never chosen automatically; Play says so when it is picked",
+                ""
+            );
+        }
         if let Some(app) = e.flatpak_id() {
             let fs = detect::flatpak_access(&reg.home, app);
             let fs = if fs.is_empty() { "nothing outside its own folders".to_string() } else { fs.join(", ") };
