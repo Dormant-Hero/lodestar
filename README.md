@@ -97,6 +97,7 @@ updater and AppImage updaters only look at the newest normal release. Add the ve
 | `lodestar` | desktop mode (or whatever `start_mode` says in the config) |
 | `lodestar --controller` | controller mode, fullscreen |
 | `lodestar --controller --windowed` | controller mode in a window |
+| `lodestar --tray` | start hidden in the system tray (the window shows when there is no tray) |
 | `lodestar --scan` | rescan all launchers and print what was found |
 | `lodestar --list` | print the library |
 | `lodestar --launch NAME [--direct] [--stop-after SECS] [--dry-run]` | launch one game from a terminal and report what happens (troubleshooting) |

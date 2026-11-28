@@ -22,6 +22,8 @@ USAGE: lodestar [OPTIONS]
   --controller              start in controller (fullscreen) mode
   --desktop                 start in desktop mode
   --windowed                controller mode in a window (no fullscreen)
+  --tray                    start hidden in the system tray (the window shows when there is
+                            no tray)
   --scan                    scan for games, print a report, exit (no window)
   --list                    print the library (with game ids), exit
   --play ID                 start the game with this id through Lodestar's launcher (launch options,
@@ -130,6 +132,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
             "--controller" => opts.force_mode = Some(Mode::Controller),
             "--desktop" => opts.force_mode = Some(Mode::Desktop),
             "--windowed" => windowed = true,
+            "--tray" => opts.in_tray = true,
             "--scan" => action = Some(Action::Scan),
             "--list" => action = Some(Action::List),
             "--play" => {
@@ -650,5 +653,8 @@ mod tests {
         assert_eq!(c.size, Some([800.0, 600.0]));
         assert_eq!(c.opts.force_mode, Some(Mode::Controller));
         assert_eq!(c.opts.screenshot_frames, SCREENSHOT_FRAMES);
+        assert!(!c.opts.in_tray);
+        let c = parsed(&["--tray"]);
+        assert!(c.command.is_none() && c.opts.in_tray && c.opts.force_mode.is_none());
     }
 }

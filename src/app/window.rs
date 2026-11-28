@@ -166,6 +166,9 @@ impl App {
         st.init_welcome(had_games);
         // The tray and answering later starts: the real GUI only (never screenshot runs).
         st.init_shell(opts.screenshot.is_none(), instance);
+        if opts.in_tray {
+            st.start_in_tray();
+        }
         st.apply_launcher_settings();
         st.init_game_options();
         // Lodestar's own updates: the daily check (never in screenshot runs).

@@ -119,6 +119,8 @@ pub struct LaunchOptions {
     pub windowed: bool,
     /// Command-line override: never minimise on launch this session (not saved to config).
     pub no_minimize: bool,
+    /// `--tray`: start hidden in the system tray.
+    pub in_tray: bool,
 }
 
 pub struct AppState {

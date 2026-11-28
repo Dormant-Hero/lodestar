@@ -121,6 +121,7 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
     // Screenshot runs are always their own.
     let instance = if opts.screenshot.is_none() {
         let message = match opts.force_mode {
+            _ if opts.in_tray => tray_app::TRAY_START_MESSAGE,
             Some(Mode::Controller) => "activate controller",
             Some(Mode::Desktop) => "activate desktop",
             None => "activate",

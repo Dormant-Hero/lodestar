@@ -4,7 +4,9 @@
 //! * acts on tray clicks: toggle / show / hide the window, stop the game, quit;
 //! * hides the window to the tray (winctl.rs) when closing says so (running_app.rs), and tells
 //!   the user once where it went;
-//! * a second start of the GUI (instance.rs) shows this window instead.
+//! * a second start of the GUI (instance.rs) shows this window instead;
+//! * `--tray` (starting at login) hides the window to the tray once the tray is there, and shows
+//!   it when no tray turned up within [`TRAY_WAIT`].
 //!
 //! Everything here runs in `App::logic`, which eframe keeps calling while the window is hidden.
 
@@ -41,6 +43,8 @@ pub(crate) struct ShellState {
     /// When the window last had the keyboard focus (a tray click hides a window only when it
     /// was in front just now; one behind others or minimised comes to the front instead).
     focused_at: Option<Instant>,
+    /// Started with `--tray`: waiting for the tray to hide the window there.
+    tray_start: Option<TrayStart>,
 }
 
 impl Default for ShellState {
@@ -58,12 +62,81 @@ impl Default for ShellState {
             platform: Platform::X11,
             sent: None,
             focused_at: None,
+            tray_start: None,
         }
     }
 }
 
 /// How long after losing the focus the window still counts as in front for a tray click.
 const IN_FRONT_GRACE: Duration = Duration::from_millis(1500);
+
+/// `--tray`: how long Lodestar waits for a system tray (at login the tray may come up after
+/// Lodestar) before it shows its window instead.
+pub(crate) const TRAY_WAIT: Duration = Duration::from_secs(30);
+
+/// What a `lodestar --tray` start tells a Lodestar that runs already: nothing to show.
+pub(crate) const TRAY_START_MESSAGE: &str = "start in tray";
+
+/// Starting hidden in the tray (`--tray`), step by step: eframe shows the window after its
+/// first frame, so nothing happens before the second; then the window waits minimised (still in
+/// the taskbar) until the tray is there, and is shown if none came within [`TRAY_WAIT`] or the
+/// user opened it meanwhile.
+#[derive(Debug)]
+struct TrayStart {
+    since: Instant,
+    frames: u32,
+    minimised: bool,
+    /// The window was seen minimised (the compositor did it).
+    seen_minimised: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TrayStep {
+    Wait,
+    Minimise,
+    Hide,
+    Show,
+    /// Done without hiding: the window stays as it is.
+    Stay,
+}
+
+impl TrayStart {
+    fn new(now: Instant) -> TrayStart {
+        TrayStart { since: now, frames: 0, minimised: false, seen_minimised: false }
+    }
+
+    /// One frame: `tray_on` the tray icon is wanted (and allowed), `tray_up` it shows now,
+    /// `minimised_now` what the window reports.
+    fn step(&mut self, now: Instant, tray_on: bool, tray_up: bool, minimised_now: Option<bool>) -> TrayStep {
+        self.frames += 1;
+        if !tray_on {
+            return if self.minimised { TrayStep::Show } else { TrayStep::Stay };
+        }
+        if self.frames < 2 {
+            return TrayStep::Wait;
+        }
+        if tray_up {
+            return TrayStep::Hide;
+        }
+        if self.minimised {
+            match minimised_now {
+                Some(true) => self.seen_minimised = true,
+                // Opened from the taskbar while waiting: it stays open.
+                Some(false) if self.seen_minimised => return TrayStep::Stay,
+                _ => {}
+            }
+        }
+        if now.duration_since(self.since) >= TRAY_WAIT {
+            return TrayStep::Show;
+        }
+        if self.minimised {
+            TrayStep::Wait
+        } else {
+            self.minimised = true;
+            TrayStep::Minimise
+        }
+    }
+}
 
 pub(crate) const TRAY_HINT: &str = "Lodestar is in the system tray — click its icon to bring it back.";
 
@@ -85,6 +158,38 @@ impl AppState {
                 ctx.request_repaint();
                 true
             });
+        }
+    }
+
+    /// `--tray`: hide the window to the tray as soon as there is one (see [`TrayStart`]).
+    pub(crate) fn start_in_tray(&mut self) {
+        self.shell.tray_start = Some(TrayStart::new(Instant::now()));
+    }
+
+    fn poll_tray_start(&mut self) {
+        if self.shell.tray_start.is_none() {
+            return;
+        }
+        let minimised = self.ctx().input(|i| i.viewport().minimized);
+        let (tray_on, tray_up) = (self.shell.tray.is_some(), self.shell.tray_host);
+        let Some(t) = &mut self.shell.tray_start else { return };
+        let step = t.step(Instant::now(), tray_on, tray_up, minimised);
+        let waited = t.since.elapsed();
+        match step {
+            TrayStep::Wait => {}
+            TrayStep::Minimise => self.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            TrayStep::Hide => self.hide_to_tray(),
+            TrayStep::Show => {
+                log::info!("started for the tray, but there is none after {waited:?}: showing the window");
+                self.show_window();
+            }
+            TrayStep::Stay => {}
+        }
+        if matches!(step, TrayStep::Wait | TrayStep::Minimise) {
+            // Also when nothing else happens: the wait ends on time.
+            self.ctx().request_repaint_after(Duration::from_millis(500));
+        } else {
+            self.shell.tray_start = None;
         }
     }
 
@@ -139,7 +244,11 @@ impl AppState {
         while let Ok(ev) = self.shell.events_rx.try_recv() {
             self.on_tray_event(ev);
         }
+        self.poll_tray_start();
         while let Ok(m) = self.shell.activate_rx.try_recv() {
+            if m == TRAY_START_MESSAGE {
+                continue;
+            }
             self.show_window();
             if let Some(mode) = crate::instance::requested_mode(&m) {
                 self.switch_mode(mode);
@@ -327,6 +436,68 @@ mod tests {
         // Hide in the menu always hides.
         st.on_tray_event(TrayEvent::Hide);
         assert!(st.shell.hidden);
+    }
+
+    #[test]
+    fn starting_in_the_tray_waits_for_it_then_shows_the_window() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        // The tray comes up a few seconds after login.
+        let mut t = TrayStart::new(t0);
+        assert_eq!(t.step(t0, true, false, None), TrayStep::Wait, "eframe hasn't shown the window yet");
+        assert_eq!(t.step(t0, true, false, Some(false)), TrayStep::Minimise);
+        assert_eq!(t.step(at(1), true, false, Some(true)), TrayStep::Wait);
+        assert_eq!(t.step(at(4), true, true, Some(true)), TrayStep::Hide);
+        // Already there on the second frame: hidden at once.
+        let mut t = TrayStart::new(t0);
+        t.step(t0, true, true, None);
+        assert_eq!(t.step(t0, true, true, Some(false)), TrayStep::Hide);
+        // No tray in time: the window is shown, never left out of reach.
+        let mut t = TrayStart::new(t0);
+        t.step(t0, true, false, None);
+        t.step(t0, true, false, None);
+        assert_eq!(t.step(at(29), true, false, Some(true)), TrayStep::Wait);
+        assert_eq!(t.step(t0 + TRAY_WAIT, true, false, Some(true)), TrayStep::Show);
+        // Opened from the taskbar while waiting: it stays open when the tray comes later.
+        let mut t = TrayStart::new(t0);
+        t.step(t0, true, false, None);
+        t.step(t0, true, false, Some(false));
+        assert_eq!(t.step(at(1), true, false, Some(false)), TrayStep::Wait, "not minimised yet");
+        assert_eq!(t.step(at(2), true, false, Some(true)), TrayStep::Wait);
+        assert_eq!(t.step(at(3), true, false, Some(false)), TrayStep::Stay);
+        // The tray icon turned off: no waiting.
+        let mut t = TrayStart::new(t0);
+        assert_eq!(t.step(t0, false, false, None), TrayStep::Stay);
+        let mut t = TrayStart::new(t0);
+        t.step(t0, true, false, None);
+        t.step(t0, true, false, None);
+        assert_eq!(t.step(at(1), false, false, Some(true)), TrayStep::Show, "minimised already: shown");
+    }
+
+    #[test]
+    fn a_tray_start_hides_the_window_once_the_tray_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.fake_tray(false);
+        st.start_in_tray();
+        st.poll_shell();
+        st.poll_shell();
+        assert!(!st.shell.hidden && st.shell.tray_start.is_some(), "waiting");
+        st.on_tray_event(TrayEvent::Host(true));
+        st.poll_shell();
+        assert!(st.shell.hidden && st.shell.tray_start.is_none());
+        // A later `--tray` start leaves it where it is; a plain one shows it.
+        st.shell.activate_tx.send(TRAY_START_MESSAGE.into()).unwrap();
+        st.poll_shell();
+        assert!(st.shell.hidden);
+        st.shell.activate_tx.send("activate".into()).unwrap();
+        st.poll_shell();
+        assert!(!st.shell.hidden);
+        // Without a tray icon (turned off, screenshot runs) the start is a normal one.
+        let mut st = AppState::for_test(dir.path());
+        st.start_in_tray();
+        st.poll_shell();
+        assert!(!st.shell.hidden && st.shell.tray_start.is_none());
     }
 
     #[test]
