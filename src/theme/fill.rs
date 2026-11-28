@@ -77,21 +77,21 @@ trait Visit {
     /// A table that may take its keys from another by name (`model/based.rs`).
     fn based(&mut self, _style: &mut TextStyle) {}
 
-    /// The values of one shorthand key (a `padding`, a `corner_radius`) come next, until
-    /// `shorthand_done`.
+    /// The four values of a `padding` or a `corner_radius` that come next, until
+    /// `shorthand_done`, are one value written for all four sides (`padding = "@gap"`): one
+    /// thing to tell its author, not four.
     fn shorthand(&mut self) {}
 
-    /// The values of the shorthand `{at}{key}` were visited. One value written once for all
-    /// four sides is one thing to tell its author, not four.
-    fn shorthand_done(&mut self, _at: &str, _key: &str) {}
+    fn shorthand_done(&mut self) {}
 }
 
 /// Puts each entry's value in, naming the entries the palette hasn't got.
 struct Fill<'a> {
     palette: &'a Palette,
     notes: Notes,
-    /// The notes of the shorthand being visited, if one is.
-    shorthand: Option<Vec<Note>>,
+    /// In a shorthand of one value for all four sides: whether its note is made. The four
+    /// values are the same, so they make the same note, and the first stands for them.
+    shorthand: Option<bool>,
 }
 
 impl<'a> Fill<'a> {
@@ -99,11 +99,17 @@ impl<'a> Fill<'a> {
         Fill { palette, notes: Notes::default(), shorthand: None }
     }
 
-    fn note(&mut self, note: Note) {
-        match &mut self.shorthand {
-            Some(notes) => notes.push(note),
-            None => self.notes.push(note),
-        }
+    fn note(&mut self, at: &str, key: &str, kind: NoteKind) {
+        let (at, key) = match &mut self.shorthand {
+            Some(true) => return,
+            // Its values are walked as `{shorthand}.{side}`: the note is the shorthand's own.
+            Some(noted) => {
+                *noted = true;
+                (at.strip_suffix('.').unwrap_or(at), "")
+            }
+            None => (at, key),
+        };
+        self.notes.push(Note { key: format!("{at}{key}"), kind });
     }
 
     /// The key `{at}{key}`, which `wants` a colour or a number, names `name`, which the
@@ -115,22 +121,17 @@ impl<'a> Fill<'a> {
         };
         let name = name.to_string();
         let kind = if other_kind { NoteKind::OtherKind { name, wants } } else { NoteKind::UnknownName { name, wants } };
-        self.note(Note { key: format!("{at}{key}"), kind });
+        self.note(at, key, kind);
     }
 }
 
 impl Visit for Fill<'_> {
     fn shorthand(&mut self) {
-        self.shorthand = Some(Vec::new());
+        self.shorthand = Some(false);
     }
 
-    fn shorthand_done(&mut self, at: &str, key: &str) {
-        let mut made = self.shorthand.take().unwrap_or_default();
-        if made.len() > 1 && made.iter().all(|n| n.kind == made[0].kind) {
-            let kind = made.swap_remove(0).kind;
-            made = vec![Note { key: format!("{at}{key}"), kind }];
-        }
-        self.notes.extend(made);
+    fn shorthand_done(&mut self) {
+        self.shorthand = None;
     }
 
     /// F7c fills a based style's other keys from `[text_styles]`; until then a base reaches
@@ -175,7 +176,7 @@ impl Visit for Fill<'_> {
                 range: range.expect("a value is held only against a range"),
                 entry: Some(name.to_string()),
             };
-            self.note(Note { key: format!("{at}{key}"), kind });
+            self.note(at, key, kind);
         }
         r.fill(held);
     }
@@ -294,28 +295,32 @@ impl Walk<'_> {
         }
     }
 
-    /// The four values of a `padding`, a `margin`, a `border_width` or a `corner_radius`.
+    /// The four values of a `padding`, a `margin` or a `border_width`.
     fn sides(&mut self, key: &str, s: Option<&mut Sides>) {
         if let Some(s) = s {
-            self.v.shorthand();
-            self.table(key, |w| {
-                for (side, r) in s.each_mut() {
-                    w.number(side, r);
-                }
-            });
-            self.v.shorthand_done(&self.at, key);
+            self.four(key, s.each_mut());
         }
     }
 
     fn corners(&mut self, key: &str, c: Option<&mut Corners>) {
         if let Some(c) = c {
+            self.four(key, c.each_mut());
+        }
+    }
+
+    /// A side's or a corner's values, as `{key}.{side}`.
+    fn four(&mut self, key: &str, values: [(&'static str, &mut Ref<f32>); 4]) {
+        let one = values.iter().all(|(_, r)| **r == *values[0].1);
+        if one {
             self.v.shorthand();
-            self.table(key, |w| {
-                for (corner, r) in c.each_mut() {
-                    w.number(corner, r);
-                }
-            });
-            self.v.shorthand_done(&self.at, key);
+        }
+        self.table(key, |w| {
+            for (side, r) in values {
+                w.number(side, r);
+            }
+        });
+        if one {
+            self.v.shorthand_done();
         }
     }
 

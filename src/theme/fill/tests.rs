@@ -435,10 +435,11 @@ fn a_size_takes_the_number_of_the_palette_entry_it_names() {
 fn a_shorthand_naming_an_entry_the_theme_hasnt_got_is_one_note() {
     let (_, notes) = load(
         "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\npadding = \"@nope\"\ncorner_radius = \"@nope\"\n\
-         margin = [\"@a\", \"@b\", \"@a\", \"@a\"]\n",
+         margin = [\"@a\", \"@b\", \"@a\", \"@a\"]\nborder_width = [\"@x\", 0, \"@x\", 0]\n",
     );
     let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
-    // Written once for all four sides or corners: one note for the key. Four names: four.
+    // Written once for all four sides or corners: one note for the key. Each side of its own:
+    // a note for each side that names the entry, so none is said of a side that doesn't.
     assert_eq!(
         keys,
         [
@@ -447,7 +448,9 @@ fn a_shorthand_naming_an_entry_the_theme_hasnt_got_is_one_note() {
             "[games] r.margin.top",
             "[games] r.margin.right",
             "[games] r.margin.bottom",
-            "[games] r.corner_radius"
+            "[games] r.corner_radius",
+            "[games] r.border_width.left",
+            "[games] r.border_width.right"
         ],
         "{notes:?}"
     );
