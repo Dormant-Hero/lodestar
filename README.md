@@ -20,9 +20,9 @@ Playnite-style desktop mode and a fullscreen controller mode for the couch.
 
 | Desktop mode | Controller mode |
 | --- | --- |
-| ![A game's page with its achievements](docs/screenshots/desktop-details.png) | ![Controller mode with the Meridian theme](docs/screenshots/controller-meridian.png) |
-| ![The cover grid with achievement counts](docs/screenshots/desktop-grid.png) | ![A game list in controller mode](docs/screenshots/controller-meridian-games.png) |
-| ![The theme creator](docs/screenshots/theme-creator-editing.png) | ![Lodestar's own console artwork](docs/screenshots/console-art-cards.png) |
+| ![A game's page with its achievements](docs/screenshots/desktop-details.png) | ![A game row in controller mode with the Lodestar theme](docs/screenshots/controller-lodestar-games.webp) |
+| ![The cover grid with achievement counts](docs/screenshots/desktop-grid.png) | ![Controller mode's home screen with the Lodestar theme](docs/screenshots/controller-lodestar.png) |
+| ![The theme creator](docs/screenshots/theme-creator-editing.png) | ![Consoles on controller mode's home screen](docs/screenshots/controller-lodestar-platforms.png) |
 
 - **Finds your games by itself**: Steam (all libraries, playtime, art, non-Steam shortcuts), Heroic (Epic, GOG,
   Amazon, sideloaded), Lutris, Bottles, Faugus, itch, Minecraft launchers, Moonlight, store launchers inside Wine
