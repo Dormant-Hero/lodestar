@@ -145,7 +145,7 @@ mod tests {
         start_with(spec, "TestEmu", log.clone(), move |f| tx.send(f).unwrap()).unwrap();
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("reported");
         assert!(got.contains("exited with code 1"), "{got}");
-        assert!(got.contains("Your system blocks the sandbox Steam's runtime needs"), "{got}");
+        assert!(got.contains("Your system blocks the sandbox it needs."), "{got}");
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(text.starts_with("# Lodestar: opening TestEmu"), "{text}");
         assert!(text.contains("starting"), "{text}");

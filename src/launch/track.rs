@@ -804,13 +804,20 @@ fn tail_of(text: &str) -> Option<String> {
     Some(line.chars().take(200).collect())
 }
 
-/// Failures whose own words don't help, in plain ones. Steam's runtime starts its container with
-/// bubblewrap, which fails like this where the system doesn't let programs make a sandbox.
+/// Failures whose own words don't help, in plain ones. Bubblewrap (the sandbox Steam's runtime,
+/// Flatpak and others start programs in) fails like this where the system doesn't let programs
+/// make a sandbox. Steam's runtime is named only when the log shows the program ran in it.
 fn known_failure(text: &str) -> Option<&'static str> {
     const SANDBOX: &[&str] = &["setting up uid map: Permission denied", "No permissions to create new namespace"];
-    SANDBOX.iter().any(|m| text.contains(m)).then_some(
-        "Your system blocks the sandbox Steam's runtime needs (unprivileged user namespaces, often AppArmor on Ubuntu)",
-    )
+    const STEAM_RUNTIME: &[&str] = &["pressure-vessel", "srt-bwrap", "SteamLinuxRuntime"];
+    if !SANDBOX.iter().any(|m| text.contains(m)) {
+        return None;
+    }
+    Some(if STEAM_RUNTIME.iter().any(|m| text.contains(m)) {
+        "Your system blocks the sandbox Steam's runtime needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu"
+    } else {
+        "Your system blocks the sandbox it needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu"
+    })
 }
 
 // ----- games that already run (Lodestar restarted while they play) -----
@@ -1806,13 +1813,17 @@ mod tests {
 
     #[test]
     fn a_blocked_sandbox_is_said_in_plain_words() {
-        let plain = "Your system blocks the sandbox Steam's runtime needs (unprivileged user namespaces, often AppArmor on Ubuntu)";
+        let steam = "Your system blocks the sandbox Steam's runtime needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu";
         for log in [
             "# Lodestar: RetroArch\nbwrap: setting up uid map: Permission denied\npressure-vessel-wrap[12]: E: Failed to run bwrap\n",
             "srt-bwrap: No permissions to create new namespace, likely because the kernel does not allow\nexit 1\n",
         ] {
-            assert_eq!(tail_of(log).as_deref(), Some(plain), "{log}");
+            assert_eq!(tail_of(log).as_deref(), Some(steam), "{log}");
         }
+        // Started some other way (a Flatpak, a program's own bubblewrap): no word of Steam.
+        let other = "Your system blocks the sandbox it needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu";
+        let flatpak = "# Lodestar: mGBA\n# flatpak run io.mgba.mGBA\nbwrap: setting up uid map: Permission denied\nerror: ldconfig failed, exit status 1\n";
+        assert_eq!(tail_of(flatpak).as_deref(), Some(other));
         // Anything else: the log's last line, as before.
         assert_eq!(tail_of("# header\nstarting\nfatal: no GPU\n\n").as_deref(), Some("fatal: no GPU"));
         assert_eq!(tail_of("# only a header\n"), None);
