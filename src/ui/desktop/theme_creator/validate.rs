@@ -545,3 +545,34 @@ fn check_with<'a>(
     out.sort_by_key(|f| f.level);
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::model::limits::NOTES;
+
+    fn add(listed: &mut Listed, level: Level, text: String) {
+        listed.add(level, || Finding { level, text, at: None });
+    }
+
+    #[test]
+    fn a_line_past_the_cap_takes_the_place_of_the_least_severe_line_never_one_of_its_own_level() {
+        let mut listed = Listed::default();
+        for i in 0..NOTES - 1 {
+            add(&mut listed, Level::Warning, format!("w{i}"));
+        }
+        add(&mut listed, Level::Note, "n".into());
+        // The list is full: a problem takes the place of a line of the least severe level.
+        add(&mut listed, Level::Problem, "p0".into());
+        let [problems, warnings, notes] = listed.lines.each_ref().map(Vec::len);
+        assert_eq!((problems, warnings, notes), (1, NOTES - 1, 0));
+        for i in 1..=NOTES {
+            add(&mut listed, Level::Problem, format!("p{i}"));
+        }
+        let lines = listed.into_lines();
+        let texts: Vec<&str> = lines.iter().map(|f| f.text.as_str()).collect();
+        // Once every line is a problem, a later one is only counted: the first ones stay.
+        assert_eq!(texts[..NOTES], (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
+        assert!(texts[NOTES].starts_with("…and 1001 more notes"), "{}", texts[NOTES]);
+    }
+}
