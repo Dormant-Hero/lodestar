@@ -24,6 +24,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        replaces: vec![],
     }
 }
 
@@ -360,6 +361,53 @@ fn removing_an_emulator_hides_found_ones_and_deletes_yours() {
     lists::remove_emulator(&mut cfg, &overridden);
     assert!(!cfg.emulators.contains_key("dolphin"));
     assert!(cfg.hidden_emulators.contains(&"dolphin".to_string()));
+}
+
+/// Settings as the next start reads them (saved and loaded again).
+fn after_restart(cfg: &EmulationConfig) -> EmulationConfig {
+    toml::from_str(&toml::to_string(cfg).unwrap()).unwrap()
+}
+
+/// The same program added by hand and found by itself (in an emulator folder) is listed once,
+/// as the user's. Removing it used to bring the found one back at the next detection (the next
+/// start), so it stayed in the list.
+#[test]
+fn an_emulator_added_by_hand_stays_removed_when_its_program_is_also_found() {
+    use crate::emulation::detect::detect_with;
+    let (t, roots, mut ctx) = crate::emulation::detect::tests::machine();
+    let folder = t.path().join("mnt/X/Emulators");
+    let program = folder.join("mGBA/mgba-qt");
+    crate::test_support::write_exe(&program, b"\x7fELF");
+    ctx.emulation.emulator_dirs = vec![folder];
+    ctx.emulation.emulator_dirs_checked = true;
+    let ids_of = |list: &[Emulator]| -> Vec<String> {
+        list.iter().filter(|e| e.program_path() == Some(program.as_path())).map(|e| e.id.clone()).collect()
+    };
+    let found_as = ids_of(&detect_with(&ctx, &roots));
+    assert_eq!(found_as.len(), 1, "found in the emulator folder");
+    ctx.emulation.emulators.insert(
+        "mgba-mine".into(),
+        crate::config::EmulatorEntry {
+            name: "mGBA".into(),
+            follows: "mgba".into(),
+            kind: "binary".into(),
+            path: program.clone(),
+            ..Default::default()
+        },
+    );
+    let listed = detect_with(&ctx, &roots);
+    assert_eq!(ids_of(&listed), ["mgba-mine"]);
+    let mine = listed.iter().find(|e| e.id == "mgba-mine").unwrap().clone();
+
+    lists::remove_emulator(&mut ctx.emulation, &mine);
+    ctx.emulation = after_restart(&ctx.emulation);
+    let again = detect_with(&ctx, &roots);
+    assert!(ids_of(&again).is_empty(), "it came back: {:?}", ids_of(&again));
+    assert!(!ctx.emulation.emulators.contains_key("mgba-mine"));
+    // Listed under "removed by you"; Use again brings the found one back.
+    assert_eq!(ctx.emulation.hidden_emulators, found_as);
+    ctx.emulation.hidden_emulators.clear();
+    assert_eq!(ids_of(&detect_with(&ctx, &roots)), found_as);
 }
 
 #[test]

@@ -74,6 +74,10 @@ pub struct Emulator {
     /// One the user added whose program isn't there (moved, deleted, its drive not mounted):
     /// listed, never chosen automatically.
     pub missing: bool,
+    /// Added by hand for a program that is also found by itself: the ids it was found under
+    /// (listed as this one instead). Removing this one hides them too, or the found one would
+    /// take its place.
+    pub replaces: Vec<String>,
 }
 
 impl Emulator {
@@ -893,6 +897,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
                 auto: true,
                 blocked: f.blocked,
                 missing: false,
+                replaces: vec![],
             });
         }
     }
@@ -913,6 +918,7 @@ fn where_tag(def: &str, kind: &InstallKind, home: &Path) -> &'static str {
         auto: true,
         blocked: false,
         missing: false,
+        replaces: vec![],
     };
     match super::roots::user_dir(&probe, home).map(|u| u.how) {
         Some(super::roots::Where::Portable) => " · portable",
@@ -1118,11 +1124,16 @@ fn program_missing(kind: &InstallKind) -> bool {
 /// Apply `config.emulation.emulators`: same key as a found one = change it, else add it (and a
 /// found one with the very same program goes: it is the user's now).
 fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoots) {
+    // A program added by hand that is also found by itself is listed once, as the user's.
+    let mut replaced: HashMap<&str, Vec<String>> = HashMap::new();
     for (key, entry) in &cfg.emulators {
         if !list.iter().any(|e| e.id == *key)
             && let Some(k) = entry_kind(entry)
         {
-            list.retain(|e| !(e.auto && !e.user && same_install(&e.kind, &k)));
+            let (same, rest) =
+                std::mem::take(list).into_iter().partition(|e| e.auto && !e.user && same_install(&e.kind, &k));
+            *list = rest;
+            replaced.insert(key, same.into_iter().map(|e: Emulator| e.id).collect());
         }
     }
     for (key, entry) in &cfg.emulators {
@@ -1190,6 +1201,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             auto: false,
             blocked,
             missing,
+            replaces: replaced.remove(key.as_str()).unwrap_or_default(),
         });
     }
 }

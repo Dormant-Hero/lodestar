@@ -233,6 +233,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        replaces: vec![],
     }
 }
 
@@ -757,6 +758,7 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
         auto: true,
         blocked: false,
         missing: false,
+        replaces: vec![],
     };
     // Found first (its folder sorts first), but a backup.
     let reg = Registry {

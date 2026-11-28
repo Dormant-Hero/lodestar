@@ -503,14 +503,18 @@ pub(in crate::ui::desktop) fn allow_to_run(st: &mut AppState, e: &Emulator) {
 
 /// Remove an emulator: a user entry is deleted (with its profiles and console choices); one
 /// that was found by itself is hidden — also when the user had changed it (the override goes
-/// and the found one stays away).
+/// and the found one stays away), and when the user had added the same program by hand (it
+/// would be listed again as found).
 pub(super) fn remove_emulator(cfg: &mut crate::config::EmulationConfig, e: &Emulator) {
     cfg.emulators.remove(&e.id);
     let prefix = format!("{}/", e.id);
     cfg.profiles.retain(|k, _| !k.starts_with(&prefix));
     cfg.platform_emulator.retain(|_, v| catalog::split_choice(v).0 != e.id);
-    if (e.auto || !e.user) && !cfg.hidden_emulators.contains(&e.id) {
-        cfg.hidden_emulators.push(e.id.clone());
+    let found = (e.auto || !e.user).then_some(&e.id);
+    for id in found.into_iter().chain(&e.replaces) {
+        if !cfg.hidden_emulators.contains(id) {
+            cfg.hidden_emulators.push(id.clone());
+        }
     }
 }
 
