@@ -113,6 +113,9 @@ fn login_start(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     if ui.checkbox(&mut on, "Start Lodestar when you log in").changed() {
         st.set_autostart(on.then(|| st.autostart_default()), false);
     }
+    for note in st.autostart_notes() {
+        hint_text(ui, note, pal);
+    }
     match state {
         State::On(open_in) => {
             let tray = st.tray_shown();

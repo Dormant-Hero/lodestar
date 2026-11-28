@@ -62,6 +62,13 @@ fn start_at_login_in_controller_settings() {
     assert_eq!(labels(&st).last().unwrap(), &("Replace it with Lodestar's".to_string(), None));
     ui.menu_act(&mut st, Act::ReplaceAutostart, 0.0);
     assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
+    // A test home: said under the switch, as in desktop mode.
+    let notes = |st: &AppState| -> Vec<String> {
+        ControllerUi::settings_items(st, 0).into_iter().filter(|i| i.info).filter_map(|i| i.value).collect()
+    };
+    assert!(!notes(&st).iter().any(|n| n == crate::autostart_app::TEST_HOME_NOTE));
+    st.autostart.test_home = true;
+    assert!(notes(&st).iter().any(|n| n == crate::autostart_app::TEST_HOME_NOTE));
 }
 
 #[test]

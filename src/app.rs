@@ -1117,7 +1117,7 @@ impl AppState {
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
-            autostart: crate::autostart_app::AutostartState::new(root.join("autostart")),
+            autostart: crate::autostart_app::AutostartState::new(root.join("autostart"), false),
             paths,
             config,
             db,

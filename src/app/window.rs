@@ -156,7 +156,10 @@ impl App {
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
-            autostart: crate::autostart_app::AutostartState::new(crate::autostart::dir()),
+            autostart: crate::autostart_app::AutostartState::new(
+                crate::autostart::dir(),
+                crate::autostart::in_test_home(),
+            ),
             paths,
             config,
             db,

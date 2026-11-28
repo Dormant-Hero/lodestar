@@ -8,6 +8,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// Under the switch when the entry is in a test home.
+pub(crate) const TEST_HOME_NOTE: &str =
+    "Test home in use (LODESTAR_HOME): your desktop won't start Lodestar from here.";
+
 /// How long Settings trusts the last read of the entry before reading the file again.
 const REREAD: Duration = Duration::from_secs(1);
 
@@ -15,13 +19,15 @@ const REREAD: Duration = Duration::from_secs(1);
 pub struct AutostartState {
     /// The autostart folder (`autostart::dir()`; a temporary one in tests).
     dir: PathBuf,
+    /// That folder is in a test home (`LODESTAR_HOME`): no desktop starts Lodestar from it.
+    pub(crate) test_home: bool,
     /// The entry as last read, and when: Settings asks on every frame it draws.
     last: RefCell<Option<(Instant, State)>>,
 }
 
 impl AutostartState {
-    pub fn new(dir: PathBuf) -> AutostartState {
-        AutostartState { dir, last: RefCell::new(None) }
+    pub fn new(dir: PathBuf, test_home: bool) -> AutostartState {
+        AutostartState { dir, test_home, last: RefCell::new(None) }
     }
 }
 
@@ -37,6 +43,16 @@ impl AppState {
                 state
             }
         }
+    }
+
+    /// What Settings says under the switch: why the desktop won't start Lodestar as the switch
+    /// reads, if it won't.
+    pub(crate) fn autostart_notes(&self) -> Vec<&'static str> {
+        let mut notes = vec![];
+        if self.autostart.test_home {
+            notes.push(TEST_HOME_NOTE);
+        }
+        notes
     }
 
     /// How Lodestar opens at login when it's turned on: as it starts now.
@@ -133,6 +149,18 @@ mod tests {
             "{:?}",
             st.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_test_home_says_the_desktop_wont_start_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        assert!(st.autostart_notes().is_empty());
+        st.autostart.test_home = true;
+        assert_eq!(st.autostart_notes(), [TEST_HOME_NOTE]);
+        // The switch still works there (screenshot runs and tests rely on it).
+        st.set_autostart(Some(OpenIn::Desktop), false);
+        assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
     }
 
     #[test]

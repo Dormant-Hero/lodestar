@@ -205,6 +205,9 @@ impl ControllerUi {
         use crate::autostart::State;
         let state = st.autostart();
         v.push(Item::value("Start Lodestar when you log in", on(matches!(state, State::On(_))), Act::ToggleAutostart));
+        for note in st.autostart_notes() {
+            v.push(Item::info("Start at login", note));
+        }
         match state {
             State::On(open_in) => v.push(Item::value("At login, open in", open_in.label(), Act::CycleAutostart)),
             State::Foreign => {

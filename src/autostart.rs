@@ -11,9 +11,9 @@
 //!   in place, so the path stays valid), else this program ([`program`]); [`refresh`] points the
 //!   entry at the Lodestar that runs now when it was started from somewhere else.
 //! * With `LODESTAR_HOME` (tests, screenshot runs) the folder is `$LODESTAR_HOME/autostart`, so
-//!   a test never changes what starts when the user logs in.
+//!   a test never changes what starts when the user logs in; Settings says so under the switch.
 //!
-//! CONTRACT: `dir()`, `program()`; `read(dir) -> State`; `turn_on(dir, program, OpenIn,
+//! CONTRACT: `dir()`, `in_test_home()`, `program()`; `read(dir) -> State`; `turn_on(dir, program, OpenIn,
 //! replace)`, `turn_off(dir)`; `refresh(dir, program) -> Result<bool, Error>`. The folder is a
 //! parameter everywhere but `dir()`, so tests use temporary folders.
 
@@ -108,14 +108,19 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// The autostart folder: `$LODESTAR_HOME/autostart` for tests, else the user's
-/// (`$XDG_CONFIG_HOME/autostart`, `~/.config/autostart`).
+/// The autostart folder: `$LODESTAR_HOME/autostart` for tests ([`in_test_home`]), else the
+/// user's (`$XDG_CONFIG_HOME/autostart`, `~/.config/autostart`).
 pub fn dir() -> PathBuf {
     if let Some(root) = std::env::var_os("LODESTAR_HOME") {
         return PathBuf::from(root).join("autostart");
     }
     let home = dirs::home_dir().unwrap_or_default();
     dirs::config_dir().unwrap_or_else(|| home.join(".config")).join("autostart")
+}
+
+/// `LODESTAR_HOME` is set: the entry goes into the test home, where no desktop looks.
+pub fn in_test_home() -> bool {
+    std::env::var_os("LODESTAR_HOME").is_some()
 }
 
 /// The program the entry starts: the AppImage file when Lodestar runs from one, else this binary.
