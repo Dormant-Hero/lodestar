@@ -50,30 +50,32 @@ impl RefValue for f32 {
 #[derive(Clone, Debug, Default)]
 pub struct Ref<T> {
     /// The entry it names, if it names one: behind a pointer, because most values name none,
-    /// and shared by the copies of the value (an element copied for a view, a layer or an
-    /// undo step), which a fill gives the same value. A fill that gives a copy another value
-    /// gives it a link of its own.
-    link: Option<Arc<Link<T>>>,
+    /// and shared by every copy of the value (an element copied for a view, a layer or an undo
+    /// step), since a name never changes in place: a new one is a new link.
+    link: Option<Arc<Link>>,
     value: T,
+    /// The value the last fill put in for the name (`T::EMPTY` until one resolves it). It is
+    /// the copy's own, so a fill that gives one copy another value leaves the others' alone.
+    filled: T,
 }
 
-/// The `[palette]` entry a `Ref` names, and the value the last fill put in for it.
-#[derive(Clone, Debug)]
-struct Link<T> {
+/// The `[palette]` entry a `Ref` names.
+#[derive(Debug)]
+struct Link {
     name: Box<str>,
     /// `"@accent/80"`: the transparency asked of the entry.
     alpha: Option<u8>,
-    filled: Option<T>,
 }
 
 impl<T: RefValue> Ref<T> {
     pub fn new(value: T) -> Ref<T> {
-        Ref { link: None, value }
+        Ref { link: None, value, filled: T::EMPTY }
     }
 
     /// A reference to the entry `name`, until a fill gives it a value.
     pub fn named(name: impl Into<String>, alpha: Option<u8>) -> Ref<T> {
-        Ref { link: Some(Arc::new(Link { name: name.into().into_boxed_str(), alpha, filled: None })), value: T::EMPTY }
+        let link = Link { name: name.into().into_boxed_str(), alpha };
+        Ref { link: Some(Arc::new(link)), value: T::EMPTY, filled: T::EMPTY }
     }
 
     /// The value to draw: the literal, or what the last fill resolved the name to.
@@ -102,10 +104,7 @@ impl<T: RefValue> Ref<T> {
     /// holds nothing, so any other value there was typed in too. A change of the link itself
     /// (a swatch, "Use the default") changes the name, not only the value, so it isn't this.
     pub(crate) fn edited(&self) -> bool {
-        self.link.as_ref().is_some_and(|l| match l.filled {
-            Some(filled) => filled != self.value,
-            None => self.value != T::EMPTY,
-        })
+        self.link.is_some() && self.filled != self.value
     }
 
     /// Keep the value, drop the name ("Unlink").
@@ -115,15 +114,11 @@ impl<T: RefValue> Ref<T> {
 
     /// Set the value its name stands for, and remember it.
     pub(crate) fn fill(&mut self, entry: T) {
-        let value = match self.link.as_ref().and_then(|l| l.alpha) {
+        let value = match self.alpha() {
             Some(a) => entry.with_ref_alpha(a),
             None => entry,
         };
-        if let Some(link) = &mut self.link
-            && link.filled != Some(value)
-        {
-            Arc::make_mut(link).filled = Some(value);
-        }
+        self.filled = value;
         self.value = value;
     }
 }
@@ -565,19 +560,18 @@ mod tests {
     }
 
     #[test]
-    fn copies_of_a_reference_share_its_name_until_a_fill_gives_one_another_value() {
+    fn copies_of_a_reference_share_its_name_whatever_their_fills_give_them() {
         let shared = |a: &Ref<f32>, b: &Ref<f32>| Arc::ptr_eq(a.link.as_ref().unwrap(), b.link.as_ref().unwrap());
         let mut a: Ref<f32> = Ref::named("gap", None);
         a.fill(12.0);
+        // A view, a layer or an undo step copies its elements and fills them again.
         let mut b = a.clone();
-        // A view, a layer or an undo step copies its elements and fills them again: same value,
-        // nothing new is made.
         b.fill(12.0);
         assert!(shared(&a, &b));
-        // A palette edit reaches one copy: it gets a link of its own, and the other keeps what
-        // its fill set, so its edit finding still works.
+        // A palette edit reaches one copy: the name is still the one both hold, and the other
+        // copy keeps what its own fill set, so its edit finding still works.
         b.fill(20.0);
-        assert!(!shared(&a, &b));
+        assert!(shared(&a, &b));
         assert_eq!((a.get(), b.get(), a.edited(), b.edited()), (12.0, 20.0, false, false));
         a.set(5.0);
         assert!(a.edited() && !b.edited());
