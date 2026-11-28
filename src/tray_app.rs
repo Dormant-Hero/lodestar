@@ -77,6 +77,18 @@ pub(crate) const TRAY_WAIT: Duration = Duration::from_secs(30);
 /// What a `lodestar --tray` start tells a Lodestar that runs already: nothing to show.
 pub(crate) const TRAY_START_MESSAGE: &str = "start in tray";
 
+/// What a start of the GUI tells a Lodestar that runs already (instance.rs): show the window
+/// (in the mode asked for), or for `--tray` (a login start) leave it as it is.
+pub(crate) fn instance_message(opts: &crate::app::LaunchOptions) -> &'static str {
+    use crate::app::Mode;
+    match opts.force_mode {
+        _ if opts.in_tray => TRAY_START_MESSAGE,
+        Some(Mode::Controller) => "activate controller",
+        Some(Mode::Desktop) => "activate desktop",
+        None => "activate",
+    }
+}
+
 /// `--tray` on X11 when the window couldn't be kept out of sight before it mapped: how long
 /// after it first maps before it is hidden. The window manager must have taken the window in
 /// first, or it would map it again after the hide.
@@ -596,6 +608,35 @@ mod tests {
         st.shell.tray_start.as_mut().unwrap().since = Instant::now() - TRAY_WAIT;
         st.poll_shell();
         assert!(!st.shell.hidden && st.shell.tray_start.is_none());
+    }
+
+    #[test]
+    fn a_later_start_shows_the_window_unless_it_is_a_tray_start() {
+        use crate::app::{LaunchOptions, Mode};
+        let dir = tempfile::tempdir().unwrap();
+        let tray = LaunchOptions { in_tray: true, ..Default::default() };
+        let tray_controller = LaunchOptions { force_mode: Some(Mode::Controller), ..tray.clone() };
+        for opts in [tray, tray_controller] {
+            let mut st = AppState::for_test(dir.path());
+            st.fake_tray(true);
+            st.hide_to_tray();
+            st.shell.activate_tx.send(instance_message(&opts).into()).unwrap();
+            st.poll_shell();
+            assert!(st.shell.hidden, "{opts:?} leaves the running Lodestar hidden");
+        }
+        for (mode, asks) in
+            [(None, None), (Some(Mode::Desktop), Some(Mode::Desktop)), (Some(Mode::Controller), Some(Mode::Controller))]
+        {
+            let opts = LaunchOptions { force_mode: mode, ..Default::default() };
+            let message = instance_message(&opts);
+            assert_eq!(crate::instance::requested_mode(message), asks);
+            let mut st = AppState::for_test(dir.path());
+            st.fake_tray(true);
+            st.hide_to_tray();
+            st.shell.activate_tx.send(message.into()).unwrap();
+            st.poll_shell();
+            assert!(!st.shell.hidden, "{opts:?} shows it");
+        }
     }
 
     #[test]
