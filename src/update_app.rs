@@ -514,6 +514,10 @@ impl AppState {
             Ok(v) => {
                 self.update.went_back = Some(v.to_string());
                 self.update.latest = None;
+                // The daily check stays quiet about the version just left; a check the user asks
+                // for still offers it.
+                self.config.skipped_update = Some(update::current().to_string());
+                self.save_config();
             }
             Err(e) => self.notify_error(e),
         }
@@ -782,6 +786,22 @@ mod tests {
         st.restart_after_update();
         assert_eq!(update::take_restart(), Some(target));
         assert!(st.quitting());
+    }
+
+    #[test]
+    fn after_going_back_only_a_check_the_user_asks_for_offers_the_version_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = with_kept(dir.path(), "0.1.0");
+        st.go_back();
+        let left = update::current().to_string();
+        assert_eq!(st.config.skipped_update.as_deref(), Some(left.as_str()));
+        let saved = crate::config::Config::load(&st.paths.config_file());
+        assert_eq!(saved.skipped_update.as_deref(), Some(left.as_str()), "kept for the next start");
+        // What the version gone back to does when it checks and finds the one left.
+        let found = Release { version: left, ..fake_state("99.0.0").unwrap().0 };
+        assert!(!announce(&found, saved.skipped_update.as_deref(), Check::Auto));
+        assert!(announce(&found, saved.skipped_update.as_deref(), Check::Settings));
+        assert!(announce(&found, saved.skipped_update.as_deref(), Check::Menu));
     }
 
     #[test]
