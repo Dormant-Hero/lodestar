@@ -34,6 +34,9 @@ pub(crate) struct ShellState {
     tray_host: bool,
     /// The window is hidden to the tray.
     pub hidden: bool,
+    /// The main window's pass in which [`AppState::show_window`] brought the window back (the
+    /// dialog windows wait for the next one, own_window.rs).
+    pub shown_in_pass: Option<u64>,
     /// The tray may be used this session: the GUI, never screenshot runs or tests (they must not
     /// put an icon on the user's desktop).
     allowed: bool,
@@ -58,6 +61,7 @@ impl Default for ShellState {
             tray: None,
             tray_host: false,
             hidden: false,
+            shown_in_pass: None,
             allowed: false,
             platform: Platform::X11,
             sent: None,
@@ -344,6 +348,7 @@ impl AppState {
     pub(crate) fn show_window(&mut self) {
         crate::winctl::show(self.ctx(), self.shell.platform);
         self.shell.hidden = false;
+        self.shell.shown_in_pass = Some(self.ctx().cumulative_pass_nr());
         self.shell.tray_start = None;
     }
 
