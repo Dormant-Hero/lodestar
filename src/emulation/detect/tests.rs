@@ -142,6 +142,71 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     assert_eq!(p.core.as_deref(), Some(ra_cores.join("mgba_libretro.so").to_str().unwrap()));
 }
 
+/// Steam's RetroArch in the fixture's own Steam root: its program.
+pub(crate) fn steam_retroarch_fixture(home: &Path) -> std::path::PathBuf {
+    let install = home.join(".local/share/Steam/steamapps/common/RetroArch");
+    write_exe(&install.join("retroarch"), b"\x7fELF\x02\x01\x01");
+    write_file(&install.join("cores/mgba_libretro.so"), b"\x7fELF");
+    install.join("retroarch")
+}
+
+#[test]
+fn steams_retroarch_stays_steams_after_a_change() {
+    let (_t, roots, mut ctx) = machine();
+    let bin = steam_retroarch_fixture(&roots.home);
+    let steam = InstallKind::Steam { path: bin.clone(), appid: 1_118_310 };
+    let entry = |kind: &str, path: &Path| EmulatorEntry {
+        kind: kind.into(),
+        path: path.to_path_buf(),
+        follows: "retroarch".into(),
+        args: "-v {args}".into(),
+        ..Default::default()
+    };
+    // The only RetroArch, so its id is the plain one. Its arguments changed (saved as "steam"), and as every edit before saved it ("binary").
+    for kind in ["steam", "binary"] {
+        ctx.emulation.emulators.clear();
+        ctx.emulation.emulators.insert("retroarch".into(), entry(kind, &bin));
+        invalidate();
+        let found = detect_with(&ctx, &roots);
+        let ra = found.iter().find(|e| e.id == "retroarch").unwrap();
+        assert_eq!(ra.kind, steam, "{kind}");
+        assert_eq!(ra.kind_label(), "Steam");
+        assert_eq!((ra.how.as_str(), ra.args.as_str()), ("Changed by you", "-v {args}"));
+        assert_eq!(ra.cores, [bin.parent().unwrap().join("cores/mgba_libretro.so")]);
+    }
+    // Picked with Add emulator / Locate… (a plain program): Steam's, listed once.
+    ctx.emulation.emulators.clear();
+    ctx.emulation.emulators.insert("my-ra".into(), entry("binary", &bin));
+    let found = detect_with(&ctx, &roots);
+    let mine = found.iter().find(|e| e.id == "my-ra").unwrap();
+    assert_eq!(mine.kind, steam);
+    assert_eq!(mine.replaces, ["retroarch"]);
+    assert!(!found.iter().any(|e| e.id == "retroarch"));
+    // Also when emulators aren't found automatically.
+    ctx.emulation.auto_emulators = false;
+    let found = detect_with(&ctx, &roots);
+    assert_eq!(found.iter().find(|e| e.id == "my-ra").unwrap().kind, steam);
+    // An AppImage or a program elsewhere stays what it is.
+    ctx.emulation.emulators.insert("other".into(), entry("binary", &roots.home.join("ra/retroarch")));
+    let found = detect_with(&ctx, &roots);
+    assert!(matches!(found.iter().find(|e| e.id == "other").unwrap().kind, InstallKind::Binary { .. }));
+}
+
+#[test]
+fn a_steam_entry_whose_install_went_is_missing() {
+    let (_t, roots, mut ctx) = machine();
+    let gone = roots.home.join(".local/share/Steam/steamapps/common/RetroArch/retroarch");
+    ctx.emulation.emulators.insert(
+        "my-ra".into(),
+        EmulatorEntry { kind: "steam".into(), path: gone.clone(), follows: "retroarch".into(), ..Default::default() },
+    );
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.id == "my-ra").unwrap();
+    assert_eq!(ra.kind, InstallKind::Binary { path: gone });
+    assert!(ra.missing);
+    assert!(ra.how.ends_with(MISSING), "{}", ra.how);
+}
+
 #[test]
 fn user_emulators_override_hide_and_add() {
     let (_t, roots, mut ctx) = machine();

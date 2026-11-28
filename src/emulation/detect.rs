@@ -1006,9 +1006,34 @@ pub fn detect_with(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
     let cfg = &ctx.emulation;
     let roots = &searched_roots(roots, cfg);
     let mut list = if cfg.auto_emulators { detect_auto_cached(ctx, roots) } else { vec![] };
+    // Steam's installs as detection sees them: the config keeps only their program, and these
+    // restore the rest (taken before hidden or overridden ones leave the list).
+    let steam: Vec<InstallKind> = if cfg.auto_emulators {
+        list.iter().filter(|e| matches!(e.kind, InstallKind::Steam { .. })).map(|e| e.kind.clone()).collect()
+    } else if cfg.emulators.is_empty() {
+        vec![]
+    } else {
+        steam_kinds(ctx)
+    };
     list.retain(|e| !cfg.hidden_emulators.contains(&e.id));
-    merge_user(&mut list, cfg, roots);
+    merge_user(&mut list, cfg, roots, &steam);
     list
+}
+
+/// Steam's installs of the built-in emulators, without the rest of detection.
+fn steam_kinds(ctx: &crate::scan::ScanContext) -> Vec<InstallKind> {
+    steam_retroarch(ctx).into_iter().map(|path| InstallKind::Steam { path, appid: STEAM_RETROARCH }).collect()
+}
+
+/// A saved entry's kind, with Steam's install restored: an entry saved as "steam", or as a plain
+/// program (every edit before Steam had its own kind, and a program picked with Add emulator or
+/// Locate…), whose program is one of Steam's installs is that install.
+fn with_steam(kind: InstallKind, entry: &EmulatorEntry, steam: &[InstallKind]) -> InstallKind {
+    let k = entry.kind.trim().to_ascii_lowercase();
+    if !matches!(k.as_str(), "steam" | "binary" | "") || !matches!(kind, InstallKind::Binary { .. }) {
+        return kind;
+    }
+    steam.iter().find(|s| same_install(s, &kind)).cloned().unwrap_or(kind)
 }
 
 fn entry_kind(e: &EmulatorEntry) -> Option<InstallKind> {
@@ -1019,7 +1044,8 @@ fn entry_kind(e: &EmulatorEntry) -> Option<InstallKind> {
     if e.path.as_os_str().is_empty() {
         return None;
     }
-    // "steam" (Steam's install) reads as a plain program here: only detection knows its app.
+    // "steam" (Steam's install) reads as a plain program here: `with_steam` makes it Steam's
+    // again when detection still finds that install.
     let is_ai =
         k == "appimage" || (k.is_empty() && e.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("appimage")));
     Some(if is_ai {
@@ -1152,7 +1178,9 @@ fn program_missing(kind: &InstallKind) -> bool {
 
 /// Apply `config.emulation.emulators`: same key as a found one = change it, else add it (and a
 /// found one with the very same program goes: it is the user's now).
-fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoots) {
+/// `steam`: Steam's installs as detection found them ([`with_steam`]).
+fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoots, steam: &[InstallKind]) {
+    let entry_kind = |entry: &EmulatorEntry| entry_kind(entry).map(|k| with_steam(k, entry, steam));
     // A program added by hand that is also found by itself is listed once, as the user's.
     let mut replaced: HashMap<&str, Vec<String>> = HashMap::new();
     for (key, entry) in &cfg.emulators {
