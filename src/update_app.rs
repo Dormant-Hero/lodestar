@@ -549,8 +549,8 @@ impl AppState {
         }
     }
 
-    /// "Restart now": quit, then start the AppImage again with the same arguments (main.rs),
-    /// after an update or a go-back put another version in place.
+    /// "Restart now": quit, then start the AppImage again in the mode the window is in now
+    /// (main.rs), after an update or a go-back put another version in place.
     pub fn restart_after_update(&mut self) {
         if !self.update.ready() && self.update.went_back.is_none() {
             return;
@@ -560,7 +560,7 @@ impl AppState {
             self.notify("Restart skipped (screenshot run)");
             return;
         }
-        update::request_restart(&path);
+        update::request_restart(update::Restart { appimage: path, mode: self.mode, windowed: self.force_windowed });
         self.quit();
     }
 
@@ -808,9 +808,13 @@ mod tests {
         st.go_back();
         assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
         assert!(older.exists());
-        // Restart now starts the AppImage, which is now the version gone back to.
+        // Restart now starts the AppImage, which is now the version gone back to, in the mode
+        // the window is in now.
+        st.mode = Mode::Controller;
+        st.force_windowed = false;
         st.restart_after_update();
-        assert_eq!(update::take_restart(), Some(target));
+        let restart = update::Restart { appimage: target, mode: Mode::Controller, windowed: false };
+        assert_eq!(update::take_restart(), Some(restart));
         assert!(st.quitting());
     }
 

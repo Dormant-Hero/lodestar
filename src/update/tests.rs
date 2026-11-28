@@ -638,3 +638,25 @@ fn an_appimage_in_a_read_only_folder_is_found_but_not_updated() {
     assert!(matches!(got, Install::AppImage { writable: false, .. }), "{got:?}");
     assert!(!got.can_update());
 }
+
+#[test]
+fn a_restart_comes_back_as_the_window_is_now() {
+    let appimage = PathBuf::from("/home/u/Applications/Lodestar.AppImage");
+    // Started at login hidden in the tray and in controller mode, now in desktop mode.
+    let login = LaunchOptions { force_mode: Some(Mode::Controller), in_tray: true, ..Default::default() };
+    let desktop = Restart { appimage: appimage.clone(), mode: Mode::Desktop, windowed: false };
+    assert_eq!(restart_args(&desktop, &login, None), ["--desktop"]);
+    // A plain start that went over to controller mode in a window.
+    let controller = Restart { appimage, mode: Mode::Controller, windowed: true };
+    assert_eq!(restart_args(&controller, &LaunchOptions::default(), None), ["--controller", "--windowed"]);
+    // `--windowed` follows the window: fullscreen turned on since then drops it.
+    let windowed = LaunchOptions { windowed: true, ..Default::default() };
+    let fullscreen = Restart { windowed: false, ..controller.clone() };
+    assert_eq!(restart_args(&fullscreen, &windowed, None), ["--controller"]);
+    // `--no-scan` and `--size` stay.
+    let test_run = LaunchOptions { no_scan: true, in_tray: true, ..Default::default() };
+    assert_eq!(
+        restart_args(&desktop, &test_run, Some([1480.0, 900.0])),
+        ["--desktop", "--no-scan", "--size", "1480x900"]
+    );
+}

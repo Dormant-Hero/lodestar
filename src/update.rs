@@ -21,6 +21,7 @@
 //! never touch the network; `fetch_latest` and `download_and_replace` take a [`Net`] so tests
 //! use a fake one.
 
+use crate::app::{LaunchOptions, Mode};
 use crate::art::net::{self, Net};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -696,24 +697,58 @@ pub fn clean_downloads(target: &Path) -> usize {
 
 // ------------------------------------------------------------------------------------ restart
 
-static RESTART: parking_lot::Mutex<Option<PathBuf>> = parking_lot::Mutex::new(None);
+/// "Restart now": the AppImage to start once the window has closed, and the window as it was
+/// when the user asked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restart {
+    pub appimage: PathBuf,
+    /// The mode the window is in now, which may not be the one it started in.
+    pub mode: Mode,
+    /// Controller mode stays in a window (`--windowed`, until fullscreen was turned on).
+    pub windowed: bool,
+}
 
-/// Start `appimage` again (with the same arguments) once the window has closed.
-pub fn request_restart(appimage: &Path) {
-    *RESTART.lock() = Some(appimage.to_path_buf());
+static RESTART: parking_lot::Mutex<Option<Restart>> = parking_lot::Mutex::new(None);
+
+/// Start the AppImage again once the window has closed (main.rs).
+pub fn request_restart(restart: Restart) {
+    *RESTART.lock() = Some(restart);
 }
 
 /// The restart asked for, if any (main.rs, after the window closed).
-pub fn take_restart() -> Option<PathBuf> {
+pub fn take_restart() -> Option<Restart> {
     RESTART.lock().take()
 }
 
-/// Replace this process with the new AppImage (same arguments, same process id, so a session
-/// script waiting on Lodestar keeps waiting). Returns only when that failed.
-pub fn exec_restart(appimage: &Path) -> std::io::Error {
+/// The arguments the restarted Lodestar gets: the window as it is now rather than the start's
+/// own `--controller` / `--desktop` / `--windowed`, and never `--tray` (a login start), since
+/// the user is looking at the window. `--no-scan` and `--size` stay. Screenshot runs never
+/// restart, so their options don't come up.
+pub fn restart_args(restart: &Restart, start: &LaunchOptions, size: Option<[f32; 2]>) -> Vec<String> {
+    let mode = match restart.mode {
+        Mode::Controller => "--controller",
+        Mode::Desktop => "--desktop",
+    };
+    let mut args = vec![mode.to_string()];
+    if restart.windowed {
+        args.push("--windowed".into());
+    }
+    if start.no_scan {
+        args.push("--no-scan".into());
+    }
+    if let Some([w, h]) = size {
+        args.extend(["--size".into(), format!("{w}x{h}")]);
+    }
+    args
+}
+
+/// Replace this process with the AppImage (same process id, so a session script waiting on
+/// Lodestar keeps waiting). Returns only when that failed.
+pub fn exec_restart(restart: &Restart, start: &LaunchOptions, size: Option<[f32; 2]>) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    log::info!("update: starting {} again", appimage.display());
-    std::process::Command::new(appimage).args(std::env::args_os().skip(1)).exec()
+    let args = restart_args(restart, start, size);
+    log::info!("update: starting {} again ({})", restart.appimage.display(), args.join(" "));
+    std::process::Command::new(&restart.appimage).args(args).exec()
 }
 
 #[cfg(test)]
