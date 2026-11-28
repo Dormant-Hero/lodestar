@@ -69,8 +69,12 @@ impl AppState {
     }
 
     /// At startup: Lodestar's entry, turned on, starts this Lodestar (the AppImage instead of
-    /// a build, a build that moved).
-    pub(crate) fn refresh_autostart(&mut self) {
+    /// a build, a build that moved). Never from a screenshot run: a test binary would take over
+    /// the user's login.
+    pub(crate) fn refresh_autostart(&mut self, opts: &crate::app::LaunchOptions) {
+        if opts.screenshot.is_some() {
+            return;
+        }
         let Some(program) = autostart::program() else { return };
         match autostart::refresh(&self.autostart.dir, &program) {
             Ok(true) => log::info!("start at login now starts {}", program.display()),
@@ -115,13 +119,18 @@ mod tests {
         let mut st = AppState::for_test(dir.path());
         let folder = dir.path().join("autostart");
         autostart::turn_on(&folder, std::path::Path::new("/old/place/lodestar"), OpenIn::Tray, false).unwrap();
-        st.refresh_autostart();
+        let before = std::fs::read_to_string(folder.join(autostart::FILE)).unwrap();
+        // A screenshot run leaves the entry alone.
+        let screenshot = crate::app::LaunchOptions { screenshot: Some(dir.path().join("x.png")), ..Default::default() };
+        st.refresh_autostart(&screenshot);
+        assert_eq!(std::fs::read_to_string(folder.join(autostart::FILE)).unwrap(), before);
+        st.refresh_autostart(&Default::default());
         let text = std::fs::read_to_string(folder.join(autostart::FILE)).unwrap();
         let me = autostart::program().unwrap();
         assert!(text.contains(&format!("\nExec={} --tray\n", me.display())), "{text}");
         // Off: stays off.
         st.set_autostart(None, false);
-        st.refresh_autostart();
+        st.refresh_autostart(&Default::default());
         assert!(!folder.join(autostart::FILE).exists());
     }
 }
