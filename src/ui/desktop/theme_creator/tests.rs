@@ -1523,6 +1523,16 @@ fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
 }
 
 #[test]
+fn the_line_counting_the_notes_left_out_is_the_last_on_the_check_page() {
+    let el = "{ type = \"rect\", z = \"top\" },\n";
+    let src = format!("[games]\nelements = [\n{}{{ type = \"rect\", opacity = 0.0 }}]\n", el.repeat(1_200));
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    assert!(found.iter().any(|f| f.level == Level::Note && f.text.contains("fully transparent")), "{found:#?}");
+    assert!(found.last().is_some_and(|f| f.text.starts_with("…and 200 more notes")), "{:#?}", found.last());
+}
+
+#[test]
 fn a_problem_past_a_thousand_warnings_is_still_on_the_check_page() {
     use crate::theme::model::limits::NOTES;
     let el = "{ type = \"rect\", z = \"top\" },\n";

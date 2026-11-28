@@ -236,13 +236,11 @@ impl Listed {
         }
     }
 
-    fn into_lines(self) -> Vec<Finding> {
-        let mut out: Vec<Finding> = self.lines.into_iter().flatten().collect();
-        if self.more > 0 {
-            let more = Note { key: String::new(), kind: NoteKind::More { count: self.more } };
-            out.push(note_finding(&more));
-        }
-        out
+    /// Its lines, most severe first, and the line counting the rest when there are more.
+    fn into_lines(self) -> (Vec<Finding>, Option<Finding>) {
+        let more = (self.more > 0)
+            .then(|| note_finding(&Note { key: String::new(), kind: NoteKind::More { count: self.more } }));
+        (self.lines.into_iter().flatten().collect(), more)
     }
 }
 
@@ -541,8 +539,11 @@ fn check_with<'a>(
             }
         }
     }
-    out.extend(listed.into_lines());
+    let (lines, more) = listed.into_lines();
+    out.extend(lines);
     out.sort_by_key(|f| f.level);
+    // The count of the lines left out goes last, after every level it counts.
+    out.extend(more);
     out
 }
 
@@ -569,10 +570,10 @@ mod tests {
         for i in 1..=NOTES {
             add(&mut listed, Level::Problem, format!("p{i}"));
         }
-        let lines = listed.into_lines();
+        let (lines, more) = listed.into_lines();
         let texts: Vec<&str> = lines.iter().map(|f| f.text.as_str()).collect();
         // Once every line is a problem, a later one is only counted: the first ones stay.
-        assert_eq!(texts[..NOTES], (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
-        assert!(texts[NOTES].starts_with("…and 1001 more notes"), "{}", texts[NOTES]);
+        assert_eq!(texts, (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
+        assert!(more.is_some_and(|f| f.text.starts_with("…and 1001 more notes")));
     }
 }
