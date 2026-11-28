@@ -121,6 +121,22 @@ fn a_value_that_cant_be_read_is_a_note_and_on_the_check_page() {
 }
 
 #[test]
+fn a_value_a_text_style_cant_read_is_on_the_check_page_with_its_element() {
+    let src = "[[games.elements]]\ntype = \"stack\"\nid = \"s\"\n\
+               [[games.elements.children]]\ntype = \"text\"\nid = \"t\"\nstyle = { font_size = \"big\" }\n\
+               [[games.elements]]\ntype = \"grid\"\nid = \"g\"\nitem_text_style = { shadow = { spread = 0.01 } }\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let line = |key: &str| found.iter().find(|f| f.text.contains(&format!("“{key}” can't be read")));
+    let size = line("style.font_size").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(size.level, Level::Warning);
+    assert_eq!(size.at, Some((ViewKind::Games, ElPath::top(0).child(ops::Nest::Children, 0))));
+    let spread = line("item_text_style.shadow").unwrap_or_else(|| panic!("{found:#?}"));
+    assert!(spread.text.contains("no spread"), "{}", spread.text);
+    assert_eq!(spread.at, Some((ViewKind::Games, ElPath::top(1))));
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));

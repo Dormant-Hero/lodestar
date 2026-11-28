@@ -395,7 +395,7 @@ fn check_with<'a>(
                         at.clone(),
                     );
                 }
-                for (k, u) in c.unread.iter() {
+                for (k, u) in e.unread_values() {
                     listed.add(|| Finding {
                         level: Level::Warning,
                         text: format!(
