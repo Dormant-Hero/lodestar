@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub mod appinfo;
 pub mod direct;
 pub mod names;
+pub(crate) mod tools;
 pub use direct::direct_launch_for_source_id;
 
 /// Steam64 id of account id 0.
