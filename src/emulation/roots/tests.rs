@@ -382,6 +382,24 @@ fn every_portable_marker_and_the_usual_folders() {
 }
 
 #[test]
+fn steams_retroarch_keeps_its_files_in_steams_install_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let dir = home.join(".local/share/Steam/steamapps/common/RetroArch");
+    write_exe(&dir.join("retroarch"), b"\x7fELF");
+    write_file(&dir.join("retroarch.cfg"), "");
+    let kind = InstallKind::Steam {
+        path: dir.join("retroarch"),
+        appid: 1_118_310,
+        root: home.join(".local/share/Steam"),
+        run: detect::SteamRun::WindowsBuild,
+    };
+    let u = user_dir(&emu("retroarch-steam", "retroarch", kind), &home).unwrap();
+    assert_eq!((u.path, u.how), (dir, Where::SteamInstall));
+    assert_eq!(u.how.label(), "Steam's install folder", "not a portable copy");
+}
+
+#[test]
 fn files_the_emulators_settings_name_count_as_theirs() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
