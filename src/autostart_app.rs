@@ -114,6 +114,28 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_cant_be_written_is_one_plain_sentence() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: plain libc call.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root writes anyway
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let folder = dir.path().join("autostart");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        st.set_autostart(Some(OpenIn::Desktop), false);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let want = format!("Couldn't change starting at login: no permission to write to {}.", folder.display());
+        assert!(
+            st.toasts.iter().any(|t| t.text == want),
+            "{:?}",
+            st.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn the_entry_follows_lodestar_when_it_moved() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());

@@ -99,14 +99,11 @@ impl std::fmt::Display for Error {
         match self {
             Error::Foreign => write!(f, "there is already a login entry called {FILE} that Lodestar didn't make"),
             Error::Path => write!(f, "the folder Lodestar is in has a name a login entry can't hold"),
-            Error::Io(dir, e) => {
-                let why = match e.kind() {
-                    ErrorKind::PermissionDenied => "no permission to write there".to_string(),
-                    ErrorKind::ReadOnlyFilesystem => "the folder is read-only".to_string(),
-                    k => k.to_string(),
-                };
-                write!(f, "{} can't be changed ({why})", dir.display())
-            }
+            Error::Io(dir, e) => match e.kind() {
+                ErrorKind::PermissionDenied => write!(f, "no permission to write to {}", dir.display()),
+                ErrorKind::ReadOnlyFilesystem => write!(f, "{} is read-only", dir.display()),
+                k => write!(f, "writing to {} failed ({k})", dir.display()),
+            },
         }
     }
 }

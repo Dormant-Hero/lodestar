@@ -166,7 +166,7 @@ fn a_read_only_folder_gives_a_plain_error() {
     let off = turn_off(&dir).unwrap_err();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     for e in [on, off] {
-        assert_eq!(e.to_string(), format!("{} can't be changed (no permission to write there)", dir.display()));
+        assert_eq!(e.to_string(), format!("no permission to write to {}", dir.display()));
     }
     assert_eq!(read(&dir), State::On(OpenIn::Desktop), "unchanged");
 }
