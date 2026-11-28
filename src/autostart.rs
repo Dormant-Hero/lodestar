@@ -8,13 +8,14 @@
 //! * Lodestar's entry carries `X-Lodestar-Autostart=true`. A `lodestar.desktop` without it was
 //!   made by someone else: [`turn_on`] replaces it only when asked to ([`State::Foreign`]).
 //! * `Exec` starts the AppImage file when Lodestar runs from one (the updater replaces that file
-//!   in place, so the path stays valid), else this program ([`program`]).
+//!   in place, so the path stays valid), else this program ([`program`]); [`refresh`] points the
+//!   entry at the Lodestar that runs now when it was started from somewhere else.
 //! * With `LODESTAR_HOME` (tests, screenshot runs) the folder is `$LODESTAR_HOME/autostart`, so
 //!   a test never changes what starts when the user logs in.
 //!
 //! CONTRACT: `dir()`, `program()`; `read(dir) -> State`; `turn_on(dir, program, OpenIn,
-//! replace)`, `turn_off(dir)`. The folder is a parameter everywhere but `dir()`, so tests use
-//! temporary folders.
+//! replace)`, `turn_off(dir)`; `refresh(dir, program) -> Result<bool, Error>`. The folder is a
+//! parameter everywhere but `dir()`, so tests use temporary folders.
 
 use crate::scan::desktop::{DesktopEntry, desktop_string, exec_value, parse_exec};
 use std::io::ErrorKind;
@@ -199,6 +200,18 @@ pub fn turn_off(dir: &Path) -> Result<(), Error> {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(Error::Io(dir.to_path_buf(), e)),
         _ => Ok(()),
     }
+}
+
+/// Lodestar's entry, turned on, starts another program than `program` (a build that moved,
+/// the AppImage instead of a build): rewritten to start `program`, opened the same way.
+/// Returns whether it was.
+pub fn refresh(dir: &Path, program: &Path) -> Result<bool, Error> {
+    let Entry::Ours { enabled: true, argv } = read_entry(dir) else { return Ok(false) };
+    if argv.first().is_some_and(|p| Path::new(p) == program) {
+        return Ok(false);
+    }
+    write(dir, program, OpenIn::from_args(argv.get(1..).unwrap_or_default()))?;
+    Ok(true)
 }
 
 #[cfg(test)]

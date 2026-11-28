@@ -90,6 +90,8 @@ fn an_entry_turned_off_in_the_desktop_reads_as_off() {
         let t = text(&dir).replace("X-GNOME-Autostart-enabled=true\n", "");
         std::fs::write(dir.join(FILE), format!("{t}{key}={value}\n")).unwrap();
         assert_eq!(read(&dir), State::Off, "{key}={value}");
+        // Turned off there: the start-up refresh leaves it so.
+        assert!(!refresh(&dir, Path::new("/elsewhere/lodestar")).unwrap());
         // Turning it on again from Lodestar writes a fresh entry.
         turn_on(&dir, exe, OpenIn::Controller, false).unwrap();
         assert_eq!(read(&dir), State::On(OpenIn::Controller));
@@ -110,6 +112,7 @@ fn someone_elses_entry_is_never_replaced_silently() {
         assert_eq!(read(&dir), State::Foreign);
         assert!(matches!(turn_on(&dir, exe, OpenIn::Desktop, false), Err(Error::Foreign)));
         turn_off(&dir).unwrap();
+        assert!(!refresh(&dir, exe).unwrap());
         assert_eq!(text(&dir), other, "left alone");
     }
     // Asked to replace it: Lodestar's entry takes its place.
@@ -120,6 +123,21 @@ fn someone_elses_entry_is_never_replaced_silently() {
         Error::Foreign.to_string(),
         "there is already a login entry called lodestar.desktop that Lodestar didn't make"
     );
+}
+
+#[test]
+fn a_moved_lodestar_is_pointed_at_on_start() {
+    let (_t, dir) = folder();
+    let build = Path::new("/home/u/src/lodestar/target/release/lodestar");
+    let appimage = Path::new("/home/u/Applications/Lodestar.AppImage");
+    // Nothing to refresh without an entry.
+    assert!(!refresh(&dir, appimage).unwrap());
+    assert!(!dir.join(FILE).exists());
+    turn_on(&dir, build, OpenIn::Tray, false).unwrap();
+    assert!(!refresh(&dir, build).unwrap(), "same program: untouched");
+    assert!(refresh(&dir, appimage).unwrap());
+    assert_eq!(argv(&dir), vec![appimage.display().to_string(), "--tray".to_string()]);
+    assert_eq!(read(&dir), State::On(OpenIn::Tray), "still opens the same way");
 }
 
 #[test]

@@ -174,6 +174,10 @@ impl App {
         st.init_game_options();
         // Lodestar's own updates: the daily check (never in screenshot runs).
         st.init_updates(opts.screenshot.is_none());
+        // Starting at login starts this Lodestar, wherever it was started from now.
+        if opts.screenshot.is_none() {
+            st.refresh_autostart();
+        }
         // A theme named in the config that isn't there (deleted, typo): say so once, for the
         // mode it shows in first (the other one's message would be a stale toast by then).
         let problem = if mode == Mode::Controller {

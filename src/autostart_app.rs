@@ -1,5 +1,6 @@
-//! The app side of starting at login (autostart.rs): what Settings shows, and turning it on
-//! and off from either mode.
+//! The app side of starting at login (autostart.rs): what Settings shows, turning it on and
+//! off from either mode, and pointing the entry at this Lodestar when it starts from somewhere
+//! else.
 
 use crate::app::AppState;
 use crate::autostart::{self, OpenIn, State};
@@ -66,6 +67,17 @@ impl AppState {
             Err(e) => self.notify_error(format!("Couldn't change starting at login: {e}.")),
         }
     }
+
+    /// At startup: Lodestar's entry, turned on, starts this Lodestar (the AppImage instead of
+    /// a build, a build that moved).
+    pub(crate) fn refresh_autostart(&mut self) {
+        let Some(program) = autostart::program() else { return };
+        match autostart::refresh(&self.autostart.dir, &program) {
+            Ok(true) => log::info!("start at login now starts {}", program.display()),
+            Ok(false) => {}
+            Err(e) => log::warn!("couldn't point the start-at-login entry at {}: {e}", program.display()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -95,5 +107,21 @@ mod tests {
         st.set_autostart(None, false);
         assert_eq!(st.autostart(), State::Off);
         assert_eq!(st.autostart_default(), OpenIn::Desktop);
+    }
+
+    #[test]
+    fn the_entry_follows_lodestar_when_it_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let folder = dir.path().join("autostart");
+        autostart::turn_on(&folder, std::path::Path::new("/old/place/lodestar"), OpenIn::Tray, false).unwrap();
+        st.refresh_autostart();
+        let text = std::fs::read_to_string(folder.join(autostart::FILE)).unwrap();
+        let me = autostart::program().unwrap();
+        assert!(text.contains(&format!("\nExec={} --tray\n", me.display())), "{text}");
+        // Off: stays off.
+        st.set_autostart(None, false);
+        st.refresh_autostart();
+        assert!(!folder.join(autostart::FILE).exists());
     }
 }
