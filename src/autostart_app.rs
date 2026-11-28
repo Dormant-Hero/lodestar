@@ -12,6 +12,12 @@ use std::time::{Duration, Instant};
 pub(crate) const TEST_HOME_NOTE: &str =
     "Test home in use (LODESTAR_HOME): your desktop won't start Lodestar from here.";
 
+/// Under "Open in: Hidden in the tray" when Lodestar's own tray icon is off.
+pub(crate) const TRAY_ICON_OFF_NOTE: &str = "Lodestar's tray icon is turned off, so at login its window opens instead.";
+/// ... and when the icon is on but no tray shows it now.
+pub(crate) const NO_TRAY_NOTE: &str =
+    "There is no system tray right now. If there is none shortly after you log in, Lodestar shows its window instead.";
+
 /// How long Settings trusts the last read of the entry before reading the file again.
 const REREAD: Duration = Duration::from_secs(1);
 
@@ -53,6 +59,17 @@ impl AppState {
             notes.push(TEST_HOME_NOTE);
         }
         notes
+    }
+
+    /// Under "Open in" when it says hidden in the tray but that can't happen now.
+    pub(crate) fn autostart_tray_note(&self, open_in: OpenIn) -> Option<&'static str> {
+        if open_in != OpenIn::Tray || self.tray_shown() {
+            None
+        } else if !self.config.tray_icon {
+            Some(TRAY_ICON_OFF_NOTE)
+        } else {
+            Some(NO_TRAY_NOTE)
+        }
     }
 
     /// How Lodestar opens at login when it's turned on: as it starts now.
@@ -161,6 +178,20 @@ mod tests {
         // The switch still works there (screenshot runs and tests rely on it).
         st.set_autostart(Some(OpenIn::Desktop), false);
         assert_eq!(st.autostart(), State::On(OpenIn::Desktop));
+    }
+
+    #[test]
+    fn hidden_in_the_tray_says_why_it_cant_happen_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        assert_eq!(st.autostart_tray_note(OpenIn::Desktop), None);
+        assert_eq!(st.autostart_tray_note(OpenIn::Tray), Some(NO_TRAY_NOTE), "no tray shows the icon");
+        // The tray is there, but Lodestar's icon is turned off: that's the reason, not the tray.
+        st.config.tray_icon = false;
+        assert_eq!(st.autostart_tray_note(OpenIn::Tray), Some(TRAY_ICON_OFF_NOTE));
+        st.config.tray_icon = true;
+        st.fake_tray(true);
+        assert_eq!(st.autostart_tray_note(OpenIn::Tray), None);
     }
 
     #[test]

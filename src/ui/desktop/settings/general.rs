@@ -129,13 +129,8 @@ fn login_start(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
             if pick != open_in {
                 st.set_autostart(Some(pick), false);
             }
-            if open_in == OpenIn::Tray && !tray {
-                hint_text(
-                    ui,
-                    "There is no system tray right now. If there is none shortly after you log in, \
-                     Lodestar shows its window instead.",
-                    pal,
-                );
+            if let Some(note) = st.autostart_tray_note(open_in) {
+                hint_text(ui, note, pal);
             }
         }
         State::Foreign => {

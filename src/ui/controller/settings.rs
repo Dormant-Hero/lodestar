@@ -209,7 +209,12 @@ impl ControllerUi {
             v.push(Item::info("Start at login", note));
         }
         match state {
-            State::On(open_in) => v.push(Item::value("At login, open in", open_in.label(), Act::CycleAutostart)),
+            State::On(open_in) => {
+                v.push(Item::value("At login, open in", open_in.label(), Act::CycleAutostart));
+                if let Some(note) = st.autostart_tray_note(open_in) {
+                    v.push(Item::info("Hidden in the tray", note));
+                }
+            }
             State::Foreign => {
                 v.push(Item::info(
                     "Login entry",
