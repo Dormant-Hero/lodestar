@@ -1,5 +1,109 @@
 # Lodestar changelog
 
+## 0.18.2 — 28 November 2026
+
+### Start at login
+- **Start Lodestar when you log in**: turn it on in Settings → General (in either mode) and choose whether Lodestar
+  opens in desktop mode, in controller mode or hidden in the system tray. "Hidden in the tray" is offered while
+  Lodestar's tray icon is showing; if no tray turns up within 30 seconds, the window opens instead.
+  `lodestar --tray` starts it hidden in the tray the same way.
+
+### Updates
+- **Go back a version**: when Lodestar updates itself, it now keeps the version it replaced beside the AppImage
+  until the next update. Settings → General → Updates, and controller mode's quick menu, then offer **Go back to**
+  that version: it is put back without a download, and **Restart now** starts it. Your library and settings stay.
+  A theme saved with the newer version may show gaps until you update again, and a setting only the newer version
+  knew can be lost if you change settings meanwhile. Going back skips the version you left, so the daily check
+  doesn't offer it again; Check now still does. This starts with your next update: updating to 0.18.2 leaves
+  nothing to go back to.
+- From your next update on, **Restart now** brings Lodestar back in the mode you were using, not the one it was
+  started in.
+
+### Emulation
+- **RetroArch from Steam works**: Lodestar used to start it in a way that closed it straight away. It now starts
+  it the way Steam does, in the Steam Linux Runtime Steam uses for it, also for ROMs outside your home folder.
+  Settings → Emulation labels it "Steam", also one whose settings you changed before. If the runtime it needs
+  isn't installed, or Steam is set to run its Windows version, Lodestar says what to do instead.
+- **Pick a console's emulator in controller mode**: with more than one emulator for a console, an emulated game's
+  menu has "Emulator for <console> games". It is the same choice as Settings → Emulation, so both modes use the
+  same emulator. In desktop mode the console picker now also lists the automatically chosen emulator by name, so
+  you can keep it even if Lodestar would later choose another.
+- **Play with lists every emulator** for a game, also ones that can't start yet, marked as not allowed to run,
+  can't start yet or program not found instead of being left out. In controller mode, choosing one that isn't
+  allowed to run yet allows it and starts the game, and Play with can put a game back on the emulator it would
+  use automatically.
+- **An emulator you added whose program is gone** is marked "program not found", is never chosen automatically,
+  and Play says where the program was expected instead of quietly starting another emulator.
+- **Removed emulators stay removed** after a restart, also one you added yourself that Lodestar finds on its own
+  as well, and one installed more than once: Remove on its row now removes every copy (they stay installed).
+  ROM folders that used a removed emulator go back to the automatic one. Deleting a profile always removes it now.
+- If an emulator you open from Lodestar to change its settings fails straight away, Lodestar says so, with the
+  last lines it printed and where to find its log. When a game or emulator can't start because your system blocks
+  the sandbox it needs, Lodestar now says that in plain words.
+
+### Fixes
+- **Lodestar added to Steam no longer counts itself as a running game.** With Lodestar added to Steam as a
+  non-Steam game (for Steam Input or Big Picture), the Steam wrapper that started it looked like a running Steam
+  game, so the controller stayed off in desktop mode for the whole session. A real game running elsewhere still
+  holds the controller back, as it should.
+- **Steam's leftover programs no longer keep the controller off.** When Lodestar had started Steam and was then
+  closed and opened again, some of Steam's own background programs, such as a web helper left running after Steam
+  closed or crashed, could still count as a running game, so the controller stayed off in desktop mode. Lodestar
+  now recognises them as Steam's.
+
+### Themes
+- **A theme Lodestar can't fully read still loads.** One value Lodestar couldn't read, or a part of a kind it
+  doesn't know (from a newer Lodestar, say), used to cost the whole theme, and you got Lodestar's own theme
+  instead. Now only what it couldn't read drops out and the rest of the theme draws; it stays in the file as it
+  was. A theme.toml with a syntax error still can't be used.
+- **Theme folders**: in Add-ons → Desktop themes and Controller themes, a folder holding several themes in
+  subfolders, such as a cloned git repository, now gives you each of them under its own name. A folder Lodestar
+  can't use, such as one whose theme.toml can't be read or one with no theme in it, used to be left out without a
+  word; it is now listed under "Themes that can't be read" with the reason, and most can be removed from there.
+- **Safer with themes from other people**: Lodestar reads every installed theme when it starts, so one broken or
+  hostile theme folder could hang it or use up its memory, even if that theme wasn't in use, and a theme could ask
+  for amounts that stalled drawing. Lodestar now reads a theme.toml only when it is an ordinary file of at most
+  4 MB inside the theme's folder, and holds the counts, sizes, gradients and text a theme asks for to a sane range
+  as it loads. Built-in themes and imported Playnite themes stay well inside these limits.
+- **A theme uses only the files in its own folder** for its pictures, videos, fonts, sounds, music and console
+  pictures. A path that leads elsewhere (an absolute path, one starting with `~` or holding `..`, a link out of
+  the folder) and a file in a hidden folder are not used, just like a missing file. Lodestar's own artwork a theme
+  shows, such as `{art.cover}` or `{collection.hero}`, works as before. If a theme you made yourself pointed
+  outside its folder, copy those files into it; the theme creator's Check page names them.
+- **Sharing a theme as a .zip leaves out Lodestar's own records**, such as where on your computer an imported
+  theme was imported from. They used to go into the .zip, also from a copy of an imported theme. Adding a .zip
+  someone shared leaves them out too.
+- **Theme options of imported Playnite themes** (in Settings) are now offered only for themes imported on this
+  computer: a theme folder copied in by hand from another computer shows no options until you import that theme
+  here. Themes already in your themes folder when you update keep their options.
+- **Palette names**: a theme's colours, sizes and spacings can name a palette entry instead of a value, such as
+  `"@accent"`, `"@accent/80"` for the accent at a set transparency, or `font_size = "@big"` with `big` a name of
+  the theme's own in `[palette]`. Changing the entry changes everything that names it. The built-in themes now
+  name their palette colours this way.
+- Much of this release is groundwork for a settled theme file format. The built-in themes and imported Playnite
+  themes look as they did, and Lodestar reads older theme files without changing them on disk. A theme it writes
+  from now on (saved in the theme creator, imported, or changed through its options) uses the new format, which
+  earlier versions of Lodestar can't fully read. Many keys have new names and shapes; the older ones are still
+  read, and the theme documentation lists both. A few older forms are no longer read: the key `licence` (write
+  `license`), the Shortcuts library's old name Desktop in pictures and rules (`logos/Desktop.png`,
+  `{game.source} == Desktop`), and a colour scheme's `swap` list.
+
+### Theme creator (early preview)
+The theme creator is an early preview; a much fuller version is being worked on.
+- **Palette colours**: changing a palette colour now changes only the colours that use it: colours picked from
+  the palette from this version on, and the colours of a copied built-in theme. Before, it also changed every
+  colour that happened to match, so the "Elements in a palette colour change with it" switch is gone. Themes made
+  or imported before keep their own colours. A colour scheme recolours the same way, so in a theme made with an
+  earlier version, element colours stay as they are under a scheme until you pick them from the palette.
+- **Renaming an element keeps its edits**: changes made for one variant, screen shape or console followed the
+  element's name, so renaming the element quietly stopped them applying, and two elements with the same name were
+  both changed. Each element now has its own id and those changes follow it. Themes made with earlier versions
+  keep their edits, and the Check page flags two elements that share an id.
+- **The Check page says what Lodestar couldn't use**: the parts and settings it couldn't read, with the reason
+  (they stay in the file as they were), the values it brought into range, and the files a theme names outside
+  its folder. Select such a part and the panel shows a set-aside setting with a "Use the default" button, or a
+  part Lodestar can't read as read-only text.
+
 ## 0.18.1 — 27 November 2026
 
 ### Game pages
