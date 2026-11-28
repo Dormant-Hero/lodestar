@@ -203,13 +203,57 @@ fn unfilled(wants: Wants) -> &'static str {
 /// found (the names its palette can't answer as it is now, so a name fixed or mistyped since
 /// it was opened is listed as it stands).
 pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
-    let mut found = check(&doc.file, Some(doc.folder()));
-    found.extend(doc.opened.iter().chain(&doc.filled).map(note_finding));
-    found
+    check_with(&doc.file, Some(doc.folder()), doc.opened.iter().chain(&doc.filled))
 }
 
-/// Check the whole theme. `folder`: its folder's index (None: files aren't checked).
+/// The lines of the page that come from notes and from the values it can't read: the first
+/// `limits::NOTES`, then one line counting the rest, as a list of notes keeps them.
+#[derive(Default)]
+struct Listed {
+    lines: Vec<Finding>,
+    more: usize,
+}
+
+impl Listed {
+    fn add(&mut self, line: impl FnOnce() -> Finding) {
+        if self.lines.len() < crate::theme::model::limits::NOTES {
+            self.lines.push(line());
+        } else {
+            self.more += 1;
+        }
+    }
+
+    fn note(&mut self, note: &Note) {
+        match note.kind {
+            NoteKind::More { count } => self.more += count,
+            _ => self.add(|| note_finding(note)),
+        }
+    }
+
+    fn into_lines(mut self) -> Vec<Finding> {
+        if self.more > 0 {
+            let more = Note { key: String::new(), kind: NoteKind::More { count: self.more } };
+            self.lines.push(note_finding(&more));
+        }
+        self.lines
+    }
+}
+
+/// `check_with` for a theme alone, with no notes from opening or filling it: what the tests
+/// ask of the model.
+#[cfg(test)]
 pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
+    check_with(file, folder, std::iter::empty())
+}
+
+/// Check the whole theme, and list `notes` (what opening and filling it found) with the
+/// model's own. `folder`: its folder's index (None: files aren't checked).
+fn check_with<'a>(
+    file: &ThemeFile,
+    folder: Option<&ThemeFolder>,
+    notes: impl Iterator<Item = &'a Note>,
+) -> Vec<Finding> {
+    let mut listed = Listed::default();
     let mut out = vec![];
     let mut add = |level, text: String, at: Option<(ViewKind, ElPath)>| out.push(Finding { level, text, at });
     if file.theme.name.trim().is_empty() {
@@ -352,15 +396,15 @@ pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
                     );
                 }
                 for (k, u) in c.unread.iter() {
-                    add(
-                        Level::Warning,
-                        format!(
+                    listed.add(|| Finding {
+                        level: Level::Warning,
+                        text: format!(
                             "{} ({vname}): “{k}” can't be read ({}); it is kept in the file as it is.",
                             label(e),
                             u.reason
                         ),
-                        at.clone(),
-                    );
+                        at: at.clone(),
+                    });
                 }
                 if let Element::Stack { children, .. } = e {
                     for (j, ch) in children.iter().enumerate() {
@@ -383,17 +427,19 @@ pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
     for (place, unread) in file.unread_sections() {
         let place = if place.is_empty() { "The theme file".to_string() } else { place };
         for (k, u) in unread.iter() {
-            add(
-                Level::Warning,
-                format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
-                None,
-            );
+            listed.add(|| Finding {
+                level: Level::Warning,
+                text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
+                at: None,
+            });
         }
     }
-    // Unread values are listed above, by section.
-    for note in file.notes().iter().filter(|n| !matches!(n.kind, NoteKind::Unread { .. })) {
-        let f = note_finding(note);
-        add(f.level, f.text, f.at);
+    // Unread values are listed above, by section and element.
+    for note in &file.read_notes() {
+        listed.note(note);
+    }
+    for note in notes {
+        listed.note(note);
     }
     for (set_name, sets) in
         [("variant", &file.variants), ("screen shape", &file.aspects), ("console look", &file.overrides)]
@@ -468,6 +514,7 @@ pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
             }
         }
     }
+    out.extend(listed.into_lines());
     out.sort_by_key(|f| f.level);
     out
 }

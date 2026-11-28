@@ -126,8 +126,18 @@ impl ThemeFile {
     /// The notes the model shows: they follow it as the creator edits it. The values loading
     /// changed are named only by `load`: the model holds their new values.
     pub fn notes(&self) -> Vec<Note> {
+        self.model_notes(true)
+    }
+
+    /// The notes on the values that were read: `notes` without the unread ones, which the
+    /// Check page lists itself, each with the element it is in.
+    pub fn read_notes(&self) -> Vec<Note> {
+        self.model_notes(false)
+    }
+
+    fn model_notes(&self, with_unread: bool) -> Vec<Note> {
         let mut out = Notes::default();
-        for (place, unread) in self.unread_sections() {
+        for (place, unread) in self.unread_sections().into_iter().filter(|_| with_unread) {
             for (k, u) in unread.iter() {
                 let key = if place.is_empty() { k.clone() } else { format!("{place} {k}") };
                 out.push(Note { key, kind: NoteKind::Unread { reason: u.reason.clone() } });
@@ -156,7 +166,7 @@ impl ThemeFile {
             }
         }
         self.each_element(&mut |place, e| {
-            for (k, u) in e.common().unread.iter() {
+            for (k, u) in e.common().unread.iter().filter(|_| with_unread) {
                 out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::Unread { reason: u.reason.clone() } });
             }
             for (k, drawn_as) in drawn_later(e) {

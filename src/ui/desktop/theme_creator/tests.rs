@@ -1464,18 +1464,21 @@ fn the_check_page_says_what_a_palette_name_it_cant_use_draws() {
 #[test]
 fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
     use crate::theme::model::limits::NOTES;
-    let el = "{ type = \"rect\", blur = 1e9, padding = \"@a\" },\n";
+    // Each element has a value it can't read, one opening held to its range and a name the
+    // fill can't find: the page lists the first of them all, and one line counts the rest.
+    let el = "{ type = \"rect\", z = \"top\", blur = 1e9, padding = \"@a\" },\n";
     let src = format!("[games]\nelements = [\n{}]\n", el.repeat(5_000));
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
     let more = |d: &Doc| -> Vec<String> {
         validate::check_doc(d).into_iter().map(|f| f.text).filter(|t| t.contains("more notes")).collect()
     };
     let found = validate::check_doc(&d);
-    // What opening held and what the fill finds, each kept to its first notes.
-    assert!(found.len() <= 2 * (NOTES + 1) + 5, "{}", found.len());
-    let expected = format!("…and {} more notes", 5_000 - NOTES);
-    assert_eq!(more(&d).len(), 2, "{:?}", more(&d));
-    assert!(more(&d).iter().all(|t| t.starts_with(&expected)), "{:?}", more(&d));
+    assert!(found.len() <= NOTES + 1 + 5, "{}", found.len());
+    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), NOTES);
+    assert_eq!(
+        more(&d),
+        [format!("…and {} more notes, not listed here: fix the ones above and check again.", 15_000 - NOTES)]
+    );
     // A change keeps the fill's notes to the same count.
     assert!(d.change("Name", |f| f.theme.name = "B".into()));
     assert_eq!(d.filled.len(), NOTES + 1);
