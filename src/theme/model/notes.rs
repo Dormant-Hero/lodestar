@@ -4,6 +4,7 @@
 //! key, `[games] title.gap` for an element's (the element by its id, or by its position, `#2`,
 //! when it has none; a nested one after its parent, `info/title`).
 
+use super::lenient::UnreadValue;
 use super::{Case, Columns, Element, Overflow, TextStyle, ThemeFile, Tile, View};
 
 /// One thing about a key of the theme.
@@ -166,7 +167,7 @@ impl ThemeFile {
             }
         }
         self.each_element(&mut |place, e| {
-            for (k, u) in e.common().unread.iter().filter(|_| with_unread) {
+            for (k, u) in e.unread_values().filter(|_| with_unread) {
                 out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::Unread { reason: u.reason.clone() } });
             }
             for (k, drawn_as) in drawn_later(e) {
@@ -241,7 +242,34 @@ fn drawn_later(e: &Element) -> Vec<(String, &'static str)> {
     out
 }
 
+/// The key of a value an element couldn't read, as notes write it after the element:
+/// `opacity`, or `style.font_size` for a key of one of its text styles.
+#[derive(Clone, Copy, Debug)]
+pub struct UnreadKey<'a> {
+    pub style: Option<&'static str>,
+    pub key: &'a str,
+}
+
+impl std::fmt::Display for UnreadKey<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.style {
+            Some(style) => write!(f, "{style}.{}", self.key),
+            None => f.write_str(self.key),
+        }
+    }
+}
+
 impl Element {
+    /// The values of the element and of its text styles that couldn't be read.
+    pub fn unread_values(&self) -> impl Iterator<Item = (UnreadKey<'_>, &UnreadValue)> {
+        let own = self.common().unread.iter().map(|(k, u)| (UnreadKey { style: None, key: k }, u));
+        let styles = self
+            .text_styles()
+            .into_iter()
+            .flat_map(|(style, s)| s.unread.iter().map(move |(k, u)| (UnreadKey { style: Some(style), key: k }, u)));
+        own.chain(styles)
+    }
+
     /// The text styles the element holds, by key.
     pub fn text_styles(&self) -> Vec<(&'static str, &TextStyle)> {
         match self {
@@ -275,6 +303,51 @@ mod tests {
         assert_eq!(keys, ["[palette] accent", "[games] info/#0.max_lines"]);
         assert!(matches!(&notes[0].kind, NoteKind::Unread { reason } if !reason.is_empty()));
         assert_eq!(file.notes(), notes);
+    }
+
+    #[test]
+    fn a_value_a_text_style_cant_read_is_a_note_naming_the_style() {
+        let src = r##"
+[[games.elements]]
+type = "text"
+id = "t"
+style = { color = "#zzzzzz", shadow = { color = "#000000", spread = 0.01 } }
+[[games.elements]]
+type = "rows"
+id = "r"
+title_style = { font_size = "big" }
+item_text_style = { color = 3 }
+[[games.elements]]
+type = "image"
+id = "i"
+fallback_style = { line_spacing = "wide" }
+[[games.elements]]
+type = "stack"
+id = "s"
+[[games.elements.children]]
+type = "text"
+id = "c"
+style = { font_size = "@a/80" }
+"##;
+        let (file, notes) = ThemeFile::load(src).unwrap();
+        let unread: Vec<&str> =
+            notes.iter().filter(|n| matches!(n.kind, NoteKind::Unread { .. })).map(|n| n.key.as_str()).collect();
+        assert_eq!(
+            unread,
+            [
+                "[games] t.style.color",
+                "[games] t.style.shadow",
+                "[games] r.title_style.font_size",
+                "[games] r.item_text_style.color",
+                "[games] i.fallback_style.line_spacing",
+                "[games] s/c.style.font_size",
+            ]
+        );
+        let spread = notes.iter().find(|n| n.key == "[games] t.style.shadow").unwrap();
+        assert!(matches!(&spread.kind, NoteKind::Unread { reason } if reason.contains("no spread")), "{spread:?}");
+        // The model's notes name them too; the Check page lists them with their element.
+        assert_eq!(file.notes(), notes);
+        assert!(file.read_notes().iter().all(|n| !matches!(n.kind, NoteKind::Unread { .. })));
     }
 
     #[test]

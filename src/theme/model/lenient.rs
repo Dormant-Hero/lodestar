@@ -499,8 +499,9 @@ impl ThemeFile {
 impl ThemeFile {
     /// What couldn't be read outside elements, by the section it is in (`[palette]`,
     /// `[overrides.steam]` …; the file's own top level is `""`). Every lenient value of the
-    /// model has its place here, as it does in `drop_edited_unread` above: one left out is
-    /// dropped on edit but never named to the creator (the Check page, and the log line).
+    /// model outside elements has its place here, as it does in `drop_edited_unread` above, and
+    /// every one in an element or its text styles is in `Element::unread_values`: one left out
+    /// is dropped on edit but never named to the creator (the Check page, and the log line).
     pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
         let mut out = vec![
             (String::new(), &self.unread),
