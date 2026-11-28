@@ -23,11 +23,20 @@
 //! `activate_pids(ctx, p, pids, on_fail)` brings another program's window (the running game,
 //! the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route worked.
 //!
+//! `--tray` starts hidden: `start_out_of_sight(p)` runs before the window first shows. On X11
+//! the window manager takes the window in minimised and out of the taskbar and pager (else it
+//! would show until Lodestar hides it), and the next `show` undoes that first.
+//!
 //! CONTRACT: `platform(wayland, compositor) -> Platform` (pure); `hide(ctx, p)` / `show(ctx, p)`
 //! / `activate_pids` never block the caller (KWin / X11 / tool calls run on a short-lived
-//! thread).
+//! thread), except `show` undoing `start_out_of_sight` on X11 (one quick X round trip, which
+//! must be done before the window maps). `out_of_sight()`: whether that is still to undo.
 
 use crate::launch::winhide_wayland::{self, Compositor};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The window was kept out of sight before it first mapped, and not shown since (X11).
+static OUT_OF_SIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -94,10 +103,36 @@ pub fn hide(ctx: &egui::Context, p: Platform) {
     }
 }
 
+/// `--tray`, before the window first shows: keep it out of sight from the start (see the
+/// module docs). Other sessions need nothing: the window is minimised in its first frame.
+pub fn start_out_of_sight(p: Platform) {
+    if p != Platform::X11 {
+        return;
+    }
+    match crate::launch::winhide::keep_out_of_sight(None, std::process::id(), true) {
+        Ok(n) => {
+            log::info!("starting out of sight: {n} window(s) taken in minimised, out of the taskbar");
+            OUT_OF_SIGHT.store(n > 0, Ordering::SeqCst);
+        }
+        Err(e) => log::warn!("couldn't keep the window out of sight at the start: {e:#}"),
+    }
+}
+
+/// The window is still kept out of sight from the start (X11).
+pub fn out_of_sight() -> bool {
+    OUT_OF_SIGHT.load(Ordering::SeqCst)
+}
+
 /// Show the window again and bring it to the front (see the module docs).
 pub fn show(ctx: &egui::Context, p: Platform) {
     match p {
         Platform::X11 => {
+            // Before it maps again: else the window manager would take it in minimised.
+            if OUT_OF_SIGHT.swap(false, Ordering::SeqCst)
+                && let Err(e) = crate::launch::winhide::keep_out_of_sight(None, std::process::id(), false)
+            {
+                log::warn!("couldn't undo keeping the window out of sight: {e:#}");
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

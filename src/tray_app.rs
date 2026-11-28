@@ -77,17 +77,19 @@ pub(crate) const TRAY_WAIT: Duration = Duration::from_secs(30);
 /// What a `lodestar --tray` start tells a Lodestar that runs already: nothing to show.
 pub(crate) const TRAY_START_MESSAGE: &str = "start in tray";
 
-/// `--tray` on X11: how long after the window first maps before it is hidden. The window
-/// manager must have taken the window in first, or it would map it again after the hide; the
-/// window waits minimised and out of the taskbar meanwhile (`winctl::start_out_of_sight`).
+/// `--tray` on X11 when the window couldn't be kept out of sight before it mapped: how long
+/// after it first maps before it is hidden. The window manager must have taken the window in
+/// first, or it would map it again after the hide.
 const X11_SETTLE: Duration = Duration::from_millis(250);
 
 /// Starting hidden in the tray (`--tray`), step by step. eframe shows the window at the end of
 /// its first frame, so it is hidden right then: on Wayland a minimise sent in that frame
-/// reaches the compositor together with the window's first picture; on X11 after
-/// [`X11_SETTLE`]. Then it waits for the tray, and is shown if none came within [`TRAY_WAIT`].
-/// It is hidden once only, at the start: a window the user brought up meanwhile (a later start,
-/// the tray menu, the taskbar where the window stays in it) is never hidden again.
+/// reaches the compositor together with the window's first picture; on X11 the window manager
+/// takes it in minimised and out of the taskbar (`winctl::start_out_of_sight`), else it is
+/// hidden after [`X11_SETTLE`]. Then it waits for the tray, and is shown if none came within
+/// [`TRAY_WAIT`]. It is hidden once only, at the start: a window the user brought up meanwhile
+/// (a later start, the tray menu, the taskbar where the window stays in it) is never hidden
+/// again.
 #[derive(Debug)]
 struct TrayStart {
     since: Instant,
@@ -111,16 +113,17 @@ impl TrayStart {
         TrayStart { since: now, frames: 0, hidden: false }
     }
 
-    /// One frame: `x11` the session hides by unmapping, `tray_on` the tray icon is wanted (and
-    /// allowed), `tray_up` it shows now, `in_front` the window is shown and has the focus.
-    fn step(&mut self, now: Instant, x11: bool, tray_on: bool, tray_up: bool, in_front: bool) -> TrayStep {
+    /// One frame: `settle` the hide waits for the window manager ([`X11_SETTLE`]), `tray_on`
+    /// the tray icon is wanted (and allowed), `tray_up` it shows now, `in_front` the window is
+    /// shown and has the focus.
+    fn step(&mut self, now: Instant, settle: bool, tray_on: bool, tray_up: bool, in_front: bool) -> TrayStep {
         self.frames += 1;
         let waited = now.duration_since(self.since);
         if !tray_on {
             return TrayStep::Show;
         }
         if !self.hidden {
-            if x11 && (self.frames < 2 || waited < X11_SETTLE) {
+            if settle && (self.frames < 2 || waited < X11_SETTLE) {
                 return TrayStep::Wait;
             }
             self.hidden = true;
@@ -172,11 +175,17 @@ impl AppState {
         true
     }
 
+    /// Right after [`Self::start_in_tray`], before the window first shows: kept out of sight
+    /// from the start where the session allows it.
+    pub(crate) fn start_out_of_sight(&mut self) {
+        crate::winctl::start_out_of_sight(self.shell.platform);
+    }
+
     fn poll_tray_start(&mut self) {
-        let x11 = self.shell.platform == Platform::X11;
+        let settle = self.shell.platform == Platform::X11 && !crate::winctl::out_of_sight();
         let (tray_on, tray_up, in_front) = (self.shell.tray.is_some(), self.shell.tray_host, self.in_front());
         let Some(t) = &mut self.shell.tray_start else { return };
-        let step = t.step(Instant::now(), x11, tray_on, tray_up, in_front);
+        let step = t.step(Instant::now(), settle, tray_on, tray_up, in_front);
         let waited = t.since.elapsed();
         match step {
             TrayStep::Wait | TrayStep::Done => {}
@@ -468,7 +477,7 @@ mod tests {
         assert_eq!(t.step(t0, false, true, false, false), TrayStep::Hide);
         assert_eq!(t.step(at(1), false, true, false, false), TrayStep::Wait);
         assert_eq!(t.step(at(4), false, true, true, false), TrayStep::InTray);
-        // X11: once the window manager has taken the window in.
+        // X11 without the window kept out of sight: once the window manager has taken it in.
         let mut t = TrayStart::new(t0);
         assert_eq!(t.step(t0, true, true, true, false), TrayStep::Wait, "eframe maps it at the end of this frame");
         assert_eq!(t.step(t0, true, true, true, false), TrayStep::Wait, "too soon for the window manager");
@@ -494,25 +503,25 @@ mod tests {
     #[test]
     fn a_tray_start_hides_the_window_only_once() {
         let t0 = Instant::now();
-        for x11 in [false, true] {
+        for settle in [false, true] {
             let mut t = TrayStart::new(t0);
             let mut hides = 0;
             // Whatever the tray and the focus do while waiting (Wayland can't say whether the
             // user opened the window from the taskbar), the window is hidden once, at the start.
             for ms in (0..TRAY_WAIT.as_millis() as u64).step_by(100) {
                 let (up, focused) = ((ms / 700) % 2 == 1, (ms / 300) % 2 == 1);
-                match t.step(t0 + Duration::from_millis(ms), x11, true, up, focused) {
+                match t.step(t0 + Duration::from_millis(ms), settle, true, up, focused) {
                     TrayStep::Hide => hides += 1,
                     TrayStep::Wait => {}
                     _ => t = TrayStart { hidden: true, ..TrayStart::new(t0) },
                 }
             }
-            assert_eq!(hides, 1, "x11 {x11}");
+            assert_eq!(hides, 1, "settle {settle}");
         }
     }
 
     /// A `--tray` start in an AppState with a fake tray, past the X11 settling time (tests run
-    /// as X11: hidden on the second frame).
+    /// as X11 and never keep a window out of sight: hidden on the second frame).
     fn tray_start(st: &mut AppState) {
         assert!(st.start_in_tray());
         st.shell.tray_start.as_mut().unwrap().since = Instant::now() - X11_SETTLE;
