@@ -376,6 +376,35 @@ fn removing_an_emulator_hides_found_ones_and_deletes_yours() {
     assert!(cfg.hidden_emulators.contains(&"dolphin".to_string()));
 }
 
+/// An emulator added by hand, removed: its profiles (also one saved under its own id with the
+/// emulator in the entry) and what picked it go; other emulators' settings stay.
+#[test]
+fn removing_an_emulator_clears_what_points_at_it() {
+    let mut cfg = EmulationConfig::default();
+    cfg.emulators.insert("skyemu".into(), Default::default());
+    for key in ["skyemu/default", "mgba/mine"] {
+        cfg.profiles.insert(key.into(), ProfileEntry::default());
+    }
+    cfg.profiles.insert("fast".into(), ProfileEntry { emulator: "skyemu".into(), ..Default::default() });
+    let folder =
+        |emulator: &str| RomFolder { emulator: emulator.into(), profile: "default".into(), ..Default::default() };
+    cfg.rom_folders.insert("f1".into(), folder("skyemu"));
+    cfg.rom_folders.insert("f2".into(), folder("mgba"));
+    for id in ["skyemu", "mgba"] {
+        cfg.emulator_settings.insert(id.into(), Default::default());
+    }
+    lists::remove_emulator(&mut cfg, &emu("skyemu", "SkyEmu", true));
+    assert_eq!(cfg.profiles.keys().collect::<Vec<_>>(), ["mgba/mine"]);
+    assert_eq!((cfg.rom_folders["f1"].emulator.as_str(), cfg.rom_folders["f1"].profile.as_str()), ("", ""));
+    assert_eq!(cfg.rom_folders["f2"], folder("mgba"));
+    assert_eq!(cfg.emulator_settings.keys().collect::<Vec<_>>(), ["mgba"]);
+    // A found one is hidden: its folder pick goes, its Start options stay for Use again.
+    lists::remove_emulator(&mut cfg, &emu("mgba", "mGBA", false));
+    assert_eq!(cfg.rom_folders["f2"].emulator, "");
+    assert!(cfg.emulator_settings.contains_key("mgba"));
+    assert_eq!(cfg.hidden_emulators, ["mgba"]);
+}
+
 /// Settings as the next start reads them (saved and loaded again).
 fn after_restart(cfg: &EmulationConfig) -> EmulationConfig {
     toml::from_str(&toml::to_string(cfg).unwrap()).unwrap()

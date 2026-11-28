@@ -512,12 +512,23 @@ pub(in crate::ui::desktop) fn allow_to_run(st: &mut AppState, e: &Emulator) {
 /// that was found by itself is hidden — also when the user had changed it (the override goes
 /// and the found one stays away), and when the user had added the same program by hand (it
 /// would be listed again as found).
+///
+/// What picked it goes too: a console's choice, a ROM folder's emulator (they then use the
+/// automatic one). A deleted one's Start options go with it; a hidden one keeps them for Use
+/// again. A game's own choice (Edit → Installation) stays, shown as not found there; Play
+/// uses the automatic emulator meanwhile.
 pub(super) fn remove_emulator(cfg: &mut crate::config::EmulationConfig, e: &Emulator) {
     cfg.emulators.remove(&e.id);
-    let prefix = format!("{}/", e.id);
-    cfg.profiles.retain(|k, _| !k.starts_with(&prefix));
+    cfg.profiles.retain(|k, pe| crate::emulation::detect::user_profile_id(k, pe, &e.id).is_none());
     cfg.platform_emulator.retain(|_, v| catalog::split_choice(v).0 != e.id);
+    for f in cfg.rom_folders.values_mut().filter(|f| f.emulator.trim() == e.id) {
+        f.emulator.clear();
+        f.profile.clear();
+    }
     let found = (e.auto || !e.user).then_some(&e.id);
+    if found.is_none() {
+        cfg.emulator_settings.remove(&e.id);
+    }
     for id in found.into_iter().chain(&e.replaces) {
         if !cfg.hidden_emulators.contains(id) {
             cfg.hidden_emulators.push(id.clone());
