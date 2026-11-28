@@ -202,6 +202,7 @@ What's being worked on. There are no dates, and plans can change.
   grouped and searchable, with what you've changed marked and a reset on each
 - edit desktop mode as well as controller mode, including moving and resizing parts of the window
 - make desktop themes that restyle much more of the window: the game tiles, the game panel and the bars
+- rely on a settled theme file format, so themes made in the creator or written by hand keep working after updates
 
 **Better Playnite theme import** comes after it and uses the same groundwork, so imported themes look more like the
 themes you picked and are easier to adjust in the creator afterwards.
@@ -218,6 +219,8 @@ themes you picked and are easier to adjust in the creator afterwards.
 
 - start-up, sleep and wake animations in fullscreen mode, which a theme can bring or you can pick yourself
 - showing what you're playing on Discord when the game or its emulator doesn't already
+- sharing between Lodestar on your PCs at home: install a game another PC has over your home network, wired or
+  Wi-Fi, and bring its saves along
 - and more
 
 Lodestar is actively being improved. Feedback and ideas are welcome and are taken on where they fit the project:
