@@ -155,7 +155,7 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     assert_eq!(ds.copies.len(), 1);
     // The one PS1 uses stands for the row, even though its folder says "backup".
     assert_eq!(c.emus[ds.main].emu.id, "duckstation");
-    assert!(catalog::looks_old(&c.emus[ds.main].emu));
+    assert!(c.emus[ds.main].emu.looks_old());
     // Names: the row's own; a copy says its kind; Ryujinx stays Ryujinx.
     assert_eq!(c.name_of(&c.emus[0].emu), "DuckStation");
     assert_eq!(c.name_of(&c.emus[1].emu), "DuckStation — DuckStation.AppImage");
@@ -168,7 +168,7 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     // Not used anywhere: the one that doesn't look old.
     let mut emus = c.emus.clone();
     emus.swap(0, 1);
-    let g = catalog::group(&emus, &Default::default());
+    let g = catalog::group(emus.iter().map(|c| &c.emu), &Default::default());
     assert_eq!(emus[g[0].main].emu.id, "duckstation-appimage");
 }
 

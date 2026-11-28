@@ -6,6 +6,7 @@
 //! work on helper threads and hand back results the pages keep.
 
 use crate::config::{EmulationConfig, EmulatorEntry, RomFolder};
+pub(crate) use crate::emu_app::{Group, group};
 use crate::emulation::bios::{self, BiosState, BiosStatus};
 use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, Registry};
@@ -45,54 +46,6 @@ pub(crate) struct Catalog {
     pub groups: Vec<Group>,
 }
 
-/// One emulator with its copies (an old AppImage next to the current one, a backup folder): the
-/// same built-in emulator under the same name. Settings lists one row per group.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Group {
-    /// The copy the row stands for: the one a console uses, else the first that doesn't look
-    /// like an old one ("_old", "backup", "test").
-    pub main: usize,
-    pub copies: Vec<usize>,
-}
-
-/// Sort emulators into [`Group`]s. `used`: ids a console starts its games with.
-pub(crate) fn group(emus: &[CatEmu], used: &BTreeSet<String>) -> Vec<Group> {
-    let key = |e: &Emulator| -> (String, String) {
-        if e.def.is_empty() {
-            (format!("custom:{}", e.id), String::new())
-        } else {
-            (e.def.clone(), e.name.trim().to_lowercase())
-        }
-    };
-    let mut keys: Vec<(String, String)> = vec![];
-    let mut members: Vec<Vec<usize>> = vec![];
-    for (i, c) in emus.iter().enumerate() {
-        let k = key(&c.emu);
-        match keys.iter().position(|x| *x == k) {
-            Some(g) => members[g].push(i),
-            None => {
-                keys.push(k);
-                members.push(vec![i]);
-            }
-        }
-    }
-    members
-        .into_iter()
-        .map(|m| {
-            let main = *m
-                .iter()
-                .min_by_key(|&&i| (!used.contains(&emus[i].emu.id), emus[i].emu.blocked, looks_old(&emus[i].emu), i))
-                .expect("a group has members");
-            Group { main, copies: m.into_iter().filter(|&i| i != main).collect() }
-        })
-        .collect()
-}
-
-/// A copy that looks like one kept aside ([`Emulator::looks_old`]).
-pub(crate) fn looks_old(e: &Emulator) -> bool {
-    e.looks_old()
-}
-
 impl Catalog {
     /// Gather everything from `reg` (calls the emulation API; may touch the filesystem).
     pub fn build(reg: Arc<Registry>) -> Catalog {
@@ -126,7 +79,7 @@ impl Catalog {
     fn from_parts_arc(reg: Arc<Registry>, emus: Vec<CatEmu>, auto: BTreeMap<String, (String, String)>) -> Catalog {
         let mut c = Catalog { reg, emus, auto, groups: vec![] };
         let used: BTreeSet<String> = c.covered().iter().filter_map(|p| c.uses(p)).map(|(e, _)| e).collect();
-        c.groups = group(&c.emus, &used);
+        c.groups = group(c.emus.iter().map(|x| &x.emu), &used);
         c
     }
 

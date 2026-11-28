@@ -6,6 +6,7 @@ use crate::app::AppState;
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, Registry};
 use crate::model::{Game, GameId};
+use std::collections::BTreeSet;
 
 /// One "Play with" entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +85,50 @@ pub fn platform_choices(reg: &Registry, platform: &str) -> Vec<PlayWith> {
         });
     }
     out
+}
+
+/// One emulator with its copies (an old AppImage next to the current one, a backup folder): the
+/// same built-in emulator under the same name. Settings lists one row per group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// The copy the row stands for: the one a console uses, else the first that doesn't look
+    /// like an old one ("_old", "backup", "test").
+    pub main: usize,
+    pub copies: Vec<usize>,
+}
+
+/// Sort emulators into [`Group`]s. `used`: ids a console starts its games with.
+pub fn group<'a>(emus: impl IntoIterator<Item = &'a Emulator>, used: &BTreeSet<String>) -> Vec<Group> {
+    let emus: Vec<&Emulator> = emus.into_iter().collect();
+    let key = |e: &Emulator| -> (String, String) {
+        if e.def.is_empty() {
+            (format!("custom:{}", e.id), String::new())
+        } else {
+            (e.def.clone(), e.name.trim().to_lowercase())
+        }
+    };
+    let mut keys: Vec<(String, String)> = vec![];
+    let mut members: Vec<Vec<usize>> = vec![];
+    for (i, e) in emus.iter().enumerate() {
+        let k = key(e);
+        match keys.iter().position(|x| *x == k) {
+            Some(g) => members[g].push(i),
+            None => {
+                keys.push(k);
+                members.push(vec![i]);
+            }
+        }
+    }
+    members
+        .into_iter()
+        .map(|m| {
+            let main = *m
+                .iter()
+                .min_by_key(|&&i| (!used.contains(&emus[i].id), emus[i].blocked, emus[i].looks_old(), i))
+                .expect("a group has members");
+            Group { main, copies: m.into_iter().filter(|&i| i != main).collect() }
+        })
+        .collect()
 }
 
 /// The emulators + profiles that can start this game, the one Play uses now first marked.
