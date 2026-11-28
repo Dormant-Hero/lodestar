@@ -527,6 +527,8 @@ impl AppState {
             Ok(v) => {
                 self.update.went_back = Some(v.to_string());
                 self.update.latest = None;
+                // "Lodestar … is available" would offer what can't be installed before the restart.
+                self.toasts.retain(|t| t.action != Some(ToastAction::Update));
                 // The daily check stays quiet about the version just left; a check the user asks
                 // for still offers it.
                 self.config.skipped_update = Some(update::current().to_string());
@@ -799,6 +801,18 @@ mod tests {
         st.restart_after_update();
         assert_eq!(update::take_restart(), Some(target));
         assert!(st.quitting());
+    }
+
+    #[test]
+    fn going_back_takes_the_update_toast_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = with_kept(dir.path(), "0.1.0");
+        st.update.latest = Some(fake_state("99.0.0").unwrap().0);
+        st.update_found_toast();
+        st.notify("Something else");
+        assert_eq!(texts(&st), ["Lodestar 99.0.0 is available", "Something else"]);
+        st.go_back();
+        assert_eq!(texts(&st), ["Something else"]);
     }
 
     #[test]
