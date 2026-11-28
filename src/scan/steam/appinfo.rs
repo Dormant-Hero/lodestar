@@ -79,6 +79,17 @@ pub struct AppInfo {
     pub deck: Option<crate::model::DeckRating>,
     /// "1" / "1+" / "2+" from the store categories (single-player, multiplayer, co-op …).
     pub players: Option<String>,
+    /// `config/app_mappings`: the Steam runtime the app runs in, per platform and branch.
+    pub app_mappings: Vec<AppMapping>,
+}
+
+/// One `config/app_mappings/<n>` entry: on `platform` ("linux"), branch `branch` ("default",
+/// "testing" …; "" = any) runs in the compat tool `tool` ("SteamLinuxRuntime_sniper").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppMapping {
+    pub platform: String,
+    pub tool: String,
+    pub branch: String,
 }
 
 /// Steam store genre id -> name. Content descriptors (71–74) are mapped but not used as genres.
@@ -558,6 +569,14 @@ pub fn extract(appid: u32, root: &Vdf) -> AppInfo {
             info.publisher = non_empty(ext.get_str("publisher"));
         }
     }
+    if let Some(maps) = app.path(&["config", "app_mappings"]) {
+        for (_, m) in maps.entries() {
+            let f = |k: &str| m.get_str(k).unwrap_or("").trim().to_string();
+            if !f("tool").is_empty() {
+                info.app_mappings.push(AppMapping { platform: f("platform"), tool: f("tool"), branch: f("branch") });
+            }
+        }
+    }
     if let Some(launch) = app.path(&["config", "launch"]) {
         for (_, e) in launch.entries() {
             let cfg = e.get("config");
@@ -872,6 +891,66 @@ mod tests {
         for n in 0..full.len() {
             let p = write(dir.path(), &full[..n]);
             let _ = read(&p, &wanted);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod mapping_tests {
+    use super::testgen::*;
+    use super::*;
+
+    /// RetroArch's `config/app_mappings` (from its appinfo, 28 Nov 2026).
+    pub(crate) fn retroarch_config() -> N {
+        let m = |n: &'static str, tool: &str, branch: &str| {
+            N::O(n, vec![s("platform", "linux"), s("tool", tool), s("branch", branch)])
+        };
+        N::O(
+            "config",
+            vec![
+                s("installdir", "RetroArch"),
+                N::O(
+                    "app_mappings",
+                    vec![
+                        m("1", "steamrt4-any", "nightly"),
+                        m("2", "SteamLinuxRuntime_4", "testing"),
+                        m("3", "SteamLinuxRuntime_sniper", "default"),
+                    ],
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn reads_runtime_mappings_from_the_binary_cache() {
+        for layout in ["v29", "shards"] {
+            let dir = tempfile::tempdir().unwrap();
+            let apps = vec![
+                (1_118_310, vec![common("RetroArch", "Application", "windows,macos,linux"), retroarch_config()]),
+                (20, vec![common("No Mappings", "Game", "linux")]),
+            ];
+            if layout == "v29" {
+                std::fs::create_dir_all(dir.path().join("appcache")).unwrap();
+                std::fs::write(dir.path().join("appcache/appinfo.vdf"), build(apps, true)).unwrap();
+            } else {
+                write_shards(&dir.path().join("appcache/appinfo"), apps);
+            }
+            let m = read_root(dir.path(), &[1_118_310, 20].into()).unwrap();
+            let maps: Vec<(&str, &str, &str)> = m[&1_118_310]
+                .app_mappings
+                .iter()
+                .map(|a| (a.platform.as_str(), a.tool.as_str(), a.branch.as_str()))
+                .collect();
+            assert_eq!(
+                maps,
+                [
+                    ("linux", "steamrt4-any", "nightly"),
+                    ("linux", "SteamLinuxRuntime_4", "testing"),
+                    ("linux", "SteamLinuxRuntime_sniper", "default")
+                ],
+                "{layout}"
+            );
+            assert!(m[&20].app_mappings.is_empty(), "{layout}");
         }
     }
 }

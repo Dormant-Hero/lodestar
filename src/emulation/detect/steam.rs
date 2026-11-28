@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::emulation::defs::SteamApp;
-use crate::scan::steam::{find_roots, tools::find_manifest};
+use crate::scan::steam::runtime::{self, Want};
+use crate::scan::steam::{appinfo, compat_tools, find_roots, tools::find_manifest};
 
 /// Does the file start with the ELF magic (a Linux program)?
 fn is_elf(p: &Path) -> bool {
@@ -17,18 +18,39 @@ fn is_elf(p: &Path) -> bool {
 pub(super) fn installs(ctx: &crate::scan::ScanContext, app: &SteamApp) -> Vec<InstallKind> {
     let mut out: Vec<InstallKind> = vec![];
     for root in find_roots(ctx) {
-        let Some(install) = find_manifest(&root.path, app.appid).and_then(|m| m.install_path()) else { continue };
+        let Some(manifest) = find_manifest(&root.path, app.appid) else { continue };
+        let Some(install) = manifest.install_path() else { continue };
         let exe = install.join(app.linux_exe);
         if !(is_elf(&exe) && install.join(app.script).is_file()) {
             log::debug!("emulation: Steam app {} at {} isn't complete; skipped", app.appid, install.display());
             continue;
         }
-        let kind = InstallKind::Steam { path: exe, appid: app.appid };
+        let run = runtime(&root.path, app, &manifest.beta_key);
+        let kind = InstallKind::Steam { path: exe, appid: app.appid, root: root.path.clone(), run };
         if !out.contains(&kind) {
             out.push(kind);
         }
     }
     out
+}
+
+/// The runtime Steam starts `app` in on the installed `branch` (see [`runtime::resolve`]).
+fn runtime(root: &Path, app: &SteamApp, branch: &str) -> SteamRun {
+    let wanted: std::collections::HashSet<u32> = [app.appid].into();
+    let mappings = match appinfo::read_root(root, &wanted) {
+        Ok(mut infos) => infos.remove(&app.appid).map(|i| i.app_mappings).unwrap_or_default(),
+        Err(e) => {
+            log::info!("emulation: Steam's app cache: {e:#}; {} for app {}", app.default_tool, app.appid);
+            vec![]
+        }
+    };
+    // Only the app's own entry: key 0 is the default for Windows games.
+    let user = compat_tools(root).remove(&app.appid);
+    let want = Want { branch, mappings: &mappings, user: user.as_deref(), default_tool: app.default_tool };
+    runtime::resolve(root, &want).unwrap_or_else(|why| {
+        log::warn!("emulation: Steam app {} {}", app.appid, why.describe());
+        SteamRun::Unusable
+    })
 }
 
 /// Steam's installs of every built-in emulator Steam sells.

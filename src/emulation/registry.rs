@@ -870,6 +870,12 @@ pub fn build(
         };
         return Ok(LaunchSpec::Command { program, args, cwd, env: vec![] });
     }
+    if let Some(steam) = steam_start(&emu.kind) {
+        if !profile.cwd.trim().is_empty() {
+            log::debug!("emulation: {} starts in its install folder, not {:?}", emu.name, profile.cwd);
+        }
+        return Ok(steam.with(args));
+    }
     let cwd = match profile.cwd.trim() {
         // Like Playnite ({EmulatorDir}): the emulator's own folder, so portable set-ups that look
         // for their files in the folder they're started from (mGBA's portable.ini) keep working.
@@ -889,12 +895,54 @@ pub fn build(
             a.extend(args);
             ("flatpak".to_string(), a)
         }
-        // Steam's RetroArch: its program, as for now.
+        // Steam's install without a runtime: its program, as before.
         InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             (s(path), args)
         }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
+}
+
+/// How Steam's install of an emulator starts, the way Steam starts it: its launch script
+/// (`retroarch.sh`) in the runtime it runs in, from its install folder — the script runs
+/// `./retroarch` and adds that folder to the library path, and RetroArch finds its Steam helper
+/// (`mist`) there. The working folder is always the install folder, whatever the profile says.
+struct SteamStart {
+    program: String,
+    /// The words before the emulator's arguments (`--`, the script).
+    lead: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl SteamStart {
+    fn with(self, args: Vec<String>) -> LaunchSpec {
+        let mut all = self.lead;
+        all.extend(args);
+        LaunchSpec::Command { program: self.program, args: all, cwd: Some(self.cwd), env: self.env }
+    }
+}
+
+/// [`SteamStart`] for a Steam install with a runtime (None: not Steam's, or no runtime found).
+fn steam_start(kind: &InstallKind) -> Option<SteamStart> {
+    let InstallKind::Steam { path, appid, root, run } = kind else { return None };
+    let app = super::defs::all().iter().filter_map(|d| d.steam).find(|a| a.appid == *appid)?;
+    let install = path.parent()?.to_path_buf();
+    let script = s_of(&install.join(app.script));
+    let (program, lead) = match run {
+        detect::SteamRun::Container { run, .. } => (s_of(run), vec!["--".to_string(), script]),
+        detect::SteamRun::Scout { run_sh } => (s_of(run_sh), vec![script]),
+        detect::SteamRun::Unusable => return None,
+    };
+    let id = appid.to_string();
+    let env = vec![
+        ("SteamAppId".to_string(), id.clone()),
+        ("SteamGameId".to_string(), id.clone()),
+        ("STEAM_COMPAT_APP_ID".to_string(), id),
+        ("STEAM_COMPAT_INSTALL_PATH".to_string(), s_of(&install)),
+        ("STEAM_COMPAT_CLIENT_INSTALL_PATH".to_string(), s_of(root)),
+    ];
+    Some(SteamStart { program, lead, cwd: install, env })
 }
 
 fn s_of(p: &Path) -> String {
@@ -1071,6 +1119,9 @@ pub fn spec_windowed(game: &Game, e: &EmuRef) -> Option<LaunchSpec> {
 /// install). RetroArch opens its menu.
 pub fn open_spec(emu: &Emulator) -> LaunchSpec {
     let extra: Vec<String> = if emu.def == "retroarch" { vec!["--menu".into()] } else { vec![] };
+    if let Some(steam) = steam_start(&emu.kind) {
+        return steam.with(extra);
+    }
     let (program, args) = match &emu.kind {
         InstallKind::Flatpak { app_id } => {
             let mut a = vec!["run".to_string(), app_id.clone()];
@@ -1171,4 +1222,4 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -248,7 +248,7 @@ fn retroarch(cores: &[&str]) -> Emulator {
     }
 }
 
-fn reg_of(emulators: Vec<Emulator>) -> Registry {
+pub(crate) fn reg_of(emulators: Vec<Emulator>) -> Registry {
     Registry { emulators, config: EmulationConfig::default(), home: "/home/u".into() }
 }
 
@@ -775,4 +775,96 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
     let (e, _) = choose(&reg, "sony_playstation", Path::new("/r/crash.chd"), Some("duckstation"), None, None).unwrap();
     assert_eq!(e.id, "duckstation");
     assert!(reg.emulators[0].looks_old() && !reg.emulators[1].looks_old());
+}
+
+pub(crate) const STEAM_RA: &str = "/l/steamapps/common/RetroArch";
+pub(crate) const SNIPER_RUN: &str = "/l/steamapps/common/SteamLinuxRuntime_sniper/run";
+
+/// Steam's RetroArch with the snes9x core, starting with `run`.
+pub(crate) fn steam_retroarch(run: detect::SteamRun) -> Emulator {
+    let kind = InstallKind::Steam {
+        path: format!("{STEAM_RA}/retroarch").into(),
+        appid: 1_118_310,
+        root: "/home/u/.local/share/Steam".into(),
+        run,
+    };
+    Emulator {
+        cores: vec![format!("{STEAM_RA}/cores/snes9x_libretro.so").into()],
+        ..emu("retroarch-steam", "retroarch", kind)
+    }
+}
+
+pub(crate) fn sniper() -> detect::SteamRun {
+    detect::SteamRun::Container { run: SNIPER_RUN.into(), label: "Steam Linux Runtime 3.0" }
+}
+
+/// What Steam's RetroArch starts with: Steam's own variables.
+fn steam_env() -> Vec<(String, String)> {
+    crate::test_support::ev(&[
+        ("SteamAppId", "1118310"),
+        ("SteamGameId", "1118310"),
+        ("STEAM_COMPAT_APP_ID", "1118310"),
+        ("STEAM_COMPAT_INSTALL_PATH", STEAM_RA),
+        ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "/home/u/.local/share/Steam"),
+    ])
+}
+
+fn snes(rom: &str) -> EmuRef {
+    EmuRef { platform: "nintendo_super_nes".into(), rom: rom.into(), ..Default::default() }
+}
+
+#[test]
+fn steams_retroarch_starts_in_its_runtime_from_its_folder() {
+    let rom = "/home/u/ROMs/snes/It's a Game (USA).sfc";
+    let core = format!("{STEAM_RA}/cores/snes9x_libretro.so");
+    let script = format!("{STEAM_RA}/retroarch.sh");
+    let spec = |emu: &Emulator, p: &Profile| build_spec_opts(&reg_of(vec![emu.clone()]), emu, p, &snes(rom), true);
+    let ra = steam_retroarch(sniper());
+    let reg = reg_of(vec![ra.clone()]);
+    let (e, p) = choose(&reg, "nintendo_super_nes", Path::new(rom), None, None, None).unwrap();
+    assert_eq!(
+        spec(&e, &p),
+        Some(LaunchSpec::Command {
+            program: SNIPER_RUN.into(),
+            args: sv(&["--", &script, "-f", "-L", &core, rom]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        })
+    );
+    // Scout: its run.sh, no "--".
+    let scout = "/l/steamapps/common/SteamLinuxRuntime/steam-runtime/run.sh";
+    let e2 = steam_retroarch(detect::SteamRun::Scout { run_sh: scout.into() });
+    assert_eq!(
+        spec(&e2, &p),
+        Some(LaunchSpec::Command {
+            program: scout.into(),
+            args: sv(&[&script, "-f", "-L", &core, rom]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        })
+    );
+    // Opening it: its menu, the same way.
+    assert_eq!(
+        open_spec(&ra),
+        LaunchSpec::Command {
+            program: SNIPER_RUN.into(),
+            args: sv(&["--", &script, "--menu"]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        }
+    );
+    // A profile's working folder can't move it: the script starts ./retroarch.
+    let mut p2 = p.clone();
+    p2.cwd = "/x".into();
+    let Some(LaunchSpec::Command { cwd, .. }) = spec(&e, &p2) else { panic!() };
+    assert_eq!(cwd.as_deref(), Some(Path::new(STEAM_RA)));
+    // Regression guard: a profile with its own program runs just that, as before.
+    let mut own = p.clone();
+    own.program = Some("/opt/ra-test/retroarch".into());
+    let Some(LaunchSpec::Command { program, args, env, .. }) = spec(&e, &own) else { panic!() };
+    assert_eq!((program.as_str(), args[0].as_str(), env.len()), ("/opt/ra-test/retroarch", "-f", 0));
+    // No runtime found: its program, as before.
+    let bare = steam_retroarch(detect::SteamRun::Unusable);
+    let Some(LaunchSpec::Command { program, env, .. }) = spec(&bare, &p) else { panic!() };
+    assert_eq!((program, env.len()), (format!("{STEAM_RA}/retroarch"), 0));
 }

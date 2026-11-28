@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{EmulationConfig, EmulatorEntry, ProfileEntry};
+use crate::scan::steam::runtime::tests::{SCOUT_ID, SLR4, SNIPER, install_tool, manifest as steam_manifest};
 use crate::test_support::{write_exe, write_file};
 use std::path::Path;
 
@@ -128,9 +129,11 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     assert_eq!(names, ["mgba_libretro.so", "snes9x_libretro.so"], "the Flatpak only sees its own cores");
     let steam_ra = by("retroarch-steam");
     assert_eq!(steam_ra.how, "Steam");
-    assert_eq!(
-        steam_ra.kind,
-        InstallKind::Steam { path: lib2.join("steamapps/common/RetroArch/retroarch"), appid: 1_118_310 }
+    assert!(
+        matches!(&steam_ra.kind, InstallKind::Steam { path, appid: 1_118_310, .. }
+            if *path == lib2.join("steamapps/common/RetroArch/retroarch")),
+        "{:?}",
+        steam_ra.kind
     );
     assert_eq!(steam_ra.kind_label(), "Steam");
     assert_eq!(steam_ra.label(), "RetroArch — Steam");
@@ -144,16 +147,6 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
 
 /// The start of a real 64-bit Linux program (ELF magic, class, byte order, version).
 pub(crate) const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
-
-/// A Steam app's manifest in library `lib` (installed: StateFlags 4).
-pub(crate) fn steam_manifest(lib: &Path, appid: u32, installdir: &str) {
-    write_file(
-        &lib.join(format!("steamapps/appmanifest_{appid}.acf")),
-        format!(
-            "\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"installdir\"\t\t\"{installdir}\"\n\t\"StateFlags\"\t\t\"4\"\n}}\n"
-        ),
-    );
-}
 
 /// Steam's Linux RetroArch in library `lib`, in `steamapps/common/<dir>`: its program.
 pub(crate) fn steam_retroarch_in(lib: &Path, dir: &str) -> std::path::PathBuf {
@@ -193,10 +186,104 @@ fn finds_steams_retroarch_in_every_steam_and_library() {
     let b = steam_retroarch_in(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"), "RetroArch");
     let c = steam_retroarch_in(&home.join("snap/steam/common/.local/share/Steam"), "RetroArch");
     let found = detect_with(&ctx, &roots);
-    let steam: Vec<(&str, &InstallKind)> =
-        found.iter().filter(|e| e.kind_label() == "Steam").map(|e| (e.id.as_str(), &e.kind)).collect();
-    let k = |p: &Path| InstallKind::Steam { path: p.canonicalize().unwrap(), appid: 1_118_310 };
-    assert_eq!(steam, [("retroarch", &k(&a)), ("retroarch-steam", &k(&b)), ("retroarch-steam-2", &k(&c))]);
+    let steam: Vec<(&str, &Path, &Path)> = found
+        .iter()
+        .filter_map(|e| match &e.kind {
+            InstallKind::Steam { path, root, .. } => Some((e.id.as_str(), path.as_path(), root.as_path())),
+            _ => None,
+        })
+        .collect();
+    let c_ = |p: &Path| p.canonicalize().unwrap();
+    let (r1, r2, r3) = (
+        c_(&native),
+        c_(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")),
+        c_(&home.join("snap/steam/common/.local/share/Steam")),
+    );
+    assert_eq!(
+        steam,
+        [
+            ("retroarch", c_(&a).as_path(), r1.as_path()),
+            ("retroarch-steam", c_(&b).as_path(), r2.as_path()),
+            ("retroarch-steam-2", c_(&c).as_path(), r3.as_path())
+        ]
+    );
+}
+
+/// The Steam kind's runtime of `found`'s only Steam install.
+fn steam_run(found: &[Emulator]) -> SteamRun {
+    let runs: Vec<&SteamRun> = found
+        .iter()
+        .filter_map(|e| match &e.kind {
+            InstallKind::Steam { run, .. } => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{found:?}");
+    runs[0].clone()
+}
+
+#[test]
+fn steams_retroarch_runs_in_the_runtime_steam_picks() {
+    let (t, roots, ctx) = machine();
+    let steam = roots.home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+    write_file(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            steam.display(),
+            lib2.display()
+        ),
+    );
+    steam_retroarch_in(&steam, "RetroArch");
+    let detect = || {
+        invalidate();
+        steam_run(&detect_with(&ctx, &roots))
+    };
+    // No runtime installed yet, Steam's app cache unreadable.
+    assert_eq!(detect(), SteamRun::Unusable);
+    // Sniper in the other library: the default when the app cache can't say.
+    let sniper = install_tool(&lib2, SNIPER, "SteamLinuxRuntime_sniper");
+    let four = install_tool(&lib2, SLR4, "SteamLinuxRuntime_4");
+    assert_eq!(detect(), SteamRun::Container { run: sniper.clone(), label: "Steam Linux Runtime 3.0" });
+    // The app cache maps the testing branch to 4.0; the manifest says testing is installed.
+    use crate::scan::steam::appinfo::testgen::{build, common};
+    std::fs::create_dir_all(steam.join("appcache")).unwrap();
+    let info = vec![(
+        1_118_310,
+        vec![
+            common("RetroArch", "Application", "linux"),
+            crate::scan::steam::appinfo::mapping_tests::retroarch_config(),
+        ],
+    )];
+    std::fs::write(steam.join("appcache/appinfo.vdf"), build(info, true)).unwrap();
+    write_file(
+        &steam.join("steamapps/appmanifest_1118310.acf"),
+        "\"AppState\" { \"appid\" \"1118310\" \"installdir\" \"RetroArch\" \"StateFlags\" \"4\" \"MountedConfig\" { \"BetaKey\" \"testing\" } }",
+    );
+    assert_eq!(detect(), SteamRun::Container { run: four, label: "Steam Linux Runtime 4.0" });
+    // The global Proton default (key 0) is for Windows games: the Linux build runs as mapped.
+    let mapping = |entries: &str| {
+        write_file(
+            &steam.join("config/config.vdf"),
+            format!(
+                "\"InstallConfigStore\" {{ \"Software\" {{ \"Valve\" {{ \"Steam\" {{ \"CompatToolMapping\" {{ {entries} }} }} }} }} }}"
+            ),
+        )
+    };
+    mapping("\"0\" { \"name\" \"proton_experimental\" \"priority\" \"75\" }");
+    write_file(
+        &steam.join("steamapps/appmanifest_1118310.acf"),
+        "\"AppState\" { \"appid\" \"1118310\" \"installdir\" \"RetroArch\" \"StateFlags\" \"4\" }",
+    );
+    assert_eq!(detect(), SteamRun::Container { run: sniper, label: "Steam Linux Runtime 3.0" });
+    // The user's own pick for RetroArch wins.
+    let scout = install_tool(&steam, SCOUT_ID, "SteamLinuxRuntime");
+    mapping(
+        "\"0\" { \"name\" \"proton_experimental\" } \"1118310\" { \"name\" \"steamlinuxruntime\" \"priority\" \"250\" }",
+    );
+    assert_eq!(detect(), SteamRun::Scout { run_sh: scout });
 }
 
 #[test]
@@ -226,7 +313,8 @@ fn an_incomplete_steam_install_is_left_out() {
 fn steams_retroarch_stays_steams_after_a_change() {
     let (_t, roots, mut ctx) = machine();
     let bin = steam_retroarch_fixture(&roots.home);
-    let steam = InstallKind::Steam { path: bin.clone(), appid: 1_118_310 };
+    let steam = detect_with(&ctx, &roots).into_iter().find(|e| e.id == "retroarch").unwrap().kind;
+    assert!(matches!(steam, InstallKind::Steam { .. }));
     let entry = |kind: &str, path: &Path| EmulatorEntry {
         kind: kind.into(),
         path: path.to_path_buf(),
@@ -621,8 +709,18 @@ fn emulator_kind_labels() {
     assert_eq!(changed.kind_label(), "AppImage");
     // Steam's install is Steam whatever `how` says (changed by the user, its files beside it).
     for how in ["Steam", "Changed by you", "Added by you · portable"] {
-        let steam =
-            mk("duckstation-steam", InstallKind::Steam { path: "/l/D/duckstation".into(), appid: 7 }, false, true, how);
+        let steam = mk(
+            "duckstation-steam",
+            InstallKind::Steam {
+                path: "/l/D/duckstation".into(),
+                appid: 7,
+                root: "/l".into(),
+                run: SteamRun::Unusable,
+            },
+            false,
+            true,
+            how,
+        );
         assert_eq!(steam.kind_label(), "Steam", "{how}");
     }
     // A plain program whose `how` starts with "Steam" is no longer taken for Steam's.

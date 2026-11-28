@@ -32,6 +32,7 @@
 
 use super::defs::{self, EmulatorDef};
 use crate::config::{EmulationConfig, EmulatorEntry, ProfileEntry};
+pub use crate::scan::steam::runtime::SteamRun;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -55,10 +56,13 @@ pub enum InstallKind {
         path: PathBuf,
     },
     /// Installed by Steam (its RetroArch): `path` is the program in the install folder,
-    /// `appid` the Steam app.
+    /// `appid` the Steam app, `root` the Steam it came from, `run` the runtime it starts in
+    /// (found at detection: starting it doesn't look at the disk).
     Steam {
         path: PathBuf,
         appid: u32,
+        root: PathBuf,
+        run: SteamRun,
     },
 }
 
