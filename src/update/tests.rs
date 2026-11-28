@@ -385,7 +385,7 @@ fn ready_to_replace() -> (tempfile::TempDir, PathBuf, PathBuf, Vec<u8>, Vec<u8>)
 
 #[test]
 fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
-    for stop in 0.. {
+    for stop in 0..10 {
         let (dir, target, download, old, new) = ready_to_replace();
         let mut steps = 0;
         let done = replace_steps(&target, &download, &current(), &mut || {
@@ -400,13 +400,45 @@ fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
             assert_eq!(std::fs::read(kept_path(&target, &current())).unwrap(), old, "stopped before step {}", stop + 1);
         }
         if done.is_ok() {
-            assert!(stop >= 3, "every step was cut short once");
+            assert_eq!((stop, steps), (4, 4), "each of the 4 steps was cut short once");
             assert_eq!(
                 names(dir.path()),
                 ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]
             );
-            break;
+            return;
         }
+    }
+    panic!("the update never finished");
+}
+
+#[test]
+fn a_stale_file_under_the_running_versions_kept_name_makes_way_for_the_link() {
+    use std::os::unix::fs::MetadataExt;
+    for finish in [false, true] {
+        let (dir, target, download, old, new) = ready_to_replace();
+        // Left from an earlier update to this same version.
+        let (stale, _) = keep(&target, &current().to_string(), 9);
+        if finish {
+            replace(&target, &download, &current()).unwrap();
+            assert!(std::fs::read(&target).unwrap() == new, "the new version is in place");
+            assert!(std::fs::read(&stale).unwrap() == old, "the running version is kept");
+            assert_eq!(
+                names(dir.path()),
+                ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]
+            );
+            continue;
+        }
+        // Stopped right after the link: the AppImage is still this version and the kept name is a
+        // second name for it (the update didn't fall back to renaming it away).
+        let mut steps = 0;
+        let stopped = replace_steps(&target, &download, &current(), &mut || {
+            steps += 1;
+            steps <= 2
+        });
+        assert!(stopped.is_err());
+        assert!(std::fs::read(&target).unwrap() == old, "the update fell back to renaming");
+        let (linked, kept_now) = (std::fs::metadata(&target).unwrap(), std::fs::metadata(&stale).unwrap());
+        assert_eq!((linked.nlink(), linked.ino()), (2, kept_now.ino()));
     }
 }
 
@@ -637,4 +669,26 @@ fn an_appimage_in_a_read_only_folder_is_found_but_not_updated() {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(got, Install::AppImage { writable: false, .. }), "{got:?}");
     assert!(!got.can_update());
+}
+
+#[test]
+fn a_restart_comes_back_as_the_window_is_now() {
+    let appimage = PathBuf::from("/home/u/Applications/Lodestar.AppImage");
+    // Started at login hidden in the tray and in controller mode, now in desktop mode.
+    let login = LaunchOptions { force_mode: Some(Mode::Controller), in_tray: true, ..Default::default() };
+    let desktop = Restart { appimage: appimage.clone(), mode: Mode::Desktop, windowed: false };
+    assert_eq!(restart_args(&desktop, &login, None), ["--desktop"]);
+    // A plain start that went over to controller mode in a window.
+    let controller = Restart { appimage, mode: Mode::Controller, windowed: true };
+    assert_eq!(restart_args(&controller, &LaunchOptions::default(), None), ["--controller", "--windowed"]);
+    // `--windowed` follows the window: fullscreen turned on since then drops it.
+    let windowed = LaunchOptions { windowed: true, ..Default::default() };
+    let fullscreen = Restart { windowed: false, ..controller.clone() };
+    assert_eq!(restart_args(&fullscreen, &windowed, None), ["--controller"]);
+    // `--no-scan` and `--size` stay.
+    let test_run = LaunchOptions { no_scan: true, in_tray: true, ..Default::default() };
+    assert_eq!(
+        restart_args(&desktop, &test_run, Some([1480.0, 900.0])),
+        ["--desktop", "--no-scan", "--size", "1480x900"]
+    );
 }

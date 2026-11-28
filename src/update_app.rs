@@ -356,15 +356,7 @@ impl AppState {
         if by != Check::Auto {
             self.update.note = None;
         }
-        if let Some(v) = self.update.went_back.as_deref() {
-            // Nothing installs over the version put back before the restart (start_update), so a
-            // newer version found now couldn't be installed. The automatic check waits too.
-            let text = format!("Lodestar {v} is back in place. Updates are offered again once you restart Lodestar.");
-            match by {
-                Check::Settings => self.update.note = Some(text),
-                Check::Menu => self.notify(text),
-                Check::Auto => {}
-            }
+        if self.waiting_for_restart(by) {
             return;
         }
         if self.update.fake {
@@ -385,11 +377,29 @@ impl AppState {
         }
     }
 
+    /// After going back, a check goes nowhere: nothing installs over the version put back
+    /// before the restart (start_update), so a newer version found now couldn't be installed.
+    /// A check the user asked for says so; the automatic one waits quietly.
+    fn waiting_for_restart(&mut self, by: Check) -> bool {
+        let Some(v) = self.update.went_back.as_deref() else { return false };
+        let text = format!("Lodestar {v} is back in place. Updates are offered again once you restart Lodestar.");
+        match by {
+            Check::Settings => self.update.note = Some(text),
+            Check::Menu => self.notify(text),
+            Check::Auto => {}
+        }
+        true
+    }
+
     fn update_checked(&mut self, by: Check, at: i64, result: Result<Release, CheckErr>) {
+        self.update.checking = false;
+        self.update.bump();
+        // An answer to a check that was on its way when the user went back.
+        if self.waiting_for_restart(by) {
+            return;
+        }
         let skipped = self.config.skipped_update.clone();
         let u = &mut self.update;
-        u.checking = false;
-        u.bump();
         let current = update::current();
         let mut told = None;
         match result {
@@ -549,8 +559,8 @@ impl AppState {
         }
     }
 
-    /// "Restart now": quit, then start the AppImage again with the same arguments (main.rs),
-    /// after an update or a go-back put another version in place.
+    /// "Restart now": quit, then start the AppImage again in the mode the window is in now
+    /// (main.rs), after an update or a go-back put another version in place.
     pub fn restart_after_update(&mut self) {
         if !self.update.ready() && self.update.went_back.is_none() {
             return;
@@ -560,7 +570,7 @@ impl AppState {
             self.notify("Restart skipped (screenshot run)");
             return;
         }
-        update::request_restart(&path);
+        update::request_restart(update::Restart { appimage: path, mode: self.mode, windowed: self.force_windowed });
         self.quit();
     }
 
@@ -808,9 +818,13 @@ mod tests {
         st.go_back();
         assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
         assert!(older.exists());
-        // Restart now starts the AppImage, which is now the version gone back to.
+        // Restart now starts the AppImage, which is now the version gone back to, in the mode
+        // the window is in now.
+        st.mode = Mode::Controller;
+        st.force_windowed = false;
         st.restart_after_update();
-        assert_eq!(update::take_restart(), Some(target));
+        let restart = update::Restart { appimage: target, mode: Mode::Controller, windowed: false };
+        assert_eq!(update::take_restart(), Some(restart));
         assert!(st.quitting());
     }
 
@@ -864,6 +878,31 @@ mod tests {
         assert_eq!(*asked.lock(), 0, "nobody was asked");
         assert!(st.update.latest.is_none() && !st.update.checking);
         assert_eq!(texts(&st), [said]);
+    }
+
+    #[test]
+    fn a_check_on_its_way_when_going_back_offers_nothing() {
+        let said = "Lodestar 0.1.0 is back in place. Updates are offered again once you restart Lodestar.";
+        for by in [Check::Auto, Check::Menu, Check::Settings] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut st, _) = with_kept(dir.path(), "0.1.0");
+            st.update.record = dir.path().join("update-check.json");
+            // The check was asked before going back; its answer comes in after it.
+            st.update.checking = true;
+            st.go_back();
+            let found = fake_state("99.0.0").unwrap().0;
+            st.update.tx.send(Msg::Checked { by, at: 1, result: Ok(found) }).unwrap();
+            st.poll_updates();
+            assert!(!st.update.checking);
+            assert!(st.update.latest.is_none() && !st.update.show_notes, "{by:?}: an update offered");
+            assert!(!dir.path().join("update-check.json").exists(), "{by:?}: the answer was recorded");
+            let toasts = texts(&st);
+            match by {
+                Check::Auto => assert!(toasts.is_empty() && st.update.note.is_none(), "{toasts:?}"),
+                Check::Menu => assert_eq!(toasts, [said]),
+                Check::Settings => assert_eq!(st.update.note.as_deref(), Some(said)),
+            }
+        }
     }
 
     #[test]

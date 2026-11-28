@@ -19,9 +19,9 @@
 //! * While such a window is open the main window waits behind a light veil that says so and
 //!   brings the window back on a click, as Playnite's dialogs do: the dialogs keep their
 //!   one-at-a-time assumptions (an Edit window never sees its game changed under it).
-//! * Hidden to the tray: the windows go with the main window and come back with it (their state
-//!   is kept). Controller mode closes Settings and hides the others until desktop mode is back.
-//!   Quitting saves their sizes.
+//! * Hidden to the tray: the windows go with the main window and come back with it, a pass
+//!   later (their state is kept). Controller mode closes Settings and hides the others until
+//!   desktop mode is back. Quitting saves their sizes.
 //! * Controller input: Lodestar counts as focused when any of its windows has the focus
 //!   (input/gate.rs `lodestar_focus`).
 
@@ -321,7 +321,15 @@ impl DesktopUi {
         }
         // New, or back after a frame without it (tray, controller mode, re-open): from the last
         // size and position.
-        if s.builder.is_none() || s.shown_pass.is_none_or(|p| p + 1 < pass) {
+        let new = s.builder.is_none() || s.shown_pass.is_none_or(|p| p + 1 < pass);
+        if new && st.shell.shown_in_pass == Some(pass) {
+            // Back from the tray in this pass: eframe may run it outside its event loop (the
+            // main window was still out of sight when it began), where it can't make a window
+            // and panics. The window opens in the next pass.
+            ctx.request_repaint();
+            return None;
+        }
+        if new {
             let b = self.own_builder(ctx, st, win);
             self.own.slots.get_mut(&win).expect("slot").builder = Some(b);
         }
@@ -620,5 +628,56 @@ mod tests {
         let old: crate::config::Config = toml::from_str("[desktop]\nview = \"grid\"\n").unwrap();
         assert!(old.desktop.own_windows);
         assert!(old.desktop.windows.is_empty());
+    }
+
+    #[test]
+    fn a_dialog_window_waits_for_the_pass_after_the_window_comes_back() {
+        use std::cell::{Cell, RefCell};
+        thread_local! {
+            static OUT_OF_LOOP: Cell<bool> = const { Cell::new(false) };
+            static MADE: RefCell<Vec<ViewportId>> = const { RefCell::new(Vec::new()) };
+        }
+        // Like eframe: a window can only be made from inside its event loop, and without one the
+        // dialog is never drawn (which egui then reports with a panic).
+        egui::Context::set_immediate_viewport_renderer(|ctx, viewport| {
+            let id = viewport.ids.this;
+            if !MADE.with_borrow(|m| m.contains(&id)) {
+                if OUT_OF_LOOP.get() {
+                    return;
+                }
+                MADE.with_borrow_mut(|m| m.push(id));
+            }
+            let mut input = egui::RawInput { viewport_id: id, ..Default::default() };
+            input.viewports.insert(id, Default::default());
+            let mut draw = viewport.viewport_ui_cb;
+            let _ = ctx.run_ui(input, |ui| draw(ui));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.desktop.own_windows = true;
+        let ctx = st.ctx().clone();
+        ctx.set_embed_viewports(false);
+        let mut ui = DesktopUi::new();
+        let mut pass = |st: &mut AppState, show: bool| {
+            let mut drawn = None;
+            let _ = ctx.run_ui(egui::RawInput::default(), |root| {
+                if show {
+                    st.on_tray_event(crate::tray::TrayEvent::Show);
+                }
+                drawn = ui.host(root.ctx(), st, Win::Settings, |_, _, _| ());
+            });
+            drawn
+        };
+        // Settings open while hidden in the tray: not drawn, and kept.
+        st.shell.hidden = true;
+        OUT_OF_LOOP.set(true);
+        assert_eq!(pass(&mut st, false), None);
+        // eframe runs the pass that shows the window again outside its event loop.
+        assert_eq!(pass(&mut st, true), None);
+        assert!(!st.shell.hidden);
+        // The next pass has the event loop: the window opens.
+        OUT_OF_LOOP.set(false);
+        assert_eq!(pass(&mut st, false), Some(()));
+        assert_eq!(MADE.with_borrow(|m| m.clone()), [Win::Settings.viewport_id()]);
     }
 }

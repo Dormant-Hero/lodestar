@@ -167,6 +167,7 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
         viewport = viewport.with_fullscreen(true);
     }
     let native = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let start = opts.clone();
     let result = eframe::run_native(
         "lodestar",
         native,
@@ -176,10 +177,10 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
     addons::run::kill_running();
     // "Restart now" after an update: this process becomes the new AppImage.
     if result.is_ok()
-        && let Some(appimage) = update::take_restart()
+        && let Some(restart) = update::take_restart()
     {
-        let e = update::exec_restart(&appimage);
-        eprintln!("lodestar: couldn't start the updated Lodestar ({}): {e}", appimage.display());
+        let e = update::exec_restart(&restart, &start, size);
+        eprintln!("lodestar: couldn't start the updated Lodestar ({}): {e}", restart.appimage.display());
     }
     if let Err(e) = result {
         eprintln!("lodestar: {e}");
