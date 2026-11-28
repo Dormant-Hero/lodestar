@@ -405,6 +405,23 @@ fn removing_an_emulator_clears_what_points_at_it() {
     assert_eq!(cfg.hidden_emulators, ["mgba"]);
 }
 
+/// Delete on a profile of yours removes it however it was saved; other profiles stay.
+#[test]
+fn deleting_a_profile_removes_it_however_it_was_saved() {
+    let mut cfg = EmulationConfig::default();
+    for key in ["skyemu/default", "skyemu/fast", "mgba/default"] {
+        cfg.profiles.insert(key.into(), ProfileEntry::default());
+    }
+    cfg.profiles.insert("bare".into(), ProfileEntry { emulator: "skyemu".into(), ..Default::default() });
+    emulator_panels::delete_profile(&mut cfg, "skyemu", "default");
+    emulator_panels::delete_profile(&mut cfg, "skyemu", "bare");
+    let left: Vec<&String> = cfg.profiles.keys().collect();
+    assert_eq!(left, ["mgba/default", "skyemu/fast"]);
+    let sky = emu("skyemu", "SkyEmu", true);
+    let ids: Vec<String> = crate::emulation::detect::profiles(&sky, &cfg).into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["fast"], "after a restart too");
+}
+
 /// Settings as the next start reads them (saved and loaded again).
 fn after_restart(cfg: &EmulationConfig) -> EmulationConfig {
     toml::from_str(&toml::to_string(cfg).unwrap()).unwrap()
