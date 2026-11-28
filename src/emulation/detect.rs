@@ -107,6 +107,8 @@ pub enum Problem {
     NeedsSteamRuntime { label: &'static str, appid: u32 },
     /// Steam's install is set to run in a runtime Lodestar doesn't know.
     UnknownSteamRuntime(String),
+    /// Steam is set to run the Windows version of it (with Proton).
+    SteamWindowsBuild,
 }
 
 impl Problem {
@@ -118,6 +120,7 @@ impl Problem {
                 NoRuntime::Missing(t) => Problem::NeedsSteamRuntime { label: t.label, appid: t.appid },
                 NoRuntime::Unknown(name) => Problem::UnknownSteamRuntime(name.clone()),
             }),
+            InstallKind::Steam { run: SteamRun::WindowsBuild, .. } => Some(Problem::SteamWindowsBuild),
             _ => None,
         }
     }
@@ -134,6 +137,10 @@ impl Problem {
                 needs(format!("{label}, which isn't installed. Start {emu} once from Steam and Steam installs it."))
             }
             Problem::UnknownSteamRuntime(name) => needs(format!("a Steam runtime Lodestar doesn't know yet ({name}).")),
+            Problem::SteamWindowsBuild => format!(
+                "Steam is set to run the Windows version of {emu}. To use it here, switch it back in Steam: \
+                 {emu} → Properties → Compatibility, untick “Force the use of a specific Steam Play compatibility tool”."
+            ),
         }
     }
 }
@@ -813,8 +820,13 @@ pub(crate) fn ra_path(v: &str, cfg: &Path, home: &Path) -> PathBuf {
     expand_home(v, home)
 }
 
-/// RetroArch's cores for one install (`*_libretro.so`, first folder wins per name).
+/// RetroArch's cores for one install (`*_libretro.so`, first folder wins per name; Steam's
+/// Windows version: its `*_libretro.dll`, so its consoles are listed and say why it can't start).
 fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
+    let ending = match kind {
+        InstallKind::Steam { run: SteamRun::WindowsBuild, .. } => "_libretro.dll",
+        _ => "_libretro.so",
+    };
     let home = &roots.home;
     let cfg = retroarch_cfg(kind, home);
     let mut dirs: Vec<PathBuf> = vec![];
@@ -848,7 +860,7 @@ fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
     for d in dirs {
         for f in list_dir(&d) {
             let Some(name) = f.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-            if name.ends_with("_libretro.so") && f.is_file() && names.insert(name) {
+            if name.ends_with(ending) && f.is_file() && names.insert(name) {
                 out.push(f);
             }
         }
@@ -906,7 +918,9 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
             found.push(Found { kind, how: f.how, suffix, blocked: f.blocked });
         }
         for kind in def.steam.as_ref().map(|app| steam::installs(ctx, app)).unwrap_or_default() {
-            found.push(Found { kind, how: "Steam".into(), suffix: "steam", blocked: false });
+            let windows = matches!(kind, InstallKind::Steam { run: SteamRun::WindowsBuild, .. });
+            let how = if windows { "Steam · Windows version (Proton)" } else { "Steam" };
+            found.push(Found { kind, how: how.into(), suffix: "steam", blocked: false });
         }
         for f in found {
             let mut id = if out.iter().any(|e| e.def == def.id) {
@@ -1048,13 +1062,20 @@ pub fn detect_with(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
 
 /// A saved entry's kind, with Steam's install restored: an entry saved as "steam", or as a plain
 /// program (every edit before Steam had its own kind, and a program picked with Add emulator or
-/// Locate…), whose program is one of Steam's installs is that install.
+/// Locate…), whose program is one of Steam's installs is that install. Also when Steam swapped
+/// the version since (`retroarch` saved, `retroarch.exe` there now, or back): the same program
+/// name in the same folder.
 fn with_steam(kind: InstallKind, entry: &EmulatorEntry, steam: &[InstallKind]) -> InstallKind {
     let k = entry.kind.trim().to_ascii_lowercase();
-    if !matches!(k.as_str(), "steam" | "binary" | "") || !matches!(kind, InstallKind::Binary { .. }) {
+    let InstallKind::Binary { path } = &kind else { return kind };
+    if !matches!(k.as_str(), "steam" | "binary" | "") {
         return kind;
     }
-    steam.iter().find(|s| same_install(s, &kind)).cloned().unwrap_or(kind)
+    let swapped = |s: &InstallKind| match s {
+        InstallKind::Steam { path: p, .. } => p.parent() == path.parent() && p.file_stem() == path.file_stem(),
+        _ => false,
+    };
+    steam.iter().find(|s| same_install(s, &kind) || swapped(s)).cloned().unwrap_or(kind)
 }
 
 fn entry_kind(e: &EmulatorEntry) -> Option<InstallKind> {
@@ -1295,7 +1316,8 @@ pub fn find_core<'a>(cores: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
     let stem = stem.rsplit('/').next().unwrap_or(stem);
     let stem = stem.strip_suffix("_libretro").unwrap_or(stem);
     cores.iter().find(|c| {
-        c.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix("_libretro.so")).is_some_and(|n| n == stem)
+        let n = c.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        n.strip_suffix("_libretro.so").or_else(|| n.strip_suffix("_libretro.dll")).is_some_and(|n| n == stem)
     })
 }
 

@@ -13,20 +13,33 @@ fn is_elf(p: &Path) -> bool {
     std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == *b"\x7fELF"
 }
 
-/// Steam's installs of `app`, one per install folder. An install whose files aren't all there
-/// (an update or a download in progress) is left out.
+/// Does the file start with the "MZ" magic (a Windows program)?
+fn is_pe(p: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 2];
+    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == *b"MZ"
+}
+
+/// Steam's installs of `app`, one per install folder. Which version is installed is told by its
+/// files (a `compatdata` folder stays behind after a switch back, so it says nothing): the Linux
+/// program and its launch script, or the Windows program without the Linux one (Steam set to run
+/// the app with Proton: listed, [`SteamRun::WindowsBuild`]). An install whose files aren't all
+/// there (an update or a download in progress) is left out.
 pub(super) fn installs(ctx: &crate::scan::ScanContext, app: &SteamApp) -> Vec<InstallKind> {
     let mut out: Vec<InstallKind> = vec![];
     for root in find_roots(ctx) {
         let Some(manifest) = find_manifest(&root.path, app.appid) else { continue };
         let Some(install) = manifest.install_path() else { continue };
         let exe = install.join(app.linux_exe);
-        if !(is_elf(&exe) && install.join(app.script).is_file()) {
+        let (path, run) = if is_elf(&exe) && install.join(app.script).is_file() {
+            (exe, runtime(&root.path, app, &manifest.beta_key))
+        } else if !is_elf(&exe) && is_pe(&install.join(app.windows_exe)) {
+            (install.join(app.windows_exe), SteamRun::WindowsBuild)
+        } else {
             log::debug!("emulation: Steam app {} at {} isn't complete; skipped", app.appid, install.display());
             continue;
-        }
-        let run = runtime(&root.path, app, &manifest.beta_key);
-        let kind = InstallKind::Steam { path: exe, appid: app.appid, root: root.path.clone(), run };
+        };
+        let kind = InstallKind::Steam { path, appid: app.appid, root: root.path.clone(), run };
         if !out.contains(&kind) {
             out.push(kind);
         }

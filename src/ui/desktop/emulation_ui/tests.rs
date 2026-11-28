@@ -337,6 +337,8 @@ fn steam_rows_say_how_they_start_or_why_they_cant() {
     // Its row: the "Steam" tag, nothing about portable.
     assert_eq!(ok.kind_label(), "Steam");
     assert_eq!(lists::where_line(&ok, &ok.how, ok.kind_label(), Path::new("/home/u")), "");
+    // The Windows version: the tag says Steam, the line the rest.
+    assert_eq!(lists::how_after_kind("Steam · Windows version (Proton)", "Steam"), "Windows version (Proton)");
 }
 
 #[test]

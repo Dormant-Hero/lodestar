@@ -80,6 +80,8 @@ pub enum SteamRun {
     Scout { run_sh: PathBuf },
     /// No runtime it can run in, and why.
     Unusable(NoRuntime),
+    /// Steam is set to run the app's Windows version (with Proton): not started outside Steam.
+    WindowsBuild,
 }
 
 /// Why no runtime was found for an app.

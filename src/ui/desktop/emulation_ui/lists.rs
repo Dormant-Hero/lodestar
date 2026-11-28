@@ -551,6 +551,8 @@ pub(super) fn how_after_kind(how: &str, kind: &str) -> String {
             c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
         }
         Some(rest) if rest.starts_with('(') => rest.trim_matches(|c| c == '(' || c == ')').to_string(),
+        // "Steam · Windows version (Proton)" → "Windows version (Proton)".
+        Some(rest) if rest.starts_with("· ") => rest.trim_start_matches("· ").to_string(),
         _ => how.to_string(),
     }
 }

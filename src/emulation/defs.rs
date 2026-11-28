@@ -70,6 +70,9 @@ pub struct SteamApp {
     pub linux_exe: &'static str,
     /// What Steam's Linux launch entry runs ("retroarch.sh"): beside the program.
     pub script: &'static str,
+    /// The Windows program ("retroarch.exe"): only to recognise the Windows version, which Steam
+    /// installs instead when it is set to run the app with Proton.
+    pub windows_exe: &'static str,
     /// The Steam runtime it runs in when Steam's app cache can't say.
     pub default_tool: &'static str,
 }
@@ -1258,6 +1261,7 @@ static EMULATORS: &[EmulatorDef] = &[
             appid: 1_118_310,
             linux_exe: "retroarch",
             script: "retroarch.sh",
+            windows_exe: "retroarch.exe",
             default_tool: "steamlinuxruntime_sniper",
         }),
     },

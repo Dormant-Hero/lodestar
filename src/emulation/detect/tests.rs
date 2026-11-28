@@ -340,7 +340,68 @@ fn the_detection_cache_sees_steam_changes() {
     // Steam swaps in the Windows version: the Linux program goes.
     std::fs::remove_file(&bin).unwrap();
     write_exe(&install.join("retroarch.exe"), b"MZ\x90\x00");
-    assert_eq!(cores(detect_with(&ctx, &roots)), None);
+    assert_eq!(run(), SteamRun::WindowsBuild);
+}
+
+/// Steam's Windows RetroArch (Steam set to run it with Proton) in library `lib`: its program.
+fn steam_windows_retroarch_in(lib: &Path) -> std::path::PathBuf {
+    steam_manifest(lib, 1_118_310, "RetroArch");
+    let install = lib.join("steamapps/common/RetroArch");
+    write_exe(&install.join("retroarch.exe"), b"MZ\x90\x00\x03\x00");
+    write_file(&install.join("cores/mgba_libretro.dll"), b"MZ\x90\x00");
+    write_file(&install.join("retroarch.cfg"), b"");
+    install.join("retroarch.exe")
+}
+
+#[test]
+fn steams_windows_retroarch_is_listed_and_explained_never_chosen() {
+    let (t, roots, mut ctx) = machine();
+    let lib = roots.home.join(".local/share/Steam");
+    let exe = steam_windows_retroarch_in(&lib);
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.def == "retroarch").unwrap();
+    assert!(matches!(&ra.kind, InstallKind::Steam { path, run: SteamRun::WindowsBuild, .. } if *path == exe));
+    assert_eq!(ra.problem, Some(Problem::SteamWindowsBuild));
+    assert_eq!((ra.kind_label(), ra.how.as_str()), ("Steam", "Steam · Windows version (Proton)"));
+    assert_eq!(ra.cores, [exe.with_file_name("cores/mgba_libretro.dll")], "its consoles are listed");
+    assert_eq!(
+        ra.problem.as_ref().unwrap().message("RetroArch", Some("RetroArch (Steam)")),
+        "Steam is set to run the Windows version of RetroArch. To use it here, switch it back in Steam: \
+         RetroArch → Properties → Compatibility, untick “Force the use of a specific Steam Play compatibility tool”."
+    );
+    // Never chosen; Play says why.
+    let reg = crate::emulation::registry::Registry {
+        emulators: found.clone(),
+        config: ctx.emulation.clone(),
+        home: roots.home.clone(),
+    };
+    let gba =
+        crate::emulation::registry::choose(&reg, "nintendo_gameboyadvance", Path::new("/r/a.gba"), None, None, None);
+    assert!(gba.as_ref().is_none_or(|(e, _)| e.id != ra.id), "{gba:?}");
+    // Its settings were changed before Steam swapped it in (saved with the Linux program): it is
+    // still Steam's, with the same explanation.
+    ctx.emulation.emulators.insert(
+        ra.id.clone(),
+        EmulatorEntry {
+            kind: "steam".into(),
+            path: exe.with_file_name("retroarch"),
+            follows: "retroarch".into(),
+            ..Default::default()
+        },
+    );
+    let found = detect_with(&ctx, &roots);
+    let ra2 = found.iter().find(|e| e.id == ra.id).unwrap();
+    assert_eq!((ra2.problem.clone(), ra2.missing), (Some(Problem::SteamWindowsBuild), false));
+    // Switched back to the Linux version: a compatdata folder stays behind, and says nothing.
+    std::fs::create_dir_all(lib.join("steamapps/compatdata/1118310/pfx")).unwrap();
+    std::fs::remove_file(&exe).unwrap();
+    let bin = steam_retroarch_in(&lib, "RetroArch");
+    ctx.emulation.emulators.clear();
+    invalidate();
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.def == "retroarch").unwrap();
+    assert!(matches!(&ra.kind, InstallKind::Steam { path, run: SteamRun::Unusable(_), .. } if *path == bin));
+    drop(t);
 }
 
 #[test]

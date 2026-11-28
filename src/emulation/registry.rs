@@ -994,7 +994,7 @@ fn steam_start(kind: &InstallKind) -> Option<SteamStart> {
     let (program, lead) = match run {
         detect::SteamRun::Container { run, .. } => (s_of(run), vec!["--".to_string(), script]),
         detect::SteamRun::Scout { run_sh } => (s_of(run_sh), vec![script]),
-        detect::SteamRun::Unusable(_) => return None,
+        detect::SteamRun::Unusable(_) | detect::SteamRun::WindowsBuild => return None,
     };
     let id = appid.to_string();
     let env = vec![
