@@ -482,6 +482,23 @@ fn the_registry_published_after_a_console_pick_has_the_new_emulator() {
 }
 
 #[test]
+fn play_with_opens_on_the_emulator_play_uses_now() {
+    let reg = crate::emu_app::tests::gba_registry();
+    let mut game = crate::emu_app::tests::gba_game();
+    // Its own choice: the first line goes back to automatic (SkyEmu), mGBA is what Play uses.
+    game.edits.emulator = Some("mgba".into());
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library.replace(vec![game]);
+    let mut ui = ControllerUi::new();
+    super::emu::open_play_with(&mut ui, &mut st, Some(&reg), 7, 0.0);
+    let m = ui.menus.last().expect("Play with is open");
+    assert_eq!(m.items[0].act, Some(Act::PlayWithAutomatic(7)));
+    let at = &m.items[m.sel];
+    assert_eq!((at.label.as_str(), at.value.as_deref()), ("mGBA — installed program · Default", Some("Current")));
+}
+
+#[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators.truncate(1);

@@ -126,12 +126,16 @@ pub(super) fn open_console_emulator(
     let Some(reg) = reg else { return };
     let saved = st.config.emulation.platform_emulator.get(&pf).cloned();
     let items = console_items(reg, id, &pf, saved.as_deref());
-    let mut m =
-        Menu::new(MenuKind::ConsoleEmulator(id), format!("Emulator for {} games", console_name(&pf)), items, now);
+    let title = format!("Emulator for {} games", console_name(&pf));
+    ui.menus.push(on_current(Menu::new(MenuKind::ConsoleEmulator(id), title, items, now)));
+}
+
+/// The cursor starts on the line that says "Current" (A straight away keeps what is used now).
+fn on_current(mut m: Menu) -> Menu {
     if let Some(sel) = m.items.iter().position(|i| i.value.as_deref() == Some("Current")) {
         m.sel = sel;
     }
-    ui.menus.push(m);
+    m
 }
 
 /// Act::SetConsoleEmulator: save the console's emulator (the setting desktop mode's Settings →
@@ -258,7 +262,7 @@ pub(super) fn open_play_with(
         st.notify("No other emulator for this game");
         return;
     }
-    ui.menus.push(Menu::new(MenuKind::PlayWith(id), "Play with", items, now).with_subtitle(name));
+    ui.menus.push(on_current(Menu::new(MenuKind::PlayWith(id), "Play with", items, now).with_subtitle(name)));
 }
 
 /// Act::ToggleAlwaysUse: flip the switch and redraw the list (the cursor stays).
