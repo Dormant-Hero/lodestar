@@ -4,7 +4,8 @@
 //! blocks the UI thread.
 //!
 //! Screenshot runs never check (they stay offline). `LODESTAR_FAKE_UPDATE` makes one up for
-//! them instead: `<version>[:other|:readonly|:noasset][:downloading|:ready|:failed]`.
+//! them instead: `<version>[:other|:readonly|:noasset][:downloading|:ready|:failed][:kept=<version>]`
+//! (`kept`: an earlier version to go back to, older than this one; going back changes no file).
 
 use crate::app::{AppState, Mode, ToastAction};
 use crate::art::net::{self, Net};
@@ -199,15 +200,20 @@ impl UpdateState {
     }
 }
 
-/// `LODESTAR_FAKE_UPDATE` (screenshot runs): the state it describes.
-fn fake_state(spec: &str) -> Option<(Release, Install, Phase)> {
+/// `LODESTAR_FAKE_UPDATE` (screenshot runs): the state it describes, and the version kept.
+fn fake_state(spec: &str) -> Option<(Release, Install, Phase, Option<update::Version>)> {
     let mut parts = spec.split(':');
     let version = parts.next().filter(|v| update::Version::parse(v).is_some())?.to_string();
     let mut install =
         Install::AppImage { path: PathBuf::from("/home/you/Applications/Lodestar.AppImage"), writable: true };
     let mut phase = Phase::Idle;
     let mut asset = true;
+    let mut kept = None;
     for p in parts {
+        if let Some(v) = p.strip_prefix("kept=") {
+            kept = update::Version::parse(v).filter(|v| *v < update::current());
+            continue;
+        }
         match p {
             "other" => install = Install::Other,
             "readonly" => {
@@ -236,7 +242,7 @@ fn fake_state(spec: &str) -> Option<(Release, Install, Phase)> {
         }),
         version,
     };
-    Some((release, install, phase))
+    Some((release, install, phase, kept))
 }
 
 impl AppState {
@@ -250,11 +256,12 @@ impl AppState {
         u.record = record;
         if !real {
             let spec = std::env::var("LODESTAR_FAKE_UPDATE").ok();
-            if let Some((release, install, phase)) = spec.as_deref().and_then(fake_state) {
+            if let Some((release, install, phase, kept)) = spec.as_deref().and_then(fake_state) {
                 u.latest = Some(release.clone()).filter(shown);
                 u.fake_release = Some(release);
                 u.install = install;
                 u.phase = phase;
+                u.kept = kept;
                 u.fake = true;
                 u.checked_at = Some(crate::model::now_unix());
                 self.update_found_toast();
@@ -507,8 +514,14 @@ impl AppState {
             return;
         }
         let Some(target) = self.update.install.appimage().map(PathBuf::from) else { return };
-        let result = update::revert(&target);
-        self.update.find_kept();
+        let result = if self.update.fake {
+            // A screenshot run: the made-up kept version, and no file changes.
+            self.update.kept.take().ok_or_else(|| "Nothing kept (screenshot run).".to_string())
+        } else {
+            let r = update::revert(&target);
+            self.update.find_kept();
+            r
+        };
         self.update.bump();
         match result {
             Ok(v) => {
@@ -851,12 +864,34 @@ mod tests {
 
     #[test]
     fn the_fake_update_describes_each_state() {
-        let (r, i, p) = fake_state("0.18.0:downloading").unwrap();
+        let (r, i, p, kept) = fake_state("0.18.0:downloading").unwrap();
         assert_eq!(r.version, "0.18.0");
         assert!(i.can_update() && r.asset.is_some());
         assert!(matches!(p, Phase::Downloading { .. }));
-        let (_, i, p) = fake_state("0.18.0:other:ready").unwrap();
+        assert_eq!(kept, None);
+        let (_, i, p, _) = fake_state("0.18.0:other:ready").unwrap();
         assert_eq!((i, p), (Install::Other, Phase::Ready));
         assert!(fake_state("soon").is_none());
+        // A version to go back to: only one older than this Lodestar, like a real kept file.
+        let kept = |spec: &str| fake_state(spec).unwrap().3.map(|v| v.to_string());
+        assert_eq!(kept("0.18.0:kept=0.1.0").as_deref(), Some("0.1.0"));
+        assert_eq!(kept("0.18.0:kept=99.0.0"), None);
+        assert_eq!(kept(&format!("0.18.0:kept={}", update::current())), None);
+        assert_eq!(kept("0.18.0:kept=soon"), None);
+    }
+
+    #[test]
+    fn going_back_in_a_screenshot_run_changes_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        let (_, _, _, kept) = fake_state("0.18.0:kept=0.1.0").unwrap();
+        st.update.fake = true;
+        st.update.kept = kept;
+        let before = std::fs::read(&target).unwrap();
+        st.go_back();
+        assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
+        assert_eq!(st.update.go_back_to(), None);
+        assert_eq!(std::fs::read(&target).unwrap(), before, "the AppImage is untouched");
+        assert!(update::kept(&target).is_some(), "and so is the kept file");
     }
 }
