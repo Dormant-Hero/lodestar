@@ -40,6 +40,34 @@ fn a_colour_naming_an_entry_the_theme_hasnt_got_draws_nothing_and_is_named() {
 }
 
 #[test]
+fn a_name_whose_entry_is_removed_draws_nothing_until_the_entry_is_back() {
+    let (mut file, _) = load(
+        "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\n\
+         color = \"@accent\"\nborder_color = \"@glass\"\npadding = \"@gap\"\n",
+    );
+    let drawn = |file: &ThemeFile| {
+        let Element::Rect { border_color, .. } = &file.games.elements[0] else { panic!("not a rect") };
+        (border_color.as_ref().unwrap().get(), file.games.elements[0].common().padding.as_ref().unwrap().left.get())
+    };
+    assert_eq!(drawn(&file), (Color::parse("#ffffff14").unwrap(), 12.0));
+    // The creator's palette page takes the entries out; the next fill finds no value for the
+    // names, and the theme draws what a save and a new load of it would.
+    let glass = file.palette.extra.remove("glass").unwrap();
+    let gap = file.palette.extra.remove("gap").unwrap();
+    let notes = crate::theme::fill::load(&mut file);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(drawn(&file), (Color::TRANSPARENT, 0.0));
+    let reloaded = ThemeFile::load(&file.to_theme_toml(None).unwrap()).unwrap().0;
+    assert_eq!(drawn(&reloaded), drawn(&file));
+    // The names were kept, and nothing was typed in: putting the entries back brings their
+    // values back.
+    file.palette.extra.insert("glass".into(), glass);
+    file.palette.extra.insert("gap".into(), gap);
+    assert!(crate::theme::fill::load(&mut file).is_empty());
+    assert_eq!(drawn(&file), (Color::parse("#ffffff14").unwrap(), 12.0));
+}
+
+#[test]
 fn a_palette_entry_holds_a_colour_or_a_number_of_its_own_and_never_a_reference() {
     let (file, notes) = load("");
     assert_eq!(file.palette.accent, Color::parse("#4c8dff").unwrap());

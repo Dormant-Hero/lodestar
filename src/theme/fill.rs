@@ -152,7 +152,10 @@ impl Visit for Fill<'_> {
         let Some(name) = r.name() else { return };
         match self.palette.color_named(name) {
             Some(entry) => r.fill(entry),
-            None => self.unknown(at, key, name, Wants::Colour),
+            None => {
+                self.unknown(at, key, name, Wants::Colour);
+                r.unresolved();
+            }
         }
     }
 
@@ -162,8 +165,8 @@ impl Visit for Fill<'_> {
         }
         let Some(name) = r.name() else { return };
         let Some(entry) = self.palette.number_named(name) else {
-            let name = name.to_string();
-            return self.unknown(at, key, &name, Wants::Number);
+            self.unknown(at, key, name, Wants::Number);
+            return r.unresolved();
         };
         let held = range.map_or(entry, |range| range.hold(entry));
         if held != entry {

@@ -112,6 +112,13 @@ impl<T: RefValue> Ref<T> {
         self.link = None;
     }
 
+    /// Its name stands for nothing the palette has: it holds nothing, as before any fill
+    /// reached it, so what it drew while the entry was there goes with the entry.
+    pub(crate) fn unresolved(&mut self) {
+        self.filled = T::EMPTY;
+        self.value = T::EMPTY;
+    }
+
     /// Set the value its name stands for, and remember it.
     pub(crate) fn fill(&mut self, entry: T) {
         let value = match self.alpha() {
