@@ -267,6 +267,7 @@ impl ControllerUi {
             Act::UpdateNow => st.start_update(),
             Act::UpdateCancel => st.cancel_update(),
             Act::UpdateRestart => st.restart_after_update(),
+            Act::GoBack => st.go_back(),
             Act::CopyText(t) => {
                 st.ctx().copy_text(t.clone());
                 st.notify("Copied. Paste it in a terminal.");

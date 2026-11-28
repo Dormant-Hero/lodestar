@@ -33,6 +33,7 @@ impl ControllerUi {
         }
         v.push(Item::action("Settings", Act::SettingsMenu));
         v.push(Self::update_item(st));
+        v.extend(Self::go_back_item(st));
         v.push(Item::action("About Lodestar", Act::Credits));
         for p in super::power::menu_items(&c.power, super::power::has_tool) {
             v.push(Item::action(p.label(), Act::PowerAsk(p)));
