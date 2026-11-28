@@ -62,8 +62,13 @@ pub fn choice_label(e: &Emulator, p: &Profile) -> String {
 /// (none marked current). Copies of one emulator (an old AppImage kept next to the new one)
 /// would read the same: they say their folder instead ("RPCS3 — RPCS3_old · Default").
 pub fn platform_choices(reg: &Registry, platform: &str) -> Vec<PlayWith> {
+    choices_of(reg, platform, |_| true)
+}
+
+/// [`platform_choices`] of the emulators `keep` lets through.
+fn choices_of(reg: &Registry, platform: &str, keep: impl Fn(&Emulator) -> bool) -> Vec<PlayWith> {
     let mut found: Vec<(&Emulator, Profile)> = vec![];
-    for emu in &reg.emulators {
+    for emu in reg.emulators.iter().filter(|e| keep(e)) {
         for p in crate::emulation::detect::profiles(emu, &reg.config).into_iter().filter(|p| p.supports(platform)) {
             found.push((emu, p));
         }
@@ -131,6 +136,29 @@ pub fn group<'a>(emus: impl IntoIterator<Item = &'a Emulator>, used: &BTreeSet<S
         .collect()
 }
 
+/// The ids of the copies Settings → Emulation lists each emulator by ([`group`]): with copies
+/// of one emulator, the one a console uses, else the first that doesn't look kept aside.
+pub fn main_copies(reg: &Registry) -> BTreeSet<String> {
+    let mut plain = reg.clone();
+    plain.config.platform_emulator.clear();
+    let covered: BTreeSet<String> = reg
+        .emulators
+        .iter()
+        .flat_map(|e| crate::emulation::detect::profiles(e, &reg.config))
+        .flat_map(|p| p.platforms)
+        .collect();
+    let used: BTreeSet<String> = covered
+        .iter()
+        .filter_map(|p| {
+            let saved = reg.config.platform_emulator.get(p).map(String::as_str);
+            registry::console_pick(reg, p, saved)
+                .map(|(e, _)| e)
+                .or_else(|| registry::choose(&plain, p, std::path::Path::new(""), None, None, None).map(|(e, _)| e.id))
+        })
+        .collect();
+    group(&reg.emulators, &used).into_iter().map(|g| reg.emulators[g.main].id.clone()).collect()
+}
+
 /// The emulators + profiles that can start this game, the one Play uses now first marked.
 /// Empty for other games, and when there is nothing to choose between (one way only).
 pub fn choices(reg: &Registry, g: &Game) -> Vec<PlayWith> {
@@ -185,12 +213,14 @@ pub fn console_automatic(reg: &Registry, platform: &str) -> Option<Emulator> {
     registry::choose(&plain, platform, std::path::Path::new(""), None, None, None).map(|(e, _)| e)
 }
 
-/// A console's emulator lines: every emulator + profile for it ([`platform_choices`]), the one
-/// its saved choice (`platform_emulator`) stands for marked current, as Play resolves it
+/// A console's emulator lines: every emulator + profile for it, of copies of one emulator only
+/// the one Settings → Emulation lists it by ([`main_copies`], as desktop mode's picker). The one
+/// its saved choice (`platform_emulator`) stands for is marked current, as Play resolves it
 /// ([`registry::console_pick`]; added when it isn't one of them). None marked: its games start
 /// with the automatic one.
 pub fn console_lines(reg: &Registry, platform: &str, saved: Option<&str>) -> Vec<PlayWith> {
-    let mut lines = platform_choices(reg, platform);
+    let main = main_copies(reg);
+    let mut lines = choices_of(reg, platform, |e| main.contains(&e.id));
     let Some((e, p)) = registry::console_pick(reg, platform, saved) else { return lines };
     match lines.iter_mut().find(|l| l.emulator == e && l.profile == p) {
         Some(l) => l.current = true,
@@ -200,13 +230,12 @@ pub fn console_lines(reg: &Registry, platform: &str, saved: Option<&str>) -> Vec
             else {
                 return lines;
             };
-            lines.push(PlayWith {
-                label: choice_label(emu, &prof),
-                emulator: e,
-                profile: p,
-                current: true,
-                ready: Ready::of(emu),
-            });
+            // A copy that isn't listed otherwise says its folder when it would read the same.
+            let mut label = choice_label(emu, &prof);
+            if lines.iter().any(|l| l.label == label) {
+                label = format!("{} · {}", emu.copy_label(), prof.name);
+            }
+            lines.push(PlayWith { label, emulator: e, profile: p, current: true, ready: Ready::of(emu) });
         }
     }
     lines

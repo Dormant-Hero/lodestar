@@ -576,6 +576,45 @@ fn a_on_a_play_with_emulator_that_cannot_start_says_why_and_starts_nothing() {
 }
 
 #[test]
+fn the_console_picker_lists_one_copy_of_an_emulator_as_desktop_mode_does() {
+    let pf = "nintendo_gameboyadvance";
+    let mut reg = crate::emu_app::tests::gba_registry();
+    // An old mGBA kept next to the one in use.
+    let mut old = reg.emulators[0].clone();
+    (old.id, old.kind) =
+        ("mgba-2".into(), crate::emulation::detect::InstallKind::Binary { path: "/e/mGBA_old/mgba-qt".into() });
+    reg.emulators.push(old);
+    let labels = |reg: &crate::emulation::registry::Registry, saved: Option<&str>| -> Vec<(String, String)> {
+        super::emu::console_items(reg, 7, pf, saved)
+            .into_iter()
+            .map(|i| (i.label, i.value.unwrap_or_default()))
+            .collect()
+    };
+    let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        labels(&reg, None),
+        [
+            s("SkyEmu (automatic)", "Current"),
+            s("mGBA — installed program · Default", ""),
+            s("SkyEmu — installed program · Default", ""),
+        ]
+    );
+    assert!(!crate::emu_app::main_copies(&reg).contains("mgba-2"));
+    // The old copy picked for the console while the other one runs Game Boy games: it is
+    // listed too, saying its folder (desktop mode adds it the same way).
+    reg.config.platform_emulator.insert(pf.into(), "mgba-2/default".into());
+    assert_eq!(
+        labels(&reg, Some("mgba-2/default")),
+        [
+            s("SkyEmu (automatic)", ""),
+            s("mGBA — installed program · Default", ""),
+            s("SkyEmu — installed program · Default", ""),
+            s("mGBA — mGBA_old · Default", "Current"),
+        ]
+    );
+}
+
+#[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators.truncate(1);
