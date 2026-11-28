@@ -167,7 +167,7 @@ pub enum Replay {
 
 /// One animation (see the module notes for what the values mean per trigger).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
@@ -264,7 +264,7 @@ impl Fx {
 
 /// An element's transitions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transitions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<Transition>,

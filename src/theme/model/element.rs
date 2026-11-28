@@ -501,6 +501,7 @@ fn default_row_title() -> String {
 
 /// One section of a `rail`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RailEntry {
     /// What it opens: "home", "all", "platforms", "sources", "collections", "filters",
     /// "search", "menu".

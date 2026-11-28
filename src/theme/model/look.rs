@@ -43,7 +43,7 @@ impl<'de> Deserialize<'de> for GradientStop {
 
 /// A linear (any angle) or radial gradient with any number of stops.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Gradient {
     pub stops: Vec<GradientStop>,
     /// Linear direction, degrees clockwise from left → right (None = 90: top → bottom).
@@ -273,6 +273,7 @@ impl From<Shadow> for ShadowForm {
 
 /// A soft glow around a focused item (WPF `DropShadowEffect` with no offset).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Glow {
     /// Glow colour; its alpha is the glow's strength.
     pub color: Ref<Color>,
@@ -305,7 +306,7 @@ pub enum TileLayer {
 /// on the focused one, and pictures smaller than the item box. Sizes are fractions of the item
 /// box; colours of pictures multiply them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GridTiles {
     /// Picture behind every item, stretched over its box (theme file).
     #[serde(skip_serializing_if = "Option::is_none")]

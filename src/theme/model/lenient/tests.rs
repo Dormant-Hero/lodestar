@@ -298,6 +298,29 @@ fn a_key_a_style_doesnt_know_is_kept_and_named() {
 }
 
 #[test]
+fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
+    for (kind, line, key) in [
+        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles"),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow"),
+        ("rect", "transitions = { zzkey = 1 }", "transitions"),
+        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions"),
+        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color"),
+        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries"),
+    ] {
+        let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
+        let (mut t, notes) = ThemeFile::load(&src).unwrap();
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, [format!("[games] e.{key}")], "{line}");
+        t.games.elements[0].common_mut().pos[0] = 0.3;
+        t.games.elements[0].drop_edited_unread();
+        let text = t.to_theme_toml(None).unwrap();
+        let back: Table = toml::from_str(&text).unwrap();
+        let want: Table = toml::from_str(line).unwrap();
+        assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
+    }
+}
+
+#[test]
 fn numbers_keep_their_short_form_through_the_lenient_writers() {
     let src = "[[games.elements]]\ntype = \"image\"\nblur = 0.022\nopacity = 0.6\nstyle_note = 1\n";
     let t = ThemeFile::parse(src).unwrap();

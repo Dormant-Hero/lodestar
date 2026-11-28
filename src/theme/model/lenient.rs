@@ -11,6 +11,11 @@
 //!
 //! An element whose kind can't be read becomes `Element::Unknown`, which keeps its whole table
 //! and is written back from it.
+//!
+//! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
+//! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
+//! kept and named like any other, where serde's default would drop it unseen. A text style
+//! sets aside just that key; the others are one value of the element.
 
 use super::{Common, Element, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
