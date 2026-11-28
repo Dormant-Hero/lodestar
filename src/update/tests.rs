@@ -385,7 +385,7 @@ fn ready_to_replace() -> (tempfile::TempDir, PathBuf, PathBuf, Vec<u8>, Vec<u8>)
 
 #[test]
 fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
-    for stop in 0.. {
+    for stop in 0..10 {
         let (dir, target, download, old, new) = ready_to_replace();
         let mut steps = 0;
         let done = replace_steps(&target, &download, &current(), &mut || {
@@ -400,14 +400,15 @@ fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
             assert_eq!(std::fs::read(kept_path(&target, &current())).unwrap(), old, "stopped before step {}", stop + 1);
         }
         if done.is_ok() {
-            assert!(stop >= 3, "every step was cut short once");
+            assert_eq!((stop, steps), (4, 4), "each of the 4 steps was cut short once");
             assert_eq!(
                 names(dir.path()),
                 ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]
             );
-            break;
+            return;
         }
     }
+    panic!("the update never finished");
 }
 
 #[test]
