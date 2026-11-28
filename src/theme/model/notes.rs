@@ -186,14 +186,6 @@ impl ThemeFile {
 
     /// Every element of every view, nested ones included, with its place as notes name it.
     pub(crate) fn each_element(&self, f: &mut dyn FnMut(&str, &Element)) {
-        fn walk(place: &str, els: &[Element], f: &mut dyn FnMut(&str, &Element)) {
-            for (i, e) in els.iter().enumerate() {
-                let at = element_place(place, i, &e.common().id);
-                f(&at, e);
-                walk(&at, e.children(), f);
-                walk(&at, &e.common().item_elements, f);
-            }
-        }
         let views: [(&str, Option<&View>); 4] = [
             ("collections", Some(&self.collections)),
             ("games", Some(&self.games)),
@@ -205,11 +197,26 @@ impl ThemeFile {
                 walk(&format!("[{name}] "), &v.elements, f);
             }
         }
+        self.each_desktop_element(f);
+    }
+
+    /// `each_element` for the elements of the desktop's parts alone.
+    pub(crate) fn each_desktop_element(&self, f: &mut dyn FnMut(&str, &Element)) {
         for part in super::DeskPart::ALL {
             if let Some(v) = self.desktop.views.get(part) {
                 walk(&format!("[desktop.views.{}] ", part.key()), &v.elements, f);
             }
         }
+    }
+}
+
+/// `els` and the elements nested in them, each with its place after `place` (`element_place`).
+fn walk(place: &str, els: &[Element], f: &mut dyn FnMut(&str, &Element)) {
+    for (i, e) in els.iter().enumerate() {
+        let at = element_place(place, i, &e.common().id);
+        f(&at, e);
+        walk(&at, e.children(), f);
+        walk(&at, &e.common().item_elements, f);
     }
 }
 
