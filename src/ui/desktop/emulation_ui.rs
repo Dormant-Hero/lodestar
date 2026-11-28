@@ -938,7 +938,8 @@ pub(crate) fn run_detached(st: &mut AppState, spec: crate::model::LaunchSpec, na
         st.notify(format!("Skipped (screenshot run): {name}"));
         return;
     }
-    let spawned = crate::launch::detached::start(spec);
+    let log = crate::launch::detached::log_path(&st.paths.cache_dir.join("logs"), name);
+    let spawned = crate::launch::detached::start(spec, name, log, st.ctx().clone());
     match spawned {
         Ok(_) => st.notify(done),
         Err(e) => st.notify_error(format!("Couldn't open {name}: {e}")),

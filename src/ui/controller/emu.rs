@@ -329,7 +329,8 @@ pub(super) fn open(st: &mut AppState, id: GameId) {
         return;
     }
     let name = emu.name.clone();
-    let spawned = crate::launch::detached::start(registry::open_spec(&emu));
+    let log = crate::launch::detached::log_path(&st.paths.cache_dir.join("logs"), &name);
+    let spawned = crate::launch::detached::start(registry::open_spec(&emu), &name, log, st.ctx().clone());
     match spawned {
         Ok(_) => st.notify(format!("Opening {name}")),
         Err(e) => st.notify_error(format!("Couldn't open {name}: {e}")),

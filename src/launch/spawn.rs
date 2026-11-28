@@ -156,6 +156,12 @@ pub(super) fn check_runnable(r: &Resolved) -> anyhow::Result<String> {
 }
 
 pub(super) fn log_file_name(id: GameId, name: &str) -> String {
+    let slug = slug(name);
+    if slug.is_empty() { format!("{id}.log") } else { format!("{id}-{slug}.log") }
+}
+
+/// A name as a file name part: lower-case letters and digits joined by "-", at most 40.
+pub(super) fn slug(name: &str) -> String {
     let slug: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
@@ -164,8 +170,7 @@ pub(super) fn log_file_name(id: GameId, name: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    let slug: String = slug.chars().take(40).collect();
-    if slug.is_empty() { format!("{id}.log") } else { format!("{id}-{slug}.log") }
+    slug.chars().take(40).collect()
 }
 
 pub(super) fn open_log(dir: &Path, path: &Path, name: &str, r: &Resolved) -> Option<std::fs::File> {

@@ -728,6 +728,9 @@ impl AppState {
             }
         }
         self.poll_running_scan();
+        for f in crate::launch::detached::take_failures() {
+            self.notify_error(f);
+        }
         for ev in self.launcher.poll() {
             match ev {
                 LaunchEvent::Started { id } => self.game_started(id),
