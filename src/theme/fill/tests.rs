@@ -742,3 +742,23 @@ fn a_reference_that_cant_be_read_says_what_is_wrong_with_it() {
     assert!(says("[games] r.track", "red"), "{reasons:?}");
     assert!(reasons.iter().all(|(_, r)| !r.contains("variant")), "{reasons:?}");
 }
+
+#[test]
+fn a_reference_in_four_sides_says_what_is_wrong_with_it() {
+    let (_, notes) = load(
+        "[[games.elements]]\ntype = \"stack\"\nid = \"s\"\npadding = [\"@x/80\", 0, 0, 0]\n\
+         corner_radius = \"@r/80\"\nborder_width = \"wide\"\n\
+         [[games.elements]]\ntype = \"stack\"\nid = \"t\"\npadding = [0, \"@my gap\", 0, 0]\n",
+    );
+    let reason = |key: &str| {
+        notes.iter().find(|n| n.key == key).and_then(|n| match &n.kind {
+            NoteKind::Unread { reason } => Some(reason.as_str()),
+            _ => None,
+        })
+    };
+    let says = |key: &str, words: &str| reason(key).is_some_and(|r| r.contains(words));
+    assert!(says("[games] s.padding", "only a colour takes a transparency"), "{notes:?}");
+    assert!(says("[games] s.corner_radius", "only a colour takes a transparency"), "{notes:?}");
+    assert!(says("[games] s.border_width", "a number, a palette name or [left, top, right, bottom]"), "{notes:?}");
+    assert!(says("[games] t.padding", "isn't a palette entry's name"), "{notes:?}");
+}

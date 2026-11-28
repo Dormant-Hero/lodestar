@@ -250,19 +250,28 @@ impl Serialize for Sides {
     }
 }
 
+/// Four sides or corners: one value standing for all four, a palette name included
+/// (`padding = "@gap"`), or a list of four. Read through a TOML value, as `Ref` is, so a name
+/// that can't be read says what is wrong with it; any other value gets `expecting`.
+fn read_four<'de, D: Deserializer<'de>>(d: D, expecting: &'static str) -> Result<[Ref<f32>; 4], D::Error> {
+    use toml::Value;
+    let v = Value::deserialize(d)?;
+    match &v {
+        Value::Integer(_) | Value::Float(_) => {}
+        Value::String(s) if s.starts_with('@') => {}
+        Value::Array(_) => {
+            return <[Ref<f32>; 4]>::deserialize(v)
+                .map_err(|e| de::Error::custom(format!("{expecting}: {}", e.message())));
+        }
+        _ => return Err(de::Error::custom(expecting)),
+    }
+    let one = Ref::deserialize(v).map_err(|e| de::Error::custom(e.message()))?;
+    Ok([one.clone(), one.clone(), one.clone(), one])
+}
+
 impl<'de> serde::Deserialize<'de> for Sides {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged, expecting = "a number, a palette name or [left, top, right, bottom]")]
-        enum Form {
-            One(Ref<f32>),
-            Four([Ref<f32>; 4]),
-        }
-        // One value stands for all four, a palette name included (`padding = "@gap"`).
-        let [left, top, right, bottom] = match Form::deserialize(d)? {
-            Form::One(v) => [v.clone(), v.clone(), v.clone(), v],
-            Form::Four(all) => all,
-        };
+        let [left, top, right, bottom] = read_four(d, "a number, a palette name or [left, top, right, bottom]")?;
         Ok(Sides { left, top, right, bottom })
     }
 }
@@ -311,16 +320,8 @@ impl Serialize for Corners {
 
 impl<'de> serde::Deserialize<'de> for Corners {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged, expecting = "a number, a palette name or [top_left, top_right, bottom_right, bottom_left]")]
-        enum Form {
-            One(Ref<f32>),
-            Four([Ref<f32>; 4]),
-        }
-        let [top_left, top_right, bottom_right, bottom_left] = match Form::deserialize(d)? {
-            Form::One(v) => [v.clone(), v.clone(), v.clone(), v],
-            Form::Four(all) => all,
-        };
+        let [top_left, top_right, bottom_right, bottom_left] =
+            read_four(d, "a number, a palette name or [top_left, top_right, bottom_right, bottom_left]")?;
         Ok(Corners { top_left, top_right, bottom_right, bottom_left })
     }
 }
