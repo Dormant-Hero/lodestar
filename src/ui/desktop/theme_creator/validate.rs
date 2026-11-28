@@ -136,59 +136,60 @@ fn file_problem(folder: &ThemeFolder, path: &str) -> Option<String> {
     })
 }
 
+/// How much a note matters on the Check page.
+fn note_level(kind: &NoteKind) -> Level {
+    match kind {
+        NoteKind::LaterVersion { .. } => Level::Note,
+        NoteKind::Unused { .. } | NoteKind::UnknownName { .. } | NoteKind::OtherKind { .. } => Level::Problem,
+        NoteKind::Unread { .. }
+        | NoteKind::Clamped { .. }
+        | NoteKind::Trimmed { .. }
+        | NoteKind::NotFinite
+        | NoteKind::Cut { .. }
+        | NoteKind::More { .. } => Level::Warning,
+    }
+}
+
 /// The Check page's line for one of the notes loading gives (`ThemeFile::load`).
 pub fn note_finding(note: &Note) -> Finding {
     let key = &note.key;
-    let (level, text) = match &note.kind {
-        NoteKind::Unread { reason } => {
-            (Level::Warning, format!("{key} can't be read ({reason}); it is kept in the file as it is."))
+    let text = match &note.kind {
+        NoteKind::Unread { reason } => format!("{key} can't be read ({reason}); it is kept in the file as it is."),
+        NoteKind::LaterVersion { drawn_as } => {
+            format!("{key}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}.")
         }
-        NoteKind::LaterVersion { drawn_as } => (
-            Level::Note,
-            format!("{key}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}."),
-        ),
-        NoteKind::Unused { reason } => (Level::Problem, format!("{key}: kept in the file, but not used: {reason}.")),
-        NoteKind::Clamped { value, range, entry } => (
-            Level::Warning,
-            format!(
-                "{key} was {value}{}, past what Lodestar draws ({} to {}): the nearer end is used.",
-                entry.as_ref().map_or(String::new(), |e| format!(" (the palette's “{e}”)")),
-                range.min,
-                range.max
-            ),
+        NoteKind::Unused { reason } => format!("{key}: kept in the file, but not used: {reason}."),
+        NoteKind::Clamped { value, range, entry } => format!(
+            "{key} was {value}{}, past what Lodestar draws ({} to {}): the nearer end is used.",
+            entry.as_ref().map_or(String::new(), |e| format!(" (the palette's “{e}”)")),
+            range.min,
+            range.max
         ),
         NoteKind::Trimmed { count, kept } => {
-            (Level::Warning, format!("{key} lists {count}: Lodestar uses the first {kept}, and saves those."))
+            format!("{key} lists {count}: Lodestar uses the first {kept}, and saves those.")
         }
-        NoteKind::NotFinite => {
-            (Level::Warning, format!("{key} isn't a number Lodestar can draw: its default is used."))
+        NoteKind::NotFinite => format!("{key} isn't a number Lodestar can draw: its default is used."),
+        NoteKind::UnknownName { name, wants } => {
+            format!("{key} names “{name}”, which the theme's [palette] hasn't got: {}.", unfilled(*wants))
         }
-        NoteKind::UnknownName { name, wants } => (
-            Level::Problem,
-            format!("{key} names “{name}”, which the theme's [palette] hasn't got: {}.", unfilled(*wants)),
-        ),
         NoteKind::OtherKind { name, wants } => {
             let (has, needed) = match wants {
                 Wants::Colour => ("a number", "a colour"),
                 Wants::Number => ("a colour", "a number"),
             };
-            (
-                Level::Problem,
-                format!(
-                    "{key} names “{name}”, {has} in the theme's [palette], where {needed} is needed: {}.",
-                    unfilled(*wants)
-                ),
+            format!(
+                "{key} names “{name}”, {has} in the theme's [palette], where {needed} is needed: {}.",
+                unfilled(*wants)
             )
         }
-        NoteKind::Cut { bytes, kept } => (
-            Level::Warning,
-            format!("{key} is {} KB long: Lodestar uses its first {} KB, and saves those.", bytes >> 10, kept >> 10),
-        ),
+        NoteKind::Cut { bytes, kept } => {
+            format!("{key} is {} KB long: Lodestar uses its first {} KB, and saves those.", bytes >> 10, kept >> 10)
+        }
         NoteKind::More { count } => {
-            (Level::Warning, format!("…and {count} more notes, not listed here: fix the ones above and check again."))
+            format!("…and {count} more notes, not listed here: fix the ones above and check again.")
         }
     };
-    Finding { level, text, at: None }
+    Finding { level: note_level(&note.kind), text, at: None }
 }
 
 /// What a key that names no entry it can take draws.
