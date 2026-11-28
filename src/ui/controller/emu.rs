@@ -8,7 +8,7 @@ use crate::config::EmulationConfig;
 use crate::emu_app::Ready;
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::{self, Registry};
-use crate::model::{Game, GameId, LaunchSpec};
+use crate::model::{Game, GameId};
 
 /// The emulator `g` starts with: the published choice (per game > per folder > per console >
 /// first that runs it), else the one picked when the ROM was scanned.
@@ -328,31 +328,8 @@ pub(super) fn open(st: &mut AppState, id: GameId) {
         st.notify(format!("Open skipped (screenshot run): {}", emu.name));
         return;
     }
-    let LaunchSpec::Command { program, args, cwd, env } = registry::open_spec(&emu) else {
-        st.notify_error(format!("Couldn't open {}", emu.name));
-        return;
-    };
     let name = emu.name.clone();
-    let spawned = std::thread::Builder::new().name("emulator-open".into()).spawn(move || {
-        use std::os::unix::process::CommandExt as _;
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(&args)
-            .envs(env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0);
-        if let Some(d) = cwd.filter(|d| d.is_dir()) {
-            cmd.current_dir(d);
-        }
-        match cmd.spawn() {
-            // Reaped here so it never lingers as a zombie.
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(e) => log::warn!("open emulator {program}: {e}"),
-        }
-    });
+    let spawned = crate::launch::detached::start(registry::open_spec(&emu));
     match spawned {
         Ok(_) => st.notify(format!("Opening {name}")),
         Err(e) => st.notify_error(format!("Couldn't open {name}: {e}")),
