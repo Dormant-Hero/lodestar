@@ -393,6 +393,36 @@ pub fn parse_exec(raw: &str) -> Vec<String> {
     args
 }
 
+/// A `.desktop` string value: backslashes and line breaks escaped.
+pub fn desktop_string(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
+}
+
+/// Quote one `Exec=` argument per the Desktop Entry spec (double quotes; `"`, `` ` ``, `$`, `\`
+/// escaped inside). The string-value escaping (`desktop_string`) and `%%` come on top.
+fn exec_quote(a: &str) -> String {
+    const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
+    if !a.is_empty() && !a.chars().any(|c| RESERVED.contains(c)) {
+        return a.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in a.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// The `Exec=` value that runs `argv`, the reverse of [`parse_exec`]: each argument quoted,
+/// string-escaped, and `%` written as `%%`.
+pub fn exec_value(argv: &[&str]) -> String {
+    let line = argv.iter().map(|a| exec_quote(a)).collect::<Vec<_>>().join(" ");
+    desktop_string(&line).replace('%', "%%")
+}
+
 /// `flatpak run [--opts] <app id> [args]` with no args (just the app) → the app id.
 fn flatpak_app(argv: &[String]) -> Option<&str> {
     if argv.first().is_none_or(|a| basename(a) != "flatpak") {
@@ -712,6 +742,24 @@ mod tests {
         );
         assert_eq!(parse_exec(r#"game """#), sv(&["game", ""]));
         assert!(parse_exec("   ").is_empty());
+    }
+
+    #[test]
+    fn exec_quoting() {
+        assert_eq!(exec_quote("/usr/bin/lodestar"), "/usr/bin/lodestar");
+        assert_eq!(exec_quote("/a b/$x\\\"y`"), "\"/a b/\\$x\\\\\\\"y\\`\"");
+        assert_eq!(exec_quote(""), "\"\"");
+        // Spec: a literal backslash in a quoted argument is four in the file, a dollar sign `\\$`.
+        assert_eq!(exec_value(&["/a b/c\\d$"]), r#""/a b/c\\\\d\\$""#);
+        assert_eq!(exec_value(&["/x", "100%"]), "/x 100%%");
+        for argv in [
+            vec!["/opt/My Apps/Lodestar.AppImage", "--tray"],
+            vec!["/home/u/it's \"quoted\"/lodestar", "--controller"],
+            vec!["/home/u/100% back\\slash/$HOME/`x`/lodestar"],
+            vec!["/home/u/tab\there/new\nline/lodestar"],
+        ] {
+            assert_eq!(parse_exec(&exec_value(&argv)), sv(&argv), "{argv:?}");
+        }
     }
 
     #[test]

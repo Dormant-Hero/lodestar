@@ -22,6 +22,7 @@
 
 use crate::app::AppState;
 use crate::model::*;
+use crate::scan::desktop::{desktop_string, exec_value};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -455,44 +456,17 @@ pub fn write_desktop_shortcut(dir: &Path, game: &Game, exe: &Path) -> anyhow::Re
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "lodestar".into());
     let name = desktop_string(game.display_name());
-    let exec = [exe.to_string_lossy().into_owned(), "--play".into(), game.id.to_string()]
-        .iter()
-        .map(|a| exec_quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let exec = exec_value(&[&exe.to_string_lossy(), "--play", &game.id.to_string()]);
     let text = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName={name}\nComment={}\nExec={}\nIcon={}\nTerminal=false\nCategories=Game;\nStartupNotify=false\n{marker}\n",
         desktop_string(&format!("Play {} with Lodestar", game.display_name())),
-        desktop_string(&exec).replace('%', "%%"),
+        exec,
         desktop_string(&icon),
     );
     crate::fsutil::write_atomic(&path, text.as_bytes()).with_context(|| format!("writing {}", path.display()))?;
     // Desktops start only executable launchers.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
     Ok(path)
-}
-
-/// A `.desktop` string value: backslashes and line breaks escaped.
-fn desktop_string(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
-}
-
-/// Quote one `Exec=` argument per the Desktop Entry spec (double quotes; `"`, `` ` ``, `$`, `\`
-/// escaped inside). The string-value escaping (`desktop_string`) and `%%` come on top.
-fn exec_quote(a: &str) -> String {
-    const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
-    if !a.is_empty() && !a.chars().any(|c| RESERVED.contains(c)) {
-        return a.to_string();
-    }
-    let mut out = String::from("\"");
-    for c in a.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    out
 }
 
 // ----- opening links / files -----
@@ -878,10 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn exec_quoting_and_file_names() {
-        assert_eq!(exec_quote("/usr/bin/lodestar"), "/usr/bin/lodestar");
-        assert_eq!(exec_quote("/a b/$x\\\"y`"), "\"/a b/\\$x\\\\\\\"y\\`\"");
-        assert_eq!(exec_quote(""), "\"\"");
+    fn shortcut_file_names() {
         assert_eq!(shortcut_file_name("..//", 5), "lodestar-game-5.desktop");
         assert_eq!(shortcut_file_name(" A\n B ", 5), "A B.desktop");
     }
