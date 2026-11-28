@@ -65,14 +65,11 @@ pub(crate) fn menu_button_name(st: &AppState) -> String {
     st.config.controller.menu_button_name()
 }
 
-/// The next way to open at login; hidden in the tray only where there is a tray.
+/// The next way to open at login, among those Settings offers (`OpenIn::choices`).
 fn next_open_in(o: crate::autostart::OpenIn, tray: bool) -> crate::autostart::OpenIn {
-    use crate::autostart::OpenIn;
-    match o {
-        OpenIn::Desktop => OpenIn::Controller,
-        OpenIn::Controller if tray => OpenIn::Tray,
-        OpenIn::Controller | OpenIn::Tray => OpenIn::Desktop,
-    }
+    let choices = crate::autostart::OpenIn::choices(tray, o);
+    let at = choices.iter().position(|&c| c == o).unwrap_or(0);
+    choices[(at + 1) % choices.len()]
 }
 
 fn on(b: bool) -> &'static str {

@@ -170,3 +170,13 @@ fn a_read_only_folder_gives_a_plain_error() {
     }
     assert_eq!(read(&dir), State::On(OpenIn::Desktop), "unchanged");
 }
+
+#[test]
+fn the_tray_is_offered_only_where_there_is_one() {
+    use OpenIn::*;
+    assert_eq!(OpenIn::choices(true, Desktop), [Desktop, Controller, Tray]);
+    assert_eq!(OpenIn::choices(false, Desktop), [Desktop, Controller]);
+    assert_eq!(OpenIn::choices(false, Controller), [Desktop, Controller]);
+    // Chosen already (the tray was there then): still shown, so the choice can be seen.
+    assert_eq!(OpenIn::choices(false, Tray), [Desktop, Controller, Tray]);
+}

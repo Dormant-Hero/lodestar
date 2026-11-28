@@ -46,6 +46,12 @@ impl OpenIn {
         }
     }
 
+    /// The ways to open offered in Settings: hidden in the tray only where there is a tray
+    /// (`tray`), or when it is the one `chosen` already.
+    pub fn choices(tray: bool, chosen: OpenIn) -> Vec<OpenIn> {
+        OpenIn::ALL.into_iter().filter(|&o| o != OpenIn::Tray || tray || chosen == OpenIn::Tray).collect()
+    }
+
     /// The command-line option that opens Lodestar this way.
     fn arg(self) -> &'static str {
         match self {

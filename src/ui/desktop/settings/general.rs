@@ -119,11 +119,8 @@ fn login_start(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
             let mut pick = open_in;
             ui.horizontal(|ui| {
                 ui.label("Open in");
-                for v in OpenIn::ALL {
-                    // Hidden in the tray only where there is a tray (or when chosen already).
-                    if v != OpenIn::Tray || tray || open_in == OpenIn::Tray {
-                        ui.radio_value(&mut pick, v, v.label());
-                    }
+                for v in OpenIn::choices(tray, open_in) {
+                    ui.radio_value(&mut pick, v, v.label());
                 }
             });
             if pick != open_in {
