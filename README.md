@@ -35,8 +35,8 @@ Playnite-style desktop mode and a fullscreen controller mode for the couch.
 - **Emulation**: finds installed emulators (Flatpak, AppImage, portable, native), recognises ROMs, checks BIOS files,
   and lets you pick the emulator per console or per game.
 - **Achievements**: Steam achievements from the Steam app's own files, RetroAchievements with your own Web API key.
-- **Themes**: built-in themes with Lodestar's own console artwork, a visual **theme creator** for making your
-  own, and Playnite themes imported on your computer. Making themes: [THEMES.md](THEMES.md).
+- **Themes**: built-in themes with Lodestar's own console artwork, a visual **theme creator** (an early preview) for
+  making your own, and Playnite themes imported on your computer. Making themes: [THEMES.md](THEMES.md).
 - **Launching done properly**: Steam-style launch options, game options (Gamescope, MangoHud, GameMode …), and
   store launchers kept out of sight while their game runs.
 - **Light**: one self-contained binary. SQLite, image decoding, TLS, fonts and controller input are built in. It
@@ -145,6 +145,9 @@ already have.
 share it as a `.zip` ([docs/theme-creator.md](docs/theme-creator.md)). Themes live in
 `~/.local/share/lodestar/themes/<name>/theme.toml` and can also be edited by hand: [THEMES.md](THEMES.md).
 
+The creator is an early preview. It works well for changing an existing theme, and a much fuller version is being
+built (see [Roadmap](#roadmap)).
+
 ### Art and descriptions
 
 Local art is used first (Steam's library cache, launcher caches, icons). Missing Steam covers and descriptions are
@@ -189,6 +192,41 @@ Game names, console names, store names and logos are trademarks of their owners.
 project: it is not affiliated with or endorsed by Playnite, ES-DE, RetroAchievements, Valve or any store, console
 maker or game publisher. It can import Playnite themes; those themes belong to their authors and are downloaded
 from them by you, never shipped with Lodestar.
+
+## Roadmap
+
+What's being worked on. There are no dates, and plans can change.
+
+**A much fuller theme creator**, and the theme groundwork under it, is the main work now. It is planned to let you:
+
+- pick anything on screen, including parts inside other parts, and see every one of its settings in one panel,
+  grouped and searchable, with what you've changed marked and a reset on each
+- edit desktop mode as well as controller mode, including moving and resizing parts of the window
+- make desktop themes that restyle much more of the window: the game tiles, the game panel and the bars
+- rely on a settled theme file format, so themes made in the creator or written by hand keep working after updates
+
+**Better Playnite theme import** comes after it and uses the same groundwork, so imported themes look more like the
+themes you picked and are easier to adjust in the creator afterwards.
+
+*Mockups of planned work, not screenshots. The finished look may differ.*
+
+| Settings panel | A restyled desktop theme |
+| --- | --- |
+| ![Mockup of the new settings panel](docs/mockups/creator-panel.png) | ![Mockup of a desktop theme that restyles the tiles, game panel and bars](docs/mockups/desktop-theme-example.png) |
+
+![Mockup of moving and resizing parts of the desktop window](docs/mockups/creator-desktop-editing.png)
+
+**Also planned:**
+
+- start-up, sleep and wake animations in fullscreen mode, which a theme can bring or you can pick yourself
+- showing what you're playing on Discord when the game or its emulator doesn't already
+- sharing between Lodestar on your PCs at home: install a game another PC has over your home network, wired or
+  Wi-Fi, and bring its saves along
+- and more
+
+Lodestar is actively being improved. Feedback and ideas are welcome and are taken on where they fit the project:
+share them on the [Discord](https://discord.gg/vdykSBfcB4) or as a suggestion in
+[Issues](https://github.com/Dormant-Hero/lodestar/issues).
 
 ## Community and feedback
 
