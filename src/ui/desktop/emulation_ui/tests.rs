@@ -829,3 +829,22 @@ fn a_console_picker_marks_emulators_that_cannot_start() {
     let labels: Vec<String> = c.console_lines(pf, None).into_iter().map(|l| l.label).collect();
     assert!(labels.contains(&"SkyEmu (not allowed to run yet)".to_string()), "{labels:?}");
 }
+
+#[test]
+fn a_console_choice_whose_profile_is_gone_shows_the_emulator_play_uses() {
+    let pf = "nintendo_gameboyadvance";
+    let selected = |saved: &str| -> Vec<String> {
+        gba_catalog(Some(saved))
+            .console_lines(pf, Some(saved))
+            .into_iter()
+            .filter(|l| l.selected)
+            .map(|l| l.label)
+            .collect()
+    };
+    // As Play: the emulator's best profile for the console (controller mode says the same).
+    assert_eq!(selected("mgba/gone"), ["mGBA"]);
+    assert_eq!(gba_catalog(Some("mgba/gone")).uses(pf), Some(("mgba".to_string(), "default".to_string())));
+    // An emulator that is gone: its games start with the automatic one.
+    assert_eq!(selected("ghost/default"), ["SkyEmu (automatic)"]);
+    assert_eq!(gba_catalog(Some("ghost/default")).uses(pf), Some(("skyemu".to_string(), "default".to_string())));
+}

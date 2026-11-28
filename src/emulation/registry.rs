@@ -421,7 +421,7 @@ pub fn choice_value(emu: &str, profile: &str) -> String {
 }
 
 /// "emu/profile" or "emu" → (emu, profile).
-fn split_choice(s: &str) -> Option<(&str, Option<&str>)> {
+pub fn split_choice(s: &str) -> Option<(&str, Option<&str>)> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -463,12 +463,7 @@ pub fn choose(
             return None;
         }
         let profs = detect::profiles(emu, &reg.config);
-        let pick = match &prof_id {
-            Some(pid) => profs.iter().find(|p| p.id == *pid),
-            None => None,
-        }
-        .or_else(|| profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9)));
-        if let Some(p) = pick {
+        if let Some(p) = picked_profile(&profs, prof_id.as_deref(), platform, rom) {
             return Some((emu.clone(), p.clone()));
         }
     }
@@ -492,6 +487,29 @@ pub fn choose(
         }
     }
     best.map(|(_, e, p)| (e.clone(), p))
+}
+
+/// The profile a choice of one emulator stands for (`profs`: its profiles): the one it names
+/// while that is still there, else the emulator's best one for the console (a choice saved
+/// without a profile, or one whose profile went: a RetroArch core uninstalled, a profile
+/// deleted). None: the emulator runs nothing of the console.
+pub fn picked_profile<'a>(profs: &'a [Profile], id: Option<&str>, platform: &str, rom: &Path) -> Option<&'a Profile> {
+    let fg = platform_has_folder_games(platform);
+    id.and_then(|id| profs.iter().find(|p| p.id == id))
+        .or_else(|| profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9)))
+}
+
+/// The (emulator, profile) a console's saved choice (`platform_emulator`: "<emulator>/<profile>"
+/// or "<emulator>") stands for, the way Play resolves it ([`choose`]), so both modes show what
+/// Play uses. One that can't start yet still counts: it is the user's pick, and Play says why it
+/// doesn't start. None: nothing saved, or the emulator isn't found or runs nothing of the
+/// console (its games then start with the automatic one).
+pub fn console_pick(reg: &Registry, platform: &str, saved: Option<&str>) -> Option<(String, String)> {
+    let (id, prof) = split_choice(saved?)?;
+    let emu = reg.emulator(id)?;
+    let profs = detect::profiles(emu, &reg.config);
+    let p = picked_profile(&profs, prof, platform, Path::new(""))?;
+    Some((emu.id.clone(), p.id.clone()))
 }
 
 /// The emulator the user picked for this game (its own choice, else its ROM folder's, else its

@@ -139,12 +139,31 @@ pub fn console_automatic(reg: &Registry, platform: &str) -> Option<Emulator> {
     registry::choose(&plain, platform, std::path::Path::new(""), None, None, None).map(|(e, _)| e)
 }
 
-/// The line of [`platform_choices`] a console's saved choice (`platform_emulator`) stands for:
-/// a choice saved without a profile is the emulator's first one for the console.
-pub fn saved_line(lines: &[PlayWith], saved: Option<&str>) -> Option<usize> {
-    let (e, p) = saved?.split_once('/').unwrap_or((saved?, ""));
-    let (e, p) = (e.trim(), p.trim());
-    lines.iter().position(|l| l.emulator == e && (p.is_empty() || l.profile == p))
+/// A console's emulator lines: every emulator + profile for it ([`platform_choices`]), the one
+/// its saved choice (`platform_emulator`) stands for marked current, as Play resolves it
+/// ([`registry::console_pick`]; added when it isn't one of them). None marked: its games start
+/// with the automatic one.
+pub fn console_lines(reg: &Registry, platform: &str, saved: Option<&str>) -> Vec<PlayWith> {
+    let mut lines = platform_choices(reg, platform);
+    let Some((e, p)) = registry::console_pick(reg, platform, saved) else { return lines };
+    match lines.iter_mut().find(|l| l.emulator == e && l.profile == p) {
+        Some(l) => l.current = true,
+        None => {
+            let Some(emu) = reg.emulator(&e) else { return lines };
+            let Some(prof) = crate::emulation::detect::profiles(emu, &reg.config).into_iter().find(|x| x.id == p)
+            else {
+                return lines;
+            };
+            lines.push(PlayWith {
+                label: choice_label(emu, &prof),
+                emulator: e,
+                profile: p,
+                current: true,
+                ready: Ready::of(emu),
+            });
+        }
+    }
+    lines
 }
 
 /// Play with's "SkyEmu (automatic)" line: what this game starts with without its own choice

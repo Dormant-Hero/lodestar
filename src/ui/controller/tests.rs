@@ -424,6 +424,40 @@ fn controller_mode_shows_and_sets_the_console_emulator_desktop_mode_uses() {
     assert!(!st.config.emulation.platform_emulator.contains_key(pf));
 }
 
+/// The console line's value, the picker line marked Current and the emulator Play uses, for a
+/// saved console choice.
+fn console_choice_everywhere(saved: &str) -> (String, String, String) {
+    let mut reg = crate::emu_app::tests::gba_registry();
+    let pf = "nintendo_gameboyadvance";
+    reg.config.platform_emulator.insert(pf.into(), saved.into());
+    let game = crate::emu_app::tests::gba_game();
+    let value = super::emu::quick_items(Some(&reg), &game, &reg.config)
+        .into_iter()
+        .find(|i| i.act == Some(Act::ConsoleEmulatorMenu(7)))
+        .and_then(|i| i.value)
+        .unwrap_or_default();
+    let current = super::emu::console_items(&reg, 7, pf, Some(saved))
+        .into_iter()
+        .find(|i| i.value.as_deref() == Some("Current"))
+        .map(|i| i.label)
+        .unwrap_or_default();
+    let e = game.emu.clone().unwrap();
+    let play = crate::emulation::registry::choose_for(&reg, Some(&game), &e).map(|(x, _)| x.name).unwrap_or_default();
+    (value, current, play)
+}
+
+#[test]
+fn a_console_choice_whose_profile_is_gone_shows_the_emulator_play_uses() {
+    let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    // The profile went (a RetroArch core uninstalled, a profile deleted): Play uses the
+    // emulator's best profile for the console, and controller mode says that emulator.
+    assert_eq!(console_choice_everywhere("mgba/gone"), s("mGBA", "mGBA — installed program · Default", "mGBA"));
+    // Saved without a profile: the emulator's first profile for the console.
+    assert_eq!(console_choice_everywhere("skyemu"), s("SkyEmu", "SkyEmu — installed program · Default", "SkyEmu"));
+    // The emulator itself is gone: its games start with the automatic one, and both modes say so.
+    assert_eq!(console_choice_everywhere("ghost/default"), s("SkyEmu (automatic)", "SkyEmu (automatic)", "SkyEmu"));
+}
+
 #[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();

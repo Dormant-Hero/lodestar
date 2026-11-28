@@ -50,11 +50,11 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
         v.push(Item::action("Play with…", Act::PlayWithMenu(g.id)));
     }
     if let (Some(r), Some(e)) = (reg, g.emu.as_ref()) {
-        let lines = crate::emu_app::platform_choices(r, &e.platform);
+        let saved = cfg.platform_emulator.get(&e.platform).map(String::as_str);
+        let lines = crate::emu_app::console_lines(r, &e.platform, saved);
         if lines.len() >= 2 {
-            let saved = cfg.platform_emulator.get(&e.platform).map(String::as_str);
-            let now = match crate::emu_app::saved_line(&lines, saved) {
-                Some(i) => short_name(r, &lines[i].emulator),
+            let now = match lines.iter().find(|l| l.current) {
+                Some(l) => short_name(r, &l.emulator),
                 None => automatic_label(r, &e.platform),
             };
             v.push(
@@ -90,15 +90,15 @@ fn automatic_label(reg: &Registry, platform: &str) -> String {
 /// The console picker: "SkyEmu (automatic)", then every emulator + profile for the console
 /// (the one its games start with says "Current"; ones that can't start say why).
 pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: Option<&str>) -> Vec<Item> {
-    let lines = crate::emu_app::platform_choices(reg, platform);
-    let cur = crate::emu_app::saved_line(&lines, saved);
+    let lines = crate::emu_app::console_lines(reg, platform, saved);
+    let automatic = !lines.iter().any(|l| l.current);
     let mark = |b: bool| if b { "Current" } else { "" };
     let mut v = vec![
-        Item::value(automatic_label(reg, platform), mark(cur.is_none()), Act::SetConsoleEmulator(id, None))
+        Item::value(automatic_label(reg, platform), mark(automatic), Act::SetConsoleEmulator(id, None))
             .with_help("The best one found; it follows what you install."),
     ];
-    for (i, c) in lines.into_iter().enumerate() {
-        let value = if cur == Some(i) { "Current" } else { c.ready.note().unwrap_or("") };
+    for c in lines {
+        let value = if c.current { "Current" } else { c.ready.note().unwrap_or("") };
         let pick = registry::choice_value(&c.emulator, &c.profile);
         let item = Item::value(c.label, value, Act::SetConsoleEmulator(id, Some(pick)));
         v.push(match c.ready {

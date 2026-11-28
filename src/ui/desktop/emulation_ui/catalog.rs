@@ -152,20 +152,18 @@ impl Catalog {
     /// What a console's games start with: the user's pick (when it's still there), else the
     /// automatic one.
     pub fn uses(&self, platform: &str) -> Option<(String, String)> {
-        if let Some(v) = self.reg.config.platform_emulator.get(platform) {
-            let (e, p) = split_choice(v);
-            if let Some(c) = self.emu(e) {
-                let prof = c
-                    .profiles
-                    .iter()
-                    .find(|x| x.id == p)
-                    .or_else(|| c.profiles.iter().find(|x| platform_matches(x, platform)))
-                    .map(|x| x.id.clone())
-                    .unwrap_or_default();
-                return Some((e.to_string(), prof));
-            }
-        }
-        self.auto.get(platform).cloned()
+        let saved = self.reg.config.platform_emulator.get(platform);
+        saved.and_then(|v| self.saved_pick(platform, v)).or_else(|| self.auto.get(platform).cloned())
+    }
+
+    /// What a console's saved choice stands for, as Play resolves it
+    /// ([`registry::console_pick`], with the profiles listed here). None: its games start with
+    /// the automatic one.
+    fn saved_pick(&self, platform: &str, saved: &str) -> Option<(String, String)> {
+        let (e, p) = registry::split_choice(saved)?;
+        let c = self.emu(e)?;
+        let x = registry::picked_profile(&c.profiles, p, platform, Path::new(""))?;
+        Some((c.emu.id.clone(), x.id.clone()))
     }
 
     /// The (emulator, profile) choices for a console: each emulator row's profiles for it (not
@@ -200,17 +198,9 @@ impl Catalog {
                 _ => text,
             }
         };
-        // A choice saved without a profile stands for the emulator's first one for the console.
-        let cur = saved.map(|v| {
-            let (e, p) = split_choice(v);
-            let p = match self.emu(e) {
-                Some(c) if p.is_empty() => {
-                    c.profiles.iter().find(|x| platform_matches(x, platform)).map(|x| x.id.as_str()).unwrap_or("")
-                }
-                _ => p,
-            };
-            (e.to_string(), p.to_string())
-        });
+        // What Play uses: a choice saved without a profile, or whose profile is gone, stands for
+        // the emulator's best one for the console; one whose emulator is gone for the automatic.
+        let cur = saved.and_then(|v| self.saved_pick(platform, v));
         let mut v = vec![];
         if let Some(a) = self.auto.get(platform) {
             v.push(ConsoleLine { label: Catalog::automatic_label(&label(a)), value: None, selected: cur.is_none() });
