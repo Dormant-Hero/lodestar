@@ -363,8 +363,10 @@ struct Clamp<'a> {
 }
 
 impl Clamp<'_> {
+    /// A note on the element's `key`. Past the notes the list keeps, it is only counted and
+    /// no key is made for it.
     fn note(&mut self, key: &str, kind: NoteKind) {
-        self.out.push(Note { key: format!("{}{key}", self.place), kind });
+        self.out.push_with(|| Note { key: format!("{}{key}", self.place), kind });
     }
 
     fn number(&mut self, t: &mut Table, key: &str, range: Range) {
@@ -488,6 +490,25 @@ mod tests {
 
     fn el(kind: &str, keys: &str) -> String {
         format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{keys}\n")
+    }
+
+    #[test]
+    fn past_the_notes_a_list_keeps_the_limits_count_the_rest_without_making_them() {
+        // Three values past their ranges in each element, three times the notes a list keeps.
+        let theme = |keys: &str| {
+            let mut s = String::from("[theme]\nformat = 3\n");
+            for i in 0..NOTES {
+                s.push_str(&el("rect", keys).replace("\"e\"", &format!("\"e{i}\"")));
+            }
+            crate::theme::model::load::read_table(&s).unwrap()
+        };
+        let keys = |v: &str| format!("blur = {v}\nshadow = {{ blur = {v}, spread = {v} }}");
+        let (mut past_them, mut within) = (theme(&keys("1e9")), theme(&keys("0")));
+        let (notes, past) = crate::test_support::allocations(|| hold(&mut past_them));
+        let (none, held) = crate::test_support::allocations(|| hold(&mut within));
+        assert_eq!((super::super::notes::count(&notes), notes.len(), none.len()), (3 * NOTES, NOTES + 1, 0));
+        // What they cost is the notes kept, not the ones counted.
+        assert!(past < held + 3 * NOTES, "{past} allocations against {held}");
     }
 
     #[test]

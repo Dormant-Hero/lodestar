@@ -99,7 +99,10 @@ impl<'a> Fill<'a> {
         Fill { palette, notes: Notes::default(), shorthand: None }
     }
 
-    fn note(&mut self, at: &str, key: &str, kind: NoteKind) {
+    /// A note on `{at}{key}`. Its kind is made only when the list keeps it: past the first
+    /// `limits::NOTES` a note is only counted, so a theme that makes one mistake a hundred
+    /// thousand times costs a fill a count, not a hundred thousand notes thrown away.
+    fn note(&mut self, at: &str, key: &str, kind: impl FnOnce() -> NoteKind) {
         let (at, key) = match &mut self.shorthand {
             Some(true) => return,
             // Its values are walked as `{shorthand}.{side}`: the note is the shorthand's own.
@@ -109,19 +112,21 @@ impl<'a> Fill<'a> {
             }
             None => (at, key),
         };
-        self.notes.push(Note { key: format!("{at}{key}"), kind });
+        self.notes.push_with(|| Note { key: format!("{at}{key}"), kind: kind() });
     }
 
     /// The key `{at}{key}`, which `wants` a colour or a number, names `name`, which the
     /// palette hasn't got as one.
     fn unknown(&mut self, at: &str, key: &str, name: &str, wants: Wants) {
-        let other_kind = match wants {
-            Wants::Colour => self.palette.number_named(name).is_some(),
-            Wants::Number => self.palette.color_named(name).is_some(),
-        };
-        let name = name.to_string();
-        let kind = if other_kind { NoteKind::OtherKind { name, wants } } else { NoteKind::UnknownName { name, wants } };
-        self.note(at, key, kind);
+        let palette = self.palette;
+        self.note(at, key, || {
+            let other_kind = match wants {
+                Wants::Colour => palette.number_named(name).is_some(),
+                Wants::Number => palette.color_named(name).is_some(),
+            };
+            let name = name.to_string();
+            if other_kind { NoteKind::OtherKind { name, wants } } else { NoteKind::UnknownName { name, wants } }
+        });
     }
 }
 
@@ -171,12 +176,11 @@ impl Visit for Fill<'_> {
         };
         let held = range.map_or(entry, |range| range.hold(entry));
         if held != entry {
-            let kind = NoteKind::Clamped {
+            self.note(at, key, || NoteKind::Clamped {
                 value: f64::from(entry),
                 range: range.expect("a value is held only against a range"),
                 entry: Some(name.to_string()),
-            };
-            self.note(at, key, kind);
+            });
         }
         r.fill(held);
     }

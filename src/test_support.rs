@@ -45,3 +45,51 @@ pub(crate) fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send 
     });
     rx.recv_timeout(std::time::Duration::from_secs(secs)).expect("the work finished in time")
 }
+
+/// Every allocation of the test build goes through `Counting`, which counts the ones made on a
+/// thread inside `allocations`: the tests that a piece of work makes no more than it needs to.
+struct Counting;
+
+thread_local! {
+    static COUNTED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn count_one() {
+    // A thread being torn down has no counter left; it isn't inside `allocations` either.
+    let _ = COUNTED.try_with(|c| {
+        if let Some(n) = c.get() {
+            c.set(Some(n + 1));
+        }
+    });
+}
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_one();
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_one();
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        count_one();
+        unsafe { std::alloc::System.realloc(p, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// What `f` returns, and how many times it allocated or grew an allocation on this thread.
+pub(crate) fn allocations<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    COUNTED.with(|c| c.set(Some(0)));
+    let out = f();
+    (out, COUNTED.with(|c| c.replace(None)).unwrap_or(0))
+}

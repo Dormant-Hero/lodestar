@@ -694,3 +694,28 @@ width = '@probe'
     let topbar = file.desktop.views.get(crate::theme::DeskPart::Topbar).expect("topbar");
     assert_eq!(topbar.elements[0].common().width, Some(crate::theme::Length::Word("@probe".into())));
 }
+
+#[test]
+fn past_the_notes_a_list_keeps_a_fill_counts_the_rest_without_making_them() {
+    use crate::theme::model::limits::NOTES;
+    // Each element names entries the palette hasn't got in a colour, in a shorthand of one
+    // value and in each side of another (six notes), and a palette number past its range.
+    let theme = |palette: &str| {
+        let mut s = format!("[palette]\nhuge = 1000\n{palette}");
+        for i in 0..NOTES {
+            s.push_str(&format!(
+                "[[games.elements]]\ntype = \"text\"\nid = \"t{i}\"\npadding = \"@nn\"\n\
+                 margin = [\"@a\", \"@b\", \"@a\", \"@b\"]\nstyle = {{ color = \"@nc\", font_size = \"@huge\" }}\n"
+            ));
+        }
+        ThemeFile::load(&s).expect("loads").0
+    };
+    let fill = |mut file: ThemeFile| crate::test_support::allocations(|| crate::theme::fill::load(&mut file));
+    let (notes, missing) = fill(theme(""));
+    let (none, found) = fill(theme("nc = \"#ffffff\"\nnn = 1\na = 1\nb = 1\n"));
+    assert_eq!(crate::theme::model::notes::count(&notes), 7 * NOTES);
+    assert_eq!(notes.len(), NOTES + 1);
+    assert_eq!(crate::theme::model::notes::count(&none), NOTES, "the font size is still past its range");
+    // What the names the palette hasn't got cost is the notes kept, not the ones counted.
+    assert!(missing < found + 3 * NOTES, "{missing} allocations against {found}");
+}

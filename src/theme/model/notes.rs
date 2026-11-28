@@ -68,6 +68,16 @@ impl Notes {
         }
     }
 
+    /// `push(make())`, but past the notes the list keeps it only counts one and `make` is
+    /// never called. (A `More` note is pushed with `push`: it counts more than one.)
+    pub fn push_with(&mut self, make: impl FnOnce() -> Note) {
+        if self.kept.len() < super::limits::NOTES {
+            self.kept.push(make());
+        } else {
+            self.more += 1;
+        }
+    }
+
     pub fn into_vec(self) -> Vec<Note> {
         let mut out = self.kept;
         if self.more > 0 {
