@@ -372,6 +372,73 @@ fn a_refused_download_leaves_the_kept_version_alone() {
     }
 }
 
+/// `version` kept beside `target`: a made-up AppImage of `fill`, mode 755.
+fn keep(target: &Path, version: &str, fill: u8) -> (PathBuf, Vec<u8>) {
+    let path = kept_path(target, &v(version));
+    let body = appimage(fill, 4000);
+    std::fs::write(&path, &body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (path, body)
+}
+
+#[test]
+fn going_back_puts_the_kept_version_in_place_with_one_rename() {
+    use std::os::unix::fs::MetadataExt;
+    let (dir, target, _) = installed();
+    let (path, body) = keep(&target, "0.1.0", 7);
+    assert_eq!(kept(&target), Some((path.clone(), v("0.1.0"))));
+    let inode = std::fs::metadata(&path).unwrap().ino();
+    assert_eq!(revert(&target), Ok(v("0.1.0")));
+    assert_eq!(std::fs::read(&target).unwrap(), body);
+    let meta = std::fs::metadata(&target).unwrap();
+    assert_eq!(meta.ino(), inode, "the kept file itself, renamed: not a copy");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o755, "still executable");
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage"]);
+    assert_eq!(kept(&target), None);
+}
+
+#[test]
+fn updating_again_after_going_back_keeps_the_version_gone_back_to() {
+    let (dir, target, _) = installed();
+    let (_, earlier) = keep(&target, "0.1.0", 7);
+    revert(&target).unwrap();
+    // The version gone back to updates to the newer one again (this test binary plays it).
+    let new = appimage(2, 3000);
+    let net = FakeNet::default().file(DL, 200, None, &new);
+    download_and_replace(&net, &asset_for(&new, true), &target, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), new);
+    let kept_now = kept_path(&target, &current());
+    assert_eq!(std::fs::read(&kept_now).unwrap(), earlier, "the earlier version is kept again");
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]);
+}
+
+#[test]
+fn the_newest_kept_version_older_than_this_one_is_the_one_to_go_back_to() {
+    let (_dir, target, _) = installed();
+    keep(&target, "0.1.0", 1);
+    let (newest, _) = keep(&target, "0.2.0", 2);
+    keep(&target, &current().to_string(), 3);
+    keep(&target, "99.0.0", 4);
+    assert_eq!(kept(&target), Some((newest, v("0.2.0"))));
+}
+
+#[test]
+fn going_back_refuses_what_it_cannot_use() {
+    let (dir, target, old) = installed();
+    assert!(revert(&target).is_err(), "nothing kept");
+    // Not an AppImage, a folder, this version or a newer one (going back must go back).
+    std::fs::write(kept_path(&target, &v("0.1.0")), b"not an AppImage at all").unwrap();
+    std::fs::create_dir(kept_path(&target, &v("0.2.0"))).unwrap();
+    keep(&target, &current().to_string(), 3);
+    keep(&target, "99.0.0", 4);
+    let before = names(dir.path());
+    assert_eq!(kept(&target), None);
+    let e = revert(&target).unwrap_err();
+    assert!(e.contains("no earlier version"), "{e}");
+    assert_eq!(std::fs::read(&target).unwrap(), old);
+    assert_eq!(names(dir.path()), before);
+}
+
 #[test]
 fn a_private_appimage_stays_private_but_executable() {
     let (_dir, target, _) = installed();

@@ -13,9 +13,9 @@
 //!   own folder, checked (the size GitHub gives, its SHA-256 when GitHub gives one, the
 //!   AppImage's ELF / `AI 2` magic), made executable and renamed over the AppImage. The version
 //!   it replaced is kept beside it as `<name>.<version>.old` ([`kept_path`]) until the next
-//!   update; unfinished downloads go at the next start ([`clean_downloads`]). Nothing downloaded
-//!   is ever run except the new AppImage itself, when the user asks for a restart
-//!   ([`exec_restart`]).
+//!   update, and going back to it is one rename ([`revert`]); unfinished downloads go at the
+//!   next start ([`clean_downloads`]). Nothing downloaded is ever run except the new AppImage
+//!   itself, when the user asks for a restart ([`exec_restart`]).
 //!
 //! CONTRACT: pure parts (`Version`, `parse_release`, `pick_asset`, URL checks, `check_due`)
 //! never touch the network; `fetch_latest` and `download_and_replace` take a [`Net`] so tests
@@ -455,6 +455,29 @@ pub fn kept_path(target: &Path, version: &Version) -> PathBuf {
 fn kept_version(name: &str, file: &str) -> Option<Version> {
     let v = file.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".old")?;
     Version::parse(v).filter(|p| p.to_string() == v)
+}
+
+/// The version kept beside the AppImage `target` that Lodestar can go back to: an AppImage named
+/// `<name>.<version>.old` of a version older than this one (the newest, should there be several).
+pub fn kept(target: &Path) -> Option<(PathBuf, Version)> {
+    let name = target.file_name()?.to_str()?;
+    let now = current();
+    std::fs::read_dir(target.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|e| Some((e.path(), kept_version(name, e.file_name().to_str()?)?)))
+        .filter(|(path, v)| *v < now && path.is_file() && is_appimage_file(path))
+        .max_by(|a, b| a.1.cmp(&b.1))
+}
+
+/// Go back to the version kept beside the AppImage `target` ([`kept`]). One rename puts it in
+/// place, so there is never a moment without a file at `target`, and it keeps its permissions.
+/// The version now in place, or why not (a plain sentence for the user).
+pub fn revert(target: &Path) -> Result<Version, String> {
+    let (old, version) = kept(target).ok_or("Lodestar has no earlier version kept to go back to.")?;
+    std::fs::rename(&old, target).map_err(|e| format!("Couldn't put Lodestar {version} back in place: {e}"))?;
+    log::info!("update: {} is {version} again", target.display());
+    Ok(version)
 }
 
 /// Removes the files in `target`'s folder whose name `doomed` picks; how many went.
