@@ -166,9 +166,10 @@ pub fn console_lines(reg: &Registry, platform: &str, saved: Option<&str>) -> Vec
     lines
 }
 
-/// Play with's "SkyEmu (automatic)" line: what this game starts with without its own choice
-/// (its ROM folder's, else its console's, else the best one found). Only for a game that has
-/// its own choice (with "Always use this" it goes back to automatic).
+/// Play with's first line: what this game starts with without its own choice. It says where
+/// that comes from: "SkyEmu (ROM folder's emulator)", "SkyEmu (console's emulator)" (picked for
+/// the console, as the game's menu shows it) or "SkyEmu (automatic)" (the best one found). Only
+/// for a game that has its own choice (with "Always use this" it goes back to that).
 pub fn automatic_choice(reg: &Registry, g: &Game) -> Option<PlayWith> {
     let e = g.emu.as_ref()?;
     let own = [&g.edits.emulator, &g.edits.emulator_profile]
@@ -180,8 +181,18 @@ pub fn automatic_choice(reg: &Registry, g: &Game) -> Option<PlayWith> {
     let mut plain = g.clone();
     plain.edits = crate::emulation::options::always_use(&g.edits, "", "");
     let (emu, p) = registry::choose_for(reg, Some(&plain), e)?;
+    let folder = reg.config.rom_folders.get(&e.folder).map(|f| f.emulator.trim());
+    let console =
+        registry::console_pick(reg, &e.platform, reg.config.platform_emulator.get(&e.platform).map(|s| s.as_str()));
+    let from = if folder == Some(emu.id.as_str()) {
+        "ROM folder's emulator"
+    } else if console.is_some_and(|(x, _)| x == emu.id) {
+        "console's emulator"
+    } else {
+        "automatic"
+    };
     Some(PlayWith {
-        label: format!("{} (automatic)", emu.name_among(&reg.emulators)),
+        label: format!("{} ({from})", emu.name_among(&reg.emulators)),
         emulator: emu.id,
         profile: p.id,
         current: false,
@@ -332,8 +343,8 @@ impl AppState {
         }
     }
 
-    /// Play with → "<emulator> (automatic)": play with what the game starts with without its own
-    /// choice (`always`: from now on, its own choice is forgotten).
+    /// Play with's first line ([`automatic_choice`]): play with what the game starts with
+    /// without its own choice (`always`: from now on, its own choice is forgotten).
     pub fn launch_automatic(&mut self, id: GameId, always: bool) {
         let Some(g) = self.library.get(id) else { return };
         if !always {
@@ -502,11 +513,29 @@ pub(crate) mod tests {
         g.edits.emulator = Some("mgba".into());
         let c = automatic_choice(&reg, &g).expect("offered");
         assert_eq!((c.label.as_str(), c.emulator.as_str()), ("SkyEmu (automatic)", "skyemu"));
-        // The console's choice counts as automatic for one game (as in Edit → Installation).
+        // The console's choice: the line says so (the game's menu calls it plain "mGBA", not
+        // "automatic").
         let mut reg2 = reg.clone();
         reg2.config.platform_emulator.insert("nintendo_gameboyadvance".into(), "mgba/default".into());
         g.edits.emulator = Some("skyemu".into());
-        assert_eq!(automatic_choice(&reg2, &g).map(|c| c.label).as_deref(), Some("mGBA (automatic)"));
+        assert_eq!(automatic_choice(&reg2, &g).map(|c| c.label).as_deref(), Some("mGBA (console's emulator)"));
+        // Also when the console's pick is the one that would be automatic anyway.
+        reg2.config.platform_emulator.insert("nintendo_gameboyadvance".into(), "skyemu/default".into());
+        g.edits.emulator = Some("mgba".into());
+        assert_eq!(automatic_choice(&reg2, &g).map(|c| c.label).as_deref(), Some("SkyEmu (console's emulator)"));
+        // A ROM folder's choice comes before the console's.
+        let mut reg3 = reg2.clone();
+        reg3.config.rom_folders.insert(
+            "f1".into(),
+            crate::config::RomFolder { emulator: "mgba".into(), path: "/roms".into(), ..Default::default() },
+        );
+        let mut in_folder = g.clone();
+        in_folder.emu.as_mut().unwrap().folder = "f1".into();
+        in_folder.edits.emulator = Some("skyemu".into());
+        assert_eq!(
+            automatic_choice(&reg3, &in_folder).map(|c| c.label).as_deref(),
+            Some("mGBA (ROM folder's emulator)")
+        );
         // With "Always use this": the game's own choice is forgotten.
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
