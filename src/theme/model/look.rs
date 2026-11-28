@@ -164,11 +164,24 @@ pub fn gradient_color_at(stops: &[GradientStop], t: f32) -> Color {
 }
 
 /// A fill: one colour (`"#rrggbb"`) or a gradient (`{ stops = [...], angle = 90 }`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Brush {
     Solid(Ref<Color>),
     Gradient(Gradient),
+}
+
+/// A table is a gradient and anything else a colour, so a mistake in either is named as one
+/// (`"@accent/+f"` needs two hex digits), not as matching neither.
+impl<'de> Deserialize<'de> for Brush {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Brush, D::Error> {
+        let v = toml::Value::deserialize(d)?;
+        let brush = match v {
+            toml::Value::Table(_) => Gradient::deserialize(v).map(Brush::Gradient),
+            v => Ref::deserialize(v).map(Brush::Solid),
+        };
+        brush.map_err(|e| serde::de::Error::custom(e.message()))
+    }
 }
 
 impl Brush {

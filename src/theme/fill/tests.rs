@@ -719,3 +719,26 @@ fn past_the_notes_a_list_keeps_a_fill_counts_the_rest_without_making_them() {
     // What the names the palette hasn't got cost is the notes kept, not the ones counted.
     assert!(missing < found + 3 * NOTES, "{missing} allocations against {found}");
 }
+
+#[test]
+fn a_reference_that_cant_be_read_says_what_is_wrong_with_it() {
+    let (_, notes) = load(
+        "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"@accent/+f\"\n\
+         border_color = \"@my glass\"\nopacity = \"@gap/80\"\ntrack = \"red\"\n",
+    );
+    let reasons: Vec<(&str, &str)> = notes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            NoteKind::Unread { reason } => Some((n.key.as_str(), reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    let says = |key: &str, words: &str| reasons.iter().any(|(k, r)| *k == key && r.contains(words));
+    // A colour or a gradient, and any other key that takes a reference: what the name or the
+    // value got wrong, never serde's words for an enum.
+    assert!(says("[games] r.color", "needs two hex digits after the “/”"), "{reasons:?}");
+    assert!(says("[games] r.border_color", "isn't a palette entry's name"), "{reasons:?}");
+    assert!(says("[games] r.opacity", "only a colour takes a transparency"), "{reasons:?}");
+    assert!(says("[games] r.track", "red"), "{reasons:?}");
+    assert!(reasons.iter().all(|(_, r)| !r.contains("variant")), "{reasons:?}");
+}

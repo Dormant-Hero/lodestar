@@ -161,30 +161,20 @@ impl<T: RefValue + Serialize> Serialize for Ref<T> {
 }
 
 impl<'de, T: RefValue + Deserialize<'de>> Deserialize<'de> for Ref<T> {
+    /// Read through a TOML value, not an untagged enum, so what is wrong with a name or a
+    /// value is what the Check page says, not serde's "data did not match any variant".
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Form<T> {
-            Name(RefName),
-            Value(T),
-        }
-        match Form::<T>::deserialize(d)? {
-            Form::Name(RefName { name, alpha }) => {
+        match toml::Value::deserialize(d)? {
+            toml::Value::String(s) if s.starts_with('@') => {
+                let (name, alpha) = ref_name(&s).map_err(de::Error::custom)?;
                 if alpha.is_some() && !T::TAKES_ALPHA {
                     return Err(de::Error::custom("only a colour takes a transparency of its own (\"@accent/80\")"));
                 }
                 Ok(Ref::named(name, alpha))
             }
-            Form::Value(value) => Ok(Ref::new(value)),
+            v => T::deserialize(v).map(Ref::new).map_err(|e| de::Error::custom(e.message())),
         }
     }
-}
-
-/// `"@name"` or `"@name/aa"`. Only a string starting with `@` is one, so a colour's own
-/// `"#rrggbb"` reads as a value.
-struct RefName {
-    name: String,
-    alpha: Option<u8>,
 }
 
 /// A `[palette]` entry's name as a reference may write it: letters, numbers and `_`.
@@ -192,22 +182,21 @@ pub fn is_entry_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-impl<'de> Deserialize<'de> for RefName {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        let text = s.strip_prefix('@').ok_or_else(|| de::Error::custom("not a palette name"))?;
-        let (name, alpha) = match text.split_once('/') {
-            Some((name, a)) if a.len() == 2 && a.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                (name, Some(u8::from_str_radix(a, 16).map_err(de::Error::custom)?))
-            }
-            Some(_) => return Err(de::Error::custom(format!("“{s}” needs two hex digits after the “/”"))),
-            None => (text, None),
-        };
-        if !is_entry_name(name) {
-            return Err(de::Error::custom(format!("“{s}” isn't a palette entry's name")));
+/// `"@name"` or `"@name/aa"`: the name, and the transparency asked of it. Only a string
+/// starting with `@` is one, so a colour's own `"#rrggbb"` reads as a value.
+fn ref_name(s: &str) -> Result<(&str, Option<u8>), String> {
+    let text = s.strip_prefix('@').ok_or("not a palette name")?;
+    let (name, alpha) = match text.split_once('/') {
+        Some((name, a)) if a.len() == 2 && a.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            (name, Some(u8::from_str_radix(a, 16).map_err(|e| e.to_string())?))
         }
-        Ok(RefName { name: name.to_string(), alpha })
+        Some(_) => return Err(format!("“{s}” needs two hex digits after the “/”")),
+        None => (text, None),
+    };
+    if !is_entry_name(name) {
+        return Err(format!("“{s}” isn't a palette entry's name"));
     }
+    Ok((name, alpha))
 }
 
 /// A length on each side of a box: `12`, or `[left, top, right, bottom]`; each a number or a
