@@ -40,6 +40,7 @@ use std::time::SystemTime;
 
 mod flatpak;
 pub use flatpak::*;
+mod steam;
 
 /// How an emulator is installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -810,23 +811,6 @@ fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
     out
 }
 
-/// Steam's RetroArch app.
-const STEAM_RETROARCH: u32 = 1_118_310;
-
-/// Steam's RetroArch (app 1118310) in every Steam library.
-fn steam_retroarch(ctx: &crate::scan::ScanContext) -> Vec<PathBuf> {
-    let mut out = vec![];
-    for root in crate::scan::steam::find_roots(ctx) {
-        for lib in crate::scan::steam::library_folders(&root.path) {
-            let bin = lib.join("steamapps/common/RetroArch/retroarch");
-            if runnable(&bin) && !out.contains(&bin) {
-                out.push(bin);
-            }
-        }
-    }
-    out
-}
-
 /// One found install before ids are given out.
 struct Found {
     kind: InstallKind,
@@ -876,15 +860,8 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
             };
             found.push(Found { kind, how: f.how, suffix, blocked: f.blocked });
         }
-        if def.id == "retroarch" {
-            for p in steam_retroarch(ctx) {
-                found.push(Found {
-                    kind: InstallKind::Steam { path: p, appid: STEAM_RETROARCH },
-                    how: "Steam".into(),
-                    suffix: "steam",
-                    blocked: false,
-                });
-            }
+        for kind in def.steam.as_ref().map(|app| steam::installs(ctx, app)).unwrap_or_default() {
+            found.push(Found { kind, how: "Steam".into(), suffix: "steam", blocked: false });
         }
         for f in found {
             let mut id = if out.iter().any(|e| e.def == def.id) {
@@ -1013,16 +990,11 @@ pub fn detect_with(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
     } else if cfg.emulators.is_empty() {
         vec![]
     } else {
-        steam_kinds(ctx)
+        steam::all_installs(ctx)
     };
     list.retain(|e| !cfg.hidden_emulators.contains(&e.id));
     merge_user(&mut list, cfg, roots, &steam);
     list
-}
-
-/// Steam's installs of the built-in emulators, without the rest of detection.
-fn steam_kinds(ctx: &crate::scan::ScanContext) -> Vec<InstallKind> {
-    steam_retroarch(ctx).into_iter().map(|path| InstallKind::Steam { path, appid: STEAM_RETROARCH }).collect()
 }
 
 /// A saved entry's kind, with Steam's install restored: an entry saved as "steam", or as a plain

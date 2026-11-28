@@ -58,6 +58,18 @@ pub struct EmulatorDef {
     /// `{fs}` / `{win}` words, see [`crate::emulation::options`]).
     pub options: &'static [OptionDef],
     pub profiles: &'static [ProfileDef],
+    /// Its app on Steam, when Steam sells it (RetroArch).
+    pub steam: Option<SteamApp>,
+}
+
+/// An emulator's app on Steam: how its install is recognised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SteamApp {
+    pub appid: u32,
+    /// The Linux program in the install folder ("retroarch").
+    pub linux_exe: &'static str,
+    /// What Steam's Linux launch entry runs ("retroarch.sh"): beside the program.
+    pub script: &'static str,
 }
 
 /// One switch of an emulator's command line ("Close PCSX2 when the game ends" = `-batch`).
@@ -258,6 +270,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_PSX,
             "-batch {fs}-fullscreen {win}-nofullscreen -- {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "pcsx2",
@@ -276,6 +289,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_PCSX2,
             "-batch {fs}-fullscreen {win}-nofullscreen -- {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "rpcs3",
@@ -290,6 +304,7 @@ static EMULATORS: &[EmulatorDef] = &[
         profiles: &[prof!("default", "Default", ["sony_playstation3"], &["iso", "bin"],
             "--no-gui {fs}--fullscreen {rom}",
             folder ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN", "EBOOT.BIN"])],
+        steam: None,
     },
     EmulatorDef {
         id: "ppsspp",
@@ -308,6 +323,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_PSP,
             "{fs}--fullscreen {win}--windowed --pause-menu-exit {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "shadps4",
@@ -328,6 +344,7 @@ static EMULATORS: &[EmulatorDef] = &[
             "{args} -g {rom} {fs}-f {fs}true {win}-f {win}false",
             folder["eboot.bin"]
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "vita3k",
@@ -340,6 +357,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["sony_vita"], &["vpk", "zip"], "{fs}-F {rom}")],
+        steam: None,
     },
     // ---- Nintendo --------------------------------------------------------------------------
     EmulatorDef {
@@ -359,6 +377,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_DOLPHIN,
             "-b {fs}-C {fs}Dolphin.Display.Fullscreen=True {win}-C {win}Dolphin.Display.Fullscreen=False {args} -e {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "primehack",
@@ -377,6 +396,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_DOLPHIN,
             "-b {fs}-C {fs}Dolphin.Display.Fullscreen=True {win}-C {win}Dolphin.Display.Fullscreen=False {args} -e {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "cemu",
@@ -390,6 +410,7 @@ static EMULATORS: &[EmulatorDef] = &[
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_wiiu"], &["wua", "wud", "wux", "iso", "rpx", "elf", "tmd"],
             "{fs}-f {args} -g {rom}", folder ["title.tmd", "code/*.rpx"])],
+        steam: None,
     },
     EmulatorDef {
         id: "eden",
@@ -402,6 +423,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_switch"], E_SWITCH, "{fs}-f {args} -g {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "ryujinx",
@@ -414,6 +436,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_switch"], E_SWITCH, "{fs}--fullscreen {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "citron",
@@ -426,6 +449,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_switch"], E_SWITCH, "{fs}-f {args} -g {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "sudachi",
@@ -438,6 +462,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_switch"], E_SWITCH, "{fs}-f {args} -g {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "azahar",
@@ -450,6 +475,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_3ds"], E_3DS, "{fs}-f {win}-w {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "lime3ds",
@@ -462,6 +488,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_3ds"], E_3DS, "{fs}-f {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "citra",
@@ -474,6 +501,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_3ds"], E_3DS, "{fs}-f {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "melonds",
@@ -486,6 +514,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_ds", "nintendo_dsi"], E_NDS, "{fs}-f {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "mgba",
@@ -504,6 +533,7 @@ static EMULATORS: &[EmulatorDef] = &[
             E_MGBA,
             "{fs}-f {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "rmg",
@@ -516,6 +546,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_64"], E_N64, "{fs}-f -q {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "simple64",
@@ -528,6 +559,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_64"], E_N64, "--nogui {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "gopher64",
@@ -540,6 +572,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_64"], E_N64, "{fs}-f {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "mupen64plus",
@@ -552,6 +585,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_64"], E_N64, "{fs}--fullscreen {win}--windowed {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "bsnes",
@@ -564,6 +598,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_super_nes"], E_SNES, "{fs}--fullscreen {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "snes9x",
@@ -576,6 +611,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["nintendo_super_nes"], E_SNES, "{rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "mesen",
@@ -611,6 +647,7 @@ static EMULATORS: &[EmulatorDef] = &[
             ],
             "{fs}--fullscreen {rom}"
         )],
+        steam: None,
     },
     // ---- Sega / Microsoft / others -----------------------------------------------------------
     EmulatorDef {
@@ -639,6 +676,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 "{fs}-config {fs}window:fullscreen=yes {win}-config {win}window:fullscreen=no {rom}"
             ),
         ],
+        steam: None,
     },
     EmulatorDef {
         id: "redream",
@@ -651,6 +689,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["sega_dreamcast"], &["chd", "gdi", "cdi", "cue"], "{rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "xemu",
@@ -663,6 +702,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: Some("https://xemu.app/docs/cli/"),
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["xbox"], &["iso", "xiso"], "{fs}-full-screen {args} -dvd_path {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "supermodel",
@@ -675,6 +715,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Sega Model 3", ["arcade"], &["zip"], "{rom} {fs}-fullscreen {win}-window")],
+        steam: None,
     },
     EmulatorDef {
         id: "mame",
@@ -694,6 +735,7 @@ static EMULATORS: &[EmulatorDef] = &[
             &["zip", "7z"],
             "-rompath {rom_dir} {win}-window {args} {rom_name}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "ares",
@@ -846,6 +888,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 "{fs}--fullscreen --system \"WonderSwan Color\" {rom}"
             ),
         ],
+        steam: None,
     },
     EmulatorDef {
         id: "mednafen",
@@ -891,6 +934,7 @@ static EMULATORS: &[EmulatorDef] = &[
             ],
             "{fs}-video.fs {fs}1 {win}-video.fs {win}0 {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "stella",
@@ -909,6 +953,7 @@ static EMULATORS: &[EmulatorDef] = &[
             &["a26", "bin", "zip", "7z"],
             "{fs}-fullscreen {fs}1 {rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "bigpemu",
@@ -927,6 +972,7 @@ static EMULATORS: &[EmulatorDef] = &[
             &["j64", "jag", "rom", "abs", "cof", "bin", "prg", "cue", "cdi", "zip"],
             "{rom}"
         )],
+        steam: None,
     },
     EmulatorDef {
         id: "ruffle",
@@ -939,6 +985,7 @@ static EMULATORS: &[EmulatorDef] = &[
         docs_url: None,
         options: NO_OPTS,
         profiles: &[prof!("default", "Default", ["adobe_flash"], &["swf"], "{fs}--fullscreen {rom}")],
+        steam: None,
     },
     EmulatorDef {
         id: "dosbox-staging",
@@ -954,6 +1001,7 @@ static EMULATORS: &[EmulatorDef] = &[
             prof!("default", "Program", ["pc_dos"], &["exe", "com", "bat"], "{fs}--fullscreen -exit {rom}"),
             prof!("conf", "Config file", ["pc_dos"], &["conf"], "{fs}--fullscreen {args} -conf {rom}"),
         ],
+        steam: None,
     },
     EmulatorDef {
         id: "dosbox-x",
@@ -969,6 +1017,7 @@ static EMULATORS: &[EmulatorDef] = &[
             prof!("default", "Program", ["pc_dos"], &["exe", "com", "bat"], "{fs}-fullscreen -exit {rom}"),
             prof!("conf", "Config file", ["pc_dos"], &["conf"], "{fs}-fullscreen {args} -conf {rom}"),
         ],
+        steam: None,
     },
     EmulatorDef {
         id: "dosbox",
@@ -984,6 +1033,7 @@ static EMULATORS: &[EmulatorDef] = &[
             prof!("default", "Program", ["pc_dos"], &["exe", "com", "bat"], "{fs}-fullscreen -exit {rom}"),
             prof!("conf", "Config file", ["pc_dos"], &["conf"], "{fs}-fullscreen {args} -conf {rom}"),
         ],
+        steam: None,
     },
     EmulatorDef {
         id: "scummvm",
@@ -1003,6 +1053,7 @@ static EMULATORS: &[EmulatorDef] = &[
             &["scummvm", "svm"],
             "{fs}-f {args} -p {rom_dir} --auto-detect"
         )],
+        steam: None,
     },
     // ---- RetroArch (last: per console, `retroarch_first` decides whether it wins) -------------
     EmulatorDef {
@@ -1201,6 +1252,7 @@ static EMULATORS: &[EmulatorDef] = &[
             core!("mame", "MAME", ["arcade"], E_ARCADE),
             core!("mame2003_plus", "MAME 2003-Plus", ["arcade"], E_ARCADE),
         ],
+        steam: Some(SteamApp { appid: 1_118_310, linux_exe: "retroarch", script: "retroarch.sh" }),
     },
 ];
 

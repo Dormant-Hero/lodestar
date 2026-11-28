@@ -100,7 +100,7 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
             lib2.display()
         ),
     );
-    write_exe(&lib2.join("steamapps/common/RetroArch/retroarch"), b"#!/bin/sh\n");
+    steam_retroarch_in(&lib2, "RetroArch");
     write_file(&lib2.join("steamapps/common/RetroArch/cores/genesis_plus_gx_libretro.so"), b"\x7fELF");
     // Steam's RetroArch keeps its config beside the program: still Steam, not "portable".
     write_file(&lib2.join("steamapps/common/RetroArch/retroarch.cfg"), b"libretro_directory = \":/cores\"\n");
@@ -142,12 +142,84 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     assert_eq!(p.core.as_deref(), Some(ra_cores.join("mgba_libretro.so").to_str().unwrap()));
 }
 
-/// Steam's RetroArch in the fixture's own Steam root: its program.
-pub(crate) fn steam_retroarch_fixture(home: &Path) -> std::path::PathBuf {
-    let install = home.join(".local/share/Steam/steamapps/common/RetroArch");
-    write_exe(&install.join("retroarch"), b"\x7fELF\x02\x01\x01");
-    write_file(&install.join("cores/mgba_libretro.so"), b"\x7fELF");
+/// The start of a real 64-bit Linux program (ELF magic, class, byte order, version).
+pub(crate) const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
+
+/// A Steam app's manifest in library `lib` (installed: StateFlags 4).
+pub(crate) fn steam_manifest(lib: &Path, appid: u32, installdir: &str) {
+    write_file(
+        &lib.join(format!("steamapps/appmanifest_{appid}.acf")),
+        format!(
+            "\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"installdir\"\t\t\"{installdir}\"\n\t\"StateFlags\"\t\t\"4\"\n}}\n"
+        ),
+    );
+}
+
+/// Steam's Linux RetroArch in library `lib`, in `steamapps/common/<dir>`: its program.
+pub(crate) fn steam_retroarch_in(lib: &Path, dir: &str) -> std::path::PathBuf {
+    steam_manifest(lib, 1_118_310, dir);
+    let install = lib.join("steamapps/common").join(dir);
+    write_exe(&install.join("retroarch"), ELF);
+    write_exe(&install.join("retroarch.sh"), b"#!/bin/bash\n./retroarch \"$@\"\n");
     install.join("retroarch")
+}
+
+/// Steam's RetroArch in the fixture's own Steam root, with a core: its program.
+pub(crate) fn steam_retroarch_fixture(home: &Path) -> std::path::PathBuf {
+    let bin = steam_retroarch_in(&home.join(".local/share/Steam"), "RetroArch");
+    write_file(&bin.parent().unwrap().join("cores/mgba_libretro.so"), b"\x7fELF");
+    bin
+}
+
+#[test]
+fn finds_steams_retroarch_in_every_steam_and_library() {
+    let (t, roots, ctx) = machine();
+    let home = &roots.home;
+    // Native Steam with a second library on another drive, where RetroArch is (its manifest
+    // names the folder).
+    let native = home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(native.join("steamapps")).unwrap();
+    write_file(
+        &native.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            native.display(),
+            lib2.display()
+        ),
+    );
+    let a = steam_retroarch_in(&lib2, "RetroArch Folder");
+    // Flatpak Steam and Snap Steam each have their own.
+    let b = steam_retroarch_in(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"), "RetroArch");
+    let c = steam_retroarch_in(&home.join("snap/steam/common/.local/share/Steam"), "RetroArch");
+    let found = detect_with(&ctx, &roots);
+    let steam: Vec<(&str, &InstallKind)> =
+        found.iter().filter(|e| e.kind_label() == "Steam").map(|e| (e.id.as_str(), &e.kind)).collect();
+    let k = |p: &Path| InstallKind::Steam { path: p.canonicalize().unwrap(), appid: 1_118_310 };
+    assert_eq!(steam, [("retroarch", &k(&a)), ("retroarch-steam", &k(&b)), ("retroarch-steam-2", &k(&c))]);
+}
+
+#[test]
+fn an_incomplete_steam_install_is_left_out() {
+    let (_t, roots, ctx) = machine();
+    let lib = roots.home.join(".local/share/Steam");
+    let bin = steam_retroarch_in(&lib, "RetroArch");
+    let found = || detect_with(&ctx, &roots).into_iter().filter(|e| e.def == "retroarch").count();
+    assert_eq!(found(), 1);
+    // Mid-update: the script isn't there yet.
+    std::fs::remove_file(bin.with_file_name("retroarch.sh")).unwrap();
+    invalidate();
+    assert_eq!(found(), 0);
+    // Or the program isn't a Linux program (a text file, a half-written file).
+    write_exe(&bin.with_file_name("retroarch.sh"), b"#!/bin/sh\n");
+    write_exe(&bin, b"#!/bin/sh\n");
+    invalidate();
+    assert_eq!(found(), 0);
+    // No manifest: Steam doesn't count it as installed, whatever the folder holds.
+    write_exe(&bin, ELF);
+    std::fs::remove_file(lib.join("steamapps/appmanifest_1118310.acf")).unwrap();
+    invalidate();
+    assert_eq!(found(), 0);
 }
 
 #[test]
