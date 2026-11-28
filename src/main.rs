@@ -7,6 +7,8 @@ mod app;
 mod app_locate;
 mod art;
 mod art_app;
+mod autostart;
+mod autostart_app;
 mod cli;
 mod client_launch;
 mod cloud;
