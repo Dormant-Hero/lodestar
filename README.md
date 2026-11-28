@@ -214,6 +214,12 @@ themes you picked and are easier to adjust in the creator afterwards.
 
 ![Mockup of moving and resizing parts of the desktop window](docs/mockups/creator-desktop-editing.png)
 
+**Also planned:**
+
+- start-up, sleep and wake animations in fullscreen mode, which a theme can bring or you can pick yourself
+- showing what you're playing on Discord when the game or its emulator doesn't already
+- and more
+
 Lodestar is actively being improved. Feedback and ideas are welcome and are taken on where they fit the project:
 share them on the [Discord](https://discord.gg/vdykSBfcB4) or as a suggestion in
 [Issues](https://github.com/Dormant-Hero/lodestar/issues).
