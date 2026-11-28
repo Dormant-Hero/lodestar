@@ -1184,7 +1184,7 @@ pub fn ps3_install_spec(emu: &Emulator, home: &Path, pup: &Path) -> crate::model
             a.push(pup_s);
             ("flatpak".to_string(), a)
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             (path.to_string_lossy().into_owned(), vec!["--installfw".to_string(), pup_s])
         }
     };

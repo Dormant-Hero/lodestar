@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 pub mod appinfo;
 pub mod direct;
 pub mod names;
+pub(crate) mod runtime;
+pub(crate) mod tools;
 pub use direct::direct_launch_for_source_id;
 
 /// Steam64 id of account id 0.
@@ -207,6 +209,10 @@ pub struct Manifest {
     pub last_played: Option<i64>,
     /// SteamID64 of the account that owns the installed copy (`LastOwner`).
     pub last_owner: Option<u64>,
+    /// The branch installed: `MountedConfig/BetaKey` (no key there = the default branch), else
+    /// the one picked, `UserConfig/BetaKey` (they differ while an update is pending). "" = the
+    /// default branch.
+    pub beta_key: String,
     pub library: PathBuf,
 }
 
@@ -236,6 +242,13 @@ pub fn parse_manifest(text: &str, library: &Path) -> anyhow::Result<Manifest> {
         size_on_disk: st.get("SizeOnDisk").and_then(Vdf::uint).filter(|&s| s > 0),
         last_played: st.get("LastPlayed").and_then(Vdf::int).filter(|&t| t > 0),
         last_owner: st.get("LastOwner").and_then(Vdf::uint).filter(|&o| o > 0),
+        beta_key: st
+            .get("MountedConfig")
+            .or_else(|| st.get("UserConfig"))
+            .and_then(|c| c.get_str("BetaKey"))
+            .unwrap_or("")
+            .trim()
+            .to_string(),
         library: library.to_path_buf(),
     })
 }

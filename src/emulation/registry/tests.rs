@@ -233,6 +233,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     }
 }
@@ -248,7 +249,7 @@ fn retroarch(cores: &[&str]) -> Emulator {
     }
 }
 
-fn reg_of(emulators: Vec<Emulator>) -> Registry {
+pub(crate) fn reg_of(emulators: Vec<Emulator>) -> Registry {
     Registry { emulators, config: EmulationConfig::default(), home: "/home/u".into() }
 }
 
@@ -758,6 +759,7 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
         auto: true,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     // Found first (its folder sorts first), but a backup.
@@ -775,4 +777,189 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
     let (e, _) = choose(&reg, "sony_playstation", Path::new("/r/crash.chd"), Some("duckstation"), None, None).unwrap();
     assert_eq!(e.id, "duckstation");
     assert!(reg.emulators[0].looks_old() && !reg.emulators[1].looks_old());
+}
+
+pub(crate) const STEAM_RA: &str = "/l/steamapps/common/RetroArch";
+pub(crate) const SNIPER_RUN: &str = "/l/steamapps/common/SteamLinuxRuntime_sniper/run";
+
+/// Steam's RetroArch with the snes9x core, starting with `run`.
+pub(crate) fn steam_retroarch(run: detect::SteamRun) -> Emulator {
+    let kind = InstallKind::Steam {
+        path: format!("{STEAM_RA}/retroarch").into(),
+        appid: 1_118_310,
+        root: "/home/u/.local/share/Steam".into(),
+        run,
+    };
+    Emulator {
+        cores: vec![format!("{STEAM_RA}/cores/snes9x_libretro.so").into()],
+        name: "RetroArch".into(),
+        ..emu("retroarch-steam", "retroarch", kind)
+    }
+}
+
+pub(crate) fn sniper() -> detect::SteamRun {
+    detect::SteamRun::Container { run: SNIPER_RUN.into(), label: "Steam Linux Runtime 3.0" }
+}
+
+/// What Steam's RetroArch starts with: Steam's own variables.
+fn steam_env() -> Vec<(String, String)> {
+    crate::test_support::ev(&[
+        ("SteamAppId", "1118310"),
+        ("SteamGameId", "1118310"),
+        ("STEAM_COMPAT_APP_ID", "1118310"),
+        ("STEAM_COMPAT_INSTALL_PATH", STEAM_RA),
+        ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "/home/u/.local/share/Steam"),
+    ])
+}
+
+fn snes(rom: &str) -> EmuRef {
+    EmuRef { platform: "nintendo_super_nes".into(), rom: rom.into(), ..Default::default() }
+}
+
+#[test]
+fn steams_retroarch_starts_in_its_runtime_from_its_folder() {
+    let rom = "/home/u/ROMs/snes/It's a Game (USA).sfc";
+    let core = format!("{STEAM_RA}/cores/snes9x_libretro.so");
+    let script = format!("{STEAM_RA}/retroarch.sh");
+    let spec = |emu: &Emulator, p: &Profile| build_spec_opts(&reg_of(vec![emu.clone()]), emu, p, &snes(rom), true);
+    let ra = steam_retroarch(sniper());
+    let reg = reg_of(vec![ra.clone()]);
+    let (e, p) = choose(&reg, "nintendo_super_nes", Path::new(rom), None, None, None).unwrap();
+    assert_eq!(
+        spec(&e, &p),
+        Some(LaunchSpec::Command {
+            program: SNIPER_RUN.into(),
+            args: sv(&["--", &script, "-f", "-L", &core, rom]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        })
+    );
+    // Scout: its run.sh, no "--".
+    let scout = "/l/steamapps/common/SteamLinuxRuntime/steam-runtime/run.sh";
+    let e2 = steam_retroarch(detect::SteamRun::Scout { run_sh: scout.into() });
+    assert_eq!(
+        spec(&e2, &p),
+        Some(LaunchSpec::Command {
+            program: scout.into(),
+            args: sv(&[&script, "-f", "-L", &core, rom]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        })
+    );
+    // Opening it: its menu, the same way.
+    assert_eq!(
+        open_spec(&ra),
+        LaunchSpec::Command {
+            program: SNIPER_RUN.into(),
+            args: sv(&["--", &script, "--menu"]),
+            cwd: Some(STEAM_RA.into()),
+            env: steam_env(),
+        }
+    );
+    // A profile's working folder can't move it: the script starts ./retroarch.
+    let mut p2 = p.clone();
+    p2.cwd = "/x".into();
+    let Some(LaunchSpec::Command { cwd, .. }) = spec(&e, &p2) else { panic!() };
+    assert_eq!(cwd.as_deref(), Some(Path::new(STEAM_RA)));
+    // Regression guard: a profile with its own program runs just that, as before.
+    let mut own = p.clone();
+    own.program = Some("/opt/ra-test/retroarch".into());
+    let Some(LaunchSpec::Command { program, args, env, .. }) = spec(&e, &own) else { panic!() };
+    assert_eq!((program.as_str(), args[0].as_str(), env.len()), ("/opt/ra-test/retroarch", "-f", 0));
+}
+
+/// Steam's RetroArch that can't start: its runtime `why`.
+fn steam_retroarch_without(why: crate::scan::steam::runtime::NoRuntime) -> Emulator {
+    let mut e = steam_retroarch(detect::SteamRun::Unusable(why));
+    e.problem = detect::Problem::of(&e.kind);
+    e
+}
+
+#[test]
+fn steams_retroarch_without_its_runtime_is_never_used_quietly() {
+    use crate::scan::steam::runtime::{NoRuntime, tool_named};
+    let ra = steam_retroarch_without(NoRuntime::Missing(tool_named("sniper").unwrap()));
+    assert_eq!(
+        ra.problem,
+        Some(detect::Problem::NeedsSteamRuntime { label: "Steam Linux Runtime 3.0", appid: 1_628_350 })
+    );
+    // A Flatpak RetroArch with the same core is chosen instead.
+    let flatpak = Emulator {
+        cores: vec!["/f/snes9x_libretro.so".into()],
+        ..emu("retroarch-flatpak", "retroarch", InstallKind::Flatpak { app_id: "org.libretro.RetroArch".into() })
+    };
+    let mut reg = reg_of(vec![ra.clone(), flatpak]);
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), Some(("retroarch-flatpak".into(), "snes9x".into())));
+    // Alone, nothing is chosen, and Play says why in plain words.
+    reg.emulators.truncate(1);
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), None);
+    let mut game = Game::blank("Super Metroid");
+    game.emu = Some(snes("/r/a.sfc"));
+    assert_eq!(
+        missing_reason_with(Some(&reg), &game).as_deref(),
+        Some(
+            "RetroArch (Steam) needs Steam Linux Runtime 3.0, which isn't installed. Start RetroArch once from Steam and Steam installs it."
+        )
+    );
+    // A command an older scan stored (Steam's RetroArch started bare) isn't used instead.
+    game.launch = Some(LaunchSpec::Command {
+        program: format!("{STEAM_RA}/retroarch"),
+        args: vec!["/r/a.sfc".into()],
+        cwd: None,
+        env: vec![],
+    });
+    assert!(no_fallback_with(Some(&reg), &game));
+    assert!(!no_fallback_with(None, &game), "nothing published yet: the stored one");
+    // Picked for the console: still not swapped for another one.
+    let mut reg = reg_of(vec![ra.clone(), reg.emulators[0].clone()]);
+    reg.emulators[1].id = "other".into();
+    reg.emulators[1].problem = None;
+    reg.config.platform_emulator.insert("nintendo_super_nes".into(), "retroarch-steam".into());
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), None);
+    assert!(missing_reason_with(Some(&reg), &game).unwrap().contains("needs Steam Linux Runtime 3.0"));
+    // A runtime Lodestar doesn't know.
+    let odd = steam_retroarch_without(NoRuntime::Unknown("steamrt9".into()));
+    assert_eq!(
+        odd.problem.as_ref().unwrap().message("RetroArch", None),
+        "Needs a Steam runtime Lodestar doesn't know yet (steamrt9)."
+    );
+}
+
+#[test]
+fn a_rom_folder_outside_home_is_given_to_steams_runtime() {
+    let ra = steam_retroarch(sniper());
+    let reg = reg_of(vec![ra.clone()]);
+    let share = |rom: &str| -> Result<Option<String>, String> {
+        let e = snes(rom);
+        let (emu, p) = choose(&reg, "nintendo_super_nes", Path::new(rom), None, None, None).unwrap();
+        build(&reg, &emu, &p, &e, &BuildOpts::default()).map(|s| match s {
+            LaunchSpec::Command { env, .. } => {
+                env.into_iter().find(|(k, _)| k == "PRESSURE_VESSEL_FILESYSTEMS_RW").map(|(_, v)| v)
+            }
+            other => panic!("{other:?}"),
+        })
+    };
+    // Another drive (the container shares /mnt itself; sharing it again does no harm).
+    assert_eq!(share("/var/tmp/SteamLibrary/roms/a.sfc"), Ok(Some("/var/tmp/SteamLibrary/roms".into())));
+    // In the home folder: the container sees it already.
+    assert_eq!(share("/home/u/ROMs/snes/a.sfc"), Ok(None));
+    // Another user's folder that only starts with the same letters.
+    assert_eq!(share("/home/u2/ROMs/a.sfc"), Ok(Some("/home/u2/ROMs".into())));
+    // A ':' can't go into the variable: a plain reason instead of a launch that can't see it.
+    let why = share("/srv/Games: Best Of/a.sfc").unwrap_err();
+    assert_eq!(why, "Steam's runtime can't be given a folder whose name contains ':' (/srv/Games: Best Of)");
+    let mut game = Game::blank("A");
+    game.emu = Some(snes("/srv/Games: Best Of/a.sfc"));
+    assert_eq!(missing_reason_with(Some(&reg), &game), Some(format!("{why}.")));
+    game.emu = Some(snes("/home/u/ROMs/a.sfc"));
+    assert_eq!(missing_reason_with(Some(&reg), &game), None);
+    // Scout runs no container: nothing to share.
+    let scout = steam_retroarch(detect::SteamRun::Scout { run_sh: "/s/run.sh".into() });
+    let reg = reg_of(vec![scout.clone()]);
+    let (emu, p) = choose(&reg, "nintendo_super_nes", Path::new("/var/tmp/a.sfc"), None, None, None).unwrap();
+    let Ok(LaunchSpec::Command { env, .. }) = build(&reg, &emu, &p, &snes("/var/tmp/a.sfc"), &BuildOpts::default())
+    else {
+        panic!()
+    };
+    assert!(!env.iter().any(|(k, _)| k == "PRESSURE_VESSEL_FILESYSTEMS_RW"));
 }

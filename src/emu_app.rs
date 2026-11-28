@@ -29,6 +29,8 @@ pub enum Ready {
     NotAllowed,
     /// One added by hand whose program isn't there.
     NotFound,
+    /// It can't start ([`Emulator::problem`]: Steam's runtime for it isn't there …).
+    CantStart,
 }
 
 impl Ready {
@@ -37,18 +39,22 @@ impl Ready {
             Ready::NotAllowed
         } else if e.missing {
             Ready::NotFound
+        } else if e.problem.is_some() {
+            Ready::CantStart
         } else {
             Ready::Yes
         }
     }
 
-    /// "Not allowed to run yet" / "Program not found" (a value beside a menu line; desktop mode
-    /// says the same).
+    /// "Not allowed to run" / "Program not found" / "Can't start yet": a value beside a menu
+    /// line, short enough to fit beside a long one (the help under the menu says the rest, as
+    /// desktop mode's "not allowed to run yet" does).
     pub fn note(self) -> Option<&'static str> {
         match self {
             Ready::Yes => None,
-            Ready::NotAllowed => Some("Not allowed to run yet"),
+            Ready::NotAllowed => Some("Not allowed to run"),
             Ready::NotFound => Some("Program not found"),
+            Ready::CantStart => Some("Can't start yet"),
         }
     }
 }
@@ -129,7 +135,10 @@ pub fn group<'a>(emus: impl IntoIterator<Item = &'a Emulator>, used: &BTreeSet<S
         .map(|m| {
             let main = *m
                 .iter()
-                .min_by_key(|&&i| (!used.contains(&emus[i].id), emus[i].blocked, emus[i].looks_old(), i))
+                .min_by_key(|&&i| {
+                    let e = emus[i];
+                    (!used.contains(&e.id), e.blocked || e.problem.is_some(), e.looks_old(), i)
+                })
                 .expect("a group has members");
             Group { main, copies: m.into_iter().filter(|&i| i != main).collect() }
         })
@@ -478,6 +487,7 @@ pub(crate) mod tests {
             auto: true,
             blocked: false,
             missing: false,
+            problem: None,
             replaces: vec![],
         }
     }
@@ -632,7 +642,7 @@ pub(crate) mod tests {
         assert_eq!(ready(&reg), [Ready::Yes, Ready::Yes]);
         reg.emulators[1].blocked = true;
         assert_eq!(ready(&reg), [Ready::Yes, Ready::NotAllowed]);
-        assert_eq!(Ready::NotAllowed.note(), Some("Not allowed to run yet"));
+        assert_eq!(Ready::NotAllowed.note(), Some("Not allowed to run"));
         reg.emulators[1].blocked = false;
         reg.emulators[1].missing = true;
         assert_eq!(ready(&reg), [Ready::Yes, Ready::NotFound]);

@@ -24,6 +24,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     }
 }
@@ -225,6 +226,20 @@ fn removed_emulators_are_named_from_their_ids() {
 }
 
 #[test]
+fn removed_copies_of_one_emulator_say_their_folder() {
+    let found = [
+        at("mgba", "mgba", "mGBA", "/e/mgba-qt/mgba-qt"),
+        at("mgba-program", "mgba", "mGBA", "/e/mgba.backup/mgba-qt"),
+    ];
+    let by_id = |id: &str| found.iter().find(|e| e.id == id).cloned();
+    let ids = ["mgba".to_string(), "mgba-program".to_string(), "pcsx2".to_string()];
+    assert_eq!(lists::hidden_names(&ids, by_id), ["mGBA — mgba-qt", "mGBA — mgba.backup", "PCSX2"]);
+    // One copy only, or not known to detection (before it ran): the name from the id.
+    assert_eq!(lists::hidden_names(&ids[..1], by_id), ["mGBA"]);
+    assert_eq!(lists::hidden_names(&ids[..2], |_| None), ["mGBA", "mGBA (program)"]);
+}
+
+#[test]
 fn a_game_without_a_registry_choice_keeps_its_scanned_emulator() {
     let c = fake_catalog();
     let mut g = emu_game(1, "sony_playstation2", "f1", "/roms", "ps2/a.iso");
@@ -294,6 +309,50 @@ fn new_keys_never_collide() {
     assert_eq!(catalog::new_profile_key("pcsx2", &cfg), "pcsx2/custom");
     cfg.profiles.insert("pcsx2/custom".into(), ProfileEntry::default());
     assert_eq!(catalog::new_profile_key("pcsx2", &cfg), "pcsx2/custom-2");
+}
+
+fn steam_ra(run: crate::emulation::detect::SteamRun) -> Emulator {
+    let kind = InstallKind::Steam {
+        path: "/l/steamapps/common/RetroArch/retroarch".into(),
+        appid: 1_118_310,
+        root: "/home/u/.local/share/Steam".into(),
+        run,
+    };
+    let mut e = Emulator { kind, how: "Steam".into(), ..emu("retroarch", "RetroArch", false) };
+    e.problem = crate::emulation::detect::Problem::of(&e.kind);
+    e
+}
+
+#[test]
+fn steam_rows_say_how_they_start_or_why_they_cant() {
+    use crate::emulation::detect::SteamRun;
+    use crate::scan::steam::runtime::{NoRuntime, tool_named};
+    let ok = steam_ra(SteamRun::Container { run: "/l/r/run".into(), label: "Steam Linux Runtime 3.0" });
+    assert_eq!(lists::runtime_detail(&ok).as_deref(), Some("runs in Steam Linux Runtime 3.0"));
+    assert_eq!(
+        lists::steam_note(&ok),
+        Some(("Saves sync to Steam Cloud the next time you start it from Steam.".into(), false))
+    );
+    let scout = steam_ra(SteamRun::Scout { run_sh: "/l/s/run.sh".into() });
+    assert_eq!(lists::runtime_detail(&scout).as_deref(), Some("runs with Steam Linux Runtime 1.0"));
+    let gone = steam_ra(SteamRun::Unusable(NoRuntime::Missing(tool_named("sniper").unwrap())));
+    assert_eq!(lists::runtime_detail(&gone), None);
+    assert_eq!(
+        lists::steam_note(&gone),
+        Some((
+            "Needs Steam Linux Runtime 3.0, which isn't installed. Start RetroArch once from Steam and Steam installs it."
+                .into(),
+            true
+        ))
+    );
+    assert_eq!(crate::emu_app::Ready::of(&gone), crate::emu_app::Ready::CantStart);
+    // Not Steam's: no line.
+    assert_eq!(lists::steam_note(&emu("pcsx2", "PCSX2", false)), None);
+    // Its row: the "Steam" tag, nothing about portable.
+    assert_eq!(ok.kind_label(), "Steam");
+    assert_eq!(lists::where_line(&ok, &ok.how, ok.kind_label(), Path::new("/home/u")), "");
+    // The Windows version: the tag says Steam, the line the rest.
+    assert_eq!(lists::how_after_kind("Steam · Windows version (Proton)", "Steam"), "Windows version (Proton)");
 }
 
 #[test]

@@ -469,6 +469,7 @@ fn the_account_that_owns_the_installed_games_is_used_not_just_the_most_recent_on
         size_on_disk: None,
         last_played: None,
         last_owner: Some(base + owner),
+        beta_key: String::new(),
         library: root.clone(),
     };
     // Two of three installed games belong to account 222 (say, the main one; 111 logged in last).

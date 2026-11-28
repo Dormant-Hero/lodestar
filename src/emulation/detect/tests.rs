@@ -1,5 +1,7 @@
 use super::*;
 use crate::config::{EmulationConfig, EmulatorEntry, ProfileEntry};
+use crate::scan::steam::runtime::NoRuntime;
+use crate::scan::steam::runtime::tests::{SCOUT_ID, SLR4, SNIPER, install_tool, manifest as steam_manifest};
 use crate::test_support::{write_exe, write_file};
 use std::path::Path;
 
@@ -100,8 +102,10 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
             lib2.display()
         ),
     );
-    write_exe(&lib2.join("steamapps/common/RetroArch/retroarch"), b"#!/bin/sh\n");
+    steam_retroarch_in(&lib2, "RetroArch");
     write_file(&lib2.join("steamapps/common/RetroArch/cores/genesis_plus_gx_libretro.so"), b"\x7fELF");
+    // Steam's RetroArch keeps its config beside the program: still Steam, not "portable".
+    write_file(&lib2.join("steamapps/common/RetroArch/retroarch.cfg"), b"libretro_directory = \":/cores\"\n");
     // Native RetroArch cores for a system RetroArch (no program → not used).
     write_file(&t.path().join("usr/lib/libretro/nestopia_libretro.so"), b"\x7fELF");
 
@@ -126,12 +130,406 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     assert_eq!(names, ["mgba_libretro.so", "snes9x_libretro.so"], "the Flatpak only sees its own cores");
     let steam_ra = by("retroarch-steam");
     assert_eq!(steam_ra.how, "Steam");
+    assert!(
+        matches!(&steam_ra.kind, InstallKind::Steam { path, appid: 1_118_310, .. }
+            if *path == lib2.join("steamapps/common/RetroArch/retroarch")),
+        "{:?}",
+        steam_ra.kind
+    );
+    assert_eq!(steam_ra.kind_label(), "Steam");
+    assert_eq!(steam_ra.label(), "RetroArch — Steam");
     assert_eq!(steam_ra.cores.len(), 1);
     // Profiles: only cores that are there.
     let profs: Vec<String> = profiles(ra, &ctx.emulation).into_iter().map(|p| p.id).collect();
     assert_eq!(profs, ["snes9x", "mgba"]);
     let p = profiles(ra, &ctx.emulation).into_iter().find(|p| p.id == "mgba").unwrap();
     assert_eq!(p.core.as_deref(), Some(ra_cores.join("mgba_libretro.so").to_str().unwrap()));
+}
+
+/// The start of a real 64-bit Linux program (ELF magic, class, byte order, version).
+pub(crate) const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
+
+/// Steam's Linux RetroArch in library `lib`, in `steamapps/common/<dir>`: its program.
+pub(crate) fn steam_retroarch_in(lib: &Path, dir: &str) -> std::path::PathBuf {
+    steam_manifest(lib, 1_118_310, dir);
+    let install = lib.join("steamapps/common").join(dir);
+    write_exe(&install.join("retroarch"), ELF);
+    write_exe(&install.join("retroarch.sh"), b"#!/bin/bash\n./retroarch \"$@\"\n");
+    install.join("retroarch")
+}
+
+/// Steam's RetroArch in the fixture's own Steam root, with a core: its program.
+pub(crate) fn steam_retroarch_fixture(home: &Path) -> std::path::PathBuf {
+    let bin = steam_retroarch_in(&home.join(".local/share/Steam"), "RetroArch");
+    write_file(&bin.parent().unwrap().join("cores/mgba_libretro.so"), b"\x7fELF");
+    bin
+}
+
+#[test]
+fn finds_steams_retroarch_in_every_steam_and_library() {
+    let (t, roots, ctx) = machine();
+    let home = &roots.home;
+    // Native Steam with a second library on another drive, where RetroArch is (its manifest
+    // names the folder).
+    let native = home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(native.join("steamapps")).unwrap();
+    write_file(
+        &native.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            native.display(),
+            lib2.display()
+        ),
+    );
+    let a = steam_retroarch_in(&lib2, "RetroArch Folder");
+    // Flatpak Steam and Snap Steam each have their own.
+    let b = steam_retroarch_in(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"), "RetroArch");
+    let c = steam_retroarch_in(&home.join("snap/steam/common/.local/share/Steam"), "RetroArch");
+    let found = detect_with(&ctx, &roots);
+    let steam: Vec<(&str, &Path, &Path)> = found
+        .iter()
+        .filter_map(|e| match &e.kind {
+            InstallKind::Steam { path, root, .. } => Some((e.id.as_str(), path.as_path(), root.as_path())),
+            _ => None,
+        })
+        .collect();
+    let c_ = |p: &Path| p.canonicalize().unwrap();
+    let (r1, r2, r3) = (
+        c_(&native),
+        c_(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")),
+        c_(&home.join("snap/steam/common/.local/share/Steam")),
+    );
+    assert_eq!(
+        steam,
+        [
+            ("retroarch", c_(&a).as_path(), r1.as_path()),
+            ("retroarch-steam", c_(&b).as_path(), r2.as_path()),
+            ("retroarch-steam-2", c_(&c).as_path(), r3.as_path())
+        ]
+    );
+}
+
+/// The Steam kind's runtime of `found`'s only Steam install.
+fn steam_run(found: &[Emulator]) -> SteamRun {
+    let runs: Vec<&SteamRun> = found
+        .iter()
+        .filter_map(|e| match &e.kind {
+            InstallKind::Steam { run, .. } => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{found:?}");
+    runs[0].clone()
+}
+
+#[test]
+fn steams_retroarch_runs_in_the_runtime_steam_picks() {
+    let (t, roots, ctx) = machine();
+    let steam = roots.home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+    write_file(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            steam.display(),
+            lib2.display()
+        ),
+    );
+    steam_retroarch_in(&steam, "RetroArch");
+    let detect = || {
+        invalidate();
+        steam_run(&detect_with(&ctx, &roots))
+    };
+    // No runtime installed yet, Steam's app cache unreadable: it can't start, and says why.
+    let sniper_tool = crate::scan::steam::runtime::tool_named("sniper").unwrap();
+    assert_eq!(detect(), SteamRun::Unusable(NoRuntime::Missing(sniper_tool)));
+    let ra = detect_with(&ctx, &roots).into_iter().find(|e| e.def == "retroarch").unwrap();
+    assert_eq!(ra.problem, Some(Problem::NeedsSteamRuntime { label: "Steam Linux Runtime 3.0", appid: SNIPER }));
+    // Sniper in the other library: the default when the app cache can't say.
+    let sniper = install_tool(&lib2, SNIPER, "SteamLinuxRuntime_sniper");
+    let four = install_tool(&lib2, SLR4, "SteamLinuxRuntime_4");
+    assert_eq!(detect(), SteamRun::Container { run: sniper.clone(), label: "Steam Linux Runtime 3.0" });
+    // The app cache maps the testing branch to 4.0; the manifest says testing is installed.
+    use crate::scan::steam::appinfo::testgen::{build, common};
+    std::fs::create_dir_all(steam.join("appcache")).unwrap();
+    let info = vec![(
+        1_118_310,
+        vec![
+            common("RetroArch", "Application", "linux"),
+            crate::scan::steam::appinfo::mapping_tests::retroarch_config(),
+        ],
+    )];
+    std::fs::write(steam.join("appcache/appinfo.vdf"), build(info, true)).unwrap();
+    write_file(
+        &steam.join("steamapps/appmanifest_1118310.acf"),
+        "\"AppState\" { \"appid\" \"1118310\" \"installdir\" \"RetroArch\" \"StateFlags\" \"4\" \"MountedConfig\" { \"BetaKey\" \"testing\" } }",
+    );
+    assert_eq!(detect(), SteamRun::Container { run: four, label: "Steam Linux Runtime 4.0" });
+    // The global Proton default (key 0) is for Windows games: the Linux build runs as mapped.
+    let mapping = |entries: &str| {
+        write_file(
+            &steam.join("config/config.vdf"),
+            format!(
+                "\"InstallConfigStore\" {{ \"Software\" {{ \"Valve\" {{ \"Steam\" {{ \"CompatToolMapping\" {{ {entries} }} }} }} }} }}"
+            ),
+        )
+    };
+    mapping("\"0\" { \"name\" \"proton_experimental\" \"priority\" \"75\" }");
+    write_file(
+        &steam.join("steamapps/appmanifest_1118310.acf"),
+        "\"AppState\" { \"appid\" \"1118310\" \"installdir\" \"RetroArch\" \"StateFlags\" \"4\" }",
+    );
+    assert_eq!(detect(), SteamRun::Container { run: sniper, label: "Steam Linux Runtime 3.0" });
+    // The user's own pick for RetroArch wins.
+    let scout = install_tool(&steam, SCOUT_ID, "SteamLinuxRuntime");
+    mapping(
+        "\"0\" { \"name\" \"proton_experimental\" } \"1118310\" { \"name\" \"steamlinuxruntime\" \"priority\" \"250\" }",
+    );
+    assert_eq!(detect(), SteamRun::Scout { run_sh: scout });
+}
+
+/// Set a file's or folder's modification time back (an hour after 1970), so the next change to
+/// it is seen whatever the clock's resolution.
+fn age(p: &Path) {
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+    std::fs::File::open(p).unwrap().set_modified(t).unwrap();
+}
+
+#[test]
+fn the_detection_cache_sees_steam_changes() {
+    let (t, roots, ctx) = machine();
+    let steam = roots.home.join(".local/share/Steam");
+    let lib2 = t.path().join("mnt/games/SteamLibrary");
+    std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+    std::fs::create_dir_all(lib2.join("steamapps")).unwrap();
+    write_file(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n \"0\" {{ \"path\" \"{}\" }}\n \"1\" {{ \"path\" \"{}\" }}\n}}\n",
+            steam.display(),
+            lib2.display()
+        ),
+    );
+    let bin = steam_retroarch_in(&steam, "RetroArch");
+    let install = bin.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(install.join("cores")).unwrap();
+    for p in [steam.join("steamapps"), lib2.join("steamapps"), install.clone(), install.join("cores")] {
+        age(&p);
+    }
+    invalidate();
+    let run = || steam_run(&detect_with(&ctx, &roots));
+    assert!(matches!(run(), SteamRun::Unusable(_)));
+    // From here on no invalidate(): the cache must notice by itself.
+    // A runtime arrives in the other library.
+    let sniper = install_tool(&lib2, SNIPER, "SteamLinuxRuntime_sniper");
+    assert_eq!(run(), SteamRun::Container { run: sniper, label: "Steam Linux Runtime 3.0" });
+    // The user picks scout for RetroArch in Steam (config.vdf).
+    let scout = install_tool(&lib2, SCOUT_ID, "SteamLinuxRuntime");
+    write_file(
+        &steam.join("config/config.vdf"),
+        "\"InstallConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"CompatToolMapping\" { \"1118310\" { \"name\" \"scout\" } } } } } }",
+    );
+    assert_eq!(run(), SteamRun::Scout { run_sh: scout });
+    // A core DLC is added.
+    let cores = |v: Vec<Emulator>| v.into_iter().find(|e| e.def == "retroarch").map(|e| e.cores.len());
+    assert_eq!(cores(detect_with(&ctx, &roots)), Some(0));
+    write_file(&install.join("cores/mgba_libretro.so"), b"\x7fELF");
+    assert_eq!(cores(detect_with(&ctx, &roots)), Some(1));
+    // Steam swaps in the Windows version: the Linux program goes.
+    std::fs::remove_file(&bin).unwrap();
+    write_exe(&install.join("retroarch.exe"), b"MZ\x90\x00");
+    assert_eq!(run(), SteamRun::WindowsBuild);
+}
+
+/// Steam's Windows RetroArch (Steam set to run it with Proton) in library `lib`: its program.
+fn steam_windows_retroarch_in(lib: &Path) -> std::path::PathBuf {
+    steam_manifest(lib, 1_118_310, "RetroArch");
+    let install = lib.join("steamapps/common/RetroArch");
+    write_exe(&install.join("retroarch.exe"), b"MZ\x90\x00\x03\x00");
+    write_file(&install.join("cores/mgba_libretro.dll"), b"MZ\x90\x00");
+    write_file(&install.join("retroarch.cfg"), b"");
+    install.join("retroarch.exe")
+}
+
+#[test]
+fn steams_windows_retroarch_is_listed_and_explained_never_chosen() {
+    let (t, roots, mut ctx) = machine();
+    let lib = roots.home.join(".local/share/Steam");
+    let exe = steam_windows_retroarch_in(&lib);
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.def == "retroarch").unwrap();
+    assert!(matches!(&ra.kind, InstallKind::Steam { path, run: SteamRun::WindowsBuild, .. } if *path == exe));
+    assert_eq!(ra.problem, Some(Problem::SteamWindowsBuild));
+    assert_eq!((ra.kind_label(), ra.how.as_str()), ("Steam", "Steam · Windows version (Proton)"));
+    assert_eq!(ra.cores, [exe.with_file_name("cores/mgba_libretro.dll")], "its consoles are listed");
+    assert_eq!(
+        ra.problem.as_ref().unwrap().message("RetroArch", Some("RetroArch (Steam)")),
+        "Steam is set to run the Windows version of RetroArch. To use it here, switch it back in Steam: \
+         RetroArch → Properties → Compatibility, untick “Force the use of a specific Steam Play compatibility tool”."
+    );
+    // Never chosen; Play says why.
+    let reg = crate::emulation::registry::Registry {
+        emulators: found.clone(),
+        config: ctx.emulation.clone(),
+        home: roots.home.clone(),
+    };
+    let gba =
+        crate::emulation::registry::choose(&reg, "nintendo_gameboyadvance", Path::new("/r/a.gba"), None, None, None);
+    assert!(gba.as_ref().is_none_or(|(e, _)| e.id != ra.id), "{gba:?}");
+    // Its .dll cores give it profiles, so a console only it runs says how to switch it back
+    // instead of "no emulator found".
+    let core =
+        profiles(ra, &ctx.emulation).into_iter().find(|p| p.supports("nintendo_gameboyadvance")).and_then(|p| p.core);
+    assert_eq!(core, Some(exe.with_file_name("cores/mgba_libretro.dll").display().to_string()));
+    let only_it = crate::emulation::registry::Registry { emulators: vec![ra.clone()], ..reg.clone() };
+    let mut game = crate::model::Game::blank("A");
+    game.emu = Some(crate::model::EmuRef {
+        platform: "nintendo_gameboyadvance".into(),
+        rom: "/r/a.gba".into(),
+        ..Default::default()
+    });
+    let why = crate::emulation::registry::missing_reason_with(Some(&only_it), &game).unwrap_or_default();
+    assert!(why.starts_with("Steam is set to run the Windows version of RetroArch."), "{why}");
+    // Its settings were changed before Steam swapped it in (saved with the Linux program): it is
+    // still Steam's, with the same explanation.
+    ctx.emulation.emulators.insert(
+        ra.id.clone(),
+        EmulatorEntry {
+            kind: "steam".into(),
+            path: exe.with_file_name("retroarch"),
+            follows: "retroarch".into(),
+            ..Default::default()
+        },
+    );
+    let found = detect_with(&ctx, &roots);
+    let ra2 = found.iter().find(|e| e.id == ra.id).unwrap();
+    assert_eq!((ra2.problem.clone(), ra2.missing), (Some(Problem::SteamWindowsBuild), false));
+    // Switched back to the Linux version: a compatdata folder stays behind, and says nothing.
+    std::fs::create_dir_all(lib.join("steamapps/compatdata/1118310/pfx")).unwrap();
+    std::fs::remove_file(&exe).unwrap();
+    let bin = steam_retroarch_in(&lib, "RetroArch");
+    ctx.emulation.emulators.clear();
+    invalidate();
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.def == "retroarch").unwrap();
+    assert!(matches!(&ra.kind, InstallKind::Steam { path, run: SteamRun::Unusable(_), .. } if *path == bin));
+    drop(t);
+}
+
+#[test]
+fn an_incomplete_steam_install_is_left_out() {
+    let (_t, roots, ctx) = machine();
+    let lib = roots.home.join(".local/share/Steam");
+    let bin = steam_retroarch_in(&lib, "RetroArch");
+    let found = || detect_with(&ctx, &roots).into_iter().filter(|e| e.def == "retroarch").count();
+    assert_eq!(found(), 1);
+    // Mid-update: the script isn't there yet.
+    std::fs::remove_file(bin.with_file_name("retroarch.sh")).unwrap();
+    invalidate();
+    assert_eq!(found(), 0);
+    // Or the program isn't a Linux program (a text file, a half-written file).
+    write_exe(&bin.with_file_name("retroarch.sh"), b"#!/bin/sh\n");
+    write_exe(&bin, b"#!/bin/sh\n");
+    invalidate();
+    assert_eq!(found(), 0);
+    // No manifest: Steam doesn't count it as installed, whatever the folder holds.
+    write_exe(&bin, ELF);
+    std::fs::remove_file(lib.join("steamapps/appmanifest_1118310.acf")).unwrap();
+    invalidate();
+    assert_eq!(found(), 0);
+}
+
+#[test]
+fn steams_retroarch_stays_steams_after_a_change() {
+    let (_t, roots, mut ctx) = machine();
+    let bin = steam_retroarch_fixture(&roots.home);
+    let steam = detect_with(&ctx, &roots).into_iter().find(|e| e.id == "retroarch").unwrap().kind;
+    assert!(matches!(steam, InstallKind::Steam { .. }));
+    let entry = |kind: &str, path: &Path| EmulatorEntry {
+        kind: kind.into(),
+        path: path.to_path_buf(),
+        follows: "retroarch".into(),
+        args: "-v {args}".into(),
+        ..Default::default()
+    };
+    // The only RetroArch, so its id is the plain one. Its arguments changed (saved as "steam"), and as every edit before saved it ("binary").
+    for kind in ["steam", "binary"] {
+        ctx.emulation.emulators.clear();
+        ctx.emulation.emulators.insert("retroarch".into(), entry(kind, &bin));
+        invalidate();
+        let found = detect_with(&ctx, &roots);
+        let ra = found.iter().find(|e| e.id == "retroarch").unwrap();
+        assert_eq!(ra.kind, steam, "{kind}");
+        assert_eq!(ra.kind_label(), "Steam");
+        assert_eq!((ra.how.as_str(), ra.args.as_str()), ("Changed by you", "-v {args}"));
+        assert_eq!(ra.cores, [bin.parent().unwrap().join("cores/mgba_libretro.so")]);
+    }
+    // Picked with Add emulator / Locate… (a plain program): Steam's, listed once.
+    ctx.emulation.emulators.clear();
+    ctx.emulation.emulators.insert("my-ra".into(), entry("binary", &bin));
+    let found = detect_with(&ctx, &roots);
+    let mine = found.iter().find(|e| e.id == "my-ra").unwrap();
+    assert_eq!(mine.kind, steam);
+    assert_eq!(mine.replaces, ["retroarch"]);
+    assert!(!found.iter().any(|e| e.id == "retroarch"));
+    // Also when emulators aren't found automatically.
+    ctx.emulation.auto_emulators = false;
+    let found = detect_with(&ctx, &roots);
+    assert_eq!(found.iter().find(|e| e.id == "my-ra").unwrap().kind, steam);
+    // An AppImage or a program elsewhere stays what it is.
+    ctx.emulation.emulators.insert("other".into(), entry("binary", &roots.home.join("ra/retroarch")));
+    let found = detect_with(&ctx, &roots);
+    assert!(matches!(found.iter().find(|e| e.id == "other").unwrap().kind, InstallKind::Binary { .. }));
+}
+
+#[test]
+fn a_steam_entry_whose_install_went_is_missing() {
+    let (_t, roots, mut ctx) = machine();
+    let gone = roots.home.join(".local/share/Steam/steamapps/common/RetroArch/retroarch");
+    ctx.emulation.emulators.insert(
+        "my-ra".into(),
+        EmulatorEntry { kind: "steam".into(), path: gone.clone(), follows: "retroarch".into(), ..Default::default() },
+    );
+    let found = detect_with(&ctx, &roots);
+    let ra = found.iter().find(|e| e.id == "my-ra").unwrap();
+    assert_eq!(ra.kind, InstallKind::Binary { path: gone });
+    assert!(ra.missing);
+    assert!(ra.how.ends_with(MISSING), "{}", ra.how);
+}
+
+#[test]
+fn detection_remembers_the_emulators_the_user_removed() {
+    const NAME: &str = "emulation::detect::tests::detection_remembers_the_emulators_the_user_removed";
+    // Other tests empty the detection cache: alone.
+    if !crate::test_support::alone(NAME) {
+        crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
+        return;
+    }
+    let (_t, roots, mut ctx) = machine();
+    ctx.emulation.hidden_emulators = vec!["mgba".into()];
+    assert!(found_before("mgba").is_none());
+    let found = detect_with(&ctx, &roots);
+    assert!(!ids(&found).contains(&"mgba"));
+    // "Removed by you" names it by what detection found.
+    let mgba = found_before("mgba").expect("the removed one");
+    assert_eq!(mgba.kind, InstallKind::Flatpak { app_id: "io.mgba.mGBA".into() });
+}
+
+#[test]
+fn the_detection_cache_is_not_locked_while_detection_looks_at_the_files() {
+    let (_t, roots, _ctx) = machine();
+    // Whether the cache could be read meanwhile, each time the signature is worked out.
+    let free = std::cell::RefCell::new(vec![]);
+    let sig = |_: &[Emulator]| {
+        free.borrow_mut().push(AUTO.try_lock_for(std::time::Duration::from_secs(1)).is_some());
+        vec![]
+    };
+    // Found, then (unless another test emptied the cache meanwhile) from the cache.
+    cached(&roots, sig, Vec::new);
+    cached(&roots, sig, Vec::new);
+    assert_eq!(*free.borrow(), [true, true]);
 }
 
 #[test]
@@ -229,6 +627,7 @@ fn user_profiles() {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     let mut cfg = EmulationConfig::default();
@@ -435,6 +834,7 @@ fn emulator_kind_labels() {
         auto,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     let fp = mk(
@@ -474,6 +874,27 @@ fn emulator_kind_labels() {
     );
     assert_eq!(portable.kind_label(), "portable");
     assert_eq!(changed.kind_label(), "AppImage");
+    // Steam's install is Steam whatever `how` says (changed by the user, its files beside it).
+    for how in ["Steam", "Changed by you", "Added by you · portable"] {
+        let steam = mk(
+            "duckstation-steam",
+            InstallKind::Steam {
+                path: "/l/D/duckstation".into(),
+                appid: 7,
+                root: "/l".into(),
+                run: SteamRun::Unusable(NoRuntime::Unknown("x".into())),
+            },
+            false,
+            true,
+            how,
+        );
+        assert_eq!(steam.kind_label(), "Steam", "{how}");
+    }
+    // A plain program whose `how` starts with "Steam" is no longer taken for Steam's.
+    assert_eq!(
+        mk("x", InstallKind::Binary { path: "/x/duck".into() }, false, true, "Steam").kind_label(),
+        "installed program"
+    );
     let both = [fp.clone(), ai.clone()];
     assert_eq!(fp.name_among(&both), "DuckStation — Flatpak");
     assert_eq!(ai.name_among(&both), "DuckStation — AppImage");

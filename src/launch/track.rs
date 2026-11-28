@@ -83,7 +83,7 @@ pub struct Adopt {
 }
 
 /// A game counts as "failed" when its command exits non-zero this soon.
-const FAIL_WINDOW: Duration = Duration::from_secs(10);
+pub(super) const FAIL_WINDOW: Duration = Duration::from_secs(10);
 
 struct Entry {
     token: u64,
@@ -370,7 +370,7 @@ impl Monitor {
 }
 
 /// `path` with the home directory shown as `~` (shorter toasts).
-fn tilde(path: &Path, home: Option<&Path>) -> String {
+pub(super) fn tilde(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
         _ => path.display().to_string(),
@@ -782,8 +782,9 @@ fn stop_targets(e: &Entry, procs: &[ProcInfo], my: Myself) -> (Vec<i32>, Vec<i32
     (out_groups, out_pids)
 }
 
-/// Last meaningful line of a log file (bounded read).
-fn log_tail(path: &Path) -> Option<String> {
+/// What a failed start's log says (bounded read of its end): a known failure in plain words,
+/// else its last meaningful line.
+pub(super) fn log_tail(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -791,9 +792,32 @@ fn log_tail(path: &Path) -> Option<String> {
     f.seek(SeekFrom::Start(start)).ok()?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
+    tail_of(&String::from_utf8_lossy(&buf))
+}
+
+/// [`log_tail`] of a log's text.
+fn tail_of(text: &str) -> Option<String> {
+    if let Some(plain) = known_failure(text) {
+        return Some(plain.to_string());
+    }
     let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("# "))?;
     Some(line.chars().take(200).collect())
+}
+
+/// Failures whose own words don't help, in plain ones. Bubblewrap (the sandbox Steam's runtime,
+/// Flatpak and others start programs in) fails like this where the system doesn't let programs
+/// make a sandbox. Steam's runtime is named only when the log shows the program ran in it.
+fn known_failure(text: &str) -> Option<&'static str> {
+    const SANDBOX: &[&str] = &["setting up uid map: Permission denied", "No permissions to create new namespace"];
+    const STEAM_RUNTIME: &[&str] = &["pressure-vessel", "srt-bwrap", "SteamLinuxRuntime"];
+    if !SANDBOX.iter().any(|m| text.contains(m)) {
+        return None;
+    }
+    Some(if STEAM_RUNTIME.iter().any(|m| text.contains(m)) {
+        "Your system blocks the sandbox Steam's runtime needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu"
+    } else {
+        "Your system blocks the sandbox it needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu"
+    })
 }
 
 // ----- games that already run (Lodestar restarted while they play) -----
@@ -1785,6 +1809,24 @@ mod tests {
         let procs = read_procs(true);
         let mine = procs.iter().find(|p| p.pid == me).expect("own process listed");
         assert!(mine.cmdline.as_ref().is_some_and(|c| !c.is_empty()));
+    }
+
+    #[test]
+    fn a_blocked_sandbox_is_said_in_plain_words() {
+        let steam = "Your system blocks the sandbox Steam's runtime needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu";
+        for log in [
+            "# Lodestar: RetroArch\nbwrap: setting up uid map: Permission denied\npressure-vessel-wrap[12]: E: Failed to run bwrap\n",
+            "srt-bwrap: No permissions to create new namespace, likely because the kernel does not allow\nexit 1\n",
+        ] {
+            assert_eq!(tail_of(log).as_deref(), Some(steam), "{log}");
+        }
+        // Started some other way (a Flatpak, a program's own bubblewrap): no word of Steam.
+        let other = "Your system blocks the sandbox it needs. Technical detail: unprivileged user namespaces are turned off, often by AppArmor on Ubuntu";
+        let flatpak = "# Lodestar: mGBA\n# flatpak run io.mgba.mGBA\nbwrap: setting up uid map: Permission denied\nerror: ldconfig failed, exit status 1\n";
+        assert_eq!(tail_of(flatpak).as_deref(), Some(other));
+        // Anything else: the log's last line, as before.
+        assert_eq!(tail_of("# header\nstarting\nfatal: no GPU\n\n").as_deref(), Some("fatal: no GPU"));
+        assert_eq!(tail_of("# only a header\n"), None);
     }
 
     #[test]

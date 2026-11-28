@@ -457,9 +457,10 @@ pub fn choose(
     }
     for (emu_id, prof_id) in explicit {
         let Some(emu) = reg.emulator(&emu_id) else { continue };
-        // Picked by the user but not allowed to run yet, or its program is gone: never quietly
-        // another emulator (Play asks to allow it, see `blocked_choice`, or says what is missing).
-        if emu.blocked || emu.missing {
+        // Picked by the user but not allowed to run yet, its program is gone, or it can't start
+        // (Steam's runtime for it isn't there): never quietly another emulator (Play asks to
+        // allow it, see `blocked_choice`, or says what is wrong).
+        if emu.blocked || emu.missing || emu.problem.is_some() {
             return None;
         }
         let profs = detect::profiles(emu, &reg.config);
@@ -474,7 +475,7 @@ pub fn choose(
     // kept aside, order found, profile order)
     type Key = (bool, bool, usize, u8, bool, usize, usize);
     let mut best: Option<(Key, &Emulator, Profile)> = None;
-    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing) {
+    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing && e.problem.is_none()) {
         for (pi, p) in detect::profiles(emu, &reg.config).into_iter().enumerate() {
             if !p.supports(platform) {
                 continue;
@@ -524,6 +525,12 @@ pub fn blocked_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
 /// isn't there any more. [`choose`] then gives nothing, and Play says so.
 pub fn missing_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
     picked(reg, game).filter(|x| x.missing).cloned()
+}
+
+/// The emulator the user picked for this game (as for [`blocked_choice`]) when it can't start
+/// ([`Emulator::problem`]). [`choose`] then gives nothing, and Play says why.
+pub fn problem_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
+    picked(reg, game).filter(|x| x.problem.is_some()).cloned()
 }
 
 /// The strongest choice the user made for this game that is set and found: its own, else its
@@ -576,10 +583,32 @@ pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
 }
 
 /// Play must not fall back to the command an earlier scan stored: the game's files can't be
-/// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
+/// opened, the emulator the user picked isn't allowed to run yet or its program is gone, or the
+/// console's emulator can't start (an older scan stored Steam's RetroArch started bare).
 pub fn no_fallback(game: &Game) -> bool {
+    no_fallback_with(current().as_deref(), game)
+}
+
+/// [`no_fallback`] against a given registry (None = nothing published yet).
+pub fn no_fallback_with(reg: Option<&Registry>, game: &Game) -> bool {
     unplayable(game).is_some()
-        || current().and_then(|r| picked(&r, game).map(|x| x.blocked || x.missing)).unwrap_or(false)
+        || reg.is_some_and(|r| {
+            picked(r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
+                || share_problem(r, game).is_some()
+                || cant_start_for(r, game).is_some()
+        })
+}
+
+/// Nothing is chosen for a game, and an emulator found for its console can't start: that one.
+fn cant_start_for<'a>(reg: &'a Registry, game: &Game) -> Option<&'a Emulator> {
+    let e = game.emu.as_ref()?;
+    if choose_for(reg, Some(game), e).is_some() {
+        return None;
+    }
+    reg.emulators
+        .iter()
+        .filter(|x| x.problem.is_some())
+        .find(|x| detect::profiles(x, &reg.config).iter().any(|p| p.supports(&e.platform)))
 }
 
 /// [`choose`] for an emulated game (its edits and ROM folder).
@@ -870,6 +899,15 @@ pub fn build(
         };
         return Ok(LaunchSpec::Command { program, args, cwd, env: vec![] });
     }
+    if let Some(mut steam) = steam_start(&emu.kind) {
+        if !profile.cwd.trim().is_empty() {
+            log::debug!("emulation: {} starts in its install folder, not {:?}", emu.name, profile.cwd);
+        }
+        if let Some(dir) = steam_share(reg, emu, profile, e)? {
+            steam.env.push(("PRESSURE_VESSEL_FILESYSTEMS_RW".to_string(), dir));
+        }
+        return Ok(steam.with(args));
+    }
     let cwd = match profile.cwd.trim() {
         // Like Playnite ({EmulatorDir}): the emulator's own folder, so portable set-ups that look
         // for their files in the folder they're started from (mGBA's portable.ini) keep working.
@@ -889,9 +927,84 @@ pub fn build(
             a.extend(args);
             ("flatpak".to_string(), a)
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => (s(path), args),
+        // Steam's install without a runtime: its program, as before.
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            (s(path), args)
+        }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
+}
+
+/// How Steam's install of an emulator starts, the way Steam starts it: its launch script
+/// (`retroarch.sh`) in the runtime it runs in, from its install folder — the script runs
+/// `./retroarch` and adds that folder to the library path, and RetroArch finds its Steam helper
+/// (`mist`) there. The working folder is always the install folder, whatever the profile says.
+struct SteamStart {
+    program: String,
+    /// The words before the emulator's arguments (`--`, the script).
+    lead: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl SteamStart {
+    fn with(self, args: Vec<String>) -> LaunchSpec {
+        let mut all = self.lead;
+        all.extend(args);
+        LaunchSpec::Command { program: self.program, args: all, cwd: Some(self.cwd), env: self.env }
+    }
+}
+
+/// The folder Steam's runtime container must be given for this game
+/// (`PRESSURE_VESSEL_FILESYSTEMS_RW`, read-write: RetroArch may save beside the game). The
+/// container shares the home folder by itself (and /mnt, /run/media, /opt, /srv, but sharing
+/// one of those again does no harm), so only a ROM folder outside the home folder is given.
+/// Err: a folder whose name contains ':' can't be (the variable is a ':'-separated list).
+fn steam_share(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Result<Option<String>, String> {
+    if !matches!(&emu.kind, InstallKind::Steam { run: detect::SteamRun::Container { .. }, .. })
+        || profile.program.is_some()
+    {
+        return Ok(None);
+    }
+    let dir = grant_dir(reg, e, &launch_file(profile, e));
+    // Whole folder names: /home/marko2 isn't in /home/marko.
+    if !dir.is_absolute() || dir.starts_with(&reg.home) {
+        return Ok(None);
+    }
+    let d = s_of(&dir);
+    if d.contains(':') {
+        return Err(format!("Steam's runtime can't be given a folder whose name contains ':' ({d})"));
+    }
+    Ok(Some(d))
+}
+
+/// Why the emulator chosen for a game can't be given the game's folder ([`steam_share`]).
+fn share_problem(reg: &Registry, game: &Game) -> Option<String> {
+    let e = &super::roms::default_ref(game, game.emu.as_ref()?);
+    let (emu, prof) = choose_for(reg, Some(game), e)?;
+    steam_share(reg, &emu, &prof, e).err()
+}
+
+/// [`SteamStart`] for a Steam install with a runtime (None: not Steam's, or no runtime found).
+fn steam_start(kind: &InstallKind) -> Option<SteamStart> {
+    let InstallKind::Steam { path, appid, root, run } = kind else { return None };
+    let app = super::defs::all().iter().filter_map(|d| d.steam).find(|a| a.appid == *appid)?;
+    let install = path.parent()?.to_path_buf();
+    let script = s_of(&install.join(app.script));
+    let (program, lead) = match run {
+        detect::SteamRun::Container { run, .. } => (s_of(run), vec!["--".to_string(), script]),
+        detect::SteamRun::Scout { run_sh } => (s_of(run_sh), vec![script]),
+        detect::SteamRun::Unusable(_) | detect::SteamRun::WindowsBuild => return None,
+    };
+    let id = appid.to_string();
+    let env = vec![
+        ("SteamAppId".to_string(), id.clone()),
+        ("SteamGameId".to_string(), id.clone()),
+        ("STEAM_COMPAT_APP_ID".to_string(), id),
+        ("STEAM_COMPAT_INSTALL_PATH".to_string(), s_of(&install)),
+        ("STEAM_COMPAT_CLIENT_INSTALL_PATH".to_string(), s_of(root)),
+    ];
+    Some(SteamStart { program, lead, cwd: install, env })
 }
 
 fn s_of(p: &Path) -> String {
@@ -968,6 +1081,9 @@ pub fn action_choice(reg: &Registry, game: &Game, a: &crate::model::GameAction) 
         }
         if emu.missing {
             return Err(format!("{} — pick another one", gone(emu)));
+        }
+        if let Some(p) = &emu.problem {
+            return Err(p.message(&emu.name, Some(&emu.label_in_text())));
         }
         let folder = reg.config.rom_folders.get(&e.folder);
         return choose(reg, &e.platform, &e.rom, Some(&id), some(&a.profile).as_deref(), folder)
@@ -1068,13 +1184,18 @@ pub fn spec_windowed(game: &Game, e: &EmuRef) -> Option<LaunchSpec> {
 /// install). RetroArch opens its menu.
 pub fn open_spec(emu: &Emulator) -> LaunchSpec {
     let extra: Vec<String> = if emu.def == "retroarch" { vec!["--menu".into()] } else { vec![] };
+    if let Some(steam) = steam_start(&emu.kind) {
+        return steam.with(extra);
+    }
     let (program, args) = match &emu.kind {
         InstallKind::Flatpak { app_id } => {
             let mut a = vec!["run".to_string(), app_id.clone()];
             a.extend(extra);
             ("flatpak".to_string(), a)
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => (path.to_string_lossy().into_owned(), extra),
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            (path.to_string_lossy().into_owned(), extra)
+        }
     };
     LaunchSpec::Command { program, args, cwd: program_dir(&emu.kind), env: vec![] }
 }
@@ -1082,7 +1203,7 @@ pub fn open_spec(emu: &Emulator) -> LaunchSpec {
 /// The folder of an AppImage / program install (None for Flatpaks): emulators start there.
 fn program_dir(kind: &InstallKind) -> Option<PathBuf> {
     match kind {
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => path
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path
             .parent()
             .filter(|p| p.is_absolute())
             // System-wide programs (/usr/bin/retroarch …) aren't portable: leave them be.
@@ -1138,6 +1259,14 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
     if let Some(m) = missing_choice(reg, game) {
         return Some(format!("{} — pick another emulator, or change its program in Settings → Emulation.", gone(&m)));
     }
+    if let Some(x) = problem_choice(reg, game)
+        && let Some(p) = &x.problem
+    {
+        return Some(p.message(&x.name, Some(&x.label_in_text())));
+    }
+    if let Some(why) = share_problem(reg, game) {
+        return Some(format!("{why}."));
+    }
     if choose_for(reg, Some(game), e).is_some() {
         return None;
     }
@@ -1159,6 +1288,12 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
             b.name
         ));
     }
+    // Found, but it can't start (Steam's runtime for it isn't there).
+    if let Some(x) = cant_start_for(reg, game)
+        && let Some(p) = &x.problem
+    {
+        return Some(p.message(&x.name, Some(&x.label_in_text())));
+    }
     Some(match install_hint(&e.platform) {
         Some(h) => format!("No emulator for {console} was found on this computer. Install {h}, or {setup}."),
         None => format!("No emulator for {console} was found on this computer — {setup}."),
@@ -1166,4 +1301,4 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

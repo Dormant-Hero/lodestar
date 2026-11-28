@@ -42,6 +42,8 @@ pub enum Where {
     AppImageHome,
     /// A portable folder next to the program.
     Portable,
+    /// Steam's install folder (Steam's RetroArch keeps its files next to its program).
+    SteamInstall,
 }
 
 impl Where {
@@ -51,6 +53,7 @@ impl Where {
             Where::Flatpak => "Flatpak folder",
             Where::AppImageHome => "the AppImage's own home folder",
             Where::Portable => "portable folder next to the program",
+            Where::SteamInstall => "Steam's install folder",
         }
     }
 }
@@ -86,7 +89,7 @@ pub fn base(emu: &Emulator, home: &Path) -> Base {
                 how: Where::Flatpak,
             }
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let exe_dir = path.parent().map(Path::to_path_buf);
             let side_home = beside(path, ".home");
             let side_cfg = beside(path, ".config");
@@ -171,10 +174,11 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
         "vita3k" => portable(&b, &["portable"], "portable").or_else(|| at(b.data.join("Vita3K/Vita3K"))),
         "retroarch" => {
             let cfg = super::detect::retroarch_cfg(&emu.kind, home);
-            let how = if b.exe_dir.as_ref().is_some_and(|d| cfg.starts_with(d)) && b.how == Where::Usual {
-                Where::Portable
-            } else {
-                b.how
+            let beside = b.exe_dir.as_ref().is_some_and(|d| cfg.starts_with(d)) && b.how == Where::Usual;
+            let how = match &emu.kind {
+                InstallKind::Steam { .. } if beside => Where::SteamInstall,
+                _ if beside => Where::Portable,
+                _ => b.how,
             };
             Some(UserDir { path: cfg.parent().unwrap_or(home).to_path_buf(), how })
         }

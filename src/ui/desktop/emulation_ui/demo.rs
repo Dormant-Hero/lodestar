@@ -68,6 +68,7 @@ fn emu(id: &str, name: &str, app: &str) -> Emulator {
         auto: true,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     }
 }

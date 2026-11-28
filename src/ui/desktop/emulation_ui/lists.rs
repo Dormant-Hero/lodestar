@@ -285,9 +285,10 @@ fn copy_row(ui: &mut Ui, st: &mut AppState, c: &Catalog, e: &CatEmu, consoles: &
     if !dir.is_empty() {
         sub.push((format!("In {dir}"), pal.dim));
     }
-    if e.emu.blocked {
+    if e.emu.blocked || e.emu.problem.is_some() {
         let sep = if sub.is_empty() { "" } else { " · " };
-        sub.push((format!("{sep}not allowed to run yet"), tone(ChipTone::Warn, pal)));
+        let w = if e.emu.blocked { "not allowed to run yet" } else { "can't start yet" };
+        sub.push((format!("{sep}{w}"), tone(ChipTone::Warn, pal)));
     }
     let mut action = None;
     row_tagged(ui, pal, &title, Some(e.emu.kind_label()), &sub, |ui| {
@@ -347,12 +348,17 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, g:
         Some("not allowed to run yet")
     } else if e.emu.missing {
         Some("program not found")
+    } else if e.emu.problem.is_some() {
+        Some("can't start yet")
     } else {
         None
     };
     if let Some(w) = warn {
         let sep = if sub.is_empty() { "" } else { " · " };
         sub.push((format!("{sep}{w}"), tone(ChipTone::Warn, pal)));
+    } else if let Some(r) = runtime_detail(&e.emu) {
+        let sep = if sub.is_empty() { "" } else { " · " };
+        sub.push((format!("{sep}{r}"), pal.dim));
     }
     let mut action: Option<&'static str> = None;
     row_tagged(ui, pal, &e.emu.name, Some(kind), &sub, |ui| {
@@ -407,12 +413,35 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, g:
             {
                 action = Some("allow");
             }
+        } else if let Some(p) = &e.emu.problem {
+            if matches!(p, crate::emulation::detect::Problem::NeedsSteamRuntime { .. })
+                && ui
+                    .button("Start it from Steam")
+                    .on_hover_text(format!("Steam starts {} and installs what it needs first", e.emu.name))
+                    .clicked()
+            {
+                action = Some("steam");
+            }
         } else if ui.button(settings_label(&e.emu.name)).on_hover_text(settings_tip(&e.emu.name)).clicked() {
             action = Some("open");
         }
     });
+    if let Some((text, warning)) = steam_note(&e.emu) {
+        indented(ui, |ui| {
+            if warning {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    paint_icon(ui.painter(), r.shrink(1.0), Icon::Warning, tone(ChipTone::Warn, pal));
+                    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(pal.text)).wrap());
+                });
+            } else {
+                hint_text(ui, &text, pal);
+            }
+        });
+    }
     match action {
         Some("open") => open_emulator(st, &e.emu),
+        Some("steam") => start_from_steam(st, &e.emu),
         Some("allow") => allow_to_run(st, &e.emu),
         Some("file") => {
             p.pick = Some((
@@ -440,6 +469,36 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, g:
         _ => {}
     }
     ch
+}
+
+/// "Runs in Steam Linux Runtime 3.0": how Steam's install of an emulator starts.
+pub(super) fn runtime_detail(e: &Emulator) -> Option<String> {
+    use crate::emulation::detect::{InstallKind, SteamRun};
+    match &e.kind {
+        InstallKind::Steam { run: SteamRun::Container { label, .. }, .. } => Some(format!("runs in {label}")),
+        InstallKind::Steam { run: SteamRun::Scout { .. }, .. } => Some("runs with Steam Linux Runtime 1.0".into()),
+        _ => None,
+    }
+}
+
+/// The line below a Steam install's row: why it can't start (true: a warning), else where its
+/// saves go.
+pub(super) fn steam_note(e: &Emulator) -> Option<(String, bool)> {
+    if !matches!(e.kind, crate::emulation::detect::InstallKind::Steam { .. }) {
+        return None;
+    }
+    Some(match &e.problem {
+        Some(p) => (p.message(&e.name, None), true),
+        None => ("Saves sync to Steam Cloud the next time you start it from Steam.".into(), false),
+    })
+}
+
+/// "Start it from Steam" (the user clicked): Steam starts the app, installing the runtime it
+/// needs first. Not a game launch: nothing is tracked.
+fn start_from_steam(st: &mut AppState, e: &Emulator) {
+    let crate::emulation::detect::InstallKind::Steam { appid, .. } = &e.kind else { return };
+    let spec = crate::launch::steam_url_spec(&format!("steam://rungameid/{appid}"));
+    run_detached(st, spec, "Steam", &format!("Starting {} in Steam", e.name));
 }
 
 /// The line under an emulator's name: where it is ("In …/Emulators/DuckStation", the last two
@@ -492,6 +551,8 @@ pub(super) fn how_after_kind(how: &str, kind: &str) -> String {
             c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
         }
         Some(rest) if rest.starts_with('(') => rest.trim_matches(|c| c == '(' || c == ')').to_string(),
+        // "Steam · Windows version (Proton)" → "Windows version (Proton)".
+        Some(rest) if rest.starts_with("· ") => rest.trim_start_matches("· ").to_string(),
         _ => how.to_string(),
     }
 }
@@ -563,8 +624,8 @@ fn hidden_line(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             .id_salt("ls_emu_removed")
             .default_open(false)
             .show(ui, |ui| {
-                for h in &hidden {
-                    let name = hidden_name(h);
+                let names = hidden_names(&hidden, crate::emulation::detect::found_before);
+                for (h, name) in hidden.iter().zip(names) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&name).size(12.5).color(pal.text));
                         if ui
@@ -584,6 +645,20 @@ fn hidden_line(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         return true;
     }
     false
+}
+
+/// The names "removed by you" lists `ids` by: [`hidden_name`], or, for copies of one emulator,
+/// each one's folder ("mGBA — mgba.backup") as `found` (the last detection) knew them.
+pub(super) fn hidden_names(ids: &[String], found: impl Fn(&str) -> Option<Emulator>) -> Vec<String> {
+    let emus: Vec<Option<Emulator>> = ids.iter().map(|id| found(id)).collect();
+    let copy = |e: &Emulator| emus.iter().flatten().any(|o| o.id != e.id && o.name.eq_ignore_ascii_case(&e.name));
+    ids.iter()
+        .zip(&emus)
+        .map(|(id, e)| match e {
+            Some(e) if copy(e) => e.copy_label(),
+            _ => hidden_name(id),
+        })
+        .collect()
 }
 
 /// A removed emulator's name from its id: "duckstation-appimage-2" → "DuckStation (AppImage)".

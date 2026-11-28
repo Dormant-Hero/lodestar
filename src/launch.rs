@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+pub(crate) mod detached;
 pub(crate) mod track;
 
 pub mod scripts;
@@ -182,6 +183,13 @@ impl Host {
 fn host() -> &'static Host {
     static HOST: OnceLock<Host> = OnceLock::new();
     HOST.get_or_init(Host::detect)
+}
+
+/// The command that hands a `steam://` URL to the Steam client this machine has (native or
+/// Flatpak), for one the user starts on purpose (not a game launch: nothing is tracked).
+pub(crate) fn steam_url_spec(url: &str) -> LaunchSpec {
+    let (program, args) = steam_invocation(host(), vec![url.to_string()]);
+    LaunchSpec::Command { program, args, cwd: None, env: vec![] }
 }
 
 /// Resolve what launching `game` would run (its Play action when the user set one, else the

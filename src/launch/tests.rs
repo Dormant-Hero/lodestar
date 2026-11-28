@@ -857,6 +857,28 @@ fn steam_direct_launch_line_resolves_end_to_end() {
 }
 
 #[test]
+fn steam_retroarch_runtime_launch_resolves_end_to_end() {
+    use crate::emulation::registry::{self, tests as reg};
+    let emu = reg::steam_retroarch(reg::sniper());
+    let rom = "/home/u/ROMs/snes/It's 100% (USA).sfc";
+    let e = EmuRef { platform: "nintendo_super_nes".into(), rom: rom.into(), ..Default::default() };
+    let rg = reg::reg_of(vec![emu.clone()]);
+    let (emu, prof) = registry::choose(&rg, &e.platform, &e.rom, None, None, None).unwrap();
+    let spec = registry::build_spec(&rg, &emu, &prof, &e).unwrap();
+    // Launch options of the user's still go around the whole command.
+    let x = r(&game(Some(spec), opts("MANGOHUD=1 %command% --verbose")));
+    assert_eq!(x.program, reg::SNIPER_RUN);
+    let script = format!("{}/retroarch.sh", reg::STEAM_RA);
+    let core = format!("{}/cores/snes9x_libretro.so", reg::STEAM_RA);
+    assert_eq!(x.args, sv(&["--", &script, "-f", "-L", &core, rom, "--verbose"]));
+    assert_eq!(x.cwd.as_deref(), Some(Path::new(reg::STEAM_RA)));
+    for (k, v) in [("SteamAppId", "1118310"), ("STEAM_COMPAT_INSTALL_PATH", reg::STEAM_RA), ("MANGOHUD", "1")] {
+        assert!(x.env.iter().any(|(a, b)| a == k && b == v), "{k} in {:?}", x.env);
+    }
+    assert_eq!(x.kind, ResolvedKind::Process);
+}
+
+#[test]
 fn steam_via_command_line_rejects_wrappers() {
     let h = host(SteamCmd::Native);
     // A source command that hands the game to Steam: env/wrappers would hit the Steam client.

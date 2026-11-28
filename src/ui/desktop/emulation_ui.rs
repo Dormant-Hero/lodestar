@@ -926,6 +926,10 @@ fn flatpak_chooser(ctx: &egui::Context, st: &AppState, p: &mut EmuPage, filter: 
 /// Start an emulator on its own (its settings, controllers, firmware): a plain detached program,
 /// no playtime, nothing tracked.
 pub(crate) fn open_emulator(st: &mut AppState, emu: &Emulator) {
+    if let Some(p) = &emu.problem {
+        st.notify_error(p.message(&emu.name, Some(&emu.label_in_text())));
+        return;
+    }
     let spec = crate::emulation::registry::open_spec(emu);
     run_detached(st, spec, &emu.name, &format!("Opening {}", emu.name));
 }
@@ -938,45 +942,8 @@ pub(crate) fn run_detached(st: &mut AppState, spec: crate::model::LaunchSpec, na
         st.notify(format!("Skipped (screenshot run): {name}"));
         return;
     }
-    let crate::model::LaunchSpec::Command { program, args, cwd, env } = spec else {
-        st.notify_error(format!("Couldn't open {name}"));
-        return;
-    };
-    let name = name.to_string();
-    let done = done.to_string();
-    let spawned = std::thread::Builder::new().name("emulator-open".into()).spawn(move || {
-        use std::os::unix::process::CommandExt as _;
-        let mut cmd = std::process::Command::new(&program);
-        // Like a game launch: none of Lodestar's own variables, none of its descriptors (the
-        // controllers' evdev handles would stay open for as long as the emulator runs).
-        for (k, _) in std::env::vars_os() {
-            if k.to_str().is_some_and(crate::launch::strip_env_var) {
-                cmd.env_remove(&k);
-            }
-        }
-        cmd.args(&args)
-            .envs(env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0);
-        // SAFETY: only async-signal-safe syscalls between fork and exec.
-        unsafe {
-            cmd.pre_exec(|| {
-                crate::launch::mark_inherited_fds_cloexec();
-                Ok(())
-            });
-        }
-        if let Some(d) = cwd.filter(|d| d.is_dir()) {
-            cmd.current_dir(d);
-        }
-        match cmd.spawn() {
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(e) => log::warn!("open emulator {program}: {e}"),
-        }
-    });
+    let log = crate::launch::detached::log_path(&st.paths.cache_dir.join("logs"), name);
+    let spawned = crate::launch::detached::start(spec, name, log, st.ctx().clone());
     match spawned {
         Ok(_) => st.notify(done),
         Err(e) => st.notify_error(format!("Couldn't open {name}: {e}")),
@@ -1029,6 +996,7 @@ pub(super) fn play_menu_entries(
                         Ready::NotFound => {
                             (format!("{text} (program not found)"), "Settings → Emulation: change its program")
                         }
+                        Ready::CantStart => (format!("{text} (can't start yet)"), "Settings → Emulation says why"),
                     };
                     let r = ui.add_enabled(c.ready == Ready::Yes, egui::Button::new(text));
                     if r.on_hover_text(tip).on_disabled_hover_text(why).clicked() {

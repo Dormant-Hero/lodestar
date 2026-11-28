@@ -141,13 +141,14 @@ impl Catalog {
     /// (`platform_emulator`): "Eden (automatic)" (the best one found; it follows what is
     /// installed), then every emulator + profile for the console, the automatic one too (picking
     /// it keeps that one). Marked when it can't start ("not allowed to run yet", "program not
-    /// found").
+    /// found", "can't start yet").
     pub fn console_lines(&self, platform: &str, saved: Option<&str>) -> Vec<ConsoleLine> {
         let label = |(e, p): &(String, String)| {
             let text = self.choice_label(e, p, platform).unwrap_or_else(|| format!("{e} (not found)"));
             match self.emu(e).map(|c| &c.emu) {
                 Some(x) if x.blocked => format!("{text} (not allowed to run yet)"),
                 Some(x) if x.missing => format!("{text} (program not found)"),
+                Some(x) if x.problem.is_some() => format!("{text} (can't start yet)"),
                 _ => text,
             }
         };
@@ -638,6 +639,11 @@ pub(crate) fn set_program(x: &mut EmulatorEntry, kind: &InstallKind) {
         }
         InstallKind::Binary { path } => {
             x.kind = "binary".into();
+            x.app_id.clear();
+            x.path = path.clone();
+        }
+        InstallKind::Steam { path, .. } => {
+            x.kind = "steam".into();
             x.app_id.clear();
             x.path = path.clone();
         }

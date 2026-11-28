@@ -186,6 +186,7 @@ fn emulators_section(out: &mut String, reg: &Registry) {
         let what = match &e.kind {
             InstallKind::Flatpak { app_id } => format!("flatpak {app_id}"),
             InstallKind::AppImage { path } | InstallKind::Binary { path } => path.display().to_string(),
+            InstallKind::Steam { path, appid, .. } => format!("{} (Steam app {appid})", path.display()),
         };
         let _ = writeln!(out, "  {:<20} {:<32} {} ({})", e.id, e.label(), what, e.how);
         if e.blocked {
@@ -201,6 +202,19 @@ fn emulators_section(out: &mut String, reg: &Registry) {
                 "  {:<16} program not found: never chosen automatically; Play says so when it is picked",
                 ""
             );
+        }
+        match &e.kind {
+            InstallKind::Steam { run: detect::SteamRun::Container { run, label }, .. } => {
+                let _ = writeln!(out, "  {:<16} runs in {label} ({})", "", run.display());
+            }
+            InstallKind::Steam { run: detect::SteamRun::Scout { run_sh }, .. } => {
+                let _ =
+                    writeln!(out, "  {:<16} runs with Steam Linux Runtime 1.0's libraries ({})", "", run_sh.display());
+            }
+            _ => {}
+        }
+        if let Some(p) = &e.problem {
+            let _ = writeln!(out, "  {:<16} can't start: {} Never chosen automatically.", "", p.message(&e.name, None));
         }
         if let Some(app) = e.flatpak_id() {
             let fs = detect::flatpak_access(&reg.home, app);
@@ -396,5 +410,34 @@ fn package_lines(out: &mut String, reg: &Registry, st: &bios::BiosStatus) {
             };
             let _ = writeln!(out, "      in {}: {what}", t.emulator);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emulation::registry::tests::{reg_of, sniper, steam_retroarch};
+    use crate::scan::steam::runtime::{NoRuntime, tool_named};
+
+    #[test]
+    fn steam_installs_say_how_they_start_or_why_they_cant() {
+        let mut gone = steam_retroarch(detect::SteamRun::Unusable(NoRuntime::Missing(tool_named("sniper").unwrap())));
+        gone.id = "retroarch-steam-2".into();
+        gone.problem = detect::Problem::of(&gone.kind);
+        let reg = reg_of(vec![steam_retroarch(sniper()), gone]);
+        let mut out = String::new();
+        emulators_section(&mut out, &reg);
+        assert!(out.contains("RetroArch — Steam"), "{out}");
+        assert!(out.contains("(Steam app 1118310)"), "{out}");
+        assert!(
+            out.contains("runs in Steam Linux Runtime 3.0 (/l/steamapps/common/SteamLinuxRuntime_sniper/run)"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "can't start: Needs Steam Linux Runtime 3.0, which isn't installed. Start RetroArch once from Steam and Steam installs it. Never chosen automatically."
+            ),
+            "{out}"
+        );
     }
 }

@@ -8,7 +8,7 @@ use crate::config::EmulationConfig;
 use crate::emu_app::Ready;
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::{self, Registry};
-use crate::model::{Game, GameId, LaunchSpec};
+use crate::model::{Game, GameId};
 
 /// The emulator `g` starts with: the published choice (per game > per folder > per console >
 /// first that runs it), else the one picked when the ROM was scanned.
@@ -49,13 +49,23 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
     if reg.is_some_and(|r| !crate::emu_app::choices(r, g).is_empty()) {
         v.push(Item::action("Play with…", Act::PlayWithMenu(g.id)));
     }
+    // The console's emulator as the line for it names it, when that line is shown.
+    let mut console = None;
     if let (Some(r), Some(e)) = (reg, g.emu.as_ref()) {
         let saved = cfg.platform_emulator.get(&e.platform).map(String::as_str);
         let lines = crate::emu_app::console_lines(r, &e.platform, saved);
         if lines.len() >= 2 {
             let now = match lines.iter().find(|l| l.current) {
-                Some(l) => short_name(r, &l.emulator),
-                None => automatic_label(r, &e.platform),
+                Some(l) => {
+                    let name = listed_name(r, &lines, &l.emulator);
+                    console = Some((l.emulator.clone(), name.clone()));
+                    name
+                }
+                None => {
+                    console = crate::emu_app::console_automatic(r, &e.platform)
+                        .map(|a| (a.id.clone(), listed_name(r, &lines, &a.id)));
+                    automatic_label(r, &e.platform, &lines)
+                }
             };
             v.push(
                 Item::value(format!("Emulator for {} games", console_name(&e.platform)), now, Act::ConsoleEmulatorMenu(g.id))
@@ -63,7 +73,11 @@ pub(super) fn quick_items(reg: Option<&Registry>, g: &Game, cfg: &EmulationConfi
             );
         }
     }
-    let name = emu.name_among(reg.map(|r| r.emulators.as_slice()).unwrap_or_default());
+    // Named as the line above names it when it is the same emulator, else among all of them.
+    let name = match console {
+        Some((id, name)) if id == emu.id => name,
+        _ => emu.name_among(reg.map(|r| r.emulators.as_slice()).unwrap_or_default()),
+    };
     v.push(Item::action(format!("{name} settings…"), Act::OpenEmulator(g.id)));
     v
 }
@@ -74,15 +88,18 @@ fn console_name(platform: &str) -> String {
         .map_or_else(|| platform.to_string(), |p| crate::emulation::console_label(p).to_string())
 }
 
-/// An emulator's name among the others ("DuckStation — Flatpak" when two share the name).
-fn short_name(reg: &Registry, id: &str) -> String {
-    reg.emulator(id).map_or_else(|| id.to_string(), |e| e.name_among(&reg.emulators))
+/// An emulator's name among the console picker's `lines`, as those lines name it: "mGBA" when no
+/// other copy of it is listed, else its folder too ("mGBA — mGBA_old").
+fn listed_name(reg: &Registry, lines: &[crate::emu_app::PlayWith], id: &str) -> String {
+    let listed = reg.emulators.iter().filter(|o| lines.iter().any(|l| l.emulator == o.id));
+    reg.emulator(id).map_or_else(|| id.to_string(), |e| e.name_among(listed))
 }
 
-/// "SkyEmu (automatic)": what the console's games start with when nothing is picked for it.
-fn automatic_label(reg: &Registry, platform: &str) -> String {
+/// "SkyEmu (automatic)": what the console's games start with when nothing is picked for it,
+/// named as the picker's `lines` name it.
+fn automatic_label(reg: &Registry, platform: &str, lines: &[crate::emu_app::PlayWith]) -> String {
     match crate::emu_app::console_automatic(reg, platform) {
-        Some(e) => format!("{} (automatic)", e.name_among(&reg.emulators)),
+        Some(e) => format!("{} (automatic)", listed_name(reg, lines, &e.id)),
         None => "Automatic".to_string(),
     }
 }
@@ -94,7 +111,7 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
     let automatic = !lines.iter().any(|l| l.current);
     let mark = |b: bool| if b { "Current" } else { "" };
     let mut v = vec![
-        Item::value(automatic_label(reg, platform), mark(automatic), Act::SetConsoleEmulator(id, None))
+        Item::value(automatic_label(reg, platform, &lines), mark(automatic), Act::SetConsoleEmulator(id, None))
             .with_help("The best one found; it follows what you install."),
     ];
     for c in lines {
@@ -107,9 +124,17 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
             Ready::NotFound => {
                 item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
             }
+            Ready::CantStart => item.with_help(cant_start_help(reg, &c.emulator)),
         });
     }
     v
+}
+
+/// What a line of an emulator that can't start says ([`Ready::CantStart`]): why, in plain words.
+fn cant_start_help(reg: &Registry, emu: &str) -> String {
+    reg.emulator(emu)
+        .and_then(|e| e.problem.as_ref().map(|p| p.message(&e.name, None)))
+        .unwrap_or_else(|| "It can't start yet. Settings → Emulation in desktop mode says why.".into())
 }
 
 /// Act::ConsoleEmulatorMenu (`reg`: the published registry).
@@ -146,10 +171,29 @@ pub(super) fn set_console_emulator(
     id: GameId,
     pick: Option<String>,
 ) {
+    set_console_emulator_with(ui, st, reg, id, pick, registry::publish_console_choices);
+}
+
+/// [`set_console_emulator`], the saved choices handed to `publish` (the app publishes them at
+/// once, so the game's menu and Play use the new emulator before detection is done).
+pub(super) fn set_console_emulator_with(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    pick: Option<String>,
+    publish: impl FnOnce(&EmulationConfig),
+) {
     let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
     let picked = pick.as_deref().and_then(|v| reg?.emulator(v.split('/').next()?).cloned());
     if let Some(e) = picked.as_ref().filter(|e| e.missing) {
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
+        return;
+    }
+    if let Some(e) = &picked
+        && let Some(p) = &e.problem
+    {
+        st.notify_error(p.message(&e.name, Some(&e.label_in_text())));
         return;
     }
     if let Some(e) = picked.as_ref().filter(|e| e.blocked)
@@ -159,10 +203,12 @@ pub(super) fn set_console_emulator(
     }
     if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
         st.save_config();
-        registry::publish_console_choices(&st.config.emulation);
+        publish(&st.config.emulation);
+        let saved = st.config.emulation.platform_emulator.get(&pf).map(String::as_str);
+        let lines = reg.map(|r| crate::emu_app::console_lines(r, &pf, saved)).unwrap_or_default();
         let name = match &picked {
-            Some(e) => reg.map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
-            None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
+            Some(e) => reg.map_or_else(|| e.name.clone(), |r| listed_name(r, &lines, &e.id)),
+            None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf, &lines)),
         };
         st.notify(format!("{} games start with {name}", console_name(&pf)));
     }
@@ -192,7 +238,7 @@ pub(super) fn play_with_items(st: &AppState, reg: Option<&Registry>, id: GameId)
         })
         .into_iter()
         .collect();
-    v.extend(crate::emu_app::choices(reg, g).into_iter().map(|c| play_with_item(id, c)));
+    v.extend(crate::emu_app::choices(reg, g).into_iter().map(|c| play_with_item(reg, id, c)));
     if !v.is_empty() {
         v.push(Item::value(
             "Always use this for this game",
@@ -204,8 +250,9 @@ pub(super) fn play_with_items(st: &AppState, reg: Option<&Registry>, id: GameId)
 }
 
 /// One line of Play with: "Current", or why it can't start yet (A then says what to do).
-fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
+fn play_with_item(reg: &Registry, id: GameId, c: crate::emu_app::PlayWith) -> Item {
     let value = if c.current { "Current" } else { c.ready.note().unwrap_or("") };
+    let help = (c.ready == Ready::CantStart).then(|| cant_start_help(reg, &c.emulator));
     let item = Item::value(c.label, value, Act::PlayWith(id, c.emulator, c.profile));
     match c.ready {
         Ready::Yes => item,
@@ -213,6 +260,7 @@ fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
         Ready::NotFound => {
             item.with_help("Its program isn't where it was. Change it in desktop mode: Settings → Emulation.")
         }
+        Ready::CantStart => item.with_help(help.unwrap_or_default()),
     }
 }
 
@@ -230,6 +278,12 @@ pub(super) fn play_with(
     let found = reg.and_then(|r| r.emulator(emu).cloned());
     if let Some(e) = found.as_ref().filter(|e| e.missing) {
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
+        return;
+    }
+    if let Some(e) = &found
+        && let Some(p) = &e.problem
+    {
+        st.notify_error(p.message(&e.name, Some(&e.label_in_text())));
         return;
     }
     let always = always(st, id);
@@ -323,36 +377,18 @@ pub(super) fn open(st: &mut AppState, id: GameId) {
         st.notify_error(why);
         return;
     };
+    if let Some(p) = &emu.problem {
+        st.notify_error(p.message(&emu.name, Some(&emu.label_in_text())));
+        return;
+    }
     if st.no_launch {
         log::warn!("screenshot run: not opening {}", emu.name);
         st.notify(format!("Open skipped (screenshot run): {}", emu.name));
         return;
     }
-    let LaunchSpec::Command { program, args, cwd, env } = registry::open_spec(&emu) else {
-        st.notify_error(format!("Couldn't open {}", emu.name));
-        return;
-    };
     let name = emu.name.clone();
-    let spawned = std::thread::Builder::new().name("emulator-open".into()).spawn(move || {
-        use std::os::unix::process::CommandExt as _;
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(&args)
-            .envs(env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0);
-        if let Some(d) = cwd.filter(|d| d.is_dir()) {
-            cmd.current_dir(d);
-        }
-        match cmd.spawn() {
-            // Reaped here so it never lingers as a zombie.
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(e) => log::warn!("open emulator {program}: {e}"),
-        }
-    });
+    let log = crate::launch::detached::log_path(&st.paths.cache_dir.join("logs"), &name);
+    let spawned = crate::launch::detached::start(registry::open_spec(&emu), &name, log, st.ctx().clone());
     match spawned {
         Ok(_) => st.notify(format!("Opening {name}")),
         Err(e) => st.notify_error(format!("Couldn't open {name}: {e}")),
