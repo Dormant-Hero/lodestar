@@ -180,7 +180,7 @@ Tests: `cargo test --release`. A map of the code: [ARCHITECTURE.md](ARCHITECTURE
 ## Credits and licences
 
 Lodestar is built on the work of many open-source projects and game-data communities: Playnite (its platform list,
-ROM database and theme defaults, MIT), ES-DE, libretro, No-Intro, Redump, GameTDB, egui and about 250 Rust
+ROM database and theme defaults, MIT), libretro, No-Intro, Redump, GameTDB, egui and about 250 Rust
 libraries. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists every one with its licence and the full licence
 texts; the same is in the app (menu → About Lodestar → Credits) and is installed to
 `~/.local/share/doc/lodestar/` (the AppImage carries it in `usr/share/doc/lodestar/`).
@@ -189,7 +189,7 @@ After changing dependencies, regenerate it with `python3 -I tools/gen-third-part
 while it is out of date).
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is an independent
-project: it is not affiliated with or endorsed by Playnite, ES-DE, RetroAchievements, Valve or any store, console
+project: it is not affiliated with or endorsed by Playnite, RetroAchievements, Valve or any store, console
 maker or game publisher. It can import Playnite themes; those themes belong to their authors and are downloaded
 from them by you, never shipped with Lodestar.
 
