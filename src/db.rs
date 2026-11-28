@@ -11,6 +11,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// Migrations stay additive (ARCHITECTURE.md, Conventions): an earlier Lodestar, which a user can go
+/// back to after an update, still reads the library.
 const SCHEMA_VERSION: i32 = 5;
 
 pub struct Db {

@@ -1,9 +1,11 @@
-//! Lodestar's own updates in the app: the daily check, the download and the restart, as the
-//! UIs see them (`st.update`) and ask for them (the `AppState` methods below). update.rs does the
-//! work, on background threads; nothing here blocks the UI thread.
+//! Lodestar's own updates in the app: the daily check, the download, going back to the version
+//! an update replaced and the restart, as the UIs see them (`st.update`) and ask for them (the
+//! `AppState` methods below). update.rs does the work, on background threads; nothing here
+//! blocks the UI thread.
 //!
 //! Screenshot runs never check (they stay offline). `LODESTAR_FAKE_UPDATE` makes one up for
-//! them instead: `<version>[:other|:readonly|:noasset][:downloading|:ready|:failed]`.
+//! them instead: `<version>[:other|:readonly|:noasset][:downloading|:ready|:failed][:kept=<version>]`
+//! (`kept`: an earlier version to go back to, older than this one; going back changes no file).
 
 use crate::app::{AppState, Mode, ToastAction};
 use crate::art::net::{self, Net};
@@ -15,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The first automatic check waits this long after start-up (the library and its artwork come
-/// first), and so does removing what an update left behind.
+/// first), and so does removing downloads an earlier run didn't finish.
 const STARTUP_DELAY: Duration = Duration::from_secs(8);
 /// After a check that couldn't reach GitHub, the next one comes this much sooner than a day.
 const OFFLINE_RETRY_SECS: i64 = 3600;
@@ -66,6 +68,11 @@ pub struct UpdateState {
     /// What Settings → Check now found ("Lodestar is up to date (…)." / why not).
     pub note: Option<String>,
     pub phase: Phase,
+    /// The earlier version kept beside the AppImage, to go back to ([`update::kept`]). Looked up
+    /// at start-up, after an update and after going back, never while drawing.
+    pub kept: Option<update::Version>,
+    /// Going back put this version in place; this session still runs the newer one.
+    pub went_back: Option<String>,
     /// A UI asked to show "What's new in …" (the desktop opens its dialog and clears it).
     pub show_notes: bool,
     /// Bumped on every change (the controller's menu refreshes on it).
@@ -96,6 +103,8 @@ impl Default for UpdateState {
             checking: false,
             note: None,
             phase: Phase::Idle,
+            kept: None,
+            went_back: None,
             show_notes: false,
             generation: 0,
             auto: false,
@@ -128,6 +137,18 @@ impl UpdateState {
 
     pub fn ready(&self) -> bool {
         self.phase == Phase::Ready
+    }
+
+    /// The version Lodestar can go back to now: one is kept, and no update or earlier go-back
+    /// is waiting for a restart.
+    pub fn go_back_to(&self) -> Option<&update::Version> {
+        let busy = matches!(self.phase, Phase::Downloading { .. } | Phase::Ready) || self.went_back.is_some();
+        self.kept.as_ref().filter(|_| self.install.can_update() && !busy)
+    }
+
+    /// Looks for the kept version again (after an update or a go-back changed the folder).
+    fn find_kept(&mut self) {
+        self.kept = self.install.appimage().and_then(update::kept).map(|(_, v)| v);
     }
 
     /// The release page to open (the newest release's, else the latest one).
@@ -179,15 +200,20 @@ impl UpdateState {
     }
 }
 
-/// `LODESTAR_FAKE_UPDATE` (screenshot runs): the state it describes.
-fn fake_state(spec: &str) -> Option<(Release, Install, Phase)> {
+/// `LODESTAR_FAKE_UPDATE` (screenshot runs): the state it describes, and the version kept.
+fn fake_state(spec: &str) -> Option<(Release, Install, Phase, Option<update::Version>)> {
     let mut parts = spec.split(':');
     let version = parts.next().filter(|v| update::Version::parse(v).is_some())?.to_string();
     let mut install =
         Install::AppImage { path: PathBuf::from("/home/you/Applications/Lodestar.AppImage"), writable: true };
     let mut phase = Phase::Idle;
     let mut asset = true;
+    let mut kept = None;
     for p in parts {
+        if let Some(v) = p.strip_prefix("kept=") {
+            kept = update::Version::parse(v).filter(|v| *v < update::current());
+            continue;
+        }
         match p {
             "other" => install = Install::Other,
             "readonly" => {
@@ -216,7 +242,7 @@ fn fake_state(spec: &str) -> Option<(Release, Install, Phase)> {
         }),
         version,
     };
-    Some((release, install, phase))
+    Some((release, install, phase, kept))
 }
 
 impl AppState {
@@ -230,11 +256,12 @@ impl AppState {
         u.record = record;
         if !real {
             let spec = std::env::var("LODESTAR_FAKE_UPDATE").ok();
-            if let Some((release, install, phase)) = spec.as_deref().and_then(fake_state) {
+            if let Some((release, install, phase, kept)) = spec.as_deref().and_then(fake_state) {
                 u.latest = Some(release.clone()).filter(shown);
                 u.fake_release = Some(release);
                 u.install = install;
                 u.phase = phase;
+                u.kept = kept;
                 u.fake = true;
                 u.checked_at = Some(crate::model::now_unix());
                 self.update_found_toast();
@@ -247,7 +274,8 @@ impl AppState {
         u.checked_at = rec.checked_at;
         u.latest = rec.latest.filter(shown);
         u.started = Some(Instant::now());
-        log::info!("update: running as {:?}", u.install);
+        u.find_kept();
+        log::info!("update: running as {:?}, kept version {:?}", u.install, u.kept);
         self.ctx().request_repaint_after(STARTUP_DELAY);
     }
 
@@ -264,6 +292,7 @@ impl AppState {
                 }
                 Msg::Installed => {
                     self.update.phase = Phase::Ready;
+                    self.update.find_kept();
                     self.update.bump();
                     let v = self.update.latest.as_ref().map(|r| r.version.clone()).unwrap_or_default();
                     self.push_action_toast(format!("Lodestar {v} is installed. Restart Lodestar to use it."));
@@ -286,11 +315,12 @@ impl AppState {
         if !self.update.cleaned {
             self.update.cleaned = true;
             if let Some(path) = self.update.install.appimage().map(PathBuf::from) {
-                // This start worked: what an earlier update left behind can go.
+                // Downloads an earlier run didn't finish can go; the version an update replaced
+                // stays, to go back to.
                 let _ = std::thread::Builder::new().name("update-clean".into()).spawn(move || {
-                    let n = update::clean_leftovers(&path);
+                    let n = update::clean_downloads(&path);
                     if n > 0 {
-                        log::info!("update: removed {n} file(s) an earlier update left");
+                        log::info!("update: removed {n} file(s) an earlier run left");
                     }
                 });
             }
@@ -429,7 +459,8 @@ impl AppState {
 
     /// Download and install `latest` (the AppImage only).
     pub fn start_update(&mut self) {
-        if !self.update.can_install() || matches!(self.update.phase, Phase::Downloading { .. } | Phase::Ready) {
+        let busy = matches!(self.update.phase, Phase::Downloading { .. } | Phase::Ready);
+        if !self.update.can_install() || busy || self.update.went_back.is_some() {
             return;
         }
         let (Some(asset), Some(target)) = (
@@ -476,9 +507,39 @@ impl AppState {
         }
     }
 
-    /// "Restart now": quit, then start the new AppImage with the same arguments (main.rs).
+    /// "Go back to <version>": the version the last update replaced goes back in place of the
+    /// AppImage, for the next start ("Restart now").
+    pub fn go_back(&mut self) {
+        if self.update.go_back_to().is_none() {
+            return;
+        }
+        let Some(target) = self.update.install.appimage().map(PathBuf::from) else { return };
+        let result = if self.update.fake {
+            // A screenshot run: the made-up kept version, and no file changes.
+            self.update.kept.take().ok_or_else(|| "Nothing kept (screenshot run).".to_string())
+        } else {
+            let r = update::revert(&target);
+            self.update.find_kept();
+            r
+        };
+        self.update.bump();
+        match result {
+            Ok(v) => {
+                self.update.went_back = Some(v.to_string());
+                self.update.latest = None;
+                // The daily check stays quiet about the version just left; a check the user asks
+                // for still offers it.
+                self.config.skipped_update = Some(update::current().to_string());
+                self.save_config();
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    /// "Restart now": quit, then start the AppImage again with the same arguments (main.rs),
+    /// after an update or a go-back put another version in place.
     pub fn restart_after_update(&mut self) {
-        if !self.update.ready() {
+        if !self.update.ready() && self.update.went_back.is_none() {
             return;
         }
         let Some(path) = self.update.install.appimage().map(PathBuf::from) else { return };
@@ -695,14 +756,142 @@ mod tests {
         assert_eq!(old.skipped_update, None);
     }
 
+    /// A test state running from an AppImage in `root`, with `version` kept beside it (and no
+    /// connection, should anything try to download).
+    fn with_kept(root: &std::path::Path, version: &str) -> (AppState, PathBuf) {
+        let mut st = AppState::for_test(root);
+        let target = root.join("Lodestar.AppImage");
+        let appimage = |fill: u8| {
+            let mut b = vec![fill; 4000];
+            b[..4].copy_from_slice(b"\x7fELF");
+            b[8..11].copy_from_slice(b"AI\x02");
+            b
+        };
+        std::fs::write(&target, appimage(1)).unwrap();
+        std::fs::write(update::kept_path(&target, &update::Version::parse(version).unwrap()), appimage(2)).unwrap();
+        st.update.install = Install::AppImage { path: target.clone(), writable: true };
+        st.update.net = Arc::new(Offline);
+        st.update.find_kept();
+        (st, target)
+    }
+
+    #[test]
+    fn going_back_puts_the_kept_version_in_place_and_offers_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        assert_eq!(st.update.go_back_to().map(|v| v.to_string()).as_deref(), Some("0.1.0"));
+        st.go_back();
+        assert_eq!(std::fs::read(&target).unwrap()[11], 2, "the kept version is in place");
+        assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
+        assert_eq!(st.update.kept, None);
+        assert_eq!(st.update.go_back_to(), None, "once is enough");
+        assert!(st.toasts.iter().all(|t| !t.error));
+        // Once, even when an older version is still kept beside it: one step back per restart.
+        let older = update::kept_path(&target, &update::Version::parse("0.0.5").unwrap());
+        std::fs::write(&older, std::fs::read(&target).unwrap()).unwrap();
+        st.update.find_kept();
+        assert!(st.update.kept.is_some());
+        assert_eq!(st.update.go_back_to(), None);
+        st.go_back();
+        assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
+        assert!(older.exists());
+        // Restart now starts the AppImage, which is now the version gone back to.
+        st.restart_after_update();
+        assert_eq!(update::take_restart(), Some(target));
+        assert!(st.quitting());
+    }
+
+    #[test]
+    fn after_going_back_only_a_check_the_user_asks_for_offers_the_version_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = with_kept(dir.path(), "0.1.0");
+        st.go_back();
+        let left = update::current().to_string();
+        assert_eq!(st.config.skipped_update.as_deref(), Some(left.as_str()));
+        let saved = crate::config::Config::load(&st.paths.config_file());
+        assert_eq!(saved.skipped_update.as_deref(), Some(left.as_str()), "kept for the next start");
+        // What the version gone back to does when it checks and finds the one left.
+        let found = Release { version: left, ..fake_state("99.0.0").unwrap().0 };
+        assert!(!announce(&found, saved.skipped_update.as_deref(), Check::Auto));
+        assert!(announce(&found, saved.skipped_update.as_deref(), Check::Settings));
+        assert!(announce(&found, saved.skipped_update.as_deref(), Check::Menu));
+    }
+
+    #[test]
+    fn no_going_back_while_an_update_is_on_its_way_or_for_other_installs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        for phase in [Phase::Downloading { got: 1, total: 2 }, Phase::Ready] {
+            st.update.phase = phase;
+            assert_eq!(st.update.go_back_to(), None);
+            st.go_back();
+            assert_eq!(std::fs::read(&target).unwrap()[11], 1, "the AppImage is untouched");
+        }
+        st.update.phase = Phase::Idle;
+        st.update.install = Install::AppImage { path: target.clone(), writable: false };
+        assert_eq!(st.update.go_back_to(), None, "a folder Lodestar may not write to");
+        st.update.install = Install::Other;
+        assert_eq!(st.update.go_back_to(), None);
+        st.go_back();
+        assert_eq!(std::fs::read(&target).unwrap()[11], 1);
+    }
+
+    #[test]
+    fn after_going_back_nothing_updates_over_the_version_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        st.go_back();
+        st.update.latest = Some(fake_state("99.0.0").unwrap().0);
+        st.start_update();
+        assert_eq!(st.update.phase, Phase::Idle, "no download over the version put back");
+        assert_eq!(std::fs::read(&target).unwrap()[11], 2);
+    }
+
+    #[test]
+    fn an_update_looks_for_the_kept_version_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        assert!(st.update.kept.is_some());
+        // The update replaced the kept version with this one (which is not older than itself).
+        std::fs::remove_file(update::kept_path(&target, &update::Version::parse("0.1.0").unwrap())).unwrap();
+        std::fs::write(update::kept_path(&target, &update::current()), b"").unwrap();
+        st.update.phase = Phase::Downloading { got: 0, total: 1 };
+        st.update.tx.send(Msg::Installed).unwrap();
+        st.poll_updates();
+        assert!(st.update.ready());
+        assert_eq!(st.update.kept, None);
+    }
+
     #[test]
     fn the_fake_update_describes_each_state() {
-        let (r, i, p) = fake_state("0.18.0:downloading").unwrap();
+        let (r, i, p, kept) = fake_state("0.18.0:downloading").unwrap();
         assert_eq!(r.version, "0.18.0");
         assert!(i.can_update() && r.asset.is_some());
         assert!(matches!(p, Phase::Downloading { .. }));
-        let (_, i, p) = fake_state("0.18.0:other:ready").unwrap();
+        assert_eq!(kept, None);
+        let (_, i, p, _) = fake_state("0.18.0:other:ready").unwrap();
         assert_eq!((i, p), (Install::Other, Phase::Ready));
         assert!(fake_state("soon").is_none());
+        // A version to go back to: only one older than this Lodestar, like a real kept file.
+        let kept = |spec: &str| fake_state(spec).unwrap().3.map(|v| v.to_string());
+        assert_eq!(kept("0.18.0:kept=0.1.0").as_deref(), Some("0.1.0"));
+        assert_eq!(kept("0.18.0:kept=99.0.0"), None);
+        assert_eq!(kept(&format!("0.18.0:kept={}", update::current())), None);
+        assert_eq!(kept("0.18.0:kept=soon"), None);
+    }
+
+    #[test]
+    fn going_back_in_a_screenshot_run_changes_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, target) = with_kept(dir.path(), "0.1.0");
+        let (_, _, _, kept) = fake_state("0.18.0:kept=0.1.0").unwrap();
+        st.update.fake = true;
+        st.update.kept = kept;
+        let before = std::fs::read(&target).unwrap();
+        st.go_back();
+        assert_eq!(st.update.went_back.as_deref(), Some("0.1.0"));
+        assert_eq!(st.update.go_back_to(), None);
+        assert_eq!(std::fs::read(&target).unwrap(), before, "the AppImage is untouched");
+        assert!(update::kept(&target).is_some(), "and so is the kept file");
     }
 }

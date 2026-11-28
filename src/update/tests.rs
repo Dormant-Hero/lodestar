@@ -304,18 +304,139 @@ fn an_update_follows_githubs_redirect_checks_it_and_replaces_the_appimage() {
     download_and_replace(&net, &asset_for(&new, true), &target, &AtomicBool::new(false), &mut |g, t| seen.push((g, t)))
         .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), new);
-    assert_eq!(std::fs::read(old_path(&target)).unwrap(), old, "the old version is kept until the next start");
+    let kept = kept_path(&target, &current());
+    assert_eq!(std::fs::read(&kept).unwrap(), old, "the version replaced is kept, named with its version");
     let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o755);
     assert_eq!(seen.last(), Some(&(12_345, 12_345)));
     assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0));
     assert_eq!(net.asked(), [DL, CDN]);
-    assert_eq!(names(dir.path()), ["Lodestar.AppImage", "Lodestar.AppImage.old"]);
-    // The next start: the old version and stray downloads go, the AppImage stays.
+    let kept_name = format!("Lodestar.AppImage.{}.old", current());
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage".to_string(), kept_name.clone()]);
+    // The next start: stray downloads go, the AppImage and the kept version stay.
     std::fs::write(dir.path().join(".Lodestar.AppImage.update-77.tmp"), b"x").unwrap();
     std::fs::write(dir.path().join(".Other.AppImage.update-77.tmp"), b"x").unwrap();
-    assert_eq!(clean_leftovers(&target), 2);
-    assert_eq!(names(dir.path()), [".Other.AppImage.update-77.tmp", "Lodestar.AppImage"]);
+    assert_eq!(clean_downloads(&target), 1);
+    assert_eq!(names(dir.path()), [".Other.AppImage.update-77.tmp".to_string(), "Lodestar.AppImage".into(), kept_name]);
+}
+
+#[test]
+fn an_update_keeps_only_the_version_it_replaced() {
+    let (dir, target, _) = installed();
+    for v in ["0.1.0", "0.2.0-beta.1"] {
+        std::fs::write(kept_path(&target, &Version::parse(v).unwrap()), b"earlier").unwrap();
+    }
+    // Not kept versions: other AppImages' and names that only look alike.
+    let others = ["Lodestar.AppImage.notes.old", "Lodestar.AppImage.v0.1.0.old", "Other.AppImage.0.1.0.old"];
+    for f in others {
+        std::fs::write(dir.path().join(f), b"x").unwrap();
+    }
+    let new = appimage(2, 3000);
+    let net = FakeNet::default().file(DL, 200, None, &new);
+    download_and_replace(&net, &asset_for(&new, true), &target, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    let mut want: Vec<String> = others.iter().map(|f| f.to_string()).collect();
+    want.extend(["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]);
+    want.sort();
+    assert_eq!(names(dir.path()), want);
+}
+
+#[test]
+fn the_unversioned_old_file_of_earlier_lodestars_goes_at_the_next_start() {
+    let (dir, target, _) = installed();
+    std::fs::write(dir.path().join("Lodestar.AppImage.old"), b"0.18.1 kept this").unwrap();
+    std::fs::write(dir.path().join("Other.AppImage.old"), b"x").unwrap();
+    assert_eq!(clean_downloads(&target), 1);
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage", "Other.AppImage.old"]);
+}
+
+#[test]
+fn a_refused_download_leaves_the_kept_version_alone() {
+    let (dir, target, old) = installed();
+    let kept = kept_path(&target, &Version::parse("0.1.0").unwrap());
+    std::fs::write(&kept, b"the version before").unwrap();
+    let new = appimage(2, 3000);
+    let mut bad_sum = asset_for(&new, true);
+    bad_sum.sha256 = Some(sha(b"something else"));
+    let missing = FakeNet::default().file(DL, 404, None, b"");
+    let served = FakeNet::default().file(DL, 200, None, &new);
+    let cancelled = AtomicBool::new(true);
+    for (net, asset, cancel) in [
+        (&missing, asset_for(&new, true), &AtomicBool::new(false)),
+        (&served, bad_sum, &AtomicBool::new(false)),
+        (&served, asset_for(&new, true), &cancelled),
+    ] {
+        assert!(download_and_replace(net, &asset, &target, cancel, &mut |_, _| {}).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), old);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"the version before");
+        assert_eq!(names(dir.path()), ["Lodestar.AppImage", "Lodestar.AppImage.0.1.0.old"]);
+    }
+}
+
+/// `version` kept beside `target`: a made-up AppImage of `fill`, mode 755.
+fn keep(target: &Path, version: &str, fill: u8) -> (PathBuf, Vec<u8>) {
+    let path = kept_path(target, &v(version));
+    let body = appimage(fill, 4000);
+    std::fs::write(&path, &body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (path, body)
+}
+
+#[test]
+fn going_back_puts_the_kept_version_in_place_with_one_rename() {
+    use std::os::unix::fs::MetadataExt;
+    let (dir, target, _) = installed();
+    let (path, body) = keep(&target, "0.1.0", 7);
+    assert_eq!(kept(&target), Some((path.clone(), v("0.1.0"))));
+    let inode = std::fs::metadata(&path).unwrap().ino();
+    assert_eq!(revert(&target), Ok(v("0.1.0")));
+    assert_eq!(std::fs::read(&target).unwrap(), body);
+    let meta = std::fs::metadata(&target).unwrap();
+    assert_eq!(meta.ino(), inode, "the kept file itself, renamed: not a copy");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o755, "still executable");
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage"]);
+    assert_eq!(kept(&target), None);
+}
+
+#[test]
+fn updating_again_after_going_back_keeps_the_version_gone_back_to() {
+    let (dir, target, _) = installed();
+    let (_, earlier) = keep(&target, "0.1.0", 7);
+    revert(&target).unwrap();
+    // The version gone back to updates to the newer one again (this test binary plays it).
+    let new = appimage(2, 3000);
+    let net = FakeNet::default().file(DL, 200, None, &new);
+    download_and_replace(&net, &asset_for(&new, true), &target, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), new);
+    let kept_now = kept_path(&target, &current());
+    assert_eq!(std::fs::read(&kept_now).unwrap(), earlier, "the earlier version is kept again");
+    assert_eq!(names(dir.path()), ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]);
+}
+
+#[test]
+fn the_newest_kept_version_older_than_this_one_is_the_one_to_go_back_to() {
+    let (_dir, target, _) = installed();
+    keep(&target, "0.1.0", 1);
+    let (newest, _) = keep(&target, "0.2.0", 2);
+    keep(&target, &current().to_string(), 3);
+    keep(&target, "99.0.0", 4);
+    assert_eq!(kept(&target), Some((newest, v("0.2.0"))));
+}
+
+#[test]
+fn going_back_refuses_what_it_cannot_use() {
+    let (dir, target, old) = installed();
+    assert!(revert(&target).is_err(), "nothing kept");
+    // Not an AppImage, a folder, this version or a newer one (going back must go back).
+    std::fs::write(kept_path(&target, &v("0.1.0")), b"not an AppImage at all").unwrap();
+    std::fs::create_dir(kept_path(&target, &v("0.2.0"))).unwrap();
+    keep(&target, &current().to_string(), 3);
+    keep(&target, "99.0.0", 4);
+    let before = names(dir.path());
+    assert_eq!(kept(&target), None);
+    let e = revert(&target).unwrap_err();
+    assert!(e.contains("no earlier version"), "{e}");
+    assert_eq!(std::fs::read(&target).unwrap(), old);
+    assert_eq!(names(dir.path()), before);
 }
 
 #[test]
@@ -355,7 +476,7 @@ fn without_a_digest_the_size_and_the_appimage_magic_must_match() {
     download_and_replace(&net, &asset_for(&new, false), &target, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), new);
     std::fs::write(&target, &old).unwrap();
-    clean_leftovers(&target);
+    std::fs::remove_file(kept_path(&target, &current())).unwrap();
     // Not an AppImage.
     let html = vec![b'<'; 3000];
     let net = FakeNet::default().file(DL, 200, None, &html);

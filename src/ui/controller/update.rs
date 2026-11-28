@@ -1,5 +1,6 @@
 //! Quick menu → Update Lodestar: "What's new in <version>" (the release notes) with Update now
 //! for the AppImage, the download's progress, Restart now; the release page for other installs.
+//! Quick menu → Go back to <version>, the version the last update replaced.
 
 use super::*;
 use crate::ui::whats_new::{self, Block};
@@ -99,6 +100,23 @@ impl ControllerUi {
         Item::value("Update Lodestar", value, Act::Update)
     }
 
+    /// The quick menu's "Go back to <version>" when an earlier version is kept, then "Restart
+    /// now" once it is back in place.
+    pub(super) fn go_back_item(st: &AppState) -> Option<Item> {
+        let u = &st.update;
+        if let Some(v) = &u.went_back {
+            return Some(
+                Item::action("Restart now", Act::UpdateRestart)
+                    .with_help(format!("Lodestar {v} is back in place: restart to use it.")),
+            );
+        }
+        let v = u.go_back_to()?;
+        Some(Item::action(format!("Go back to {v}"), Act::GoBack).with_help(
+            "Your library and settings stay; a theme saved with the newer version may show gaps until you \
+             update again.",
+        ))
+    }
+
     pub(super) fn open_update(&mut self, st: &mut AppState, now: f64) {
         if st.update.ready() {
             st.restart_after_update();
@@ -131,6 +149,36 @@ impl ControllerUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_menu_goes_back_and_then_offers_the_restart() {
+        use crate::update::{self, Install, Version};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let target = dir.path().join("Lodestar.AppImage");
+        let mut appimage = vec![1u8; 4000];
+        appimage[..4].copy_from_slice(b"\x7fELF");
+        appimage[8..11].copy_from_slice(b"AI\x02");
+        std::fs::write(&target, &appimage).unwrap();
+        std::fs::write(update::kept_path(&target, &Version::parse("0.1.0").unwrap()), &appimage).unwrap();
+        st.update.install = Install::AppImage { path: target, writable: true };
+        st.update.kept = st.update.install.appimage().and_then(update::kept).map(|(_, v)| v);
+        let mut ui = ControllerUi::new();
+        let rows = |ui: &ControllerUi, st: &AppState| -> Vec<(String, Option<Act>)> {
+            ui.quick_items(st).into_iter().map(|i| (i.label, i.act)).collect()
+        };
+        let back = ("Go back to 0.1.0".to_string(), Some(Act::GoBack));
+        let restart = ("Restart now".to_string(), Some(Act::UpdateRestart));
+        let got = rows(&ui, &st);
+        let at = got.iter().position(|r| *r == back).expect("offered");
+        assert_eq!(got[at - 1].1, Some(Act::CheckUpdates), "right after the update row");
+        ui.menu_act(&mut st, Act::GoBack, 0.0);
+        let got = rows(&ui, &st);
+        assert!(got.contains(&restart) && !got.contains(&back), "{got:?}");
+        // Nothing kept: no row at all.
+        st.update.went_back = None;
+        assert!(!rows(&ui, &st).iter().any(|r| *r == back || *r == restart));
+    }
 
     #[test]
     fn release_notes_become_one_reading_block_per_heading() {

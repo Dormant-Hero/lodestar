@@ -1,6 +1,7 @@
 //! Lodestar's own update on the desktop: the "What's new in <version>" dialog (release notes,
 //! then Update now → progress → Restart now; the release page when Lodestar can't install it
-//! itself), the line in Settings → General and the one in About.
+//! itself), the line in Settings → General with going back to the version an update replaced,
+//! and the one in About.
 
 use super::Pal;
 use super::dialogs::{Buttons, footer, hint_text, link_text, modal, plain_button, primary_button, title};
@@ -176,8 +177,17 @@ pub(super) fn settings_section(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> boo
     let mut restart = false;
     let mut check = false;
     let mut skip = false;
+    let mut go_back = false;
     let skipped = st.update_skipped();
+    let (went_back, go_back_to) = (u.went_back.clone(), u.go_back_to().map(|v| v.to_string()));
+    if let Some(v) = &went_back {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Lodestar {v} is back in place.")).color(pal.text));
+            restart = ui.button("Restart now").clicked();
+        });
+    }
     match (&latest, phase) {
+        _ if went_back.is_some() => {}
         (Some(r), Phase::Downloading { got, total }) => {
             ui.label(RichText::new(format!("Downloading Lodestar {}…", r.version)).color(pal.text));
             cancel = progress(ui, got, total);
@@ -223,6 +233,19 @@ pub(super) fn settings_section(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> boo
                 hint_text(ui, n, pal);
             }
         }
+    }
+    if let Some(v) = &go_back_to {
+        ui.add_space(4.0);
+        go_back = ui.button(format!("Go back to {v}")).clicked();
+        hint_text(
+            ui,
+            "Your library and settings stay as they are. A theme saved with the newer version may show gaps \
+             until you update again. Lodestar keeps only the version the last update replaced.",
+            pal,
+        );
+    }
+    if go_back {
+        st.go_back();
     }
     if cancel {
         st.cancel_update();

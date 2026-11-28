@@ -64,7 +64,7 @@ the module path is the parent's name followed by the part (for example `launch::
 | Desktop UI | `ui::desktop::*` | Top bar, explorer sidebar, grid / list / details views, dialogs, Settings, Add-ons, editors; `ui::desktop::pad` turns controller presses into the keys, menu keys and focus moves the library, menus and dialogs already answer |
 | Controller UI | `ui::controller::*` | Collections → Games → Details through the theme renderer, side menus, on-screen keyboard, the in-game menu |
 | Desktop integration | `tray`, `tray_app`, `winctl`, `launch::winhide*`, `instance`, `main_window` | Tray icon (StatusNotifierItem over D-Bus), hiding windows, one instance per library, remembering the window's size and position |
-| Updates | `update`, `update_app`, `ui::desktop::update_ui`, `ui::controller::update` | Lodestar's own updates: a daily check of GitHub's latest release (background thread, off in screenshot runs), and for the AppImage the checked download (size, SHA-256, AppImage magic, only this repository's release files) that replaces the file, `<name>.old` kept until the next start, and the restart (`exec` of the new AppImage) |
+| Updates | `update`, `update_app`, `ui::desktop::update_ui`, `ui::controller::update` | Lodestar's own updates: a daily check of GitHub's latest release (background thread, off in screenshot runs), and for the AppImage the checked download (size, SHA-256, AppImage magic, only this repository's release files) that replaces the file, the version it replaced kept beside it as `<name>.<version>.old` until the next update (Settings → General can go back to it: one rename), and the restart (`exec` of the new AppImage) |
 | Other sources | `cloud*`, `romm*`, `addons::*` | Cloud gaming entries, the user's RomM server, external add-ons (one process per call, JSON on stdin / stdout, never loaded in-process) |
 
 Tests sit next to the code: either `#[cfg(test)] mod tests` at the end of a file, or a sibling `*_tests.rs`
@@ -123,6 +123,9 @@ together with those tests.
 * **Files.** Files Lodestar keeps (config, caches, shortcuts) are written with `fsutil::write_atomic` (temporary
   file, fsync, rename); the library itself is SQLite in WAL mode.
   Removing a theme or add-on checks that the path is inside Lodestar's own folder first.
+* **Database migrations stay additive.** A new schema version adds columns; it never drops, renames or retypes
+  one, and adds no `NOT NULL` column without a default. New tables and triggers are fine (`Db::init` creates them
+  `IF NOT EXISTS`). Going back to an earlier Lodestar after an update has to keep reading the library.
 * **No new system libraries.** `ldd target/release/lodestar` must list only libudev, libgcc_s, libm, libc,
   libcap and the loader. Pure-Rust crates are fine. After a dependency change, run
   `python3 -I tools/gen-third-party-notices.py`.
