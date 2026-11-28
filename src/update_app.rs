@@ -356,6 +356,17 @@ impl AppState {
         if by != Check::Auto {
             self.update.note = None;
         }
+        if let Some(v) = self.update.went_back.as_deref() {
+            // Nothing installs over the version put back before the restart (start_update), so a
+            // newer version found now couldn't be installed. The automatic check waits too.
+            let text = format!("Lodestar {v} is back in place. Updates are offered again once you restart Lodestar.");
+            match by {
+                Check::Settings => self.update.note = Some(text),
+                Check::Menu => self.notify(text),
+                Check::Auto => {}
+            }
+            return;
+        }
         if self.update.fake {
             let result = self.update.fake_release.clone().ok_or(CheckErr::NoRelease);
             self.update_checked(by, crate::model::now_unix(), result);
@@ -829,6 +840,30 @@ mod tests {
         assert!(!announce(&found, saved.skipped_update.as_deref(), Check::Auto));
         assert!(announce(&found, saved.skipped_update.as_deref(), Check::Settings));
         assert!(announce(&found, saved.skipped_update.as_deref(), Check::Menu));
+    }
+
+    #[test]
+    fn after_going_back_a_check_says_updates_come_after_the_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = with_kept(dir.path(), "0.1.0");
+        let asked = Arc::new(parking_lot::Mutex::new(0));
+        st.update.net = Arc::new(Answer(newer_release(), asked.clone()));
+        st.update.record = dir.path().join("update-check.json");
+        st.update.auto = true;
+        st.update.started = Some(Instant::now() - STARTUP_DELAY);
+        st.go_back();
+        let said = "Lodestar 0.1.0 is back in place. Updates are offered again once you restart Lodestar.";
+        // Menu → Check for updates… and the controller's row.
+        st.check_updates_from_menu();
+        assert_eq!(texts(&st), [said]);
+        // Settings → Check now.
+        st.check_updates_now();
+        assert_eq!(st.update.note.as_deref(), Some(said));
+        // The automatic check, due by now.
+        st.poll_until(Duration::from_millis(300), |_| false);
+        assert_eq!(*asked.lock(), 0, "nobody was asked");
+        assert!(st.update.latest.is_none() && !st.update.checking);
+        assert_eq!(texts(&st), [said]);
     }
 
     #[test]
