@@ -923,17 +923,19 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
 
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
 /// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
-/// Tags of `me` are skipped (this run follows its own launches, or already saw them end).
+/// Tags of `me` are skipped (this run follows its own launches, or already saw them end), and so
+/// is Steam's game wrapper when it runs `me` ([`parent_pids`]).
 /// Reads each process' environment once (a few ms for a desktop's few hundred processes).
 pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found> {
     use std::collections::BTreeMap;
     let mut tagged: BTreeMap<String, Vec<(i32, u64)>> = BTreeMap::new();
     let mut steam: BTreeMap<u32, Vec<(i32, u64)>> = BTreeMap::new();
+    let mine = parent_pids(procs, me);
     for p in procs {
         if p.zombie || p.pid == me {
             continue;
         }
-        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid) {
+        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid).filter(|_| !mine.contains(&p.pid)) {
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
@@ -961,8 +963,9 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
 /// AppId, in the library or not), a launch tagged by another Lodestar run (`found`, from
 /// [`find_running`], without the Steam client one started: [`without_steam`]), a Windows program
 /// (Wine / Proton: argv[0] ends in `.exe`), a known emulator, a game-streaming / cloud-gaming
-/// app, or a program running from one of `game_dirs` (installed games' folders). Errs on the side
-/// of "a game runs": then only the Guide button reaches an unfocused Lodestar.
+/// app, or a program running from one of `game_dirs` (installed games' folders). Not Steam's game
+/// wrapper when it runs Lodestar itself ([`parent_pids`]). Errs on the side of "a game runs": then
+/// only the Guide button reaches an unfocused Lodestar.
 pub fn other_game(
     found: &[Found],
     procs: &[ProcInfo],
@@ -974,10 +977,11 @@ pub fn other_game(
     if let Some(f) = found.iter().find_map(|f| without_steam(f, procs, proc_root, &roots)) {
         return Some(OtherGame::of(&f));
     }
+    let mine = parent_pids(procs, me);
     procs.iter().filter(|p| !p.zombie && p.pid != me).find_map(|p| {
         let argv = p.cmdline.as_deref().unwrap_or_default();
         let argv0 = argv.first().map(String::as_str).unwrap_or_default();
-        if let Some(appid) = reaper_appid(argv) {
+        if let Some(appid) = reaper_appid(argv).filter(|_| !mine.contains(&p.pid)) {
             return Some(OtherGame::Steam { appid });
         }
         let game_like = looks_like_game_program(argv0)
@@ -1076,59 +1080,82 @@ pub fn running_report(
 /// says nothing about a game). Lodestar launching something through Steam while Steam was closed
 /// makes its launch command the Steam client, and Steam and everything it runs keep that launch's
 /// tag for as long as Steam runs. A game running in that Steam is seen by its reaper and by the
-/// checks on every process (`other_game`), so only Steam's own processes ([`steam_own`]) and what
-/// the Steam client itself started are left out. Every other process keeps the launch counted,
-/// whatever game the tag names (a tag names the game, not which of its actions ran: a Steam
-/// game's extra action may run a native source port), and also when the launch started Steam
-/// besides its own program. `roots`: [`steam_roots`].
+/// checks on every process (`other_game`), so only Steam's own processes ([`steam_own`], or
+/// [`runs_steam_program`] by what really runs) and what the Steam client itself started are left
+/// out. Every other process keeps the launch counted, whatever game the tag names (a tag names
+/// the game, not which of its actions ran: a Steam game's extra action may run a native source
+/// port), and also when the launch started Steam besides its own program. `roots`:
+/// [`steam_roots`].
 pub(crate) fn without_steam(f: &Found, procs: &[ProcInfo], proc_root: &Path, roots: &[PathBuf]) -> Option<Found> {
     if !matches!(f.what, FoundKind::Tagged { .. }) {
         return Some(f.clone());
     }
-    let by_pid: HashMap<i32, &ProcInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let by_pid = by_pid(procs);
     // One of Steam's own, or started by the Steam client itself (up to 64 parents up). Not by a
     // launcher script or Flatpak: a shell that ran a game in the background before it became
-    // `steam` (`sh -c 'gzdoom & steam'` execs the last command) is the game's parent too. A
-    // "parent" that started after its child is a reused pid, not the parent.
+    // `steam` (`sh -c 'gzdoom & steam'` execs the last command) is the game's parent too.
     let from_steam = |pid: i32| {
         let Some(me) = by_pid.get(&pid) else { return false };
-        if steam_own(argv(me), in_flatpak_steam(proc_root, pid), roots) {
+        if steam_own(argv(me), in_flatpak_steam(proc_root, pid), roots) || runs_steam_program(proc_root, me, roots) {
             return true;
         }
-        let mut child = *me;
-        for _ in 0..64 {
-            let Some(p) = by_pid.get(&child.ppid).copied().filter(|p| p.pid != child.pid && p.start <= child.start)
-            else {
-                return false;
-            };
-            if steam_client(argv(p), roots) {
-                return true;
-            }
-            child = p;
-        }
-        false
+        parents(me, &by_pid).any(|p| steam_client(argv(p), roots))
     };
     let rest: Vec<(i32, u64)> = f.procs.iter().copied().filter(|&(pid, _)| !from_steam(pid)).collect();
-    if rest.is_empty() {
-        return None;
-    }
-    let since = rest.iter().map(|k| k.1).min().unwrap_or(f.since);
+    let since = rest.iter().map(|k| k.1).min()?;
     Some(Found { what: f.what.clone(), procs: rest, since })
+}
+
+/// The processes by pid.
+fn by_pid(procs: &[ProcInfo]) -> HashMap<i32, &ProcInfo> {
+    procs.iter().map(|p| (p.pid, p)).collect()
+}
+
+/// `p`'s parents, nearest first, up to 64 up (`by_pid`: the processes by pid). A "parent" that
+/// started after its child is a reused pid, not the parent: the chain ends there.
+fn parents<'a>(p: &'a ProcInfo, by_pid: &'a HashMap<i32, &'a ProcInfo>) -> impl Iterator<Item = &'a ProcInfo> {
+    std::iter::successors(Some(p), move |child| {
+        by_pid.get(&child.ppid).copied().filter(|p| p.pid != child.pid && p.start <= child.start)
+    })
+    .skip(1)
+    .take(64)
+}
+
+/// The pids of `pid`'s parents ([`parents`]). Steam's game wrapper among Lodestar's own is Steam
+/// running Lodestar itself, added to Steam as a non-Steam game (for Steam Input or Big Picture):
+/// it lives as long as Lodestar does, and it is no game beside it.
+fn parent_pids(procs: &[ProcInfo], pid: i32) -> HashSet<i32> {
+    let by_pid = by_pid(procs);
+    by_pid.get(&pid).map_or_else(HashSet::new, |p| parents(p, &by_pid).map(|p| p.pid).collect())
+}
+
+/// What process `p` really runs is one of Steam's own programs ([`in_steam_folder`]): its
+/// executable, or the program it names by a relative path in its working folder. Steam starts its
+/// web helper as `./steamwebhelper` and the helper's own processes as `/proc/self/exe`, names that
+/// say nothing by themselves: when the Steam client is gone and they linger, only this tells
+/// they are Steam's.
+fn runs_steam_program(proc_root: &Path, p: &ProcInfo, roots: &[PathBuf]) -> bool {
+    let dir = proc_root.join(p.pid.to_string());
+    let steams = |path: PathBuf| path.to_str().is_some_and(|path| in_steam_folder(path, roots));
+    // A bare name was looked up in PATH, not in the working folder.
+    let relative = argv(p).first().filter(|a| !a.starts_with('/') && a.contains('/'));
+    std::fs::read_link(dir.join("exe")).is_ok_and(steams)
+        || relative.is_some_and(|a| std::fs::read_link(dir.join("cwd")).is_ok_and(|cwd| steams(cwd.join(a))))
 }
 
 /// One of the Steam client's own processes: its launcher scripts (`/usr/bin/steam`, `steam.sh`),
 /// anything in Flatpak Steam's sandbox (`flatpak`: its app scope, see [`in_flatpak_steam`]), or a
-/// program from Steam's own folders ([`in_steam_folder`]: the client, its web helper, the
-/// runtime's helpers). A game binary that happens to be called `steam` or `steamwebhelper`
-/// elsewhere isn't.
+/// program or a shell script from Steam's own folders ([`in_steam_folder`]: the client, its web
+/// helper and their wrappers, the runtime's helpers). A game binary that happens to be called
+/// `steam` or `steamwebhelper` elsewhere isn't.
 pub(crate) fn steam_own(argv: &[String], flatpak: bool, roots: &[PathBuf]) -> bool {
     let base = |a: &str| a.rsplit('/').next().unwrap_or(a).to_string();
     let Some(argv0) = argv.first() else { return flatpak };
     let script = |a: &str| matches!(base(a).as_str(), "steam.sh" | "bin_steam.sh");
-    let shell = matches!(base(argv0).as_str(), "sh" | "bash" | "dash");
-    let launcher = script(argv0)
-        || (shell && argv.get(1).is_some_and(|a| script(a) || (a.starts_with("/usr/") && base(a) == "steam")));
-    launcher || flatpak || in_steam_folder(argv0, roots)
+    // A script shows as its interpreter (`/bin/bash …/steamrt64/pv-run.sh`): the script it runs.
+    let run = argv.get(1).filter(|_| matches!(base(argv0).as_str(), "sh" | "bash" | "dash"));
+    let launcher = script(argv0) || run.is_some_and(|a| script(a) || (a.starts_with("/usr/") && base(a) == "steam"));
+    launcher || flatpak || in_steam_folder(argv0, roots) || run.is_some_and(|a| in_steam_folder(a, roots))
 }
 
 /// The Steam client itself (`…/ubuntu12_32/steam`, `…/steamrt64/steam`) or its web helper, run from
@@ -1152,23 +1179,35 @@ fn argv(p: &ProcInfo) -> &[String] {
 }
 
 /// Steam's program folders (what runs from them is Steam's own).
-const STEAM_PROGRAM_DIRS: [&str; 3] = ["ubuntu12_32", "ubuntu12_64", "steamrt64"];
+const STEAM_PROGRAM_DIRS: [&str; 4] = ["ubuntu12_32", "ubuntu12_64", "steamrt32", "steamrt64"];
 
-/// `path` (`.` and `..` resolved by its text) is in one of Steam's own program folders
-/// ([`STEAM_PROGRAM_DIRS`]) right under a Steam install: `~/.local/share/Steam` (also Flatpak's and
-/// Snap's), `~/.steam/steam`, `~/.steam/root`, `~/.steam/debian-installation`, or one of `roots`
-/// (where those really are, [`steam_roots`]). Not just any folder called Steam: people name
-/// drives that, and install games by hand into Steam's folder.
+/// `rest`, the parts of a path below a Steam install, is one of Steam's own programs: anything in
+/// its program folders, or its crash reporter. The crash reporter is the one program in the
+/// folders that otherwise hold Steam's libraries (`linux32`, `linux64`); it runs when the client
+/// has crashed, so there is no client left to know it by. A game someone put into those folders
+/// by hand stays a game.
+fn steam_program_at(rest: &[&str]) -> bool {
+    rest.first().is_some_and(|dir| STEAM_PROGRAM_DIRS.contains(dir))
+        || matches!(rest, ["linux32" | "linux64", "steamerrorreporter"])
+}
+
+/// `path` (`.` and `..` resolved by its text) is one of Steam's own programs ([`steam_program_at`])
+/// under a Steam install: a `.local/share/Steam` (also Flatpak's and Snap's) or a
+/// `.steam/steam`, `.steam/root` or `.steam/debian-installation` anywhere in the path, or one of
+/// `roots` (where those really are, [`steam_roots`]). Not just any folder called Steam: people
+/// name drives that, and install games by hand into Steam's folder.
 fn in_steam_folder(path: &str, roots: &[PathBuf]) -> bool {
     let path = normalized(path);
     let parts: Vec<&str> = path.split('/').collect();
-    let usual = parts.windows(4).any(|w| {
+    let usual = (0..parts.len().saturating_sub(3)).any(|i| {
+        let w = &parts[i..];
         let root = (w[0] == ".local" && w[1] == "share" && w[2] == "Steam")
             || (w[1] == ".steam" && matches!(w[2], "steam" | "root" | "debian-installation"));
-        root && STEAM_PROGRAM_DIRS.contains(&w[3])
+        root && steam_program_at(&w[3..])
     });
     let path = Path::new(&path);
-    usual || roots.iter().any(|r| STEAM_PROGRAM_DIRS.iter().any(|d| path.starts_with(r.join(d))))
+    let below = |r: &PathBuf| path.strip_prefix(r).ok()?.to_str().map(|rest| rest.split('/').collect::<Vec<_>>());
+    usual || roots.iter().filter_map(below).any(|rest| steam_program_at(&rest))
 }
 
 /// `path` with `.`, `..` and repeated `/` resolved by its text alone (no link is followed).
@@ -1378,6 +1417,18 @@ mod tests {
             &["/home/u/.steam/steam/ubuntu12_64/steamwebhelper", "--type=zygote"][..],
             &["/home/u/.local/share/Steam/steamrt64/pv-runtime/steam-runtime-steamrt/srt-logger"][..],
             &["/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam/ubuntu12_32/steam"][..],
+            // The 32-bit runtime's shader work and game launcher, and the crash reporter.
+            &["/home/u/.local/share/Steam/steamrt32/fossilize_replay"][..],
+            &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
+            &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
+            &["/home/u/.steam/root/linux64/steamerrorreporter"][..],
+            // Steam's own shell wrappers, shown as their interpreter.
+            &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper.sh", "-nocrashdialog"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper_sniper_wrap.sh"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/steamwebhelper.sh"][..],
+            &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/pv-run.sh", "./steamwebhelper"][..],
+            &["/bin/sh", "/home/u/.local/share/Steam/ubuntu12_32/legacy-run-stub.sh"][..],
+            &["sh", "/home/u/.local/share/Steam/ubuntu12_32/legacy-setup-stub.sh"][..],
             // As Steam itself writes it, and with doubled or `.` parts.
             &["/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay"][..],
             &["/home/u/.local/share//Steam/./ubuntu12_32/steam"][..],
@@ -1388,14 +1439,22 @@ mod tests {
             &["/usr/bin/gzdoom"][..],
             &["/g/steam"][..],
             &["bash", "/home/u/bin/play.sh"][..],
+            // A game's own script in Steam's library, a script handed to a program that isn't a
+            // shell.
+            &["/bin/bash", "/home/u/.local/share/Steam/steamapps/common/Foo/start.sh"][..],
+            &["/usr/bin/gzdoom", "/home/u/.local/share/Steam/steamrt64/pv-run.sh"][..],
             &["/home/u/.local/share/Steam/steamapps/common/Celeste/Celeste"][..],
             &["/mnt/g/SteamLibrary/steamapps/common/Doom/gzdoom"][..],
             // Out of Steam's program folders by `..`; a game put by hand into Steam's folder
-            // (linux32 / linux64 hold only Steam's libraries, nothing runs from them).
+            // (linux32 / linux64 hold Steam's libraries, and of its programs only the crash
+            // reporter).
             &["/home/u/.local/share/Steam/ubuntu12_32/../steamapps/common/Doom/gzdoom"][..],
             &["/home/u/.local/share/Steam/linux64/MyGame/game.x86_64"][..],
-            // A drive or folder someone called Steam, a web helper outside Steam (by itself
-            // `./steamwebhelper` is Steam's only as the client's child).
+            &["/home/u/.local/share/Steam/linux64/MyGame/steamerrorreporter"][..],
+            &["/run/media/u/Steam/linux64/steamerrorreporter"][..],
+            // A drive or folder someone called Steam, a web helper outside Steam (by its name
+            // alone `./steamwebhelper` says nothing: it is Steam's as the client's child, or by
+            // what it really runs, `runs_steam_program`).
             &["/run/media/u/Steam/Games/Foo/foo.x86_64"][..],
             &["/run/media/u/Steam/ubuntu12_32/foo"][..],
             &["/home/u/.steam/games/foo"][..],
@@ -1437,8 +1496,11 @@ mod tests {
         let client = real.join("steamrt64/steam").to_string_lossy().into_owned();
         assert!(steam_client(std::slice::from_ref(&client), &roots));
         assert!(!steam_client(&[client], &[]), "not without looking it up");
-        let game = real.join("steamapps/common/Foo/foo").to_string_lossy().into_owned();
-        assert!(!steam_own(&[game], false, &roots));
+        let program = |rel: &str| vec![real.join(rel).to_string_lossy().into_owned()];
+        assert!(steam_own(&program("steamrt32/fossilize_replay"), false, &roots));
+        assert!(steam_own(&program("linux32/steamerrorreporter"), false, &roots));
+        assert!(!steam_own(&program("linux32/MyGame/game"), false, &roots));
+        assert!(!steam_own(&program("steamapps/common/Foo/foo"), false, &roots));
     }
 
     /// Flatpak Steam's processes are told by their app scope; a game started beside it isn't in it.

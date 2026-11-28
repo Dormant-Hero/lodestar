@@ -371,6 +371,124 @@ fn a_tagged_program_besides_steam_is_still_a_game() {
     assert!(others_seen_on(&root, &games));
 }
 
+/// Steam's own programs that outlive the Steam client an earlier launch started, or that Steam
+/// ran after it crashed, keep that launch's tag with no client left to be the child of. Where
+/// they run from says they are Steam's: they are no game.
+#[test]
+fn steams_own_programs_without_their_client_are_no_game() {
+    let games = vec![game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 })];
+    let t = tag(FAKE + 1, 61);
+    for argv in [
+        &["/home/u/.local/share/Steam/steamrt32/fossilize_replay", "x.foz"][..],
+        &["/home/u/.local/share/Steam/steamrt32/gamelauncher"][..],
+        &["/home/u/.local/share/Steam/linux32/steamerrorreporter"][..],
+        // Steam's shell wrappers, shown as their interpreter.
+        &["/bin/bash", "/home/u/.local/share/Steam/steamrt64/pv-run.sh", "./steamwebhelper"][..],
+        &["/bin/bash", "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper.sh", "-nocrashdialog"][..],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proc");
+        fake::boot(&root, 1_700_000_000);
+        fake::add(&root, P::new(FAKE + 20, 100, argv).env(&[&t]));
+        assert!(!others_seen_on(&root, &games), "{argv:?}");
+        assert!(plan(&root, &games, |_, _| false).is_empty(), "{argv:?}");
+    }
+}
+
+/// Steam's web helper left behind when the Steam client an earlier launch started went away
+/// (quit, crashed, `steam -shutdown`): Steam names it `./steamwebhelper` and its own processes
+/// `/proc/self/exe`, so only what they really run says they are Steam's. They are no game, and a
+/// game beside them still is.
+#[test]
+fn a_web_helper_left_behind_by_steam_is_no_game() {
+    let games = vec![
+        game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 }),
+        game(63, Source::Manual, "n", sh()),
+    ];
+    let t = tag(FAKE + 1, 61);
+    let steam = Path::new("/home/u/.local/share/Steam");
+    let fresh = || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proc");
+        fake::boot(&root, 1_700_000_000);
+        (dir, root)
+    };
+    let exe = |root: &Path, pid: i32, program: &Path| {
+        std::os::unix::fs::symlink(program, root.join(pid.to_string()).join("exe")).unwrap();
+    };
+    let helper = steam.join("ubuntu12_64/steamwebhelper");
+    let (_d, root) = fresh();
+    fake::add(&root, P::new(FAKE + 11, 101, &["./steamwebhelper", "-nocrashdialog"]).env(&[&t]));
+    exe(&root, FAKE + 11, &helper);
+    let child = P::new(FAKE + 12, 102, &["/proc/self/exe", "--type=utility"]);
+    fake::add(&root, child.parent(FAKE + 11, FAKE + 11, FAKE + 11).env(&[&t]));
+    exe(&root, FAKE + 12, &helper);
+    assert!(!others_seen_on(&root, &games));
+    assert!(plan(&root, &games, |_, _| false).is_empty());
+    // A game beside them counts.
+    fake::add(&root, P::new(FAKE + 31, 110, &["/usr/bin/gzdoom"]).env(&[&tag(FAKE + 1, 63)]));
+    assert!(others_seen_on(&root, &games));
+    // Without its executable to read: by its relative name in its working folder.
+    let (_d, root) = fresh();
+    let folder = steam.join("ubuntu12_64");
+    fake::add(&root, P::new(FAKE + 11, 101, &["./steamwebhelper"]).cwd(&folder).env(&[&t]));
+    assert!(!others_seen_on(&root, &games));
+    // A game run by a relative name from its own folder, or by a bare name looked up in PATH
+    // while in Steam's folder, is still a game.
+    let game_folder = steam.join("steamapps/common/Foo");
+    for (argv, cwd) in [(&["./foo.x86_64"][..], game_folder.as_path()), (&["gzdoom"][..], folder.as_path())] {
+        let (_d, root) = fresh();
+        fake::add(&root, P::new(FAKE + 20, 100, argv).cwd(cwd).env(&[&t]));
+        assert!(others_seen_on(&root, &games), "{argv:?}");
+    }
+    let (_d, root) = fresh();
+    fake::add(&root, P::new(FAKE + 20, 100, &["./foo.x86_64"]).env(&[&t]));
+    exe(&root, FAKE + 20, &game_folder.join("foo.x86_64"));
+    assert!(others_seen_on(&root, &games));
+}
+
+/// Lodestar added to Steam as a non-Steam game (for Steam Input or Big Picture) runs inside
+/// Steam's game wrapper and reaper for as long as it runs. They are no game, nor one to pick up:
+/// the controller works in desktop mode. A Steam game started beside it still counts.
+#[test]
+fn steam_running_lodestar_itself_is_no_game() {
+    let shortcut = 3_123_456_789u32;
+    let rungameid = ((shortcut as u64) << 32) | 0x0200_0000;
+    let games = vec![
+        game(14, Source::Manual, "l", LaunchSpec::Url(format!("steam://rungameid/{rungameid}"))),
+        game(61, Source::Steam, "1086940", LaunchSpec::Steam { appid: 1086940 }),
+    ];
+    let steam = "/home/u/.local/share/Steam/ubuntu12_32";
+    let (wrapper, reaper) = (format!("{steam}/steam-launch-wrapper"), format!("{steam}/reaper"));
+    let appid = format!("AppId={shortcut}");
+    let lodestar = "/home/u/Applications/Lodestar.AppImage";
+    // As Steam starts a non-Steam game: `sh -c` runs its wrapper, which runs its reaper.
+    let tree = |root: &Path, lodestar_start: u64| {
+        let (sh, wr, re) = (FAKE + 70, FAKE + 71, FAKE + 72);
+        let line = format!("{wrapper} -- {reaper} SteamLaunch {appid} -- {lodestar}");
+        fake::add(root, P::new(sh, 200, &["/bin/sh", "-c", &line]));
+        let wrapped = [wrapper.as_str(), "--", reaper.as_str(), "SteamLaunch", appid.as_str(), "--", lodestar];
+        fake::add(root, P::new(wr, 201, &wrapped).parent(sh, sh, sh));
+        fake::add(root, P::new(re, 202, &wrapped[2..]).parent(wr, sh, sh));
+        fake::add(root, P::new(ME, lodestar_start, &[lodestar]).parent(re, re, re));
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    fake::boot(&root, 1_700_000_000);
+    tree(&root, 300);
+    assert!(!others_seen_on(&root, &games));
+    assert!(plan(&root, &games, |_, _| false).is_empty(), "Lodestar doesn't pick itself up");
+    let bg3 = [reaper.as_str(), "SteamLaunch", "AppId=1086940", "--", "/g/bg3"];
+    fake::add(&root, P::new(FAKE + 80, 400, &bg3));
+    assert!(others_seen_on(&root, &games), "a Steam game beside it");
+    // A wrapper that started after this Lodestar isn't its parent but a reused pid: it counts.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    fake::boot(&root, 1_700_000_000);
+    tree(&root, 100);
+    assert!(others_seen_on(&root, &games));
+}
+
 /// `--running` says it plainly: a Steam an earlier launch opened is no game; a game beside it is.
 #[test]
 fn running_report_in_plain_words() {
