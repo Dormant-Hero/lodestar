@@ -57,6 +57,9 @@ pub enum Act {
     PlayWithMenu(GameId),
     /// Play with (game, emulator, profile) — this once, or from now on when "Always" is on.
     PlayWith(GameId, String, String),
+    /// Play with "<emulator> (automatic)": without the game's own choice (forgotten when
+    /// "Always" is on).
+    PlayWithAutomatic(GameId),
     /// The "Always use this for this game" line of the Play with list.
     ToggleAlwaysUse(GameId),
     /// Emulated games: the emulator for all games of the game's console.

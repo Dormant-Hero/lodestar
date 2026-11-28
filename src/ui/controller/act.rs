@@ -116,6 +116,11 @@ impl ControllerUi {
             }
             Act::PlayWithMenu(id) => super::emu::open_play_with(self, st, id, now),
             Act::PlayWith(id, emu, profile) => super::emu::play_with(self, st, id, &emu, &profile),
+            Act::PlayWithAutomatic(id) => {
+                let always = super::emu::always(st, id);
+                self.close_menus(st);
+                st.launch_automatic(id, always);
+            }
             Act::ToggleAlwaysUse(id) => super::emu::toggle_always(self, st, id),
             Act::ConsoleEmulatorMenu(id) => super::emu::open_console_emulator(self, st, id, now),
             Act::SetConsoleEmulator(id, pick) => super::emu::set_console_emulator(self, st, id, pick),

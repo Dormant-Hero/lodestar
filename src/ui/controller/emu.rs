@@ -170,7 +170,18 @@ pub(super) fn always(st: &AppState, id: GameId) -> bool {
 /// "Always use this for this game" switch.
 pub(super) fn play_with_items(st: &AppState, id: GameId) -> Vec<Item> {
     let Some(g) = st.library.get(id) else { return vec![] };
-    let mut v: Vec<Item> = crate::emu_app::choices_now(g).into_iter().map(|c| play_with_item(id, c)).collect();
+    let reg = registry::current();
+    let mut v: Vec<Item> = reg
+        .as_deref()
+        .and_then(|r| crate::emu_app::automatic_choice(r, g))
+        .map(|c| {
+            Item::value(c.label, "", Act::PlayWithAutomatic(id)).with_help(
+                "What this game starts with without its own choice. With “Always use this” on, it goes back to that.",
+            )
+        })
+        .into_iter()
+        .collect();
+    v.extend(crate::emu_app::choices_now(g).into_iter().map(|c| play_with_item(id, c)));
     if !v.is_empty() {
         v.push(Item::value(
             "Always use this for this game",

@@ -147,6 +147,29 @@ pub fn saved_line(lines: &[PlayWith], saved: Option<&str>) -> Option<usize> {
     lines.iter().position(|l| l.emulator == e && (p.is_empty() || l.profile == p))
 }
 
+/// Play with's "SkyEmu (automatic)" line: what this game starts with without its own choice
+/// (its ROM folder's, else its console's, else the best one found). Only for a game that has
+/// its own choice (with "Always use this" it goes back to automatic).
+pub fn automatic_choice(reg: &Registry, g: &Game) -> Option<PlayWith> {
+    let e = g.emu.as_ref()?;
+    let own = [&g.edits.emulator, &g.edits.emulator_profile]
+        .iter()
+        .any(|s| s.as_deref().is_some_and(|s| !s.trim().is_empty()));
+    if !own || registry::unplayable_ref(e).is_some() {
+        return None;
+    }
+    let mut plain = g.clone();
+    plain.edits = crate::emulation::options::always_use(&g.edits, "", "");
+    let (emu, p) = registry::choose_for(reg, Some(&plain), e)?;
+    Some(PlayWith {
+        label: format!("{} (automatic)", emu.name_among(&reg.emulators)),
+        emulator: emu.id,
+        profile: p.id,
+        current: false,
+        ready: Ready::Yes,
+    })
+}
+
 /// [`choices`] against the published registry.
 pub fn choices_now(g: &Game) -> Vec<PlayWith> {
     registry::current().map(|r| choices(&r, g)).unwrap_or_default()
@@ -290,6 +313,26 @@ impl AppState {
         }
     }
 
+    /// Play with → "<emulator> (automatic)": play with what the game starts with without its own
+    /// choice (`always`: from now on, its own choice is forgotten).
+    pub fn launch_automatic(&mut self, id: GameId, always: bool) {
+        let Some(g) = self.library.get(id) else { return };
+        if !always {
+            if let Some(c) = registry::current().and_then(|r| automatic_choice(&r, g)) {
+                self.launch_with(id, &c.emulator, &c.profile, false);
+            }
+            return;
+        }
+        let e = crate::emulation::options::always_use(&g.edits, "", "");
+        let game = g.display_name().to_string();
+        self.set_edits(id, e);
+        self.notify(format!("{game} starts with its console's emulator again"));
+        self.switch.windowed = None;
+        self.switch.play_choice = None;
+        self.switch.play_with = None;
+        self.start_game(id, None);
+    }
+
     /// Play with `emulator` / `profile` this once (`always`: from now on, saved as the game's
     /// choice). Goes through Play's usual path (one game at a time, scripts, playtime).
     pub fn launch_with(&mut self, id: GameId, emulator: &str, profile: &str, always: bool) {
@@ -429,6 +472,32 @@ pub(crate) mod tests {
         reg.emulators[1].blocked = false;
         reg.emulators[1].missing = true;
         assert_eq!(lines(&reg), [("mgba".to_string(), true), ("skyemu".to_string(), false)]);
+    }
+
+    #[test]
+    fn play_with_goes_back_to_the_automatic_emulator() {
+        let reg = gba_registry();
+        let mut g = gba_game();
+        // No choice of its own: nothing to go back to.
+        assert!(automatic_choice(&reg, &g).is_none());
+        g.edits.emulator = Some("mgba".into());
+        let c = automatic_choice(&reg, &g).expect("offered");
+        assert_eq!((c.label.as_str(), c.emulator.as_str()), ("SkyEmu (automatic)", "skyemu"));
+        // The console's choice counts as automatic for one game (as in Edit → Installation).
+        let mut reg2 = reg.clone();
+        reg2.config.platform_emulator.insert("nintendo_gameboyadvance".into(), "mgba/default".into());
+        g.edits.emulator = Some("skyemu".into());
+        assert_eq!(automatic_choice(&reg2, &g).map(|c| c.label).as_deref(), Some("mGBA (automatic)"));
+        // With "Always use this": the game's own choice is forgotten.
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = st.add_game(crate::edit_app::NewGame { name: "Test Quest".into(), ..Default::default() }).unwrap();
+        let mut e = st.library.get(id).unwrap().edits.clone();
+        (e.emulator, e.emulator_profile) = (Some("mgba".into()), Some("default".into()));
+        st.set_edits(id, e);
+        st.launch_automatic(id, true);
+        let e = &st.library.get(id).unwrap().edits;
+        assert_eq!((e.emulator.as_deref(), e.emulator_profile.as_deref()), (None, None));
     }
 
     #[test]
