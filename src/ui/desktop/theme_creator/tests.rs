@@ -137,6 +137,15 @@ fn a_value_a_text_style_cant_read_is_on_the_check_page_with_its_element() {
 }
 
 #[test]
+fn the_check_page_says_why_a_desktop_part_cant_be_used() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nopacity = \"x\"\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let line = found.iter().find(|f| f.text.starts_with("[desktop.views.tile] can't be read (“opacity” on a rect"));
+    assert_eq!(line.map(|f| f.level), Some(Level::Warning), "{found:#?}");
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));

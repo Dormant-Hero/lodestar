@@ -131,7 +131,8 @@ impl ThemeFile {
     }
 
     /// The notes on the values that were read: `notes` without the unread ones, which the
-    /// Check page lists itself, each with the element it is in.
+    /// Check page lists itself, each with the element or section it is in. A desktop part
+    /// that can't be used is one note in both: it has no element to select.
     pub fn read_notes(&self) -> Vec<Note> {
         self.model_notes(false)
     }
@@ -142,6 +143,12 @@ impl ThemeFile {
             for (k, u) in unread.iter() {
                 let key = if place.is_empty() { k.clone() } else { format!("{place} {k}") };
                 out.push(Note { key, kind: NoteKind::Unread { reason: u.reason.clone() } });
+            }
+        }
+        for (part, view) in &self.desktop.views.parts {
+            if let super::DeskView::Broken { reason, .. } = view {
+                let reason = format!("{reason}; Lodestar draws the part itself");
+                out.push(Note { key: format!("[desktop.views.{}]", part.key()), kind: NoteKind::Unread { reason } });
             }
         }
         for (key, scheme) in &self.color_schemes {
@@ -348,6 +355,24 @@ style = { font_size = "@a/80" }
         // The model's notes name them too; the Check page lists them with their element.
         assert_eq!(file.notes(), notes);
         assert!(file.read_notes().iter().all(|n| !matches!(n.kind, NoteKind::Unread { .. })));
+    }
+
+    #[test]
+    fn a_desktop_part_that_cant_be_used_is_a_note_with_the_reason() {
+        let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nopacity = \"x\"\n\
+                   [[desktop.views.row.elements]]\ntype = \"hologram\"\n\
+                   [[desktop.views.panel.elements]]\ntype = \"rect\"\n";
+        let (file, notes) = ThemeFile::load(src).unwrap();
+        let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["[desktop.views.tile]", "[desktop.views.row]"]);
+        assert!(
+            matches!(&notes[0].kind, NoteKind::Unread { reason } if reason.contains("“opacity” on a rect")),
+            "{notes:?}"
+        );
+        assert!(matches!(&notes[1].kind, NoteKind::Unread { reason } if reason.contains("hologram")), "{notes:?}");
+        // The Check page has no element to list it with, so it takes the note.
+        assert_eq!(file.notes(), notes);
+        assert_eq!(file.read_notes(), notes);
     }
 
     #[test]
