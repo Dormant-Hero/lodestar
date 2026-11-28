@@ -641,6 +641,11 @@ pub(crate) fn set_program(x: &mut EmulatorEntry, kind: &InstallKind) {
             x.app_id.clear();
             x.path = path.clone();
         }
+        InstallKind::Steam { path, .. } => {
+            x.kind = "steam".into();
+            x.app_id.clear();
+            x.path = path.clone();
+        }
     }
 }
 

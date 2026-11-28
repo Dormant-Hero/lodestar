@@ -44,9 +44,21 @@ pub use flatpak::*;
 /// How an emulator is installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
-    Flatpak { app_id: String },
-    AppImage { path: PathBuf },
-    Binary { path: PathBuf },
+    Flatpak {
+        app_id: String,
+    },
+    AppImage {
+        path: PathBuf,
+    },
+    Binary {
+        path: PathBuf,
+    },
+    /// Installed by Steam (its RetroArch): `path` is the program in the install folder,
+    /// `appid` the Steam app.
+    Steam {
+        path: PathBuf,
+        appid: u32,
+    },
 }
 
 /// One usable emulator (an installed copy of a definition, or one the user added).
@@ -97,7 +109,9 @@ impl Emulator {
     /// The program file (AppImage / binary).
     pub fn program_path(&self) -> Option<&Path> {
         match &self.kind {
-            InstallKind::AppImage { path } | InstallKind::Binary { path } => Some(path),
+            InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+                Some(path)
+            }
             InstallKind::Flatpak { .. } => None,
         }
     }
@@ -108,10 +122,11 @@ impl Emulator {
     pub fn kind_label(&self) -> &'static str {
         let portable = self.how.contains("· portable");
         match &self.kind {
+            // Before the portable check: Steam's RetroArch keeps its config in its own folder.
+            InstallKind::Steam { .. } => "Steam",
             InstallKind::Flatpak { .. } => "Flatpak",
             InstallKind::AppImage { .. } | InstallKind::Binary { .. } if portable => "portable",
             InstallKind::AppImage { .. } => "AppImage",
-            InstallKind::Binary { .. } if self.how.starts_with("Steam") => "Steam",
             InstallKind::Binary { .. } => "installed program",
         }
     }
@@ -721,7 +736,7 @@ fn ra_cfg_value(cfg: &Path, key: &str) -> Option<String> {
 pub fn retroarch_cfg(kind: &InstallKind, home: &Path) -> PathBuf {
     match kind {
         InstallKind::Flatpak { app_id } => home.join(".var/app").join(app_id).join("config/retroarch/retroarch.cfg"),
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let mut cands: Vec<PathBuf> = vec![];
             if matches!(kind, InstallKind::AppImage { .. }) {
                 cands.push(PathBuf::from(format!("{}.home", path.display())).join(".config/retroarch/retroarch.cfg"));
@@ -769,7 +784,7 @@ fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
             dirs.push(PathBuf::from(format!("{}.home", path.display())).join(".config/retroarch/cores"));
             dirs.push(home.join(".config/retroarch/cores"));
         }
-        InstallKind::Binary { path } if path.to_string_lossy().contains("steamapps/common/RetroArch") => {
+        InstallKind::Steam { path, .. } => {
             // Steam: its DLC cores in <install>/cores only.
             dirs.push(path.parent().unwrap_or(Path::new("/")).join("cores"));
         }
@@ -794,6 +809,9 @@ fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
     }
     out
 }
+
+/// Steam's RetroArch app.
+const STEAM_RETROARCH: u32 = 1_118_310;
 
 /// Steam's RetroArch (app 1118310) in every Steam library.
 fn steam_retroarch(ctx: &crate::scan::ScanContext) -> Vec<PathBuf> {
@@ -861,7 +879,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
         if def.id == "retroarch" {
             for p in steam_retroarch(ctx) {
                 found.push(Found {
-                    kind: InstallKind::Binary { path: p },
+                    kind: InstallKind::Steam { path: p, appid: STEAM_RETROARCH },
                     how: "Steam".into(),
                     suffix: "steam",
                     blocked: false,
@@ -905,7 +923,11 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
 }
 
 /// " · portable" / " · own home folder" when an install keeps its files next to it (`roots`).
+/// Not for Steam's installs: they always keep them in their own folder, and are labelled Steam.
 fn where_tag(def: &str, kind: &InstallKind, home: &Path) -> &'static str {
+    if matches!(kind, InstallKind::Steam { .. }) {
+        return "";
+    }
     let probe = Emulator {
         id: String::new(),
         def: def.to_string(),
@@ -997,6 +1019,7 @@ fn entry_kind(e: &EmulatorEntry) -> Option<InstallKind> {
     if e.path.as_os_str().is_empty() {
         return None;
     }
+    // "steam" (Steam's install) reads as a plain program here: only detection knows its app.
     let is_ai =
         k == "appimage" || (k.is_empty() && e.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("appimage")));
     Some(if is_ai {
@@ -1014,8 +1037,12 @@ fn same_install(a: &InstallKind, b: &InstallKind) -> bool {
         (InstallKind::Flatpak { .. }, _) | (_, InstallKind::Flatpak { .. }) => false,
         _ => match (a, b) {
             (
-                InstallKind::AppImage { path: x } | InstallKind::Binary { path: x },
-                InstallKind::AppImage { path: y } | InstallKind::Binary { path: y },
+                InstallKind::AppImage { path: x }
+                | InstallKind::Binary { path: x }
+                | InstallKind::Steam { path: x, .. },
+                InstallKind::AppImage { path: y }
+                | InstallKind::Binary { path: y }
+                | InstallKind::Steam { path: y, .. },
             ) => x == y || canon(x) == canon(y),
             _ => false,
         },
@@ -1029,7 +1056,7 @@ pub fn identify(kind: &InstallKind) -> Option<&'static EmulatorDef> {
         InstallKind::Flatpak { app_id } => {
             return defs::all().iter().find(|d| d.flatpak.iter().any(|f| f.eq_ignore_ascii_case(app_id)));
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => path,
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path,
     };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lname = name.to_lowercase();
@@ -1068,7 +1095,7 @@ pub fn identify(kind: &InstallKind) -> Option<&'static EmulatorDef> {
 pub fn name_from_program(kind: &InstallKind) -> String {
     match kind {
         InstallKind::Flatpak { app_id } => app_id.rsplit('.').next().unwrap_or(app_id).to_string(),
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             stem.split(['-', '_', '.', ' ']).next().filter(|s| !s.is_empty()).unwrap_or(&stem).to_string()
         }
@@ -1116,7 +1143,9 @@ pub const MISSING: &str = " — program not found";
 /// mounted). A bare name ("mgba-qt") is looked up in PATH when it starts: not checked here.
 fn program_missing(kind: &InstallKind) -> bool {
     match kind {
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => path.is_absolute() && !path.exists(),
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            path.is_absolute() && !path.exists()
+        }
         InstallKind::Flatpak { .. } => false,
     }
 }
@@ -1179,7 +1208,9 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
                 remember_access(&roots.home, app_id, flatpak_filesystems(roots, app_id));
                 false
             }
-            InstallKind::AppImage { path } | InstallKind::Binary { path } => runnable_state(path) == Some(false),
+            InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+                runnable_state(path) == Some(false)
+            }
         };
         let missing = program_missing(&kind);
         let mut how = format!("Added by you{}", where_tag(def, &kind, &roots.home));

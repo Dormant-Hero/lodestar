@@ -186,6 +186,7 @@ fn emulators_section(out: &mut String, reg: &Registry) {
         let what = match &e.kind {
             InstallKind::Flatpak { app_id } => format!("flatpak {app_id}"),
             InstallKind::AppImage { path } | InstallKind::Binary { path } => path.display().to_string(),
+            InstallKind::Steam { path, appid } => format!("{} (Steam app {appid})", path.display()),
         };
         let _ = writeln!(out, "  {:<20} {:<32} {} ({})", e.id, e.label(), what, e.how);
         if e.blocked {

@@ -889,7 +889,10 @@ pub fn build(
             a.extend(args);
             ("flatpak".to_string(), a)
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => (s(path), args),
+        // Steam's RetroArch: its program, as for now.
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            (s(path), args)
+        }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
 }
@@ -1074,7 +1077,9 @@ pub fn open_spec(emu: &Emulator) -> LaunchSpec {
             a.extend(extra);
             ("flatpak".to_string(), a)
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => (path.to_string_lossy().into_owned(), extra),
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            (path.to_string_lossy().into_owned(), extra)
+        }
     };
     LaunchSpec::Command { program, args, cwd: program_dir(&emu.kind), env: vec![] }
 }
@@ -1082,7 +1087,7 @@ pub fn open_spec(emu: &Emulator) -> LaunchSpec {
 /// The folder of an AppImage / program install (None for Flatpaks): emulators start there.
 fn program_dir(kind: &InstallKind) -> Option<PathBuf> {
     match kind {
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => path
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path
             .parent()
             .filter(|p| p.is_absolute())
             // System-wide programs (/usr/bin/retroarch …) aren't portable: leave them be.

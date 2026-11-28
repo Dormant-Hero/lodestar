@@ -102,6 +102,8 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     );
     write_exe(&lib2.join("steamapps/common/RetroArch/retroarch"), b"#!/bin/sh\n");
     write_file(&lib2.join("steamapps/common/RetroArch/cores/genesis_plus_gx_libretro.so"), b"\x7fELF");
+    // Steam's RetroArch keeps its config beside the program: still Steam, not "portable".
+    write_file(&lib2.join("steamapps/common/RetroArch/retroarch.cfg"), b"libretro_directory = \":/cores\"\n");
     // Native RetroArch cores for a system RetroArch (no program → not used).
     write_file(&t.path().join("usr/lib/libretro/nestopia_libretro.so"), b"\x7fELF");
 
@@ -126,6 +128,12 @@ fn finds_appimages_programs_steam_retroarch_and_cores() {
     assert_eq!(names, ["mgba_libretro.so", "snes9x_libretro.so"], "the Flatpak only sees its own cores");
     let steam_ra = by("retroarch-steam");
     assert_eq!(steam_ra.how, "Steam");
+    assert_eq!(
+        steam_ra.kind,
+        InstallKind::Steam { path: lib2.join("steamapps/common/RetroArch/retroarch"), appid: 1_118_310 }
+    );
+    assert_eq!(steam_ra.kind_label(), "Steam");
+    assert_eq!(steam_ra.label(), "RetroArch — Steam");
     assert_eq!(steam_ra.cores.len(), 1);
     // Profiles: only cores that are there.
     let profs: Vec<String> = profiles(ra, &ctx.emulation).into_iter().map(|p| p.id).collect();
@@ -474,6 +482,17 @@ fn emulator_kind_labels() {
     );
     assert_eq!(portable.kind_label(), "portable");
     assert_eq!(changed.kind_label(), "AppImage");
+    // Steam's install is Steam whatever `how` says (changed by the user, its files beside it).
+    for how in ["Steam", "Changed by you", "Added by you · portable"] {
+        let steam =
+            mk("duckstation-steam", InstallKind::Steam { path: "/l/D/duckstation".into(), appid: 7 }, false, true, how);
+        assert_eq!(steam.kind_label(), "Steam", "{how}");
+    }
+    // A plain program whose `how` starts with "Steam" is no longer taken for Steam's.
+    assert_eq!(
+        mk("x", InstallKind::Binary { path: "/x/duck".into() }, false, true, "Steam").kind_label(),
+        "installed program"
+    );
     let both = [fp.clone(), ai.clone()];
     assert_eq!(fp.name_among(&both), "DuckStation — Flatpak");
     assert_eq!(ai.name_among(&both), "DuckStation — AppImage");

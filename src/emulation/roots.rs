@@ -86,7 +86,7 @@ pub fn base(emu: &Emulator, home: &Path) -> Base {
                 how: Where::Flatpak,
             }
         }
-        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let exe_dir = path.parent().map(Path::to_path_buf);
             let side_home = beside(path, ".home");
             let side_cfg = beside(path, ".config");
