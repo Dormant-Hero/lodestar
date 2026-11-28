@@ -431,6 +431,26 @@ fn check_with<'a>(
             );
         }
     }
+    // The desktop's parts have no screen here to select an element on: a line names its place.
+    // (An element of a kind Lodestar doesn't know makes its whole part one that can't be used.)
+    file.each_desktop_element(&mut |place, e| {
+        for (k, u) in e.unread_values() {
+            listed.add(Level::Warning, || Finding {
+                level: Level::Warning,
+                text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
+                at: None,
+            });
+        }
+        let extra = &e.common().extra;
+        if !extra.is_empty() {
+            let keys: Vec<&str> = extra.keys().map(String::as_str).collect();
+            add(
+                Level::Note,
+                format!("{place} has settings Lodestar doesn't use: {} (kept in the file).", keys.join(", ")),
+                None,
+            );
+        }
+    });
     for (place, unread) in file.unread_sections() {
         let place = if place.is_empty() { "The theme file".to_string() } else { place };
         for (k, u) in unread.iter() {

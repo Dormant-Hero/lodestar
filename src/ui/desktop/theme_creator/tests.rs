@@ -146,6 +146,17 @@ fn the_check_page_says_why_a_desktop_part_cant_be_used() {
 }
 
 #[test]
+fn the_check_page_lists_what_a_desktop_parts_element_cant_read_or_use() {
+    let src = "[[desktop.views.topbar.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n\
+               style = { color = 9 }\nbogus = 1\n";
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), src).unwrap();
+    let found = validate::check_doc(&d);
+    let level = |start: &str| found.iter().find(|f| f.text.starts_with(start)).map(|f| f.level);
+    assert_eq!(level("[desktop.views.topbar] t: “style.color” can't be read ("), Some(Level::Warning), "{found:#?}");
+    assert_eq!(level("[desktop.views.topbar] t has settings Lodestar doesn't use: bogus"), Some(Level::Note));
+}
+
+#[test]
 fn undo_and_redo_step_through_changes_and_typing_is_one_step() {
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), "[theme]\nname = \"A\"\n").unwrap();
     assert!(!d.change("nothing", |_| {}));
