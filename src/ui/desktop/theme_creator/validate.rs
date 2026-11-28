@@ -208,35 +208,41 @@ pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
 }
 
 /// The lines of the page that come from notes and from the values it can't read: the first
-/// `limits::NOTES`, then one line counting the rest, as a list of notes keeps them.
+/// `limits::NOTES` of the most severe level first, then one line counting the rest, as a list
+/// of notes keeps them. A problem found past the cap takes the place of a less severe line, so
+/// a thousand warnings never hide it.
 #[derive(Default)]
 struct Listed {
-    lines: Vec<Finding>,
+    /// By level, `Level::Problem` first.
+    lines: [Vec<Finding>; 3],
     more: usize,
 }
 
 impl Listed {
-    fn add(&mut self, line: impl FnOnce() -> Finding) {
-        if self.lines.len() < crate::theme::model::limits::NOTES {
-            self.lines.push(line());
-        } else {
+    fn add(&mut self, level: Level, line: impl FnOnce() -> Finding) {
+        if self.lines.iter().map(Vec::len).sum::<usize>() >= crate::theme::model::limits::NOTES {
             self.more += 1;
+            let lower = &mut self.lines[level as usize + 1..];
+            let Some(last) = lower.iter_mut().rev().find(|l| !l.is_empty()) else { return };
+            last.pop();
         }
+        self.lines[level as usize].push(line());
     }
 
     fn note(&mut self, note: &Note) {
         match note.kind {
             NoteKind::More { count } => self.more += count,
-            _ => self.add(|| note_finding(note)),
+            _ => self.add(note_level(&note.kind), || note_finding(note)),
         }
     }
 
-    fn into_lines(mut self) -> Vec<Finding> {
+    fn into_lines(self) -> Vec<Finding> {
+        let mut out: Vec<Finding> = self.lines.into_iter().flatten().collect();
         if self.more > 0 {
             let more = Note { key: String::new(), kind: NoteKind::More { count: self.more } };
-            self.lines.push(note_finding(&more));
+            out.push(note_finding(&more));
         }
-        self.lines
+        out
     }
 }
 
@@ -397,7 +403,7 @@ fn check_with<'a>(
                     );
                 }
                 for (k, u) in e.unread_values() {
-                    listed.add(|| Finding {
+                    listed.add(Level::Warning, || Finding {
                         level: Level::Warning,
                         text: format!(
                             "{} ({vname}): “{k}” can't be read ({}); it is kept in the file as it is.",
@@ -428,7 +434,7 @@ fn check_with<'a>(
     for (place, unread) in file.unread_sections() {
         let place = if place.is_empty() { "The theme file".to_string() } else { place };
         for (k, u) in unread.iter() {
-            listed.add(|| Finding {
+            listed.add(Level::Warning, || Finding {
                 level: Level::Warning,
                 text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
                 at: None,

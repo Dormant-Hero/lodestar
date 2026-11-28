@@ -1490,7 +1490,8 @@ fn the_check_page_says_what_a_palette_name_it_cant_use_draws() {
 fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
     use crate::theme::model::limits::NOTES;
     // Each element has a value it can't read, one opening held to its range and a name the
-    // fill can't find: the page lists the first of them all, and one line counts the rest.
+    // fill can't find: the page lists the first of them, the problems first, and one line
+    // counts the rest.
     let el = "{ type = \"rect\", z = \"top\", blur = 1e9, padding = \"@a\" },\n";
     let src = format!("[games]\nelements = [\n{}]\n", el.repeat(5_000));
     let mut d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
@@ -1499,7 +1500,8 @@ fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
     };
     let found = validate::check_doc(&d);
     assert!(found.len() <= NOTES + 1 + 5, "{}", found.len());
-    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), NOTES);
+    assert_eq!(found.iter().filter(|f| f.level == Level::Problem && f.text.contains("“a”")).count(), NOTES);
+    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), 0);
     assert_eq!(
         more(&d),
         [format!("…and {} more notes, not listed here: fix the ones above and check again.", 15_000 - NOTES)]
@@ -1507,6 +1509,24 @@ fn the_check_page_lists_the_first_notes_and_counts_the_rest() {
     // A change keeps the fill's notes to the same count.
     assert!(d.change("Name", |f| f.theme.name = "B".into()));
     assert_eq!(d.filled.len(), NOTES + 1);
+}
+
+#[test]
+fn a_problem_past_a_thousand_warnings_is_still_on_the_check_page() {
+    use crate::theme::model::limits::NOTES;
+    let el = "{ type = \"rect\", z = \"top\" },\n";
+    let src = format!(
+        "[games]\nelements = [\n{}{{ type = \"rect\", id = \"last\", color = \"@nope\" }}]\n",
+        el.repeat(1_200)
+    );
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    let nope: Vec<&validate::Finding> = found.iter().filter(|f| f.text.contains("“nope”")).collect();
+    assert_eq!(nope.len(), 1, "{:#?}", &found[..5]);
+    assert_eq!(nope[0].level, Level::Problem);
+    // It took a warning's place: the page lists as many lines, and counts one more.
+    assert_eq!(found.iter().filter(|f| f.text.contains("“z” can't be read")).count(), NOTES - 1);
+    assert!(found.iter().any(|f| f.text.starts_with("…and 201 more notes")), "{:#?}", found.last());
 }
 
 #[test]
