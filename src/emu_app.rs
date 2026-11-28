@@ -170,11 +170,6 @@ pub fn automatic_choice(reg: &Registry, g: &Game) -> Option<PlayWith> {
     })
 }
 
-/// [`choices`] against the published registry.
-pub fn choices_now(g: &Game) -> Vec<PlayWith> {
-    registry::current().map(|r| choices(&r, g)).unwrap_or_default()
-}
-
 /// The lines of "Choose what to play" for `g` against the published registry (empty: Play has
 /// one way only).
 pub fn play_entries_now(g: &Game) -> Vec<registry_roms::Entry> {
@@ -297,19 +292,24 @@ impl AppState {
     }
 
     /// "Allow it to run": mark the AppImage executable (the user clicked), then look again.
-    pub fn allow_emulator_to_run(&mut self, e: &Emulator) {
-        let Some(path) = e.program_path().map(std::path::Path::to_path_buf) else { return };
+    /// Returns whether it can run now (false: the notification says why).
+    pub fn allow_emulator_to_run(&mut self, e: &Emulator) -> bool {
+        let Some(path) = e.program_path().map(std::path::Path::to_path_buf) else { return false };
         if self.no_launch {
             self.notify(format!("Skipped (screenshot run): allow {} to run", e.name));
-            return;
+            return false;
         }
         match crate::emulation::detect::allow_to_run(&path) {
             Ok(()) => {
                 self.notify(format!("{} can run now", e.name));
                 registry::mark_allowed(&e.id);
                 self.refresh_emulation(true);
+                true
             }
-            Err(err) => self.notify_error(format!("Couldn't allow {} to run: {err}", e.name)),
+            Err(err) => {
+                self.notify_error(format!("Couldn't allow {} to run: {err}", e.name));
+                false
+            }
         }
     }
 

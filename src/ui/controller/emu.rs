@@ -114,12 +114,18 @@ pub(super) fn console_items(reg: &Registry, id: GameId, platform: &str, saved: O
     v
 }
 
-/// Act::ConsoleEmulatorMenu.
-pub(super) fn open_console_emulator(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, now: f64) {
+/// Act::ConsoleEmulatorMenu (`reg`: the published registry).
+pub(super) fn open_console_emulator(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    now: f64,
+) {
     let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
-    let Some(reg) = registry::current() else { return };
+    let Some(reg) = reg else { return };
     let saved = st.config.emulation.platform_emulator.get(&pf).cloned();
-    let items = console_items(&reg, id, &pf, saved.as_deref());
+    let items = console_items(reg, id, &pf, saved.as_deref());
     let mut m =
         Menu::new(MenuKind::ConsoleEmulator(id), format!("Emulator for {} games", console_name(&pf)), items, now);
     if let Some(sel) = m.items.iter().position(|i| i.value.as_deref() == Some("Current")) {
@@ -130,26 +136,30 @@ pub(super) fn open_console_emulator(ui: &mut super::ControllerUi, st: &mut AppSt
 
 /// Act::SetConsoleEmulator: save the console's emulator (the setting desktop mode's Settings →
 /// Emulation shows), then back to the game's menu. One that isn't allowed to run yet is allowed
-/// first; one whose program is gone says so, and nothing changes.
-pub(super) fn set_console_emulator(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, pick: Option<String>) {
+/// first; one whose program is gone says so, and nothing changes. `reg`: the published registry.
+pub(super) fn set_console_emulator(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    pick: Option<String>,
+) {
     let Some(pf) = st.library.get(id).and_then(|g| g.emu.as_ref()).map(|e| e.platform.clone()) else { return };
-    let reg = registry::current();
-    let picked = pick.as_deref().and_then(|v| reg.as_deref()?.emulator(v.split('/').next()?).cloned());
+    let picked = pick.as_deref().and_then(|v| reg?.emulator(v.split('/').next()?).cloned());
     if let Some(e) = picked.as_ref().filter(|e| e.missing) {
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
         return;
     }
-    if let Some(e) = picked.as_ref().filter(|e| e.blocked) {
-        st.allow_emulator_to_run(e);
-        if registry::current().and_then(|r| r.emulator(&e.id).map(|e| e.blocked)).unwrap_or(true) {
-            return;
-        }
+    if let Some(e) = picked.as_ref().filter(|e| e.blocked)
+        && !st.allow_emulator_to_run(e)
+    {
+        return;
     }
     if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
         st.save_config();
         let name = match &picked {
-            Some(e) => reg.as_deref().map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
-            None => reg.as_deref().map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
+            Some(e) => reg.map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
+            None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),
         };
         st.notify(format!("{} games start with {name}", console_name(&pf)));
     }
@@ -167,13 +177,11 @@ pub(super) fn always(st: &AppState, id: GameId) -> bool {
 }
 
 /// The Play with list: one line per emulator + profile (the current one says so), then the
-/// "Always use this for this game" switch.
-pub(super) fn play_with_items(st: &AppState, id: GameId) -> Vec<Item> {
+/// "Always use this for this game" switch. `reg`: the published registry.
+pub(super) fn play_with_items(st: &AppState, reg: Option<&Registry>, id: GameId) -> Vec<Item> {
     let Some(g) = st.library.get(id) else { return vec![] };
-    let reg = registry::current();
-    let mut v: Vec<Item> = reg
-        .as_deref()
-        .and_then(|r| crate::emu_app::automatic_choice(r, g))
+    let Some(reg) = reg else { return vec![] };
+    let mut v: Vec<Item> = crate::emu_app::automatic_choice(reg, g)
         .map(|c| {
             Item::value(c.label, "", Act::PlayWithAutomatic(id)).with_help(
                 "What this game starts with without its own choice. With “Always use this” on, it goes back to that.",
@@ -181,7 +189,7 @@ pub(super) fn play_with_items(st: &AppState, id: GameId) -> Vec<Item> {
         })
         .into_iter()
         .collect();
-    v.extend(crate::emu_app::choices_now(g).into_iter().map(|c| play_with_item(id, c)));
+    v.extend(crate::emu_app::choices(reg, g).into_iter().map(|c| play_with_item(id, c)));
     if !v.is_empty() {
         v.push(Item::value(
             "Always use this for this game",
@@ -209,30 +217,42 @@ fn play_with_item(id: GameId, c: crate::emu_app::PlayWith) -> Item {
 
 /// Act::PlayWith: play with that emulator + profile (from now on when "Always" is on). One that
 /// isn't allowed to run yet is allowed first; one whose program is gone says so, and nothing
-/// changes.
-pub(super) fn play_with(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, emu: &str, profile: &str) {
-    let found = registry::current().and_then(|r| r.emulator(emu).cloned());
+/// changes. `reg`: the published registry.
+pub(super) fn play_with(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    emu: &str,
+    profile: &str,
+) {
+    let found = reg.and_then(|r| r.emulator(emu).cloned());
     if let Some(e) = found.as_ref().filter(|e| e.missing) {
         st.notify_error(format!("{} — change it in desktop mode (Settings → Emulation)", registry::gone(e)));
         return;
     }
     let always = always(st, id);
     ui.close_menus(st);
-    if let Some(e) = found.as_ref().filter(|e| e.blocked) {
-        st.allow_emulator_to_run(e);
-        // Not allowed after all (it failed, or a screenshot run): the notification says why.
-        if registry::current().and_then(|r| r.emulator(emu).map(|e| e.blocked)).unwrap_or(true) {
-            return;
-        }
+    // Not allowed after all (it failed, or a screenshot run): the notification says why.
+    if let Some(e) = found.as_ref().filter(|e| e.blocked)
+        && !st.allow_emulator_to_run(e)
+    {
+        return;
     }
     st.launch_with(id, emu, profile, always);
 }
 
-/// Act::PlayWithMenu.
-pub(super) fn open_play_with(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, now: f64) {
+/// Act::PlayWithMenu (`reg`: the published registry).
+pub(super) fn open_play_with(
+    ui: &mut super::ControllerUi,
+    st: &mut AppState,
+    reg: Option<&Registry>,
+    id: GameId,
+    now: f64,
+) {
     st.ctx().data_mut(|d| d.remove::<bool>(always_id(id)));
     let name = crate::ui::game_name(st, id);
-    let items = play_with_items(st, id);
+    let items = play_with_items(st, reg, id);
     if items.is_empty() {
         st.notify("No other emulator for this game");
         return;
@@ -244,7 +264,7 @@ pub(super) fn open_play_with(ui: &mut super::ControllerUi, st: &mut AppState, id
 pub(super) fn toggle_always(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId) {
     let on = !always(st, id);
     st.ctx().data_mut(|d| d.insert_temp(always_id(id), on));
-    let items = play_with_items(st, id);
+    let items = play_with_items(st, registry::current().as_deref(), id);
     for m in ui.menus.iter_mut().filter(|m| m.kind == MenuKind::PlayWith(id)) {
         m.replace_items(items.clone());
     }
