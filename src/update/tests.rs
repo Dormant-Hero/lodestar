@@ -372,6 +372,57 @@ fn a_refused_download_leaves_the_kept_version_alone() {
     }
 }
 
+/// An installed AppImage with two earlier versions kept beside it, and a finished download.
+fn ready_to_replace() -> (tempfile::TempDir, PathBuf, PathBuf, Vec<u8>, Vec<u8>) {
+    let (dir, target, old) = installed();
+    keep(&target, "0.1.0", 7);
+    keep(&target, "0.2.0-beta.1", 8);
+    let new = appimage(2, 3000);
+    let download = dir.path().join(temp_name("Lodestar.AppImage"));
+    std::fs::write(&download, &new).unwrap();
+    (dir, target, download, old, new)
+}
+
+#[test]
+fn an_update_cut_short_anywhere_still_leaves_a_version_to_go_back_to() {
+    for stop in 0.. {
+        let (dir, target, download, old, new) = ready_to_replace();
+        let mut steps = 0;
+        let done = replace_steps(&target, &download, &current(), &mut || {
+            steps += 1;
+            steps <= stop
+        });
+        let now = std::fs::read(&target).expect("a file at the AppImage path");
+        if now == old {
+            assert!(kept(&target).is_some(), "stopped before step {}: {:?}", stop + 1, names(dir.path()));
+        } else {
+            assert_eq!(now, new);
+            assert_eq!(std::fs::read(kept_path(&target, &current())).unwrap(), old, "stopped before step {}", stop + 1);
+        }
+        if done.is_ok() {
+            assert!(stop >= 3, "every step was cut short once");
+            assert_eq!(
+                names(dir.path()),
+                ["Lodestar.AppImage".to_string(), format!("Lodestar.AppImage.{}.old", current())]
+            );
+            break;
+        }
+    }
+}
+
+#[test]
+fn an_update_that_cannot_be_put_in_place_keeps_the_earlier_versions() {
+    let (dir, target, download, old, _) = ready_to_replace();
+    std::fs::remove_file(&download).unwrap();
+    assert!(replace(&target, &download, &current()).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), old);
+    assert_eq!(kept(&target).map(|(_, v)| v), Some(v("0.2.0-beta.1")));
+    assert_eq!(
+        names(dir.path()),
+        ["Lodestar.AppImage", "Lodestar.AppImage.0.1.0.old", "Lodestar.AppImage.0.2.0-beta.1.old"]
+    );
+}
+
 /// `version` kept beside `target`: a made-up AppImage of `fill`, mode 755.
 fn keep(target: &Path, version: &str, fill: u8) -> (PathBuf, Vec<u8>) {
     let path = kept_path(target, &v(version));

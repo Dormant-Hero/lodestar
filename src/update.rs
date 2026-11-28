@@ -644,26 +644,43 @@ fn set_executable(path: &Path, old_mode: u32) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(m))
 }
 
-/// Keep `target`, which is `version`, as `<name>.<version>.old` in place of any version kept
-/// before, and rename `new` over it. With a hard link the AppImage path never goes missing;
+/// Keep `target`, which is `version`, as `<name>.<version>.old` and rename `new` over it. The
+/// versions kept before go only once the new one is in place, so an update cut short at any
+/// point still leaves one to go back to. With a hard link the AppImage path never goes missing;
 /// where links don't work (some USB-stick file systems) the old file is moved aside first and
 /// moved back if the second step fails.
 fn replace(target: &Path, new: &Path, version: &Version) -> std::io::Result<()> {
+    replace_steps(target, new, version, &mut || true)
+}
+
+/// [`replace`], asking `go_on` before each step: `false` stops right there, as if Lodestar had
+/// been killed (the tests look at what every such point leaves behind).
+fn replace_steps(target: &Path, new: &Path, version: &Version, go_on: &mut dyn FnMut() -> bool) -> std::io::Result<()> {
+    let mut step = || if go_on() { Ok(()) } else { Err(std::io::Error::other("stopped")) };
     let old = kept_path(target, version);
-    if let Some(name) = target.file_name().and_then(|n| n.to_str()) {
-        remove_beside(target, |f| kept_version(name, f).is_some());
-    }
+    // A file already under that name is of this version, which nothing can go back to.
+    step()?;
     match std::fs::remove_file(&old) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
+    step()?;
     if std::fs::hard_link(target, &old).is_ok() {
-        return std::fs::rename(new, target);
+        step()?;
+        if let Err(e) = std::fs::rename(new, target) {
+            let _ = std::fs::remove_file(&old);
+            return Err(e);
+        }
+    } else {
+        std::fs::rename(target, &old)?;
+        if let Err(e) = std::fs::rename(new, target) {
+            let _ = std::fs::rename(&old, target);
+            return Err(e);
+        }
     }
-    std::fs::rename(target, &old)?;
-    if let Err(e) = std::fs::rename(new, target) {
-        let _ = std::fs::rename(&old, target);
-        return Err(e);
+    step()?;
+    if let (Some(name), Some(keep)) = (target.file_name().and_then(|n| n.to_str()), old.file_name()) {
+        remove_beside(target, |f| keep != f && kept_version(name, f).is_some());
     }
     Ok(())
 }
