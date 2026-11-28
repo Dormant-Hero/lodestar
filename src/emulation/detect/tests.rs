@@ -229,6 +229,7 @@ fn user_profiles() {
         auto: false,
         blocked: false,
         missing: false,
+        replaces: vec![],
     };
     let mut cfg = EmulationConfig::default();
     cfg.profiles.insert(
@@ -434,6 +435,7 @@ fn emulator_kind_labels() {
         auto,
         blocked: false,
         missing: false,
+        replaces: vec![],
     };
     let fp = mk(
         "duckstation",

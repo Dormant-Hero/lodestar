@@ -56,6 +56,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         auto: true,
         blocked: false,
         missing: false,
+        replaces: vec![],
     }
 }
 

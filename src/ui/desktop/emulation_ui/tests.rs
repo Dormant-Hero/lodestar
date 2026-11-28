@@ -24,6 +24,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        replaces: vec![],
     }
 }
 
@@ -170,6 +171,19 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     emus.swap(0, 1);
     let g = catalog::group(emus.iter().map(|c| &c.emu), &Default::default());
     assert_eq!(emus[g[0].main].emu.id, "duckstation-appimage");
+}
+
+/// Remove on DuckStation's row: the row goes, with the copy that would otherwise stand for it.
+#[test]
+fn removing_an_emulator_row_removes_its_other_copies_too() {
+    let c = copies_catalog(None);
+    let mut cfg = EmulationConfig::default();
+    lists::remove_group(&mut cfg, &c, &c.groups[0]);
+    assert_eq!(cfg.hidden_emulators, ["duckstation", "duckstation-appimage"]);
+    // Eden and Ryujinx are rows of their own: untouched.
+    let mut cfg = EmulationConfig::default();
+    lists::remove_group(&mut cfg, &c, &c.groups[1]);
+    assert_eq!(cfg.hidden_emulators.len(), 1);
 }
 
 #[test]
@@ -360,6 +374,99 @@ fn removing_an_emulator_hides_found_ones_and_deletes_yours() {
     lists::remove_emulator(&mut cfg, &overridden);
     assert!(!cfg.emulators.contains_key("dolphin"));
     assert!(cfg.hidden_emulators.contains(&"dolphin".to_string()));
+}
+
+/// An emulator added by hand, removed: its profiles (also one saved under its own id with the
+/// emulator in the entry) and what picked it go; other emulators' settings stay.
+#[test]
+fn removing_an_emulator_clears_what_points_at_it() {
+    let mut cfg = EmulationConfig::default();
+    cfg.emulators.insert("skyemu".into(), Default::default());
+    for key in ["skyemu/default", "mgba/mine"] {
+        cfg.profiles.insert(key.into(), ProfileEntry::default());
+    }
+    cfg.profiles.insert("fast".into(), ProfileEntry { emulator: "skyemu".into(), ..Default::default() });
+    let folder =
+        |emulator: &str| RomFolder { emulator: emulator.into(), profile: "default".into(), ..Default::default() };
+    cfg.rom_folders.insert("f1".into(), folder("skyemu"));
+    cfg.rom_folders.insert("f2".into(), folder("mgba"));
+    for id in ["skyemu", "mgba"] {
+        cfg.emulator_settings.insert(id.into(), Default::default());
+    }
+    lists::remove_emulator(&mut cfg, &emu("skyemu", "SkyEmu", true));
+    assert_eq!(cfg.profiles.keys().collect::<Vec<_>>(), ["mgba/mine"]);
+    assert_eq!((cfg.rom_folders["f1"].emulator.as_str(), cfg.rom_folders["f1"].profile.as_str()), ("", ""));
+    assert_eq!(cfg.rom_folders["f2"], folder("mgba"));
+    assert_eq!(cfg.emulator_settings.keys().collect::<Vec<_>>(), ["mgba"]);
+    // A found one is hidden: its folder pick goes, its Start options stay for Use again.
+    lists::remove_emulator(&mut cfg, &emu("mgba", "mGBA", false));
+    assert_eq!(cfg.rom_folders["f2"].emulator, "");
+    assert!(cfg.emulator_settings.contains_key("mgba"));
+    assert_eq!(cfg.hidden_emulators, ["mgba"]);
+}
+
+/// Delete on a profile of yours removes it however it was saved; other profiles stay.
+#[test]
+fn deleting_a_profile_removes_it_however_it_was_saved() {
+    let mut cfg = EmulationConfig::default();
+    for key in ["skyemu/default", "skyemu/fast", "mgba/default"] {
+        cfg.profiles.insert(key.into(), ProfileEntry::default());
+    }
+    cfg.profiles.insert("bare".into(), ProfileEntry { emulator: "skyemu".into(), ..Default::default() });
+    emulator_panels::delete_profile(&mut cfg, "skyemu", "default");
+    emulator_panels::delete_profile(&mut cfg, "skyemu", "bare");
+    let left: Vec<&String> = cfg.profiles.keys().collect();
+    assert_eq!(left, ["mgba/default", "skyemu/fast"]);
+    let sky = emu("skyemu", "SkyEmu", true);
+    let ids: Vec<String> = crate::emulation::detect::profiles(&sky, &cfg).into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["fast"], "after a restart too");
+}
+
+/// Settings as the next start reads them (saved and loaded again).
+fn after_restart(cfg: &EmulationConfig) -> EmulationConfig {
+    toml::from_str(&toml::to_string(cfg).unwrap()).unwrap()
+}
+
+/// The same program added by hand and found by itself (in an emulator folder) is listed once,
+/// as the user's. Removing it used to bring the found one back at the next detection (the next
+/// start), so it stayed in the list.
+#[test]
+fn an_emulator_added_by_hand_stays_removed_when_its_program_is_also_found() {
+    use crate::emulation::detect::detect_with;
+    let (t, roots, mut ctx) = crate::emulation::detect::tests::machine();
+    let folder = t.path().join("mnt/X/Emulators");
+    let program = folder.join("mGBA/mgba-qt");
+    crate::test_support::write_exe(&program, b"\x7fELF");
+    ctx.emulation.emulator_dirs = vec![folder];
+    ctx.emulation.emulator_dirs_checked = true;
+    let ids_of = |list: &[Emulator]| -> Vec<String> {
+        list.iter().filter(|e| e.program_path() == Some(program.as_path())).map(|e| e.id.clone()).collect()
+    };
+    let found_as = ids_of(&detect_with(&ctx, &roots));
+    assert_eq!(found_as.len(), 1, "found in the emulator folder");
+    ctx.emulation.emulators.insert(
+        "mgba-mine".into(),
+        crate::config::EmulatorEntry {
+            name: "mGBA".into(),
+            follows: "mgba".into(),
+            kind: "binary".into(),
+            path: program.clone(),
+            ..Default::default()
+        },
+    );
+    let listed = detect_with(&ctx, &roots);
+    assert_eq!(ids_of(&listed), ["mgba-mine"]);
+    let mine = listed.iter().find(|e| e.id == "mgba-mine").unwrap().clone();
+
+    lists::remove_emulator(&mut ctx.emulation, &mine);
+    ctx.emulation = after_restart(&ctx.emulation);
+    let again = detect_with(&ctx, &roots);
+    assert!(ids_of(&again).is_empty(), "it came back: {:?}", ids_of(&again));
+    assert!(!ctx.emulation.emulators.contains_key("mgba-mine"));
+    // Listed under "removed by you"; Use again brings the found one back.
+    assert_eq!(ctx.emulation.hidden_emulators, found_as);
+    ctx.emulation.hidden_emulators.clear();
+    assert_eq!(ids_of(&detect_with(&ctx, &roots)), found_as);
 }
 
 #[test]

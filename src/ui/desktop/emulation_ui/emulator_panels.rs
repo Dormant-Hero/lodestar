@@ -127,7 +127,7 @@ pub(super) fn profiles_panel(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, e:
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if pr.custom {
                     if ui.small_button("Delete").clicked() {
-                        st.config.emulation.profiles.remove(&key);
+                        delete_profile(&mut st.config.emulation, &e.emu.id, &pr.id);
                         ch = true;
                     }
                     if ui.small_button("Edit").clicked() {
@@ -209,6 +209,13 @@ pub(super) fn profiles_panel(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, e:
 }
 
 /// How Play follows games of a profile, in words.
+/// Delete one of the user's profiles: every entry that is `profile` of `emulator`, also one
+/// saved under its bare id with the emulator in the entry (removing only "<emulator>/<profile>"
+/// left that one in place).
+pub(super) fn delete_profile(cfg: &mut crate::config::EmulationConfig, emulator: &str, profile: &str) {
+    cfg.profiles.retain(|k, pe| crate::emulation::detect::user_profile_id(k, pe, emulator) != Some(profile));
+}
+
 fn profile_tracking_label(t: crate::model::TrackingMode) -> &'static str {
     use crate::model::TrackingMode as T;
     match t {
