@@ -46,12 +46,13 @@ impl Ready {
         }
     }
 
-    /// "Not allowed to run yet" / "Program not found" / "Can't start yet" (a value beside a menu
-    /// line; desktop mode says the same).
+    /// "Not allowed to run" / "Program not found" / "Can't start yet": a value beside a menu
+    /// line, short enough to fit beside a long one (the help under the menu says the rest, as
+    /// desktop mode's "not allowed to run yet" does).
     pub fn note(self) -> Option<&'static str> {
         match self {
             Ready::Yes => None,
-            Ready::NotAllowed => Some("Not allowed to run yet"),
+            Ready::NotAllowed => Some("Not allowed to run"),
             Ready::NotFound => Some("Program not found"),
             Ready::CantStart => Some("Can't start yet"),
         }
@@ -641,7 +642,7 @@ pub(crate) mod tests {
         assert_eq!(ready(&reg), [Ready::Yes, Ready::Yes]);
         reg.emulators[1].blocked = true;
         assert_eq!(ready(&reg), [Ready::Yes, Ready::NotAllowed]);
-        assert_eq!(Ready::NotAllowed.note(), Some("Not allowed to run yet"));
+        assert_eq!(Ready::NotAllowed.note(), Some("Not allowed to run"));
         reg.emulators[1].blocked = false;
         reg.emulators[1].missing = true;
         assert_eq!(ready(&reg), [Ready::Yes, Ready::NotFound]);

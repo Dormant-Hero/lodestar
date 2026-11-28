@@ -561,7 +561,7 @@ fn a_on_a_console_emulator_that_cannot_start_allows_it_or_says_why() {
     reg.emulators[1].missing = false;
     reg.emulators[1].blocked = true;
     let item = help(&reg);
-    assert_eq!(item.value.as_deref(), Some("Not allowed to run yet"));
+    assert_eq!(item.value.as_deref(), Some("Not allowed to run"));
     assert!(item.help.as_deref().is_some_and(|h| h.contains("A allows it to run")), "{:?}", item.help);
     super::emu::set_console_emulator(&mut ui, &mut st, Some(&reg), 7, pick());
     assert!(std::fs::metadata(&program).unwrap().permissions().mode() & 0o100 != 0, "allowed to run");
