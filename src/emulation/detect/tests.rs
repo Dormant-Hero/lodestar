@@ -378,6 +378,20 @@ fn steams_windows_retroarch_is_listed_and_explained_never_chosen() {
     let gba =
         crate::emulation::registry::choose(&reg, "nintendo_gameboyadvance", Path::new("/r/a.gba"), None, None, None);
     assert!(gba.as_ref().is_none_or(|(e, _)| e.id != ra.id), "{gba:?}");
+    // Its .dll cores give it profiles, so a console only it runs says how to switch it back
+    // instead of "no emulator found".
+    let core =
+        profiles(ra, &ctx.emulation).into_iter().find(|p| p.supports("nintendo_gameboyadvance")).and_then(|p| p.core);
+    assert_eq!(core, Some(exe.with_file_name("cores/mgba_libretro.dll").display().to_string()));
+    let only_it = crate::emulation::registry::Registry { emulators: vec![ra.clone()], ..reg.clone() };
+    let mut game = crate::model::Game::blank("A");
+    game.emu = Some(crate::model::EmuRef {
+        platform: "nintendo_gameboyadvance".into(),
+        rom: "/r/a.gba".into(),
+        ..Default::default()
+    });
+    let why = crate::emulation::registry::missing_reason_with(Some(&only_it), &game).unwrap_or_default();
+    assert!(why.starts_with("Steam is set to run the Windows version of RetroArch."), "{why}");
     // Its settings were changed before Steam swapped it in (saved with the Linux program): it is
     // still Steam's, with the same explanation.
     ctx.emulation.emulators.insert(
