@@ -507,6 +507,28 @@ fn a_console_pick_in_controller_mode_is_published_at_once() {
 }
 
 #[test]
+fn a_console_pick_in_controller_mode_publishes_the_registry_play_reads() {
+    use crate::emulation::registry;
+    const NAME: &str = "ui::controller::tests::a_console_pick_in_controller_mode_publishes_the_registry_play_reads";
+    // It publishes the registry every part of the app reads: alone, so no other test sees it.
+    if !crate::test_support::alone(NAME) {
+        crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
+        return;
+    }
+    registry::publish(crate::emu_app::tests::gba_registry());
+    let game = crate::emu_app::tests::gba_game();
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library.replace(vec![game.clone()]);
+    let mut ui = ControllerUi::new();
+    let reg = registry::current();
+    super::emu::set_console_emulator(&mut ui, &mut st, reg.as_deref(), 7, Some("mgba/default".into()));
+    let now = registry::current().unwrap();
+    let e = game.emu.clone().unwrap();
+    assert_eq!(registry::choose_for(&now, Some(&game), &e).map(|(x, _)| x.id).as_deref(), Some("mgba"));
+}
+
+#[test]
 fn play_with_opens_on_the_emulator_play_uses_now() {
     let reg = crate::emu_app::tests::gba_registry();
     let mut game = crate::emu_app::tests::gba_game();

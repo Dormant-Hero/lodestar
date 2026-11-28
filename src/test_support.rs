@@ -39,3 +39,29 @@ pub(crate) fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send 
     });
     rx.recv_timeout(std::time::Duration::from_secs(secs)).expect("the work finished in time")
 }
+
+/// Set in a process [`run_alone`] started.
+const ALONE_VAR: &str = "LODESTAR_TEST_ALONE";
+
+/// Run the test `name` (its full path, "launch::detached::tests::…") by itself in a new process
+/// of this test binary, so no other test changes the process-wide state it uses (the published
+/// registry, the detection cache). Err: its output, when it failed. In that process
+/// [`alone`] is true.
+pub(crate) fn run_alone(name: &str) -> Result<(), String> {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1", "--nocapture"])
+        .env(ALONE_VAR, name)
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // A name that matches no test runs nothing and passes.
+    match out.status.success() && text.contains("1 passed") {
+        true => Ok(()),
+        false => Err(text),
+    }
+}
+
+/// Whether this process is one [`run_alone`] started for the test `name`.
+pub(crate) fn alone(name: &str) -> bool {
+    std::env::var(ALONE_VAR).is_ok_and(|v| v == name)
+}
