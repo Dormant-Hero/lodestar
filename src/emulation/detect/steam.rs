@@ -49,7 +49,7 @@ fn runtime(root: &Path, app: &SteamApp, branch: &str) -> SteamRun {
     let want = Want { branch, mappings: &mappings, user: user.as_deref(), default_tool: app.default_tool };
     runtime::resolve(root, &want).unwrap_or_else(|why| {
         log::warn!("emulation: Steam app {} {}", app.appid, why.describe());
-        SteamRun::Unusable
+        SteamRun::Unusable(why)
     })
 }
 

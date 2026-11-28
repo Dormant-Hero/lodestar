@@ -95,6 +95,47 @@ pub struct Emulator {
     /// (listed as this one instead). Removing this one hides them too, or the found one would
     /// take its place.
     pub replaces: Vec<String>,
+    /// Why it can't start (Steam's runtime for it isn't there …): listed, never chosen
+    /// automatically, and Play says why when the user picked it.
+    pub problem: Option<Problem>,
+}
+
+/// Why a found emulator can't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Steam's install runs in a Steam runtime that isn't installed (`appid`: the runtime's).
+    NeedsSteamRuntime { label: &'static str, appid: u32 },
+    /// Steam's install is set to run in a runtime Lodestar doesn't know.
+    UnknownSteamRuntime(String),
+}
+
+impl Problem {
+    /// The problem of an install, if it has one.
+    pub fn of(kind: &InstallKind) -> Option<Problem> {
+        use crate::scan::steam::runtime::NoRuntime;
+        match kind {
+            InstallKind::Steam { run: SteamRun::Unusable(why), .. } => Some(match why {
+                NoRuntime::Missing(t) => Problem::NeedsSteamRuntime { label: t.label, appid: t.appid },
+                NoRuntime::Unknown(name) => Problem::UnknownSteamRuntime(name.clone()),
+            }),
+            _ => None,
+        }
+    }
+
+    /// What is wrong and what to do, in plain words, about `emu`. With `subject` ("RetroArch
+    /// (Steam)") the sentence starts with it, else it starts with "Needs …".
+    pub fn message(&self, emu: &str, subject: Option<&str>) -> String {
+        let needs = |rest: String| match subject {
+            Some(s) => format!("{s} needs {rest}"),
+            None => format!("Needs {rest}"),
+        };
+        match self {
+            Problem::NeedsSteamRuntime { label, .. } => {
+                needs(format!("{label}, which isn't installed. Start {emu} once from Steam and Steam installs it."))
+            }
+            Problem::UnknownSteamRuntime(name) => needs(format!("a Steam runtime Lodestar doesn't know yet ({name}).")),
+        }
+    }
 }
 
 impl Emulator {
@@ -884,6 +925,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
             let tag = where_tag(def.id, &f.kind, &roots.home);
             let at = how.find(" — not allowed").unwrap_or(how.len());
             how.insert_str(at, tag);
+            let problem = Problem::of(&f.kind);
             out.push(Emulator {
                 id,
                 def: def.id.to_string(),
@@ -896,6 +938,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
                 auto: true,
                 blocked: f.blocked,
                 missing: false,
+                problem,
                 replaces: vec![],
             });
         }
@@ -921,6 +964,7 @@ fn where_tag(def: &str, kind: &InstallKind, home: &Path) -> &'static str {
         auto: true,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     match super::roots::user_dir(&probe, home).map(|u| u.how) {
@@ -1190,6 +1234,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             if e.missing {
                 e.how.push_str(MISSING);
             }
+            e.problem = Problem::of(&e.kind);
             if let InstallKind::Flatpak { app_id } = &e.kind {
                 remember_access(&roots.home, app_id, flatpak_filesystems(roots, app_id));
             }
@@ -1224,6 +1269,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
         if missing {
             how.push_str(MISSING);
         }
+        let problem = Problem::of(&kind);
         list.push(Emulator {
             id: key.clone(),
             def: def.to_string(),
@@ -1236,6 +1282,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             auto: false,
             blocked,
             missing,
+            problem,
             replaces: replaced.remove(key.as_str()).unwrap_or_default(),
         });
     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{EmulationConfig, EmulatorEntry, ProfileEntry};
+use crate::scan::steam::runtime::NoRuntime;
 use crate::scan::steam::runtime::tests::{SCOUT_ID, SLR4, SNIPER, install_tool, manifest as steam_manifest};
 use crate::test_support::{write_exe, write_file};
 use std::path::Path;
@@ -241,8 +242,11 @@ fn steams_retroarch_runs_in_the_runtime_steam_picks() {
         invalidate();
         steam_run(&detect_with(&ctx, &roots))
     };
-    // No runtime installed yet, Steam's app cache unreadable.
-    assert_eq!(detect(), SteamRun::Unusable);
+    // No runtime installed yet, Steam's app cache unreadable: it can't start, and says why.
+    let sniper_tool = crate::scan::steam::runtime::tool_named("sniper").unwrap();
+    assert_eq!(detect(), SteamRun::Unusable(NoRuntime::Missing(sniper_tool)));
+    let ra = detect_with(&ctx, &roots).into_iter().find(|e| e.def == "retroarch").unwrap();
+    assert_eq!(ra.problem, Some(Problem::NeedsSteamRuntime { label: "Steam Linux Runtime 3.0", appid: SNIPER }));
     // Sniper in the other library: the default when the app cache can't say.
     let sniper = install_tool(&lib2, SNIPER, "SteamLinuxRuntime_sniper");
     let four = install_tool(&lib2, SLR4, "SteamLinuxRuntime_4");
@@ -462,6 +466,7 @@ fn user_profiles() {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     let mut cfg = EmulationConfig::default();
@@ -668,6 +673,7 @@ fn emulator_kind_labels() {
         auto,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     let fp = mk(
@@ -715,7 +721,7 @@ fn emulator_kind_labels() {
                 path: "/l/D/duckstation".into(),
                 appid: 7,
                 root: "/l".into(),
-                run: SteamRun::Unusable,
+                run: SteamRun::Unusable(NoRuntime::Unknown("x".into())),
             },
             false,
             true,

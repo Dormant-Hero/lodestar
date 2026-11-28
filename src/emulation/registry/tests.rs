@@ -233,6 +233,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     }
 }
@@ -758,6 +759,7 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
         auto: true,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     // Found first (its folder sorts first), but a backup.
@@ -790,6 +792,7 @@ pub(crate) fn steam_retroarch(run: detect::SteamRun) -> Emulator {
     };
     Emulator {
         cores: vec![format!("{STEAM_RA}/cores/snes9x_libretro.so").into()],
+        name: "RetroArch".into(),
         ..emu("retroarch-steam", "retroarch", kind)
     }
 }
@@ -863,8 +866,52 @@ fn steams_retroarch_starts_in_its_runtime_from_its_folder() {
     own.program = Some("/opt/ra-test/retroarch".into());
     let Some(LaunchSpec::Command { program, args, env, .. }) = spec(&e, &own) else { panic!() };
     assert_eq!((program.as_str(), args[0].as_str(), env.len()), ("/opt/ra-test/retroarch", "-f", 0));
-    // No runtime found: its program, as before.
-    let bare = steam_retroarch(detect::SteamRun::Unusable);
-    let Some(LaunchSpec::Command { program, env, .. }) = spec(&bare, &p) else { panic!() };
-    assert_eq!((program, env.len()), (format!("{STEAM_RA}/retroarch"), 0));
+}
+
+/// Steam's RetroArch that can't start: its runtime `why`.
+fn steam_retroarch_without(why: crate::scan::steam::runtime::NoRuntime) -> Emulator {
+    let mut e = steam_retroarch(detect::SteamRun::Unusable(why));
+    e.problem = detect::Problem::of(&e.kind);
+    e
+}
+
+#[test]
+fn steams_retroarch_without_its_runtime_is_never_used_quietly() {
+    use crate::scan::steam::runtime::{NoRuntime, tool_named};
+    let ra = steam_retroarch_without(NoRuntime::Missing(tool_named("sniper").unwrap()));
+    assert_eq!(
+        ra.problem,
+        Some(detect::Problem::NeedsSteamRuntime { label: "Steam Linux Runtime 3.0", appid: 1_628_350 })
+    );
+    // A Flatpak RetroArch with the same core is chosen instead.
+    let flatpak = Emulator {
+        cores: vec!["/f/snes9x_libretro.so".into()],
+        ..emu("retroarch-flatpak", "retroarch", InstallKind::Flatpak { app_id: "org.libretro.RetroArch".into() })
+    };
+    let mut reg = reg_of(vec![ra.clone(), flatpak]);
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), Some(("retroarch-flatpak".into(), "snes9x".into())));
+    // Alone, nothing is chosen, and Play says why in plain words.
+    reg.emulators.truncate(1);
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), None);
+    let mut game = Game::blank("Super Metroid");
+    game.emu = Some(snes("/r/a.sfc"));
+    assert_eq!(
+        missing_reason_with(Some(&reg), &game).as_deref(),
+        Some(
+            "RetroArch (Steam) needs Steam Linux Runtime 3.0, which isn't installed. Start RetroArch once from Steam and Steam installs it."
+        )
+    );
+    // Picked for the console: still not swapped for another one.
+    let mut reg = reg_of(vec![ra.clone(), reg.emulators[0].clone()]);
+    reg.emulators[1].id = "other".into();
+    reg.emulators[1].problem = None;
+    reg.config.platform_emulator.insert("nintendo_super_nes".into(), "retroarch-steam".into());
+    assert_eq!(chosen(&reg, "nintendo_super_nes", "/r/a.sfc"), None);
+    assert!(missing_reason_with(Some(&reg), &game).unwrap().contains("needs Steam Linux Runtime 3.0"));
+    // A runtime Lodestar doesn't know.
+    let odd = steam_retroarch_without(NoRuntime::Unknown("steamrt9".into()));
+    assert_eq!(
+        odd.problem.as_ref().unwrap().message("RetroArch", None),
+        "Needs a Steam runtime Lodestar doesn't know yet (steamrt9)."
+    );
 }

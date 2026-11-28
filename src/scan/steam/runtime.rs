@@ -78,8 +78,8 @@ pub enum SteamRun {
     Container { run: PathBuf, label: &'static str },
     /// With scout's libraries: `<run_sh> <script> …`.
     Scout { run_sh: PathBuf },
-    /// No runtime it can run in (detection says why).
-    Unusable,
+    /// No runtime it can run in, and why.
+    Unusable(NoRuntime),
 }
 
 /// Why no runtime was found for an app.

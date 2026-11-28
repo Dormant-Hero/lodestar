@@ -478,6 +478,7 @@ pub(crate) mod tests {
             auto: true,
             blocked: false,
             missing: false,
+            problem: None,
             replaces: vec![],
         }
     }

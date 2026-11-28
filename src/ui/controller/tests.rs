@@ -316,6 +316,7 @@ fn emulated_games_quick_menu() {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     };
     let reg = Registry {

@@ -457,9 +457,10 @@ pub fn choose(
     }
     for (emu_id, prof_id) in explicit {
         let Some(emu) = reg.emulator(&emu_id) else { continue };
-        // Picked by the user but not allowed to run yet, or its program is gone: never quietly
-        // another emulator (Play asks to allow it, see `blocked_choice`, or says what is missing).
-        if emu.blocked || emu.missing {
+        // Picked by the user but not allowed to run yet, its program is gone, or it can't start
+        // (Steam's runtime for it isn't there): never quietly another emulator (Play asks to
+        // allow it, see `blocked_choice`, or says what is wrong).
+        if emu.blocked || emu.missing || emu.problem.is_some() {
             return None;
         }
         let profs = detect::profiles(emu, &reg.config);
@@ -474,7 +475,7 @@ pub fn choose(
     // kept aside, order found, profile order)
     type Key = (bool, bool, usize, u8, bool, usize, usize);
     let mut best: Option<(Key, &Emulator, Profile)> = None;
-    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing) {
+    for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing && e.problem.is_none()) {
         for (pi, p) in detect::profiles(emu, &reg.config).into_iter().enumerate() {
             if !p.supports(platform) {
                 continue;
@@ -524,6 +525,12 @@ pub fn blocked_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
 /// isn't there any more. [`choose`] then gives nothing, and Play says so.
 pub fn missing_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
     picked(reg, game).filter(|x| x.missing).cloned()
+}
+
+/// The emulator the user picked for this game (as for [`blocked_choice`]) when it can't start
+/// ([`Emulator::problem`]). [`choose`] then gives nothing, and Play says why.
+pub fn problem_choice(reg: &Registry, game: &Game) -> Option<Emulator> {
+    picked(reg, game).filter(|x| x.problem.is_some()).cloned()
 }
 
 /// The strongest choice the user made for this game that is set and found: its own, else its
@@ -579,7 +586,9 @@ pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
 /// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
 pub fn no_fallback(game: &Game) -> bool {
     unplayable(game).is_some()
-        || current().and_then(|r| picked(&r, game).map(|x| x.blocked || x.missing)).unwrap_or(false)
+        || current()
+            .and_then(|r| picked(&r, game).map(|x| x.blocked || x.missing || x.problem.is_some()))
+            .unwrap_or(false)
 }
 
 /// [`choose`] for an emulated game (its edits and ROM folder).
@@ -932,7 +941,7 @@ fn steam_start(kind: &InstallKind) -> Option<SteamStart> {
     let (program, lead) = match run {
         detect::SteamRun::Container { run, .. } => (s_of(run), vec!["--".to_string(), script]),
         detect::SteamRun::Scout { run_sh } => (s_of(run_sh), vec![script]),
-        detect::SteamRun::Unusable => return None,
+        detect::SteamRun::Unusable(_) => return None,
     };
     let id = appid.to_string();
     let env = vec![
@@ -1019,6 +1028,9 @@ pub fn action_choice(reg: &Registry, game: &Game, a: &crate::model::GameAction) 
         }
         if emu.missing {
             return Err(format!("{} — pick another one", gone(emu)));
+        }
+        if let Some(p) = &emu.problem {
+            return Err(p.message(&emu.name, Some(&emu.label_in_text())));
         }
         let folder = reg.config.rom_folders.get(&e.folder);
         return choose(reg, &e.platform, &e.rom, Some(&id), some(&a.profile).as_deref(), folder)
@@ -1194,6 +1206,11 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
     if let Some(m) = missing_choice(reg, game) {
         return Some(format!("{} — pick another emulator, or change its program in Settings → Emulation.", gone(&m)));
     }
+    if let Some(x) = problem_choice(reg, game)
+        && let Some(p) = &x.problem
+    {
+        return Some(p.message(&x.name, Some(&x.label_in_text())));
+    }
     if choose_for(reg, Some(game), e).is_some() {
         return None;
     }
@@ -1214,6 +1231,15 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
             "{} was found but isn't allowed to run yet — click “Allow it to run” next to it in Settings → Emulation.",
             b.name
         ));
+    }
+    // Found, but it can't start (Steam's runtime for it isn't there).
+    if let Some((x, p)) = reg
+        .emulators
+        .iter()
+        .filter_map(|x| x.problem.as_ref().map(|p| (x, p)))
+        .find(|(x, _)| detect::profiles(x, &reg.config).iter().any(|p| p.supports(&e.platform)))
+    {
+        return Some(p.message(&x.name, Some(&x.label_in_text())));
     }
     Some(match install_hint(&e.platform) {
         Some(h) => format!("No emulator for {console} was found on this computer. Install {h}, or {setup}."),

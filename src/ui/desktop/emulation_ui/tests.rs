@@ -24,6 +24,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         auto: false,
         blocked: false,
         missing: false,
+        problem: None,
         replaces: vec![],
     }
 }
