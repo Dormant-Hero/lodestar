@@ -173,6 +173,19 @@ fn copies_of_one_emulator_are_one_row_and_names_are_the_ones_given() {
     assert_eq!(emus[g[0].main].emu.id, "duckstation-appimage");
 }
 
+/// Remove on DuckStation's row: the row goes, with the copy that would otherwise stand for it.
+#[test]
+fn removing_an_emulator_row_removes_its_other_copies_too() {
+    let c = copies_catalog(None);
+    let mut cfg = EmulationConfig::default();
+    lists::remove_group(&mut cfg, &c, &c.groups[0]);
+    assert_eq!(cfg.hidden_emulators, ["duckstation", "duckstation-appimage"]);
+    // Eden and Ryujinx are rows of their own: untouched.
+    let mut cfg = EmulationConfig::default();
+    lists::remove_group(&mut cfg, &c, &c.groups[1]);
+    assert_eq!(cfg.hidden_emulators.len(), 1);
+}
+
 #[test]
 fn only_consoles_with_games_are_listed_and_choices_need_two_emulators() {
     let c = copies_catalog(None);

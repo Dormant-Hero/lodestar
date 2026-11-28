@@ -147,7 +147,7 @@ fn emulator_group(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, 
     let e = &c.emus[g.main];
     let members: Vec<&str> =
         std::iter::once(g.main).chain(g.copies.iter().copied()).map(|i| c.emus[i].emu.id.as_str()).collect();
-    let mut ch = emulator_row(ui, st, p, c, e, pal);
+    let mut ch = emulator_row(ui, st, p, c, &g, pal);
     // ---- the consoles it runs
     let consoles = group_consoles(e);
     let (with, without): (Vec<&String>, Vec<&String>) =
@@ -327,10 +327,10 @@ fn copy_row(ui: &mut Ui, st: &mut AppState, c: &Catalog, e: &CatEmu, consoles: &
     }
 }
 
-fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, e: &CatEmu, pal: &Pal) -> bool {
+fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, g: &catalog::Group, pal: &Pal) -> bool {
     let mut ch = false;
+    let e = &c.emus[g.main];
     let id = e.emu.id.clone();
-    let _ = c;
     let mut sub: Vec<(String, Color32)> = vec![];
     let kind = e.emu.kind_label();
     let how = e.emu.how.as_str();
@@ -374,7 +374,14 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, e:
                 action = Some("args");
             }
             ui.separator();
-            if ui.button("Remove").on_hover_text("Lodestar stops using it (the emulator stays installed)").clicked() {
+            let tip = match g.copies.len() {
+                0 => "Lodestar stops using it (the emulator stays installed)".to_string(),
+                n => format!(
+                    "Lodestar stops using it and its {} (they stay installed)",
+                    if n == 1 { "other copy".to_string() } else { format!("{n} other copies") }
+                ),
+            };
+            if ui.button("Remove").on_hover_text(tip).clicked() {
                 action = Some("remove");
             }
         });
@@ -421,7 +428,7 @@ fn emulator_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, c: &Catalog, e:
             p.args_text = Some((id.clone(), catalog::entry_for(&e.emu, &st.config.emulation).args));
         }
         Some("remove") => {
-            remove_emulator(&mut st.config.emulation, &e.emu);
+            remove_group(&mut st.config.emulation, c, g);
             ch = true;
         }
         _ => {}
@@ -515,6 +522,15 @@ pub(super) fn remove_emulator(cfg: &mut crate::config::EmulationConfig, e: &Emul
         if !cfg.hidden_emulators.contains(id) {
             cfg.hidden_emulators.push(id.clone());
         }
+    }
+}
+
+/// Remove on an emulator's row: the emulator and its other copies, which would otherwise take
+/// its place in the row (it would look as if nothing was removed). A copy's own Remove drops
+/// only that copy.
+pub(super) fn remove_group(cfg: &mut crate::config::EmulationConfig, c: &Catalog, g: &catalog::Group) {
+    for i in std::iter::once(g.main).chain(g.copies.iter().copied()) {
+        remove_emulator(cfg, &c.emus[i].emu);
     }
 }
 
