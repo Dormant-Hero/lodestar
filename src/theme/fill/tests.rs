@@ -714,7 +714,8 @@ fn past_the_notes_a_list_keeps_a_fill_counts_the_rest_without_making_them() {
     let (notes, missing) = fill(theme(""));
     let (none, found) = fill(theme("nc = \"#ffffff\"\nnn = 1\na = 1\nb = 1\n"));
     assert_eq!(crate::theme::model::notes::count(&notes), 7 * NOTES);
-    assert_eq!(notes.len(), NOTES + 1);
+    // The names keep their first NOTES and count the rest; the numbers held are a list of their own.
+    assert_eq!(notes.len(), NOTES + 1 + NOTES);
     assert_eq!(crate::theme::model::notes::count(&none), NOTES, "the font size is still past its range");
     // What the names the palette hasn't got cost is the notes kept, not the ones counted.
     assert!(missing < found + 3 * NOTES, "{missing} allocations against {found}");

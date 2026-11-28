@@ -1541,6 +1541,21 @@ fn a_problem_past_a_thousand_warnings_is_still_on_the_check_page() {
 }
 
 #[test]
+fn a_problem_past_a_thousand_numbers_held_to_their_range_is_still_on_the_check_page() {
+    let el = "{ type = \"rect\", blur = \"@big\" },\n";
+    let src = format!(
+        "[palette]\nbig = 5.0\n[games]\nelements = [\n{}{{ type = \"rect\", id = \"last\", color = \"@nope\" }}]\n",
+        el.repeat(1_200)
+    );
+    let d = Doc::new("t".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found = validate::check_doc(&d);
+    let nope: Vec<&validate::Finding> = found.iter().filter(|f| f.text.contains("“nope”")).collect();
+    assert_eq!(nope.len(), 1, "{:#?}", &found[..5]);
+    assert_eq!(nope[0].level, Level::Problem);
+    assert!(found.iter().any(|f| f.text.starts_with("…and 201 more notes")), "{:#?}", found.last());
+}
+
+#[test]
 fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // A key whose number isn't finite keeps its default (limits.rs). It must not look like an
     // edit at the next fill, or the save would take the writer's fallback (write.rs).

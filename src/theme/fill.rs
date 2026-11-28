@@ -22,7 +22,9 @@ use super::model::{
 pub fn fill(file: &mut ThemeFile, palette: &Palette) -> Vec<Note> {
     let mut f = Fill::new(palette);
     walk(file, &mut f);
-    f.notes.into_vec()
+    let mut notes = f.unknown.into_vec();
+    notes.extend(f.held.into_vec());
+    notes
 }
 
 /// Fill one view's references, for a view a patch may have brought its own into (spec §1.10,
@@ -88,7 +90,12 @@ trait Visit {
 /// Puts each entry's value in, naming the entries the palette hasn't got.
 struct Fill<'a> {
     palette: &'a Palette,
-    notes: Notes,
+    /// The names the palette hasn't got as the kind the key takes. A list keeps its first
+    /// `limits::NOTES` notes, so these are kept apart from `held`: a palette number held to
+    /// the range of a thousand keys must not push a name nothing is drawn for out of the list.
+    unknown: Notes,
+    /// The palette numbers held to a key's range.
+    held: Notes,
     /// In a shorthand of one value for all four sides: whether its note is made. The four
     /// values are the same, so they make the same note, and the first stands for them.
     shorthand: Option<bool>,
@@ -96,14 +103,14 @@ struct Fill<'a> {
 
 impl<'a> Fill<'a> {
     fn new(palette: &'a Palette) -> Fill<'a> {
-        Fill { palette, notes: Notes::default(), shorthand: None }
+        Fill { palette, unknown: Notes::default(), held: Notes::default(), shorthand: None }
     }
 
-    /// A note on `{at}{key}`. Its kind is made only when the list keeps it: past the first
-    /// `limits::NOTES` a note is only counted, so a theme that makes one mistake a hundred
-    /// thousand times costs a fill a count, not a hundred thousand notes thrown away.
-    fn note(&mut self, at: &str, key: &str, kind: impl FnOnce() -> NoteKind) {
-        let (at, key) = match &mut self.shorthand {
+    /// A note on `{at}{key}` in `list`. Its kind is made only when the list keeps it: past the
+    /// first `limits::NOTES` a note is only counted, so a theme that makes one mistake a
+    /// hundred thousand times costs a fill a count, not a hundred thousand notes thrown away.
+    fn note(list: &mut Notes, shorthand: &mut Option<bool>, at: &str, key: &str, kind: impl FnOnce() -> NoteKind) {
+        let (at, key) = match shorthand {
             Some(true) => return,
             // Its values are walked as `{shorthand}.{side}`: the note is the shorthand's own.
             Some(noted) => {
@@ -112,14 +119,14 @@ impl<'a> Fill<'a> {
             }
             None => (at, key),
         };
-        self.notes.push_with(|| Note { key: format!("{at}{key}"), kind: kind() });
+        list.push_with(|| Note { key: format!("{at}{key}"), kind: kind() });
     }
 
     /// The key `{at}{key}`, which `wants` a colour or a number, names `name`, which the
     /// palette hasn't got as one.
     fn unknown(&mut self, at: &str, key: &str, name: &str, wants: Wants) {
         let palette = self.palette;
-        self.note(at, key, || {
+        Fill::note(&mut self.unknown, &mut self.shorthand, at, key, || {
             let other_kind = match wants {
                 Wants::Colour => palette.number_named(name).is_some(),
                 Wants::Number => palette.color_named(name).is_some(),
@@ -176,7 +183,7 @@ impl Visit for Fill<'_> {
         };
         let held = range.map_or(entry, |range| range.hold(entry));
         if held != entry {
-            self.note(at, key, || NoteKind::Clamped {
+            Fill::note(&mut self.held, &mut self.shorthand, at, key, || NoteKind::Clamped {
                 value: f64::from(entry),
                 range: range.expect("a value is held only against a range"),
                 entry: Some(name.to_string()),
