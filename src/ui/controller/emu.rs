@@ -157,6 +157,7 @@ pub(super) fn set_console_emulator(
     }
     if crate::emu_app::set_console_emulator(&mut st.config.emulation, &pf, pick) {
         st.save_config();
+        registry::publish_console_choices(&st.config.emulation);
         let name = match &picked {
             Some(e) => reg.map_or_else(|| e.name.clone(), |r| short_name(r, &e.id)),
             None => reg.map_or_else(|| "Automatic".to_string(), |r| automatic_label(r, &pf)),

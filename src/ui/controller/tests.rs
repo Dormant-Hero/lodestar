@@ -459,6 +459,29 @@ fn a_console_choice_whose_profile_is_gone_shows_the_emulator_play_uses() {
 }
 
 #[test]
+fn the_registry_published_after_a_console_pick_has_the_new_emulator() {
+    use crate::emulation::registry;
+    let old = crate::emu_app::tests::gba_registry();
+    let game = crate::emu_app::tests::gba_game();
+    let mut cfg = old.config.clone();
+    assert!(crate::emu_app::set_console_emulator(&mut cfg, "nintendo_gameboyadvance", Some("mgba/default".into())));
+    let settings_line = |reg: &registry::Registry| -> Vec<String> {
+        super::emu::quick_items(Some(reg), &game, &cfg)
+            .into_iter()
+            .map(|i| i.label)
+            .filter(|l| l.ends_with("settings…"))
+            .collect()
+    };
+    // Until detection is done the old registry still says SkyEmu: the game's menu and Play
+    // would use it.
+    assert_eq!(settings_line(&old), ["SkyEmu settings…"]);
+    let new = registry::with_console_choices(&old, &cfg);
+    assert_eq!(settings_line(&new), ["mGBA settings…"]);
+    let e = game.emu.clone().unwrap();
+    assert_eq!(registry::choose_for(&new, Some(&game), &e).map(|(x, _)| x.id).as_deref(), Some("mgba"));
+}
+
+#[test]
 fn the_console_picker_is_left_out_when_one_emulator_runs_the_console() {
     let mut reg = crate::emu_app::tests::gba_registry();
     reg.emulators.truncate(1);

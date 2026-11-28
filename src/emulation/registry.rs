@@ -560,6 +560,21 @@ pub fn mark_allowed(id: &str) {
     }
 }
 
+/// A console's emulator was picked (controller mode): publish the registry with the consoles'
+/// choices from `cfg` right away (the re-detection that follows confirms it), so the game's
+/// menu and Play use the new one now, not the old one until detection is done.
+pub fn publish_console_choices(cfg: &EmulationConfig) {
+    let Some(cur) = current() else { return };
+    publish(with_console_choices(&cur, cfg));
+}
+
+/// `reg` with the consoles' emulator choices of `cfg`.
+pub fn with_console_choices(reg: &Registry, cfg: &EmulationConfig) -> Registry {
+    let mut reg = reg.clone();
+    reg.config.platform_emulator = cfg.platform_emulator.clone();
+    reg
+}
+
 /// Play must not fall back to the command an earlier scan stored: the game's files can't be
 /// opened, or the emulator the user picked isn't allowed to run yet or its program is gone.
 pub fn no_fallback(game: &Game) -> bool {
