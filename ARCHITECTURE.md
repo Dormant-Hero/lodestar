@@ -123,6 +123,9 @@ together with those tests.
 * **Files.** Files Lodestar keeps (config, caches, shortcuts) are written with `fsutil::write_atomic` (temporary
   file, fsync, rename); the library itself is SQLite in WAL mode.
   Removing a theme or add-on checks that the path is inside Lodestar's own folder first.
+* **Database migrations stay additive.** A new schema version adds columns; it never drops, renames or retypes
+  one, and adds no `NOT NULL` column without a default. New tables and triggers are fine (`Db::init` creates them
+  `IF NOT EXISTS`). Going back to an earlier Lodestar after an update has to keep reading the library.
 * **No new system libraries.** `ldd target/release/lodestar` must list only libudev, libgcc_s, libm, libc,
   libcap and the loader. Pure-Rust crates are fine. After a dependency change, run
   `python3 -I tools/gen-third-party-notices.py`.
