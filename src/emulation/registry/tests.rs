@@ -422,13 +422,12 @@ fn shadps4_qt_launcher_gets_no_fullscreen_flag() {
     let sdl = "/a/Shadps4-sdl.AppImage";
     assert_eq!(args(sdl, true), sv(&["-g", eboot, "-f", "true"]));
     assert_eq!(args(sdl, false), sv(&["-g", eboot, "-f", "false"]));
-    // So does an older combined Qt build, which is the emulator itself.
-    assert_eq!(args("/a/Shadps4-qt.AppImage", true), sv(&["-g", eboot, "-f", "true"]));
-    // The Qt launcher stops at an unknown -f and needs its core named (-d: the default one); it
-    // takes fullscreen from its own settings.
-    let launcher = "/a/shadPS4QtLauncher-x86_64.AppImage";
-    assert_eq!(args(launcher, true), sv(&["-d", "-g", eboot]));
-    assert_eq!(args(launcher, false), sv(&["-d", "-g", eboot]));
+    // The Qt launcher (also shipped as Shadps4-qt.AppImage) stops at an unknown -f and needs its
+    // core named (-d: the default one); it takes fullscreen from its own settings.
+    for launcher in ["/a/shadPS4QtLauncher-x86_64.AppImage", "/a/Shadps4-qt.AppImage"] {
+        assert_eq!(args(launcher, true), sv(&["-d", "-g", eboot]), "{launcher}");
+        assert_eq!(args(launcher, false), sv(&["-d", "-g", eboot]), "{launcher}");
+    }
 }
 
 #[test]
