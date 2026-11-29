@@ -10,7 +10,7 @@ use super::*;
 use crate::emulation::defs;
 use crate::ui::widgets::icon_button;
 
-pub(super) const ARGS_HELP: &str = "{rom} the game file · {rom_dir} its folder · {rom_name} its name without extension · {core} the RetroArch core · {args} where extra arguments and switches go";
+pub(super) const ARGS_HELP: &str = "{rom} the game file · {rom_dir} its folder · {rom_name} its name without extension · {serial} its serial · {core} the RetroArch core · {args} where extra arguments and switches go";
 
 // ------------------------------------------------------------------------- emulators
 

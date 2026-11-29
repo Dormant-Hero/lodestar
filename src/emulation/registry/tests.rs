@@ -472,6 +472,41 @@ fn reasons_in_plain_words() {
 }
 
 #[test]
+fn vita3k_starts_installed_vita_folders_by_title_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let emulators =
+        vec![emu("shadps4", "shadps4", bin("/usr/bin/shadps4")), emu("vita3k", "vita3k", bin("/usr/bin/Vita3K"))];
+    let reg = Registry { emulators, config: EmulationConfig::detect_nothing(), home: tmp.path().into() };
+    let game = |dir: &Path| {
+        write_file(&dir.join("eboot.bin"), b"SCE");
+        write_file(&dir.join("sce_sys/param.sfo"), b"PSF");
+        let mut g = Game::blank("Amagami");
+        g.emu = Some(EmuRef {
+            platform: "sony_vita".into(),
+            rom: dir.to_path_buf(),
+            serial: Some("PCSG00291".into()),
+            ..Default::default()
+        });
+        g
+    };
+    let installed = game(&tmp.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291"));
+    let e = installed.emu.as_ref().unwrap();
+    assert_eq!(unplayable(&installed), None);
+    assert_eq!(chosen(&reg, "sony_vita", e.rom.to_str().unwrap()), Some(("vita3k".into(), "installed".into())));
+    let spec = spec_with(&reg, &installed, e, None).unwrap();
+    let LaunchSpec::Command { program, args, .. } = spec else { panic!() };
+    assert_eq!((program.as_str(), args), ("/usr/bin/Vita3K", sv(&["-F", "-r", "PCSG00291"])));
+    // A copy outside Vita3K's ux0/app: Vita3K can't start it from there, so it says what to do.
+    let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
+    let why = unplayable(&copy).unwrap();
+    assert!(why.contains("Install the game in Vita3K first"), "{why}");
+    assert_eq!(spec_with(&reg, &copy, copy.emu.as_ref().unwrap(), None), None);
+    // A .vpk still opens with Vita3K's default profile.
+    let vpk = tmp.path().join("Games/Vita/Amagami.vpk");
+    assert_eq!(chosen(&reg, "sony_vita", vpk.to_str().unwrap()), Some(("vita3k".into(), "default".into())));
+}
+
+#[test]
 fn wiiu_folders_cemu_cannot_open_explain_instead_of_starting() {
     let tmp = tempfile::tempdir().unwrap();
     let cemu = emu("cemu", "cemu", bin("/usr/bin/cemu"));
@@ -736,7 +771,8 @@ fn templates_put_extra_arguments_before_value_flags() {
             let w = crate::launch::split_command(p.args).unwrap();
             let Some(i) = w.iter().position(|x| super::super::options::is_rom_word(x)) else { continue };
             let before = if i > 0 { w[i - 1].trim_start_matches("{fs}").trim_start_matches("{win}") } else { "" };
-            let takes_value = ["-e", "-g", "-L", "-dvd_path", "-rompath", "-conf", "-p", "--system"].contains(&before)
+            let takes_value = ["-e", "-g", "-r", "-L", "-dvd_path", "-rompath", "-conf", "-p", "--system"]
+                .contains(&before)
                 || before.starts_with("--system");
             if takes_value && d.id != "retroarch" && d.id != "ares" {
                 assert!(w.iter().any(|x| x == "{args}"), "{}/{}: {}", d.id, p.id, p.args);

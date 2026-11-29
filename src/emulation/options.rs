@@ -210,7 +210,7 @@ pub fn apply(out: &mut Vec<String>, insert_at: &mut usize, extra: &mut Vec<Strin
     *extra = add;
 }
 
-/// Does a template word name the game's file (`{rom}`, `{Rom}`, `{ImagePath}` …)?
+/// Does a template word name the game (its file: `{rom}`, `{Rom}`, `{ImagePath}` …, or `{serial}`)?
 pub fn is_rom_word(w: &str) -> bool {
     [
         "{rom}",
@@ -223,6 +223,7 @@ pub fn is_rom_word(w: &str) -> bool {
         "{Rom}",
         "{RomDir}",
         "{RomName}",
+        "{serial}",
     ]
     .iter()
     .any(|t| w.contains(t))

@@ -383,7 +383,28 @@ fn wiiu_problem(dir: &Path) -> Option<String> {
 }
 
 pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
-    (e.platform == "nintendo_wiiu").then(|| wiiu_problem(&e.rom)).flatten()
+    match e.platform.as_str() {
+        "nintendo_wiiu" => wiiu_problem(&e.rom),
+        "sony_vita" if is_dir(&e.rom) => vita_problem(e),
+        _ => None,
+    }
+}
+
+/// Vita3K starts a game folder only when it has installed it: `-r <TITLE_ID>` runs
+/// `<pref path>/ux0/app/<TITLE_ID>`. Any other copy of the folder can't be started from where it is.
+fn vita_problem(e: &EmuRef) -> Option<String> {
+    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_ascii_lowercase());
+    let dir = name(Some(&e.rom));
+    let installed = name(e.rom.parent()).as_deref() == Some("app")
+        && name(e.rom.parent().and_then(Path::parent)).as_deref() == Some("ux0")
+        && e.serial.as_ref().is_some_and(|s| dir.as_deref() == Some(s.to_ascii_lowercase().as_str()));
+    (!installed).then(|| {
+        "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. Install the \
+         game in Vita3K first (from its .vpk, .zip or .pkg), then add Vita3K's ux0/app folder \
+         (~/.local/share/Vita3K/Vita3K/ux0/app unless you moved it) in Settings → Emulation with PlayStation Vita as \
+         its console, and rescan."
+            .to_string()
+    })
 }
 
 /// Why this emulated game's files can't be started by any emulator, in plain words (None: they
@@ -701,7 +722,7 @@ fn fill(word: &str, v: &Vars, fullscreen: bool) -> Result<Option<String>, ()> {
         return Err(());
     }
     let empty = String::new();
-    let tokens: [(&str, &String); 15] = [
+    let tokens: [(&str, &String); 16] = [
         ("{rom}", &v.rom),
         ("{ImagePath}", &v.rom),
         ("{Rom}", &v.rom),
@@ -717,6 +738,7 @@ fn fill(word: &str, v: &Vars, fullscreen: bool) -> Result<Option<String>, ()> {
         ("{Platform}", &v.platform),
         ("{Emulator}", &v.emulator),
         ("{core}", v.core.as_ref().unwrap_or(&empty)),
+        ("{serial}", &v.serial),
     ];
     // One pass over the template word: a value (a ROM path with "{…}" in its name) is never
     // substituted again.
@@ -749,6 +771,7 @@ struct Vars {
     platform: String,
     emulator: String,
     core: Option<String>,
+    serial: String,
 }
 
 /// What goes into one command besides the emulator and profile ([`build`]).
@@ -828,6 +851,7 @@ pub fn build(
         platform: e.platform.clone(),
         emulator: emu.name.clone(),
         core: profile.core.clone(),
+        serial: e.serial.clone().unwrap_or_default(),
     };
     let lv: Vec<options::Level> = levels.iter().map(|(opts, w)| options::Level { options: opts, words: w }).collect();
     let decided: Vec<(options::Switch, bool)> =
