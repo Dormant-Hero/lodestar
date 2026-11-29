@@ -5,7 +5,8 @@
 //! Argument templates are split into words like a shell would (quotes work, nothing is run
 //! through a shell), then each word is filled in:
 //! * `{rom}` the file to start, `{rom_dir}` its folder, `{rom_name}` its name without the
-//!   extension, `{core}` the RetroArch core's full path, `{emu_dir}` the emulator's folder.
+//!   extension, `{serial}` the game's serial / title id, `{core}` the RetroArch core's full path,
+//!   `{emu_dir}` the emulator's folder.
 //!   Playnite's `{ImagePath}`, `{ImageDir}`, `{ImageName}` (with extension), `{ImageNameNoExt}`
 //!   and `{EmuDir}` work too.
 //! * `{args}` marks where extra arguments and switches go (Settings → Emulation, the game's
@@ -361,7 +362,11 @@ static EMULATORS: &[EmulatorDef] = &[
         website: "https://vita3k.org",
         docs_url: None,
         options: NO_OPTS,
-        profiles: &[prof!("default", "Default", ["sony_vita"], &["vpk", "zip"], "{fs}-F {rom}")],
+        profiles: &[
+            prof!("default", "Default", ["sony_vita"], &["vpk", "zip"], "{fs}-F {rom}"),
+            // A game Vita3K has installed (<pref path>/ux0/app/<TITLE_ID>) starts by its title id.
+            prof!("installed", "Installed game", ["sony_vita"], &[], "{args} {fs}-F -r {serial}", folder["eboot.bin"]),
+        ],
         steam: None,
     },
     // ---- Nintendo --------------------------------------------------------------------------
@@ -1400,8 +1405,8 @@ mod tests {
                 for plat in p.platforms {
                     assert!(super::super::platforms::by_id(plat).is_some(), "{}/{}: {plat}", d.id, p.id);
                 }
-                assert!(p.args.contains("{rom") || p.args.contains("{Image"), "{}/{}", d.id, p.id);
-                assert!(crate::launch::split_command(p.args).is_ok(), "{}/{}", d.id, p.id);
+                let words = crate::launch::split_command(p.args).unwrap_or_else(|e| panic!("{}/{}: {e}", d.id, p.id));
+                assert!(words.iter().any(|w| super::super::options::is_rom_word(w)), "{}/{}", d.id, p.id);
                 for e in p.extensions {
                     assert_eq!(*e, e.to_ascii_lowercase(), "{}/{}", d.id, p.id);
                 }

@@ -498,6 +498,71 @@ fn reasons_in_plain_words() {
 }
 
 #[test]
+fn vita3k_starts_installed_vita_folders_by_title_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let emulators =
+        vec![emu("shadps4", "shadps4", bin("/usr/bin/shadps4")), emu("vita3k", "vita3k", bin("/usr/bin/Vita3K"))];
+    let reg = Registry { emulators, config: EmulationConfig::detect_nothing(), home: tmp.path().into() };
+    let game = |dir: &Path| {
+        write_file(&dir.join("eboot.bin"), b"SCE");
+        write_file(&dir.join("sce_sys/param.sfo"), b"PSF");
+        let mut g = Game::blank("Amagami");
+        g.emu = Some(EmuRef {
+            platform: "sony_vita".into(),
+            rom: dir.to_path_buf(),
+            serial: Some("PCSG00291".into()),
+            ..Default::default()
+        });
+        g
+    };
+    let installed = game(&tmp.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291"));
+    let e = installed.emu.as_ref().unwrap();
+    assert_eq!(unplayable(&installed), None);
+    assert_eq!(chosen(&reg, "sony_vita", e.rom.to_str().unwrap()), Some(("vita3k".into(), "installed".into())));
+    let spec = spec_with(&reg, &installed, e, None).unwrap();
+    let LaunchSpec::Command { program, args, .. } = spec else { panic!() };
+    assert_eq!((program.as_str(), args), ("/usr/bin/Vita3K", sv(&["-F", "-r", "PCSG00291"])));
+    // A copy outside Vita3K's ux0/app: Vita3K can't start it from there, so it says what to do.
+    let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
+    let why = unplayable(&copy).unwrap();
+    assert!(why.contains("Install the game in Vita3K first"), "{why}");
+    assert_eq!(spec_with(&reg, &copy, copy.emu.as_ref().unwrap(), None), None);
+    // A .vpk still opens with Vita3K's default profile.
+    let vpk = tmp.path().join("Games/Vita/Amagami.vpk");
+    assert_eq!(chosen(&reg, "sony_vita", vpk.to_str().unwrap()), Some(("vita3k".into(), "default".into())));
+}
+
+#[test]
+fn a_vita_choice_of_the_wrong_vita3k_profile_uses_the_one_that_opens_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut reg = Registry {
+        emulators: vec![emu("vita3k", "vita3k", bin("/usr/bin/Vita3K"))],
+        config: EmulationConfig::detect_nothing(),
+        home: tmp.path().into(),
+    };
+    let installed = tmp.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291");
+    write_file(&installed.join("eboot.bin"), b"SCE");
+    let vpk = tmp.path().join("ROMs/psvita/Some Game.vpk");
+    write_file(&vpk, b"PK");
+    let pick = |reg: &Registry, rom: &Path, game: Option<&str>, folder: Option<&RomFolder>| {
+        choose(reg, "sony_vita", rom, game.map(|_| "vita3k"), game, folder).map(|(e, p)| (e.id, p.id))
+    };
+    let vita3k = |p: &str| Some(("vita3k".to_string(), p.to_string()));
+    // Given an installed folder, Vita3K's .vpk profile would reinstall it over itself.
+    assert_eq!(pick(&reg, &installed, Some("default"), None), vita3k("installed"));
+    let folder = RomFolder { emulator: "vita3k".into(), profile: "default".into(), ..Default::default() };
+    assert_eq!(pick(&reg, &installed, None, Some(&folder)), vita3k("installed"));
+    reg.config.platform_emulator.insert("sony_vita".into(), "vita3k/default".into());
+    assert_eq!(pick(&reg, &installed, None, None), vita3k("installed"));
+    // A .vpk has no title id to start by.
+    reg.config.platform_emulator.insert("sony_vita".into(), "vita3k/installed".into());
+    assert_eq!(pick(&reg, &vpk, None, None), vita3k("default"));
+    assert_eq!(pick(&reg, &vpk, Some("installed"), None), vita3k("default"));
+    // The console's choice itself still reads as saved.
+    assert_eq!(console_pick(&reg, "sony_vita", Some("vita3k/installed")), vita3k("installed"));
+}
+
+#[test]
 fn wiiu_folders_cemu_cannot_open_explain_instead_of_starting() {
     let tmp = tempfile::tempdir().unwrap();
     let cemu = emu("cemu", "cemu", bin("/usr/bin/cemu"));
@@ -762,7 +827,8 @@ fn templates_put_extra_arguments_before_value_flags() {
             let w = crate::launch::split_command(p.args).unwrap();
             let Some(i) = w.iter().position(|x| super::super::options::is_rom_word(x)) else { continue };
             let before = if i > 0 { w[i - 1].trim_start_matches("{fs}").trim_start_matches("{win}") } else { "" };
-            let takes_value = ["-e", "-g", "-L", "-dvd_path", "-rompath", "-conf", "-p", "--system"].contains(&before)
+            let takes_value = ["-e", "-g", "-r", "-L", "-dvd_path", "-rompath", "-conf", "-p", "--system"]
+                .contains(&before)
                 || before.starts_with("--system");
             if takes_value && d.id != "retroarch" && d.id != "ares" {
                 assert!(w.iter().any(|x| x == "{args}"), "{}/{}: {}", d.id, p.id, p.args);

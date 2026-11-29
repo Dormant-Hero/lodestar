@@ -212,7 +212,11 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 }
                 ("nintendo_wiiu", Some(a), Some(g)) => a as u32 == g as u32,
                 _ => match (&a.probe.serial, &g.probe.serial) {
-                    (Some(x), Some(y)) if matches!(a.platform.id, "sony_playstation3" | "sony_playstation4") => x == y,
+                    (Some(x), Some(y))
+                        if matches!(a.platform.id, "sony_playstation3" | "sony_playstation4" | "sony_vita") =>
+                    {
+                        x == y
+                    }
                     _ => names::key(&a.name_src) == names::key(&g.name_src),
                 },
             }
@@ -338,8 +342,9 @@ fn rel(root: &Path, p: &Path) -> String {
 /// Box art next to the ROM (`<stem>.png`) or in ES-DE's downloaded media.
 fn local_art(c: &Candidate, platform: &Platform, media: Option<&Path>) -> Art {
     let mut art = Art::default();
-    // PS4 folders carry their own art: sce_sys/icon0.png, pic1.png (or pic0.png) as the background.
-    if c.folder_game && platform.id == "sony_playstation4" {
+    // PS4 and Vita folders carry their own art: sce_sys/icon0.png, pic1.png (or pic0.png) as the
+    // background.
+    if c.folder_game && matches!(platform.id, "sony_playstation4" | "sony_vita") {
         let sys = c.rom.join("sce_sys");
         let img = |n: &str| Some(sys.join(n)).filter(|p| p.is_file());
         art.icon = img("icon0.png");
@@ -387,8 +392,12 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
             let official = names::has_region_tag(&name_src) || names::switch_title_id(&name_src).is_some();
             let from_file = names::tidy(&name_src, official);
             let name = match (&c.probe.title, c.folder_game) {
-                // PS4 folders are named by serial or by hand: the game's own title is better.
-                (Some(t), true) if names::uninformative(&name_src) || platform.id == "sony_playstation4" => t.clone(),
+                // PS4 and Vita folders are named by serial or by hand: the game's own title is better.
+                (Some(t), true)
+                    if names::uninformative(&name_src) || matches!(platform.id, "sony_playstation4" | "sony_vita") =>
+                {
+                    t.clone()
+                }
                 _ => from_file,
             };
             let region = names::region(&name_src).or_else(|| ident.region.clone());
