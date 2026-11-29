@@ -80,6 +80,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.3" date="2026-11-29" type="stable">
+      <description>
+        <p>PS4 games start again when Lodestar found shadPS4's Qt launcher. PS Vita games installed in Vita3K are
+          listed as PS Vita games instead of PS4 games and start in Vita3K, and a PS Vita game Vita3K hasn't
+          installed yet says how to install it.</p>
+      </description>
+    </release>
     <release version="0.18.2" date="2026-11-28" type="stable">
       <description>
         <p>Lodestar can start when you log in, and from your next update on it keeps the version an update replaced

@@ -1,5 +1,19 @@
 # Lodestar changelog
 
+## 0.18.3 — 29 November 2026
+
+### Fixes
+- **PS4 games start again with shadPS4's Qt launcher.** Newer shadPS4 releases ship the launcher as a program of
+  its own, and when Lodestar found that launcher it started games with a fullscreen option the launcher refused,
+  so nothing started. Lodestar now starts the game through the launcher, which uses its own fullscreen setting.
+  The SDL build of shadPS4 and the Flathub version start as before.
+- **PS Vita games installed in Vita3K are PS Vita games.** Lodestar listed them as PS4 games and offered shadPS4
+  for them. They now show up as PlayStation Vita games and start in Vita3K. Games already in your library as PS4
+  games are corrected the next time Lodestar scans their folder.
+- Vita3K can only start the games it has installed. For a PS Vita game folder Vita3K hasn't installed, Play now
+  says so in plain words: install the game in Vita3K first, then add Vita3K's ux0/app folder in Settings →
+  Emulation with PlayStation Vita as its console.
+
 ## 0.18.2 — 28 November 2026
 
 ### Start at login
