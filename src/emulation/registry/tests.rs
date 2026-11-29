@@ -399,7 +399,7 @@ fn flatpak_command_for_shadps4_and_open() {
     assert_eq!(prog, "flatpak");
     let eboot = game.join("eboot.bin");
     assert_eq!(args[..3], sv(&["run", &format!("--filesystem={}", game.display()), "--command=shadps4"]));
-    assert_eq!(args[3..], sv(&["net.shadps4.shadPS4", "-g", eboot.to_str().unwrap(), "-f", "true"]));
+    assert_eq!(args[3..], sv(&["net.shadps4.shadPS4", "-g", eboot.to_str().unwrap(), "--fullscreen", "true"]));
     // Opening the emulator: its own UI (default command); RetroArch opens its menu.
     assert_eq!(argv(Some(open_spec(&e))), ("flatpak".into(), sv(&["run", "net.shadps4.shadPS4"])));
     assert_eq!(argv(Some(open_spec(&retroarch(&[])))), ("/usr/bin/retroarch".into(), sv(&["--menu"])));
@@ -420,8 +420,8 @@ fn shadps4_qt_launcher_gets_no_fullscreen_flag() {
     };
     // The emulator itself takes -f true|false.
     let sdl = "/a/Shadps4-sdl.AppImage";
-    assert_eq!(args(sdl, true), sv(&["-g", eboot, "-f", "true"]));
-    assert_eq!(args(sdl, false), sv(&["-g", eboot, "-f", "false"]));
+    assert_eq!(args(sdl, true), sv(&["-g", eboot, "--fullscreen", "true"]));
+    assert_eq!(args(sdl, false), sv(&["-g", eboot, "--fullscreen", "false"]));
     // The Qt launcher (also shipped as Shadps4-qt.AppImage) stops at an unknown -f and needs its
     // core named (-d: the default one); it takes fullscreen from its own settings.
     for launcher in ["/a/shadPS4QtLauncher-x86_64.AppImage", "/a/Shadps4-qt.AppImage"] {

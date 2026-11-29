@@ -347,7 +347,7 @@ static EMULATORS: &[EmulatorDef] = &[
             "Default",
             ["sony_playstation4"],
             &["bin"],
-            "{args} -g {rom} {fs}-f {fs}true {win}-f {win}false",
+            "{args} -g {rom} {fs}--fullscreen {fs}true {win}--fullscreen {win}false",
             folder["eboot.bin"]
         )],
         steam: None,
