@@ -1287,12 +1287,13 @@ pub fn flatpak_command(def: &str) -> Option<&'static str> {
 
 /// The argument template for a program of a definition that starts games differently from its
 /// emulator (None: the profiles' own). shadPS4's Qt launcher (`shadPS4QtLauncher…`, its own
-/// AppImage, or `Shadps4-qt…`) opens a game with `-g` but stops at `-f`: it takes fullscreen
-/// from its own settings.
+/// AppImage) stops at `-f` and needs the emulator core named: `-d` (its default core) with the
+/// game in `-g`; it takes fullscreen from its own settings. Older combined builds
+/// (`Shadps4-qt…`) are the emulator itself and keep the profile's `-f`.
 pub fn program_args(def: &str, program: &std::path::Path) -> Option<&'static str> {
     let name = program.file_name()?.to_string_lossy().to_lowercase();
     match def {
-        "shadps4" if name.contains("qtlauncher") || name.starts_with("shadps4-qt") => Some("{args} -g {rom}"),
+        "shadps4" if name.contains("qtlauncher") => Some("{args} -d -g {rom}"),
         _ => None,
     }
 }
