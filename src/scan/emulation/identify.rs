@@ -701,6 +701,21 @@ pub fn wiiu_meta(path: &Path) -> Probe {
     p
 }
 
+/// A PARAM.SFO of a PS Vita app rather than a PS4 one: it names a Vita system version, or its
+/// TITLE_ID is a Vita one (PCSA … PCSH + 5 digits; PCJS / PCAS / PCKS are PS4 first-party).
+pub fn sfo_is_vita(v: &HashMap<String, String>) -> bool {
+    let vita_id = |id: &str| {
+        let b = id.trim().as_bytes();
+        b.len() == 9
+            && b[..3].eq_ignore_ascii_case(b"PCS")
+            && (b'A'..=b'H').contains(&b[3].to_ascii_uppercase())
+            && b[4..].iter().all(u8::is_ascii_digit)
+    };
+    v.contains_key("PSP2_SYSTEM_VER")
+        || v.contains_key("PSP2_DISP_VER")
+        || v.get("TITLE_ID").is_some_and(|id| vita_id(id))
+}
+
 /// PS3 / PSP `PARAM.SFO` file.
 pub fn sfo_file(path: &Path) -> HashMap<String, String> {
     File::open(path).ok().and_then(|f| read_at(&f, 0, 0x4000)).map(|b| sfo_values(&b)).unwrap_or_default()

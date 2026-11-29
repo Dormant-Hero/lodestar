@@ -1259,6 +1259,68 @@ fn ps4_folders_are_one_game_named_from_param_sfo() {
     assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("eboot") || n.eq_ignore_ascii_case("libc")), "{names:?}");
 }
 
+/// A game folder as Vita3K installs it, or as a PS4 dump keeps it: eboot.bin + sce_sys/param.sfo.
+fn sce_folder(dir: &Path, sfo_entries: &[(&str, &str)]) {
+    write_file(&dir.join("eboot.bin"), b"SCE");
+    write_file(&dir.join("sce_sys/param.sfo"), sfo(sfo_entries));
+    write_file(&dir.join("sce_sys/icon0.png"), b"png");
+}
+
+#[test]
+fn vita_folders_are_vita_games_and_ps4_folders_stay_ps4() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Vita3K's installed apps: a retail game known by its title id, a homebrew one by its
+    // PSP2_* system version keys.
+    let app = tmp.path().join("Vita3K/ux0/app");
+    sce_folder(&app.join("PCSG00291"), &[("TITLE", "EbiKore+ Amagami"), ("TITLE_ID", "PCSG00291"), ("CATEGORY", "gd")]);
+    sce_folder(
+        &app.join("VITASHELL"),
+        &[("TITLE", "VitaShell"), ("TITLE_ID", "VITASHELL"), ("CATEGORY", "gd"), ("PSP2_DISP_VER", "00.940")],
+    );
+    // PS4 dumps, a first-party one included (PCJS looks like a Vita id, but isn't one).
+    let ps4 = tmp.path().join("roms/ps4");
+    sce_folder(&ps4.join("CUSA00900"), &[("TITLE", "Bloodborne"), ("TITLE_ID", "CUSA00900"), ("CATEGORY", "gd")]);
+    sce_folder(&ps4.join("PCJS66025"), &[("TITLE", "Gran Turismo"), ("TITLE_ID", "PCJS66025"), ("CATEGORY", "gd")]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let platform = |games: &[ScannedGame], name: &str| {
+        let e = find(games, name).emu.clone().unwrap();
+        (e.platform, e.serial.unwrap_or_default())
+    };
+    let app_folder = RomFolder { platform: "sony_vita".into(), ..folder(&app) };
+    let vita = preview_folder(&c, &app_folder).unwrap();
+    assert_eq!(vita.len(), 2);
+    assert_eq!(platform(&vita, "EbiKore+ Amagami"), ("sony_vita".into(), "PCSG00291".into()));
+    assert_eq!(platform(&vita, "VitaShell"), ("sony_vita".into(), "VITASHELL".into()));
+    let icon = app.join("PCSG00291/sce_sys/icon0.png");
+    assert_eq!(find(&vita, "EbiKore+ Amagami").art.icon.as_deref(), Some(icon.as_path()));
+    let ps4_games = preview_folder(&c, &folder(&ps4)).unwrap();
+    assert_eq!(platform(&ps4_games, "Bloodborne"), ("sony_playstation4".into(), "CUSA00900".into()));
+    assert_eq!(platform(&ps4_games, "Gran Turismo"), ("sony_playstation4".into(), "PCJS66025".into()));
+}
+
+#[test]
+fn a_vita_game_stored_as_ps4_is_vita_after_a_rescan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("ux0/app");
+    sce_folder(&app.join("PCSG00291"), &[("TITLE", "Amagami"), ("TITLE_ID", "PCSG00291"), ("CATEGORY", "gd")]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let now = preview_folder(&c, &RomFolder { platform: "sony_vita".into(), ..folder(&app) }).unwrap();
+    // What 0.18.2 stored for it.
+    let mut old = now.clone();
+    old[0].platform = Some("Sony PlayStation 4".into());
+    let e = old[0].emu.as_mut().unwrap();
+    e.platform = "sony_playstation4".into();
+    e.emulator = "shadps4".into();
+    let mut db = crate::db::Db::open(&tmp.path().join("library.db")).unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let all = db.load_all().unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].platform.as_deref(), Some("Sony PlayStation Vita"));
+    let e = all[0].emu.as_ref().unwrap();
+    assert_eq!((e.platform.as_str(), e.emulator.as_str()), ("sony_vita", ""));
+}
+
 #[test]
 fn ps4_games_with_their_update_merged_in_are_games() {
     // A dump with the update merged into the game folder, so sce_sys/param.sfo says

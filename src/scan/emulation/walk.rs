@@ -332,7 +332,7 @@ impl<'a> Walker<'a> {
         self.group(dir, files, plat, console_dir);
     }
 
-    /// PS4 game folders, PS3 disc / HDD folders, Wii U (extracted or NUS) and extracted PSP games.
+    /// PS4 and installed Vita game folders, PS3 disc / HDD folders, Wii U (extracted or NUS) and extracted PSP games.
     fn folder_game(
         &self,
         dir: &Path,
@@ -357,10 +357,11 @@ impl<'a> Walker<'a> {
         if file("eboot.bin").is_some()
             && let Some(sfo) = sce_sfo()
         {
-            // PS4 (shadPS4): <folder>/eboot.bin + sce_sys/param.sfo; updates are CATEGORY "gp"
-            // (often a "-UPDATE" / "-patch" folder next to the game).
-            platform = pick("sony_playstation4")?;
+            // PS4 (shadPS4) or an installed PS Vita app (Vita3K's ux0/app/<TITLE_ID>): both are
+            // <folder>/eboot.bin + sce_sys/param.sfo; updates are CATEGORY "gp" (often a
+            // "-UPDATE" / "-patch" folder next to the game).
             let v = identify::sfo_file(&sfo);
+            platform = pick(if identify::sfo_is_vita(&v) { "sony_vita" } else { "sony_playstation4" })?;
             probe.serial = v.get("TITLE_ID").cloned().filter(|s| !s.trim().is_empty());
             probe.title = v.get("TITLE").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
             let lower = file_name(dir).to_ascii_lowercase();
