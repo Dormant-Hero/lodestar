@@ -432,6 +432,20 @@ fn opens(profile: &Profile, rom: &Path, platform_folder_games: bool) -> Option<u
     None
 }
 
+/// Can the profile start this kind of game at all: a folder game needs a profile that starts
+/// folders, a file one that opens files (not one that only starts installed folders). An unknown
+/// ROM (none given) fits any.
+pub fn opens_kind(profile: &Profile, platform: &str, rom: &Path) -> bool {
+    if rom.as_os_str().is_empty() {
+        return true;
+    }
+    if is_dir(rom) {
+        platform_has_folder_games(platform) || !profile.folder_launch.is_empty()
+    } else {
+        profile.folder_launch.is_empty() || !profile.extensions.is_empty()
+    }
+}
+
 fn platform_has_folder_games(platform: &str) -> bool {
     super::platforms::by_id(platform).is_some_and(|p| p.folder_games)
 }
@@ -514,11 +528,17 @@ pub fn choose(
 /// The profile a choice of one emulator stands for (`profs`: its profiles): the one it names
 /// while that is still there, else the emulator's best one for the console (a choice saved
 /// without a profile, or one whose profile went: a RetroArch core uninstalled, a profile
-/// deleted). None: the emulator runs nothing of the console.
+/// deleted). A named profile that can't start this kind of game ([`opens_kind`]: Vita3K's
+/// .vpk one for an installed game folder) gives way to the emulator's best one when that can.
+/// None: the emulator runs nothing of the console.
 pub fn picked_profile<'a>(profs: &'a [Profile], id: Option<&str>, platform: &str, rom: &Path) -> Option<&'a Profile> {
     let fg = platform_has_folder_games(platform);
-    id.and_then(|id| profs.iter().find(|p| p.id == id))
-        .or_else(|| profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9)))
+    let best = profs.iter().filter(|p| p.supports(platform)).min_by_key(|p| opens(p, rom, fg).unwrap_or(9));
+    match id.and_then(|id| profs.iter().find(|p| p.id == id)) {
+        Some(p) if !opens_kind(p, platform, rom) => best.filter(|b| opens_kind(b, platform, rom)).or(Some(p)),
+        Some(p) => Some(p),
+        None => best,
+    }
 }
 
 /// The (emulator, profile) a console's saved choice (`platform_emulator`: "<emulator>/<profile>"

@@ -507,6 +507,36 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
 }
 
 #[test]
+fn a_vita_choice_of_the_wrong_vita3k_profile_uses_the_one_that_opens_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut reg = Registry {
+        emulators: vec![emu("vita3k", "vita3k", bin("/usr/bin/Vita3K"))],
+        config: EmulationConfig::detect_nothing(),
+        home: tmp.path().into(),
+    };
+    let installed = tmp.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291");
+    write_file(&installed.join("eboot.bin"), b"SCE");
+    let vpk = tmp.path().join("ROMs/psvita/Some Game.vpk");
+    write_file(&vpk, b"PK");
+    let pick = |reg: &Registry, rom: &Path, game: Option<&str>, folder: Option<&RomFolder>| {
+        choose(reg, "sony_vita", rom, game.map(|_| "vita3k"), game, folder).map(|(e, p)| (e.id, p.id))
+    };
+    let vita3k = |p: &str| Some(("vita3k".to_string(), p.to_string()));
+    // Given an installed folder, Vita3K's .vpk profile would reinstall it over itself.
+    assert_eq!(pick(&reg, &installed, Some("default"), None), vita3k("installed"));
+    let folder = RomFolder { emulator: "vita3k".into(), profile: "default".into(), ..Default::default() };
+    assert_eq!(pick(&reg, &installed, None, Some(&folder)), vita3k("installed"));
+    reg.config.platform_emulator.insert("sony_vita".into(), "vita3k/default".into());
+    assert_eq!(pick(&reg, &installed, None, None), vita3k("installed"));
+    // A .vpk has no title id to start by.
+    reg.config.platform_emulator.insert("sony_vita".into(), "vita3k/installed".into());
+    assert_eq!(pick(&reg, &vpk, None, None), vita3k("default"));
+    assert_eq!(pick(&reg, &vpk, Some("installed"), None), vita3k("default"));
+    // The console's choice itself still reads as saved.
+    assert_eq!(console_pick(&reg, "sony_vita", Some("vita3k/installed")), vita3k("installed"));
+}
+
+#[test]
 fn wiiu_folders_cemu_cannot_open_explain_instead_of_starting() {
     let tmp = tempfile::tempdir().unwrap();
     let cemu = emu("cemu", "cemu", bin("/usr/bin/cemu"));
