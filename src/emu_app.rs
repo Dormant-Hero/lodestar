@@ -64,19 +64,17 @@ pub fn choice_label(e: &Emulator, p: &Profile) -> String {
     format!("{} — {} · {}", e.name, e.kind_label(), p.name)
 }
 
-/// Every emulator + profile that runs `platform`, the user's own included, in the order found
-/// (none marked current). Copies of one emulator (an old AppImage kept next to the new one)
-/// would read the same: they say their folder instead ("RPCS3 — RPCS3_old · Default").
-pub fn platform_choices(reg: &Registry, platform: &str) -> Vec<PlayWith> {
-    choices_of(reg, platform, |_| true)
-}
-
-/// [`platform_choices`] of the emulators `keep` lets through.
-fn choices_of(reg: &Registry, platform: &str, keep: impl Fn(&Emulator) -> bool) -> Vec<PlayWith> {
+/// Every emulator + profile that runs `platform` and that `keep` lets through, the user's own
+/// included, in the order found (none marked current). Copies of one emulator (an old AppImage
+/// kept next to the new one) would read the same: they say their folder instead ("RPCS3 —
+/// RPCS3_old · Default").
+fn choices_of(reg: &Registry, platform: &str, keep: impl Fn(&Emulator, &Profile) -> bool) -> Vec<PlayWith> {
     let mut found: Vec<(&Emulator, Profile)> = vec![];
-    for emu in reg.emulators.iter().filter(|e| keep(e)) {
-        for p in crate::emulation::detect::profiles(emu, &reg.config).into_iter().filter(|p| p.supports(platform)) {
-            found.push((emu, p));
+    for emu in &reg.emulators {
+        for p in crate::emulation::detect::profiles(emu, &reg.config) {
+            if p.supports(platform) && keep(emu, &p) {
+                found.push((emu, p));
+            }
         }
     }
     let labels: Vec<String> = found.iter().map(|(emu, p)| choice_label(emu, p)).collect();
@@ -168,8 +166,9 @@ pub fn main_copies(reg: &Registry) -> BTreeSet<String> {
     group(&reg.emulators, &used).into_iter().map(|g| reg.emulators[g.main].id.clone()).collect()
 }
 
-/// The emulators + profiles that can start this game, the one Play uses now first marked.
-/// Empty for other games, and when there is nothing to choose between (one way only).
+/// The emulators + profiles that can start this game (of its console, and able to open its
+/// kind of files: [`registry::opens_kind`]), the one Play uses now first marked. Empty for
+/// other games, and when there is nothing to choose between (one way only).
 pub fn choices(reg: &Registry, g: &Game) -> Vec<PlayWith> {
     let Some(e) = g.emu.as_ref() else { return vec![] };
     if registry::unplayable_ref(e).is_some() {
@@ -181,7 +180,7 @@ pub fn choices(reg: &Registry, g: &Game) -> Vec<PlayWith> {
         Some(_) => None,
         None => registry::choose_for(reg, Some(g), e),
     };
-    let mut out = platform_choices(reg, &e.platform);
+    let mut out = choices_of(reg, &e.platform, |_, p| registry::opens_kind(p, &e.platform, &e.rom));
     for c in &mut out {
         c.current = now.as_ref().is_some_and(|(x, q)| x.id == c.emulator && q.id == c.profile);
     }
@@ -229,7 +228,7 @@ pub fn console_automatic(reg: &Registry, platform: &str) -> Option<Emulator> {
 /// with the automatic one.
 pub fn console_lines(reg: &Registry, platform: &str, saved: Option<&str>) -> Vec<PlayWith> {
     let main = main_copies(reg);
-    let mut lines = choices_of(reg, platform, |e| main.contains(&e.id));
+    let mut lines = choices_of(reg, platform, |e, _| main.contains(&e.id));
     let Some((e, p)) = registry::console_pick(reg, platform, saved) else { return lines };
     match lines.iter_mut().find(|l| l.emulator == e && l.profile == p) {
         Some(l) => l.current = true,
@@ -676,6 +675,42 @@ pub(crate) mod tests {
         assert!(c[0].current && !c[1].current);
         // Not emulated: nothing.
         assert!(choices(&reg, &Game::blank("x")).is_empty());
+    }
+
+    #[test]
+    fn play_with_offers_only_the_profiles_that_open_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let vita3k = |id: &str, path: &str| {
+            let mut e = emu(id, InstallKind::AppImage { path: path.into() });
+            (e.def, e.name) = ("vita3k".into(), "Vita3K".into());
+            e
+        };
+        let reg = Registry {
+            emulators: vec![
+                vita3k("vita3k", "/e/Vita3K/Vita3K.AppImage"),
+                vita3k("vita3k-2", "/e/Old/Vita3K.AppImage"),
+            ],
+            config: crate::config::EmulationConfig::detect_nothing(),
+            home: dir.path().into(),
+        };
+        let installed = dir.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291");
+        crate::test_support::write_file(&installed.join("eboot.bin"), b"SCE");
+        let vpk = dir.path().join("ROMs/psvita/Some Game.vpk");
+        crate::test_support::write_file(&vpk, b"PK");
+        let mut g = Game::blank("Amagami");
+        let profiles = |g: &Game| -> Vec<(String, String)> {
+            choices(&reg, g).into_iter().map(|c| (c.emulator, c.profile)).collect()
+        };
+        let both = |p: &str| [("vita3k".to_string(), p.to_string()), ("vita3k-2".to_string(), p.to_string())];
+        g.emu = Some(EmuRef {
+            platform: "sony_vita".into(),
+            rom: installed,
+            serial: Some("PCSG00291".into()),
+            ..Default::default()
+        });
+        assert_eq!(profiles(&g), both("installed"));
+        g.emu = Some(EmuRef { platform: "sony_vita".into(), rom: vpk, ..Default::default() });
+        assert_eq!(profiles(&g), both("default"));
     }
 
     #[test]
