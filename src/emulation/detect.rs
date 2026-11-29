@@ -1345,6 +1345,7 @@ pub fn find_core<'a>(cores: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
 pub fn profiles(e: &Emulator, cfg: &EmulationConfig) -> Vec<Profile> {
     let mut out: Vec<Profile> = vec![];
     if let Some(def) = e.definition() {
+        let program_args = e.program_path().and_then(|p| defs::program_args(def.id, p));
         for p in def.profiles {
             let core = match p.core {
                 Some(c) => match find_core(&e.cores, c) {
@@ -1358,7 +1359,7 @@ pub fn profiles(e: &Emulator, cfg: &EmulationConfig) -> Vec<Profile> {
                 name: p.name.to_string(),
                 platforms: p.platforms.iter().map(|s| s.to_string()).collect(),
                 extensions: p.extensions.iter().map(|s| s.to_string()).collect(),
-                args: p.args.to_string(),
+                args: program_args.unwrap_or(p.args).to_string(),
                 core,
                 folder_launch: p.folder_launch.iter().map(|s| s.to_string()).collect(),
                 custom: false,

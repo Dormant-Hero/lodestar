@@ -406,6 +406,30 @@ fn flatpak_command_for_shadps4_and_open() {
 }
 
 #[test]
+fn shadps4_qt_launcher_gets_no_fullscreen_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path().join("CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let eboot = game.join("eboot.bin");
+    let eboot = eboot.to_str().unwrap();
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let args = |program: &str, fullscreen: bool| {
+        let reg = reg_of(vec![emu("shadps4", "shadps4", InstallKind::AppImage { path: program.into() })]);
+        let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+        argv(build_spec_opts(&reg, &e, &p, &r, fullscreen)).1
+    };
+    // The emulator itself takes -f true|false.
+    let sdl = "/a/Shadps4-sdl.AppImage";
+    assert_eq!(args(sdl, true), sv(&["-g", eboot, "-f", "true"]));
+    assert_eq!(args(sdl, false), sv(&["-g", eboot, "-f", "false"]));
+    // The Qt launcher stops at an unknown -f; it takes fullscreen from its own settings.
+    for launcher in ["/a/shadPS4QtLauncher-x86_64.AppImage", "/a/Shadps4-qt.AppImage"] {
+        assert_eq!(args(launcher, true), sv(&["-g", eboot]), "{launcher}");
+        assert_eq!(args(launcher, false), sv(&["-g", eboot]), "{launcher}");
+    }
+}
+
+#[test]
 fn folder_games_and_cue_tracks() {
     let tmp = tempfile::tempdir().unwrap();
     let reg = reg_of(vec![
