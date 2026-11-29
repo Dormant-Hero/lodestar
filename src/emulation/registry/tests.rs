@@ -406,6 +406,32 @@ fn flatpak_command_for_shadps4_and_open() {
 }
 
 #[test]
+fn shadps4_qt_launcher_gets_no_fullscreen_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path().join("CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let eboot = game.join("eboot.bin");
+    let eboot = eboot.to_str().unwrap();
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let args = |program: &str, fullscreen: bool| {
+        let reg = reg_of(vec![emu("shadps4", "shadps4", InstallKind::AppImage { path: program.into() })]);
+        let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+        argv(build_spec_opts(&reg, &e, &p, &r, fullscreen)).1
+    };
+    // The emulator itself takes -f true|false.
+    let sdl = "/a/Shadps4-sdl.AppImage";
+    assert_eq!(args(sdl, true), sv(&["-g", eboot, "-f", "true"]));
+    assert_eq!(args(sdl, false), sv(&["-g", eboot, "-f", "false"]));
+    // So does an older combined Qt build, which is the emulator itself.
+    assert_eq!(args("/a/Shadps4-qt.AppImage", true), sv(&["-g", eboot, "-f", "true"]));
+    // The Qt launcher stops at an unknown -f and needs its core named (-d: the default one); it
+    // takes fullscreen from its own settings.
+    let launcher = "/a/shadPS4QtLauncher-x86_64.AppImage";
+    assert_eq!(args(launcher, true), sv(&["-d", "-g", eboot]));
+    assert_eq!(args(launcher, false), sv(&["-d", "-g", eboot]));
+}
+
+#[test]
 fn folder_games_and_cue_tracks() {
     let tmp = tempfile::tempdir().unwrap();
     let reg = reg_of(vec![

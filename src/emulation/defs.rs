@@ -1285,6 +1285,19 @@ pub fn flatpak_command(def: &str) -> Option<&'static str> {
     }
 }
 
+/// The argument template for a program of a definition that starts games differently from its
+/// emulator (None: the profiles' own). shadPS4's Qt launcher (`shadPS4QtLauncher…`, its own
+/// AppImage) stops at `-f` and needs the emulator core named: `-d` (its default core) with the
+/// game in `-g`; it takes fullscreen from its own settings. Older combined builds
+/// (`Shadps4-qt…`) are the emulator itself and keep the profile's `-f`.
+pub fn program_args(def: &str, program: &std::path::Path) -> Option<&'static str> {
+    let name = program.file_name()?.to_string_lossy().to_lowercase();
+    match def {
+        "shadps4" if name.contains("qtlauncher") => Some("{args} -d -g {rom}"),
+        _ => None,
+    }
+}
+
 /// Consoles where RetroArch is the usual choice: cartridge-era consoles and old computers, where
 /// its cores are the best-maintained emulators. Everywhere else (PlayStation, GameCube / Wii,
 /// Wii U, Switch, 3DS, DS, PSP, Game Boy family with mGBA, Dreamcast, N64 …) a standalone
