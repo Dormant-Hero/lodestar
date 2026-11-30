@@ -309,27 +309,33 @@ pub fn yuzu_nand(emu: &Emulator, home: &Path) -> Option<PathBuf> {
 /// RPCS3's `dev_flash` for this install: `/dev_flash/` in its `vfs.yml` (`$(EmulatorDir)` =
 /// its folder, or the `$(EmulatorDir)` the file names) when set, else `<folder>/dev_flash`.
 pub fn rpcs3_dev_flash(emu: &Emulator, home: &Path) -> Option<PathBuf> {
-    let root = user_dir(emu, home)?.path;
+    Some(rpcs3_vfs_dir(&user_dir(emu, home)?.path, home, "/dev_flash/", "dev_flash"))
+}
+
+/// The folder RPCS3's `vfs.yml` maps `key` to ("/dev_flash/", "/dev_hdd0/", "/games/"), for the
+/// RPCS3 folder `root` (`$(EmulatorDir)` = that folder, or the `$(EmulatorDir)` the file names);
+/// `<root>/<default>` when the file doesn't set it.
+pub fn rpcs3_vfs_dir(root: &Path, home: &Path, key: &str, default: &str) -> PathBuf {
     for vfs in [root.join("vfs.yml"), root.join("config/vfs.yml")] {
         let Ok(text) = std::fs::read_to_string(&vfs) else { continue };
-        let value = |key: &str| -> Option<String> {
+        let value = |name: &str| -> Option<String> {
             text.lines().find_map(|l| {
                 let (k, v) = l.split_once(": ").or_else(|| l.trim_end().strip_suffix(':').map(|k| (k, "")))?;
-                (k.trim().trim_matches(|c| c == '"' || c == '\'') == key)
+                (k.trim().trim_matches(|c| c == '"' || c == '\'') == name)
                     .then(|| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
             })
         };
         let emu_dir =
             value("$(EmulatorDir)").filter(|v| !v.is_empty()).unwrap_or_else(|| format!("{}/", root.display()));
-        if let Some(v) = value("/dev_flash/").filter(|v| !v.is_empty()) {
+        if let Some(v) = value(key).filter(|v| !v.is_empty()) {
             let v = v.replace("$(EmulatorDir)", &emu_dir);
             let p = super::detect::expand_home(&v, home);
             if p.is_absolute() {
-                return Some(PathBuf::from(p.to_string_lossy().trim_end_matches('/').to_string()));
+                return PathBuf::from(p.to_string_lossy().trim_end_matches('/').to_string());
             }
         }
     }
-    Some(root.join("dev_flash"))
+    root.join(default)
 }
 
 /// BIOS / firmware files an emulator's own settings point at (melonDS `BIOS9Path` …, xemu
