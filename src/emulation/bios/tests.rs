@@ -683,3 +683,18 @@ fn a_games_drives_emulation_bios_folder_is_found_last() {
     assert_eq!(st.targets[0].missing, vec![docs.join("d.bin")]);
     super::super::roots::set_test_drives(vec![]);
 }
+
+/// Vita3K's firmware is its installed `vs0`, also when its config.yml moved its files elsewhere
+/// (`pref-path`).
+#[test]
+fn vita_firmware_follows_vita3ks_pref_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let moved = tmp.path().join("Vita files");
+    write_file(&home.join(".config/Vita3K/config.yml"), format!("pref-path: {}/\n", moved.display()));
+    std::fs::create_dir_all(moved.join("vs0/vsh")).unwrap();
+    let r = reg(&home, vec![program_emu("vita3k", "vita3k", &tmp.path().join("bin/Vita3K"))], vec![]);
+    let st = check(&r, "sony_vita");
+    let fw = st.files.iter().find(|(b, _, _)| b.file == "PSVUPDAT.PUP").unwrap();
+    assert_eq!((fw.1, fw.2.clone()), (BiosState::Ok, Some(moved.join("vs0"))));
+}

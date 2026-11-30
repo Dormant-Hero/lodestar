@@ -345,3 +345,14 @@ fn an_emulators_own_folders_are_remembered_only_with_games() {
     assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
     assert!(!paths().contains(&rpcs3.join("dev_hdd0/game")));
 }
+
+/// Vita3K not found (or not installed yet): its usual config.yml still says where its files are.
+#[test]
+fn vita3k_usual_settings_move_its_installed_games_without_it_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_path_buf();
+    write_file(&home.join(".config/Vita3K/config.yml"), "pref-path: ~/Vita files/\n");
+    let dirs = roots::installed_dirs(&ctx(&home, Path::new(""), true), &[]);
+    let vita: Vec<&PathBuf> = dirs.iter().filter(|(_, plat, _)| *plat == "sony_vita").map(|(p, _, _)| p).collect();
+    assert_eq!(vita, [&home.join("Vita files/ux0/app")]);
+}
