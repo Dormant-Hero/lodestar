@@ -1086,6 +1086,29 @@ fn shadps4s_version_is_offered_only_when_there_is_a_choice() {
 }
 
 #[test]
+fn a_long_version_name_does_not_widen_the_picker() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let l = shadps4_launcher();
+    let width = |st: &mut AppState, pick: &str| {
+        let mut w = 0.0;
+        let mut value = pick.to_string();
+        frame(st, |ui, _| {
+            w = ui
+                .scope(|ui| versions::combo(ui, "w", &l, "Launcher's choice (v0.21.0)", &mut value))
+                .response
+                .rect
+                .width();
+        });
+        w
+    };
+    let short = width(&mut st, "");
+    // A gone pick named after its folder: "v0.19.0 - 2026-01-01 (not found)".
+    let gone = "/home/me/.local/share/shadPS4QtLauncher/versions/v0.19.0 - 2026-01-01/Shadps4-sdl.AppImage";
+    assert_eq!(width(&mut st, gone), short);
+}
+
+#[test]
 fn shadps4s_start_options_and_edit_section_draw_its_versions() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());

@@ -7,6 +7,10 @@ use super::Pal;
 use crate::emulation::shadps4::Launcher;
 use egui::{RichText, Ui};
 
+/// The picker's width: a long name ("v0.19.0 - 2026-01-01 (not found)") is cut short, not
+/// widening the window.
+const WIDTH: f32 = 220.0;
+
 /// Is there anything to pick (or a pick to undo)?
 pub(crate) fn shown(l: &Launcher, value: &str) -> bool {
     l.usable().count() >= 2 || !value.trim().is_empty()
@@ -30,17 +34,21 @@ pub(crate) fn combo(
         _ => l.name_of(&picked),
     };
     let mut new: Option<String> = None;
-    egui::ComboBox::from_id_salt(("ls_emu_version", salt)).width(220.0).selected_text(selected).show_ui(ui, |ui| {
-        if ui.selectable_label(picked.is_empty(), default).clicked() {
-            new = Some(String::new());
-        }
-        for v in l.usable() {
-            let path = v.path.to_string_lossy();
-            let r = ui.selectable_label(l.find(&picked).is_some_and(|p| p.path == v.path), &v.name);
-            if r.on_hover_text(path.as_ref()).clicked() {
-                new = Some(path.into_owned());
+    ui.scope(|ui| {
+        ui.set_max_width(WIDTH);
+        let combo = egui::ComboBox::from_id_salt(("ls_emu_version", salt)).width(WIDTH).truncate();
+        combo.selected_text(selected).show_ui(ui, |ui| {
+            if ui.selectable_label(picked.is_empty(), default).clicked() {
+                new = Some(String::new());
             }
-        }
+            for v in l.usable() {
+                let path = v.path.to_string_lossy();
+                let r = ui.selectable_label(l.find(&picked).is_some_and(|p| p.path == v.path), &v.name);
+                if r.on_hover_text(path.as_ref()).clicked() {
+                    new = Some(path.into_owned());
+                }
+            }
+        });
     });
     match new {
         Some(n) if n != picked => {
