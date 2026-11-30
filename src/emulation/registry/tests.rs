@@ -520,6 +520,37 @@ fn shadps4_qt_launcher_starts_its_selected_version() {
 }
 
 #[test]
+fn shadps4_versions_get_the_home_of_an_appimage_launcher() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    // The AppImage's portable mode: its runtime gives the launcher this HOME, and the launcher
+    // passes it on to the versions it starts (shadPS4 then keeps its files in
+    // <file>.home/.local/share/shadPS4).
+    let own_home = home.join("Applications/shadPS4QtLauncher-qt.AppImage.home");
+    let data = own_home.join(".local/share/shadPS4QtLauncher");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    launcher_data(&data, &[("v0.21.0", &v21)], &v21);
+    let game = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let env = || {
+        let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app.clone() }, &home)]);
+        let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+        let (program, _, _, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        assert_eq!(program, v21.to_str().unwrap());
+        env
+    };
+    let own = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(env(), [("HOME".to_string(), own(&own_home))]);
+    // A <file>.config folder is its XDG_CONFIG_HOME as well.
+    let own_config = home.join("Applications/shadPS4QtLauncher-qt.AppImage.config");
+    std::fs::create_dir_all(&own_config).unwrap();
+    assert_eq!(env(), [("HOME".to_string(), own(&own_home)), ("XDG_CONFIG_HOME".to_string(), own(&own_config))]);
+}
+
+#[test]
 fn shadps4_version_picked_for_the_emulator_and_for_a_game() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

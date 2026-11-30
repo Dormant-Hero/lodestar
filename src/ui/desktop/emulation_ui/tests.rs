@@ -1057,7 +1057,7 @@ fn shadps4_launcher() -> crate::emulation::shadps4::Launcher {
         v("Pre-release", "Pre-release", true),
         v("v0.20.0", "v0.20.0 - 2026-09-01", false),
     ];
-    Launcher { selected: Some(versions[0].path.clone()), data_dir: data, versions }
+    Launcher { selected: Some(versions[0].path.clone()), data_dir: data, versions, env: vec![] }
 }
 
 #[test]

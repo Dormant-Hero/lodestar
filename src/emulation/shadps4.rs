@@ -60,6 +60,9 @@ pub struct Launcher {
     pub versions: Vec<Version>,
     /// The version selected in the launcher (`versionSelected`), as saved.
     pub selected: Option<PathBuf>,
+    /// What an AppImage's runtime sets for the launcher, and so for the versions it starts:
+    /// `HOME=<file>.home` and `XDG_CONFIG_HOME=<file>.config` when those folders exist.
+    pub env: Vec<(String, String)>,
 }
 
 /// The version to start and the picks that were passed over because their program is gone.
@@ -151,8 +154,24 @@ pub fn launcher_for(emu: &Emulator, home: &Path) -> Option<Launcher> {
         InstallKind::Binary { path } if is_launcher(path, false) => false,
         _ => return None,
     };
-    let l = read(&data_dir(emu, home), flatpak);
+    let mut l = read(&data_dir(emu, home), flatpak);
+    if matches!(emu.kind, InstallKind::AppImage { .. }) {
+        l.env = runtime_env(&super::roots::base(emu, home), home);
+    }
     (!flatpak || !l.versions.is_empty()).then_some(l)
+}
+
+/// The folders an AppImage's runtime gives the program in it (its portable mode), as
+/// environment variables: none when the AppImage uses the usual ones.
+fn runtime_env(b: &super::roots::Base, home: &Path) -> Vec<(String, String)> {
+    let mut env = vec![];
+    if b.home != home {
+        env.push(("HOME".to_string(), b.home.to_string_lossy().into_owned()));
+    }
+    if b.config != b.home.join(".config") {
+        env.push(("XDG_CONFIG_HOME".to_string(), b.config.to_string_lossy().into_owned()));
+    }
+    env
 }
 
 /// The launcher's files detection's cache watches for the shadPS4 installs in `found`.

@@ -964,7 +964,7 @@ pub fn build(
         "" => program_dir(&emu.kind),
         c => Some(PathBuf::from(expand_dirs(c))).filter(|p| !p.as_os_str().is_empty()),
     };
-    let (program, args) = match (&emu.kind, version) {
+    let (program, args, env) = match (&emu.kind, version) {
         // A Flatpak runs every version inside it, as its launcher does: the version then keeps
         // its settings and saves in the Flatpak's folder (`~/.var/app/<id>`).
         (InstallKind::Flatpak { app_id }, _) => {
@@ -983,16 +983,17 @@ pub fn build(
             }
             a.push(app_id.clone());
             a.extend(args);
-            ("flatpak".to_string(), a)
+            ("flatpak".to_string(), a, vec![])
         }
-        // A version shadPS4's launcher keeps: run it directly.
-        (_, Some(v)) => (s(&v.path), args),
+        // A version shadPS4's launcher keeps: run it directly, with the folders the launcher
+        // would give it (an AppImage launcher's own `.home`).
+        (_, Some(v)) => (s(&v.path), args, emu.launcher.as_ref().map(|l| l.env.clone()).unwrap_or_default()),
         // Steam's install without a runtime: its program, as before.
         (InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. }, None) => {
-            (s(path), args)
+            (s(path), args, vec![])
         }
     };
-    Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
+    Ok(LaunchSpec::Command { program, args, cwd, env })
 }
 
 /// The shadPS4 version a launcher install starts `game` with (None: not a launcher, or it has no
