@@ -47,10 +47,14 @@ pub fn is_launcher(path: &Path, appimage: bool) -> bool {
 }
 
 /// What the file name says: `shadPS4QtLauncher…` and the `Shadps4-qt.AppImage` its releases
-/// ship are the launcher, `Shadps4-sdl…` the emulator. None: the name doesn't say.
-fn by_name(path: &Path) -> Option<bool> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
-    if name.contains("qtlauncher") || name.starts_with("shadps4-qt") {
+/// ship are the launcher, `Shadps4-sdl…` the emulator, and a tool named after shadPS4
+/// (`ShadPs4Plus-PkgExtractor…`) neither. None: the name doesn't say.
+pub(super) fn by_name(path: &Path) -> Option<bool> {
+    let file = path.file_name()?.to_string_lossy();
+    let name = file.to_lowercase();
+    if crate::emulation::program_check::tool_word(&file).is_some() {
+        Some(false)
+    } else if name.contains("qtlauncher") || name.starts_with("shadps4-qt") {
         Some(true)
     } else if name.contains("sdl") {
         Some(false)

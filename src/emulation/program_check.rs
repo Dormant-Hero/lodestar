@@ -38,8 +38,7 @@ pub fn mismatch(def: &EmulatorDef, kind: &InstallKind) -> Option<String> {
         InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path,
     };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let words = detect::name_words(&file);
-    if let Some(w) = words.iter().find(|w| TOOL_WORDS.contains(&w.as_str())) {
+    if let Some(w) = tool_word(&file) {
         return Some(format!("“{file}” sounds like a tool (“{w}”), not the emulator"));
     }
     if !is_program(path) {
@@ -50,6 +49,12 @@ pub fn mismatch(def: &EmulatorDef, kind: &InstallKind) -> Option<String> {
         Some(d) => Some(format!("“{file}” looks like {}", d.name)),
         None => Some(format!("Lodestar doesn't know “{file}” as a name of {}", def.name)),
     }
+}
+
+/// The word in a file name that says it is a helper tool ("ShadPs4Plus-PkgExtractor-1.1" →
+/// "extractor"), not an emulator.
+pub fn tool_word(file: &str) -> Option<String> {
+    detect::name_words(file).into_iter().find(|w| TOOL_WORDS.contains(&w.as_str()))
 }
 
 /// The warning shown when a program is picked for `def` ([`mismatch`]).

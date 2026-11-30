@@ -1,4 +1,4 @@
-use super::identify::{contains, holds_launcher};
+use super::identify::{by_name, contains, holds_launcher};
 use super::*;
 use crate::test_support::write_file;
 use std::time::Duration;
@@ -197,6 +197,15 @@ fn which_installs_are_the_launcher() {
     let mut other = emulator(InstallKind::AppImage { path: apps.join("shadPS4QtLauncher-qt.AppImage") });
     other.def = "rpcs3".into();
     assert_eq!(launcher_for(&other, &home), None);
+}
+
+#[test]
+fn a_tools_name_says_it_isnt_the_launcher() {
+    // Never mounted to find out: shadPS4's PKG extractor matches shadPS4's AppImage names.
+    assert_eq!(by_name(Path::new("/a/ShadPs4Plus-PkgExtractor-1.1-linux.AppImage")), Some(false));
+    assert_eq!(by_name(Path::new("/a/shadPS4-installer.AppImage")), Some(false));
+    assert_eq!(by_name(Path::new("/a/shadPS4QtLauncher-qt.AppImage")), Some(true));
+    assert_eq!(by_name(Path::new("/a/shadPS4.AppImage")), None);
 }
 
 #[test]

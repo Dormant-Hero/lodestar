@@ -768,6 +768,8 @@ fn find_app_files(
     }
     menu.append(&mut out);
     let mut out = menu;
+    // A helper named after an emulator (ShadPs4Plus-PkgExtractor… for shadPS4) isn't it.
+    out.retain(|f| f.path.file_name().is_none_or(|n| super::program_check::tool_word(&n.to_string_lossy()).is_none()));
     let mut seen = std::collections::HashSet::new();
     out.retain(|f| seen.insert(f.path.canonicalize().unwrap_or_else(|_| f.path.clone())));
     for f in out.iter_mut().filter(|f| f.blocked) {

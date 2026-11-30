@@ -745,6 +745,22 @@ fn shadps4s_launcher_and_the_versions_it_downloads_are_seen() {
 }
 
 #[test]
+fn a_tool_named_after_an_emulator_is_not_taken_for_it() {
+    let (_t, roots, ctx) = machine();
+    let apps = roots.home.join("Applications");
+    // shadPS4's PKG extractor matches the names of shadPS4's AppImages.
+    write_exe(&apps.join("ShadPs4Plus-PkgExtractor-1.1-linux.AppImage"), b"\x7fELF");
+    write_exe(&apps.join("Shadps4-sdl.AppImage"), b"\x7fELF");
+    invalidate();
+    let found: Vec<PathBuf> = detect_with(&ctx, &roots)
+        .into_iter()
+        .filter(|e| e.def == "shadps4")
+        .filter_map(|e| e.program_path().map(Path::to_path_buf))
+        .collect();
+    assert_eq!(found, [apps.join("Shadps4-sdl.AppImage")]);
+}
+
+#[test]
 fn cores_by_any_name() {
     let cores = vec![PathBuf::from("/c/mgba_libretro.so"), PathBuf::from("/c/mesen-s_libretro.so")];
     assert_eq!(find_core(&cores, "mgba"), Some(&cores[0]));
