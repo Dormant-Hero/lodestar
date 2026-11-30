@@ -1,4 +1,4 @@
-use super::identify::{by_name, contains, holds_launcher};
+use super::identify::{Answers, by_name, contains, holds_launcher};
 use super::*;
 use crate::test_support::write_file;
 use std::time::Duration;
@@ -237,6 +237,38 @@ fn a_flatpak_counts_once_its_launcher_lists_a_version() {
     let l = launcher_for(&e, home).unwrap();
     assert_eq!(l.launchers_choice().map(|v| v.name.as_str()), Some("built-in"));
     assert_eq!(watched(&[e], home), [data.join("versions.json"), data.join("qt_ui.ini"), data.join("versions")]);
+}
+
+#[test]
+fn a_file_is_looked_into_once_not_on_every_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("cache/shadps4-programs.json");
+    let app = tmp.path().join("Applications/shadPS4.AppImage");
+    write_file(&app, b"\x7fELF");
+    let looks = std::cell::Cell::new(0);
+    let ask = |answers: &mut Answers| {
+        answers.answer(&app, &std::fs::metadata(&app).unwrap(), || {
+            looks.set(looks.get() + 1);
+            true
+        })
+    };
+    let mut first = Answers::stored_in(Some(store.clone()));
+    assert!(ask(&mut first) && ask(&mut first));
+    assert_eq!(looks.get(), 1);
+    // The next start of Lodestar remembers it.
+    assert!(ask(&mut Answers::stored_in(Some(store.clone()))));
+    assert_eq!(looks.get(), 1);
+    // The file changed (an update): looked into again.
+    write_file(&app, b"\x7fELF, newer");
+    assert!(ask(&mut Answers::stored_in(Some(store.clone()))));
+    assert_eq!(looks.get(), 2);
+    // A file that is gone is forgotten when an answer is next kept.
+    let other = tmp.path().join("bin/shadps4");
+    write_file(&other, b"\x7fELF");
+    std::fs::remove_file(&app).unwrap();
+    Answers::stored_in(Some(store.clone())).answer(&other, &std::fs::metadata(&other).unwrap(), || false);
+    let kept = std::fs::read_to_string(&store).unwrap();
+    assert!(kept.contains("bin/shadps4") && !kept.contains("shadPS4.AppImage"), "{kept}");
 }
 
 #[test]

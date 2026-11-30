@@ -2,10 +2,10 @@
 //! release files; otherwise a plain program is searched for a message only the launcher has,
 //! and an AppImage's runtime is asked to mount it (`--appimage-mount`, which runs nothing of the
 //! app) to see which program it holds. Answers are kept per file (path, size, modification
-//! time), so each file is looked into once.
+//! time) in Lodestar's cache folder, so each file is looked into once, not on every start.
 
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,8 +19,63 @@ const LAUNCHER_IN_APPIMAGE: &str = "usr/bin/shadPS4QtLauncher";
 /// How long an AppImage gets to say where it is mounted.
 const MOUNT_WAIT: Duration = Duration::from_secs(3);
 
-type Seen = HashMap<PathBuf, (u64, Option<SystemTime>, bool)>;
-static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+/// The file in Lodestar's cache folder that keeps the answers.
+const STORE_FILE: &str = "shadps4-programs.json";
+
+/// What was found out about one file, and the file as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Answer {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    launcher: bool,
+}
+
+/// The answers so far, kept in `file` (when there is one) for the next start of Lodestar.
+#[derive(Debug, Default)]
+pub(super) struct Answers {
+    file: Option<PathBuf>,
+    loaded: bool,
+    seen: Vec<Answer>,
+}
+
+impl Answers {
+    pub(super) fn stored_in(file: Option<PathBuf>) -> Answers {
+        Answers { file, ..Default::default() }
+    }
+
+    /// The answer for `path` (`meta`: its metadata now): the one kept while the file is
+    /// unchanged, else `look`'s, which is then kept.
+    pub(super) fn answer(&mut self, path: &Path, meta: &std::fs::Metadata, look: impl FnOnce() -> bool) -> bool {
+        if !self.loaded {
+            self.loaded = true;
+            let text = self.file.as_ref().and_then(|f| std::fs::read(f).ok());
+            self.seen = text.and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+        }
+        let (len, modified) = (meta.len(), meta.modified().ok());
+        if let Some(a) = self.seen.iter().find(|a| a.path == path && a.len == len && a.modified == modified) {
+            return a.launcher;
+        }
+        let launcher = look();
+        self.seen.retain(|a| a.path != path);
+        self.seen.push(Answer { path: path.to_path_buf(), len, modified, launcher });
+        if let Some(f) = &self.file {
+            self.seen.retain(|a| a.path.exists());
+            let saved = serde_json::to_vec(&self.seen).map_err(std::io::Error::other);
+            if let Err(e) = saved.and_then(|bytes| crate::fsutil::write_atomic(f, &bytes)) {
+                log::warn!("{}: {e}", f.display());
+            }
+        }
+        launcher
+    }
+}
+
+static ANSWERS: Mutex<Option<Answers>> = Mutex::new(None);
+
+/// Where the answers are kept: Lodestar's cache folder (none in tests).
+fn store_file() -> Option<PathBuf> {
+    (!cfg!(test)).then(|| crate::config::Paths::detect().cache_dir.join(STORE_FILE))
+}
 
 /// Is `path` shadPS4's Qt launcher? `appimage`: it is an AppImage.
 pub fn is_launcher(path: &Path, appimage: bool) -> bool {
@@ -31,19 +86,15 @@ pub fn is_launcher(path: &Path, appimage: bool) -> bool {
     if !meta.is_file() {
         return false;
     }
-    let key = (meta.len(), meta.modified().ok());
-    if let Some(&(len, time, v)) = SEEN.lock().as_ref().and_then(|m| m.get(path))
-        && (len, time) == key
-    {
-        return v;
-    }
-    let v = if appimage {
-        is_type2_appimage(path) && holds_launcher(path, MOUNT_WAIT).unwrap_or(false)
-    } else {
-        contains(path, MARKER)
-    };
-    SEEN.lock().get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (key.0, key.1, v));
-    v
+    // Held while looking: two detections at once mount an AppImage once.
+    let mut answers = ANSWERS.lock();
+    answers.get_or_insert_with(|| Answers::stored_in(store_file())).answer(path, &meta, || {
+        if appimage {
+            is_type2_appimage(path) && holds_launcher(path, MOUNT_WAIT).unwrap_or(false)
+        } else {
+            contains(path, MARKER)
+        }
+    })
 }
 
 /// What the file name says: `shadPS4QtLauncher…` and the `Shadps4-qt.AppImage` its releases
