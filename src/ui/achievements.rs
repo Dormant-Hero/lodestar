@@ -3,8 +3,8 @@
 //! pages use, and the theme bindings' summary.
 //!
 //! Screenshot runs can show made-up progress instead (`LODESTAR_FAKE_ACHIEVEMENTS=steam|ra|hint|
-//! loading|none`): only when the run can't go online (`art::net::local_only`), so it can never
-//! show up in real use.
+//! loading|none`, optionally followed by `,many` `,locked` `,norarity` `,long` `,unsynced`): only
+//! when the run can't go online (`art::net::local_only`), so it can never show up in real use.
 
 use crate::achievements::summary::Summary;
 use crate::achievements::{Achievement, Progress, Secret, Service, State};
@@ -175,7 +175,7 @@ pub(crate) fn fake_counts(games: &[Game], kind: &str) -> std::collections::HashM
         (0, 25),
         (17, 20),
     ];
-    if matches!(kind, "none" | "loading" | "hint") {
+    if matches!(fake_parts(kind).0, "none" | "loading" | "hint") {
         return Default::default();
     }
     games
@@ -191,10 +191,25 @@ pub(crate) fn fake_counts(games: &[Game], kind: &str) -> std::collections::HashM
         .collect()
 }
 
-/// Made-up progress for the shown game (`kind`: steam (default), ra, hint, loading, none),
-/// with the game's made-up library count when it has one. Pictures are other games' icons
-/// from the library, so the rows look real.
+/// A fake kind's service part and its extras ("steam,many,long" → "steam", [many, long]).
+fn fake_parts(kind: &str) -> (&str, Vec<&str>) {
+    let mut parts = kind.split(',').map(str::trim);
+    let base = parts.next().unwrap_or_default();
+    (base, parts.collect())
+}
+
+/// A long made-up description (the `long` extra).
+const LONG_TEXT: &str = "Finish the final chapter on the hardest difficulty without using a single healing item, \
+    then return to the first village and speak to every person who helped you along the way before the credits roll.";
+
+/// Made-up progress for the shown game (`kind`: steam (default), ra, hint, loading, none, with
+/// extras: `many` 300 achievements, `locked` none unlocked, `norarity` no shares of players,
+/// `long` long descriptions, `unsynced` the player's progress not known), with the game's
+/// made-up library count when it has one. Pictures are other games' icons from the library, so
+/// the rows look real.
 fn fake(games: &[Game], g: &Game, kind: &str, count: Option<(u32, u32)>) -> Option<State> {
+    let (kind, extras) = fake_parts(kind);
+    let has = |e: &str| extras.contains(&e);
     match kind {
         "none" => return None,
         "loading" => return Some(State::Loading),
@@ -216,16 +231,24 @@ fn fake(games: &[Game], g: &Game, kind: &str, count: Option<(u32, u32)>) -> Opti
         .take(40)
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let (unlocked, total) = count.unwrap_or(if ra { (14, 30) } else { (12, 40) });
+    let (mut unlocked, mut total) = count.unwrap_or(if ra { (14, 30) } else { (12, 40) });
+    if has("many") {
+        total = 300;
+    }
+    if has("locked") || has("unsynced") {
+        unlocked = 0;
+    }
+    unlocked = unlocked.min(total);
     let now = crate::model::now_unix();
     let ages = [0.1, 1.2, 3.4, 6.0, 9.5, 16.0, 40.0, 75.0, 120.0, 200.0, 260.0, 300.0, 330.0, 360.0];
     let list = (0..total)
         .map(|i| {
             let (name, desc) = NAMES[i as usize % NAMES.len()];
+            let desc = if has("long") && i % 3 == 0 { LONG_TEXT } else { desc };
             let name = if i as usize >= NAMES.len() { format!("{name} II") } else { name.to_string() };
             let unlocked_at = (i < unlocked).then(|| now - (ages[i as usize % ages.len()] * 86400.0) as i64);
             let icon = (!pics.is_empty()).then(|| pics[i as usize % pics.len()].clone());
-            let hidden = !ra && (i == 2 || i == 30 || i == 35);
+            let hidden = !ra && matches!(i % 40, 2 | 30 | 35);
             // As the services give it: a hidden one still locked keeps its text apart.
             let secret = (hidden && unlocked_at.is_none())
                 .then(|| Box::new(Secret { name: name.clone(), description: desc.to_string() }));
@@ -238,7 +261,7 @@ fn fake(games: &[Game], g: &Game, kind: &str, count: Option<(u32, u32)>) -> Opti
                 unlocked_at,
                 hardcore: ra && i % 3 != 1,
                 hidden,
-                rarity: Some(((i * 37) % 90 + 2) as f32),
+                rarity: (!has("norarity")).then_some(((i * 37) % 90 + 2) as f32),
                 secret,
             }
         })
@@ -253,8 +276,12 @@ fn fake(games: &[Game], g: &Game, kind: &str, count: Option<(u32, u32)>) -> Opti
         } else {
             "https://steamcommunity.com/stats/1/achievements".into()
         }),
-        note: ra.then(|| "Matched by title — your ROM version may not be supported".into()),
-        synced: true,
+        note: if has("unsynced") {
+            Some("Play the game once through Steam to sync your progress.".into())
+        } else {
+            ra.then(|| "Matched by title — your ROM version may not be supported".into())
+        },
+        synced: !has("unsynced"),
         probable: false,
     };
     Some(State::Ready(Arc::new(p)))
@@ -381,5 +408,16 @@ mod tests {
         assert!(p.list.iter().any(|a| a.hidden && a.unlocked_at.is_none()));
         assert!(matches!(fake(&[], &g, "hint", None), Some(State::Hint(_))));
         assert_eq!(fake(&[], &g, "none", None), None);
+        // Extras for the full list's screenshots.
+        let Some(State::Ready(p)) = fake(&[], &g, "steam, many, locked, norarity, long", Some((6, 53))) else {
+            panic!("extras")
+        };
+        assert_eq!((p.unlocked, p.total, p.list.len()), (0, 300, 300));
+        assert!(p.list.iter().all(|a| a.unlocked_at.is_none() && a.rarity.is_none()));
+        assert!(p.list.iter().any(|a| a.description == LONG_TEXT));
+        assert!(p.list.iter().filter(|a| a.secret.is_some()).count() > 3, "hidden ones all through");
+        let Some(State::Ready(p)) = fake(&[], &g, "steam,unsynced", None) else { panic!("unsynced") };
+        assert!(!p.synced && p.note.is_some() && p.unlocked == 0);
+        assert_eq!(fake_parts("ra,long"), ("ra", vec!["long"]));
     }
 }
