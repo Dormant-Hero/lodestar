@@ -249,8 +249,14 @@ fn emulators_section(out: &mut String, reg: &Registry) {
             let _ = writeln!(out, "  {:<16} cores: {}", "", e.cores.len());
         }
         if let Some(u) = super::roots::user_dir(e, &reg.home) {
-            let there = if u.path.is_dir() { "" } else { ", not created yet" };
-            let _ = writeln!(out, "  {:<16} its files: {} ({}{there})", "", u.path.display(), u.how.label());
+            // Vita3K's files follow the pref-path its settings set.
+            let fs = (e.def == "vita3k").then(|| super::roots::vita3k_fs(e, &reg.home)).flatten();
+            let (path, how) = match fs {
+                Some(p) if p != u.path => (p, "moved in its settings"),
+                _ => (u.path, u.how.label()),
+            };
+            let there = if path.is_dir() { "" } else { ", not created yet" };
+            let _ = writeln!(out, "  {:<16} its files: {} ({how}{there})", "", path.display());
         }
     }
     if reg.emulators.is_empty() {
@@ -440,7 +446,7 @@ fn package_lines(out: &mut String, reg: &Registry, st: &bios::BiosStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulation::registry::tests::{reg_of, sniper, steam_retroarch};
+    use crate::emulation::registry::tests::{emu, reg_of, sniper, steam_retroarch};
     use crate::scan::steam::runtime::{NoRuntime, tool_named};
     use crate::test_support::write_file;
 
@@ -472,6 +478,21 @@ mod tests {
         let rpcs3 = home.join(".config/rpcs3/dev_hdd0/game");
         assert!(out.contains(&format!("{} (RPCS3's installed games)", rpcs3.display())), "{out}");
         assert_eq!(consoles_in(&roots).iter().map(|p| p.id).collect::<Vec<_>>(), ["sony_playstation3"]);
+    }
+
+    #[test]
+    fn vita3ks_files_follow_its_pref_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let moved = tmp.path().join("Vita files");
+        write_file(&home.join(".config/Vita3K/config.yml"), format!("pref-path: {}/\n", moved.display()));
+        std::fs::create_dir_all(&moved).unwrap();
+        let mut reg =
+            reg_of(vec![emu("vita3k", "vita3k", detect::InstallKind::Binary { path: "/usr/bin/Vita3K".into() })]);
+        reg.home = home;
+        let mut out = String::new();
+        emulators_section(&mut out, &reg);
+        assert!(out.contains(&format!("its files: {} (moved in its settings)", moved.display())), "{out}");
     }
 
     #[test]
