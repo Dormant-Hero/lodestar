@@ -15,7 +15,7 @@ pub mod web;
 #[cfg(test)]
 mod tests;
 
-use super::{Achievement, Env, Progress, Request, Service, State};
+use super::{Achievement, Env, Progress, Request, Secret, Service, State};
 use crate::config::{redact, secret};
 use crate::model::{Game, Source};
 use parking_lot::Mutex;
@@ -241,6 +241,7 @@ fn achievement(
 ) -> Achievement {
     let secret = hidden && unlocked_at.is_none();
     Achievement {
+        secret: secret.then(|| Box::new(Secret { name: name.to_string(), description: desc.to_string() })),
         id: id.to_string(),
         name: if secret { HIDDEN_NAME.to_string() } else { name.to_string() },
         description: if secret { String::new() } else { desc.to_string() },

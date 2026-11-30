@@ -14,8 +14,8 @@ pub(super) struct Snap {
     /// Selected row, tab, and the row's value (a setting changed with ← / →).
     menu: Option<(usize, usize, Option<String>)>,
     overlays: usize,
-    /// The achievement list's row, filter and order.
-    achievements: Option<(usize, usize, usize)>,
+    /// The achievement list's row, filter, order and how many hidden ones it shows.
+    achievements: Option<(usize, usize, usize, usize)>,
     home: (usize, Option<usize>, bool, usize, bool),
     details_focus: Option<usize>,
     library_gen: u64,

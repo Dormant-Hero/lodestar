@@ -303,10 +303,14 @@ fn hidden_locked_achievement_keeps_its_secret_but_an_unlocked_one_shows_its_text
     assert_eq!(locked.name, HIDDEN_NAME);
     assert_eq!(locked.description, "");
     assert!(locked.hidden);
+    // Kept apart for a player who asks to see it.
+    let secret = locked.secret.as_deref().expect("its real text, kept apart");
+    assert_eq!((secret.name.as_str(), secret.description.as_str()), ("Secret", "The secret ending."));
     let done = find(&p, "SECRET_DONE");
     assert_eq!(done.name, "Secret Done");
     assert_eq!(done.description, "Found it.");
     assert!(done.hidden);
+    assert_eq!(done.secret, None, "unlocked: nothing to keep apart");
     assert_eq!(find(&p, "FIRST").description, "Do the thing.");
 }
 

@@ -1,7 +1,8 @@
 //! Controller-mode list of every achievement of a game (the game menu's "Achievements"): icon,
 //! name, description, when it was unlocked or "Locked", and how rare it is. LB / RB (or ← / →)
 //! pick All / Unlocked / Locked, Y changes the order (unlock date, rarity, name), LT / RT page
-//! through a long list, B goes back to where it was opened.
+//! through a long list, A shows what a hidden achievement is (and hides it again), B goes back
+//! to where it was opened.
 //!
 //! It reads what the game page already asked for (`ui::achievements::for_game`), so opening it
 //! never looks anything up on its own. Only the rows on screen are laid out and drawn.
@@ -15,6 +16,7 @@ use crate::theme::render::draw::{Button, Hint, button_glyph, cr, fade, gradient_
 use crate::theme::{Fit, TextStyle};
 use crate::ui::achievements as ach;
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Which achievements the list shows.
@@ -117,14 +119,36 @@ pub fn unlocked_line(a: &Achievement) -> String {
     }
 }
 
-/// A row's second right-hand line: how rare it is and, for RetroAchievements, "Hardcore".
-fn detail_line(a: &Achievement, service: Service) -> String {
-    let hardcore = service == Service::RetroAchievements && a.unlocked_at.is_some() && a.hardcore;
-    match (hardcore, a.rarity) {
-        (true, Some(r)) => format!("Hardcore · {}", ach::rarity_label(r)),
-        (true, None) => "Hardcore".into(),
-        (false, Some(r)) => ach::rarity_label(r),
-        (false, None) => String::new(),
+/// A row's second right-hand line: how rare it is, led by "Hardcore" (RetroAchievements) or
+/// "Hidden" (a hidden one shown on request).
+fn detail_line(a: &Achievement, service: Service, revealed: bool) -> String {
+    let lead = if service == Service::RetroAchievements && a.unlocked_at.is_some() && a.hardcore {
+        Some("Hardcore")
+    } else if revealed && can_reveal(a) {
+        Some("Hidden")
+    } else {
+        None
+    };
+    match (lead, a.rarity) {
+        (Some(l), Some(r)) => format!("{l} · {}", ach::rarity_label(r)),
+        (Some(l), None) => l.into(),
+        (None, Some(r)) => ach::rarity_label(r),
+        (None, None) => String::new(),
+    }
+}
+
+/// A hidden achievement still locked whose real text is known: A can show it.
+fn can_reveal(a: &Achievement) -> bool {
+    ach::is_secret(a) && a.secret.as_ref().is_some_and(|s| !s.name.trim().is_empty())
+}
+
+/// The name and description a row shows: a hidden achievement still locked keeps its secret
+/// unless the player asked to see it.
+fn row_text(a: &Achievement, revealed: bool) -> (&str, &str) {
+    match &a.secret {
+        Some(s) if revealed && can_reveal(a) => (s.name.trim(), s.description.trim()),
+        _ if ach::is_secret(a) => (ach::shown_name(a), "Unlock it to find out what it is"),
+        _ => (ach::shown_name(a), ach::shown_description(a)),
     }
 }
 
@@ -144,6 +168,8 @@ pub struct AchievementList {
     scroll_init: bool,
     /// Whole rows on screen last frame (LT / RT page by it).
     page: usize,
+    /// Hidden achievements the player asked to see (ids), for as long as the list is open.
+    revealed: HashSet<String>,
 }
 
 impl AchievementList {
@@ -159,6 +185,7 @@ impl AchievementList {
             scroll: 0.0,
             scroll_init: false,
             page: 6,
+            revealed: HashSet::new(),
         }
     }
 
@@ -185,8 +212,22 @@ impl AchievementList {
         self.progress.as_deref().map_or(&[], |p| p.list.as_slice())
     }
 
+    fn selected(&self) -> Option<&Achievement> {
+        self.rows.get(self.sel).and_then(|&i| self.list().get(i))
+    }
+
     fn selected_id(&self) -> Option<&str> {
-        self.rows.get(self.sel).and_then(|&i| self.list().get(i)).map(|a| a.id.as_str())
+        self.selected().map(|a| a.id.as_str())
+    }
+
+    /// Show the selected hidden achievement, or hide it again.
+    fn toggle_reveal(&mut self) {
+        let Some(id) = self.selected().filter(|a| can_reveal(a)).map(|a| a.id.clone()) else {
+            return;
+        };
+        if !self.revealed.remove(&id) {
+            self.revealed.insert(id);
+        }
     }
 
     /// Sort and filter again; the selection stays on the same achievement when it is still
@@ -235,19 +276,24 @@ impl AchievementList {
                 self.order = self.order.next();
                 self.rebuild(true);
             }
+            Nav::Accept => self.toggle_reveal(),
             _ => {}
         }
         true
     }
 
     /// What the sounds compare before and after a press.
-    pub fn position(&self) -> (usize, usize, usize) {
-        (self.sel, self.filter.index(), self.order as usize)
+    pub fn position(&self) -> (usize, usize, usize, usize) {
+        (self.sel, self.filter.index(), self.order as usize, self.revealed.len())
     }
 
-    /// The help bar's buttons.
+    /// The help bar's buttons: A only on a hidden achievement it can show.
     fn hints(&self) -> Vec<Hint> {
-        vec![Hint::new(Button::B, "Back"), Hint::new(Button::LB, "Filter"), Hint::new(Button::Y, "Sort")]
+        let mut v = vec![Hint::new(Button::B, "Back"), Hint::new(Button::LB, "Filter"), Hint::new(Button::Y, "Sort")];
+        if let Some(a) = self.selected().filter(|a| can_reveal(a)) {
+            v.insert(0, Hint::new(Button::A, if self.revealed.contains(&a.id) { "Hide" } else { "Reveal" }));
+        }
+        v
     }
 
     /// Draw over `screen`; true while something glides. `pointer`: position and click.
@@ -488,7 +534,7 @@ impl AchievementList {
             let shown = (r.bottom().min(list.bottom()) - r.top().max(list.top())) / r.height();
             let mut rp = lp.clone();
             rp.multiply_opacity(shown.clamp(0.0, 1.0));
-            paint_row(&rp, r, look, images, a, pr.service, &m);
+            paint_row(&rp, r, look, images, a, (pr.service, self.revealed.contains(&a.id)), &m);
             if let Some((pos, true)) = pointer
                 && r.contains(pos)
                 && list.contains(pos)
@@ -519,6 +565,10 @@ impl AchievementList {
             p.rect_filled(thumb, cr(track.width() / 2.0), fade(look.text, 0.45));
         }
         if let Some(k) = clicked {
+            // A click selects; on the selected row it does what A does.
+            if k == self.sel {
+                self.toggle_reveal();
+            }
             self.sel = k;
             moving = true;
         }
@@ -557,7 +607,7 @@ fn paint_row(
     look: &Look,
     images: &mut ImageCache,
     a: &Achievement,
-    service: Service,
+    (service, revealed): (Service, bool),
     m: &RowMetrics,
 ) {
     let locked = a.unlocked_at.is_none();
@@ -574,7 +624,7 @@ fn paint_row(
     }
     let right_w = 0.2 * look.sw;
     let when = p.layout_no_wrap(unlocked_line(a), look.medium(0.02), if locked { look.dim } else { look.text });
-    let detail = detail_line(a, service);
+    let detail = detail_line(a, service, revealed);
     let detail = (!detail.is_empty()).then(|| layout_line(p, &detail, look.font(0.017), look.dim, right_w));
     let rx = r.right() - m.pad;
     let rh = when.size().y + detail.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
@@ -588,8 +638,8 @@ fn paint_row(
     let tx = ir.right() + look.h(0.022);
     let tw = (rx - right_w - look.h(0.03) - tx).max(10.0);
     let name_c = if locked { fade(look.text, 0.75) } else { look.text };
-    let name = layout_line(p, ach::shown_name(a), look.medium(0.024), name_c, tw);
-    let text = if ach::is_secret(a) { "Unlock it to find out what it is" } else { ach::shown_description(a) };
+    let (name, text) = row_text(a, revealed);
+    let name = layout_line(p, name, look.medium(0.024), name_c, tw);
     let desc = (!text.is_empty()).then(|| wrapped(p, text, look.font(0.0185), look.dim, tw, 2));
     let th = name.size().y + desc.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
     let ty = r.center().y - th / 2.0;
@@ -742,9 +792,9 @@ mod tests {
         assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false)), "Unlocked 1 Mar 2024");
         let mut hc = a("x", Some(5), Some(0.4), false);
         hc.hardcore = true;
-        assert_eq!(detail_line(&hc, Service::RetroAchievements), "Hardcore · Under 1% of players");
-        assert_eq!(detail_line(&hc, Service::Steam), "Under 1% of players");
-        assert_eq!(detail_line(&a("x", None, None, false), Service::Steam), "");
+        assert_eq!(detail_line(&hc, Service::RetroAchievements, false), "Hardcore · Under 1% of players");
+        assert_eq!(detail_line(&hc, Service::Steam, false), "Under 1% of players");
+        assert_eq!(detail_line(&a("x", None, None, false), Service::Steam, false), "");
     }
 
     fn open(list: Vec<Achievement>) -> AchievementList {
@@ -817,5 +867,58 @@ mod tests {
         assert_eq!(l.rows.len(), 5, "a lookup on its way keeps the list");
         l.update(None);
         assert!(l.rows.is_empty());
+    }
+
+    /// A hidden achievement still locked, as the services give it: its text kept apart.
+    fn secret(id: &str, real: &str) -> Achievement {
+        Achievement {
+            name: "Hidden achievement".into(),
+            description: String::new(),
+            secret: Some(Box::new(crate::achievements::Secret {
+                name: real.into(),
+                description: format!("{real} text"),
+            })),
+            ..a(id, None, Some(12.0), true)
+        }
+    }
+
+    #[test]
+    fn hidden_ones_stay_hidden_until_a_shows_them() {
+        let h = secret("H", "Secret Ending");
+        assert!(can_reveal(&h));
+        assert_eq!(row_text(&h, false), ("Hidden achievement", "Unlock it to find out what it is"));
+        assert_eq!(row_text(&h, true), ("Secret Ending", "Secret Ending text"));
+        assert_eq!(detail_line(&h, Service::Steam, true), "Hidden · 12% of players");
+        assert_eq!(detail_line(&h, Service::Steam, false), "12% of players");
+        // Unlocked: its own text, nothing to reveal.
+        let done = a("D", Some(3), None, true);
+        assert!(!can_reveal(&done));
+        assert_eq!(row_text(&done, true), ("D", "D text"));
+        // A service that didn't give the real text: nothing to show, still the secret.
+        let blank = Achievement { secret: None, ..h.clone() };
+        assert!(!can_reveal(&blank));
+        assert_eq!(row_text(&blank, true).0, "Hidden achievement");
+    }
+
+    #[test]
+    fn a_reveals_the_selected_hidden_one_and_the_help_bar_says_so() {
+        let mut l = open(vec![a("Plain", Some(9), None, false), secret("H", "Secret Ending")]);
+        let first = |l: &AchievementList| l.hints().first().map(|h| (h.button, h.label.clone()));
+        assert_eq!(first(&l).map(|h| h.0), Some(Button::B), "no A on an ordinary one");
+        l.nav(Nav::Accept);
+        assert!(l.revealed.is_empty(), "A on an ordinary one does nothing");
+        l.nav(Nav::Down);
+        assert_eq!(first(&l), Some((Button::A, "Reveal".to_string())));
+        l.nav(Nav::Accept);
+        assert!(l.revealed.contains("H"));
+        assert_eq!(first(&l), Some((Button::A, "Hide".to_string())));
+        // Another order keeps it shown (and its place: it sorts by the name it hides behind).
+        l.nav(Nav::Search);
+        l.nav(Nav::Search);
+        assert_eq!(l.order, Order::Name);
+        assert_eq!(l.selected_id(), Some("H"));
+        assert!(l.revealed.contains("H"));
+        l.nav(Nav::Accept);
+        assert!(l.revealed.is_empty(), "A hides it again");
     }
 }

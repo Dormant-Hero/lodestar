@@ -7,7 +7,7 @@
 //! show up in real use.
 
 use crate::achievements::summary::Summary;
-use crate::achievements::{Achievement, Progress, Service, State};
+use crate::achievements::{Achievement, Progress, Secret, Service, State};
 use crate::app::AppState;
 use crate::model::{Game, GameId};
 use std::sync::Arc;
@@ -225,16 +225,21 @@ fn fake(games: &[Game], g: &Game, kind: &str, count: Option<(u32, u32)>) -> Opti
             let name = if i as usize >= NAMES.len() { format!("{name} II") } else { name.to_string() };
             let unlocked_at = (i < unlocked).then(|| now - (ages[i as usize % ages.len()] * 86400.0) as i64);
             let icon = (!pics.is_empty()).then(|| pics[i as usize % pics.len()].clone());
+            let hidden = !ra && (i == 2 || i == 30 || i == 35);
+            // As the services give it: a hidden one still locked keeps its text apart.
+            let secret = (hidden && unlocked_at.is_none())
+                .then(|| Box::new(Secret { name: name.clone(), description: desc.to_string() }));
             Achievement {
                 id: format!("ACH_{i}"),
-                name,
-                description: desc.to_string(),
+                name: if secret.is_some() { "Hidden achievement".into() } else { name },
+                description: if secret.is_some() { String::new() } else { desc.to_string() },
                 icon: icon.clone(),
                 icon_locked: icon,
                 unlocked_at,
                 hardcore: ra && i % 3 != 1,
-                hidden: !ra && (i == 2 || i == 30 || i == 35),
+                hidden,
                 rarity: Some(((i * 37) % 90 + 2) as f32),
+                secret,
             }
         })
         .collect();

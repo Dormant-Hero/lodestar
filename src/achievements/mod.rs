@@ -64,6 +64,16 @@ pub struct Achievement {
     pub hidden: bool,
     /// Share of players who have it, 0..=100, when known.
     pub rarity: Option<f32>,
+    /// A hidden achievement still locked: its real name and description, kept apart from
+    /// `name` / `description` so only an explicit reveal shows them.
+    pub secret: Option<Box<Secret>>,
+}
+
+/// What a hidden achievement is, for a player who asks to see it before unlocking it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Secret {
+    pub name: String,
+    pub description: String,
 }
 
 /// A game's achievements and the player's progress.

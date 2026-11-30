@@ -89,6 +89,7 @@ pub fn parse(v: &serde_json::Value) -> Option<Progress> {
                     hardcore: hard.is_some(),
                     hidden: false,
                     rarity,
+                    secret: None,
                 },
             ));
         }
