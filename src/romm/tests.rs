@@ -430,6 +430,7 @@ fn root(path: &Path, layout: crate::scan::emulation::roots::Layout, user: bool) 
         folder: user.then(|| crate::config::RomFolder { path: path.to_path_buf(), ..Default::default() }),
         explicit: user,
         how: String::new(),
+        in_emulator: false,
     }
 }
 

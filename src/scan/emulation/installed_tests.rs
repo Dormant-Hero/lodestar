@@ -247,3 +247,54 @@ fn hand_added_emulator_folders_find_games_by_their_content() {
     write_file(&mixed.join("gba/Game (USA).gba"), b"x");
     assert_eq!(names(&preview_folder(&c, &auto(&mixed)).unwrap()), [pair("Game", "nintendo_gameboyadvance")]);
 }
+
+/// An RPCS3 AppImage the user added, kept at `ai`.
+fn with_rpcs3_appimage(c: &mut ScanContext, ai: &Path) {
+    let entry = crate::config::EmulatorEntry {
+        kind: "appimage".into(),
+        path: ai.to_path_buf(),
+        follows: "rpcs3".into(),
+        ..Default::default()
+    };
+    c.emulation.emulators.insert("rpcs3".into(), entry);
+}
+
+/// The games installed into an AppImage's own home folder are found by a scan, and when the
+/// AppImage and its `.home` move, the old folder is forgotten at once (it went with the emulator:
+/// no "is the drive connected?"), and the game keeps its library entry at its new place.
+#[test]
+fn an_emulators_own_folder_moves_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ai = home.join("Applications/rpcs3-v0.0.38-x86_64.AppImage");
+    write_file(&ai, b"\x7fELF");
+    echochrome(&home.join("Applications/rpcs3-v0.0.38-x86_64.AppImage.home/.config/rpcs3/dev_hdd0/game/NPUA80134"));
+    let mut c = ctx(&home, &tmp.path().join("data"), true);
+    with_rpcs3_appimage(&mut c, &ai);
+    let mut db = crate::db::Db::open(&tmp.path().join("library.db")).unwrap();
+    let games = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["echochrome"]);
+    db.merge_scan(&games, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap().remove(0);
+    db.set_favorite(before.id, true).unwrap();
+
+    std::fs::create_dir_all(home.join("AppImages")).unwrap();
+    for name in ["rpcs3-v0.0.38-x86_64.AppImage", "rpcs3-v0.0.38-x86_64.AppImage.home"] {
+        std::fs::rename(home.join("Applications").join(name), home.join("AppImages").join(name)).unwrap();
+    }
+    let moved = home.join("AppImages/rpcs3-v0.0.38-x86_64.AppImage");
+    with_rpcs3_appimage(&mut c, &moved);
+    let games = scan_env(&c, &Env::default()).expect("the old folder went with the emulator");
+    db.merge_scan(&games, &[Source::Emulator]).unwrap();
+    let all = db.load_all().unwrap();
+    assert_eq!(all.len(), 1);
+    let g = &all[0];
+    assert_eq!(g.id, before.id);
+    assert!(g.installed && g.favorite);
+    let game = home.join("AppImages/rpcs3-v0.0.38-x86_64.AppImage.home/.config/rpcs3/dev_hdd0/game");
+    assert_eq!(g.emu.as_ref().unwrap().rom, game.join("NPUA80134"));
+
+    // Deleted along with its games: forgotten too, the game "not installed".
+    std::fs::remove_dir_all(home.join("AppImages")).unwrap();
+    assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
+}
