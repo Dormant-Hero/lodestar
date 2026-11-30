@@ -68,15 +68,16 @@ pub(crate) fn percent_label(p: &Progress) -> String {
 
 /// The name shown: a hidden achievement keeps its secret until it is unlocked.
 pub(crate) fn shown_name(a: &Achievement) -> &str {
-    if masked(a) { "Hidden achievement" } else { &a.name }
+    if is_secret(a) { "Hidden achievement" } else { &a.name }
 }
 
 /// The description shown ("" for a hidden one still locked).
 pub(crate) fn shown_description(a: &Achievement) -> &str {
-    if masked(a) { "" } else { a.description.trim() }
+    if is_secret(a) { "" } else { a.description.trim() }
 }
 
-fn masked(a: &Achievement) -> bool {
+/// A hidden achievement still locked: lists show it as "Hidden achievement".
+pub(crate) fn is_secret(a: &Achievement) -> bool {
     a.hidden && a.unlocked_at.is_none()
 }
 
@@ -85,10 +86,36 @@ fn masked(a: &Achievement) -> bool {
 pub(crate) fn when_line(a: &Achievement) -> String {
     match (a.unlocked_at, a.rarity) {
         (Some(t), _) => crate::model::format_last_played(Some(t)),
-        (None, Some(r)) if r < 1.0 => "Under 1% of players".into(),
-        (None, Some(r)) => format!("{:.0}% of players", r.min(100.0)),
+        (None, Some(r)) => rarity_label(r),
         (None, None) => String::new(),
     }
+}
+
+/// How rare an achievement is: "12% of players", "Under 1% of players".
+pub(crate) fn rarity_label(share: f32) -> String {
+    if share < 1.0 { "Under 1% of players".into() } else { format!("{:.0}% of players", share.min(100.0)) }
+}
+
+/// The game menu's "Achievements" value ("12 of 40"), from what is known already (the game
+/// page's answer, else the library's count); None when nothing says the game has any. Asks
+/// for nothing.
+pub(crate) fn menu_value(st: &AppState, id: GameId) -> Option<String> {
+    if !st.config.achievements.show {
+        return None;
+    }
+    if let Some(kind) = fake_kind() {
+        let g = st.library.get(id)?;
+        let count = st.achievements.summary(id).map(|s| (s.unlocked, s.total));
+        return match fake(&st.library.games, g, &kind, count) {
+            Some(State::Ready(p)) if p.total > 0 => Some(count_line(&p)),
+            _ => None,
+        };
+    }
+    if let Some(State::Ready(p)) = st.achievements.state(id) {
+        return (p.total > 0).then(|| count_line(p));
+    }
+    let (unlocked, total) = st.achievements.counts().get(&id).copied().filter(|&(_, total)| total > 0)?;
+    Some(format!("{} of {total}", unlocked.min(total)))
 }
 
 /// The page link's text.

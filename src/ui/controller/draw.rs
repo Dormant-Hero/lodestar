@@ -230,6 +230,31 @@ impl ControllerUi {
         out.animating
     }
 
+    /// The open achievement list, over everything but the menus. True while it glides.
+    pub(super) fn draw_achievements(
+        &mut self,
+        ui: &egui::Ui,
+        st: &mut AppState,
+        look: &Look,
+        screen: Rect,
+        dt: f32,
+    ) -> bool {
+        let Some(id) = self.achievements.as_ref().map(|l| l.game) else {
+            return false;
+        };
+        let Some(game) = st.library.get(id).cloned() else {
+            self.achievements = None;
+            return false;
+        };
+        let state = crate::ui::achievements::for_game(st, id);
+        let on_top = self.menus.is_empty() && self.sys.menus.is_empty() && self.osk.is_none();
+        let pointer = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked()))).filter(|_| on_top);
+        let Some(list) = self.achievements.as_mut() else {
+            return false;
+        };
+        list.draw(ui, screen, look, &mut st.images, &game, state.as_ref(), dt, pointer)
+    }
+
     pub(super) fn draw_empty(
         &mut self,
         ui: &mut egui::Ui,

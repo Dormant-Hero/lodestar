@@ -156,6 +156,9 @@ impl ControllerUi {
         if !g.art.is_empty() {
             items.push(Item::action("View artwork", Act::ViewArt(id)));
         }
+        if let Some(count) = crate::ui::achievements::menu_value(st, id) {
+            items.push(Item::value("Achievements", count, Act::Achievements(id)));
+        }
         items.push(Item::action(
             if g.favorite { "Remove from favourites" } else { "Add to favourites" },
             Act::ToggleFavorite(id),

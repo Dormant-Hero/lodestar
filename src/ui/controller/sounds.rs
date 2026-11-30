@@ -14,6 +14,8 @@ pub(super) struct Snap {
     /// Selected row, tab, and the row's value (a setting changed with ← / →).
     menu: Option<(usize, usize, Option<String>)>,
     overlays: usize,
+    /// The achievement list's row, filter and order.
+    achievements: Option<(usize, usize, usize)>,
     home: (usize, Option<usize>, bool, usize, bool),
     details_focus: Option<usize>,
     library_gen: u64,
@@ -29,7 +31,11 @@ impl Snap {
             game: ui.game_sel,
             menus: ui.menus.len(),
             menu: ui.menus.last().map(|m| (m.sel, m.tab, m.items.get(m.sel).and_then(|i| i.value.clone()))),
-            overlays: ui.osk.is_some() as usize + ui.viewer.is_some() as usize + ui.sys.menus.len(),
+            overlays: ui.osk.is_some() as usize
+                + ui.viewer.is_some() as usize
+                + ui.achievements.is_some() as usize
+                + ui.sys.menus.len(),
+            achievements: ui.achievements.as_ref().map(|l| l.position()),
             home: (h.row, h.cols.get(h.row).copied(), h.rail_focus, h.rail_sel, h.group.is_some()),
             details_focus: ui.details.as_ref().map(|d| d.focus),
             library_gen: st.library.generation,
@@ -96,6 +102,7 @@ mod tests {
             menus: 0,
             menu: None,
             overlays: 0,
+            achievements: None,
             home: (0, None, false, 0, false),
             details_focus: None,
             library_gen: 1,

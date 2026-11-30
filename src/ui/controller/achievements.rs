@@ -1,0 +1,821 @@
+//! Controller-mode list of every achievement of a game (the game menu's "Achievements"): icon,
+//! name, description, when it was unlocked or "Locked", and how rare it is. LB / RB (or ← / →)
+//! pick All / Unlocked / Locked, Y changes the order (unlock date, rarity, name), LT / RT page
+//! through a long list, B goes back to where it was opened.
+//!
+//! It reads what the game page already asked for (`ui::achievements::for_game`), so opening it
+//! never looks anything up on its own. Only the rows on screen are laid out and drawn.
+
+use super::look::Look;
+use crate::achievements::{Achievement, Progress, Service, State};
+use crate::images::{ImageCache, ImgSize};
+use crate::input::Nav;
+use crate::model::{Game, GameId};
+use crate::theme::render::draw::{Button, Hint, button_glyph, cr, fade, gradient_rect, layout_line, paint_blurred};
+use crate::theme::{Fit, TextStyle};
+use crate::ui::achievements as ach;
+use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
+use std::sync::Arc;
+
+/// Which achievements the list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Unlocked,
+    Locked,
+}
+
+impl Filter {
+    const ALL: [Filter; 3] = [Filter::All, Filter::Unlocked, Filter::Locked];
+
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Unlocked => "Unlocked",
+            Filter::Locked => "Locked",
+        }
+    }
+
+    fn keeps(self, a: &Achievement) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Unlocked => a.unlocked_at.is_some(),
+            Filter::Locked => a.unlocked_at.is_none(),
+        }
+    }
+
+    fn index(self) -> usize {
+        Filter::ALL.iter().position(|f| *f == self).unwrap_or(0)
+    }
+}
+
+/// The list's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    /// Newest unlock first; locked ones after, in the game's own order.
+    #[default]
+    UnlockDate,
+    /// Rarest first; those without a share of players last.
+    Rarity,
+    Name,
+}
+
+impl Order {
+    const ALL: [Order; 3] = [Order::UnlockDate, Order::Rarity, Order::Name];
+
+    fn label(self) -> &'static str {
+        match self {
+            Order::UnlockDate => "Unlock date",
+            Order::Rarity => "Rarity",
+            Order::Name => "Name",
+        }
+    }
+
+    fn next(self) -> Order {
+        let i = Order::ALL.iter().position(|o| *o == self).unwrap_or(0);
+        Order::ALL[(i + 1) % Order::ALL.len()]
+    }
+}
+
+/// Indices into `list` of the achievements `filter` keeps, in `order`. Ties keep the game's own
+/// order. Names sort by what the list shows, so a hidden achievement still locked sorts as
+/// "Hidden achievement" and its place gives nothing away.
+pub fn rows(list: &[Achievement], filter: Filter, order: Order) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..list.len()).filter(|&i| filter.keeps(&list[i])).collect();
+    match order {
+        Order::UnlockDate => {
+            v.sort_by_key(|&i| (list[i].unlocked_at.is_none(), std::cmp::Reverse(list[i].unlocked_at)))
+        }
+        Order::Rarity => v.sort_by(|&a, &b| {
+            let (ra, rb) = (list[a].rarity, list[b].rarity);
+            ra.is_none().cmp(&rb.is_none()).then_with(|| ra.unwrap_or(0.0).total_cmp(&rb.unwrap_or(0.0)))
+        }),
+        Order::Name => v.sort_by_cached_key(|&i| ach::shown_name(&list[i]).to_lowercase()),
+    }
+    v
+}
+
+/// How many achievements each filter keeps: (all, unlocked, locked).
+fn counts(list: &[Achievement]) -> [usize; 3] {
+    let unlocked = list.iter().filter(|a| a.unlocked_at.is_some()).count();
+    [list.len(), unlocked, list.len() - unlocked]
+}
+
+/// A row's first right-hand line: "Unlocked 12 Mar 2026" (just "Unlocked" when the service
+/// didn't say when), or "Locked".
+pub fn unlocked_line(a: &Achievement) -> String {
+    match a.unlocked_at {
+        None => "Locked".into(),
+        Some(t) if t <= 0 => "Unlocked".into(),
+        Some(t) => {
+            let (y, m, d) = crate::model::civil_from_days(t.div_euclid(86400));
+            const MONTHS: [&str; 12] =
+                ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            format!("Unlocked {d} {} {y}", MONTHS[(m as usize).clamp(1, 12) - 1])
+        }
+    }
+}
+
+/// A row's second right-hand line: how rare it is and, for RetroAchievements, "Hardcore".
+fn detail_line(a: &Achievement, service: Service) -> String {
+    let hardcore = service == Service::RetroAchievements && a.unlocked_at.is_some() && a.hardcore;
+    match (hardcore, a.rarity) {
+        (true, Some(r)) => format!("Hardcore · {}", ach::rarity_label(r)),
+        (true, None) => "Hardcore".into(),
+        (false, Some(r)) => ach::rarity_label(r),
+        (false, None) => String::new(),
+    }
+}
+
+/// The open list.
+pub struct AchievementList {
+    pub game: GameId,
+    progress: Option<Arc<Progress>>,
+    filter: Filter,
+    order: Order,
+    /// Indices into `progress.list`, as shown.
+    rows: Vec<usize>,
+    /// Selected row (index into `rows`) and the gliding highlight.
+    sel: usize,
+    sel_anim: f32,
+    /// Scroll (points) of the last frame: the target and the gliding value.
+    scroll: f32,
+    scroll_init: bool,
+    /// Whole rows on screen last frame (LT / RT page by it).
+    page: usize,
+}
+
+impl AchievementList {
+    pub fn new(game: GameId) -> AchievementList {
+        AchievementList {
+            game,
+            progress: None,
+            filter: Filter::All,
+            order: Order::UnlockDate,
+            rows: vec![],
+            sel: 0,
+            sel_anim: 0.0,
+            scroll: 0.0,
+            scroll_init: false,
+            page: 6,
+        }
+    }
+
+    /// The game's answer this frame: a new list replaces the old one, keeping the selected
+    /// achievement when it is still there. A lookup on its way keeps what is shown.
+    pub fn update(&mut self, state: Option<&State>) {
+        let fresh = match state {
+            Some(State::Ready(p)) => Some(p),
+            Some(State::Loading) if self.progress.is_some() => return,
+            _ => None,
+        };
+        let same = match (fresh, &self.progress) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.progress = fresh.cloned();
+            self.rebuild(false);
+        }
+    }
+
+    fn list(&self) -> &[Achievement] {
+        self.progress.as_deref().map_or(&[], |p| p.list.as_slice())
+    }
+
+    fn selected_id(&self) -> Option<&str> {
+        self.rows.get(self.sel).and_then(|&i| self.list().get(i)).map(|a| a.id.as_str())
+    }
+
+    /// Sort and filter again; the selection stays on the same achievement when it is still
+    /// shown, else goes to the top. `snap`: jump there (another filter / order) instead of
+    /// gliding.
+    fn rebuild(&mut self, snap: bool) {
+        let keep = self.selected_id().map(str::to_string);
+        self.rows = rows(self.list(), self.filter, self.order);
+        let list = self.list();
+        self.sel = keep.and_then(|id| self.rows.iter().position(|&i| list[i].id == id)).unwrap_or(0);
+        if snap {
+            self.scroll_init = false;
+            self.sel_anim = self.sel as f32;
+        }
+    }
+
+    fn set_filter(&mut self, f: Filter) {
+        if f != self.filter {
+            self.filter = f;
+            self.rebuild(true);
+        }
+    }
+
+    fn move_sel(&mut self, d: isize) {
+        let n = self.rows.len();
+        if n > 0 {
+            self.sel = self.sel.saturating_add_signed(d).min(n - 1);
+        }
+    }
+
+    /// Handle one press; false when the list closes.
+    pub fn nav(&mut self, nav: Nav) -> bool {
+        let f = self.filter.index();
+        let n = Filter::ALL.len();
+        match nav {
+            Nav::Back | Nav::Menu | Nav::Guide => return false,
+            Nav::Up => self.move_sel(-1),
+            Nav::Down => self.move_sel(1),
+            Nav::JumpUp => self.move_sel(-(self.page.max(1) as isize)),
+            Nav::JumpDown => self.move_sel(self.page.max(1) as isize),
+            Nav::Left => self.set_filter(Filter::ALL[f.saturating_sub(1)]),
+            Nav::Right => self.set_filter(Filter::ALL[(f + 1).min(n - 1)]),
+            Nav::PageUp => self.set_filter(Filter::ALL[(f + n - 1) % n]),
+            Nav::PageDown => self.set_filter(Filter::ALL[(f + 1) % n]),
+            Nav::Search => {
+                self.order = self.order.next();
+                self.rebuild(true);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// What the sounds compare before and after a press.
+    pub fn position(&self) -> (usize, usize, usize) {
+        (self.sel, self.filter.index(), self.order as usize)
+    }
+
+    /// The help bar's buttons.
+    fn hints(&self) -> Vec<Hint> {
+        vec![Hint::new(Button::B, "Back"), Hint::new(Button::LB, "Filter"), Hint::new(Button::Y, "Sort")]
+    }
+
+    /// Draw over `screen`; true while something glides. `pointer`: position and click.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        ui: &egui::Ui,
+        screen: Rect,
+        look: &Look,
+        images: &mut ImageCache,
+        game: &Game,
+        state: Option<&State>,
+        dt: f32,
+        pointer: Option<(egui::Pos2, bool)>,
+    ) -> bool {
+        self.update(state);
+        let p = ui.painter_at(screen);
+        paint_backdrop(&p, screen, look, images, game);
+        let mut animating = false;
+        let tabs_bottom = self.paint_header(&p, screen, look, game, pointer);
+        let list = Rect::from_min_max(
+            pos2(screen.left() + 0.06 * look.sw, tabs_bottom + look.h(0.02)),
+            pos2(screen.right() - 0.06 * look.sw, screen.top() + 0.9 * look.sh),
+        );
+        match &self.progress {
+            Some(_) if self.rows.is_empty() => self.paint_message(&p, list, look, &self.empty_text()),
+            Some(_) => animating |= self.paint_rows(&p, list, look, images, dt, pointer),
+            None => {
+                let text = match state {
+                    Some(State::Loading) => "Looking up achievements…".to_string(),
+                    Some(State::Hint(h)) => h.clone(),
+                    _ => "No achievements for this game".to_string(),
+                };
+                self.paint_message(&p, list, look, &text);
+            }
+        }
+        let hb = Rect::from_min_max(
+            pos2(screen.left() + 0.04 * look.sw, screen.bottom() - 0.075 * look.sh),
+            pos2(screen.right() - 0.045 * look.sw, screen.bottom() - 0.015 * look.sh),
+        );
+        look.paint_screen_hints(&p, hb, &self.hints(), fade(look.text, 0.85));
+        animating
+    }
+
+    /// What an empty filter says.
+    fn empty_text(&self) -> String {
+        let synced = self.progress.as_ref().is_some_and(|p| p.synced);
+        match self.filter {
+            Filter::Unlocked if !synced => "Your progress isn't known yet".into(),
+            Filter::Unlocked => "None unlocked yet".into(),
+            Filter::Locked => "Every achievement is unlocked".into(),
+            Filter::All => "No achievements for this game".into(),
+        }
+    }
+
+    fn paint_message(&self, p: &egui::Painter, list: Rect, look: &Look, text: &str) {
+        let style = TextStyle::default();
+        let g = crate::theme::render::draw::layout(
+            p,
+            text,
+            look.regular.clone(),
+            look.h(0.024) * look.text_scale,
+            look.dim,
+            &style,
+            Some(list.width() * 0.6),
+            Some(4),
+        );
+        p.galley(pos2(list.center().x - g.size().x / 2.0, list.top() + look.h(0.12)), g, look.dim);
+    }
+
+    /// Service, game name and progress on top, then the filter tabs and the order. Returns the
+    /// bottom of the tabs row.
+    fn paint_header(
+        &mut self,
+        p: &egui::Painter,
+        screen: Rect,
+        look: &Look,
+        game: &Game,
+        pointer: Option<(egui::Pos2, bool)>,
+    ) -> f32 {
+        let left = screen.left() + 0.06 * look.sw;
+        let right = screen.right() - 0.06 * look.sw;
+        let top = screen.top() + 0.055 * look.sh;
+        let head = match &self.progress {
+            Some(pr) => format!("ACHIEVEMENTS · {}", pr.service.label().to_uppercase()),
+            None => "ACHIEVEMENTS".into(),
+        };
+        let hg = p.layout_no_wrap(head, look.bold(0.0165), look.dim);
+        let hh = hg.size().y;
+        p.galley(pos2(left, top), hg, look.dim);
+        let progress_w = 0.28 * look.sw;
+        let name =
+            layout_line(p, game.display_name(), look.title(0.046), look.text, right - left - progress_w - look.h(0.05));
+        let name_y = top + hh + look.h(0.006);
+        let name_h = name.size().y;
+        p.galley(pos2(left, name_y), name, look.text);
+
+        if let Some(pr) = self.progress.clone() {
+            // Count and share on the right, the bar under them, a note under that.
+            let count = p.layout_no_wrap(ach::count_line(&pr), look.medium(0.03), look.text);
+            let cy = top + hh * 0.3;
+            let mut x = right;
+            if pr.synced && pr.total > 0 {
+                let pct = p.layout_no_wrap(ach::percent_label(&pr), look.font(0.021), look.dim);
+                x -= pct.size().x;
+                p.galley(pos2(x, cy + count.size().y - pct.size().y - look.h(0.003)), pct, look.dim);
+                x -= look.h(0.016);
+            }
+            let ch = count.size().y;
+            p.galley(pos2(x - count.size().x, cy), count, look.text);
+            let mut y = cy + ch + look.h(0.01);
+            if pr.synced {
+                let bar = Rect::from_min_size(pos2(right - progress_w, y), vec2(progress_w, look.h(0.008)));
+                p.rect_filled(bar, cr(bar.height() / 2.0), fade(look.text, 0.16));
+                let f = ach::fraction(&pr);
+                if f > 0.0 {
+                    let fill = Rect::from_min_size(bar.min, vec2((bar.width() * f).max(bar.height()), bar.height()));
+                    p.rect_filled(fill, cr(bar.height() / 2.0), look.accent);
+                }
+                y += bar.height() + look.h(0.01);
+            }
+            if let Some(line) = ach::hardcore_line(&pr).or_else(|| pr.note.clone()) {
+                let g = layout_line(p, &line, look.font(0.0175), look.dim, progress_w * 1.3);
+                p.galley(pos2(right - g.size().x, y), g, look.dim);
+            }
+        }
+
+        // Tabs: [LB] All 40   Unlocked 12   Locked 28 [RB]          [Y] Sort: Unlock date
+        let ty = name_y + name_h + look.h(0.035);
+        let gh = look.h(0.032);
+        let glyph = |b: Button, x: f32, y: f32| {
+            button_glyph(
+                p,
+                pos2(x, y),
+                gh,
+                b,
+                look.prompts,
+                fade(Color32::WHITE, 0.92),
+                Color32::from_rgb(20, 22, 28),
+                look.medium.clone(),
+            )
+        };
+        let counts = counts(self.list());
+        let tab_font = look.medium(0.024);
+        let row_h = p.layout_no_wrap("Ag".into(), tab_font.clone(), look.text).size().y;
+        let cy = ty + row_h / 2.0;
+        let lb = glyph(Button::LB, left + gh * 0.75, cy);
+        let mut x = left + lb.max(gh * 1.5) + look.h(0.02);
+        let mut clicked = None;
+        for (i, f) in Filter::ALL.iter().enumerate() {
+            let on = *f == self.filter;
+            let c = if on { look.text } else { look.dim };
+            let label =
+                if self.progress.is_some() { format!("{}  {}", f.label(), counts[i]) } else { f.label().into() };
+            let g = p.layout_no_wrap(label, tab_font.clone(), c);
+            let size = g.size();
+            let r = Rect::from_min_size(pos2(x, ty), size);
+            p.galley(r.min, g, c);
+            if on {
+                p.rect_filled(
+                    Rect::from_min_size(pos2(x, ty + size.y + look.h(0.006)), vec2(size.x, look.h(0.004))),
+                    0.0,
+                    look.accent,
+                );
+            }
+            if let Some((pos, true)) = pointer
+                && r.expand(look.h(0.01)).contains(pos)
+            {
+                clicked = Some(*f);
+            }
+            x += size.x + look.h(0.04);
+        }
+        glyph(Button::RB, x - look.h(0.02) + gh * 0.75, cy);
+        let sort = p.layout_no_wrap(format!("Sort: {}", self.order.label()), tab_font, look.dim);
+        let sx = right - sort.size().x;
+        p.galley(pos2(sx, ty), sort, look.dim);
+        glyph(Button::Y, sx - look.h(0.012) - gh / 2.0, cy);
+        if let Some(f) = clicked {
+            self.set_filter(f);
+        }
+        let bottom = ty + row_h + look.h(0.022);
+        p.rect_filled(
+            Rect::from_min_max(pos2(left, bottom - look.h(0.0015)), pos2(right, bottom)),
+            0.0,
+            fade(look.text, 0.1),
+        );
+        bottom
+    }
+
+    /// The rows in `list`: only those on screen are laid out. True while the list glides.
+    fn paint_rows(
+        &mut self,
+        p: &egui::Painter,
+        list: Rect,
+        look: &Look,
+        images: &mut ImageCache,
+        dt: f32,
+        pointer: Option<(egui::Pos2, bool)>,
+    ) -> bool {
+        let Some(pr) = self.progress.clone() else { return false };
+        let m = RowMetrics::new(p, look);
+        let pitch = m.row_h + m.gap;
+        let n = self.rows.len();
+        let avail = list.height();
+        let total = n as f32 * pitch - m.gap;
+        self.page = ((avail / pitch).floor() as usize).max(1);
+        self.sel = self.sel.min(n.saturating_sub(1));
+        // Keep the selected row in the middle where the list allows it.
+        let target = if total <= avail {
+            0.0
+        } else {
+            (self.sel as f32 * pitch + m.row_h / 2.0 - avail / 2.0).clamp(0.0, total - avail)
+        };
+        let mut moving = false;
+        if !self.scroll_init {
+            self.scroll = target;
+            self.sel_anim = self.sel as f32;
+            self.scroll_init = true;
+        }
+        glide(&mut self.scroll, target, dt, 16.0, 0.5, &mut moving);
+        glide(&mut self.sel_anim, self.sel as f32, dt, 18.0, 0.002, &mut moving);
+
+        let lp = p.with_clip_rect(list.expand2(vec2(look.h(0.01), 0.0)));
+        let first = ((self.scroll / pitch).floor().max(0.0) as usize).min(n);
+        let last = (((self.scroll + avail) / pitch).ceil().max(0.0) as usize + 1).min(n);
+        // The selection ring glides between rows.
+        let ring_y = list.top() - self.scroll + self.sel_anim * pitch;
+        let ring = Rect::from_min_size(pos2(list.left(), ring_y), vec2(list.width(), m.row_h));
+        lp.rect_filled(ring, cr(look.h(0.012)), look.surface_alt);
+        let mut clicked = None;
+        for k in first..last {
+            let r = Rect::from_min_size(
+                pos2(list.left(), list.top() - self.scroll + k as f32 * pitch),
+                vec2(list.width(), m.row_h),
+            );
+            let a = &pr.list[self.rows[k]];
+            // A row cut by either edge fades by how much of it is cut.
+            let shown = (r.bottom().min(list.bottom()) - r.top().max(list.top())) / r.height();
+            let mut rp = lp.clone();
+            rp.multiply_opacity(shown.clamp(0.0, 1.0));
+            paint_row(&rp, r, look, images, a, pr.service, &m);
+            if let Some((pos, true)) = pointer
+                && r.contains(pos)
+                && list.contains(pos)
+            {
+                clicked = Some(k);
+            }
+        }
+        lp.rect_stroke(ring, cr(look.h(0.012)), Stroke::new(look.h(0.0035), look.selection), StrokeKind::Inside);
+        // Pictures of the rows just past either edge, so scrolling doesn't show empty tiles.
+        let ahead = self.page.min(8);
+        for k in first.saturating_sub(ahead)..(last + ahead).min(n) {
+            if !(first..last).contains(&k)
+                && let Some(path) = icon_path(&pr.list[self.rows[k]])
+            {
+                images.prefetch(std::path::Path::new(path), ImgSize::Icon);
+            }
+        }
+        if total > avail {
+            // Where in the list this is.
+            let track = Rect::from_min_max(
+                pos2(list.right() + look.h(0.018), list.top()),
+                pos2(list.right() + look.h(0.023), list.bottom()),
+            );
+            p.rect_filled(track, cr(track.width() / 2.0), fade(look.text, 0.08));
+            let h = (avail / total * track.height()).max(look.h(0.03));
+            let y = track.top() + (self.scroll / (total - avail)).clamp(0.0, 1.0) * (track.height() - h);
+            let thumb = Rect::from_min_size(pos2(track.left(), y), vec2(track.width(), h));
+            p.rect_filled(thumb, cr(track.width() / 2.0), fade(look.text, 0.45));
+        }
+        if let Some(k) = clicked {
+            self.sel = k;
+            moving = true;
+        }
+        moving
+    }
+}
+
+/// Sizes of one row, from the look (bigger text makes taller rows).
+struct RowMetrics {
+    row_h: f32,
+    gap: f32,
+    icon: f32,
+    pad: f32,
+}
+
+impl RowMetrics {
+    fn new(p: &egui::Painter, look: &Look) -> RowMetrics {
+        let line = |f: egui::FontId| p.layout_no_wrap("Ag".into(), f, Color32::WHITE).size().y;
+        let text_h = line(look.medium(0.024)) + look.h(0.004) + 2.0 * line(look.font(0.0185));
+        let icon = look.h(0.066);
+        let pad = look.h(0.014);
+        RowMetrics { row_h: icon.max(text_h) + 2.0 * pad, gap: look.h(0.008), icon, pad }
+    }
+}
+
+/// The picture a row shows: the locked one while locked, when the service has one.
+fn icon_path(a: &Achievement) -> Option<&str> {
+    if a.unlocked_at.is_none() { a.icon_locked.as_deref().or(a.icon.as_deref()) } else { a.icon.as_deref() }
+}
+
+/// One achievement in `r`: picture, name and description, and on the right when it was
+/// unlocked (or "Locked") over how rare it is. Locked ones are dimmer.
+fn paint_row(
+    p: &egui::Painter,
+    r: Rect,
+    look: &Look,
+    images: &mut ImageCache,
+    a: &Achievement,
+    service: Service,
+    m: &RowMetrics,
+) {
+    let locked = a.unlocked_at.is_none();
+    let ir = Rect::from_min_size(pos2(r.left() + m.pad, r.center().y - m.icon / 2.0), vec2(m.icon, m.icon));
+    let radius = look.h(0.008);
+    match icon_path(a).and_then(|i| images.get(std::path::Path::new(i), ImgSize::Icon)) {
+        Some(t) => {
+            let tint = if locked { Color32::from_gray(150).gamma_multiply(0.55) } else { Color32::WHITE };
+            crate::theme::render::draw::paint_image(p, ir, &t, Fit::Cover, tint, radius, 0.0);
+        }
+        None => {
+            p.rect_filled(ir, cr(radius), fade(look.text, 0.1));
+        }
+    }
+    let right_w = 0.2 * look.sw;
+    let when = p.layout_no_wrap(unlocked_line(a), look.medium(0.02), if locked { look.dim } else { look.text });
+    let detail = detail_line(a, service);
+    let detail = (!detail.is_empty()).then(|| layout_line(p, &detail, look.font(0.017), look.dim, right_w));
+    let rx = r.right() - m.pad;
+    let rh = when.size().y + detail.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let mut ry = r.center().y - rh / 2.0;
+    p.galley(pos2(rx - when.size().x, ry), when, look.dim);
+    ry += rh - detail.as_ref().map_or(0.0, |g| g.size().y);
+    if let Some(g) = detail {
+        p.galley(pos2(rx - g.size().x, ry), g, look.dim);
+    }
+
+    let tx = ir.right() + look.h(0.022);
+    let tw = (rx - right_w - look.h(0.03) - tx).max(10.0);
+    let name_c = if locked { fade(look.text, 0.75) } else { look.text };
+    let name = layout_line(p, ach::shown_name(a), look.medium(0.024), name_c, tw);
+    let text = if ach::is_secret(a) { "Unlock it to find out what it is" } else { ach::shown_description(a) };
+    let desc = (!text.is_empty()).then(|| wrapped(p, text, look.font(0.0185), look.dim, tw, 2));
+    let th = name.size().y + desc.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let ty = r.center().y - th / 2.0;
+    let name_h = name.size().y;
+    p.galley(pos2(tx, ty), name, name_c);
+    if let Some(g) = desc {
+        let c = if locked { fade(look.dim, 0.8) } else { look.dim };
+        p.galley(pos2(tx, ty + name_h + look.h(0.004)), g, c);
+    }
+}
+
+/// `text` wrapped to `max_rows` lines of `w`, the last one ending in "…" when cut.
+fn wrapped(
+    p: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    c: Color32,
+    w: f32,
+    max_rows: usize,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), font, c, w.max(1.0));
+    job.wrap = egui::text::TextWrapping {
+        max_width: w.max(1.0),
+        max_rows,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    p.layout_job(job)
+}
+
+/// The page behind the list: the game's artwork blurred and darkened, as on its page.
+fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game) {
+    p.rect_filled(screen, 0.0, look.bg);
+    let a = &game.art;
+    if let Some(t) =
+        a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()).and_then(|s| images.get(s, ImgSize::Thumb))
+    {
+        paint_blurred(
+            p,
+            screen,
+            &t,
+            Fit::Cover,
+            fade(Color32::WHITE, 0.3),
+            look.h(0.025),
+            game.edits.background_placement,
+        );
+    }
+    p.rect_filled(screen, 0.0, fade(look.bg, 0.55));
+    gradient_rect(
+        p,
+        Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + 0.35 * look.sh)),
+        0.0,
+        [fade(look.bg, 0.6), fade(look.bg, 0.0)],
+        false,
+    );
+}
+
+/// Move `v` towards `target` (frame-rate independent); `moving` when it isn't there yet.
+fn glide(v: &mut f32, target: f32, dt: f32, rate: f32, close: f32, moving: &mut bool) {
+    let d = target - *v;
+    if d.abs() <= close {
+        *v = target;
+    } else {
+        *v += d * (1.0 - (-dt * rate).exp());
+        *moving = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(id: &str, unlocked: Option<i64>, rarity: Option<f32>, hidden: bool) -> Achievement {
+        Achievement {
+            id: id.into(),
+            name: id.into(),
+            description: format!("{id} text"),
+            unlocked_at: unlocked,
+            rarity,
+            hidden,
+            ..Default::default()
+        }
+    }
+
+    fn names(list: &[Achievement], rows: &[usize]) -> Vec<String> {
+        rows.iter().map(|&i| list[i].id.clone()).collect()
+    }
+
+    fn sample() -> Vec<Achievement> {
+        vec![
+            a("Bravo", Some(200), Some(40.0), false),
+            a("alpha", None, Some(3.5), false),
+            a("Charlie", Some(500), None, false),
+            a("Delta", None, None, false),
+            a("Echo", Some(100), Some(0.5), false),
+        ]
+    }
+
+    #[test]
+    fn filters_keep_what_they_say() {
+        let l = sample();
+        assert_eq!(rows(&l, Filter::All, Order::Name).len(), 5);
+        assert_eq!(names(&l, &rows(&l, Filter::Unlocked, Order::Name)), ["Bravo", "Charlie", "Echo"]);
+        assert_eq!(names(&l, &rows(&l, Filter::Locked, Order::Name)), ["alpha", "Delta"]);
+        assert_eq!(counts(&l), [5, 3, 2]);
+        assert!(rows(&[], Filter::All, Order::Rarity).is_empty());
+    }
+
+    #[test]
+    fn unlock_date_puts_the_newest_first_and_locked_ones_after_in_game_order() {
+        let l = sample();
+        assert_eq!(
+            names(&l, &rows(&l, Filter::All, Order::UnlockDate)),
+            ["Charlie", "Bravo", "Echo", "alpha", "Delta"]
+        );
+        // Unlocked without a known date: after the dated ones, before the locked ones.
+        let mut l2 = l.clone();
+        l2.push(a("Foxtrot", Some(0), None, false));
+        assert_eq!(rows(&l2, Filter::All, Order::UnlockDate)[3], 5);
+    }
+
+    #[test]
+    fn rarity_puts_the_rarest_first_and_unknown_last() {
+        let l = sample();
+        assert_eq!(names(&l, &rows(&l, Filter::All, Order::Rarity)), ["Echo", "alpha", "Bravo", "Charlie", "Delta"]);
+        // Nothing known: the game's own order.
+        let none: Vec<_> = l.iter().map(|x| Achievement { rarity: None, ..x.clone() }).collect();
+        assert_eq!(rows(&none, Filter::All, Order::Rarity), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn names_sort_without_case_and_hidden_ones_by_what_shows() {
+        let mut l = sample();
+        // A locked hidden one whose real name would sort first: it sorts as "Hidden achievement".
+        l.push(a("Aardvark", None, None, true));
+        assert_eq!(
+            names(&l, &rows(&l, Filter::All, Order::Name)),
+            ["alpha", "Bravo", "Charlie", "Delta", "Echo", "Aardvark"]
+        );
+        // Unlocked, it shows (and sorts by) its real name.
+        l[5].unlocked_at = Some(1);
+        assert_eq!(rows(&l, Filter::All, Order::Name)[0], 5);
+    }
+
+    #[test]
+    fn right_hand_lines() {
+        assert_eq!(unlocked_line(&a("x", None, None, false)), "Locked");
+        assert_eq!(unlocked_line(&a("x", Some(0), None, false)), "Unlocked");
+        // 1 March 2024, 12:00 UTC.
+        assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false)), "Unlocked 1 Mar 2024");
+        let mut hc = a("x", Some(5), Some(0.4), false);
+        hc.hardcore = true;
+        assert_eq!(detail_line(&hc, Service::RetroAchievements), "Hardcore · Under 1% of players");
+        assert_eq!(detail_line(&hc, Service::Steam), "Under 1% of players");
+        assert_eq!(detail_line(&a("x", None, None, false), Service::Steam), "");
+    }
+
+    fn open(list: Vec<Achievement>) -> AchievementList {
+        let unlocked = list.iter().filter(|x| x.unlocked_at.is_some()).count() as u32;
+        let p = Progress {
+            service: Service::Steam,
+            unlocked,
+            total: list.len() as u32,
+            list,
+            page_url: None,
+            note: None,
+            synced: true,
+            probable: false,
+        };
+        let mut l = AchievementList::new(1);
+        l.update(Some(&State::Ready(Arc::new(p))));
+        l
+    }
+
+    #[test]
+    fn pad_moves_filters_and_orders() {
+        let mut l = open(sample());
+        assert_eq!(l.selected_id(), Some("Charlie"), "newest unlock first");
+        assert!(l.nav(Nav::Up));
+        assert_eq!(l.sel, 0, "stops at the top");
+        l.nav(Nav::Down);
+        assert_eq!(l.selected_id(), Some("Bravo"));
+        // Another order keeps the selected achievement.
+        l.nav(Nav::Search);
+        assert_eq!((l.order, l.selected_id()), (Order::Rarity, Some("Bravo")));
+        l.nav(Nav::Search);
+        l.nav(Nav::Search);
+        assert_eq!(l.order, Order::UnlockDate, "Y goes round");
+        // Locked only: Bravo isn't there, so the top one is selected.
+        l.nav(Nav::PageDown);
+        l.nav(Nav::PageDown);
+        assert_eq!((l.filter, l.selected_id()), (Filter::Locked, Some("alpha")));
+        l.nav(Nav::PageDown);
+        assert_eq!(l.filter, Filter::All, "the shoulders go round");
+        l.nav(Nav::Left);
+        assert_eq!(l.filter, Filter::All, "the d-pad stops at the ends");
+        l.nav(Nav::Right);
+        assert_eq!(l.filter, Filter::Unlocked);
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 2, "a page down stops at the end");
+        assert!(!l.nav(Nav::Back), "B closes");
+    }
+
+    #[test]
+    fn a_new_answer_keeps_the_selection() {
+        let mut l = open(sample());
+        l.nav(Nav::Down);
+        l.nav(Nav::Down);
+        assert_eq!(l.selected_id(), Some("Echo"));
+        let mut more = sample();
+        more[3].unlocked_at = Some(900);
+        let p = Progress {
+            service: Service::Steam,
+            unlocked: 4,
+            total: 5,
+            list: more,
+            page_url: None,
+            note: None,
+            synced: true,
+            probable: false,
+        };
+        l.update(Some(&State::Ready(Arc::new(p))));
+        assert_eq!(l.selected_id(), Some("Echo"), "Delta unlocked moved above it");
+        l.update(Some(&State::Loading));
+        assert_eq!(l.rows.len(), 5, "a lookup on its way keeps the list");
+        l.update(None);
+        assert!(l.rows.is_empty());
+    }
+}

@@ -384,6 +384,12 @@ impl Hub {
         changed
     }
 
+    /// Tests: `state` for `id`, as if the worker had answered.
+    #[cfg(test)]
+    pub fn set_state(&mut self, id: GameId, state: State) {
+        self.states.insert(id, (state, Instant::now()));
+    }
+
     // ------------------------------------------------------------------ library counts
 
     /// A game's count for the library ("31 / 54"), as the settings allow (None: nothing to
