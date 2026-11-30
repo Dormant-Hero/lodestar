@@ -35,11 +35,15 @@ pub struct EmuSettings {
     /// Extra arguments for every game (placed by the profile's template).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub extra_args: String,
+    /// shadPS4's launcher (the emulator's level only): the version its games start with, by
+    /// its program ("" = the launcher's choice).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub version: String,
 }
 
 impl EmuSettings {
     pub fn is_empty(&self) -> bool {
-        self.options.is_empty() && self.extra_args.trim().is_empty()
+        self.options.is_empty() && self.extra_args.trim().is_empty() && self.version.trim().is_empty()
     }
 }
 

@@ -31,6 +31,9 @@ const LAUNCHER_DIR: &str = "shadPS4QtLauncher";
 /// version, `-g` the game (it takes fullscreen from its own settings and rejects `-f`).
 pub const LAUNCHER_ARGS: &str = "{args} -d -g {rom}";
 
+/// What to tell the user when the launcher has no version Lodestar can start.
+pub const NO_VERSION_HINT: &str = "Download a shadPS4 version in its launcher";
+
 /// One version the launcher lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
@@ -59,6 +62,14 @@ pub struct Launcher {
     pub selected: Option<PathBuf>,
 }
 
+/// The version to start and the picks that were passed over because their program is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice<'a> {
+    pub version: Option<&'a Version>,
+    /// Names of picked versions that were skipped.
+    pub skipped: Vec<String>,
+}
+
 impl Launcher {
     /// The versions whose program is there.
     pub fn usable(&self) -> impl Iterator<Item = &Version> {
@@ -77,6 +88,19 @@ impl Launcher {
         selected.or_else(|| self.usable().next())
     }
 
+    /// The version to start: the first of `picks` (most specific first; "" = no pick at that
+    /// level) whose program is there, else the launcher's choice.
+    pub fn choose(&self, picks: &[&str]) -> Choice<'_> {
+        let mut skipped = vec![];
+        for pick in picks.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            match self.find(pick) {
+                Some(v) if v.present => return Choice { version: Some(v), skipped },
+                _ => skipped.push(self.name_of(pick)),
+            }
+        }
+        Choice { version: self.launchers_choice(), skipped }
+    }
+
     /// A pick's name for the user: the version's own, else its folder's or file's.
     pub fn name_of(&self, pick: &str) -> String {
         if let Some(v) = self.find(pick) {
@@ -91,6 +115,23 @@ impl Launcher {
         let p = Path::new(p);
         if p.is_absolute() { p.to_path_buf() } else { self.data_dir.join("versions").join(p) }
     }
+}
+
+/// The version `emu` starts a game with: the game's pick (Edit → Installation), the emulator's
+/// (Start options), else the launcher's choice. None: `emu` isn't shadPS4's launcher.
+pub fn choice<'a>(
+    emu: &'a Emulator,
+    cfg: &crate::config::EmulationConfig,
+    game: Option<&crate::model::Game>,
+) -> Option<Choice<'a>> {
+    let l = emu.launcher.as_ref()?;
+    let game_pick = game.and_then(|g| g.edits.emulator_version.as_deref()).unwrap_or("");
+    Some(l.choose(&[game_pick, emulator_pick(cfg, &emu.id)]))
+}
+
+/// The version picked for every game of an emulator (its Start options; "" = none).
+pub fn emulator_pick<'a>(cfg: &'a crate::config::EmulationConfig, emu: &str) -> &'a str {
+    cfg.emulator_settings.get(emu).map_or("", |s| s.version.as_str())
 }
 
 /// Where an install of shadPS4's launcher keeps its versions.

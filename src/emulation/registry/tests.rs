@@ -507,6 +507,59 @@ fn shadps4_qt_launcher_starts_its_selected_version() {
 }
 
 #[test]
+fn shadps4_version_picked_for_the_emulator_and_for_a_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = home.join(".local/share/shadPS4QtLauncher");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    let pre = data.join("versions/Pre-release/Shadps4-sdl.AppImage");
+    let old = data.join("versions/v0.20.0 - 2026-09-01/Shadps4-sdl.AppImage");
+    launcher_data(&data, &[("v0.21.0", &v21), ("Pre-release", &pre), ("v0.20.0 (deleted)", &old)], &v21);
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    let rom = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&rom.join("eboot.bin"), b"x");
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: rom.clone(), ..Default::default() };
+    let mut game = Game { emu: Some(r.clone()), ..Game::blank("Bloodborne") };
+    let mut reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app }, &home)]);
+    let program = |reg: &Registry, game: &Game| match spec_with(reg, game, &r, Some(true)) {
+        Some(LaunchSpec::Command { program, .. }) => program,
+        other => panic!("{other:?}"),
+    };
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(program(&reg, &game), s(&v21));
+    // Picked in shadPS4's Start options: every game.
+    reg.config.emulator_settings.entry("shadps4".into()).or_default().version = s(&pre);
+    assert_eq!(program(&reg, &game), s(&pre));
+    // Picked for this game: wins.
+    game.edits.emulator_version = Some(s(&v21));
+    assert_eq!(program(&reg, &game), s(&v21));
+    // The game's pick was deleted in the launcher: passed over.
+    game.edits.emulator_version = Some(s(&old));
+    assert_eq!(program(&reg, &game), s(&pre));
+    // So was the emulator's: the launcher's choice.
+    reg.config.emulator_settings.entry("shadps4".into()).or_default().version = s(&old);
+    assert_eq!(program(&reg, &game), s(&v21));
+}
+
+#[test]
+fn shadps4_version_settings_are_saved_only_when_picked() {
+    let mut set = crate::emulation::options::EmuSettings::default();
+    assert!(set.is_empty());
+    set.version = "/home/u/.local/share/shadPS4QtLauncher/versions/Pre-release/Shadps4-sdl.AppImage".into();
+    assert!(!set.is_empty());
+    let text = toml::to_string(&set).unwrap();
+    assert!(text.contains("version = "), "{text}");
+    assert_eq!(toml::from_str::<crate::emulation::options::EmuSettings>(&text).unwrap(), set);
+    // Settings saved before versions existed still read.
+    let old: crate::emulation::options::EmuSettings = toml::from_str("extra_args = \"-x\"").unwrap();
+    assert_eq!(old.version, "");
+    let edits: crate::model::UserEdits = serde_json::from_str("{\"emulator_args\": \"-x\"}").unwrap();
+    assert_eq!(edits.emulator_version, None);
+    assert!(!serde_json::to_string(&edits).unwrap().contains("emulator_version"));
+}
+
+#[test]
 fn shadps4_flatpak_starts_its_built_in_or_a_downloaded_version() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

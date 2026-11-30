@@ -29,6 +29,8 @@ pub(crate) struct EmuEdit {
     pub options: BTreeMap<String, bool>,
     /// Extra arguments for this game.
     pub args: String,
+    /// shadPS4's launcher: the version this game starts with ("" = the emulator's choice).
+    pub version: String,
     /// The game's ROM list (the scanned ROM has an empty path); the first is the default.
     pub roms: Vec<crate::model::GameRom>,
 }
@@ -42,6 +44,7 @@ impl EmuEdit {
             open_settings: false,
             options: g.edits.emulator_options.clone(),
             args: g.edits.emulator_args.clone(),
+            version: g.edits.emulator_version.clone().unwrap_or_default(),
             roms: crate::emulation::roms::effective(g),
         }
     }
@@ -55,6 +58,7 @@ impl EmuEdit {
         e.emulator_profile = self.profile.clone().filter(|s| !s.is_empty());
         e.emulator_options = self.options.clone();
         e.emulator_args = self.args.trim().to_string();
+        e.emulator_version = Some(self.version.trim().to_string()).filter(|v| !v.is_empty());
         e.roms = crate::emulation::roms::to_store(&self.roms);
     }
 }
@@ -625,6 +629,10 @@ fn game_switches(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu:
     let sws = sw::switches_of(&x, &prof, cfg);
     let below = sw::levels_below(cfg, Some(&emu.platform), &x.id);
     let inherit = |s: &crate::emulation::options::Switch| sw::inherited_from(s, &below);
+    if let Some(l) = &x.launcher {
+        let pick = crate::emulation::shadps4::emulator_pick(cfg, &x.id);
+        game_version(ui, (e, g.id), l, pick, &x.name, pal);
+    }
     if sws.iter().any(|s| s.key) {
         field(ui, "Start options", pal, |ui| {
             ui.vertical(|ui| {
@@ -661,6 +669,40 @@ fn game_switches(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu:
     field(ui, "Will run", pal, |ui| {
         ui.add(egui::Label::new(RichText::new(&text).size(12.0).monospace().color(col)).truncate())
             .on_hover_text(&text);
+    });
+}
+
+/// shadPS4's launcher: which of its versions this game starts with ("Default" = the one picked
+/// in its Start options, else the launcher's choice), or what to do when it has none.
+fn game_version(
+    ui: &mut Ui,
+    (e, id): (&mut EmuEdit, GameId),
+    l: &crate::emulation::shadps4::Launcher,
+    below: &str,
+    name: &str,
+    pal: &Pal,
+) {
+    use super::emulation_ui::versions;
+    let Some(fallback) = l.choose(&[below]).version else {
+        field(ui, "Version", pal, |ui| {
+            ui.vertical(|ui| versions::no_version_hint(ui, name, pal));
+        });
+        return;
+    };
+    if !versions::shown(l, &e.version) {
+        return;
+    }
+    let default = if l.find(below).is_some_and(|v| v.present) {
+        format!("Default ({})", fallback.name)
+    } else {
+        format!("Launcher's choice ({})", fallback.name)
+    };
+    let starts_with = l.choose(&[&e.version, below]).version.map(|v| v.name.clone());
+    field(ui, "Version", pal, |ui| {
+        ui.vertical(|ui| {
+            versions::combo(ui, ("game", id), l, &default, &mut e.version);
+            versions::gone_note(ui, l, &e.version, starts_with.as_deref(), pal);
+        });
     });
 }
 

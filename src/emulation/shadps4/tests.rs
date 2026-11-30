@@ -137,6 +137,31 @@ fn quoted_ini_values_are_unquoted() {
 }
 
 #[test]
+fn picks_go_most_specific_first_and_gone_ones_are_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("shadPS4QtLauncher");
+    let (v21, pre) = data_with_versions(&data, "pre");
+    let l = read(&data, false);
+    let gone = data.join("versions/v0.20.0 - 2026-09-01/Shadps4-sdl.AppImage");
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let pick = |picks: &[&str]| {
+        let c = l.choose(picks);
+        (c.version.map(|v| v.name.clone()), c.skipped)
+    };
+    // Nothing picked: the launcher's choice.
+    assert_eq!(pick(&["", ""]), (Some("Pre-release".into()), vec![]));
+    // The game's pick beats the emulator's.
+    assert_eq!(pick(&[&s(&v21), &s(&pre)]), (Some("v0.21.0".into()), vec![]));
+    assert_eq!(pick(&["", &s(&v21)]), (Some("v0.21.0".into()), vec![]));
+    // A version deleted since it was picked is passed over, and named.
+    assert_eq!(pick(&[&s(&gone), ""]), (Some("Pre-release".into()), vec!["v0.20.0".to_string()]));
+    assert_eq!(pick(&[&s(&gone), &s(&v21)]), (Some("v0.21.0".into()), vec!["v0.20.0".to_string()]));
+    // One the launcher doesn't list any more: named after its folder.
+    let other = "/home/a/.local/share/shadPS4QtLauncher/versions/v0.19.0 - 2026-06-01/Shadps4-sdl.AppImage";
+    assert_eq!(pick(&[other, ""]), (Some("Pre-release".into()), vec!["v0.19.0 - 2026-06-01".to_string()]));
+}
+
+#[test]
 fn the_launchers_choice_falls_back_when_its_version_is_gone() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("shadPS4QtLauncher");

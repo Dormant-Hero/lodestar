@@ -556,6 +556,10 @@ pub struct UserEdits {
     /// Emulated games: extra emulator arguments for this game (placed by the profile's template).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub emulator_args: String,
+    /// Emulated games started through shadPS4's launcher: the version this game starts with, by
+    /// its program (None = the emulator's choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulator_version: Option<String>,
     /// Emulated games: the ROM list (empty = one ROM, the scanned one). The first is the default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roms: Vec<GameRom>,

@@ -865,7 +865,7 @@ pub fn build(
     // Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
     // knew its versions): the launcher starts the game, as typed.
     let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
-    let version = if for_launcher { None } else { launcher_version(emu) };
+    let version = if for_launcher { None } else { launcher_version(reg, emu, o.game) };
     let program_path = version.filter(|v| !v.in_flatpak()).map(|v| v.path.as_path()).or(emu.program_path());
     let vars = Vars {
         rom: s(&launch),
@@ -995,10 +995,14 @@ pub fn build(
     Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
 }
 
-/// The shadPS4 version a launcher install starts games with (None: not a launcher, or it has no
-/// version Lodestar can start).
-fn launcher_version(emu: &Emulator) -> Option<&super::shadps4::Version> {
-    emu.launcher.as_ref()?.launchers_choice()
+/// The shadPS4 version a launcher install starts `game` with (None: not a launcher, or it has no
+/// version Lodestar can start). A picked version whose program is gone is passed over.
+fn launcher_version<'a>(reg: &Registry, emu: &'a Emulator, game: Option<&Game>) -> Option<&'a super::shadps4::Version> {
+    let c = super::shadps4::choice(emu, &reg.config, game)?;
+    if !c.skipped.is_empty() {
+        log::warn!("emulation: {} isn't there any more; using another version", c.skipped.join(", "));
+    }
+    c.version
 }
 
 /// `flatpak run --command` for a program inside the Flatpak: its name when it is in `/app/bin`

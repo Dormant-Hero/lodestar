@@ -34,6 +34,7 @@ mod lists;
 pub(crate) mod switches;
 #[cfg(test)]
 mod tests;
+pub(crate) mod versions;
 
 pub(crate) use catalog::ChipTone;
 use catalog::{BiosJob, Catalog, LibFacts, Picked};
