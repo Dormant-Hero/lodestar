@@ -220,7 +220,7 @@ fn without_a_rom_folder_the_games_own_folder_is_granted() {
     );
 }
 
-fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
+pub(crate) fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
     Emulator {
         id: id.into(),
         def: def.into(),

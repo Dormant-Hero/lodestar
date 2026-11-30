@@ -226,7 +226,9 @@ fn emulators_section(out: &mut String, reg: &Registry) {
         }
         if let Some(l) = &e.launcher {
             let _ = writeln!(out, "  {:<16} shadPS4's launcher; its versions ({}):", "", l.data_dir.display());
-            let chosen = l.launchers_choice().map(|v| v.path.clone());
+            // The version games start with: a pick in its Start options wins over the launcher's.
+            let choice = super::shadps4::choice(e, &reg.config, None);
+            let chosen = choice.as_ref().and_then(|c| c.version).map(|v| v.path.clone());
             for v in &l.versions {
                 let note = match () {
                     _ if !v.present => " (program not found)",
@@ -234,6 +236,9 @@ fn emulators_section(out: &mut String, reg: &Registry) {
                     _ => "",
                 };
                 let _ = writeln!(out, "  {:<18} {} — {}{note}", "", v.name, v.path.display());
+            }
+            for name in choice.iter().flat_map(|c| &c.skipped) {
+                let _ = writeln!(out, "  {:<18} picked in its Start options but not found: {name}", "");
             }
             if chosen.is_none() {
                 let _ = writeln!(out, "  {:<18} none it can start: games start through the launcher (-d)", "");
@@ -431,8 +436,54 @@ fn package_lines(out: &mut String, reg: &Registry, st: &bios::BiosStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emulation::registry::tests::{reg_of, sniper, steam_retroarch};
+    use crate::emulation::registry::tests::{emu, reg_of, sniper, steam_retroarch};
     use crate::scan::steam::runtime::{NoRuntime, tool_named};
+
+    #[test]
+    fn shadps4s_report_marks_the_version_games_start_with() {
+        use crate::emulation::shadps4::{Launcher, Version};
+        let data = PathBuf::from("/home/me/.local/share/shadPS4QtLauncher");
+        let v = |name: &str, present: bool| Version {
+            name: name.into(),
+            path: data.join("versions").join(name).join("Shadps4-sdl.AppImage"),
+            present,
+        };
+        let versions = vec![v("v0.20.0", true), v("v0.21.0", true), v("v0.19.0", false)];
+        let launcher = Launcher { selected: Some(versions[0].path.clone()), data_dir: data, versions, env: vec![] };
+        let pick = launcher.versions[1].path.to_string_lossy().into_owned();
+        let gone = launcher.versions[2].path.to_string_lossy().into_owned();
+        let app = "/home/me/Applications/shadPS4QtLauncher-qt.AppImage";
+        let mut e = emu("shadps4", "shadps4", detect::InstallKind::AppImage { path: app.into() });
+        e.launcher = Some(launcher);
+        let mut reg = reg_of(vec![e]);
+        let lines = |reg: &Registry| {
+            let mut out = String::new();
+            emulators_section(&mut out, reg);
+            out.lines()
+                .filter(|l| l.contains("v0.") || l.contains("not found"))
+                .map(str::trim)
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let marked = |reg: &Registry| {
+            lines(reg).into_iter().filter(|l| l.ends_with("(games start with this one)")).collect::<Vec<_>>()
+        };
+        // Nothing picked: the launcher's choice.
+        assert_eq!(marked(&reg).len(), 1);
+        assert!(marked(&reg)[0].starts_with("v0.20.0 — "), "{:?}", lines(&reg));
+        // Picked in shadPS4's Start options: that one, as Play starts it.
+        reg.config.emulator_settings.entry("shadps4".into()).or_default().version = pick;
+        assert!(marked(&reg)[0].starts_with("v0.21.0 — "), "{:?}", lines(&reg));
+        assert_eq!(marked(&reg).len(), 1);
+        // A pick whose program is gone is named, and the launcher's choice runs.
+        reg.config.emulator_settings.entry("shadps4".into()).or_default().version = gone;
+        assert!(marked(&reg)[0].starts_with("v0.20.0 — "), "{:?}", lines(&reg));
+        assert!(
+            lines(&reg).contains(&"picked in its Start options but not found: v0.19.0".to_string()),
+            "{:?}",
+            lines(&reg)
+        );
+    }
 
     #[test]
     fn steam_installs_say_how_they_start_or_why_they_cant() {
