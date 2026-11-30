@@ -866,13 +866,12 @@ pub fn build(
     // knew its versions): the launcher starts the game, as typed.
     let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
     let version = if for_launcher { None } else { launcher_version(reg, emu, o.game) };
-    let program_path = version.filter(|v| !v.in_flatpak()).map(|v| v.path.as_path()).or(emu.program_path());
     let vars = Vars {
         rom: s(&launch),
         rom_dir: launch.parent().map(s).unwrap_or_default(),
         rom_name: launch.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         file_name: launch.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        emu_dir: program_path.and_then(Path::parent).map(s).unwrap_or_default(),
+        emu_dir: emu.program_path().and_then(Path::parent).map(s).unwrap_or_default(),
         platform: e.platform.clone(),
         emulator: emu.name.clone(),
         core: profile.core.clone(),
@@ -960,10 +959,9 @@ pub fn build(
     let cwd = match profile.cwd.trim() {
         // Like Playnite ({EmulatorDir}): the emulator's own folder, so portable set-ups that look
         // for their files in the folder they're started from (mGBA's portable.ini) keep working.
-        "" => match version {
-            Some(v) if !v.in_flatpak() => program_dir(&InstallKind::Binary { path: v.path.clone() }),
-            _ => program_dir(&emu.kind),
-        },
+        // A version of shadPS4's launcher starts there too, as the launcher starts it: a `user`
+        // folder beside the launcher holds its settings and saves.
+        "" => program_dir(&emu.kind),
         c => Some(PathBuf::from(expand_dirs(c))).filter(|p| !p.as_os_str().is_empty()),
     };
     let (program, args) = match (&emu.kind, version) {

@@ -413,6 +413,16 @@ fn shadps4(kind: InstallKind, home: &Path) -> Emulator {
     e
 }
 
+/// A command as it starts: program, arguments, folder and environment.
+type Started = (String, Vec<String>, Option<PathBuf>, Vec<(String, String)>);
+
+fn started(spec: Option<LaunchSpec>) -> Started {
+    match spec {
+        Some(LaunchSpec::Command { program, args, cwd, env }) => (program, args, cwd, env),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A shadPS4 launcher data folder listing `versions` (name, program; the program is created
 /// unless its name ends in "(deleted)"), with `selected` as the launcher's choice.
 fn launcher_data(data: &Path, versions: &[(&str, &Path)], selected: &Path) {
@@ -478,11 +488,14 @@ fn shadps4_qt_launcher_starts_its_selected_version() {
     let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
     let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app.clone() }, &home)]);
     let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
-    // The version runs, from its own folder, with the emulator's own arguments.
-    let (prog, args) = argv(build_spec_opts(&reg, &e, &p, &r, true));
+    // The version runs with the emulator's own arguments, from the launcher's folder: the
+    // launcher starts it there, and a portable `user` folder beside the launcher is found.
+    let (prog, args, cwd, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
     assert_eq!(prog, pre.to_str().unwrap());
     assert_eq!(args, sv(&["-g", eboot.to_str().unwrap(), "--fullscreen", "true"]));
-    assert_eq!(argv(build_spec_opts(&reg, &e, &p, &r, false)).1.last().unwrap(), "false");
+    assert_eq!(cwd.as_deref(), app.parent());
+    assert_eq!(env, []);
+    assert_eq!(started(build_spec_opts(&reg, &e, &p, &r, false)).1.last().unwrap(), "false");
     // "shadPS4 settings…" opens the launcher, not a version.
     assert_eq!(argv(Some(open_spec(&e))), (app.to_str().unwrap().to_string(), vec![]));
     // Arguments typed for the launcher earlier (the way round before versions): kept, so the
@@ -503,7 +516,7 @@ fn shadps4_qt_launcher_starts_its_selected_version() {
     );
     let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app }, &home)]);
     let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
-    assert_eq!(argv(build_spec_opts(&reg, &e, &p, &r, true)).0, v21.to_str().unwrap());
+    assert_eq!(started(build_spec_opts(&reg, &e, &p, &r, true)).0, v21.to_str().unwrap());
 }
 
 #[test]
@@ -576,7 +589,8 @@ fn shadps4_flatpak_starts_its_built_in_or_a_downloaded_version() {
         let mut reg = reg_of(vec![shadps4(InstallKind::Flatpak { app_id: "net.shadps4.shadPS4".into() }, &home)]);
         reg.home = home.clone();
         let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
-        argv(build_spec_opts(&reg, &e, &p, &r, true))
+        let (program, args, _, _) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        (program, args)
     };
     let access = format!("--filesystem={}", game.display());
     // The built-in version: inside the Flatpak, as before.
