@@ -887,6 +887,33 @@ fn locate_adds_the_program_under_its_own_name() {
     assert_eq!((f.name.as_str(), f.follows.as_str()), ("Mine", "pcsx2"), "a known program: based on it");
 }
 
+#[test]
+fn a_program_that_does_not_look_like_the_emulator_is_kept_with_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut p = EmuPage::default();
+    let c = copies_catalog(None);
+    let extractor = dir.path().join("ShadPs4Plus-PkgExtractor-1.1-linux.AppImage");
+    crate::test_support::write_file(&extractor, b"\x7fELF");
+    // Change program on shadPS4's row: used, and the user is told.
+    assert!(apply_program(
+        &mut st,
+        &mut p,
+        Some(&c),
+        &PickFor::ChangeProgram("shadps4".into()),
+        Picked::File(extractor.clone())
+    ));
+    assert_eq!(st.config.emulation.emulators["shadps4"].path, extractor);
+    let last = st.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(last.starts_with("This doesn't look like shadPS4: “ShadPs4Plus-PkgExtractor"), "{last}");
+    // Its own program: nothing to say.
+    let n = st.toasts.len();
+    let sdl = dir.path().join("Shadps4-sdl.AppImage");
+    crate::test_support::write_file(&sdl, b"\x7fELF");
+    apply_program(&mut st, &mut p, Some(&c), &PickFor::ChangeProgram("shadps4".into()), Picked::File(sdl));
+    assert_eq!(st.toasts.len(), n);
+}
+
 /// Narrow Settings windows: a console row whose name can't sit beside its controls wraps (the
 /// name on its own line) instead of cutting the name to "Play…".
 #[test]

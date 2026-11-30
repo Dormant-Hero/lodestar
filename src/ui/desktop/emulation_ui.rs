@@ -497,7 +497,16 @@ fn start_identify(st: &AppState, p: &mut EmuPage, platform: String, paths: Vec<P
 }
 
 /// A program was picked (file or Flatpak) for `target`. Returns true when the config changed.
+/// A program that doesn't look like the emulator it was picked for is kept, with a warning.
 fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, target: &PickFor, picked: Picked) -> bool {
+    let meant = match target {
+        PickFor::Locate(platform) => picked.identify().or_else(|| catalog::suggested_def(platform)),
+        PickFor::ChangeProgram(id) => cat.and_then(|c| c.emu(id)).and_then(|e| e.emu.definition()),
+        _ => None,
+    };
+    if let Some(w) = meant.and_then(|d| crate::emulation::program_check::warning(d, &catalog::picked_kind(&picked))) {
+        st.notify_long(w);
+    }
     let cfg = &mut st.config.emulation;
     let found: Vec<String> = cat.map(|c| c.emus.iter().map(|e| e.emu.id.clone()).collect()).unwrap_or_default();
     match target {
@@ -551,7 +560,13 @@ fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, targ
                     f.name = picked.name_guess();
                     f.name_typed = false;
                 }
+                let based = crate::emulation::defs::by_id(&f.follows);
+                let warn =
+                    based.and_then(|d| crate::emulation::program_check::warning(d, &catalog::picked_kind(&picked)));
                 f.program = Some(picked);
+                if let Some(w) = warn {
+                    st.notify_long(w);
+                }
             }
             false
         }
