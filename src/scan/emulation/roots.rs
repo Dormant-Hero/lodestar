@@ -15,6 +15,7 @@
 //! * a remembered folder that was since ignored, or automatic folders switched off, is forgotten.
 
 use crate::config::{EmulationConfig, RomFolder};
+use crate::emulation::detect::Emulator;
 use crate::emulation::paths::host_path;
 use crate::emulation::platforms::{self, Platform};
 use crate::scan::ScanContext;
@@ -224,8 +225,24 @@ fn home_layouts(home: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
+/// RPCS3's own folders: the usual ones (native, Flatpak) and those of the installs detection
+/// found (an AppImage's `.home` / `.config`, a portable folder next to the program).
+fn rpcs3_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<PathBuf> {
+    let mut out = vec![ctx.home.join(".config/rpcs3"), ctx.flatpak_app("net.rpcs3.RPCS3").join("config/rpcs3")];
+    for e in emus.iter().filter(|e| e.def == "rpcs3") {
+        if let Some(u) = crate::emulation::roots::user_dir(e, &ctx.home)
+            && !out.contains(&u.path)
+        {
+            out.push(u.path);
+        }
+    }
+    out
+}
+
 /// Game folders listed in the emulators' own settings, with the console each emulator is for.
-pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> {
+/// `emus` (the detected emulators) adds the settings of installs that keep them in their own
+/// folders.
+pub fn emulator_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'static str, String)> {
     let home = &ctx.home;
     let mut out: Vec<(PathBuf, &'static str, String)> = vec![];
     let fp = |id: &str, rest: &str| ctx.flatpak_app(id).join(rest);
@@ -337,17 +354,11 @@ pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> 
             }
         }
     }
-    // RPCS3: vfs.yml "/games/" (its disc games folder) and games.yml (one folder per game).
-    for cfg in [home.join(".config/rpcs3"), fp("net.rpcs3.RPCS3", "config/rpcs3")] {
-        if let Some(t) = read(&cfg.join("vfs.yml")) {
-            for line in t.lines() {
-                if let Some(v) = line.trim().strip_prefix("/games/:") {
-                    let v =
-                        v.trim().trim_matches('"').replace("$(EmulatorDir)", &format!("{}/", cfg.to_string_lossy()));
-                    add(expand(home, &v), "sony_playstation3", "RPCS3's games folder");
-                }
-            }
-        }
+    // RPCS3: vfs.yml "/games/" (its disc games folder, `games` in its folder unless moved) and
+    // games.yml (one folder per game).
+    for cfg in rpcs3_dirs(ctx, emus) {
+        let games = crate::emulation::roots::rpcs3_vfs_dir(&cfg, home, "/games/", "games");
+        add(Some(games), "sony_playstation3", "RPCS3's games folder");
         // games.yml lists single game folders; their parent is a games folder only when it holds
         // several of them or is named like one ("ps3") — not ~/Downloads for one game put there.
         if let Some(t) = read(&cfg.join("games.yml")) {
@@ -370,6 +381,23 @@ pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> 
                 }
             }
         }
+    }
+    out
+}
+
+/// Games installed into the emulators themselves, with their console: RPCS3's `dev_hdd0/game`
+/// (PSN games, game data and patches; vfs.yml "/dev_hdd0/" when moved), for the usual installs
+/// and each one detection found.
+pub fn installed_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'static str, String)> {
+    let mut out: Vec<(PathBuf, &'static str, String)> = vec![];
+    let mut add = |p: PathBuf, plat: &'static str, how: &str| {
+        if !out.iter().any(|(q, _, _)| *q == p) {
+            out.push((p, plat, how.to_string()));
+        }
+    };
+    for cfg in rpcs3_dirs(ctx, emus) {
+        let hdd = crate::emulation::roots::rpcs3_vfs_dir(&cfg, &ctx.home, "/dev_hdd0/", "dev_hdd0");
+        add(hdd.join("game"), "sony_playstation3", "RPCS3's installed games");
     }
     out
 }
@@ -636,8 +664,20 @@ fn under_any(p: &Path, list: &[PathBuf]) -> bool {
     list.iter().any(|i| p.starts_with(i))
 }
 
-/// Every root to scan: the enabled configured folders, then (when `auto_folders`) the automatic
-/// ones that are not inside another root or ignored.
+/// The ROM folders: the enabled configured folders, then (when `auto_folders`) the automatic
+/// ones that are not inside another root or ignored. Not the emulators' own folders of
+/// installed games: nothing is put there but by the emulator (see [`collect_for_scan`]).
+pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
+    collect_with(ctx, env, &[], false)
+}
+
+/// Every root to scan: [`collect`]'s, plus the folders of games installed into the emulators
+/// ([`installed_dirs`]). `emus` are the detected emulators (their own folders are read too).
+pub fn collect_for_scan(ctx: &ScanContext, env: &Env, emus: &[Emulator]) -> Vec<Root> {
+    collect_with(ctx, env, emus, true)
+}
+
+/// The roots of [`collect`] / [`collect_for_scan`].
 ///
 /// Roots are compared as real folders ([`Root::real`]): a folder an emulator lists through the
 /// Flatpak document portal (`/run/user/1000/doc/…/ps2`) is the drive's `ps2` folder. Overlaps:
@@ -647,7 +687,7 @@ fn under_any(p: &Path, list: &[PathBuf]) -> bool {
 /// * a folder the user added inside an automatic one keeps its own settings (console, emulator,
 ///   exclusions): it is scanned as its own root and the outer walk leaves that sub-folder to it;
 /// * the same folder configured twice is scanned once (the first entry).
-pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
+fn collect_with(ctx: &ScanContext, env: &Env, emus: &[Emulator], installed: bool) -> Vec<Root> {
     let cfg: &EmulationConfig = &ctx.emulation;
     let mut roots: Vec<Root> = vec![];
     for (id, f) in cfg.rom_folders.iter().filter(|(_, f)| f.enabled && !f.path.as_os_str().is_empty()) {
@@ -697,7 +737,11 @@ pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
     for (p, how) in home_roots(&ctx.home, &roots.iter().map(|r| r.real.clone()).collect::<Vec<_>>()) {
         push_auto(&mut roots, p, Layout::Consoles, how);
     }
-    for (p, plat, how) in emulator_dirs(ctx) {
+    let mut dirs = emulator_dirs(ctx, emus);
+    if installed {
+        dirs.extend(installed_dirs(ctx, emus));
+    }
+    for (p, plat, how) in dirs {
         if !p.is_dir() {
             continue;
         }

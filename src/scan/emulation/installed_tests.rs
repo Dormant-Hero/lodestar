@@ -1,0 +1,156 @@
+//! Games installed into the emulators themselves (RPCS3's dev_hdd0/game): found in the usual
+//! folders and in those of the installs detection found, with fixture trees only. The PS3
+//! PARAM.SFO in tests/fixtures/scanners/emulation/ps3 is a real one (echochrome, NPUA80134).
+
+use super::roots::{self, Env, Layout};
+use super::tests::sfo;
+use super::*;
+use crate::config::EmulationConfig;
+use crate::emulation::detect::{Emulator, InstallKind};
+use crate::test_support::write_file;
+
+fn ctx(home: &Path, data: &Path, auto_folders: bool) -> ScanContext {
+    let mut c = crate::scan::desktop::test_support::ctx(home);
+    c.data_dir = data.to_path_buf();
+    c.emulation = EmulationConfig { auto_folders, ..EmulationConfig::detect_nothing() };
+    c
+}
+
+fn appimage(def: &str, path: &Path) -> Emulator {
+    Emulator {
+        id: def.into(),
+        def: def.into(),
+        name: def.into(),
+        kind: InstallKind::AppImage { path: path.to_path_buf() },
+        how: String::new(),
+        user: false,
+        cores: vec![],
+        args: String::new(),
+        auto: true,
+        blocked: false,
+        missing: false,
+        problem: None,
+        replaces: vec![],
+    }
+}
+
+/// RPCS3's echochrome as a PSN install leaves it: the real PARAM.SFO, a USRDIR with the game.
+fn echochrome(dir: &Path) {
+    let real = crate::scan::desktop::test_support::fixture("emulation/ps3/NPUA80134/PARAM.SFO");
+    write_file(&dir.join("PARAM.SFO"), std::fs::read(real).unwrap());
+    write_file(&dir.join("USRDIR/EBOOT.BIN"), b"SCE");
+    write_file(&dir.join("ICON0.PNG"), b"png");
+}
+
+/// A PS3 HDD folder (PARAM.SFO + USRDIR) with these SFO values.
+fn hdd_folder(dir: &Path, entries: &[(&str, &str)]) {
+    write_file(&dir.join("PARAM.SFO"), sfo(entries));
+    write_file(&dir.join("USRDIR/EBOOT.BIN"), b"SCE");
+}
+
+fn reg(c: &ScanContext) -> Registry {
+    Registry { emulators: vec![], config: c.emulation.clone(), home: c.home.clone() }
+}
+
+#[test]
+fn rpcs3_installed_games_are_found_in_its_own_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    // Native RPCS3 with no vfs.yml: dev_hdd0 is in its folder. RPCS3 keeps a TEST12345 folder
+    // (no PARAM.SFO) and a ＄locks folder there too.
+    let game = home.join(".config/rpcs3/dev_hdd0/game");
+    echochrome(&game.join("NPUA80134"));
+    std::fs::create_dir_all(game.join("TEST12345/USRDIR")).unwrap();
+    std::fs::create_dir_all(game.join("＄locks")).unwrap();
+    // A disc game in RPCS3's own games folder, its patch installed in dev_hdd0 (CATEGORY GD).
+    let disc = home.join(".config/rpcs3/games/Disc Game");
+    write_file(&disc.join("PS3_GAME/PARAM.SFO"), sfo(&[("TITLE", "Disc Game"), ("TITLE_ID", "BLZZ00001")]));
+    write_file(&disc.join("PS3_GAME/USRDIR/EBOOT.BIN"), b"SCE");
+    hdd_folder(&game.join("BLZZ00001"), &[("TITLE", "Disc Game"), ("TITLE_ID", "BLZZ00001"), ("CATEGORY", "GD")]);
+    // A portable AppImage (its own home folder) whose vfs.yml moved dev_hdd0.
+    let ai = home.join("Emulators/rpcs3.AppImage");
+    write_file(&ai, b"\x7fELF");
+    let cfg = home.join("Emulators/rpcs3.AppImage.home/.config/rpcs3");
+    write_file(&cfg.join("config/vfs.yml"), "$(EmulatorDir): \"\"\n/dev_hdd0/: $(EmulatorDir)hdd/\n");
+    hdd_folder(
+        &cfg.join("hdd/game/NPZZ00002"),
+        &[("TITLE", "Portable Game"), ("TITLE_ID", "NPZZ00002"), ("CATEGORY", "HG")],
+    );
+
+    let c = ctx(&home, &tmp.path().join("data"), true);
+    let emus = [appimage("rpcs3", &ai)];
+    let found = roots::collect_for_scan(&c, &Env::default(), &emus);
+    let root = |p: &Path| found.iter().find(|r| r.path == p);
+    for p in [game.clone(), cfg.join("hdd/game")] {
+        let r = root(&p).unwrap_or_else(|| panic!("{} not found: {found:?}", p.display()));
+        assert_eq!(r.layout.map_id(), "sony_playstation3");
+        assert_eq!(r.how, "RPCS3's installed games");
+    }
+    // Not where downloaded ROMs go.
+    assert!(roots::collect(&c, &Env::default()).iter().all(|r| !r.path.ends_with("game")));
+
+    let mut cache = identify::HashCache::load(None);
+    let (games, _) = scan_roots(&c, &reg(&c), &found, &mut cache);
+    let mut names: Vec<(String, String)> = games
+        .iter()
+        .map(|g| (g.name.clone(), g.emu.as_ref().and_then(|e| e.serial.clone()).unwrap_or_default()))
+        .collect();
+    names.sort();
+    let want = [("Disc Game", "BLZZ00001"), ("Portable Game", "NPZZ00002"), ("echochrome", "NPUA80134")];
+    assert_eq!(names, want.map(|(n, s)| (n.to_string(), s.to_string())), "the patch is part of its game");
+    let echo = games.iter().find(|g| g.name == "echochrome").unwrap();
+    assert_eq!(echo.platform.as_deref(), Some("Sony PlayStation 3"));
+    assert_eq!(echo.emu.as_ref().unwrap().rom, game.join("NPUA80134"));
+    let disc_game = games.iter().find(|g| g.name == "Disc Game").unwrap();
+    assert!(disc_game.emu.as_ref().unwrap().files.contains(&game.join("BLZZ00001")));
+
+    // Folders found automatically switched off: none of them.
+    let off = ctx(&home, &tmp.path().join("data"), false);
+    assert!(roots::collect_for_scan(&off, &Env::default(), &emus).is_empty());
+}
+
+/// A game moved from a ROM folder into RPCS3 (installed there) keeps its library entry.
+#[test]
+fn a_ps3_game_moved_into_rpcs3_keeps_its_library_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ps3 = home.join("Games/PS3");
+    echochrome(&ps3.join("NPUA80134"));
+    // Another game stays (an emptied folder that had games reads as a drive not connected).
+    hdd_folder(&ps3.join("NPZZ00003"), &[("TITLE", "Other Game"), ("TITLE_ID", "NPZZ00003"), ("CATEGORY", "HG")]);
+    let mut c = ctx(&home, &tmp.path().join("data"), true);
+    c.emulation.rom_folders.insert("f1".into(), crate::config::RomFolder { path: ps3.clone(), ..Default::default() });
+    let mut db = crate::db::Db::open(&tmp.path().join("library.db")).unwrap();
+    db.merge_scan(&scan_env(&c, &Env::default()).unwrap(), &[Source::Emulator]).unwrap();
+    let echo = |db: &crate::db::Db| db.load_all().unwrap().into_iter().find(|g| g.name == "echochrome").unwrap();
+    let before = echo(&db);
+    assert_eq!(before.source_id, "f1/NPUA80134");
+    db.set_favorite(before.id, true).unwrap();
+
+    let game = home.join(".config/rpcs3/dev_hdd0/game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::rename(ps3.join("NPUA80134"), game.join("NPUA80134")).unwrap();
+    db.merge_scan(&scan_env(&c, &Env::default()).unwrap(), &[Source::Emulator]).unwrap();
+    assert_eq!(db.load_all().unwrap().len(), 2);
+    let g = echo(&db);
+    assert_eq!(g.id, before.id);
+    assert!(g.installed && g.favorite);
+    assert_eq!(g.source_id, format!("{}/NPUA80134", roots::auto_id(&game)));
+    assert_eq!(g.emu.as_ref().unwrap().rom, game.join("NPUA80134"));
+}
+
+/// The Flatpak keeps dev_hdd0 in its own folder: found too, walked as a PS3 folder.
+#[test]
+fn installed_folders_are_walked_as_their_console() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_path_buf();
+    let game = home.join(".var/app/net.rpcs3.RPCS3/config/rpcs3/dev_hdd0/game");
+    echochrome(&game.join("NPUA80134"));
+    let c = ctx(&home, Path::new(""), true);
+    let dirs = roots::installed_dirs(&c, &[]);
+    assert!(dirs.iter().any(|(p, plat, _)| *p == game && *plat == "sony_playstation3"), "{dirs:?}");
+    let found = roots::collect_for_scan(&c, &Env::default(), &[]);
+    let r = found.iter().find(|r| r.path == game).expect("Flatpak dev_hdd0/game");
+    assert!(matches!(r.layout, Layout::Platform(p) if p.id == "sony_playstation3"));
+    assert!(!r.explicit && r.folder.is_none());
+}
