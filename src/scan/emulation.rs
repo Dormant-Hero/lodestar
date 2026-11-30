@@ -59,6 +59,23 @@ pub fn preview_folder(ctx: &ScanContext, folder: &RomFolder) -> anyhow::Result<V
     Ok(scan_roots(ctx, &reg, &[root], &mut cache).0)
 }
 
+/// The consoles of the games a ROM folder holds by their content alone (left on automatic, no
+/// sub-folder named like a console: RPCS3's dev_hdd0/game added by hand), for
+/// `--emulation-report`. Walks it as a scan would (one level down), without hashing any ROM.
+pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
+    let root = roots::configured("report", &RomFolder { path: path.to_path_buf(), ..Default::default() });
+    let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
+    let mut w = walk::Walker::new(&skip, &extra);
+    w.walk_root(0, &root);
+    let mut out: Vec<&'static Platform> = vec![];
+    for c in w.out {
+        if !out.iter().any(|p| p.id == c.platform.id) {
+            out.push(c.platform);
+        }
+    }
+    out
+}
+
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
 /// label), including folders found automatically that have no games yet. The label says what an
 /// emulator's own folder is ("RPCS3's installed games"); it is empty for the others.
