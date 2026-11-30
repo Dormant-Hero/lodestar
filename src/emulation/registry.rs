@@ -524,9 +524,10 @@ pub fn choose(
     // Automatic.
     let order = super::defs::for_platform(platform);
     let rank_def = |e: &Emulator| -> usize { order.iter().position(|d| d.id == e.def).unwrap_or(order.len()) };
-    // (can't open the file, not added by the user, preference, how well it opens it, an old copy
-    // kept aside, order found, profile order)
-    type Key = (bool, bool, usize, u8, bool, usize, usize);
+    // (can't open the file, the game isn't in its own folders (an AppImage's .home: a game
+    // installed into that copy), not added by the user, preference, how well it opens it, an old
+    // copy kept aside, order found, profile order)
+    type Key = (bool, bool, bool, usize, u8, bool, usize, usize);
     let mut best: Option<(Key, &Emulator, Profile)> = None;
     for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing && e.problem.is_none()) {
         for (pi, p) in detect::profiles(emu, &reg.config).into_iter().enumerate() {
@@ -534,7 +535,16 @@ pub fn choose(
                 continue;
             }
             let fit = opens(&p, rom, fg);
-            let key: Key = (fit.is_none(), !emu.user, rank_def(emu), fit.unwrap_or(9), emu.looks_old(), ei, pi);
+            let key: Key = (
+                fit.is_none(),
+                !super::roots::holds(emu, rom),
+                !emu.user,
+                rank_def(emu),
+                fit.unwrap_or(9),
+                emu.looks_old(),
+                ei,
+                pi,
+            );
             if best.as_ref().is_none_or(|(k, _, _)| key < *k) {
                 best = Some((key, emu, p));
             }

@@ -531,6 +531,33 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
     assert_eq!(chosen(&reg, "sony_vita", vpk.to_str().unwrap()), Some(("vita3k".into(), "default".into())));
 }
 
+/// Two copies of one emulator: a game installed into one of them (in an AppImage's own home
+/// folder, or a portable copy's folder) starts with that one; others keep the usual order.
+#[test]
+fn a_game_installed_into_one_copy_starts_with_that_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let ai = t.join("Applications/Vita3K-x86_64.AppImage");
+    let emulators = vec![
+        emu("vita3k", "vita3k", bin(&t.join("bin/Vita3K").to_string_lossy())),
+        emu("vita3k-2", "vita3k", InstallKind::AppImage { path: ai.clone() }),
+        emu("vita3k-3", "vita3k", bin(&t.join("Emulators/Vita3K/Vita3K").to_string_lossy())),
+    ];
+    let reg = Registry { emulators, config: EmulationConfig::detect_nothing(), home: t.join("home") };
+    let app = |dir: PathBuf| {
+        write_file(&dir.join("eboot.bin"), b"SCE");
+        write_file(&dir.join("sce_sys/param.sfo"), b"PSF");
+        dir.to_string_lossy().into_owned()
+    };
+    let id = |rom: String| chosen(&reg, "sony_vita", &rom).map(|(e, _)| e);
+    let usual = app(t.join("home/.local/share/Vita3K/Vita3K/ux0/app/PCSB00001"));
+    assert_eq!(id(usual).as_deref(), Some("vita3k"));
+    let in_home = app(t.join("Applications/Vita3K-x86_64.AppImage.home/.local/share/Vita3K/Vita3K/ux0/app/PCSB00001"));
+    assert_eq!(id(in_home).as_deref(), Some("vita3k-2"));
+    let portable = app(t.join("Emulators/Vita3K/portable/fs/ux0/app/PCSB00001"));
+    assert_eq!(id(portable).as_deref(), Some("vita3k-3"));
+}
+
 #[test]
 fn a_vita_choice_of_the_wrong_vita3k_profile_uses_the_one_that_opens_the_game() {
     let tmp = tempfile::tempdir().unwrap();

@@ -187,6 +187,20 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
     }
 }
 
+/// Is `rom` in this install's own folders: an AppImage's `.home` / `.config` beside it, or the
+/// `portable` folder next to its program? A game installed into one copy of an emulator (RPCS3's
+/// dev_hdd0, Vita3K's ux0) starts only in that copy. Compares paths only, never the disk.
+pub fn holds(emu: &Emulator, rom: &Path) -> bool {
+    let portable = |program: &Path| program.parent().is_some_and(|d| rom.starts_with(d.join("portable")));
+    match &emu.kind {
+        InstallKind::AppImage { path } => {
+            [".home", ".config"].iter().any(|s| rom.starts_with(beside(path, s))) || portable(path)
+        }
+        InstallKind::Binary { path } => portable(path),
+        InstallKind::Flatpak { .. } | InstallKind::Steam { .. } => false,
+    }
+}
+
 /// Does `<AppImage><suffix>` exist (an AppImage portable folder)?
 fn beside_dir(emu: &Emulator, suffix: &str) -> bool {
     matches!(&emu.kind, InstallKind::AppImage { path } if beside(path, suffix).is_dir())
