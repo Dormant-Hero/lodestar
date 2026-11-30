@@ -1292,7 +1292,19 @@ pub fn spec_windowed(game: &Game, e: &EmuRef) -> Option<LaunchSpec> {
 /// Start the emulator itself with no game (its own settings / controller setup / firmware
 /// install). RetroArch opens its menu.
 pub fn open_spec(emu: &Emulator) -> LaunchSpec {
-    let extra: Vec<String> = if emu.def == "retroarch" { vec!["--menu".into()] } else { vec![] };
+    let extra: Vec<String> = match emu.def.as_str() {
+        "retroarch" => vec!["--menu".into()],
+        // shadPS4's emulator itself (not its Qt launcher, not the Flatpak, which opens the
+        // launcher) has no window of its own: started bare it only says to use `-b`, its Big
+        // Picture mode, which has the game list and settings.
+        "shadps4"
+            if emu.launcher.is_none()
+                && matches!(emu.kind, InstallKind::AppImage { .. } | InstallKind::Binary { .. }) =>
+        {
+            vec!["-b".into()]
+        }
+        _ => vec![],
+    };
     if let Some(steam) = steam_start(&emu.kind) {
         return steam.with(extra);
     }

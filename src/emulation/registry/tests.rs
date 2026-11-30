@@ -470,6 +470,18 @@ fn shadps4_qt_launcher_without_versions_starts_the_game_itself() {
         assert_eq!(args(launcher, true), sv(&["-d", "-g", eboot]), "{launcher}");
         assert_eq!(args(launcher, false), sv(&["-d", "-g", eboot]), "{launcher}");
     }
+    // "shadPS4 settings…": the emulator itself only shows a "use -b" message when started bare,
+    // so it opens in its Big Picture mode; the launcher opens as it is.
+    let open = |program: &str, kind: fn(PathBuf) -> InstallKind| {
+        argv(Some(open_spec(&shadps4(kind(program.into()), &home)))).1
+    };
+    let appimage = |path| InstallKind::AppImage { path };
+    let binary = |path| InstallKind::Binary { path };
+    assert_eq!(open(sdl, appimage), sv(&["-b"]));
+    assert_eq!(open("/a/shadps4", binary), sv(&["-b"]));
+    for launcher in ["/a/shadPS4QtLauncher-x86_64.AppImage", "/a/Shadps4-qt.AppImage"] {
+        assert_eq!(open(launcher, appimage), Vec::<String>::new(), "{launcher}");
+    }
 }
 
 #[test]
