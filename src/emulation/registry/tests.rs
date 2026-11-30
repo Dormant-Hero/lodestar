@@ -752,6 +752,8 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
     let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
     let why = unplayable(&copy).unwrap();
     assert!(why.contains("Install the game in Vita3K first"), "{why}");
+    assert!(why.contains("Lodestar finds Vita3K's installed games by itself"), "{why}");
+    assert!(!why.contains("ux0/app"), "no folder to add by hand any more: {why}");
     assert_eq!(spec_with(&reg, &copy, copy.emu.as_ref().unwrap(), None), None);
     // A .vpk still opens with Vita3K's default profile.
     let vpk = tmp.path().join("Games/Vita/Amagami.vpk");

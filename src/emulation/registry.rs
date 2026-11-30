@@ -418,9 +418,8 @@ fn vita_problem(e: &EmuRef) -> Option<String> {
         && e.serial.as_ref().is_some_and(|s| dir.as_deref() == Some(s.to_ascii_lowercase().as_str()));
     (!installed).then(|| {
         "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. Install the \
-         game in Vita3K first (from its .vpk, .zip or .pkg), then add Vita3K's ux0/app folder \
-         (~/.local/share/Vita3K/Vita3K/ux0/app unless you moved it) in Settings → Emulation with PlayStation Vita as \
-         its console, and rescan."
+         game in Vita3K first (from its .vpk, .zip or .pkg), then rescan the library: Lodestar finds Vita3K's \
+         installed games by itself."
             .to_string()
     })
 }
