@@ -1,5 +1,39 @@
 # Lodestar changelog
 
+## 0.18.4 — 30 November 2026
+
+### Emulation
+- **Games installed in RPCS3 and Vita3K are found by themselves.** PSN games and other games you install inside
+  RPCS3 live in its dev_hdd0/game folder, and Vita3K keeps the games it installs in ux0/app. Lodestar now looks
+  there on its own, also when you moved those folders in the emulator's settings and when the emulator is an
+  AppImage that keeps its files beside it (portable mode). Settings → Emulation lists these folders as "RPCS3's
+  installed games" and "Vita3K's installed games" once they hold games. Game data and patches stay with their game,
+  and the PS Vita's own system apps are never listed as games. If you have two copies of an emulator, a game
+  installed into an AppImage's own home folder or a portable copy starts with that copy. A game you move from a ROM
+  folder into the emulator keeps its place in your library; if the move leaves a ROM folder you added empty, remove
+  that folder in Settings → Emulation.
+- A ROM folder whose console is set to automatic now also recognises game folders by what is in them, so adding
+  RPCS3's dev_hdd0/game or Vita3K's ux0/app by hand finds their games without choosing the console.
+- **shadPS4's Qt launcher: games start with the version selected in it.** The launcher doesn't run games itself: it
+  keeps the shadPS4 versions you download. Lodestar now reads that list and starts the selected version directly,
+  so Start fullscreen works again. With more than one version downloaded, you can pick the version in shadPS4's
+  Start options or for one game in Edit → Installation. Versions downloaded in the Flatpak's launcher start inside
+  the Flatpak, and an AppImage launcher with its own home folder passes it on, so games keep their settings and
+  saves. Until you download a version, games start through the launcher as in 0.18.3. shadPS4 settings… still
+  opens the launcher.
+- Picking a program for an emulator now warns when it doesn't look like that emulator (a PKG extractor picked for
+  shadPS4, say). The program is used anyway. A tool named after an emulator is no longer found as that emulator.
+
+### Fixes
+- **shadPS4's launcher starts games under its current name too.** Current shadPS4 releases ship the Qt launcher as
+  Shadps4-qt.AppImage. Lodestar took that file for an older shadPS4 build and gave it a fullscreen option it refused
+  ("Unknown argument: -f"). It is now recognised as the launcher.
+- Lodestar now gives shadPS4 its fullscreen setting as `--fullscreen true` or `--fullscreen false`, the form
+  shadPS4's documentation uses.
+- "shadPS4 settings…" now opens shadPS4 in its Big Picture mode, where its settings are, when Lodestar starts the
+  emulator itself (Shadps4-sdl.AppImage). Before, it only showed a message saying shadPS4 is a command-line
+  program.
+
 ## 0.18.3 — 29 November 2026
 
 ### Fixes
