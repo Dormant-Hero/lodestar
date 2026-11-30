@@ -298,3 +298,31 @@ fn an_emulators_own_folder_moves_with_it() {
     std::fs::remove_dir_all(home.join("AppImages")).unwrap();
     assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
 }
+
+/// An emulator's own folders are listed in Settings (remembered) only while they hold games:
+/// every RPCS3 has an empty dev_hdd0/game and a games folder with RPCS3's own note in it, and
+/// an old Vita3K can leave an empty ux0/app behind.
+#[test]
+fn an_emulators_own_folders_are_remembered_only_with_games() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = tmp.path().join("data");
+    let rpcs3 = home.join(".config/rpcs3");
+    std::fs::create_dir_all(rpcs3.join("dev_hdd0/game/TEST12345")).unwrap();
+    write_file(&rpcs3.join("games/Disc Games Can Be Put Here For Automatic Detection.txt"), b"");
+    std::fs::create_dir_all(home.join(".local/share/Vita3K/Vita3K/ux0/app")).unwrap();
+    std::fs::create_dir_all(home.join("ROMs/gba")).unwrap();
+    std::fs::create_dir_all(home.join("ROMs/ps2")).unwrap();
+    let c = ctx(&home, &data, true);
+    assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
+    let paths = || remembered_roots(&data).into_iter().map(|(_, p)| p).collect::<Vec<_>>();
+    assert_eq!(paths(), [std::fs::canonicalize(home.join("ROMs")).unwrap()], "other folders as before");
+
+    echochrome(&rpcs3.join("dev_hdd0/game/NPUA80134"));
+    assert_eq!(scan_env(&c, &Env::default()).unwrap().len(), 1);
+    assert!(paths().contains(&rpcs3.join("dev_hdd0/game")));
+    // The game deleted in RPCS3: no longer listed, and no error.
+    std::fs::remove_dir_all(rpcs3.join("dev_hdd0/game/NPUA80134")).unwrap();
+    assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
+    assert!(!paths().contains(&rpcs3.join("dev_hdd0/game")));
+}

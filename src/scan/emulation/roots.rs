@@ -906,8 +906,9 @@ pub fn remember(mem: &mut RootsFile, scanned: &[(Root, usize)]) {
     for (r, games) in scanned {
         mem.roots.retain(|m| m.path != r.path);
         // Folders found automatically are remembered even before they have games (Settings →
-        // Emulation lists them); "had games" (for "is the drive connected?") is `games > 0`.
-        if *games > 0 || r.folder.is_none() {
+        // Emulation lists them), except an emulator's own ones: every RPCS3 has an empty
+        // dev_hdd0/game. "Had games" (for "is the drive connected?") is `games > 0`.
+        if *games > 0 || (r.folder.is_none() && !r.in_emulator) {
             mem.roots.push(Remembered {
                 path: r.path.clone(),
                 id: r.id.clone(),
