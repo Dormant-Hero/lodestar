@@ -59,11 +59,12 @@ pub fn preview_folder(ctx: &ScanContext, folder: &RomFolder) -> anyhow::Result<V
     Ok(scan_roots(ctx, &reg, &[root], &mut cache).0)
 }
 
-/// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path),
-/// including folders found automatically that have no games yet.
-pub fn remembered_roots(data_dir: &Path) -> Vec<(String, PathBuf)> {
+/// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
+/// label), including folders found automatically that have no games yet. The label says what an
+/// emulator's own folder is ("RPCS3's installed games"); it is empty for the others.
+pub fn remembered_roots(data_dir: &Path) -> Vec<(String, PathBuf, String)> {
     let mem = roots::RootsFile::load(Some(&data_dir.join("emulation/roots.json")));
-    mem.roots.into_iter().map(|r| (r.id, r.path)).collect()
+    mem.roots.into_iter().map(|r| (r.id, r.path, r.label)).collect()
 }
 
 /// `<data_dir>/emulation/<name>` (None when the data folder isn't a real path, e.g. tests).
@@ -111,6 +112,8 @@ pub(crate) fn scan_env(ctx: &ScanContext, env: &roots::Env) -> anyhow::Result<Ve
     cache.save(&found.iter().map(|r| r.path.clone()).collect::<Vec<_>>());
     let counted: Vec<(roots::Root, usize)> = found.iter().cloned().zip(per_root).collect();
     roots::remember(&mut mem, &counted);
+    // Settings names the emulators' own folders ("RPCS3's installed games") from the first scan.
+    registry::note_labels(found.iter().filter(|r| r.in_emulator).map(|r| (r.path.clone(), r.how.clone())));
     if mem != before {
         mem.save(roots_file.as_deref());
     }

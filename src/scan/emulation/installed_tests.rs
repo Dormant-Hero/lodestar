@@ -76,15 +76,23 @@ fn rpcs3_installed_games_are_found_in_its_own_folders() {
         &cfg.join("hdd/game/NPZZ00002"),
         &[("TITLE", "Portable Game"), ("TITLE_ID", "NPZZ00002"), ("CATEGORY", "HG")],
     );
+    std::fs::create_dir_all(cfg.join("games")).unwrap();
 
     let c = ctx(&home, &tmp.path().join("data"), true);
     let emus = [appimage("rpcs3", &ai)];
     let found = roots::collect_for_scan(&c, &Env::default(), &emus);
     let root = |p: &Path| found.iter().find(|r| r.path == p);
-    for p in [game.clone(), cfg.join("hdd/game")] {
+    // Labelled for Settings, with the install a folder only it has belongs to.
+    let labels = [
+        (game.clone(), "RPCS3's installed games"),
+        (cfg.join("hdd/game"), "RPCS3's installed games (rpcs3.AppImage)"),
+        (cfg.join("games"), "RPCS3's games folder (rpcs3.AppImage)"),
+    ];
+    for (p, label) in labels {
         let r = root(&p).unwrap_or_else(|| panic!("{} not found: {found:?}", p.display()));
         assert_eq!(r.layout.map_id(), "sony_playstation3");
-        assert_eq!(r.how, "RPCS3's installed games");
+        assert_eq!(r.how, label);
+        assert!(r.in_emulator);
     }
     // Not where downloaded ROMs go.
     assert!(roots::collect(&c, &Env::default()).iter().all(|r| !r.path.ends_with("game")));
@@ -188,10 +196,15 @@ fn vita3k_installed_games_are_found_in_its_own_folders() {
     second.id = "vita3k-2".into();
     let emus = [appimage("vita3k", &ai), second];
     let found = roots::collect_for_scan(&c, &Env::default(), &emus);
-    for p in [fs.join("ux0/app"), moved.join("ux0/app"), portable.clone()] {
+    let labels = [
+        (fs.join("ux0/app"), "Vita3K's installed games"),
+        (moved.join("ux0/app"), "Vita3K's installed games (Vita3K.AppImage)"),
+        (portable.clone(), "Vita3K's installed games (Vita3K.AppImage)"),
+    ];
+    for (p, label) in labels {
         let r = found.iter().find(|r| r.path == p).unwrap_or_else(|| panic!("{} not found: {found:?}", p.display()));
         assert_eq!(r.layout.map_id(), "sony_vita");
-        assert_eq!(r.how, "Vita3K's installed games");
+        assert_eq!(r.how, label);
     }
     let mut cache = identify::HashCache::load(None);
     let (games, _) = scan_roots(&c, &reg(&c), &found, &mut cache);
@@ -275,6 +288,12 @@ fn an_emulators_own_folder_moves_with_it() {
     let games = scan_env(&c, &Env::default()).unwrap();
     assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["echochrome"]);
     db.merge_scan(&games, &[Source::Emulator]).unwrap();
+    // Settings says what the folder is, and whose (the path is cut short there).
+    let first = home.join("Applications/rpcs3-v0.0.38-x86_64.AppImage.home/.config/rpcs3/dev_hdd0/game");
+    let label = "RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)";
+    let data = tmp.path().join("data");
+    assert!(remembered_roots(&data).contains(&(roots::auto_id(&first), first.clone(), label.to_string())));
+    assert_eq!(crate::emulation::registry::root_label(&first).as_deref(), Some(label));
     let before = db.load_all().unwrap().remove(0);
     db.set_favorite(before.id, true).unwrap();
 
@@ -315,7 +334,7 @@ fn an_emulators_own_folders_are_remembered_only_with_games() {
     std::fs::create_dir_all(home.join("ROMs/ps2")).unwrap();
     let c = ctx(&home, &data, true);
     assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
-    let paths = || remembered_roots(&data).into_iter().map(|(_, p)| p).collect::<Vec<_>>();
+    let paths = || remembered_roots(&data).into_iter().map(|(_, p, _)| p).collect::<Vec<_>>();
     assert_eq!(paths(), [std::fs::canonicalize(home.join("ROMs")).unwrap()], "other folders as before");
 
     echochrome(&rpcs3.join("dev_hdd0/game/NPUA80134"));

@@ -181,6 +181,16 @@ pub(super) fn folder_console_text(platform: &str, found: Option<&std::collection
     }
 }
 
+/// How a folder found automatically was found: " · found automatically", or what an emulator's
+/// own folder is (" · RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)").
+pub(super) fn found_text(enabled: bool, label: Option<&str>) -> String {
+    match label {
+        _ if !enabled => " · found automatically, not scanned".into(),
+        Some(l) => format!(" · {l}"),
+        None => " · found automatically".into(),
+    }
+}
+
 /// Returns (config changed, scan settings changed).
 pub(super) fn rom_folders(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bool) {
     let mut scan = false;
@@ -287,10 +297,8 @@ fn folder_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, r: &FolderRow, ho
         sub.push((format!(" · {}", plural(n, "game", "games")), pal.dim));
     }
     if !r.user {
-        sub.push((
-            if r.enabled { " · found automatically".into() } else { " · found automatically, not scanned".into() },
-            pal.dim,
-        ));
+        let label = crate::emulation::registry::root_label(&r.path);
+        sub.push((found_text(r.enabled, label.as_deref()), pal.dim));
     } else if !r.enabled {
         sub.push((" · off".into(), pal.dim));
     }

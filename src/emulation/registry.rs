@@ -124,6 +124,22 @@ pub fn note_roots(roots: &[(String, PathBuf)]) {
     }
 }
 
+/// What the emulators' own ROM folders are ("RPCS3's installed games"), by path: Settings shows
+/// it in place of "found automatically".
+static LABELS: RwLock<Option<HashMap<PathBuf, String>>> = RwLock::new(None);
+
+/// Note what the emulators' own ROM folders are (path, label); adds to / replaces earlier ones.
+pub fn note_labels(labels: impl IntoIterator<Item = (PathBuf, String)>) {
+    let mut g = LABELS.write();
+    let m = g.get_or_insert_with(HashMap::new);
+    m.extend(labels.into_iter().filter(|(_, l)| !l.is_empty()));
+}
+
+/// The label noted for a ROM folder with [`note_labels`].
+pub fn root_label(path: &Path) -> Option<String> {
+    LABELS.read().as_ref()?.get(path).cloned()
+}
+
 /// The ROM folders the scanner remembered (`<data_dir>/emulation/roots.json`) as noted roots, so
 /// Play grants a Flatpak the whole folder and BIOS folders inside them are found before a scan.
 fn note_remembered_roots(ctx: &crate::scan::ScanContext) {
@@ -131,13 +147,15 @@ fn note_remembered_roots(ctx: &crate::scan::ScanContext) {
         return;
     }
     let mem = crate::scan::emulation::remembered_roots(&ctx.data_dir);
+    note_labels(mem.iter().map(|(_, p, l)| (p.clone(), l.clone())));
     let auto: Vec<(String, PathBuf)> = mem
         .into_iter()
-        .filter(|(id, p)| {
+        .filter(|(id, p, _)| {
             id.starts_with("auto-")
                 && ctx.emulation.auto_folders
                 && !ctx.emulation.ignored_folders.iter().any(|i| p.starts_with(i))
         })
+        .map(|(id, p, _)| (id, p))
         .collect();
     note_roots(&auto);
 }
