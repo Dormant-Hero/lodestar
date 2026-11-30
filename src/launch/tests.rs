@@ -982,6 +982,65 @@ fn finished_launches_leave_no_zombies_or_threads() {
     }
 }
 
+/// Not a test by itself: the emulator `stopping_lets_an_emulator_save_its_settings` runs (this
+/// test binary again). Like RetroArch, it saves its settings when asked to quit (SIGTERM), and a
+/// second SIGTERM makes it quit at once without saving. Does nothing as an ordinary test.
+#[test]
+fn emulator_stub() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static TERMS: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn on_term(_: libc::c_int) {
+        if TERMS.fetch_add(1, Ordering::SeqCst) >= 1 {
+            // SAFETY: _exit is async-signal-safe.
+            unsafe { libc::_exit(1) };
+        }
+    }
+    let Ok(log) = std::env::var("LODESTAR_TEST_EMULATOR_LOG") else { return };
+    // SAFETY: the handler only touches an atomic and calls _exit.
+    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
+    std::fs::write(&log, "ready\n").unwrap();
+    while TERMS.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Saving its settings.
+    std::thread::sleep(Duration::from_millis(300));
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    std::io::Write::write_all(&mut f, b"saved\n").unwrap();
+    std::process::exit(0);
+}
+
+#[test]
+fn stopping_lets_an_emulator_save_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let exe = std::env::current_exe().unwrap();
+    for (id, wrapped) in [(30, false), (31, true)] {
+        let log = dir.path().join(format!("emulator-{id}.txt"));
+        let stub = format!(
+            "env LODESTAR_TEST_EMULATOR_LOG='{}' '{}' --exact launch::tests::emulator_stub --test-threads=1 >/dev/null",
+            log.display(),
+            exe.display()
+        );
+        // Started directly (its own process group and session), or under a wrapper that, like
+        // bubblewrap or Steam's runtime, takes what it runs down with it when signalled itself.
+        let script = if wrapped {
+            format!("trap 'kill -KILL $c; exit 1' TERM; {stub} & c=$!; wait $c")
+        } else {
+            format!("exec {stub}")
+        };
+        l.launch_resolved(id, "Emulator", &sh(&script, ResolvedKind::Process)).unwrap();
+        let t0 = Instant::now();
+        while !std::fs::read_to_string(&log).is_ok_and(|t| t.starts_with("ready")) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "the emulator didn't start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        l.stop();
+        let (evs, took) = wait_exit(&mut l, id, Duration::from_secs(5));
+        assert!(took < Duration::from_secs(4), "{took:?} {evs:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "ready\nsaved\n", "wrapped: {wrapped}");
+    }
+}
+
 #[test]
 fn second_stop_kills_a_game_that_ignores_sigterm() {
     let dir = tempfile::tempdir().unwrap();
