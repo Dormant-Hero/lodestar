@@ -609,9 +609,27 @@ fn folder_console_words() {
 
 #[test]
 fn an_emulators_own_folder_says_what_it_is() {
-    assert_eq!(folders::found_text(true, None), " · found automatically");
-    assert_eq!(folders::found_text(true, Some("RPCS3's installed games")), " · RPCS3's installed games");
-    assert_eq!(folders::found_text(false, Some("RPCS3's installed games")), " · found automatically, not scanned");
+    use std::collections::BTreeSet;
+    let rpcs3 = "RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)";
+    assert_eq!(folders::found_text(true, None), "found automatically");
+    assert_eq!(folders::found_text(true, Some(rpcs3)), rpcs3);
+    let row = |user: bool, enabled: bool| folders::FolderRow { key: "auto-1".into(), path: "/x".into(), user, enabled };
+    let ps3: BTreeSet<String> = ["sony_playstation3".to_string()].into_iter().collect();
+    assert_eq!(
+        folders::folder_row_text("", Some(&ps3), &row(false, true), 2, Some(rpcs3)),
+        format!("PS3 · 2 games · {rpcs3}")
+    );
+    // Switched off: not read, so no console guessed from folder names; the label stays.
+    assert_eq!(folders::folder_row_text("", None, &row(false, false), 0, Some(rpcs3)), format!("{rpcs3}, not scanned"));
+    // Other folders as before.
+    assert_eq!(
+        folders::folder_row_text("", None, &row(false, false), 0, None),
+        "Consoles from the folder names · found automatically, not scanned"
+    );
+    assert_eq!(
+        folders::folder_row_text("sony_playstation2", None, &row(true, false), 3, None),
+        "PlayStation 2 · 3 games · off"
+    );
 }
 
 #[test]
