@@ -320,3 +320,245 @@ fn the_shared_blocks_count_what_the_model_has() {
     assert_eq!(TextStyle::FIELDS.len(), common::TEXT_STYLE.len());
     assert!(TextStyle::FIELDS.iter().zip(common::TEXT_STYLE).all(|(k, r)| *k == r.path));
 }
+
+fn color() -> Ref<Color> {
+    Ref::new(Color([10, 20, 30, 255]))
+}
+
+/// One element of every kind with every key set, each a full literal: a key or a kind the
+/// model gains doesn't compile here until it is listed.
+fn every_kind() -> Vec<Element> {
+    let c = common;
+    let text = || "{game.name}".to_string();
+    vec![
+        Element::Image {
+            common: c(),
+            path: Chain(vec!["{art.hero}".into(), "bg.png".into()]),
+            fit: Fit::Cover,
+            tint: Some(gradient()),
+            tile: Some(Tile { size: Some([0.1, 0.1]), anchor: Some([0.0, 0.0]) }),
+            overlay: Some(gradient()),
+            fallback_text: Some(text()),
+            fallback_style: Some(text_style()),
+            shadow: Some(shadow()),
+        },
+        Element::Text {
+            common: c(),
+            text: text(),
+            style: text_style(),
+            background: Some(gradient()),
+            overflow: Overflow::Wrap,
+            max_lines: Some(3),
+        },
+        Element::Rect {
+            common: c(),
+            color: gradient(),
+            border_color: Some(color()),
+            border_width: Sides::all(0.01),
+            fill: Some("{game.achievementspercent}".into()),
+            track: Some(color()),
+            shadow: Some(shadow()),
+        },
+        Element::Carousel {
+            common: c(),
+            orientation: Orientation::Wheel,
+            item_size: [0.1, 0.2],
+            visible_items: 7.0,
+            item_image: Chain(vec!["{art.cover}".into(), "{art.icon}".into()]),
+            item_text: text(),
+            item_text_style: text_style(),
+            selected_scale: 1.3,
+            unselected_opacity: 0.4,
+            background: Some(gradient()),
+            item_align: 0.2,
+            selected_position: 0.3,
+            wheel_angle: 20.0,
+            selected_border: Some(color()),
+            wheel_origin: Some([-2.0, 0.5]),
+            wheel_align: Some(0.3),
+            cross_offset: 0.1,
+            items_around: Some([2, 3]),
+            item_tint: Some(color()),
+            selected_margins: Some([0.01, 0.02]),
+        },
+        Element::Grid {
+            common: c(),
+            columns: Columns::Fit,
+            item_aspect: 1.2,
+            spacing: Ref::new(0.03),
+            item_image: Chain(vec!["{art.cover}".into(), "{art.icon}".into()]),
+            item_text: text(),
+            item_text_style: text_style(),
+            show_labels: true,
+            selected_scale: 1.2,
+            selected_border: Some(color()),
+            unselected_opacity: 0.5,
+            tiles: Some(Box::new(grid_tiles())),
+        },
+        Element::TextList {
+            common: c(),
+            item_text: text(),
+            style: text_style(),
+            selected_color: Some(color()),
+            selector_color: Some(gradient()),
+            selector_image: Some("bar.png".into()),
+            row_height: 2.0,
+            item_padding: Ref::new(0.01),
+            favorite_color: Some(color()),
+            selector_width: Some(Ref::new(0.01)),
+            selector_offset: Ref::new(0.01),
+            selected_background: Some(color()),
+            selected_background_margins: Some([0.01, 0.01]),
+        },
+        Element::Rating {
+            common: c(),
+            value: "{game.score}".into(),
+            filled_path: Some("on.png".into()),
+            unfilled_path: Some("off.png".into()),
+            color: color(),
+        },
+        Element::DateTime {
+            common: c(),
+            value: "{game.added}".into(),
+            style: text_style(),
+            clock: true,
+            format: "%H:%M".into(),
+            background: Some(gradient()),
+        },
+        Element::Rail {
+            common: c(),
+            entries: vec![RailEntry { key: "home".into(), label: "Start".into(), icon: Some("star".into()) }],
+            style: text_style(),
+            row_height: 3.0,
+            current_color: Some(color()),
+            selector_color: Some(gradient()),
+            background: Some(gradient()),
+            compact: true,
+        },
+        Element::Rows {
+            common: c(),
+            rows: vec!["all".into()],
+            max_rows: 3,
+            row_items: 10,
+            item_size: [0.1, 0.2],
+            spacing: Ref::new(0.01),
+            row_spacing: Ref::new(0.02),
+            title: "{collection.key}".into(),
+            title_style: text_style(),
+            item_image: Chain(vec!["{art.cover}".into(), "{art.icon}".into()]),
+            item_text: text(),
+            item_text_style: text_style(),
+            selected_scale: 1.1,
+            selected_border: Some(color()),
+            unselected_opacity: 0.3,
+        },
+        Element::Badges {
+            common: c(),
+            slots: vec!["completed".into()],
+            column: true,
+            lines: 2,
+            per_line: 3,
+            badge_gap: [Ref::new(0.01), Ref::new(0.02)],
+            align: Align::Right,
+            icons: [("favorite".to_string(), "star.png".to_string())].into(),
+            color: Some(color()),
+        },
+        Element::Stack {
+            common: c(),
+            direction: Direction::Horizontal,
+            gap: Ref::new(0.01),
+            align: StackAlign::Center,
+            justify: StackAlign::End,
+            children: vec![Element::Slot { common: Common::default(), slot: "play".into() }],
+            background: Some(gradient()),
+            border_color: Some(color()),
+            border_width: Sides::all(0.01),
+            max_width: Ref::new(0.5),
+            shadow: Some(shadow()),
+        },
+        Element::HelpBar {
+            common: c(),
+            style: text_style(),
+            icon_color: Some(color()),
+            background: Some(gradient()),
+            buttons: vec!["a".into()],
+            entry_spacing: Some(Ref::new(0.01)),
+            label_spacing: Some(Ref::new(0.01)),
+            button_scale: Some(1.5),
+            glyphs: true,
+        },
+        Element::Box {
+            keys: box_keys(),
+            common: c(),
+            children: vec![Element::Slot { common: Common::default(), slot: "play".into() }],
+        },
+        Element::Scroll {
+            keys: box_keys(),
+            common: c(),
+            children: vec![Element::Slot { common: Common::default(), slot: "search".into() }],
+        },
+        Element::Slot { common: c(), slot: "play".into() },
+    ]
+}
+
+/// Every kind a theme can name is in `every_kind` (an `Unknown` is what Lodestar can't read).
+fn listed(e: &Element) -> bool {
+    match e {
+        Element::Image { .. }
+        | Element::Text { .. }
+        | Element::Rect { .. }
+        | Element::Carousel { .. }
+        | Element::Grid { .. }
+        | Element::TextList { .. }
+        | Element::Rating { .. }
+        | Element::DateTime { .. }
+        | Element::Rail { .. }
+        | Element::Rows { .. }
+        | Element::Badges { .. }
+        | Element::Stack { .. }
+        | Element::HelpBar { .. }
+        | Element::Box { .. }
+        | Element::Scroll { .. }
+        | Element::Slot { .. } => true,
+        Element::Unknown { .. } => false,
+    }
+}
+
+#[test]
+fn every_kind_has_one_row_per_key_of_its_own_and_no_more() {
+    let all = every_kind();
+    assert!(all.iter().all(listed));
+    let mut keys: Vec<&str> = all.iter().map(Element::kind).collect();
+    keys.sort();
+    let mut described: Vec<&str> = kinds::KINDS.iter().map(|k| k.key).collect();
+    described.sort();
+    assert_eq!(keys, described, "every kind has rows, and nothing else does");
+    let mut own = 0;
+    for e in &all {
+        let kind = kinds::kind(e.kind()).expect("described");
+        let mut t = e.to_table().expect("an element writes a table");
+        t.remove("type");
+        t.retain(|k, _| !common::COMMON.iter().any(|r| r.path == k));
+        if kind.boxed {
+            t.retain(|k, _| !common::BOX_KEYS.iter().any(|r| r.path == k));
+        }
+        assert_described(kind.key, kind.own, &t);
+        own += kind.own.len();
+        for keys in kind.shared {
+            for key in *keys {
+                assert!(common::COMMON.iter().any(|r| r.path == *key), "{}: no shared key {key}", kind.key);
+            }
+        }
+    }
+    assert_eq!(own, 120, "the kinds' own keys");
+}
+
+#[test]
+fn a_kind_lists_its_name_first_then_its_own_keys_then_the_rest() {
+    let rows: Vec<&str> = rows_for_kind("rect").iter().map(|r| r.path).collect();
+    assert_eq!(rows[..3], ["name", "id", "color"]);
+    assert!(rows.contains(&"corner_radius") && !rows.contains(&"blur"), "{rows:?}");
+    let boxed: Vec<&str> = rows_for_kind("box").iter().map(|r| r.path).collect();
+    assert_eq!(boxed[..4], ["name", "id", "children", "layout"]);
+    assert!(rows_for_kind("unknown").is_empty());
+}

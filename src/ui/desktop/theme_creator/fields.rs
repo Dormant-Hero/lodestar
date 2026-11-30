@@ -12,6 +12,7 @@ use super::editors;
 use crate::theme::limits::{ByUnit, Range};
 
 mod common;
+mod kinds;
 
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
@@ -367,8 +368,8 @@ pub enum Test {
 }
 
 /// The rows of an element kind (`"carousel"`), in the panel's order.
-pub fn rows_for_kind(_kind: &str) -> Vec<&'static Row> {
-    Vec::new()
+pub fn rows_for_kind(kind: &str) -> Vec<&'static Row> {
+    kinds::kind(kind).map(kinds::Kind::rows).unwrap_or_default()
 }
 
 /// The theme's own sections that have rows of their own.
