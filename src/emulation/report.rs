@@ -16,6 +16,9 @@ struct Root {
     path: PathBuf,
     from: String,
     consoles: Vec<(PathBuf, Option<&'static Platform>, String)>,
+    /// A game the scan finds there and its serial, for the "will run" line (an emulator's own
+    /// folder; other folders get a made-up example of the kind of file the emulator opens).
+    example: Option<(PathBuf, Option<String>)>,
 }
 
 fn subdirs(p: &Path) -> Vec<PathBuf> {
@@ -67,7 +70,13 @@ fn rom_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator]) -> Vec<R
                 None => console_root(&f.path).unwrap_or_else(|| by_content(&f.path)),
             },
         };
-        out.push(Root { id: id.clone(), path: f.path.clone(), from: "set up in Settings".into(), consoles });
+        out.push(Root {
+            id: id.clone(),
+            path: f.path.clone(),
+            from: "set up in Settings".into(),
+            consoles,
+            example: None,
+        });
     }
     if !cfg.auto_folders {
         return out;
@@ -88,23 +97,46 @@ fn rom_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator]) -> Vec<R
         }
         if let Some(consoles) = console_root(&c) {
             let id = format!("report-{}", out.len());
-            out.push(Root { id, path: c, from: "found automatically".into(), consoles });
+            out.push(Root { id, path: c, from: "found automatically".into(), consoles, example: None });
         }
     }
-    installed_roots(ctx, emus, &mut out);
+    emulator_roots(ctx, emus, &mut out);
     out
 }
 
-/// The emulators' own folders of installed games that are there (RPCS3's dev_hdd0/game,
-/// Vita3K's ux0/app), labelled as the scan labels them.
-fn installed_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator], out: &mut Vec<Root>) {
+/// The game folders the emulators' settings list (RPCS3's games folder, Dolphin's) and their
+/// folders of installed games (RPCS3's dev_hdd0/game, Vita3K's ux0/app), labelled as the scan
+/// labels them: those that hold games, as Settings lists them.
+fn emulator_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator], out: &mut Vec<Root>) {
+    use crate::scan::emulation::roots::{emulator_dirs, installed_dirs};
     let ignored = &ctx.emulation.ignored_folders;
-    for (p, plat, how) in crate::scan::emulation::roots::installed_dirs(ctx, emus) {
+    for (p, plat, how) in emulator_dirs(ctx, emus).into_iter().chain(installed_dirs(ctx, emus)) {
         if !p.is_dir() || out.iter().any(|r| p.starts_with(&r.path)) || ignored.iter().any(|i| p.starts_with(i)) {
             continue;
         }
-        let consoles = vec![(p.clone(), platforms::by_id(plat), name_of(&p))];
-        out.push(Root { id: format!("report-{}", out.len()), path: p, from: how, consoles });
+        let (consoles, example) = match console_root(&p) {
+            Some(consoles) => (consoles, None),
+            None => match crate::scan::emulation::games_in(&p, plat).into_iter().next() {
+                Some(game) => (vec![(p.clone(), platforms::by_id(plat), name_of(&p))], Some(game)),
+                None => continue,
+            },
+        };
+        out.push(Root {
+            id: format!("report-{}", out.len()),
+            path: p,
+            from: label_for_report(&how),
+            consoles,
+            example,
+        });
+    }
+}
+
+/// The scan's label inside the report's own parentheses: "RPCS3's installed games
+/// (rpcs3.AppImage)" reads "RPCS3's installed games, rpcs3.AppImage".
+fn label_for_report(how: &str) -> String {
+    match how.strip_suffix(')').and_then(|h| h.split_once(" (")) {
+        Some((what, install)) => format!("{what}, {install}"),
+        None => how.to_string(),
     }
 }
 
@@ -319,7 +351,11 @@ fn consoles_in(roots: &[Root]) -> Vec<&'static Platform> {
 /// The emulator a console would use, and per ROM folder its sandbox access and the command an
 /// example game would run.
 fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: &[(&Root, &PathBuf)]) {
-    let probe = dirs.first().map(|(_, d)| d.join("game")).unwrap_or_default();
+    let probe = dirs
+        .iter()
+        .find_map(|(r, _)| r.example.as_ref().map(|(rom, _)| rom.clone()))
+        .or_else(|| dirs.first().map(|(_, d)| d.join("game")))
+        .unwrap_or_default();
     let Some((emu, prof)) = registry::choose(reg, p.id, &probe, None, None, None) else {
         let hint = registry::install_hint(p.id).map(|h| format!(" — install {h}")).unwrap_or_default();
         let _ = writeln!(out, "    emulator: none found{hint}");
@@ -327,13 +363,20 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
     };
     let _ = writeln!(out, "    emulator: {} ({}, profile {})", emu.label(), emu.id, prof.id);
     for (root, d) in dirs {
-        let rom = example_rom(d, &prof, p);
+        // A game found there starts as Play starts it (an installed PS Vita game by its title id).
+        let picked = root.example.as_ref().and_then(|(rom, serial)| {
+            let (emu, prof) = registry::choose(reg, p.id, rom, None, None, None)?;
+            Some((emu, prof, rom.clone(), serial.clone()))
+        });
+        let (emu, prof, rom, serial) =
+            picked.unwrap_or_else(|| (emu.clone(), prof.clone(), example_rom(d, &prof, p), None));
         let e = EmuRef {
             platform: p.id.to_string(),
             folder: root.id.clone(),
             rom,
             emulator: emu.id.clone(),
             profile: prof.id.clone(),
+            serial,
             ..Default::default()
         };
         if emu.flatpak_id().is_some() {
@@ -490,14 +533,88 @@ mod tests {
         ctx.emulation = crate::config::EmulationConfig::detect_nothing();
         let folder = crate::config::RomFolder { path: hand.clone(), ..Default::default() };
         ctx.emulation.rom_folders.insert("f1".into(), folder);
-        let mut roots = rom_roots(&ctx, &[]);
+        let roots = rom_roots(&ctx, &[]);
+        assert_eq!(roots.len(), 1, "automatic folders off: only the folder set up");
         assert_eq!(roots[0].consoles, [(hand.clone(), platforms::by_id("sony_playstation3"), "game".to_string())]);
-        installed_roots(&ctx, &[], &mut roots);
+        // Automatic folders on: the emulators' own folders too (and whatever the machine's
+        // drives hold, left out here).
+        ctx.emulation.auto_folders = true;
+        let mut roots = rom_roots(&ctx, &[]);
+        roots.retain(|r| r.path.starts_with(&home));
         let mut out = String::new();
         rom_folders_section(&mut out, &roots);
         let rpcs3 = home.join(".config/rpcs3/dev_hdd0/game");
         assert!(out.contains(&format!("{} (RPCS3's installed games)", rpcs3.display())), "{out}");
         assert_eq!(consoles_in(&roots).iter().map(|p| p.id).collect::<Vec<_>>(), ["sony_playstation3"]);
+    }
+
+    /// An emulator's own folders are in the report only when they hold games (as in Settings),
+    /// and their "will run" lines start a game that is there, the way Play starts it.
+    #[test]
+    fn the_report_lists_an_emulators_own_folders_with_games_only() {
+        use crate::scan::emulation::tests::sfo;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        // A fresh RPCS3 (its TEST12345 and ＄locks folders, its note in games/) and an empty
+        // ux0/app an old Vita3K left behind.
+        let hdd = home.join(".config/rpcs3/dev_hdd0/game");
+        std::fs::create_dir_all(hdd.join("TEST12345/USRDIR")).unwrap();
+        std::fs::create_dir_all(hdd.join("＄locks")).unwrap();
+        write_file(&home.join(".config/rpcs3/games/Disc Games Can Be Put Here For Automatic Detection.txt"), b"");
+        let ux0 = home.join(".local/share/Vita3K/Vita3K/ux0/app");
+        std::fs::create_dir_all(&ux0).unwrap();
+        let mut ctx = crate::scan::desktop::test_support::ctx(&home);
+        ctx.emulation = crate::config::EmulationConfig { auto_folders: true, ..Default::default() };
+        ctx.emulation.auto_emulators = false;
+        let mut roots = vec![];
+        emulator_roots(&ctx, &[], &mut roots);
+        assert!(roots.is_empty(), "{:?}", roots.iter().map(|r| &r.path).collect::<Vec<_>>());
+
+        // Games: a disc game with its patch installed (CATEGORY GD), a PSN game, a Vita game.
+        let disc = home.join(".config/rpcs3/games/Disc Game");
+        write_file(&disc.join("PS3_GAME/PARAM.SFO"), sfo(&[("TITLE", "Disc Game"), ("TITLE_ID", "BLZZ00001")]));
+        write_file(&disc.join("PS3_GAME/USRDIR/EBOOT.BIN"), b"SCE");
+        write_file(&hdd.join("BLZZ00001/PARAM.SFO"), sfo(&[("TITLE_ID", "BLZZ00001"), ("CATEGORY", "GD")]));
+        write_file(&hdd.join("BLZZ00001/USRDIR/EBOOT.BIN"), b"SCE");
+        ps3_game(&hdd.join("NPUA80134"));
+        write_file(&ux0.join("PCSG00291/eboot.bin"), b"SCE");
+        write_file(&ux0.join("PCSG00291/sce_sys/param.sfo"), sfo(&[("TITLE", "Amagami"), ("TITLE_ID", "PCSG00291")]));
+        let ai = home.join("Applications/rpcs3-v0.0.38-x86_64.AppImage");
+        let rpcs3 = emu("rpcs3", "rpcs3", detect::InstallKind::AppImage { path: ai.clone() });
+        let ai_hdd = PathBuf::from(format!("{}.home", ai.display())).join(".config/rpcs3/dev_hdd0/game");
+        ps3_game(&ai_hdd.join("NPUA80134"));
+        let vita3k = emu("vita3k", "vita3k", detect::InstallKind::Binary { path: "/usr/bin/Vita3K".into() });
+        let emus = vec![rpcs3, vita3k];
+        emulator_roots(&ctx, &emus, &mut roots);
+        let mut out = String::new();
+        rom_folders_section(&mut out, &roots);
+        for (dir, label) in [
+            (home.join(".config/rpcs3/games"), "RPCS3's games folder".to_string()),
+            (hdd.clone(), "RPCS3's installed games".to_string()),
+            (ai_hdd.clone(), "RPCS3's installed games, rpcs3-v0.0.38-x86_64.AppImage".to_string()),
+            (ux0.clone(), "Vita3K's installed games".to_string()),
+        ] {
+            assert!(out.contains(&format!("{} ({label})", dir.display())), "{label}:\n{out}");
+        }
+        assert!(!out.contains("(("), "{out}");
+        let mut reg = reg_of(emus);
+        reg.home = home.clone();
+        let mut out = String::new();
+        for p in consoles_in(&roots) {
+            let dirs: Vec<(&Root, &PathBuf)> = roots
+                .iter()
+                .flat_map(|r| r.consoles.iter().filter(|c| c.1.is_some_and(|x| x.id == p.id)).map(move |c| (r, &c.0)))
+                .collect();
+            emulator_lines(&mut out, &reg, p, &dirs);
+        }
+        let runs: Vec<&str> = out.lines().filter(|l| l.contains("will run")).collect();
+        assert!(runs.iter().any(|l| l.contains("Disc Game/PS3_GAME/USRDIR/EBOOT.BIN")), "{out}");
+        assert!(
+            runs.iter().any(|l| l.contains(&hdd.join("NPUA80134/USRDIR/EBOOT.BIN").display().to_string())),
+            "{out}"
+        );
+        assert!(runs.iter().any(|l| l.contains("/usr/bin/Vita3K") && l.ends_with("-r PCSG00291")), "{out}");
+        assert!(!out.contains("TEST12345") && !out.contains("BLZZ00001/USRDIR") && !out.contains(".vpk"), "{out}");
     }
 
     #[test]

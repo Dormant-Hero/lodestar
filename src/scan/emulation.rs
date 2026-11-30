@@ -23,7 +23,7 @@ pub(crate) mod walk;
 #[cfg(test)]
 mod installed_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use walk::Candidate;
 
@@ -74,6 +74,17 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
         }
     }
     out
+}
+
+/// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out:
+/// (what is launched, its serial), for `--emulation-report`'s examples. Hashes no ROM.
+pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
+    let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
+    let root = roots::configured("report", &folder);
+    let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
+    let mut w = walk::Walker::new(&skip, &extra);
+    w.walk_root(0, &root);
+    w.out.into_iter().filter(|c| c.role.is_none()).map(|c| (c.rom, c.probe.serial)).collect()
 }
 
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
