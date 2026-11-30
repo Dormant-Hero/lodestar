@@ -46,7 +46,7 @@ pub struct Version {
 }
 
 impl Version {
-    /// The program inside the Flatpak (`/app/bin/shadps4`): started with `flatpak run --command`.
+    /// A program only the Flatpak has (`/app/bin/shadps4`, its built-in version).
     pub fn in_flatpak(&self) -> bool {
         self.path.starts_with("/app")
     }

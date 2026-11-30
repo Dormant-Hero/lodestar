@@ -589,7 +589,8 @@ fn shadps4_flatpak_starts_its_built_in_or_a_downloaded_version() {
         let mut reg = reg_of(vec![shadps4(InstallKind::Flatpak { app_id: "net.shadps4.shadPS4".into() }, &home)]);
         reg.home = home.clone();
         let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
-        let (program, args, _, _) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        let (program, args, cwd, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        assert_eq!((cwd, env), (None, vec![]));
         (program, args)
     };
     let access = format!("--filesystem={}", game.display());
@@ -601,8 +602,16 @@ fn shadps4_flatpak_starts_its_built_in_or_a_downloaded_version() {
             sv(&["run", &access, "--command=shadps4", "net.shadps4.shadPS4", "-g", eboot, "--fullscreen", "true"])
         )
     );
-    // A version its launcher downloaded: a program in the Flatpak's folder, run as it is.
-    assert_eq!(command(&v21), (v21.to_str().unwrap().to_string(), sv(&["-g", eboot, "--fullscreen", "true"])));
+    // A version its launcher downloaded (into the Flatpak's folder): inside the Flatpak too, so
+    // it keeps its settings and saves in the Flatpak's folder, not in ~/.local/share/shadPS4.
+    let v21_command = format!("--command={}", v21.display());
+    assert_eq!(
+        command(&v21),
+        (
+            "flatpak".into(),
+            sv(&["run", &access, &v21_command, "net.shadps4.shadPS4", "-g", eboot, "--fullscreen", "true"])
+        )
+    );
 }
 
 #[test]

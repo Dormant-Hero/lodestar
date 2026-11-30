@@ -965,8 +965,8 @@ pub fn build(
         c => Some(PathBuf::from(expand_dirs(c))).filter(|p| !p.as_os_str().is_empty()),
     };
     let (program, args) = match (&emu.kind, version) {
-        // A version shadPS4's launcher keeps: run it directly.
-        (_, Some(v)) if !v.in_flatpak() => (s(&v.path), args),
+        // A Flatpak runs every version inside it, as its launcher does: the version then keeps
+        // its settings and saves in the Flatpak's folder (`~/.var/app/<id>`).
         (InstallKind::Flatpak { app_id }, _) => {
             let mut a = vec!["run".to_string()];
             if let Some(dir) = needs_filesystem(reg, emu, profile, e) {
@@ -985,8 +985,10 @@ pub fn build(
             a.extend(args);
             ("flatpak".to_string(), a)
         }
+        // A version shadPS4's launcher keeps: run it directly.
+        (_, Some(v)) => (s(&v.path), args),
         // Steam's install without a runtime: its program, as before.
-        (InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. }, _) => {
+        (InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. }, None) => {
             (s(path), args)
         }
     };
@@ -1003,8 +1005,9 @@ fn launcher_version<'a>(reg: &Registry, emu: &'a Emulator, game: Option<&Game>) 
     c.version
 }
 
-/// `flatpak run --command` for a program inside the Flatpak: its name when it is in `/app/bin`
-/// (`/app/bin/shadps4` → `shadps4`), else its path.
+/// `flatpak run --command` for a program run inside the Flatpak: its name when it is in
+/// `/app/bin` (`/app/bin/shadps4` → `shadps4`), else its path (a version the launcher
+/// downloaded into `~/.var/app/<id>`, which the Flatpak sees at the same path).
 fn flatpak_command_of(p: &Path) -> String {
     match p.strip_prefix("/app/bin") {
         Ok(name) if name.components().count() == 1 => name.to_string_lossy().into_owned(),
