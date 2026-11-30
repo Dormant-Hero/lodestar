@@ -386,8 +386,8 @@ pub fn emulator_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'st
 }
 
 /// Games installed into the emulators themselves, with their console: RPCS3's `dev_hdd0/game`
-/// (PSN games, game data and patches; vfs.yml "/dev_hdd0/" when moved), for the usual installs
-/// and each one detection found.
+/// (PSN games, game data and patches; vfs.yml "/dev_hdd0/" when moved) and Vita3K's `ux0/app`
+/// (config.yml `pref-path` when moved), for the usual installs and each one detection found.
 pub fn installed_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'static str, String)> {
     let mut out: Vec<(PathBuf, &'static str, String)> = vec![];
     let mut add = |p: PathBuf, plat: &'static str, how: &str| {
@@ -398,6 +398,13 @@ pub fn installed_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'s
     for cfg in rpcs3_dirs(ctx, emus) {
         let hdd = crate::emulation::roots::rpcs3_vfs_dir(&cfg, &ctx.home, "/dev_hdd0/", "dev_hdd0");
         add(hdd.join("game"), "sony_playstation3", "RPCS3's installed games");
+    }
+    let home = &ctx.home;
+    let usual = crate::emulation::roots::vita3k_pref_path(&home.join(".config/Vita3K/config.yml"), home)
+        .unwrap_or_else(|| home.join(".local/share/Vita3K/Vita3K"));
+    let found = emus.iter().filter(|e| e.def == "vita3k").filter_map(|e| crate::emulation::roots::vita3k_fs(e, home));
+    for fs in std::iter::once(usual).chain(found) {
+        add(fs.join("ux0/app"), "sony_vita", "Vita3K's installed games");
     }
     out
 }

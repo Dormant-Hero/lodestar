@@ -55,6 +55,8 @@ const SKIP_DIRS: &[&str] = &[
     "update",
     "patch",
     "dlc",
+    // Vita3K's system partition: vs0/app holds the Vita's own apps, laid out like games.
+    "vs0",
 ];
 
 /// File names that say how a game starts, not what it is called (`eboot.bin`, `default.xbe`,

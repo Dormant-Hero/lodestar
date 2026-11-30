@@ -1,4 +1,4 @@
-//! Games installed into the emulators themselves (RPCS3's dev_hdd0/game): found in the usual
+//! Games installed into the emulators themselves (RPCS3's dev_hdd0/game, Vita3K's ux0/app): found in the usual
 //! folders and in those of the installs detection found, with fixture trees only. The PS3
 //! PARAM.SFO in tests/fixtures/scanners/emulation/ps3 is a real one (echochrome, NPUA80134).
 
@@ -153,4 +153,57 @@ fn installed_folders_are_walked_as_their_console() {
     let r = found.iter().find(|r| r.path == game).expect("Flatpak dev_hdd0/game");
     assert!(matches!(r.layout, Layout::Platform(p) if p.id == "sony_playstation3"));
     assert!(!r.explicit && r.folder.is_none());
+}
+
+/// A game as Vita3K installs it: ux0/app/<TITLE_ID> with eboot.bin + sce_sys/param.sfo.
+fn vita_app(dir: &Path, title: &str, id: &str) {
+    write_file(&dir.join("eboot.bin"), b"SCE");
+    let entries = [("TITLE", title), ("TITLE_ID", id), ("CATEGORY", "gd"), ("PSP2_DISP_VER", "03.600")];
+    write_file(&dir.join("sce_sys/param.sfo"), sfo(&entries));
+}
+
+#[test]
+fn vita3k_installed_games_are_found_in_its_own_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    // The usual folder; the Vita's own apps in vs0 are not games.
+    let fs = home.join(".local/share/Vita3K/Vita3K");
+    vita_app(&fs.join("ux0/app/PCSZ00291"), "Usual Game", "PCSZ00291");
+    vita_app(&fs.join("vs0/app/NPXS10000"), "Near", "NPXS10000");
+    // An AppImage with its own home folder, its config.yml moving the Vita files.
+    let ai = home.join("Apps/Vita3K.AppImage");
+    write_file(&ai, b"\x7fELF");
+    let moved = home.join("Vita files");
+    let yml = format!("gdb-port: 2159\npref-path: {}/\n", moved.display());
+    write_file(&home.join("Apps/Vita3K.AppImage.home/.config/Vita3K/config.yml"), yml);
+    vita_app(&moved.join("ux0/app/PCSZ00001"), "Moved Game", "PCSZ00001");
+    // A portable copy: portable/fs next to its program.
+    let pa = home.join("Portable/Vita3K.AppImage");
+    write_file(&pa, b"\x7fELF");
+    let portable = home.join("Portable/portable/fs/ux0/app");
+    vita_app(&portable.join("PCSZ00002"), "Portable Game", "PCSZ00002");
+
+    let c = ctx(&home, &tmp.path().join("data"), true);
+    let mut second = appimage("vita3k", &pa);
+    second.id = "vita3k-2".into();
+    let emus = [appimage("vita3k", &ai), second];
+    let found = roots::collect_for_scan(&c, &Env::default(), &emus);
+    for p in [fs.join("ux0/app"), moved.join("ux0/app"), portable.clone()] {
+        let r = found.iter().find(|r| r.path == p).unwrap_or_else(|| panic!("{} not found: {found:?}", p.display()));
+        assert_eq!(r.layout.map_id(), "sony_vita");
+        assert_eq!(r.how, "Vita3K's installed games");
+    }
+    let mut cache = identify::HashCache::load(None);
+    let (games, _) = scan_roots(&c, &reg(&c), &found, &mut cache);
+    let mut names: Vec<(&str, &str)> =
+        games.iter().map(|g| (g.name.as_str(), g.emu.as_ref().unwrap().platform.as_str())).collect();
+    names.sort();
+    assert_eq!(names, [("Moved Game", "sony_vita"), ("Portable Game", "sony_vita"), ("Usual Game", "sony_vita")]);
+    // Installed games start in Vita3K (no "install it first" message).
+    assert!(games.iter().all(|g| crate::emulation::registry::unplayable_ref(g.emu.as_ref().unwrap()).is_none()));
+
+    // The whole Vita3K folder added by hand as PS Vita: still no system apps.
+    let whole = crate::config::RomFolder { path: fs.clone(), platform: "sony_vita".into(), ..Default::default() };
+    let games = preview_folder(&c, &whole).unwrap();
+    assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Usual Game"]);
 }

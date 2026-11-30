@@ -318,6 +318,7 @@ fn every_portable_marker_and_the_usual_folders() {
         ("mgba", "mgba-qt", "portable.ini", false, ""),
         ("xemu", "xemu", "xemu.toml", false, ""),
         ("retroarch", "retroarch", "retroarch.cfg", false, ""),
+        ("vita3k", "Vita3K", "portable", true, "portable/fs"),
     ];
     for (def, prog, marker, is_dir, rel) in cases {
         let dir = tmp.path().join("portable").join(def);
@@ -344,6 +345,7 @@ fn every_portable_marker_and_the_usual_folders() {
         ("duckstation", ".local/share/duckstation"),
         ("mednafen", ".mednafen"),
         ("flycast", ".local/share/flycast"),
+        ("vita3k", ".local/share/Vita3K/Vita3K"),
     ];
     for (def, rel) in usual {
         let e = emu(def, def, program(Path::new("/usr/bin/x")));
@@ -779,4 +781,31 @@ fn an_xdg_config_home_the_emulator_never_used_does_not_hide_its_existing_folder(
     write_file(&xdg.join("retroarch/retroarch.cfg"), "");
     assert_eq!(detect::retroarch_cfg(&ra.kind, &home), xdg.join("retroarch/retroarch.cfg"));
     set_test_xdg_config(None);
+}
+
+#[test]
+fn vita3k_files_follow_its_pref_path_unless_portable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let usual = home.join(".local/share/Vita3K/Vita3K");
+    let native = emu("vita3k", "vita3k", program(Path::new("/usr/bin/Vita3K")));
+    assert_eq!(vita3k_fs(&native, &home), Some(usual.clone()));
+    // An empty pref-path is Vita3K's own folder; a set one moves everything.
+    write_file(&home.join(".config/Vita3K/config.yml"), "gdb-port: 2159\npref-path: \"\"\n");
+    assert_eq!(vita3k_fs(&native, &home), Some(usual));
+    write_file(&home.join(".config/Vita3K/config.yml"), "pref-path: ~/Vita files/\nshow-gui: true\n");
+    assert_eq!(vita3k_fs(&native, &home), Some(home.join("Vita files")));
+    // An AppImage with its own home folder reads the config.yml in there.
+    let ai = tmp.path().join("apps/Vita3K.AppImage");
+    write_exe(&ai, APPIMAGE);
+    let side = tmp.path().join("apps/Vita3K.AppImage.home");
+    std::fs::create_dir_all(&side).unwrap();
+    let e = emu("vita3k", "vita3k", appimage(&ai));
+    assert_eq!(vita3k_fs(&e, &home), Some(side.join(".local/share/Vita3K/Vita3K")));
+    write_file(&side.join(".config/Vita3K/config.yml"), "pref-path: /mnt/vita/\n");
+    assert_eq!(vita3k_fs(&e, &home), Some(PathBuf::from("/mnt/vita")));
+    // Portable: portable/fs next to the AppImage, whatever its config.yml says.
+    std::fs::create_dir_all(tmp.path().join("apps/portable")).unwrap();
+    write_file(&tmp.path().join("apps/portable/config.yml"), "pref-path: /elsewhere\n");
+    assert_eq!(vita3k_fs(&e, &home), Some(tmp.path().join("apps/portable/fs")));
 }

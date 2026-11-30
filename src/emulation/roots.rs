@@ -171,7 +171,8 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
         "xemu" => portable(&b, &["xemu.toml"], "").or_else(|| at(b.data.join("xemu/xemu"))),
         "flycast" => at(b.data.join("flycast")),
         "mednafen" => at(b.home.join(".mednafen")),
-        "vita3k" => portable(&b, &["portable"], "portable").or_else(|| at(b.data.join("Vita3K/Vita3K"))),
+        // Vita3K's file system folder (ux0, vs0 …); a portable copy keeps it in `portable/fs`.
+        "vita3k" => portable(&b, &["portable"], "portable/fs").or_else(|| at(b.data.join("Vita3K/Vita3K"))),
         "retroarch" => {
             let cfg = super::detect::retroarch_cfg(&emu.kind, home);
             let beside = b.exe_dir.as_ref().is_some_and(|d| cfg.starts_with(d)) && b.how == Where::Usual;
@@ -336,6 +337,32 @@ pub fn rpcs3_vfs_dir(root: &Path, home: &Path, key: &str, default: &str) -> Path
         }
     }
     root.join(default)
+}
+
+/// Vita3K's file system folder (`ux0`, `vs0` …) for this install: a portable copy's own
+/// (`portable/fs`, its `pref-path` setting is ignored there), else the `pref-path` its
+/// `config.yml` sets (in `$XDG_CONFIG_HOME/Vita3K`; next to the program for older builds), else
+/// [`user_dir`].
+pub fn vita3k_fs(emu: &Emulator, home: &Path) -> Option<PathBuf> {
+    let u = user_dir(emu, home)?;
+    if u.how == Where::Portable {
+        return Some(u.path);
+    }
+    let b = base(emu, home);
+    let mut configs = vec![xdg_folder(&b, home, "Vita3K", b.config.join("Vita3K")).join("config.yml")];
+    if let (InstallKind::Binary { .. }, Some(exe)) = (&emu.kind, &b.exe_dir) {
+        configs.push(exe.join("config.yml"));
+    }
+    Some(configs.iter().find_map(|c| vita3k_pref_path(c, home)).unwrap_or(u.path))
+}
+
+/// The `pref-path` a Vita3K `config.yml` sets (None: not set, Vita3K uses its own folder).
+pub fn vita3k_pref_path(config: &Path, home: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(config).ok()?;
+    let v = text.lines().find_map(|l| l.strip_prefix("pref-path:"))?;
+    let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+    let p = super::detect::expand_home(v, home);
+    (!v.is_empty() && p.is_absolute()).then(|| PathBuf::from(p.to_string_lossy().trim_end_matches('/')))
 }
 
 /// BIOS / firmware files an emulator's own settings point at (melonDS `BIOS9Path` …, xemu
