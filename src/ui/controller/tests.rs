@@ -1049,3 +1049,31 @@ fn the_game_menu_opens_the_achievement_list_and_b_comes_back() {
     assert!(ui.achievements.is_none());
     assert_eq!((ui.screen, ui.details.as_ref().map(|d| d.focus)), (Screen::Details, Some(3)));
 }
+
+#[test]
+fn right_past_options_focuses_the_achievements_and_a_opens_them() {
+    let (_dir, mut st, mut ui) = achievements_setup();
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+    let a =
+        |ui: &ControllerUi, st: &AppState| ui.hints(st).into_iter().find(|h| h.button == Button::A).map(|h| h.label);
+    ui.screen = Screen::Details;
+    ui.details = Some(details::DetailsState::new(1));
+    for _ in 0..6 {
+        ui.handle_nav(&mut st, Nav::Right, screen, 0.0, (false, false));
+    }
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(details::ACHIEVEMENTS), "stops on the column");
+    assert_eq!(a(&ui, &st).as_deref(), Some("Achievements"));
+    ui.handle_nav(&mut st, Nav::Accept, screen, 0.0, (false, false));
+    assert!(ui.achievements.as_ref().is_some_and(|l| l.game == 1));
+    ui.handle_nav(&mut st, Nav::Back, screen, 0.0, (false, false));
+    assert!(ui.achievements.is_none());
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(details::ACHIEVEMENTS), "focus kept");
+    ui.handle_nav(&mut st, Nav::Left, screen, 0.0, (false, false));
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+    // A game without any: Options is the last stop.
+    ui.details = Some(details::DetailsState::new(2));
+    for _ in 0..6 {
+        ui.handle_nav(&mut st, Nav::Right, screen, 0.0, (false, false));
+    }
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+}

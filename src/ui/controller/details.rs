@@ -11,10 +11,18 @@ use crate::theme::{Fit, TextStyle};
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 
 pub const BUTTONS: usize = 4;
+/// Focus on the achievements column (right of Options): A opens the full list.
+pub const ACHIEVEMENTS: usize = BUTTONS;
+
+/// The achievements column can take the focus: the game has some and they are shown.
+pub fn achievements_focusable(state: Option<&State>) -> bool {
+    matches!(state, Some(State::Ready(p)) if p.total > 0)
+}
 
 pub struct DetailsState {
     pub game: GameId,
-    /// 0 = Play, 1 = Favourite, 2 = Artwork (the viewer), 3 = Options.
+    /// 0 = Play, 1 = Favourite, 2 = Artwork (the viewer), 3 = Options, 4 = the achievements
+    /// column (`ACHIEVEMENTS`, only while it is shown).
     pub focus: usize,
     /// Description scroll target (points) and animated value.
     pub scroll: f32,
@@ -166,6 +174,10 @@ pub fn draw(
     paint_meta_line(&page, game);
 
     let mut moving = false;
+    if s.focus >= ACHIEVEMENTS && !achievements_focusable(achievements) {
+        // Gone (another game, a setting): back to the last button.
+        s.focus = BUTTONS - 1;
+    }
     approach(&mut s.focus_anim, s.focus as f32, dt, 18.0, &mut moving);
     let rects = paint_buttons(&page, game, primary, s);
     if primary == Primary::OpenInSteam {
@@ -181,7 +193,14 @@ pub fn draw(
     let desc_right = match ach {
         Some(a) => {
             let r = achievements_rect(&page);
-            paint_achievements(&page, images, a, r);
+            let bottom = paint_achievements(&page, images, a, r);
+            paint_achievements_focus(&page, Rect::from_min_max(r.min, pos2(r.right(), bottom)), s.focus_anim);
+            if achievements_focusable(Some(a))
+                && let Some((pos, true)) = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked())))
+                && r.contains(pos)
+            {
+                out.clicked = Some(ACHIEVEMENTS);
+            }
             r.left() - 0.03 * page.sw
         }
         None => page.at(0.58, 0.0).x,
@@ -360,7 +379,10 @@ fn paint_buttons(page: &Page, game: &Game, primary: Primary, s: &DetailsState) -
             }
         }
     }
-    p.rect_stroke(ring, cr(ring.height() / 2.0), Stroke::new(look.h(0.0035), look.selection), StrokeKind::Outside);
+    // The ring fades out as the focus moves on to the achievements column.
+    let away = (s.focus_anim - (BUTTONS - 1) as f32).clamp(0.0, 1.0);
+    let ring_c = fade(look.selection, 1.0 - away);
+    p.rect_stroke(ring, cr(ring.height() / 2.0), Stroke::new(look.h(0.0035), ring_c), StrokeKind::Outside);
     let names = [
         match primary {
             Primary::Install if game.source == crate::model::Source::Romm => "Download",
@@ -370,7 +392,7 @@ fn paint_buttons(page: &Page, game: &Game, primary: Primary, s: &DetailsState) -
         if game.art.is_empty() { "No artwork yet" } else { "Artwork" },
         "Options",
     ];
-    if s.focus > 0 {
+    if (1..BUTTONS).contains(&s.focus) {
         let g = p.layout_no_wrap(names[s.focus].into(), look.medium(0.019), look.dim);
         let last = rects[BUTTONS - 1];
         p.galley(pos2(last.right() + gap * 1.5, last.center().y - g.size().y / 2.0), g, look.dim);
@@ -573,8 +595,8 @@ fn achievements_rect(page: &Page) -> Rect {
 }
 
 /// Achievements, compactly: "ACHIEVEMENTS · STEAM", "12 of 40" and the share, a bar, the latest
-/// unlocks as far as they fit; a hint is one wrapped line.
-fn paint_achievements(page: &Page, images: &mut ImageCache, state: &State, r: Rect) {
+/// unlocks as far as they fit; a hint is one wrapped line. Returns the bottom of what it drew.
+fn paint_achievements(page: &Page, images: &mut ImageCache, state: &State, r: Rect) -> f32 {
     use crate::ui::achievements as ach;
     let Page { p, look, .. } = *page;
     let p = p.with_clip_rect(r.expand(2.0));
@@ -593,9 +615,11 @@ fn paint_achievements(page: &Page, images: &mut ImageCache, state: &State, r: Re
         if let State::Hint(text) = state {
             let style = TextStyle { line_spacing: Ref::new(1.25), ..Default::default() };
             let g = layout(&p, text, look.regular.clone(), look.h(0.019), look.dim, &style, Some(r.width()), None);
+            let h = g.size().y;
             p.galley(pos2(r.left(), y), g, look.dim);
+            return (y + h).min(r.bottom());
         }
-        return;
+        return y;
     };
     let count = p.layout_no_wrap(ach::count_line(pr), look.medium(0.026), look.text);
     paint_galley(&p, pos2(r.left(), y), &count, look.text, SHADOW, 0.0);
@@ -642,6 +666,22 @@ fn paint_achievements(page: &Page, images: &mut ImageCache, state: &State, r: Re
         paint_galley(&p, pos2(tx, y + gap), &name, look.text, SHADOW, 0.0);
         paint_galley(&p, pos2(tx, y + gap + name.size().y), &when, look.dim, SHADOW, 0.0);
         y += icon + look.h(0.01);
+    }
+    y.min(r.bottom())
+}
+
+/// The focus ring around the achievements column, fading in as the focus arrives from Options.
+fn paint_achievements_focus(page: &Page, r: Rect, focus_anim: f32) {
+    let Page { p, look, .. } = *page;
+    let t = (focus_anim - (BUTTONS - 1) as f32).clamp(0.0, 1.0);
+    if t > 0.0 {
+        let ring = r.expand2(vec2(look.h(0.016), look.h(0.012)));
+        p.rect_stroke(
+            ring,
+            cr(look.h(0.014)),
+            Stroke::new(look.h(0.0035), fade(look.selection, t)),
+            StrokeKind::Outside,
+        );
     }
 }
 

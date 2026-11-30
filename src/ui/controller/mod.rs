@@ -551,8 +551,15 @@ impl ControllerUi {
                 }
             }
             Nav::Right if !themed => {
+                // Past Options: the achievements column, when the page shows one.
+                let ach = crate::ui::achievements::for_game(st, id);
+                let last = if details::achievements_focusable(ach.as_ref()) {
+                    details::ACHIEVEMENTS
+                } else {
+                    details::BUTTONS - 1
+                };
                 if let Some(d) = &mut self.details {
-                    d.focus = (d.focus + 1).min(details::BUTTONS - 1);
+                    d.focus = (d.focus + 1).min(last);
                 }
             }
             Nav::Up | Nav::Down => {
@@ -613,6 +620,7 @@ impl ControllerUi {
             },
             1 => st.toggle_favorite(id),
             2 => self.open_viewer(st, id),
+            details::ACHIEVEMENTS => self.open_achievements(id),
             _ => self.open_game_options(st, id, now),
         }
     }
@@ -915,6 +923,7 @@ impl ControllerUi {
                     1 if fav => "Unfavourite",
                     1 => "Favourite",
                     2 => "Artwork",
+                    details::ACHIEVEMENTS => "Achievements",
                     _ => "Options",
                 };
                 vec![
