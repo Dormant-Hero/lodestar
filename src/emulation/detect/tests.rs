@@ -629,6 +629,7 @@ fn user_profiles() {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     };
     let mut cfg = EmulationConfig::default();
     cfg.profiles.insert(
@@ -709,6 +710,38 @@ fn cache_notices_new_installs_and_invalidate() {
     assert!(ids(&b).contains(&"xemu"), "{:?}", ids(&b));
     invalidate();
     assert_eq!(detect_with(&ctx, &roots), b);
+}
+
+#[test]
+fn shadps4s_launcher_and_the_versions_it_downloads_are_seen() {
+    let (_t, roots, ctx) = machine();
+    let data = roots.home.join(".local/share/shadPS4QtLauncher");
+    write_file(&data.join("versions.json"), b"[]");
+    write_file(&data.join("qt_ui.ini"), b"[main_window]\ngeometry=@ByteArray(\\x1)\n");
+    for p in [&data.join("versions.json"), &data.join("qt_ui.ini")] {
+        age(p);
+    }
+    write_exe(&roots.home.join("Applications/shadPS4QtLauncher-qt.AppImage"), b"\x7fELF");
+    let versions = || {
+        let found = detect_with(&ctx, &roots);
+        let e = found.into_iter().find(|e| e.def == "shadps4").expect("shadPS4 found");
+        e.launcher.map(|l| l.usable().map(|v| v.name.clone()).collect::<Vec<_>>())
+    };
+    invalidate();
+    assert_eq!(versions(), Some(vec![]));
+    // The launcher downloads a version and selects it: seen without being told.
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    write_exe(&v21, b"\x7fELF");
+    write_file(
+        &data.join("versions.json"),
+        format!("[{{\"codename\": \"v0.21.0\", \"name\": \"v0.21.0\", \"path\": \"{}\", \"type\": 0}}]", v21.display()),
+    );
+    write_file(&data.join("qt_ui.ini"), format!("[version_manager]\nversionSelected={}\n", v21.display()));
+    assert_eq!(versions(), Some(vec!["v0.21.0".to_string()]));
+    // The emulator itself has no launcher.
+    std::fs::remove_file(roots.home.join("Applications/shadPS4QtLauncher-qt.AppImage")).unwrap();
+    write_exe(&roots.home.join("Applications/Shadps4-sdl.AppImage"), b"\x7fELF");
+    assert_eq!(versions(), None);
 }
 
 #[test]
@@ -836,6 +869,7 @@ fn emulator_kind_labels() {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     };
     let fp = mk(
         "duckstation",

@@ -70,6 +70,7 @@ fn emu(id: &str, name: &str, app: &str) -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 

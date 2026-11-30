@@ -862,12 +862,17 @@ pub fn build(
     }
     let launch = launch_file(profile, e);
     let s = |p: &Path| p.to_string_lossy().into_owned();
+    // Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
+    // knew its versions): the launcher starts the game, as typed.
+    let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
+    let version = if for_launcher { None } else { launcher_version(emu) };
+    let program_path = version.filter(|v| !v.in_flatpak()).map(|v| v.path.as_path()).or(emu.program_path());
     let vars = Vars {
         rom: s(&launch),
         rom_dir: launch.parent().map(s).unwrap_or_default(),
         rom_name: launch.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         file_name: launch.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        emu_dir: emu.program_path().and_then(Path::parent).map(s).unwrap_or_default(),
+        emu_dir: program_path.and_then(Path::parent).map(s).unwrap_or_default(),
         platform: e.platform.clone(),
         emulator: emu.name.clone(),
         core: profile.core.clone(),
@@ -955,16 +960,27 @@ pub fn build(
     let cwd = match profile.cwd.trim() {
         // Like Playnite ({EmulatorDir}): the emulator's own folder, so portable set-ups that look
         // for their files in the folder they're started from (mGBA's portable.ini) keep working.
-        "" => program_dir(&emu.kind),
+        "" => match version {
+            Some(v) if !v.in_flatpak() => program_dir(&InstallKind::Binary { path: v.path.clone() }),
+            _ => program_dir(&emu.kind),
+        },
         c => Some(PathBuf::from(expand_dirs(c))).filter(|p| !p.as_os_str().is_empty()),
     };
-    let (program, args) = match &emu.kind {
-        InstallKind::Flatpak { app_id } => {
+    let (program, args) = match (&emu.kind, version) {
+        // A version shadPS4's launcher keeps: run it directly.
+        (_, Some(v)) if !v.in_flatpak() => (s(&v.path), args),
+        (InstallKind::Flatpak { app_id }, _) => {
             let mut a = vec!["run".to_string()];
             if let Some(dir) = needs_filesystem(reg, emu, profile, e) {
                 a.push(format!("--filesystem={}", dir.display()));
             }
-            if let Some(cmd) = super::defs::flatpak_command(&emu.def) {
+            let command = match version {
+                Some(v) => Some(flatpak_command_of(&v.path)),
+                // Its launcher (the default command) starts the game itself.
+                None if emu.launcher.is_some() => None,
+                None => super::defs::flatpak_command(&emu.def).map(str::to_string),
+            };
+            if let Some(cmd) = command {
                 a.push(format!("--command={cmd}"));
             }
             a.push(app_id.clone());
@@ -972,11 +988,26 @@ pub fn build(
             ("flatpak".to_string(), a)
         }
         // Steam's install without a runtime: its program, as before.
-        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+        (InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. }, _) => {
             (s(path), args)
         }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
+}
+
+/// The shadPS4 version a launcher install starts games with (None: not a launcher, or it has no
+/// version Lodestar can start).
+fn launcher_version(emu: &Emulator) -> Option<&super::shadps4::Version> {
+    emu.launcher.as_ref()?.launchers_choice()
+}
+
+/// `flatpak run --command` for a program inside the Flatpak: its name when it is in `/app/bin`
+/// (`/app/bin/shadps4` → `shadps4`), else its path.
+fn flatpak_command_of(p: &Path) -> String {
+    match p.strip_prefix("/app/bin") {
+        Ok(name) if name.components().count() == 1 => name.to_string_lossy().into_owned(),
+        _ => p.to_string_lossy().into_owned(),
+    }
 }
 
 /// How Steam's install of an emulator starts, the way Steam starts it: its launch script

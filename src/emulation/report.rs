@@ -224,6 +224,21 @@ fn emulators_section(out: &mut String, reg: &Registry) {
         if e.def == "retroarch" {
             let _ = writeln!(out, "  {:<16} cores: {}", "", e.cores.len());
         }
+        if let Some(l) = &e.launcher {
+            let _ = writeln!(out, "  {:<16} shadPS4's launcher; its versions ({}):", "", l.data_dir.display());
+            let chosen = l.launchers_choice().map(|v| v.path.clone());
+            for v in &l.versions {
+                let note = match () {
+                    _ if !v.present => " (program not found)",
+                    _ if Some(&v.path) == chosen.as_ref() => " (games start with this one)",
+                    _ => "",
+                };
+                let _ = writeln!(out, "  {:<18} {} — {}{note}", "", v.name, v.path.display());
+            }
+            if chosen.is_none() {
+                let _ = writeln!(out, "  {:<18} none it can start: games start through the launcher (-d)", "");
+            }
+        }
         if let Some(u) = super::roots::user_dir(e, &reg.home) {
             let there = if u.path.is_dir() { "" } else { ", not created yet" };
             let _ = writeln!(out, "  {:<16} its files: {} ({}{there})", "", u.path.display(), u.how.label());

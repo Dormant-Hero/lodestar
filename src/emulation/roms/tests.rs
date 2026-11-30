@@ -20,6 +20,7 @@ fn rpcs3() -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 

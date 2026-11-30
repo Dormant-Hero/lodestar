@@ -1,30 +1,208 @@
 use super::identify::{contains, holds_launcher};
 use super::*;
 use crate::test_support::write_file;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// `qt_ui.ini` as the launcher writes it (window state first, then its version choice).
+fn qt_ui_ini(selected: &str) -> String {
+    format!(
+        "[main_window]\n\
+         dockWidgetSizes=@Variant(\\0\\0\\0\\x7f\\0\\0\\0\\vQList<int>\\0\\0\\0\\0\\x2\\0\\0\\x2\\x9a)\n\
+         geometry=@ByteArray(\\x1\\xd9\\xd0\\xcb\\0\\x3\\0\\0)\n\n\
+         [version_manager]\n\
+         versionSelected={selected}\n"
+    )
+}
+
+/// One `versions.json` entry as the launcher writes it.
+fn entry(name: &str, path: &str, kind: u8) -> String {
+    format!(
+        "    {{\n        \"codename\": \"{name}\",\n        \"date\": \"2026-10-30\",\n        \
+         \"name\": \"{name}\",\n        \"path\": \"{path}\",\n        \"type\": {kind}\n    }}"
+    )
+}
+
+fn versions_json(entries: &[String]) -> String {
+    format!("[\n{}\n]\n", entries.join(",\n"))
+}
+
+fn emulator(kind: InstallKind) -> Emulator {
+    Emulator {
+        id: "shadps4".into(),
+        def: "shadps4".into(),
+        name: "shadPS4".into(),
+        kind,
+        how: String::new(),
+        user: false,
+        cores: vec![],
+        args: String::new(),
+        auto: true,
+        blocked: false,
+        missing: false,
+        problem: None,
+        replaces: vec![],
+        launcher: None,
+    }
+}
+
+/// A launcher data folder with two downloaded versions (one of them deleted since), a custom
+/// one and the launcher's choice.
+fn data_with_versions(data: &Path, selected: &str) -> (PathBuf, PathBuf) {
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    let pre = data.join("versions/Pre-release/Shadps4-sdl.AppImage");
+    write_file(&v21, b"\x7fELF");
+    write_file(&pre, b"\x7fELF");
+    let gone = data.join("versions/v0.20.0 - 2026-09-01/Shadps4-sdl.AppImage");
+    let json = versions_json(&[
+        entry("v0.21.0", &v21.to_string_lossy(), 0),
+        entry("Pre-release", &pre.to_string_lossy(), 1),
+        entry("v0.20.0", &gone.to_string_lossy(), 0),
+    ]);
+    write_file(&data.join("versions.json"), json.as_bytes());
+    let sel = match selected {
+        "v21" => v21.to_string_lossy().into_owned(),
+        "pre" => pre.to_string_lossy().into_owned(),
+        "gone" => gone.to_string_lossy().into_owned(),
+        other => other.to_string(),
+    };
+    write_file(&data.join("qt_ui.ini"), qt_ui_ini(&sel).as_bytes());
+    (v21, pre)
+}
+
 #[test]
-fn which_programs_are_the_launcher() {
+fn reads_the_versions_and_the_launchers_choice() {
     let tmp = tempfile::tempdir().unwrap();
-    let apps = tmp.path().join("Applications");
+    let data = tmp.path().join("shadPS4QtLauncher");
+    let (v21, pre) = data_with_versions(&data, "pre");
+    let l = read(&data, false);
+    let names: Vec<(&str, bool)> = l.versions.iter().map(|v| (v.name.as_str(), v.present)).collect();
+    assert_eq!(names, [("v0.21.0", true), ("Pre-release", true), ("v0.20.0", false)]);
+    assert_eq!(l.versions[0].path, v21);
+    assert_eq!(l.selected.as_deref(), Some(pre.as_path()));
+    assert_eq!(l.launchers_choice().map(|v| v.name.as_str()), Some("Pre-release"));
+    assert_eq!(l.usable().count(), 2);
+}
+
+#[test]
+fn a_missing_or_broken_list_means_no_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("shadPS4QtLauncher");
+    assert!(read(&data, false).versions.is_empty());
+    // What the launcher writes before anything is downloaded, and a half-written file.
+    write_file(&data.join("versions.json"), b"[]");
+    assert!(read(&data, false).versions.is_empty());
+    write_file(&data.join("versions.json"), b"[ {\"name\": \"v0.21");
+    let l = read(&data, false);
+    assert!(l.versions.is_empty());
+    assert_eq!(l.launchers_choice(), None);
+}
+
+#[test]
+fn the_flatpaks_built_in_version_is_inside_the_flatpak() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("shadPS4QtLauncher");
+    // The Flatpak's own list, as it ships.
+    write_file(&data.join("versions.json"), versions_json(&[entry("built-in", "/app/bin/shadps4", 0)]).as_bytes());
+    write_file(&data.join("qt_ui.ini"), qt_ui_ini("/app/bin/shadps4").as_bytes());
+    let l = read(&data, true);
+    let v = l.launchers_choice().expect("the built-in version");
+    assert!(v.in_flatpak() && v.present);
+    assert_eq!(v.path, Path::new("/app/bin/shadps4"));
+    // The same list outside a Flatpak names nothing that is there.
+    assert_eq!(read(&data, false).launchers_choice(), None);
+}
+
+#[test]
+fn a_relative_path_is_under_the_versions_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("shadPS4QtLauncher");
+    write_file(&data.join("versions/mine/shadps4"), b"x");
+    write_file(&data.join("versions.json"), versions_json(&[entry("", "mine/shadps4", 2)]).as_bytes());
+    let l = read(&data, false);
+    assert_eq!(l.versions[0].path, data.join("versions/mine/shadps4"));
+    assert!(l.versions[0].present);
+    // No name saved: the version's folder names it.
+    assert_eq!(l.versions[0].name, "mine");
+}
+
+#[test]
+fn quoted_ini_values_are_unquoted() {
+    let ini = "[version_manager]\nversionSelected=\"/home/a/v0.21.0, test/Shadps4-sdl.AppImage\"\n";
+    assert_eq!(
+        ini_value(ini, "version_manager", "versionSelected").as_deref(),
+        Some("/home/a/v0.21.0, test/Shadps4-sdl.AppImage")
+    );
+    // Another section's key with the same name doesn't count.
+    assert_eq!(ini_value("[other]\nversionSelected=/x\n", "version_manager", "versionSelected"), None);
+}
+
+#[test]
+fn the_launchers_choice_falls_back_when_its_version_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("shadPS4QtLauncher");
+    data_with_versions(&data, "gone");
+    assert_eq!(read(&data, false).launchers_choice().map(|v| v.name.as_str()), Some("v0.21.0"));
+}
+
+#[test]
+fn which_installs_are_the_launcher() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let apps = home.join("Applications");
+    data_with_versions(&home.join(".local/share/shadPS4QtLauncher"), "v21");
+    let versions = |kind: InstallKind| launcher_for(&emulator(kind), &home).map(|l| l.usable().count());
     // Release names say which program it is.
     for name in ["shadPS4QtLauncher-qt.AppImage", "Shadps4-qt.AppImage"] {
         write_file(&apps.join(name), b"\x7fELF");
-        assert!(is_launcher(&apps.join(name), true), "{name}");
+        assert_eq!(versions(InstallKind::AppImage { path: apps.join(name) }), Some(2), "{name}");
     }
     write_file(&apps.join("Shadps4-sdl.AppImage"), b"\x7fELF");
-    assert!(!is_launcher(&apps.join("Shadps4-sdl.AppImage"), true));
+    assert_eq!(versions(InstallKind::AppImage { path: apps.join("Shadps4-sdl.AppImage") }), None);
     // A plain program named only "shadps4": the launcher's own message tells them apart.
     let mut launcher = b"\x7fELF....".to_vec();
     launcher.extend_from_slice(b"Error: Please provide a name or path for the emulator core.\n");
-    write_file(&tmp.path().join("bin1/shadps4"), &launcher);
-    write_file(&tmp.path().join("bin2/shadps4"), b"\x7fELF.... Usage: shadps4 [options] <elf or eboot.bin path>");
-    assert!(is_launcher(&tmp.path().join("bin1/shadps4"), false));
-    assert!(!is_launcher(&tmp.path().join("bin2/shadps4"), false));
+    write_file(&home.join("bin1/shadps4"), &launcher);
+    write_file(&home.join("bin2/shadps4"), b"\x7fELF.... Usage: shadps4 [options] <elf or eboot.bin path>");
+    assert_eq!(versions(InstallKind::Binary { path: home.join("bin1/shadps4") }), Some(2));
+    assert_eq!(versions(InstallKind::Binary { path: home.join("bin2/shadps4") }), None);
     // An AppImage whose name says nothing and isn't a real AppImage: not looked into.
     write_file(&apps.join("shadPS4.AppImage"), b"#!/bin/sh\nexit 0\n");
-    assert!(!is_launcher(&apps.join("shadPS4.AppImage"), true));
+    assert_eq!(versions(InstallKind::AppImage { path: apps.join("shadPS4.AppImage") }), None);
+    // Another emulator never is.
+    let mut other = emulator(InstallKind::AppImage { path: apps.join("shadPS4QtLauncher-qt.AppImage") });
+    other.def = "rpcs3".into();
+    assert_eq!(launcher_for(&other, &home), None);
+}
+
+#[test]
+fn an_appimage_with_its_own_home_keeps_its_versions_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    data_with_versions(&home.join(".local/share/shadPS4QtLauncher"), "v21");
+    let own = home.join("Applications/shadPS4QtLauncher-qt.AppImage.home/.local/share/shadPS4QtLauncher");
+    let v = own.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    write_file(&v, b"\x7fELF");
+    write_file(&own.join("versions.json"), versions_json(&[entry("v0.21.0", &v.to_string_lossy(), 0)]).as_bytes());
+    let l = launcher_for(&emulator(InstallKind::AppImage { path: app }), &home).unwrap();
+    assert_eq!(l.data_dir, own);
+    assert_eq!(l.usable().map(|v| v.path.clone()).collect::<Vec<_>>(), [v]);
+}
+
+#[test]
+fn a_flatpak_counts_once_its_launcher_lists_a_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let e = emulator(InstallKind::Flatpak { app_id: "net.shadps4.shadPS4".into() });
+    assert_eq!(launcher_for(&e, home), None);
+    let data = home.join(".var/app/net.shadps4.shadPS4/data/shadPS4QtLauncher");
+    write_file(&data.join("versions.json"), b"[]");
+    assert_eq!(launcher_for(&e, home), None);
+    write_file(&data.join("versions.json"), versions_json(&[entry("built-in", "/app/bin/shadps4", 0)]).as_bytes());
+    let l = launcher_for(&e, home).unwrap();
+    assert_eq!(l.launchers_choice().map(|v| v.name.as_str()), Some("built-in"));
+    assert_eq!(watched(&[e], home), [data.join("versions.json"), data.join("qt_ui.ini"), data.join("versions")]);
 }
 
 #[test]

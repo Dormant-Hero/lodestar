@@ -488,6 +488,7 @@ pub(crate) mod tests {
             missing: false,
             problem: None,
             replaces: vec![],
+            launcher: None,
         }
     }
 

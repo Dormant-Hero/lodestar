@@ -37,6 +37,7 @@ fn flatpak(id: &str, def: &str, app: &str) -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 
