@@ -496,11 +496,20 @@ fn start_identify(st: &AppState, p: &mut EmuPage, platform: String, paths: Vec<P
     }
 }
 
+/// Does a built-in emulator run `platform`?
+fn runs(d: &crate::emulation::defs::EmulatorDef, platform: &str) -> bool {
+    d.profiles.iter().any(|pr| pr.platforms.contains(&platform))
+}
+
 /// A program was picked (file or Flatpak) for `target`. Returns true when the config changed.
 /// A program that doesn't look like the emulator it was picked for is kept, with a warning.
 fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, target: &PickFor, picked: Picked) -> bool {
     let meant = match target {
-        PickFor::Locate(platform) => picked.identify().or_else(|| catalog::suggested_def(platform)),
+        // Another emulator's program for a console it doesn't run (DuckStation for PS4) is
+        // checked against the emulator suggested for that console.
+        PickFor::Locate(platform) => {
+            picked.identify().filter(|d| runs(d, platform)).or_else(|| catalog::suggested_def(platform))
+        }
         PickFor::ChangeProgram(id) => cat.and_then(|c| c.emu(id)).and_then(|e| e.emu.definition()),
         _ => None,
     };
@@ -513,10 +522,7 @@ fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, targ
         PickFor::Locate(platform) => {
             // The program is a built-in emulator that runs this console (Ryujinx for Switch):
             // added as that one, with its own name.
-            let runs = |d: &&crate::emulation::defs::EmulatorDef| {
-                d.profiles.iter().any(|pr| pr.platforms.contains(&platform.as_str()))
-            };
-            if let Some(def) = picked.identify().filter(runs) {
+            if let Some(def) = picked.identify().filter(|d| runs(d, platform)) {
                 let key = catalog::new_emulator_key(def.id, cfg, &found);
                 let mut x = crate::config::EmulatorEntry {
                     name: def.name.to_string(),

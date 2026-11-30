@@ -910,7 +910,21 @@ fn a_program_that_does_not_look_like_the_emulator_is_kept_with_a_warning() {
     let n = st.toasts.len();
     let sdl = dir.path().join("Shadps4-sdl.AppImage");
     crate::test_support::write_file(&sdl, b"\x7fELF");
-    apply_program(&mut st, &mut p, Some(&c), &PickFor::ChangeProgram("shadps4".into()), Picked::File(sdl));
+    apply_program(&mut st, &mut p, Some(&c), &PickFor::ChangeProgram("shadps4".into()), Picked::File(sdl.clone()));
+    assert_eq!(st.toasts.len(), n);
+    // Located on the PS4 row: another emulator's program, for a console it doesn't run.
+    let duckstation = dir.path().join("DuckStation-x64.AppImage");
+    crate::test_support::write_file(&duckstation, b"\x7fELF");
+    let ps4 = PickFor::Locate("sony_playstation4".into());
+    apply_program(&mut st, &mut p, Some(&c), &ps4, Picked::File(duckstation));
+    let last = st.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(
+        last.starts_with("This doesn't look like shadPS4: “DuckStation-x64.AppImage” looks like DuckStation"),
+        "{last}"
+    );
+    // shadPS4 itself located there: nothing to say.
+    let n = st.toasts.len();
+    apply_program(&mut st, &mut p, Some(&c), &ps4, Picked::File(sdl));
     assert_eq!(st.toasts.len(), n);
 }
 
