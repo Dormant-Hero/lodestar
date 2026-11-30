@@ -364,6 +364,7 @@ fn emulated_games_quick_menu() {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     };
     let reg = Registry {
         emulators: vec![pcsx2],

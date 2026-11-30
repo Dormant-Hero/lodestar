@@ -24,6 +24,7 @@ fn emu(id: &str, def: &str, name: &str, kind: InstallKind) -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 

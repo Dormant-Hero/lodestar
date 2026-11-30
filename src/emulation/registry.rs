@@ -862,6 +862,10 @@ pub fn build(
     }
     let launch = launch_file(profile, e);
     let s = |p: &Path| p.to_string_lossy().into_owned();
+    // Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
+    // knew its versions): the launcher starts the game, as typed.
+    let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
+    let version = if for_launcher { None } else { launcher_version(reg, emu, o.game) };
     let vars = Vars {
         rom: s(&launch),
         rom_dir: launch.parent().map(s).unwrap_or_default(),
@@ -955,28 +959,61 @@ pub fn build(
     let cwd = match profile.cwd.trim() {
         // Like Playnite ({EmulatorDir}): the emulator's own folder, so portable set-ups that look
         // for their files in the folder they're started from (mGBA's portable.ini) keep working.
+        // A version of shadPS4's launcher starts there too, as the launcher starts it: a `user`
+        // folder beside the launcher holds its settings and saves.
         "" => program_dir(&emu.kind),
         c => Some(PathBuf::from(expand_dirs(c))).filter(|p| !p.as_os_str().is_empty()),
     };
-    let (program, args) = match &emu.kind {
-        InstallKind::Flatpak { app_id } => {
+    let (program, args, env) = match (&emu.kind, version) {
+        // A Flatpak runs every version inside it, as its launcher does: the version then keeps
+        // its settings and saves in the Flatpak's folder (`~/.var/app/<id>`).
+        (InstallKind::Flatpak { app_id }, _) => {
             let mut a = vec!["run".to_string()];
             if let Some(dir) = needs_filesystem(reg, emu, profile, e) {
                 a.push(format!("--filesystem={}", dir.display()));
             }
-            if let Some(cmd) = super::defs::flatpak_command(&emu.def) {
+            let command = match version {
+                Some(v) => Some(flatpak_command_of(&v.path)),
+                // Its launcher (the default command) starts the game itself.
+                None if emu.launcher.is_some() => None,
+                None => super::defs::flatpak_command(&emu.def).map(str::to_string),
+            };
+            if let Some(cmd) = command {
                 a.push(format!("--command={cmd}"));
             }
             a.push(app_id.clone());
             a.extend(args);
-            ("flatpak".to_string(), a)
+            ("flatpak".to_string(), a, vec![])
         }
+        // A version shadPS4's launcher keeps: run it directly, with the folders the launcher
+        // would give it (an AppImage launcher's own `.home`).
+        (_, Some(v)) => (s(&v.path), args, emu.launcher.as_ref().map(|l| l.env.clone()).unwrap_or_default()),
         // Steam's install without a runtime: its program, as before.
-        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
-            (s(path), args)
+        (InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. }, None) => {
+            (s(path), args, vec![])
         }
     };
-    Ok(LaunchSpec::Command { program, args, cwd, env: vec![] })
+    Ok(LaunchSpec::Command { program, args, cwd, env })
+}
+
+/// The shadPS4 version a launcher install starts `game` with (None: not a launcher, or it has no
+/// version Lodestar can start). A picked version whose program is gone is passed over.
+fn launcher_version<'a>(reg: &Registry, emu: &'a Emulator, game: Option<&Game>) -> Option<&'a super::shadps4::Version> {
+    let c = super::shadps4::choice(emu, &reg.config, game)?;
+    if !c.skipped.is_empty() {
+        log::warn!("emulation: {} isn't there any more; using another version", c.skipped.join(", "));
+    }
+    c.version
+}
+
+/// `flatpak run --command` for a program run inside the Flatpak: its name when it is in
+/// `/app/bin` (`/app/bin/shadps4` → `shadps4`), else its path (a version the launcher
+/// downloaded into `~/.var/app/<id>`, which the Flatpak sees at the same path).
+fn flatpak_command_of(p: &Path) -> String {
+    match p.strip_prefix("/app/bin") {
+        Ok(name) if name.components().count() == 1 => name.to_string_lossy().into_owned(),
+        _ => p.to_string_lossy().into_owned(),
+    }
 }
 
 /// How Steam's install of an emulator starts, the way Steam starts it: its launch script

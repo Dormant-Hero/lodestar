@@ -29,7 +29,7 @@ pub struct Invocation<'a> {
 /// Start `cmd`, trying again for a moment while its program is "busy" (ETXTBSY): an add-on that
 /// was just installed or updated can't be run while another thread's freshly forked child still
 /// holds the file open for writing (it closes when that child execs, within milliseconds).
-fn spawn_retrying(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn_retrying(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     let mut wait = Duration::from_millis(5);
     let give_up = Instant::now() + Duration::from_secs(2);
     loop {

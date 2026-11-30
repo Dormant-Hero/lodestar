@@ -220,7 +220,7 @@ fn without_a_rom_folder_the_games_own_folder_is_granted() {
     );
 }
 
-fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
+pub(crate) fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
     Emulator {
         id: id.into(),
         def: def.into(),
@@ -235,6 +235,7 @@ fn emu(id: &str, def: &str, kind: InstallKind) -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 
@@ -405,29 +406,243 @@ fn flatpak_command_for_shadps4_and_open() {
     assert_eq!(argv(Some(open_spec(&retroarch(&[])))), ("/usr/bin/retroarch".into(), sv(&["--menu"])));
 }
 
+/// A shadPS4 install as detection sees it in `home` (its launcher's versions read).
+fn shadps4(kind: InstallKind, home: &Path) -> Emulator {
+    let mut e = emu("shadps4", "shadps4", kind);
+    e.launcher = crate::emulation::shadps4::launcher_for(&e, home);
+    e
+}
+
+/// A command as it starts: program, arguments, folder and environment.
+type Started = (String, Vec<String>, Option<PathBuf>, Vec<(String, String)>);
+
+fn started(spec: Option<LaunchSpec>) -> Started {
+    match spec {
+        Some(LaunchSpec::Command { program, args, cwd, env }) => (program, args, cwd, env),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A shadPS4 launcher data folder listing `versions` (name, program; the program is created
+/// unless its name ends in "(deleted)"), with `selected` as the launcher's choice.
+fn launcher_data(data: &Path, versions: &[(&str, &Path)], selected: &Path) {
+    let entries: Vec<String> = versions
+        .iter()
+        .map(|(name, path)| {
+            if !name.ends_with("(deleted)") && !path.starts_with("/app") {
+                write_file(path, b"\x7fELF");
+            }
+            format!(
+                "{{\"codename\": \"{name}\", \"date\": \"2026-10-30\", \"name\": \"{name}\", \"path\": \"{}\", \"type\": 0}}",
+                path.display()
+            )
+        })
+        .collect();
+    write_file(&data.join("versions.json"), format!("[{}]", entries.join(", ")).as_bytes());
+    let ini = format!(
+        "[main_window]\ngeometry=@ByteArray(\\x1)\n\n[version_manager]\nversionSelected={}\n",
+        selected.display()
+    );
+    write_file(&data.join("qt_ui.ini"), ini.as_bytes());
+}
+
 #[test]
-fn shadps4_qt_launcher_gets_no_fullscreen_flag() {
+fn shadps4_qt_launcher_without_versions_starts_the_game_itself() {
     let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
     let game = tmp.path().join("CUSA00001");
     write_file(&game.join("eboot.bin"), b"x");
     let eboot = game.join("eboot.bin");
     let eboot = eboot.to_str().unwrap();
     let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
     let args = |program: &str, fullscreen: bool| {
-        let reg = reg_of(vec![emu("shadps4", "shadps4", InstallKind::AppImage { path: program.into() })]);
+        let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: program.into() }, &home)]);
         let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
         argv(build_spec_opts(&reg, &e, &p, &r, fullscreen)).1
     };
-    // The emulator itself takes -f true|false.
+    // The emulator itself takes --fullscreen true|false.
     let sdl = "/a/Shadps4-sdl.AppImage";
     assert_eq!(args(sdl, true), sv(&["-g", eboot, "--fullscreen", "true"]));
     assert_eq!(args(sdl, false), sv(&["-g", eboot, "--fullscreen", "false"]));
-    // The Qt launcher (also shipped as Shadps4-qt.AppImage) stops at an unknown -f and needs its
-    // core named (-d: the default one); it takes fullscreen from its own settings.
+    // The Qt launcher (also shipped as Shadps4-qt.AppImage) with nothing downloaded: it stops at
+    // an unknown fullscreen flag and needs its core named (-d: the default one).
     for launcher in ["/a/shadPS4QtLauncher-x86_64.AppImage", "/a/Shadps4-qt.AppImage"] {
         assert_eq!(args(launcher, true), sv(&["-d", "-g", eboot]), "{launcher}");
         assert_eq!(args(launcher, false), sv(&["-d", "-g", eboot]), "{launcher}");
     }
+}
+
+#[test]
+fn shadps4_qt_launcher_starts_its_selected_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = home.join(".local/share/shadPS4QtLauncher");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    let pre = data.join("versions/Pre-release/Shadps4-sdl.AppImage");
+    launcher_data(&data, &[("v0.21.0", &v21), ("Pre-release", &pre)], &pre);
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    let game = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let eboot = game.join("eboot.bin");
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app.clone() }, &home)]);
+    let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+    // The version runs with the emulator's own arguments, from the launcher's folder: the
+    // launcher starts it there, and a portable `user` folder beside the launcher is found.
+    let (prog, args, cwd, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
+    assert_eq!(prog, pre.to_str().unwrap());
+    assert_eq!(args, sv(&["-g", eboot.to_str().unwrap(), "--fullscreen", "true"]));
+    assert_eq!(cwd.as_deref(), app.parent());
+    assert_eq!(env, []);
+    assert_eq!(started(build_spec_opts(&reg, &e, &p, &r, false)).1.last().unwrap(), "false");
+    // "shadPS4 settings…" opens the launcher, not a version.
+    assert_eq!(argv(Some(open_spec(&e))), (app.to_str().unwrap().to_string(), vec![]));
+    // Arguments typed for the launcher earlier (the way round before versions): kept, so the
+    // launcher starts the game.
+    let mut typed = shadps4(InstallKind::AppImage { path: app.clone() }, &home);
+    typed.args = "-d -g {rom}".into();
+    let reg2 = reg_of(vec![typed]);
+    let (e2, p2) = choose(&reg2, "sony_playstation4", &game, None, None, None).unwrap();
+    assert_eq!(
+        argv(build_spec_opts(&reg2, &e2, &p2, &r, true)),
+        (app.to_str().unwrap().to_string(), sv(&["-d", "-g", eboot.to_str().unwrap()]))
+    );
+    // The launcher's choice deleted: its first version that is there.
+    launcher_data(
+        &data,
+        &[("v0.21.0", &v21), ("Pre-release (deleted)", &data.join("versions/gone/x"))],
+        &data.join("versions/gone/x"),
+    );
+    let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app }, &home)]);
+    let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+    assert_eq!(started(build_spec_opts(&reg, &e, &p, &r, true)).0, v21.to_str().unwrap());
+}
+
+#[test]
+fn shadps4_versions_get_the_home_of_an_appimage_launcher() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    // The AppImage's portable mode: its runtime gives the launcher this HOME, and the launcher
+    // passes it on to the versions it starts (shadPS4 then keeps its files in
+    // <file>.home/.local/share/shadPS4).
+    let own_home = home.join("Applications/shadPS4QtLauncher-qt.AppImage.home");
+    let data = own_home.join(".local/share/shadPS4QtLauncher");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    launcher_data(&data, &[("v0.21.0", &v21)], &v21);
+    let game = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let env = || {
+        let reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app.clone() }, &home)]);
+        let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+        let (program, _, _, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        assert_eq!(program, v21.to_str().unwrap());
+        env
+    };
+    let own = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(env(), [("HOME".to_string(), own(&own_home))]);
+    // A <file>.config folder is its XDG_CONFIG_HOME as well.
+    let own_config = home.join("Applications/shadPS4QtLauncher-qt.AppImage.config");
+    std::fs::create_dir_all(&own_config).unwrap();
+    assert_eq!(env(), [("HOME".to_string(), own(&own_home)), ("XDG_CONFIG_HOME".to_string(), own(&own_config))]);
+}
+
+#[test]
+fn shadps4_version_picked_for_the_emulator_and_for_a_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = home.join(".local/share/shadPS4QtLauncher");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    let pre = data.join("versions/Pre-release/Shadps4-sdl.AppImage");
+    let old = data.join("versions/v0.20.0 - 2026-09-01/Shadps4-sdl.AppImage");
+    launcher_data(&data, &[("v0.21.0", &v21), ("Pre-release", &pre), ("v0.20.0 (deleted)", &old)], &v21);
+    let app = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    write_file(&app, b"\x7fELF");
+    let rom = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&rom.join("eboot.bin"), b"x");
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: rom.clone(), ..Default::default() };
+    let mut game = Game { emu: Some(r.clone()), ..Game::blank("Bloodborne") };
+    let mut reg = reg_of(vec![shadps4(InstallKind::AppImage { path: app }, &home)]);
+    let program = |reg: &Registry, game: &Game| match spec_with(reg, game, &r, Some(true)) {
+        Some(LaunchSpec::Command { program, .. }) => program,
+        other => panic!("{other:?}"),
+    };
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(program(&reg, &game), s(&v21));
+    // Picked in shadPS4's Start options: every game.
+    reg.config.emulator_settings.entry("shadps4".into()).or_default().version = s(&pre);
+    assert_eq!(program(&reg, &game), s(&pre));
+    // Picked for this game: wins.
+    game.edits.emulator_version = Some(s(&v21));
+    assert_eq!(program(&reg, &game), s(&v21));
+    // The game's pick was deleted in the launcher: passed over.
+    game.edits.emulator_version = Some(s(&old));
+    assert_eq!(program(&reg, &game), s(&pre));
+    // So was the emulator's: the launcher's choice.
+    reg.config.emulator_settings.entry("shadps4".into()).or_default().version = s(&old);
+    assert_eq!(program(&reg, &game), s(&v21));
+}
+
+#[test]
+fn shadps4_version_settings_are_saved_only_when_picked() {
+    let mut set = crate::emulation::options::EmuSettings::default();
+    assert!(set.is_empty());
+    set.version = "/home/u/.local/share/shadPS4QtLauncher/versions/Pre-release/Shadps4-sdl.AppImage".into();
+    assert!(!set.is_empty());
+    let text = toml::to_string(&set).unwrap();
+    assert!(text.contains("version = "), "{text}");
+    assert_eq!(toml::from_str::<crate::emulation::options::EmuSettings>(&text).unwrap(), set);
+    // Settings saved before versions existed still read.
+    let old: crate::emulation::options::EmuSettings = toml::from_str("extra_args = \"-x\"").unwrap();
+    assert_eq!(old.version, "");
+    let edits: crate::model::UserEdits = serde_json::from_str("{\"emulator_args\": \"-x\"}").unwrap();
+    assert_eq!(edits.emulator_version, None);
+    assert!(!serde_json::to_string(&edits).unwrap().contains("emulator_version"));
+}
+
+#[test]
+fn shadps4_flatpak_starts_its_built_in_or_a_downloaded_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = home.join(".var/app/net.shadps4.shadPS4/data/shadPS4QtLauncher");
+    let built_in = Path::new("/app/bin/shadps4");
+    let v21 = data.join("versions/v0.21.0 - 2026-10-30/Shadps4-sdl.AppImage");
+    let game = tmp.path().join("ROMs/ps4/CUSA00001");
+    write_file(&game.join("eboot.bin"), b"x");
+    let eboot = game.join("eboot.bin");
+    let eboot = eboot.to_str().unwrap();
+    let r = EmuRef { platform: "sony_playstation4".into(), rom: game.clone(), ..Default::default() };
+    let command = |selected: &Path| {
+        launcher_data(&data, &[("built-in", built_in), ("v0.21.0", &v21)], selected);
+        let mut reg = reg_of(vec![shadps4(InstallKind::Flatpak { app_id: "net.shadps4.shadPS4".into() }, &home)]);
+        reg.home = home.clone();
+        let (e, p) = choose(&reg, "sony_playstation4", &game, None, None, None).unwrap();
+        let (program, args, cwd, env) = started(build_spec_opts(&reg, &e, &p, &r, true));
+        assert_eq!((cwd, env), (None, vec![]));
+        (program, args)
+    };
+    let access = format!("--filesystem={}", game.display());
+    // The built-in version: inside the Flatpak, as before.
+    assert_eq!(
+        command(built_in),
+        (
+            "flatpak".into(),
+            sv(&["run", &access, "--command=shadps4", "net.shadps4.shadPS4", "-g", eboot, "--fullscreen", "true"])
+        )
+    );
+    // A version its launcher downloaded (into the Flatpak's folder): inside the Flatpak too, so
+    // it keeps its settings and saves in the Flatpak's folder, not in ~/.local/share/shadPS4.
+    let v21_command = format!("--command={}", v21.display());
+    assert_eq!(
+        command(&v21),
+        (
+            "flatpak".into(),
+            sv(&["run", &access, &v21_command, "net.shadps4.shadPS4", "-g", eboot, "--fullscreen", "true"])
+        )
+    );
 }
 
 #[test]
@@ -852,6 +1067,7 @@ fn an_old_copy_kept_aside_is_never_the_automatic_choice() {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     };
     // Found first (its folder sorts first), but a backup.
     let reg = Registry {

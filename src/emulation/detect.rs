@@ -98,6 +98,9 @@ pub struct Emulator {
     /// Why it can't start (Steam's runtime for it isn't there …): listed, never chosen
     /// automatically, and Play says why when the user picked it.
     pub problem: Option<Problem>,
+    /// shadPS4's Qt launcher: the versions it keeps (None: not a launcher). Read at detection,
+    /// so starting a game doesn't look at the disk.
+    pub launcher: Option<super::shadps4::Launcher>,
 }
 
 /// Why a found emulator can't start.
@@ -765,6 +768,8 @@ fn find_app_files(
     }
     menu.append(&mut out);
     let mut out = menu;
+    // A helper named after an emulator (ShadPs4Plus-PkgExtractor… for shadPS4) isn't it.
+    out.retain(|f| f.path.file_name().is_none_or(|n| super::program_check::tool_word(&n.to_string_lossy()).is_none()));
     let mut seen = std::collections::HashSet::new();
     out.retain(|f| seen.insert(f.path.canonicalize().unwrap_or_else(|_| f.path.clone())));
     for f in out.iter_mut().filter(|f| f.blocked) {
@@ -940,7 +945,7 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
             let at = how.find(" — not allowed").unwrap_or(how.len());
             how.insert_str(at, tag);
             let problem = Problem::of(&f.kind);
-            out.push(Emulator {
+            let mut e = Emulator {
                 id,
                 def: def.id.to_string(),
                 name: def.name.to_string(),
@@ -954,7 +959,10 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
                 missing: false,
                 problem,
                 replaces: vec![],
-            });
+                launcher: None,
+            };
+            e.launcher = super::shadps4::launcher_for(&e, &roots.home);
+            out.push(e);
         }
     }
     out
@@ -980,6 +988,7 @@ fn where_tag(def: &str, kind: &InstallKind, home: &Path) -> &'static str {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     };
     match super::roots::user_dir(&probe, home).map(|u| u.how) {
         Some(super::roots::Where::Portable) => " · portable",
@@ -1021,9 +1030,13 @@ pub fn invalidate() {
 }
 
 /// `detect_auto`, cached while nothing it looked at changed (Steam's folders included: see
-/// [`steam::signature`]).
+/// [`steam::signature`]; shadPS4's launcher files: see `shadps4::watched`).
 fn detect_auto_cached(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Emulator> {
-    let sig = |found: &[Emulator]| [signature(roots), steam::signature(ctx, found)].concat();
+    let sig = |found: &[Emulator]| {
+        let launchers = super::shadps4::watched(found, &roots.home);
+        let launchers = launchers.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
+        [signature(roots), steam::signature(ctx, found), launchers.collect()].concat()
+    };
     cached(roots, sig, || detect_auto(ctx, roots))
 }
 
@@ -1282,6 +1295,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             if e.def == "retroarch" {
                 e.cores = retroarch_cores(&e.kind, roots);
             }
+            e.launcher = super::shadps4::launcher_for(e, &roots.home);
             continue;
         }
         let Some(kind) = kind else {
@@ -1311,7 +1325,7 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             how.push_str(MISSING);
         }
         let problem = Problem::of(&kind);
-        list.push(Emulator {
+        let mut e = Emulator {
             id: key.clone(),
             def: def.to_string(),
             name,
@@ -1325,7 +1339,10 @@ fn merge_user(list: &mut Vec<Emulator>, cfg: &EmulationConfig, roots: &ProbeRoot
             missing,
             problem,
             replaces: replaced.remove(key.as_str()).unwrap_or_default(),
-        });
+            launcher: None,
+        };
+        e.launcher = super::shadps4::launcher_for(&e, &roots.home);
+        list.push(e);
     }
 }
 
@@ -1345,7 +1362,9 @@ pub fn find_core<'a>(cores: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
 pub fn profiles(e: &Emulator, cfg: &EmulationConfig) -> Vec<Profile> {
     let mut out: Vec<Profile> = vec![];
     if let Some(def) = e.definition() {
-        let program_args = e.program_path().and_then(|p| defs::program_args(def.id, p));
+        // shadPS4's launcher without a version Lodestar can start: the launcher starts the game.
+        let launcher_args =
+            e.launcher.as_ref().filter(|l| l.launchers_choice().is_none()).map(|_| super::shadps4::LAUNCHER_ARGS);
         for p in def.profiles {
             let core = match p.core {
                 Some(c) => match find_core(&e.cores, c) {
@@ -1359,7 +1378,7 @@ pub fn profiles(e: &Emulator, cfg: &EmulationConfig) -> Vec<Profile> {
                 name: p.name.to_string(),
                 platforms: p.platforms.iter().map(|s| s.to_string()).collect(),
                 extensions: p.extensions.iter().map(|s| s.to_string()).collect(),
-                args: program_args.unwrap_or(p.args).to_string(),
+                args: launcher_args.unwrap_or(p.args).to_string(),
                 core,
                 folder_launch: p.folder_launch.iter().map(|s| s.to_string()).collect(),
                 custom: false,

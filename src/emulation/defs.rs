@@ -335,6 +335,7 @@ static EMULATORS: &[EmulatorDef] = &[
         id: "shadps4",
         name: "shadPS4",
         // The Flatpak's default command is the Qt launcher; games start through `--command=shadps4`.
+        // The launcher's own AppImage / program starts the version it keeps (see `shadps4`).
         flatpak: &["net.shadps4.shadPS4"],
         binaries: &["shadps4"],
         appimage: &["shadps4-sdl*.appimage", "shadps4-qt*.appimage", "shadps4*.appimage", "shadps4/shadps4"],
@@ -1286,18 +1287,6 @@ pub fn flatpak_command(def: &str) -> Option<&'static str> {
     match def {
         "shadps4" => Some("shadps4"),
         "mednafen" => Some("mednafen"),
-        _ => None,
-    }
-}
-
-/// The argument template for a program of a definition that starts games differently from its
-/// emulator (None: the profiles' own). shadPS4's Qt launcher (`shadPS4QtLauncher…`, and the
-/// `Shadps4-qt.AppImage` its releases ship) stops at `-f` and needs the emulator core named: `-d`
-/// (its default core) with the game in `-g`; it takes fullscreen from its own settings.
-pub fn program_args(def: &str, program: &std::path::Path) -> Option<&'static str> {
-    let name = program.file_name()?.to_string_lossy().to_lowercase();
-    match def {
-        "shadps4" if name.contains("qtlauncher") || name.starts_with("shadps4-qt") => Some("{args} -d -g {rom}"),
         _ => None,
     }
 }

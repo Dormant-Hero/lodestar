@@ -26,6 +26,7 @@ fn emu(id: &str, name: &str, user: bool) -> Emulator {
         missing: false,
         problem: None,
         replaces: vec![],
+        launcher: None,
     }
 }
 
@@ -886,6 +887,47 @@ fn locate_adds_the_program_under_its_own_name() {
     assert_eq!((f.name.as_str(), f.follows.as_str()), ("Mine", "pcsx2"), "a known program: based on it");
 }
 
+#[test]
+fn a_program_that_does_not_look_like_the_emulator_is_kept_with_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut p = EmuPage::default();
+    let c = copies_catalog(None);
+    let extractor = dir.path().join("ShadPs4Plus-PkgExtractor-1.1-linux.AppImage");
+    crate::test_support::write_file(&extractor, b"\x7fELF");
+    // Change program on shadPS4's row: used, and the user is told.
+    assert!(apply_program(
+        &mut st,
+        &mut p,
+        Some(&c),
+        &PickFor::ChangeProgram("shadps4".into()),
+        Picked::File(extractor.clone())
+    ));
+    assert_eq!(st.config.emulation.emulators["shadps4"].path, extractor);
+    let last = st.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(last.starts_with("This doesn't look like shadPS4: “ShadPs4Plus-PkgExtractor"), "{last}");
+    // Its own program: nothing to say.
+    let n = st.toasts.len();
+    let sdl = dir.path().join("Shadps4-sdl.AppImage");
+    crate::test_support::write_file(&sdl, b"\x7fELF");
+    apply_program(&mut st, &mut p, Some(&c), &PickFor::ChangeProgram("shadps4".into()), Picked::File(sdl.clone()));
+    assert_eq!(st.toasts.len(), n);
+    // Located on the PS4 row: another emulator's program, for a console it doesn't run.
+    let duckstation = dir.path().join("DuckStation-x64.AppImage");
+    crate::test_support::write_file(&duckstation, b"\x7fELF");
+    let ps4 = PickFor::Locate("sony_playstation4".into());
+    apply_program(&mut st, &mut p, Some(&c), &ps4, Picked::File(duckstation));
+    let last = st.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(
+        last.starts_with("This doesn't look like shadPS4: “DuckStation-x64.AppImage” looks like DuckStation"),
+        "{last}"
+    );
+    // shadPS4 itself located there: nothing to say.
+    let n = st.toasts.len();
+    apply_program(&mut st, &mut p, Some(&c), &ps4, Picked::File(sdl));
+    assert_eq!(st.toasts.len(), n);
+}
+
 /// Narrow Settings windows: a console row whose name can't sit beside its controls wraps (the
 /// name on its own line) instead of cutting the name to "Play…".
 #[test]
@@ -1013,4 +1055,94 @@ fn a_console_choice_whose_profile_is_gone_shows_the_emulator_play_uses() {
     // An emulator that is gone: its games start with the automatic one.
     assert_eq!(selected("ghost/default"), ["SkyEmu (automatic)"]);
     assert_eq!(gba_catalog(Some("ghost/default")).uses(pf), Some(("skyemu".to_string(), "default".to_string())));
+}
+
+/// shadPS4's launcher with v0.21.0 and a pre-release downloaded, and v0.20.0 deleted since.
+fn shadps4_launcher() -> crate::emulation::shadps4::Launcher {
+    use crate::emulation::shadps4::{Launcher, Version};
+    let data = PathBuf::from("/home/me/.local/share/shadPS4QtLauncher");
+    let v = |name: &str, dir: &str, present: bool| Version {
+        name: name.into(),
+        path: data.join("versions").join(dir).join("Shadps4-sdl.AppImage"),
+        present,
+    };
+    let versions = vec![
+        v("v0.21.0", "v0.21.0 - 2026-10-30", true),
+        v("Pre-release", "Pre-release", true),
+        v("v0.20.0", "v0.20.0 - 2026-09-01", false),
+    ];
+    Launcher { selected: Some(versions[0].path.clone()), data_dir: data, versions, env: vec![] }
+}
+
+#[test]
+fn shadps4s_version_is_offered_only_when_there_is_a_choice() {
+    let mut l = shadps4_launcher();
+    assert!(versions::shown(&l, ""));
+    // One version left, nothing picked: nothing to choose.
+    l.versions.remove(1);
+    assert!(!versions::shown(&l, ""));
+    // A pick that is gone stays visible, so it can be undone.
+    assert!(versions::shown(&l, &l.versions[1].path.to_string_lossy()));
+}
+
+#[test]
+fn a_long_version_name_does_not_widen_the_picker() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let l = shadps4_launcher();
+    let width = |st: &mut AppState, pick: &str| {
+        let mut w = 0.0;
+        let mut value = pick.to_string();
+        frame(st, |ui, _| {
+            w = ui
+                .scope(|ui| versions::combo(ui, "w", &l, "Launcher's choice (v0.21.0)", &mut value))
+                .response
+                .rect
+                .width();
+        });
+        w
+    };
+    let short = width(&mut st, "");
+    // A gone pick named after its folder: "v0.19.0 - 2026-01-01 (not found)".
+    let gone = "/home/me/.local/share/shadPS4QtLauncher/versions/v0.19.0 - 2026-01-01/Shadps4-sdl.AppImage";
+    assert_eq!(width(&mut st, gone), short);
+}
+
+#[test]
+fn shadps4s_start_options_and_edit_section_draw_its_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let pal = Pal::from_palette(&st.desktop_theme.file.palette);
+    let launcher = shadps4_launcher();
+    let gone = launcher.versions[2].path.to_string_lossy().into_owned();
+    let ce = CatEmu {
+        emu: Emulator {
+            def: "shadps4".into(),
+            kind: InstallKind::AppImage { path: "/home/me/Applications/shadPS4QtLauncher-qt.AppImage".into() },
+            launcher: Some(launcher),
+            ..emu("shadps4", "shadPS4", false)
+        },
+        profiles: vec![prof("default", "Default", &["sony_playstation4"])],
+    };
+    st.config.emulation.emulator_settings.entry("shadps4".into()).or_default().version = gone.clone();
+    let before = st.config.emulation.clone();
+    let mut p = EmuPage::default();
+    frame(&mut st, |ui, st| {
+        emulator_panels::options_panel(ui, st, &mut p, &ce, &pal);
+    });
+    assert_eq!(st.config.emulation, before, "drawing alone changes nothing");
+    // No version downloaded: a hint instead of the picker.
+    let mut none = ce.clone();
+    none.emu.launcher.as_mut().unwrap().versions.clear();
+    frame(&mut st, |ui, st| {
+        emulator_panels::options_panel(ui, st, &mut p, &none, &pal);
+    });
+    // A game's pick goes into its edits, and back.
+    let mut g = emu_game(1, "sony_playstation4", "f1", "/home/me/ROMs", "ps4/CUSA00001");
+    g.edits.emulator_version = Some(gone.clone());
+    let mut e = super::super::edit_emulation::EmuEdit::from_game(&g);
+    assert_eq!(e.version, gone);
+    e.version = String::new();
+    e.apply_to(&mut g.edits);
+    assert_eq!(g.edits.emulator_version, None);
 }

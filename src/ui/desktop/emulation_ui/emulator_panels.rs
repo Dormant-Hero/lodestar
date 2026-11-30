@@ -5,6 +5,7 @@ use super::emulator_add::consoles_picker;
 use super::lists::*;
 use super::*;
 use crate::config::ProfileEntry;
+use crate::emulation::shadps4::Launcher;
 
 /// An emulator's options: its key switches (On / Off for every game); under "More options" the
 /// rest of them, extra arguments for every game, its command-line page and its profiles.
@@ -19,6 +20,9 @@ pub(super) fn options_panel(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, e: 
     let mut set = st.config.emulation.emulator_settings.get(&e.emu.id).cloned().unwrap_or_default();
     let before = set.clone();
     ui.add_space(4.0);
+    if let Some(l) = &e.emu.launcher {
+        launcher_version(ui, l, &e.emu, &mut set.version, pal);
+    }
     if sws.is_empty() {
         hint_text(
             ui,
@@ -66,6 +70,29 @@ pub(super) fn options_panel(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, e: 
         ch = true;
     }
     ch
+}
+
+/// shadPS4's launcher: which of its versions games start with, or what to do when it has none.
+fn launcher_version(ui: &mut Ui, l: &Launcher, emu: &Emulator, version: &mut String, pal: &Pal) {
+    use super::versions;
+    let Some(choice) = l.launchers_choice() else {
+        versions::no_version_hint(ui, &emu.name, pal);
+        return;
+    };
+    if !versions::shown(l, version) {
+        return;
+    }
+    let default = format!("Launcher's choice ({})", choice.name);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 240.0).max(160.0));
+            ui.label(RichText::new("Version").size(13.0).color(pal.text));
+            ui.label(RichText::new(format!("The {} version games start with", emu.name)).size(11.5).color(pal.dim));
+        });
+        versions::combo(ui, ("emu", emu.id.as_str()), l, &default, version);
+    });
+    versions::gone_note(ui, l, version, l.choose(&[version]).version.map(|v| v.name.as_str()), pal);
+    ui.add_space(2.0);
 }
 
 pub(super) fn args_panel(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, e: &CatEmu, pal: &Pal) -> bool {

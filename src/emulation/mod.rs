@@ -7,12 +7,14 @@
 //!   building a game's launch command from it (`spec_for`, used by `launch::resolve`).
 //! * `options` — emulator switches and extra arguments (per emulator, console, game, action).
 //! * `bios` — which BIOS files a console needs, finding / checking / copying them.
+//! * `program_check` — does a program picked for an emulator look like it (a warning only).
 //! * `report` — `lodestar --emulation-report`.
 //! * `roms` — several ROMs per game and "Choose what to play" (Play's choices).
 //! * `romdb` — the embedded ROM hash database (No-Intro / Redump names by CRC / serial).
 //! * `zipread` — reading BIOS / keys / firmware out of .zip archives.
 //! * `paths` — where a folder really is (symlinks, Flatpak document-portal paths).
 //! * `roots` — where each emulator install keeps its files (Flatpak, AppImage home, portable copies).
+//! * `shadps4` — shadPS4's Qt launcher and the shadPS4 versions it keeps.
 //!
 //! The ROM scanner itself is `scan::emulation` (`Source::Emulator`).
 
@@ -22,11 +24,13 @@ pub mod detect;
 pub mod options;
 pub mod paths;
 pub mod platforms;
+pub mod program_check;
 pub mod registry;
 pub mod report;
 pub mod romdb;
 pub mod roms;
 pub mod roots;
+pub mod shadps4;
 pub mod zipread;
 
 /// What the library calls an emulated game's source: its console ("PlayStation 2", "GameCube",
