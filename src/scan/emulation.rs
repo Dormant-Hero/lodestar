@@ -21,6 +21,8 @@ pub(crate) mod roots;
 pub(crate) mod walk;
 
 #[cfg(test)]
+mod installed_tests;
+#[cfg(test)]
 mod tests;
 
 use walk::Candidate;
@@ -57,11 +59,29 @@ pub fn preview_folder(ctx: &ScanContext, folder: &RomFolder) -> anyhow::Result<V
     Ok(scan_roots(ctx, &reg, &[root], &mut cache).0)
 }
 
-/// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path),
-/// including folders found automatically that have no games yet.
-pub fn remembered_roots(data_dir: &Path) -> Vec<(String, PathBuf)> {
+/// The consoles of the games a ROM folder holds by their content alone (left on automatic, no
+/// sub-folder named like a console: RPCS3's dev_hdd0/game added by hand), for
+/// `--emulation-report`. Walks it as a scan would (one level down), without hashing any ROM.
+pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
+    let root = roots::configured("report", &RomFolder { path: path.to_path_buf(), ..Default::default() });
+    let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
+    let mut w = walk::Walker::new(&skip, &extra);
+    w.walk_root(0, &root);
+    let mut out: Vec<&'static Platform> = vec![];
+    for c in w.out {
+        if !out.iter().any(|p| p.id == c.platform.id) {
+            out.push(c.platform);
+        }
+    }
+    out
+}
+
+/// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
+/// label), including folders found automatically that have no games yet. The label says what an
+/// emulator's own folder is ("RPCS3's installed games"); it is empty for the others.
+pub fn remembered_roots(data_dir: &Path) -> Vec<(String, PathBuf, String)> {
     let mem = roots::RootsFile::load(Some(&data_dir.join("emulation/roots.json")));
-    mem.roots.into_iter().map(|r| (r.id, r.path)).collect()
+    mem.roots.into_iter().map(|r| (r.id, r.path, r.label)).collect()
 }
 
 /// `<data_dir>/emulation/<name>` (None when the data folder isn't a real path, e.g. tests).
@@ -75,7 +95,11 @@ fn scan_registry(ctx: &ScanContext) -> Registry {
 
 /// [`scan`] with the machine's drive roots given (tests inject their own).
 pub(crate) fn scan_env(ctx: &ScanContext, env: &roots::Env) -> anyhow::Result<Vec<ScannedGame>> {
-    let found = roots::collect(ctx, env);
+    // The emulators come first when folders are found automatically: an AppImage's `.home` or a
+    // portable copy's folder holds its settings and the games installed into it (detection is
+    // cached, so this costs a few `stat`s on a rescan).
+    let emulators = ctx.emulation.auto_folders.then(|| crate::emulation::detect::detect(ctx));
+    let found = roots::collect_for_scan(ctx, env, emulators.as_deref().unwrap_or_default());
     let roots_file = state_file(ctx, "roots.json");
     let mut mem = roots::RootsFile::load(roots_file.as_deref());
     let before = mem.clone();
@@ -89,7 +113,8 @@ pub(crate) fn scan_env(ctx: &ScanContext, env: &roots::Env) -> anyhow::Result<Ve
         }
         return Ok(vec![]);
     }
-    let reg = scan_registry(ctx);
+    let emulators = emulators.unwrap_or_else(|| crate::emulation::detect::detect(ctx));
+    let reg = Registry { emulators, config: ctx.emulation.clone(), home: ctx.home.clone() };
     let mut cache = identify::HashCache::load(state_file(ctx, "hash-cache.json"));
     let t0 = std::time::Instant::now();
     let (games, per_root) = scan_roots(ctx, &reg, &found, &mut cache);
@@ -104,6 +129,8 @@ pub(crate) fn scan_env(ctx: &ScanContext, env: &roots::Env) -> anyhow::Result<Ve
     cache.save(&found.iter().map(|r| r.path.clone()).collect::<Vec<_>>());
     let counted: Vec<(roots::Root, usize)> = found.iter().cloned().zip(per_root).collect();
     roots::remember(&mut mem, &counted);
+    // Settings names the emulators' own folders ("RPCS3's installed games") from the first scan.
+    registry::note_labels(found.iter().filter(|r| r.in_emulator).map(|r| (r.path.clone(), r.how.clone())));
     if mem != before {
         mem.save(roots_file.as_deref());
     }

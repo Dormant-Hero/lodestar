@@ -124,6 +124,22 @@ pub fn note_roots(roots: &[(String, PathBuf)]) {
     }
 }
 
+/// What the emulators' own ROM folders are ("RPCS3's installed games"), by path: Settings shows
+/// it in place of "found automatically".
+static LABELS: RwLock<Option<HashMap<PathBuf, String>>> = RwLock::new(None);
+
+/// Note what the emulators' own ROM folders are (path, label); adds to / replaces earlier ones.
+pub fn note_labels(labels: impl IntoIterator<Item = (PathBuf, String)>) {
+    let mut g = LABELS.write();
+    let m = g.get_or_insert_with(HashMap::new);
+    m.extend(labels.into_iter().filter(|(_, l)| !l.is_empty()));
+}
+
+/// The label noted for a ROM folder with [`note_labels`].
+pub fn root_label(path: &Path) -> Option<String> {
+    LABELS.read().as_ref()?.get(path).cloned()
+}
+
 /// The ROM folders the scanner remembered (`<data_dir>/emulation/roots.json`) as noted roots, so
 /// Play grants a Flatpak the whole folder and BIOS folders inside them are found before a scan.
 fn note_remembered_roots(ctx: &crate::scan::ScanContext) {
@@ -131,13 +147,15 @@ fn note_remembered_roots(ctx: &crate::scan::ScanContext) {
         return;
     }
     let mem = crate::scan::emulation::remembered_roots(&ctx.data_dir);
+    note_labels(mem.iter().map(|(_, p, l)| (p.clone(), l.clone())));
     let auto: Vec<(String, PathBuf)> = mem
         .into_iter()
-        .filter(|(id, p)| {
+        .filter(|(id, p, _)| {
             id.starts_with("auto-")
                 && ctx.emulation.auto_folders
                 && !ctx.emulation.ignored_folders.iter().any(|i| p.starts_with(i))
         })
+        .map(|(id, p, _)| (id, p))
         .collect();
     note_roots(&auto);
 }
@@ -506,9 +524,10 @@ pub fn choose(
     // Automatic.
     let order = super::defs::for_platform(platform);
     let rank_def = |e: &Emulator| -> usize { order.iter().position(|d| d.id == e.def).unwrap_or(order.len()) };
-    // (can't open the file, not added by the user, preference, how well it opens it, an old copy
-    // kept aside, order found, profile order)
-    type Key = (bool, bool, usize, u8, bool, usize, usize);
+    // (can't open the file, the game isn't in its own folders (an AppImage's .home: a game
+    // installed into that copy), not added by the user, preference, how well it opens it, an old
+    // copy kept aside, order found, profile order)
+    type Key = (bool, bool, bool, usize, u8, bool, usize, usize);
     let mut best: Option<(Key, &Emulator, Profile)> = None;
     for (ei, emu) in reg.emulators.iter().enumerate().filter(|(_, e)| !e.blocked && !e.missing && e.problem.is_none()) {
         for (pi, p) in detect::profiles(emu, &reg.config).into_iter().enumerate() {
@@ -516,7 +535,16 @@ pub fn choose(
                 continue;
             }
             let fit = opens(&p, rom, fg);
-            let key: Key = (fit.is_none(), !emu.user, rank_def(emu), fit.unwrap_or(9), emu.looks_old(), ei, pi);
+            let key: Key = (
+                fit.is_none(),
+                !super::roots::holds(emu, rom),
+                !emu.user,
+                rank_def(emu),
+                fit.unwrap_or(9),
+                emu.looks_old(),
+                ei,
+                pi,
+            );
             if best.as_ref().is_none_or(|(k, _, _)| key < *k) {
                 best = Some((key, emu, p));
             }

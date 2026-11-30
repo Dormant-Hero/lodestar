@@ -269,8 +269,8 @@ fn installed_vita_firmware(reg: &Registry, emus: &[&Emulator]) -> Option<PathBuf
     let mut dirs: Vec<PathBuf> = emus
         .iter()
         .filter(|e| e.def == "vita3k")
-        .filter_map(|e| super::super::roots::user_dir(e, &reg.home))
-        .map(|u| u.path.join("vs0"))
+        .filter_map(|e| super::super::roots::vita3k_fs(e, &reg.home))
+        .map(|fs| fs.join("vs0"))
         .collect();
     dirs.push(reg.home.join(".local/share/Vita3K/Vita3K/vs0"));
     dirs.into_iter().find(|v| v.join("vsh").is_dir() || v.join("sys").is_dir())

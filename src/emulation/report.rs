@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 struct Root {
     id: String,
     path: PathBuf,
-    from: &'static str,
+    from: String,
     consoles: Vec<(PathBuf, Option<&'static Platform>, String)>,
 }
 
@@ -41,9 +41,19 @@ fn console_root(p: &Path) -> Option<Vec<(PathBuf, Option<&'static Platform>, Str
     (mapped.iter().filter(|(_, p, _)| p.is_some()).count() >= 2).then_some(mapped)
 }
 
+/// A folder left on automatic whose sub-folders aren't consoles: the consoles of the games in it
+/// by their content (RPCS3's dev_hdd0/game added by hand).
+fn by_content(p: &Path) -> Vec<(PathBuf, Option<&'static Platform>, String)> {
+    if subdirs(p).iter().any(|s| platforms::by_folder_name(&name_of(s)).is_some()) {
+        return vec![];
+    }
+    crate::scan::emulation::consoles_by_content(p).into_iter().map(|c| (p.to_path_buf(), Some(c), name_of(p))).collect()
+}
+
 /// ROM folders: the configured ones, then (when finding folders automatically) a quick look at
-/// the usual places, `/mnt/*`, `/mnt/*/*`, `/run/media/$USER/*(/*)` and `/media/*(/*)`.
-fn rom_roots(ctx: &crate::scan::ScanContext) -> Vec<Root> {
+/// the usual places, `/mnt/*`, `/mnt/*/*`, `/run/media/$USER/*(/*)` and `/media/*(/*)`, and the
+/// emulators' own folders of installed games (`emus`: the emulators found).
+fn rom_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator]) -> Vec<Root> {
     let cfg = &ctx.emulation;
     let mut out: Vec<Root> = vec![];
     for (id, f) in &cfg.rom_folders {
@@ -54,10 +64,10 @@ fn rom_roots(ctx: &crate::scan::ScanContext) -> Vec<Root> {
             Some(p) => vec![(f.path.clone(), Some(p), name_of(&f.path))],
             None => match platforms::by_folder_name(&name_of(&f.path)) {
                 Some(p) => vec![(f.path.clone(), Some(p), name_of(&f.path))],
-                None => console_root(&f.path).unwrap_or_default(),
+                None => console_root(&f.path).unwrap_or_else(|| by_content(&f.path)),
             },
         };
-        out.push(Root { id: id.clone(), path: f.path.clone(), from: "set up in Settings", consoles });
+        out.push(Root { id: id.clone(), path: f.path.clone(), from: "set up in Settings".into(), consoles });
     }
     if !cfg.auto_folders {
         return out;
@@ -78,10 +88,24 @@ fn rom_roots(ctx: &crate::scan::ScanContext) -> Vec<Root> {
         }
         if let Some(consoles) = console_root(&c) {
             let id = format!("report-{}", out.len());
-            out.push(Root { id, path: c, from: "found automatically", consoles });
+            out.push(Root { id, path: c, from: "found automatically".into(), consoles });
         }
     }
+    installed_roots(ctx, emus, &mut out);
     out
+}
+
+/// The emulators' own folders of installed games that are there (RPCS3's dev_hdd0/game,
+/// Vita3K's ux0/app), labelled as the scan labels them.
+fn installed_roots(ctx: &crate::scan::ScanContext, emus: &[detect::Emulator], out: &mut Vec<Root>) {
+    let ignored = &ctx.emulation.ignored_folders;
+    for (p, plat, how) in crate::scan::emulation::roots::installed_dirs(ctx, emus) {
+        if !p.is_dir() || out.iter().any(|r| p.starts_with(&r.path)) || ignored.iter().any(|i| p.starts_with(i)) {
+            continue;
+        }
+        let consoles = vec![(p.clone(), platforms::by_id(plat), name_of(&p))];
+        out.push(Root { id: format!("report-{}", out.len()), path: p, from: how, consoles });
+    }
 }
 
 /// An example game in a console folder that the profile opens (for the "Will run" line).
@@ -153,9 +177,9 @@ pub fn report(ctx: &crate::scan::ScanContext) -> String {
         yes(cfg.fullscreen)
     );
 
-    let roots = rom_roots(ctx);
-    registry::note_roots(&roots.iter().map(|r| (r.id.clone(), r.path.clone())).collect::<Vec<_>>());
     let emulators = detect::detect(ctx);
+    let roots = rom_roots(ctx, &emulators);
+    registry::note_roots(&roots.iter().map(|r| (r.id.clone(), r.path.clone())).collect::<Vec<_>>());
     let reg = Registry { emulators, config: cfg.clone(), home: ctx.home.clone() };
 
     emulators_section(&mut out, &reg);
@@ -245,8 +269,14 @@ fn emulators_section(out: &mut String, reg: &Registry) {
             }
         }
         if let Some(u) = super::roots::user_dir(e, &reg.home) {
-            let there = if u.path.is_dir() { "" } else { ", not created yet" };
-            let _ = writeln!(out, "  {:<16} its files: {} ({}{there})", "", u.path.display(), u.how.label());
+            // Vita3K's files follow the pref-path its settings set.
+            let fs = (e.def == "vita3k").then(|| super::roots::vita3k_fs(e, &reg.home)).flatten();
+            let (path, how) = match fs {
+                Some(p) if p != u.path => (p, "moved in its settings"),
+                _ => (u.path, u.how.label()),
+            };
+            let there = if path.is_dir() { "" } else { ", not created yet" };
+            let _ = writeln!(out, "  {:<16} its files: {} ({how}{there})", "", path.display());
         }
     }
     if reg.emulators.is_empty() {
@@ -438,6 +468,52 @@ mod tests {
     use super::*;
     use crate::emulation::registry::tests::{emu, reg_of, sniper, steam_retroarch};
     use crate::scan::steam::runtime::{NoRuntime, tool_named};
+    use crate::test_support::write_file;
+
+    /// echochrome as RPCS3 installs it (the real PARAM.SFO).
+    fn ps3_game(dir: &Path) {
+        let sfo = crate::scan::desktop::test_support::fixture("emulation/ps3/NPUA80134/PARAM.SFO");
+        write_file(&dir.join("PARAM.SFO"), std::fs::read(sfo).unwrap());
+        write_file(&dir.join("USRDIR/EBOOT.BIN"), b"SCE");
+    }
+
+    /// Games found by their content and the emulators' own folders are in the report, as the
+    /// scan finds them.
+    #[test]
+    fn the_report_shows_games_found_by_content_and_in_the_emulators() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let hand = home.join("Backup/dev_hdd0/game");
+        ps3_game(&hand.join("NPUA80134"));
+        ps3_game(&home.join(".config/rpcs3/dev_hdd0/game/NPUA80134"));
+        let mut ctx = crate::scan::desktop::test_support::ctx(&home);
+        ctx.emulation = crate::config::EmulationConfig::detect_nothing();
+        let folder = crate::config::RomFolder { path: hand.clone(), ..Default::default() };
+        ctx.emulation.rom_folders.insert("f1".into(), folder);
+        let mut roots = rom_roots(&ctx, &[]);
+        assert_eq!(roots[0].consoles, [(hand.clone(), platforms::by_id("sony_playstation3"), "game".to_string())]);
+        installed_roots(&ctx, &[], &mut roots);
+        let mut out = String::new();
+        rom_folders_section(&mut out, &roots);
+        let rpcs3 = home.join(".config/rpcs3/dev_hdd0/game");
+        assert!(out.contains(&format!("{} (RPCS3's installed games)", rpcs3.display())), "{out}");
+        assert_eq!(consoles_in(&roots).iter().map(|p| p.id).collect::<Vec<_>>(), ["sony_playstation3"]);
+    }
+
+    #[test]
+    fn vita3ks_files_follow_its_pref_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let moved = tmp.path().join("Vita files");
+        write_file(&home.join(".config/Vita3K/config.yml"), format!("pref-path: {}/\n", moved.display()));
+        std::fs::create_dir_all(&moved).unwrap();
+        let mut reg =
+            reg_of(vec![emu("vita3k", "vita3k", detect::InstallKind::Binary { path: "/usr/bin/Vita3K".into() })]);
+        reg.home = home;
+        let mut out = String::new();
+        emulators_section(&mut out, &reg);
+        assert!(out.contains(&format!("its files: {} (moved in its settings)", moved.display())), "{out}");
+    }
 
     #[test]
     fn shadps4s_report_marks_the_version_games_start_with() {

@@ -608,6 +608,13 @@ fn folder_console_words() {
 }
 
 #[test]
+fn an_emulators_own_folder_says_what_it_is() {
+    assert_eq!(folders::found_text(true, None), " · found automatically");
+    assert_eq!(folders::found_text(true, Some("RPCS3's installed games")), " · RPCS3's installed games");
+    assert_eq!(folders::found_text(false, Some("RPCS3's installed games")), " · found automatically, not scanned");
+}
+
+#[test]
 fn adding_a_folder_twice_updates_it_and_adopting_ignores_the_found_one() {
     let mut cfg = EmulationConfig::default();
     cfg.ignored_folders.push("/r".into());

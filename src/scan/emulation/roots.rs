@@ -12,9 +12,13 @@
 //!   blocks the emulation library for good;
 //! * folders on removable drives (/run/media, /media) never block: unplugging a stick just makes
 //!   its games "not installed" until it is back;
-//! * a remembered folder that was since ignored, or automatic folders switched off, is forgotten.
+//! * a remembered folder that was since ignored, or automatic folders switched off, is forgotten;
+//! * an emulator's own folder (the games installed into it) that is missing is forgotten at
+//!   once: it went with the emulator (an AppImage and its `.home` moved, renamed or deleted), and
+//!   its games are found again wherever the emulator keeps them now.
 
 use crate::config::{EmulationConfig, RomFolder};
+use crate::emulation::detect::{Emulator, InstallKind};
 use crate::emulation::paths::host_path;
 use crate::emulation::platforms::{self, Platform};
 use crate::scan::ScanContext;
@@ -31,7 +35,8 @@ const MAX_PROBE_DIRS: usize = 400;
 /// How a root's games get their console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
-    /// Sub-folders are consoles ("ps2", "gc", "3ds" …).
+    /// Sub-folders are consoles ("ps2", "gc", "3ds" …); when none is named like one, the
+    /// sub-folders that are games by their content (see `walk`).
     Consoles,
     /// Every ROM in it is for this console.
     Platform(&'static Platform),
@@ -63,6 +68,9 @@ pub struct Root {
     pub explicit: bool,
     /// Where it was found, for logs / previews.
     pub how: String,
+    /// One of an emulator's own folders (games installed into it, RPCS3's games folder): it
+    /// moves or goes with the emulator, so it never reads as a drive that isn't connected.
+    pub in_emulator: bool,
 }
 
 /// The machine the scan looks at (injectable so tests never touch the real /mnt).
@@ -138,6 +146,7 @@ pub fn configured(id: &str, f: &RomFolder) -> Root {
         folder: Some(f.clone()),
         explicit: explicit.is_some(),
         how: "Added by you".into(),
+        in_emulator: false,
     }
 }
 
@@ -224,8 +233,39 @@ fn home_layouts(home: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
+/// " (rpcs3-v0.0.38-x86_64.AppImage)": the install a folder belongs to, for its label (Settings
+/// cuts long paths short): the AppImage's file name, else the folder its program is in.
+fn of_install(e: &Emulator) -> String {
+    let name = match &e.kind {
+        InstallKind::AppImage { path } => path.file_name(),
+        InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path.parent().and_then(Path::file_name),
+        InstallKind::Flatpak { .. } => None,
+    };
+    name.map(|n| format!(" ({})", n.to_string_lossy())).unwrap_or_default()
+}
+
+/// RPCS3's own folders: the usual ones (native, Flatpak) and those of the installs detection
+/// found (an AppImage's `.home` / `.config`, a portable folder next to the program), each with
+/// [`of_install`] for the ones only an install found.
+fn rpcs3_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, String)> {
+    let mut out = vec![
+        (ctx.home.join(".config/rpcs3"), String::new()),
+        (ctx.flatpak_app("net.rpcs3.RPCS3").join("config/rpcs3"), String::new()),
+    ];
+    for e in emus.iter().filter(|e| e.def == "rpcs3") {
+        if let Some(u) = crate::emulation::roots::user_dir(e, &ctx.home)
+            && !out.iter().any(|(p, _)| *p == u.path)
+        {
+            out.push((u.path, of_install(e)));
+        }
+    }
+    out
+}
+
 /// Game folders listed in the emulators' own settings, with the console each emulator is for.
-pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> {
+/// `emus` (the detected emulators) adds the settings of installs that keep them in their own
+/// folders.
+pub fn emulator_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'static str, String)> {
     let home = &ctx.home;
     let mut out: Vec<(PathBuf, &'static str, String)> = vec![];
     let fp = |id: &str, rest: &str| ctx.flatpak_app(id).join(rest);
@@ -337,17 +377,11 @@ pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> 
             }
         }
     }
-    // RPCS3: vfs.yml "/games/" (its disc games folder) and games.yml (one folder per game).
-    for cfg in [home.join(".config/rpcs3"), fp("net.rpcs3.RPCS3", "config/rpcs3")] {
-        if let Some(t) = read(&cfg.join("vfs.yml")) {
-            for line in t.lines() {
-                if let Some(v) = line.trim().strip_prefix("/games/:") {
-                    let v =
-                        v.trim().trim_matches('"').replace("$(EmulatorDir)", &format!("{}/", cfg.to_string_lossy()));
-                    add(expand(home, &v), "sony_playstation3", "RPCS3's games folder");
-                }
-            }
-        }
+    // RPCS3: vfs.yml "/games/" (its disc games folder, `games` in its folder unless moved) and
+    // games.yml (one folder per game).
+    for (cfg, install) in rpcs3_dirs(ctx, emus) {
+        let games = crate::emulation::roots::rpcs3_vfs_dir(&cfg, home, "/games/", "games");
+        add(Some(games), "sony_playstation3", &format!("RPCS3's games folder{install}"));
         // games.yml lists single game folders; their parent is a games folder only when it holds
         // several of them or is named like one ("ps3") — not ~/Downloads for one game put there.
         if let Some(t) = read(&cfg.join("games.yml")) {
@@ -369,6 +403,32 @@ pub fn emulator_dirs(ctx: &ScanContext) -> Vec<(PathBuf, &'static str, String)> 
                     add(Some(p.clone()), "sony_playstation3", "RPCS3's game list");
                 }
             }
+        }
+    }
+    out
+}
+
+/// Games installed into the emulators themselves, with their console: RPCS3's `dev_hdd0/game`
+/// (PSN games, game data and patches; vfs.yml "/dev_hdd0/" when moved) and Vita3K's `ux0/app`
+/// (config.yml `pref-path` when moved), for the usual installs and each one detection found.
+pub fn installed_dirs(ctx: &ScanContext, emus: &[Emulator]) -> Vec<(PathBuf, &'static str, String)> {
+    let mut out: Vec<(PathBuf, &'static str, String)> = vec![];
+    let mut add = |p: PathBuf, plat: &'static str, how: &str| {
+        if !out.iter().any(|(q, _, _)| *q == p) {
+            out.push((p, plat, how.to_string()));
+        }
+    };
+    for (cfg, install) in rpcs3_dirs(ctx, emus) {
+        let hdd = crate::emulation::roots::rpcs3_vfs_dir(&cfg, &ctx.home, "/dev_hdd0/", "dev_hdd0");
+        add(hdd.join("game"), "sony_playstation3", &format!("RPCS3's installed games{install}"));
+    }
+    let home = &ctx.home;
+    let usual = crate::emulation::roots::vita3k_pref_path(&home.join(".config/Vita3K/config.yml"), home)
+        .unwrap_or_else(|| home.join(".local/share/Vita3K/Vita3K"));
+    add(usual.join("ux0/app"), "sony_vita", "Vita3K's installed games");
+    for e in emus.iter().filter(|e| e.def == "vita3k") {
+        if let Some(fs) = crate::emulation::roots::vita3k_fs(e, home) {
+            add(fs.join("ux0/app"), "sony_vita", &format!("Vita3K's installed games{}", of_install(e)));
         }
     }
     out
@@ -636,8 +696,20 @@ fn under_any(p: &Path, list: &[PathBuf]) -> bool {
     list.iter().any(|i| p.starts_with(i))
 }
 
-/// Every root to scan: the enabled configured folders, then (when `auto_folders`) the automatic
-/// ones that are not inside another root or ignored.
+/// The ROM folders: the enabled configured folders, then (when `auto_folders`) the automatic
+/// ones that are not inside another root or ignored. Not the emulators' own folders of
+/// installed games: nothing is put there but by the emulator (see [`collect_for_scan`]).
+pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
+    collect_with(ctx, env, &[], false)
+}
+
+/// Every root to scan: [`collect`]'s, plus the folders of games installed into the emulators
+/// ([`installed_dirs`]). `emus` are the detected emulators (their own folders are read too).
+pub fn collect_for_scan(ctx: &ScanContext, env: &Env, emus: &[Emulator]) -> Vec<Root> {
+    collect_with(ctx, env, emus, true)
+}
+
+/// The roots of [`collect`] / [`collect_for_scan`].
 ///
 /// Roots are compared as real folders ([`Root::real`]): a folder an emulator lists through the
 /// Flatpak document portal (`/run/user/1000/doc/…/ps2`) is the drive's `ps2` folder. Overlaps:
@@ -647,7 +719,7 @@ fn under_any(p: &Path, list: &[PathBuf]) -> bool {
 /// * a folder the user added inside an automatic one keeps its own settings (console, emulator,
 ///   exclusions): it is scanned as its own root and the outer walk leaves that sub-folder to it;
 /// * the same folder configured twice is scanned once (the first entry).
-pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
+fn collect_with(ctx: &ScanContext, env: &Env, emus: &[Emulator], installed: bool) -> Vec<Root> {
     let cfg: &EmulationConfig = &ctx.emulation;
     let mut roots: Vec<Root> = vec![];
     for (id, f) in cfg.rom_folders.iter().filter(|(_, f)| f.enabled && !f.path.as_os_str().is_empty()) {
@@ -666,7 +738,7 @@ pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
         return roots;
     }
     let ignored = &cfg.ignored_folders;
-    let push_auto = |roots: &mut Vec<Root>, p: PathBuf, layout: Layout, how: String| {
+    let push_auto = |roots: &mut Vec<Root>, p: PathBuf, layout: Layout, how: String, in_emulator: bool| {
         let real = host_path(&p);
         if under_any(&real, ignored) || under_any(&p, ignored) {
             return;
@@ -683,21 +755,42 @@ pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
             }
             !inner
         });
-        roots.push(Root { id: auto_id(&real), path: real.clone(), real, layout, folder: None, explicit: false, how });
+        roots.push(Root {
+            id: auto_id(&real),
+            path: real.clone(),
+            real,
+            layout,
+            folder: None,
+            explicit: false,
+            how,
+            in_emulator,
+        });
     };
     for (p, how) in home_layouts(&ctx.home) {
         if p.is_dir() && console_children(&p) >= 1 {
-            push_auto(&mut roots, p, Layout::Consoles, how);
+            push_auto(&mut roots, p, Layout::Consoles, how, false);
         }
     }
     for p in drive_roots(env) {
         let how = format!("Drive folder {}", p.display());
-        push_auto(&mut roots, p, Layout::Consoles, how);
+        push_auto(&mut roots, p, Layout::Consoles, how, false);
     }
     for (p, how) in home_roots(&ctx.home, &roots.iter().map(|r| r.real.clone()).collect::<Vec<_>>()) {
-        push_auto(&mut roots, p, Layout::Consoles, how);
+        push_auto(&mut roots, p, Layout::Consoles, how, false);
     }
-    for (p, plat, how) in emulator_dirs(ctx) {
+    // RPCS3's games folder in its own folder counts as the emulator's, like its installed games.
+    let own: Vec<PathBuf> = rpcs3_dirs(ctx, emus).into_iter().map(|(p, _)| p).collect();
+    let mut dirs: Vec<(PathBuf, &'static str, String, bool)> = emulator_dirs(ctx, emus)
+        .into_iter()
+        .map(|(p, plat, how)| {
+            let mine = own.iter().any(|d| p.starts_with(d));
+            (p, plat, how, mine)
+        })
+        .collect();
+    if installed {
+        dirs.extend(installed_dirs(ctx, emus).into_iter().map(|(p, plat, how)| (p, plat, how, true)));
+    }
+    for (p, plat, how, in_emulator) in dirs {
         if !p.is_dir() {
             continue;
         }
@@ -714,7 +807,7 @@ pub fn collect(ctx: &ScanContext, env: &Env) -> Vec<Root> {
         if matches!(layout, Layout::Platform(_)) && roots.iter().any(|r| r.real.starts_with(&real) && r.real != real) {
             continue;
         }
-        push_auto(&mut roots, p, layout, how);
+        push_auto(&mut roots, p, layout, how, in_emulator);
     }
     roots
 }
@@ -732,6 +825,13 @@ pub struct Remembered {
     pub games: usize,
     /// Scans in a row that missed it.
     pub misses: u32,
+    /// One of an emulator's own folders ([`Root::in_emulator`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_emulator: bool,
+    /// What an emulator's own folder is, for Settings ("RPCS3's installed games
+    /// (rpcs3-v0.0.38-x86_64.AppImage)"); empty for other folders.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -793,6 +893,7 @@ pub fn check(roots: &[Root], mem: &mut RootsFile, cfg: &EmulationConfig, env: &E
             || under_any(&m.path, &cfg.ignored_folders)
             || under_any(&m.path, &env.removable)
             || m.games == 0
+            || m.in_emulator
         {
             return false;
         }
@@ -826,14 +927,17 @@ pub fn remember(mem: &mut RootsFile, scanned: &[(Root, usize)]) {
     for (r, games) in scanned {
         mem.roots.retain(|m| m.path != r.path);
         // Folders found automatically are remembered even before they have games (Settings →
-        // Emulation lists them); "had games" (for "is the drive connected?") is `games > 0`.
-        if *games > 0 || r.folder.is_none() {
+        // Emulation lists them), except an emulator's own ones: every RPCS3 has an empty
+        // dev_hdd0/game. "Had games" (for "is the drive connected?") is `games > 0`.
+        if *games > 0 || (r.folder.is_none() && !r.in_emulator) {
             mem.roots.push(Remembered {
                 path: r.path.clone(),
                 id: r.id.clone(),
                 auto: r.folder.is_none(),
                 games: *games,
                 misses: 0,
+                in_emulator: r.in_emulator,
+                label: if r.in_emulator { r.how.clone() } else { String::new() },
             });
         }
     }

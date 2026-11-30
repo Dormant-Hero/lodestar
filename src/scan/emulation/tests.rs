@@ -670,7 +670,7 @@ fn emulator_settings_and_esde_give_folders() {
     write_file(&home.join("Games/Switch dumps/Game [0100000000010000][US].nsp"), b"x");
     write_file(&home.join("Games/WiiU/Game (USA)/tmd.0"), tmd(0x0005_0000_1010_0000));
     write_file(&home.join("ES-DE/downloaded_media/ps2/covers/a.png"), b"\x89PNG\r\n\x1a\nxx");
-    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()));
+    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()), &[]);
     let has = |rel: &str, plat: &str| dirs.iter().any(|(p, pl, _)| *p == home.join(rel) && *pl == plat);
     assert!(has("Games/Dolphin", "nintendo_gamecube"), "{dirs:?}");
     assert!(has("Games/PS2 ISOs", "sony_playstation2"), "{dirs:?}");
@@ -908,7 +908,7 @@ fn rpcs3_game_list_parents_are_games_folders_only_when_they_look_like_one() {
             "BLUS30001: {h}/Downloads/One Game/\nBLES00002: \"{h}/PS3 Library/A/\"\nBLES00003: {h}/PS3 Library/B/\nNPUB30004: {h}/stuff/ps3/C/\n"
         ),
     );
-    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()));
+    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()), &[]);
     let got: Vec<&PathBuf> = dirs.iter().map(|(p, _, _)| p).collect();
     assert!(got.contains(&&home.join("PS3 Library")), "{got:?}");
     assert!(!got.contains(&&home.join("Downloads")), "{got:?}");
@@ -927,7 +927,7 @@ fn ppsspp_ryujinx_and_emudeck_settings_give_folders() {
         format!("[General]\nCurrentDirectory = {h}\n[PinnedPaths]\nPath0 = {h}/PSP Games\n"),
     );
     write_file(&home.join(".config/Ryujinx/Config.json"), format!("{{\"game_dirs\": [\"{h}/Switch\"], \"other\": 1}}"));
-    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()));
+    let dirs = roots::emulator_dirs(&ctx(&home, Path::new(""), EmulationConfig::detect_nothing()), &[]);
     let has = |p: PathBuf, plat: &str| dirs.iter().any(|(q, pl, _)| *q == p && *pl == plat);
     assert!(has(home.join("PSP Games"), "sony_psp"), "{dirs:?}");
     assert!(!dirs.iter().any(|(q, _, _)| *q == home), "the last folder browsed is not a games folder: {dirs:?}");

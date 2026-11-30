@@ -171,7 +171,8 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
         "xemu" => portable(&b, &["xemu.toml"], "").or_else(|| at(b.data.join("xemu/xemu"))),
         "flycast" => at(b.data.join("flycast")),
         "mednafen" => at(b.home.join(".mednafen")),
-        "vita3k" => portable(&b, &["portable"], "portable").or_else(|| at(b.data.join("Vita3K/Vita3K"))),
+        // Vita3K's file system folder (ux0, vs0 …); a portable copy keeps it in `portable/fs`.
+        "vita3k" => portable(&b, &["portable"], "portable/fs").or_else(|| at(b.data.join("Vita3K/Vita3K"))),
         "retroarch" => {
             let cfg = super::detect::retroarch_cfg(&emu.kind, home);
             let beside = b.exe_dir.as_ref().is_some_and(|d| cfg.starts_with(d)) && b.how == Where::Usual;
@@ -183,6 +184,20 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
             Some(UserDir { path: cfg.parent().unwrap_or(home).to_path_buf(), how })
         }
         _ => None,
+    }
+}
+
+/// Is `rom` in this install's own folders: an AppImage's `.home` / `.config` beside it, or the
+/// `portable` folder next to its program? A game installed into one copy of an emulator (RPCS3's
+/// dev_hdd0, Vita3K's ux0) starts only in that copy. Compares paths only, never the disk.
+pub fn holds(emu: &Emulator, rom: &Path) -> bool {
+    let portable = |program: &Path| program.parent().is_some_and(|d| rom.starts_with(d.join("portable")));
+    match &emu.kind {
+        InstallKind::AppImage { path } => {
+            [".home", ".config"].iter().any(|s| rom.starts_with(beside(path, s))) || portable(path)
+        }
+        InstallKind::Binary { path } => portable(path),
+        InstallKind::Flatpak { .. } | InstallKind::Steam { .. } => false,
     }
 }
 
@@ -309,27 +324,59 @@ pub fn yuzu_nand(emu: &Emulator, home: &Path) -> Option<PathBuf> {
 /// RPCS3's `dev_flash` for this install: `/dev_flash/` in its `vfs.yml` (`$(EmulatorDir)` =
 /// its folder, or the `$(EmulatorDir)` the file names) when set, else `<folder>/dev_flash`.
 pub fn rpcs3_dev_flash(emu: &Emulator, home: &Path) -> Option<PathBuf> {
-    let root = user_dir(emu, home)?.path;
+    Some(rpcs3_vfs_dir(&user_dir(emu, home)?.path, home, "/dev_flash/", "dev_flash"))
+}
+
+/// The folder RPCS3's `vfs.yml` maps `key` to ("/dev_flash/", "/dev_hdd0/", "/games/"), for the
+/// RPCS3 folder `root` (`$(EmulatorDir)` = that folder, or the `$(EmulatorDir)` the file names);
+/// `<root>/<default>` when the file doesn't set it.
+pub fn rpcs3_vfs_dir(root: &Path, home: &Path, key: &str, default: &str) -> PathBuf {
     for vfs in [root.join("vfs.yml"), root.join("config/vfs.yml")] {
         let Ok(text) = std::fs::read_to_string(&vfs) else { continue };
-        let value = |key: &str| -> Option<String> {
+        let value = |name: &str| -> Option<String> {
             text.lines().find_map(|l| {
                 let (k, v) = l.split_once(": ").or_else(|| l.trim_end().strip_suffix(':').map(|k| (k, "")))?;
-                (k.trim().trim_matches(|c| c == '"' || c == '\'') == key)
+                (k.trim().trim_matches(|c| c == '"' || c == '\'') == name)
                     .then(|| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
             })
         };
         let emu_dir =
             value("$(EmulatorDir)").filter(|v| !v.is_empty()).unwrap_or_else(|| format!("{}/", root.display()));
-        if let Some(v) = value("/dev_flash/").filter(|v| !v.is_empty()) {
+        if let Some(v) = value(key).filter(|v| !v.is_empty()) {
             let v = v.replace("$(EmulatorDir)", &emu_dir);
             let p = super::detect::expand_home(&v, home);
             if p.is_absolute() {
-                return Some(PathBuf::from(p.to_string_lossy().trim_end_matches('/').to_string()));
+                return PathBuf::from(p.to_string_lossy().trim_end_matches('/').to_string());
             }
         }
     }
-    Some(root.join("dev_flash"))
+    root.join(default)
+}
+
+/// Vita3K's file system folder (`ux0`, `vs0` …) for this install: a portable copy's own
+/// (`portable/fs`, its `pref-path` setting is ignored there), else the `pref-path` its
+/// `config.yml` sets (in `$XDG_CONFIG_HOME/Vita3K`; next to the program for older builds), else
+/// [`user_dir`].
+pub fn vita3k_fs(emu: &Emulator, home: &Path) -> Option<PathBuf> {
+    let u = user_dir(emu, home)?;
+    if u.how == Where::Portable {
+        return Some(u.path);
+    }
+    let b = base(emu, home);
+    let mut configs = vec![xdg_folder(&b, home, "Vita3K", b.config.join("Vita3K")).join("config.yml")];
+    if let (InstallKind::Binary { .. }, Some(exe)) = (&emu.kind, &b.exe_dir) {
+        configs.push(exe.join("config.yml"));
+    }
+    Some(configs.iter().find_map(|c| vita3k_pref_path(c, home)).unwrap_or(u.path))
+}
+
+/// The `pref-path` a Vita3K `config.yml` sets (None: not set, Vita3K uses its own folder).
+pub fn vita3k_pref_path(config: &Path, home: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(config).ok()?;
+    let v = text.lines().find_map(|l| l.strip_prefix("pref-path:"))?;
+    let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+    let p = super::detect::expand_home(v, home);
+    (!v.is_empty() && p.is_absolute()).then(|| PathBuf::from(p.to_string_lossy().trim_end_matches('/')))
 }
 
 /// BIOS / firmware files an emulator's own settings point at (melonDS `BIOS9Path` …, xemu
