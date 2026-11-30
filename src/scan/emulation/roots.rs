@@ -32,7 +32,8 @@ const MAX_PROBE_DIRS: usize = 400;
 /// How a root's games get their console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
-    /// Sub-folders are consoles ("ps2", "gc", "3ds" …).
+    /// Sub-folders are consoles ("ps2", "gc", "3ds" …); when none is named like one, the
+    /// sub-folders that are games by their content (see `walk`).
     Consoles,
     /// Every ROM in it is for this console.
     Platform(&'static Platform),

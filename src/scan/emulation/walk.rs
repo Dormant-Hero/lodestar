@@ -199,13 +199,30 @@ impl<'a> Walker<'a> {
             Layout::Platform(p) => self.walk_dir(&root.path, Some(p), 0, &root.path.clone()),
             Layout::Consoles => {
                 let Some((files, dirs)) = self.list(&root.path) else { return };
+                let mut others = vec![];
+                let mut consoles = 0;
                 for d in dirs {
                     let n = file_name(&d);
                     if self.skip_dir(&d, &n) {
                         continue;
                     }
                     if let Some(p) = platforms::by_folder_name(&n) {
+                        consoles += 1;
                         self.walk_dir(&d, Some(p), 1, &d.clone());
+                    } else {
+                        others.push(d);
+                    }
+                }
+                // No sub-folder is named like a console (RPCS3's dev_hdd0/game or Vita3K's
+                // ux0/app added by hand): sub-folders that are games by their content
+                // (PARAM.SFO + USRDIR, eboot.bin + sce_sys …) are games, one level down only.
+                if consoles == 0 {
+                    for d in others {
+                        if let Some((f, sub)) = self.list(&d)
+                            && let Some(c) = self.folder_game(&d, &f, &sub, None, &root.path)
+                        {
+                            self.out.push(c);
+                        }
                     }
                 }
                 // Loose files next to the console folders: only extensions that alone say the console.

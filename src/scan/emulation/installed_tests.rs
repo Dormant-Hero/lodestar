@@ -207,3 +207,43 @@ fn vita3k_installed_games_are_found_in_its_own_folders() {
     let games = preview_folder(&c, &whole).unwrap();
     assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Usual Game"]);
 }
+
+/// A folder added by hand with its console left automatic: its sub-folders that are games by
+/// their content count when none of them is named like a console (the folder names "game",
+/// "app" and the title ids say nothing).
+#[test]
+fn hand_added_emulator_folders_find_games_by_their_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let c = ctx(tmp.path(), &tmp.path().join("data"), false);
+    let auto = |p: &Path| crate::config::RomFolder { path: p.to_path_buf(), ..Default::default() };
+    let names = |games: &[ScannedGame]| {
+        let mut v: Vec<(String, String)> =
+            games.iter().map(|g| (g.name.clone(), g.emu.as_ref().unwrap().platform.clone())).collect();
+        v.sort();
+        v
+    };
+    let pair = |n: &str, p: &str| (n.to_string(), p.to_string());
+
+    let game = tmp.path().join("rpcs3/dev_hdd0/game");
+    echochrome(&game.join("NPUA80134"));
+    std::fs::create_dir_all(game.join("TEST12345/USRDIR")).unwrap();
+    assert_eq!(names(&preview_folder(&c, &auto(&game)).unwrap()), [pair("echochrome", "sony_playstation3")]);
+
+    let app = tmp.path().join("Vita3K/ux0/app");
+    vita_app(&app.join("PCSZ00291"), "Vita Game", "PCSZ00291");
+    let ps4 = [("TITLE", "PS4 Game"), ("TITLE_ID", "CUSA99900"), ("CATEGORY", "gd")];
+    write_file(&app.join("CUSA99900/eboot.bin"), b"SCE");
+    write_file(&app.join("CUSA99900/sce_sys/param.sfo"), sfo(&ps4));
+    assert_eq!(
+        names(&preview_folder(&c, &auto(&app)).unwrap()),
+        [pair("PS4 Game", "sony_playstation4"), pair("Vita Game", "sony_vita")]
+    );
+
+    // One level down only: the folder above is not searched for them.
+    assert!(preview_folder(&c, &auto(&tmp.path().join("rpcs3/dev_hdd0"))).unwrap().is_empty());
+    // A folder with console sub-folders keeps to them.
+    let mixed = tmp.path().join("Mixed");
+    echochrome(&mixed.join("NPUA80134"));
+    write_file(&mixed.join("gba/Game (USA).gba"), b"x");
+    assert_eq!(names(&preview_folder(&c, &auto(&mixed)).unwrap()), [pair("Game", "nintendo_gameboyadvance")]);
+}
