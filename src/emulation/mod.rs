@@ -13,6 +13,7 @@
 //! * `zipread` — reading BIOS / keys / firmware out of .zip archives.
 //! * `paths` — where a folder really is (symlinks, Flatpak document-portal paths).
 //! * `roots` — where each emulator install keeps its files (Flatpak, AppImage home, portable copies).
+//! * `shadps4` — shadPS4's Qt launcher and the shadPS4 versions it keeps.
 //!
 //! The ROM scanner itself is `scan::emulation` (`Source::Emulator`).
 
@@ -27,6 +28,7 @@ pub mod report;
 pub mod romdb;
 pub mod roms;
 pub mod roots;
+pub mod shadps4;
 pub mod zipread;
 
 /// What the library calls an emulated game's source: its console ("PlayStation 2", "GameCube",

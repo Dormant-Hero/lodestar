@@ -1345,7 +1345,8 @@ pub fn find_core<'a>(cores: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
 pub fn profiles(e: &Emulator, cfg: &EmulationConfig) -> Vec<Profile> {
     let mut out: Vec<Profile> = vec![];
     if let Some(def) = e.definition() {
-        let program_args = e.program_path().and_then(|p| defs::program_args(def.id, p));
+        let appimage = matches!(e.kind, InstallKind::AppImage { .. });
+        let program_args = e.program_path().and_then(|p| defs::program_args(def.id, p, appimage));
         for p in def.profiles {
             let core = match p.core {
                 Some(c) => match find_core(&e.cores, c) {
