@@ -11,6 +11,8 @@
 use super::editors;
 use crate::theme::limits::{ByUnit, Range};
 
+mod common;
+
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
 
@@ -272,6 +274,17 @@ impl Widget {
         match self {
             Widget::Editor { name, fallback } if editors::editor(name).is_none() => fallback.drawn(),
             w => w,
+        }
+    }
+
+    /// The rows of the table the key holds in its long form, for its sub-panel.
+    pub fn table(&self) -> Option<&'static [Row]> {
+        match self {
+            Widget::Table(rows) => Some(rows),
+            Widget::Brush => Some(common::GRADIENT),
+            Widget::Shorthand(_, long) => long.table(),
+            Widget::Editor { fallback, .. } => fallback.table(),
+            _ => None,
         }
     }
 }
