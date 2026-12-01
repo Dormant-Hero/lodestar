@@ -210,7 +210,7 @@ impl DesktopUi {
     /// Is `e` highlighted as selected in the explorer?
     fn entry_selected(&self, e: &Entry) -> bool {
         match e {
-            Entry::Lib(sel) => self.lib_sel == *sel && self.no_extra_filters(),
+            Entry::Lib(sel) => self.lib_entry_shown(*sel),
             Entry::Coll(id) => self.coll_sel == Some(*id),
             Entry::Source(s) => self.src_sel.contains(s),
             Entry::Tag(t) => self.filter.tags.contains(t),

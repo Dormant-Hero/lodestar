@@ -86,6 +86,12 @@ impl DesktopUi {
         self.counts.colls.iter().find(|c| c.0 == id).map(|c| c.1.as_str())
     }
 
+    /// Is Library entry `sel` where you are? Installed, Favourites and the others stay so with
+    /// filters Ctrl+clicked on top of them; All games only while nothing else is picked.
+    pub(crate) fn lib_entry_shown(&self, sel: LibSel) -> bool {
+        self.lib_sel == sel && self.coll_sel.is_none() && (sel != LibSel::All || self.no_extra_filters())
+    }
+
     /// Sort actually applied to the view: "Recently played" is always newest first and "Most
     /// played" most first, whatever the configured sort. Returns (sort, reversed, locked).
     pub(crate) fn effective_sort(&self, d: &crate::config::DesktopConfig) -> (SortBy, bool, bool) {

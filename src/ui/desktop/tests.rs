@@ -921,3 +921,25 @@ fn the_show_menu_says_when_the_sidebar_overrides_it() {
     assert!(ui.preset_overridden(QuickPreset::Installed).is_some_and(|why| why.contains("sidebar")));
     assert_eq!(ui.preset_text(QuickPreset::Favorites), "Show: Favourites", "the others still apply");
 }
+
+/// One rule for a Library entry and the filters picked with it, in the sidebar and on the game
+/// page alike: a plain click picks only the value (back to All games), Ctrl+click adds the
+/// value on top of the entry, which stays highlighted.
+#[test]
+fn a_library_entry_follows_one_rule_with_other_filters() {
+    let st = sort_lib();
+    let steam = || FilterValue::Source(SrcKey::source(Source::Steam));
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.set_lib_sel(LibSel::Installed);
+    ui.filter_by(steam(), true);
+    assert_eq!(ui.lib_sel, LibSel::Installed, "Ctrl: added on top");
+    assert!(ui.lib_entry_shown(LibSel::Installed), "and the entry still shows it");
+    assert_eq!(ui.active_filters().len(), 1, "the added filter has its chip");
+    ui.filter_by(steam(), false);
+    assert_eq!(ui.lib_sel, LibSel::All, "a plain click picks the value alone");
+    assert!(!ui.lib_entry_shown(LibSel::All), "All games isn't highlighted under a source");
+    ui.set_lib_sel(LibSel::NotInstalled);
+    ui.filter_by(FilterValue::Facet(Facet::Genre, "RPG".into()), false);
+    assert_eq!(ui.lib_sel, LibSel::All, "Not installed is no exception");
+}

@@ -71,7 +71,6 @@ impl DesktopUi {
     /// Favourites, Recently played, Hidden.
     fn library_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
-        let no_extra = self.no_extra_filters();
         let c = &self.counts;
         let mut lib_rows = vec![(LibSel::All, "All games", c.all), (LibSel::Installed, "Installed", c.installed)];
         if c.not_installed > 0 {
@@ -89,7 +88,7 @@ impl DesktopUi {
         let mut art_for: Option<(LibSel, &str)> = None;
         for (sel, label, n) in lib_rows {
             let foc = self.side_nav.is(|e| *e == Entry::Lib(sel));
-            let selected = self.lib_sel == sel && no_extra;
+            let selected = self.lib_entry_shown(sel);
             let r = if sel == LibSel::NotInSteamLibrary {
                 // A part of Not installed: indented under it.
                 ui.horizontal(|ui| {
@@ -154,11 +153,12 @@ impl DesktopUi {
             self.bulk_art_for(s.label(), ids);
         }
         if let Some((s, multi)) = clicked {
+            // A plain click picks exactly one thing; Ctrl adds to where you are.
             if !multi {
                 self.clear_extras();
+                self.lib_sel = LibSel::All;
             }
             toggle(&mut self.src_sel, s, multi);
-            self.lib_sel = LibSel::All;
         }
     }
 
@@ -193,11 +193,12 @@ impl DesktopUi {
             self.bulk_art_for(&t, ids);
         }
         if let Some((t, multi)) = clicked {
+            // A plain click picks exactly one thing; Ctrl adds to where you are.
             if !multi {
                 self.clear_extras();
+                self.lib_sel = LibSel::All;
             }
             toggle(&mut self.filter.tags, t, multi);
-            self.lib_sel = LibSel::All;
         }
     }
 
@@ -227,11 +228,12 @@ impl DesktopUi {
             self.bulk_art_for(&label, ids);
         }
         if let Some((k, multi)) = clicked {
+            // A plain click picks exactly one thing; Ctrl adds to where you are.
             if !multi {
                 self.clear_extras();
+                self.lib_sel = LibSel::All;
             }
             toggle(&mut self.facet_sel[fi], k, multi);
-            self.lib_sel = LibSel::All;
         }
     }
 
@@ -244,8 +246,6 @@ impl DesktopUi {
     pub(crate) fn filter_by(&mut self, v: FilterValue, add: bool) {
         if !add {
             self.clear_extras();
-        }
-        if !(self.lib_sel == LibSel::Installed || self.lib_sel.not_installed()) {
             self.lib_sel = LibSel::All;
         }
         match v {
@@ -538,11 +538,12 @@ impl DesktopUi {
             self.push(super::Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
         }
         if let Some(k) = clicked {
+            // A plain click picks exactly one thing; Ctrl adds to where you are.
             if !multi {
                 self.clear_extras();
+                self.lib_sel = LibSel::All;
             }
             toggle(&mut self.facet_sel[fi], k, multi);
-            self.lib_sel = LibSel::All;
         }
     }
 }
