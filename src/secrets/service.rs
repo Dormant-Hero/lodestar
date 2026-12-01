@@ -1,8 +1,8 @@
 //! The desktop's keyring through the freedesktop Secret Service API (`org.freedesktop.secrets` on
 //! the session bus), which KDE Wallet (Plasma 6) and GNOME Keyring both provide.
 //!
-//! Lodestar's items live in the default collection with the attributes
-//! `{application: "lodestar", name: <secret name>}`. The session uses the "plain" algorithm: the
+//! Lodestar stores its items in the default collection with the attributes
+//! `{application: "lodestar", name: <secret name>}`, and finds them in any collection. The session uses the "plain" algorithm: the
 //! value travels only over the local session bus, and the keyring stores it encrypted.
 //!
 //! Every call here blocks (an unlock waits for the user's answer), so only the secrets worker
@@ -147,38 +147,49 @@ impl Keyring {
         self.collection.as_ref().ok_or_else(|| anyhow!("the keyring has no default collection"))
     }
 
+    /// The default collection (where keys are stored) is locked, or one of Lodestar's items in
+    /// another collection is.
     pub fn locked(&self) -> Result<bool> {
-        Ok(proxy(&self.conn, self.collection()?, COLLECTION)?.get_property::<bool>("Locked")?)
+        let collection = proxy(&self.conn, self.collection()?, COLLECTION)?.get_property::<bool>("Locked")?;
+        Ok(collection || !self.search(None)?.1.is_empty())
     }
 
-    /// Ask the desktop to unlock the collection (it shows its own password dialog).
+    /// Ask the desktop to unlock the default collection and any other that holds Lodestar's
+    /// items (it shows its own password dialog).
     pub fn unlock(&self) -> Result<Answer> {
         let service = proxy(&self.conn, SERVICE_PATH, SERVICE)?;
-        let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-            service.call("Unlock", &(vec![self.collection()?],))?;
+        let mut objects = vec![self.collection()?.clone()];
+        objects.extend(self.search(None)?.1);
+        let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service.call("Unlock", &(objects,))?;
         if is_none_path(&prompt) {
             return Ok(Answer::Done);
         }
         Ok(prompt_for(&self.conn, &prompt)?.0)
     }
 
-    /// Lodestar's items in the collection (also locked ones: searching needs no unlock).
-    fn items(&self, name: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
+    /// Lodestar's items as (unlocked, locked), in every collection: the user may have made
+    /// another one the default since they were stored. Searching needs no unlock.
+    fn search(&self, name: Option<&str>) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
         let mut attrs = HashMap::from([("application", self.application.as_str())]);
         if let Some(n) = name {
             attrs.insert("name", n);
         }
-        let found: Vec<OwnedObjectPath> =
-            proxy(&self.conn, self.collection()?, COLLECTION)?.call("SearchItems", &(attrs,))?;
-        Ok(found)
+        Ok(proxy(&self.conn, SERVICE_PATH, SERVICE)?.call("SearchItems", &(attrs,))?)
     }
 
-    /// Lodestar has items here (whether or not the collection is unlocked).
+    /// Lodestar's items, locked or not.
+    fn items(&self, name: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
+        let (mut items, locked) = self.search(name)?;
+        items.extend(locked);
+        Ok(items)
+    }
+
+    /// Lodestar has items in the keyring (locked or not).
     pub fn has_items(&self) -> Result<bool> {
         Ok(!self.items(None)?.is_empty())
     }
 
-    /// Every Lodestar secret in the collection, by name. Needs an unlocked collection.
+    /// Every Lodestar secret in the keyring, by name. Needs its items unlocked.
     pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
         let mut out = BTreeMap::new();
         for item in self.items(None)? {

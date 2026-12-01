@@ -15,10 +15,14 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const ROOT: &str = "/org/freedesktop/secrets";
 const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+/// A collection that was the default before the user picked another.
+const OLD: &str = "/org/freedesktop/secrets/collection/old";
 
 type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 struct MockItem {
+    /// The collection it is in.
+    collection: &'static str,
     label: String,
     attrs: HashMap<String, String>,
     value: Vec<u8>,
@@ -108,24 +112,27 @@ impl Service {
         server.at(p.as_str(), Prompt(self.0.clone(), Asks::Unlock)).await?;
         Ok((vec![], path(&p)))
     }
+
+    /// Every collection's items, as (unlocked, locked).
+    fn search_items(&self, attributes: HashMap<String, String>) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
+        let s = self.0.lock();
+        if s.locked && s.hide_when_locked {
+            return (vec![], vec![]);
+        }
+        let found: Vec<OwnedObjectPath> = s
+            .items
+            .iter()
+            .filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v)))
+            .map(|(n, i)| path(&format!("{}/{n}", i.collection)))
+            .collect();
+        if s.locked { (vec![], found) } else { (found, vec![]) }
+    }
 }
 
 struct Collection(State);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Collection")]
 impl Collection {
-    fn search_items(&self, attributes: HashMap<String, String>) -> Vec<OwnedObjectPath> {
-        let s = self.0.lock();
-        if s.locked && s.hide_when_locked {
-            return vec![];
-        }
-        s.items
-            .iter()
-            .filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v)))
-            .map(|(n, _)| path(&format!("{LOGIN}/{n}")))
-            .collect()
-    }
-
     async fn create_item(
         &self,
         properties: HashMap<String, OwnedValue>,
@@ -154,7 +161,7 @@ impl Collection {
                 s.next += 1;
                 s.next
             });
-            s.items.insert(n, MockItem { label, attrs, value: secret.2 });
+            s.items.insert(n, MockItem { collection: LOGIN, label, attrs, value: secret.2 });
             (n, same.is_none())
         };
         let p = format!("{LOGIN}/{n}");
@@ -270,9 +277,9 @@ impl Mock {
             .build()
             .unwrap();
         // Items stored before this start.
-        let existing: Vec<u32> = state.lock().items.keys().copied().collect();
-        for n in existing {
-            conn.object_server().at(format!("{LOGIN}/{n}"), Item(state.clone(), n)).unwrap();
+        let existing: Vec<(u32, &str)> = state.lock().items.iter().map(|(n, i)| (*n, i.collection)).collect();
+        for (n, collection) in existing {
+            conn.object_server().at(format!("{collection}/{n}"), Item(state.clone(), n)).unwrap();
         }
         Some(Mock { bus, state, _conn: conn })
     }
@@ -294,7 +301,12 @@ impl Mock {
 }
 
 fn item(name: &str, value: &str) -> MockItem {
+    item_in(LOGIN, name, value)
+}
+
+fn item_in(collection: &'static str, name: &str, value: &str) -> MockItem {
     MockItem {
+        collection,
         label: label(name),
         attrs: HashMap::from([("application".into(), "lodestar".into()), ("name".into(), name.into())]),
         value: value.as_bytes().to_vec(),
@@ -665,4 +677,26 @@ fn a_broken_keys_file_next_to_a_working_keyring_is_said_once() {
     let at = keys.path.display().to_string();
     let lines: Vec<String> = super::tests::secrets_log().lock().iter().filter(|l| l.contains(&at)).cloned().collect();
     assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+/// The user made another collection the default after Lodestar stored its keys: they are still
+/// found (and unlocked, read and removed) where they are, and new ones go to the new default.
+#[test]
+fn keys_in_a_collection_that_is_no_longer_the_default_are_found() {
+    let mut shared = Shared { locked: true, accept_unlock: true, hide_when_locked: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY123"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), BTreeMap::new());
+    assert!(next(&k).waiting, "its items are locked: the desktop is asked");
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    // Cleared in Settings, another key typed: removed from the old one, stored in the new default.
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(next(&k).problems.is_empty());
+    let s = mock.state.lock();
+    let left: Vec<(&str, &str)> = s.items.values().map(|i| (i.collection, i.attrs["name"].as_str())).collect();
+    assert_eq!(left, [(LOGIN, "romm-token")]);
 }
