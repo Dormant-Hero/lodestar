@@ -63,6 +63,7 @@ fn drawn(doc: &Doc, path: &str) -> Vec<String> {
             reset: None,
             jump: None,
             drill: None,
+            gutter_unlinks: false,
         };
         row::section(ui, &mut p, &open.title, open.rows, &shown, &base);
         keys = p.drawn;

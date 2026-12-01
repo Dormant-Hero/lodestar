@@ -77,6 +77,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 reset: None,
                 jump: None,
                 drill: None,
+                gutter_unlinks: false,
             };
             row::element(ui, &mut p, kind, place, &shown_table, &shown_table);
         });
@@ -162,6 +163,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 reset: None,
                 jump: None,
                 drill: None,
+                gutter_unlinks: false,
             };
             let r = ui.horizontal(|ui| controls::control(ui, &mut p, &row, "format", format.as_ref())).response;
             if step == 0 {

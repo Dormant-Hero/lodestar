@@ -118,6 +118,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 reset: None,
                 jump: None,
                 drill: None,
+                gutter_unlinks: false,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
             out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
@@ -405,6 +406,7 @@ fn a_click_on_a_control_asks_for_its_change() {
                 reset: None,
                 jump: None,
                 drill: None,
+                gutter_unlinks: false,
             };
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
             at = r.rect.left_center() + vec2(8.0, 0.0);
@@ -482,4 +484,55 @@ fn a_number_switched_on_starts_from_what_it_showed() {
     assert_eq!(on("desktop.window_radius"), Value::Float(8.0));
     assert_eq!(on("desktop.details_background_fade"), Value::Float(0.65));
     assert_eq!(on("desktop.cover_gap"), Value::Float(0.0), "a default that isn't a number starts at 0");
+}
+
+#[test]
+fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
+    let row = Row::new("color", "Colour", fields::Group::Look, Widget::Color, "Its colour.");
+    let palette = Palette::default();
+    let pal = Pal::from_palette(&palette);
+    let (fonts, values) = (fonts(), HashMap::new());
+    let linked = Value::String("@accent".into());
+    for gutter_unlinks in [false, true] {
+        let ctx = egui::Context::default();
+        let (mut bind, mut pick) = (None, None);
+        let painted = ctx.run_ui(RawInput { screen_rect: Some(SCREEN), ..Default::default() }, |ui| {
+            let mut p = Panel {
+                pal: &pal,
+                palette: &palette,
+                fonts: &fonts,
+                values: &values,
+                view: ViewKind::Games,
+                base: Base::new(Parent::Screen, false, 16.0 / 9.0),
+                reading: Reading::Pixels,
+                bind: &mut bind,
+                pick: &mut pick,
+                salt: Id::unique("unlink"),
+                top: true,
+                unfold: false,
+                edits: vec![],
+                files: vec![],
+                select: None,
+                drawn: vec![],
+                shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
+                toggled: None,
+                marks: None,
+                problems: &[],
+                flash: None,
+                reveal: None,
+                revealed: false,
+                reset: None,
+                jump: None,
+                drill: None,
+                gutter_unlinks,
+            };
+            ui.horizontal(|ui| control(ui, &mut p, &row, "color", Some(&linked)));
+        });
+        let chains = painted
+            .shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "⛓"))
+            .count();
+        assert_eq!(chains, usize::from(!gutter_unlinks), "gutter unlinks: {gutter_unlinks}");
+    }
 }

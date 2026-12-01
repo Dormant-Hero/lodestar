@@ -199,6 +199,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         reset: None,
         jump: None,
         drill: None,
+        gutter_unlinks: false,
     };
     row::section(ui, &mut panel, &open.title, open.rows, shown, base);
     let asked = panel.asked();

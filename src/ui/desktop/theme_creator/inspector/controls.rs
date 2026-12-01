@@ -78,6 +78,9 @@ pub struct Panel<'a> {
     pub jump: Option<(Source, String)>,
     /// An entry of one of the theme's own lists (a control's look) to open: its key.
     pub drill: Option<String>,
+    /// The row being drawn unlinks its value in its reset gutter, so its control offers no
+    /// unlink of its own.
+    pub gutter_unlinks: bool,
 }
 
 #[cfg(test)]
@@ -374,7 +377,9 @@ fn linked_number(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, name: &str) {
     ui.label(RichText::new(format!("( @{name} )")).size(12.0).color(p.pal.accent));
     if let Some(n) = now {
         ui.label(RichText::new(geom::tidy(n).to_string()).size(12.0).color(p.pal.dim));
-        if ui.small_button("⛓").on_hover_text("Keep this number and stop following the palette").clicked() {
+        if !p.gutter_unlinks
+            && ui.small_button("⛓").on_hover_text("Keep this number and stop following the palette").clicked()
+        {
             p.emit(ui, id, key, Some(number_value(n, None, 0.0)));
         }
     }
@@ -620,6 +625,7 @@ fn color(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
     let before = c.clone();
     let mut changed = widgets::color(ui, &mut c, p.palette, p.pal);
     if c.name().is_some()
+        && !p.gutter_unlinks
         && ui.small_button("⛓").on_hover_text("Keep this colour and stop following the palette").clicked()
     {
         c = Ref::new(c.get());

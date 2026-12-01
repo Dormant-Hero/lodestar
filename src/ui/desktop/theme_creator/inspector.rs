@@ -623,6 +623,7 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
         reset: None,
         jump: None,
         drill: None,
+        gutter_unlinks: false,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
     let (toggled, asked) = (panel.toggled, panel.asked());

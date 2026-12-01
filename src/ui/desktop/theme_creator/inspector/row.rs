@@ -271,6 +271,7 @@ fn one(
         _ => layers::reset(&sources, &editing, default),
     };
     let top = ui.cursor().top();
+    p.gutter_unlinks = matches!(reset, Reset::Unlink { .. });
     ui.add_enabled_ui(editable, |ui| {
         if !set || matches!(mark, Mark::Above(_)) {
             ui.visuals_mut().override_text_color = Some(p.pal.dim);
