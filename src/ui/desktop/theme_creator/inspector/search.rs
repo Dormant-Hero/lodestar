@@ -34,7 +34,7 @@ impl Query {
 
 /// The words a choice row shows.
 fn choices(w: &Widget) -> Vec<&'static str> {
-    match w.drawn() {
+    match w {
         Widget::Choice(c) => c.iter().map(|(_, l)| *l).collect(),
         Widget::Shorthand(a, b) => [choices(a), choices(b)].concat(),
         Widget::List(e) | Widget::Map(e) => choices(e),

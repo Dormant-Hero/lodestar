@@ -7,7 +7,6 @@
 //! and per theme section (`sections`). A row's `path` is relative to the table it describes;
 //! a nested table's rows (`Widget::Table`) are relative to that table.
 
-use super::editors;
 use crate::theme::limits::{ByUnit, Range, Unit as Units};
 
 mod common;
@@ -39,9 +38,6 @@ pub struct Row {
     pub adds: Option<&'static str>,
     /// A state ("when focused", "when hovered") may change it.
     pub overridable: bool,
-    /// A theme may let players change it.
-    #[expect(dead_code, reason = "players can't change a theme's settings yet")]
-    pub option_target: bool,
     /// It may name a `[palette]` entry (`"@accent"`, `"@gap"`) instead of holding a value.
     pub reference: bool,
     /// The first release that reads it.
@@ -67,7 +63,6 @@ impl Row {
             ghost: Ghost::Model,
             adds: None,
             overridable: overridable_by_rule(path, group, &widget),
-            option_target: false,
             reference: matches!(widget, Widget::Color | Widget::Brush),
             since: FORMAT_3_RELEASE,
             applies: Applies::Always,
@@ -276,31 +271,15 @@ pub enum Widget {
     Map(&'static Widget),
     /// Elements inside this one: each is selected and edited on its own.
     Children,
-    /// A hand-made editor, registered by name in `editors`; until one is, the key is edited
-    /// with `fallback`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no row asks for a hand-made editor yet"))]
-    Editor {
-        name: &'static str,
-        fallback: &'static Widget,
-    },
 }
 
 impl Widget {
-    /// The widget that draws the key: a registered editor, or what its type takes.
-    pub fn drawn(&self) -> &Widget {
-        match self {
-            Widget::Editor { name, fallback } if editors::editor(name).is_none() => fallback.drawn(),
-            w => w,
-        }
-    }
-
     /// The rows of the table the key holds in its long form, for its sub-panel.
     pub fn table(&self) -> Option<&'static [Row]> {
         match self {
             Widget::Table(rows) => Some(rows),
             Widget::Brush => Some(common::GRADIENT),
             Widget::Shorthand(_, long) => long.table(),
-            Widget::Editor { fallback, .. } => fallback.table(),
             _ => None,
         }
     }
@@ -310,7 +289,7 @@ impl Widget {
     /// Which of the four values a side (`left`) or a corner (`top_left`) of a four-value key
     /// is, in the order the file writes them.
     pub fn side(&self, word: &str) -> Option<usize> {
-        let order: &[&str] = match self.drawn() {
+        let order: &[&str] = match self {
             Widget::Sides4 => &["left", "top", "right", "bottom"],
             Widget::Corners4 => &["top_left", "top_right", "bottom_right", "bottom_left"],
             _ => return None,
@@ -325,7 +304,7 @@ impl Widget {
     pub fn long_form(&self, short: &toml::Value) -> Option<toml::Value> {
         use toml::Value;
         let table = |key: &str, v: Value| Value::Table(toml::Table::from_iter([(key.to_string(), v)]));
-        match (self.drawn(), short) {
+        match (self, short) {
             (Widget::Sides4 | Widget::Corners4, Value::Integer(_) | Value::Float(_) | Value::String(_)) => {
                 Some(Value::Array(vec![short.clone(); 4]))
             }
@@ -367,7 +346,7 @@ pub struct Switch {
 impl Widget {
     /// What the menu calls switching to the long form and back.
     fn form_words(&self) -> Option<(&'static str, &'static str)> {
-        Some(match self.drawn() {
+        Some(match self {
             Widget::Sides4 => ("Change to four sides", "Change back to one number"),
             Widget::Corners4 => ("Change to four corners", "Change back to one number"),
             Widget::Brush => ("Change to a gradient", "Change back to one colour"),
@@ -395,10 +374,10 @@ impl Widget {
     pub fn short_form(&self, long: &toml::Value) -> Option<(toml::Value, Option<String>)> {
         use toml::Value;
         let said = |v: &Value| v.as_str().map_or_else(|| v.to_string(), |s| format!("“{s}”"));
-        match (self.drawn(), long) {
+        match (self, long) {
             (Widget::Sides4 | Widget::Corners4, Value::Array(four)) if four.len() == 4 => {
                 let first = four[0].clone();
-                let corner = if matches!(self.drawn(), Widget::Corners4) { "top-left" } else { "left" };
+                let corner = if matches!(self, Widget::Corners4) { "top-left" } else { "left" };
                 let asks = four.iter().any(|v| *v != first).then(|| {
                     format!("These four are not the same. Keeping the {corner}, {}. Switch anyway?", said(&first))
                 });
@@ -455,7 +434,7 @@ pub fn row_at(rows: &[&'static Row], path: &str) -> Option<&'static Row> {
     let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
     let row = *rows.iter().find(|r| r.path == head).or_else(|| rows.iter().find(|r| r.path == "*"))?;
     let Some(rest) = rest else { return Some(row) };
-    let (inner, rest) = match row.widget.drawn() {
+    let (inner, rest) = match row.widget {
         w if w.side(rest).is_some() => return Some(row),
         Widget::Map(entry) => match rest.split_once('.') {
             Some((_, rest)) => (entry.table()?, rest),
@@ -487,7 +466,7 @@ pub enum Form {
 
 impl Widget {
     pub fn form(&self) -> Form {
-        match self.drawn() {
+        match self {
             Widget::Number { .. } => Form::Inline(72.0),
             Widget::Points2 => Form::Inline(152.0),
             Widget::Bool => Form::Inline(24.0),
@@ -526,13 +505,8 @@ pub enum Ghost {
     /// The kind's default, read from a bare element of the kind.
     Model,
     /// The value drawn when the key is unset, which lives in code rather than in the model's
-    /// defaults, and where.
-    Drawn {
-        value: &'static str,
-        /// Read by whoever moves that value, to change the row with it.
-        #[expect(dead_code, reason = "it is for the people who change the code, not the panel")]
-        source: &'static str,
-    },
+    /// defaults (the row says where, beside it).
+    Drawn { value: &'static str },
     /// Unset means "none" or "automatic": the dim word.
     Absent(&'static str),
 }

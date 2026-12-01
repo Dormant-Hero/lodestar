@@ -170,7 +170,7 @@ fn side_of(rows: &[&Row], head: &str, side: &str) -> bool {
 
 /// `v` brought into the range the model holds the row's key to, in a view sized in `unit`.
 fn held(row: &Row, v: Value, unit: Unit) -> Value {
-    let Widget::Number { range, .. } = row.widget.drawn() else { return v };
+    let Widget::Number { range, .. } = row.widget else { return v };
     let Some(range) = range.held(unit) else { return v };
     match v {
         Value::Integer(n) => Value::Integer(range.hold(n as f32).round() as i64),
@@ -224,7 +224,7 @@ fn put(t: &mut Table, rows: &[&'static Row], key: &str, value: Option<Value>) {
         }
     }
     let Some(inner) = slot.as_table_mut() else { return };
-    match (row.widget.drawn(), rest.split_once('.')) {
+    match (row.widget, rest.split_once('.')) {
         (Widget::Map(_), None) => {
             match value {
                 Some(v) => inner.insert(rest.to_string(), v),

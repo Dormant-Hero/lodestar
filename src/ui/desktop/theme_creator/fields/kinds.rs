@@ -206,7 +206,8 @@ const fn unselected_opacity(label: &'static str, help: &'static str) -> Row {
 const fn selected_border() -> Row {
     Row::new("selected_border", "Focus colour", Group::Own, Widget::Color, "The border around the focused item.")
         .reference()
-        .ghost(Ghost::Drawn { value: "@selection", source: "render/items.rs" })
+        // Drawn unset in render/items.rs.
+        .ghost(Ghost::Drawn { value: "@selection" })
 }
 
 const fn item_image() -> Row {
@@ -405,7 +406,8 @@ static CAROUSEL: &[Row] = &[
     )
     .unit(Unit::Each(&[Unit::Factor, Unit::Factor]))
     .applies(Applies::While("orientation", Test::OneOf(WHEELS)))
-    .ghost(Ghost::Drawn { value: "-3, 0.5", source: "model/element.rs Carousel::wheel_origin" }),
+    // Drawn unset in model/element.rs Carousel::wheel_origin.
+    .ghost(Ghost::Drawn { value: "-3, 0.5" }),
     Row::new(
         "wheel_align",
         "Selection across",
@@ -761,7 +763,8 @@ static HELP_BAR: &[Row] = &[
         "The buttons' height, times the text size.",
     )
     .unit(Unit::Factor)
-    .ghost(Ghost::Drawn { value: "1.35", source: "model/element.rs HelpBar::button_scale" }),
+    // Drawn unset in model/element.rs HelpBar::button_scale.
+    .ghost(Ghost::Drawn { value: "1.35" }),
     Row::new(
         "glyphs",
         "Buttons only",

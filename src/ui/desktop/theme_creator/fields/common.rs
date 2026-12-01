@@ -117,7 +117,8 @@ pub static GRADIENT: &[Row] = &[
         "Degrees clockwise from left to right: 90 runs top to bottom.",
     )
     .unit(Unit::Degrees)
-    .ghost(Ghost::Drawn { value: "90", source: "model/look.rs Gradient::angle" }),
+    // Drawn unset in model/look.rs Gradient::angle.
+    .ghost(Ghost::Drawn { value: "90" }),
     Row::new(
         "radial",
         "Round from",
@@ -188,7 +189,8 @@ pub static GLOW: &[Row] = &[
 /// How text looks.
 pub static TEXT_STYLE: &[Row] = &[
     Row::new("font", "Font", Group::Look, Widget::Font, "A font from the theme's fonts, or a font file of the theme.")
-        .ghost(Ghost::Drawn { value: "regular", source: "theme/fonts.rs" }),
+        // Drawn unset in theme/fonts.rs.
+        .ghost(Ghost::Drawn { value: "regular" }),
     Row::new(
         "font_size",
         "Text size",
@@ -317,7 +319,8 @@ pub static BOX_KEYS: &[Row] = &[
     .ghost(Ghost::Absent("one column")),
     Row::new("direction", "Runs", Group::Own, Widget::Choice(DIRECTION), "Which way a line runs.")
         .applies(Applies::While("layout", Test::OneOf(&["stack", "wrap"])))
-        .ghost(Ghost::Drawn { value: "vertical", source: "render/boxes.rs" }),
+        // Drawn unset in render/boxes.rs.
+        .ghost(Ghost::Drawn { value: "vertical" }),
     Row::new("gap", "Gap", Group::Own, number(Limit::None, 0.001), "Room between the parts.")
         .unit(LENGTH)
         .reference()
@@ -519,7 +522,8 @@ pub static COMMON: &[Row] = &[
         .ghost(Ghost::Absent("never"))
         .adds("{art.logo}"),
     Row::new("item_fit", "Pictures", Group::Items, Widget::Choice(FIT), "How each item's picture fills its box.")
-        .ghost(Ghost::Drawn { value: "contain", source: "render/lists.rs (cover in rows, render/rows.rs)" }),
+        // Drawn unset in render/lists.rs (cover in rows, render/rows.rs).
+        .ghost(Ghost::Drawn { value: "contain" }),
     Row::new(
         "corner_radius",
         "Corners",
@@ -576,7 +580,8 @@ pub static COMMON: &[Row] = &[
         "How long a new picture takes to fade in.",
     )
     .unit(Unit::Ms)
-    .ghost(Ghost::Drawn { value: "250 with values, 0 for a file", source: "render/elements.rs" })
+    // Drawn unset in render/elements.rs.
+    .ghost(Ghost::Drawn { value: "250 with values, 0 for a file" })
     .adds("300"),
     Row::new(
         "item_caption",
@@ -615,7 +620,8 @@ pub static COMMON: &[Row] = &[
     )
     .unit(LENGTH)
     .reference()
-    .ghost(Ghost::Drawn { value: "0.004", source: "render/items.rs" }),
+    // Drawn unset in render/items.rs.
+    .ghost(Ghost::Drawn { value: "0.004" }),
     Row::new(
         "selected_radius",
         "Focus corners",
@@ -743,7 +749,8 @@ pub static COMMON: &[Row] = &[
         "Takes the round corners of its box where it touches them.",
     )
     .applies(Applies::InBox)
-    .ghost(Ghost::Drawn { value: "true", source: "model.rs Common::inherit_corners" }),
+    // Drawn unset in model.rs Common::inherit_corners.
+    .ghost(Ghost::Drawn { value: "true" }),
     Row::new(
         "shrink",
         "Gives way",

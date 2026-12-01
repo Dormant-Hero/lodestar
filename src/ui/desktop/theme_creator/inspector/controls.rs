@@ -172,7 +172,7 @@ pub fn literal(s: &str) -> Value {
 pub fn ghost(row: &Row, default: Option<&Value>) -> Option<Value> {
     match row.ghost {
         Ghost::Model => default.cloned(),
-        Ghost::Drawn { value, .. } => Some(literal(value)),
+        Ghost::Drawn { value } => Some(literal(value)),
         Ghost::Absent(_) => None,
     }
 }
@@ -189,12 +189,12 @@ pub fn switched_on(row: &Row) -> Value {
     if let Some(adds) = row.adds {
         return literal(adds);
     }
-    match row.widget.drawn() {
+    match row.widget {
         Widget::Color | Widget::Brush => Value::String("@accent".into()),
         Widget::Bool => Value::Boolean(true),
         Widget::Points2 => Value::Array(vec![Value::Float(0.0); 2]),
         Widget::Choice(choices) => Value::String(choices.first().map_or("", |(w, _)| *w).to_string()),
-        Widget::Shorthand(short, _) => switched_on(&Row { widget: **short, adds: None, ..*row }),
+        Widget::Shorthand(short, _) => switched_on(&Row { widget: *short, adds: None, ..*row }),
         Widget::Table(_) | Widget::Map(_) => Value::Table(toml::Table::new()),
         Widget::List(_) => Value::Array(vec![]),
         Widget::Number { .. } => Value::Float(0.0),
@@ -206,7 +206,7 @@ pub fn switched_on(row: &Row) -> Value {
 
 /// The control takes text: unset, it is an empty field rather than a word to switch on.
 pub fn takes_text(w: &Widget) -> bool {
-    matches!(w.drawn(), Widget::Text | Widget::Binding | Widget::Condition | Widget::Picture | Widget::Chain)
+    matches!(w, Widget::Text | Widget::Binding | Widget::Condition | Widget::Picture | Widget::Chain)
 }
 
 fn as_f32(v: &Value) -> Option<f32> {
@@ -250,9 +250,9 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
         Some(fixed) if p.top => Id::unique(fixed),
         _ => p.id(key),
     };
-    match row.widget.drawn() {
+    match row.widget {
         Widget::Number { range, step } => {
-            number(ui, p, id, key, shown, row.unit, *range, *step);
+            number(ui, p, id, key, shown, row.unit, range, step);
             if row.reference {
                 link_number(ui, p, id, key);
             }
@@ -261,7 +261,7 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
         Widget::Sides4 | Widget::Corners4 => number(ui, p, id, key, shown, row.unit, Limit::None, 0.001),
         Widget::Text => text(ui, p, id, key, shown),
         Widget::Binding | Widget::Condition => {
-            let kinds = if matches!(row.widget.drawn(), Widget::Condition) { Use::Flag } else { Use::Text };
+            let kinds = if matches!(row.widget, Widget::Condition) { Use::Flag } else { Use::Text };
             let mut s = shown.and_then(Value::as_str).unwrap_or("").to_string();
             if text_with_values(ui, p, id, &mut s, kinds) {
                 p.emit(ui, id, key, (!s.is_empty()).then_some(Value::String(s)));
@@ -285,13 +285,13 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
         Widget::Choice(choices) => choice(ui, p, id, key, shown, choices),
         Widget::Shorthand(short, long) => {
             let form = if in_long_form(short, shown) { long } else { short };
-            control(ui, p, &Row { widget: **form, ..*row }, key, shown);
+            control(ui, p, &Row { widget: *form, ..*row }, key, shown);
         }
-        Widget::List(entry) => match entry.drawn() {
+        Widget::List(entry) => match entry {
             Widget::Choice(choices) => words(ui, p, id, key, shown, choices),
             _ => toml_text(ui, p, id, key, shown),
         },
-        Widget::Table(_) | Widget::Map(_) | Widget::Editor { .. } => toml_text(ui, p, id, key, shown),
+        Widget::Table(_) | Widget::Map(_) => toml_text(ui, p, id, key, shown),
         Widget::Children => children(ui, p, key, shown),
     }
 }
@@ -301,7 +301,7 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
 fn in_long_form(short: &Widget, v: Option<&Value>) -> bool {
     match v {
         Some(Value::Table(_)) => true,
-        Some(Value::String(_)) => matches!(short.drawn(), Widget::Number { .. } | Widget::Bool),
+        Some(Value::String(_)) => matches!(short, Widget::Number { .. } | Widget::Bool),
         _ => false,
     }
 }
@@ -309,7 +309,7 @@ fn in_long_form(short: &Widget, v: Option<&Value>) -> bool {
 /// The rows the key at `row` folds open to while it holds `v`: a table's, a long form's, a
 /// gradient's of more than two colours. None for a key edited in its row.
 pub fn folds(row: &Row, v: Option<&Value>) -> Option<&'static [Row]> {
-    match (row.widget.drawn(), v) {
+    match (row.widget, v) {
         (Widget::Table(rows), _) => Some(rows),
         (Widget::Shorthand(short, long), v) if in_long_form(short, v) => long.table(),
         (Widget::Brush, Some(v @ Value::Table(_))) => match v.clone().try_into::<Brush>() {
@@ -331,7 +331,7 @@ pub fn fold_summary(rows: &[Row], v: Option<&Value>) -> String {
 
 /// The four values of a four-value key, as their rows are labelled, in the file's order.
 pub fn four_labels(w: &Widget) -> [(&'static str, &'static str); 4] {
-    match w.drawn() {
+    match w {
         Widget::Corners4 => [
             ("top_left", "Top left"),
             ("top_right", "Top right"),

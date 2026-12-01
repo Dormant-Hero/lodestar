@@ -20,14 +20,6 @@ fn the_groups_come_in_one_fixed_order() {
     assert!(Group::ALL.windows(2).all(|w| w[0] < w[1]));
 }
 
-#[test]
-fn a_row_naming_an_editor_nobody_registered_is_drawn_with_its_fallback() {
-    static FALLBACK: Widget = Widget::Brush;
-    let w = Widget::Editor { name: "x", fallback: &FALLBACK };
-    assert!(editors::editor("x").is_none());
-    assert!(matches!(w.drawn(), Widget::Brush));
-}
-
 /// Every key path the rows describe: a nested table's keys after a `.`, a list's entries as
 /// `[]` and a map's as `*`.
 fn described(rows: &[Row], at: &str, out: &mut Vec<String>) {

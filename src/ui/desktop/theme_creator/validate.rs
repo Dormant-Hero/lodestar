@@ -299,7 +299,7 @@ fn by_ids(file: &ThemeFile, view: ViewKind, els: &str) -> Option<ElPath> {
 
 /// What a key of the descriptor's `widget` takes from the palette when it names an entry.
 fn wants_of(widget: &Widget) -> Option<Wants> {
-    match widget.drawn() {
+    match widget {
         Widget::Color | Widget::Brush => Some(Wants::Colour),
         Widget::Number { .. } | Widget::Sides4 | Widget::Corners4 | Widget::Points2 => Some(Wants::Number),
         Widget::Shorthand(short, _) => wants_of(short),
@@ -336,7 +336,7 @@ fn named(file: &ThemeFile, name: &str, wants: Wants) -> Option<String> {
 fn fits(widget: &Widget, v: &toml::Value) -> bool {
     use toml::Value;
     let reference = v.as_str().is_some_and(|s| s.starts_with('@'));
-    match (widget.drawn(), v) {
+    match (widget, v) {
         (Widget::Number { .. }, Value::Integer(_) | Value::Float(_)) => true,
         (Widget::Number { .. }, _) => reference,
         (Widget::Sides4 | Widget::Corners4, Value::Integer(_) | Value::Float(_) | Value::Array(_)) => true,
@@ -508,7 +508,7 @@ fn unknown_in(rows: &[super::fields::Row], t: &toml::Table, at: &str, out: &mut 
             out.push(path);
             continue;
         };
-        match (row.widget.drawn(), v.as_table()) {
+        match (row.widget, v.as_table()) {
             (Widget::Map(_), Some(parts)) if path == "desktop.views" => {
                 let known = |k: &str| DeskPart::ALL.iter().any(|p| p.key() == k);
                 out.extend(parts.keys().filter(|k| !known(k)).map(|k| format!("{path}.{k}")));

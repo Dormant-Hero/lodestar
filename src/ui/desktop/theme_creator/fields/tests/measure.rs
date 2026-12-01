@@ -23,7 +23,7 @@ fn labels(rows: &[Row], depth: usize, out: &mut Vec<(String, usize)>) {
 /// Every choice's words on screen.
 fn choices(rows: &[Row], out: &mut Vec<String>) {
     for r in rows {
-        let mut w = r.widget.drawn();
+        let mut w = &r.widget;
         while let Widget::List(e) | Widget::Map(e) | Widget::Shorthand(_, e) = w {
             if let Widget::Shorthand(Widget::Choice(c), _) = w {
                 out.extend(c.iter().map(|(_, l)| l.to_string()));

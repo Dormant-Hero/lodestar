@@ -35,7 +35,7 @@ fn open_at(path: &str) -> Option<Open> {
     let row = fields::row_at(&file, path)?;
     let name = path.rsplit('.').next().unwrap_or(path);
     let title = if row.path == path { row.label.to_string() } else { name.to_string() };
-    match (row.widget.drawn(), row.path == path) {
+    match (row.widget, row.path == path) {
         (Widget::Table(rows), true) => Some(Open { rows, at: path.to_string(), title }),
         (Widget::Map(entry), false) => Some(Open { rows: entry.table()?, at: path.to_string(), title }),
         (_, true) => Some(Open { rows: std::slice::from_ref(row), at: String::new(), title }),

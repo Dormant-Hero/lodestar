@@ -81,9 +81,9 @@ fn leaf(rows: &[&'static Row], key: &str, t: &Table) -> Option<(String, Vec<Valu
         return Some((key.to_string(), values));
     }
     let last = key.rsplit('.').next().unwrap_or(key);
-    match row.widget.drawn() {
+    match row.widget {
         Widget::List(entry) => {
-            let item = probe(&Row { widget: **entry, ..*row }, key, None).into_iter().next().or_else(|| {
+            let item = probe(&Row { widget: *entry, ..*row }, key, None).into_iter().next().or_else(|| {
                 entry.table()?.iter().find_map(|s| {
                     let v = probe(s, s.path, None).into_iter().next()?;
                     Some(Value::Table(Table::from_iter([(s.path.to_string(), v)])))
@@ -92,7 +92,7 @@ fn leaf(rows: &[&'static Row], key: &str, t: &Table) -> Option<(String, Vec<Valu
             Some((key.to_string(), vec![Value::Array(vec![item])]))
         }
         Widget::Map(entry) if last == "probe" => {
-            Some((key.to_string(), probe(&Row { widget: **entry, ..*row }, key, None))).filter(|(_, v)| !v.is_empty())
+            Some((key.to_string(), probe(&Row { widget: *entry, ..*row }, key, None))).filter(|(_, v)| !v.is_empty())
         }
         Widget::Map(entry) if row.path == last => match entry.table() {
             Some(sub) => sub.iter().find_map(|s| leaf(rows, &format!("{key}.probe.{}", s.path), t)),
@@ -114,7 +114,7 @@ fn every_setting_of_the_theme_own_that_was_only_in_the_file_is_changed_through_t
     let desktop = drawn(&doc, "desktop");
     let mut n = 3;
     for row in open_at("desktop").expect("the desktop window").rows {
-        let entries = matches!(row.widget.drawn(), Widget::Map(_));
+        let entries = matches!(row.widget, Widget::Map(_));
         assert!(entries || desktop.contains(&row.path.to_string()), "desktop.{} has no row", row.path);
         n += 1;
     }

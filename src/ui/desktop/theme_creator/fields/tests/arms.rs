@@ -217,7 +217,7 @@ fn every_default_the_hand_written_panel_used_is_a_rows_ghost_or_what_it_adds() {
     for (kind, path, value) in ARM_DEFAULTS {
         let (_, row) = row_at(kind_rows(kind), path).unwrap_or_else(|| panic!("{kind}: {path} has no row"));
         let shown = match row.ghost {
-            Ghost::Drawn { value, .. } => Some(value),
+            Ghost::Drawn { value } => Some(value),
             Ghost::Absent(word) => Some(word),
             Ghost::Model => None,
         };

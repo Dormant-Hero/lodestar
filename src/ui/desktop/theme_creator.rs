@@ -21,7 +21,6 @@
 
 mod bindings;
 mod doc;
-mod editors;
 mod fields;
 mod files;
 mod geom;

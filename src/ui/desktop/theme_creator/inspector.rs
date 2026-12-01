@@ -43,7 +43,7 @@ pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
         (Slot::Video, Element::Image { path, .. }) => path.set_video(Some(rel)),
         (Slot::Key(key), e) => {
             let rows = super::fields::rows_for_kind(e.kind());
-            let chain = super::fields::row_at(&rows, &key).is_some_and(|r| matches!(r.widget.drawn(), Widget::Chain));
+            let chain = super::fields::row_at(&rows, &key).is_some_and(|r| matches!(r.widget, Widget::Chain));
             let now = e.to_table().ok().and_then(|t| layers::value_at(&t, &key).cloned());
             let value = match now.and_then(|v| v.try_into::<Chain>().ok()) {
                 Some(mut pictures) if chain => {

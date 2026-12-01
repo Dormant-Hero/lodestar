@@ -234,7 +234,7 @@ fn newest(rows: &[Row], t: &toml::Table) -> Option<&'static str> {
             continue;
         };
         take(row.since);
-        let inner = match (row.widget.drawn(), v) {
+        let inner = match (row.widget, v) {
             (Widget::Children, toml::Value::Array(els)) => {
                 for e in els.iter().filter_map(toml::Value::as_table) {
                     let kind = e.get("type").and_then(toml::Value::as_str).unwrap_or("");

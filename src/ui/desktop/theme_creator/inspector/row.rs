@@ -255,7 +255,7 @@ fn one(
         _ => true,
     };
     let fold = (depth < DEPTH).then(|| controls::folds(row, shown)).flatten();
-    let four = matches!(row.widget.drawn(), Widget::Sides4 | Widget::Corners4) && shown.is_some_and(Value::is_array);
+    let four = matches!(row.widget, Widget::Sides4 | Widget::Corners4) && shown.is_some_and(Value::is_array);
     let open_id = p.id(key).with("open");
     let open = p.unfold
         || p.shows.opens(key)
@@ -556,7 +556,7 @@ fn menu_body(
     if let Some(switch) = shown.and_then(|v| row.widget.switch(v)) {
         ui.separator();
         switch_form(ui, p, key, switch);
-        if matches!(row.widget.drawn(), Widget::Sides4 | Widget::Corners4) {
+        if matches!(row.widget, Widget::Sides4 | Widget::Corners4) {
             note(ui, "Saved as one number when all four are the same.", p.pal);
         }
     }
@@ -610,7 +610,7 @@ fn where_from(ui: &mut Ui, p: &Panel, sources: &[(Source, Value)]) {
 
 /// "Range 1 to 50." for a number the model or the control holds to a range.
 fn range_words(row: &Row) -> Option<String> {
-    let Widget::Number { range: Limit::Model(r) | Limit::Widget(r), .. } = row.widget.drawn() else { return None };
+    let Widget::Number { range: Limit::Model(r) | Limit::Widget(r), .. } = row.widget else { return None };
     let end = |x: f32| if x >= f32::MAX / 2.0 { None } else { Some(geom::tidy(x)) };
     Some(match end(r.max) {
         Some(max) => format!("Range {} to {max}.", geom::tidy(r.min)),
@@ -683,7 +683,7 @@ fn switch_on(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str) {
 
 /// "4 corners: 1.2, 1.2, 0, 0" for a four-value key in its long form.
 fn four_summary(row: &Row, v: Option<&Value>) -> String {
-    let what = if matches!(row.widget.drawn(), Widget::Corners4) { "4 corners" } else { "4 sides" };
+    let what = if matches!(row.widget, Widget::Corners4) { "4 corners" } else { "4 sides" };
     let values: Vec<String> = v
         .and_then(Value::as_array)
         .map(|a| a.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string)).collect())
@@ -747,7 +747,7 @@ pub fn section(ui: &mut Ui, p: &mut Panel, title: &str, rows: &[Row], shown: &Ta
         heading(ui, if group == Group::Own { title } else { group.title("") }, p.pal);
         for row in drawn {
             let verdict = row.verdict(place, &refs, shown, defaults);
-            match (row.path, row.widget.drawn()) {
+            match (row.path, row.widget) {
                 ("*", _) => names(ui, p, row, rows, shown),
                 ("views", Widget::Map(_)) => parts(ui, p, row, shown.get(row.path)),
                 (_, Widget::Map(entry)) if entry.table().is_some() => entries(ui, p, row, shown.get(row.path)),
@@ -841,7 +841,7 @@ fn names(ui: &mut Ui, p: &mut Panel, row: &Row, rows: &[Row], shown: &Table) {
         let name = typed.trim().to_string();
         let free = !name.is_empty() && !shown.contains_key(&name) && !name.contains(['.', ' ']);
         if ui.add_enabled(free, egui::Button::new("＋ Add")).on_hover_text(row.help).clicked() {
-            let colour = matches!(row.widget.drawn(), Widget::Shorthand(..));
+            let colour = matches!(row.widget, Widget::Shorthand(..));
             let new = Value::String(if colour { "#808080" } else { "" }.to_string());
             p.emit(ui, id, &name, Some(new));
             ui.data_mut(|d| d.remove::<String>(id));

@@ -167,14 +167,14 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn probe(row: &Row, key: &s
     }
     let word = |w: &str| Value::String(w.to_string());
     let differs = |v: Value| (Some(&v) != now).then_some(v).into_iter().collect::<Vec<_>>();
-    match row.widget.drawn() {
+    match row.widget {
         Widget::Number { range, step } => {
             let ends = match range {
-                Limit::Widget(r) => Some(*r),
+                Limit::Widget(r) => Some(r),
                 limit => limit.held(Units::Screen),
             };
             let fits = |x: f32| ends.is_none_or(|r| r.min <= x && x <= r.max);
-            let whole = matches!(now, Some(Value::Integer(_))) || (now.is_none() && *step >= 1.0);
+            let whole = matches!(now, Some(Value::Integer(_))) || (now.is_none() && step >= 1.0);
             [2.0f32, 3.0, 1.0, 0.25, 0.5]
                 .into_iter()
                 .filter(|x| fits(*x))
@@ -197,15 +197,10 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn probe(row: &Row, key: &s
         Widget::Color | Widget::Brush => differs(word("#123456")),
         Widget::Bool => vec![Value::Boolean(!now.and_then(Value::as_bool).unwrap_or(false))],
         Widget::Choice(c) => c.iter().map(|(w, _)| word(w)).filter(|v| Some(v) != now).collect(),
-        Widget::Shorthand(short, _)
-            if !matches!(now, Some(Value::Table(_))) && !matches!(short.drawn(), Widget::Text) =>
-        {
-            probe(&Row { widget: **short, ..*row }, key, now)
+        Widget::Shorthand(short, _) if !matches!(now, Some(Value::Table(_))) && !matches!(short, Widget::Text) => {
+            probe(&Row { widget: *short, ..*row }, key, now)
         }
-        Widget::List(entry) => match entry.drawn() {
-            Widget::Choice(c) => differs(Value::Array(vec![word(c[0].0)])),
-            _ => vec![],
-        },
+        Widget::List(Widget::Choice(c)) => differs(Value::Array(vec![word(c[0].0)])),
         _ => vec![],
     }
 }
@@ -346,9 +341,8 @@ fn every_kind_draws_each_of_its_rows_at_its_defaults() {
 }
 
 #[test]
-fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type() {
-    static TICK: Widget = Widget::Editor { name: "x", fallback: &Widget::Bool };
-    let row = Row::new("shrink", "Gives way", fields::Group::Place, TICK, "Gives way.");
+fn a_click_on_a_control_asks_for_its_change() {
+    let row = Row::new("shrink", "Gives way", fields::Group::Place, Widget::Bool, "Gives way.");
     let ctx = egui::Context::default();
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
