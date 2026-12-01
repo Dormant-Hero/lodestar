@@ -5,6 +5,7 @@ use crate::theme::*;
 
 mod applies;
 pub(in crate::ui::desktop::theme_creator) mod arms;
+mod forms;
 mod main;
 mod measure;
 mod model;

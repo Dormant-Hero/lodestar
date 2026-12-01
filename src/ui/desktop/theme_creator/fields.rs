@@ -335,17 +335,117 @@ impl Widget {
                 Some(table("stops", Value::Array(vec![stop(0.0), stop(1.0)])))
             }
             (Widget::Shorthand(_, long), Value::Boolean(true))
-                if long.table().is_some_and(|rows| std::ptr::eq(rows, common::TILE)) =>
+                if long.table().is_some_and(|rows| same_rows(rows, common::TILE)) =>
             {
                 Some(Value::Table(toml::Table::new()))
             }
             (Widget::Shorthand(_, long), Value::String(_) | Value::Integer(_) | Value::Float(_)) => {
                 let rows = long.table()?;
-                let into = common::SHORT_FORM_KEYS.iter().find(|(r, _)| std::ptr::eq(*r, rows))?.1;
+                let into = common::SHORT_FORM_KEYS.iter().find(|(r, _)| same_rows(r, rows))?.1;
                 Some(table(into, short.clone()))
             }
             _ => None,
         }
+    }
+}
+
+/// The two lists are the same table's rows. Not by address: a table's rows reached through
+/// a row built by a `const fn` may be a copy.
+fn same_rows(a: &[Row], b: &[Row]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.path == b.path)
+}
+
+/// A switch between a key's two forms, as the row's menu offers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Switch {
+    pub words: &'static str,
+    /// The value in the other form.
+    pub to: toml::Value,
+    /// Switching loses something: what to say before doing it.
+    pub asks: Option<String>,
+}
+
+impl Widget {
+    /// What the menu calls switching to the long form and back.
+    fn form_words(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.drawn() {
+            Widget::Sides4 => ("Change to four sides", "Change back to one number"),
+            Widget::Corners4 => ("Change to four corners", "Change back to one number"),
+            Widget::Brush => ("Change to a gradient", "Change back to one colour"),
+            Widget::Shorthand(_, long) => match long.table()? {
+                rows if same_rows(rows, common::TEXT_STYLE) => {
+                    ("Change to a style of its own", "Change back to a named style")
+                }
+                rows if same_rows(rows, common::TILE) => {
+                    ("Change to a tile of its own", "Change back to the usual tile")
+                }
+                rows if same_rows(rows, common::LIMITED_TRACK) => {
+                    ("Change to a size with limits", "Change back to a size alone")
+                }
+                rows if common::SHORT_FORM_KEYS.iter().any(|(r, _)| same_rows(r, rows)) => {
+                    ("Change to a whole shadow", "Change back to a colour alone")
+                }
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    /// `long`, a value in the key's long form, in its short form, and what switching would
+    /// lose (None: nothing).
+    pub fn short_form(&self, long: &toml::Value) -> Option<(toml::Value, Option<String>)> {
+        use toml::Value;
+        let said = |v: &Value| v.as_str().map_or_else(|| v.to_string(), |s| format!("“{s}”"));
+        match (self.drawn(), long) {
+            (Widget::Sides4 | Widget::Corners4, Value::Array(four)) if four.len() == 4 => {
+                let first = four[0].clone();
+                let corner = if matches!(self.drawn(), Widget::Corners4) { "top-left" } else { "left" };
+                let asks = four.iter().any(|v| *v != first).then(|| {
+                    format!("These four are not the same. Keeping the {corner}, {}. Switch anyway?", said(&first))
+                });
+                Some((first, asks))
+            }
+            (Widget::Brush, Value::Table(t)) => {
+                let stops = t.get("stops")?.as_array()?;
+                let colour = |v: &Value| v.as_array().and_then(|s| s.first()).cloned();
+                let first = colour(stops.first()?)?;
+                let more = stops.iter().any(|s| colour(s).as_ref() != Some(&first)) || t.len() > 1;
+                let asks = more.then(|| {
+                    format!(
+                        "This gradient is more than one colour. Keeping the first, {}. Switch anyway?",
+                        said(&first)
+                    )
+                });
+                Some((first, asks))
+            }
+            (Widget::Shorthand(_, long), Value::Table(t)) => {
+                let rows = long.table()?;
+                if same_rows(rows, common::TILE) {
+                    let asks =
+                        (!t.is_empty()).then(|| "This tile has settings of its own. Leave them out?".to_string());
+                    return Some((Value::Boolean(true), asks));
+                }
+                let into = common::SHORT_FORM_KEYS.iter().find(|(r, _)| same_rows(r, rows))?.1;
+                let kept = t.get(into)?.clone();
+                let label = rows.iter().find(|r| r.path == into).map_or(into, |r| r.label).to_lowercase();
+                let asks = (t.len() > 1).then(|| {
+                    format!("This sets more than its {label}. Keeping only that, {}. Switch anyway?", said(&kept))
+                });
+                Some((kept, asks))
+            }
+            _ => None,
+        }
+    }
+
+    /// The switch the row's menu offers for a key holding `now`: to the long form, filling
+    /// every part from the short one, or back to the short form.
+    pub fn switch(&self, now: &toml::Value) -> Option<Switch> {
+        let (up, down) = self.form_words()?;
+        if let Some(to) = self.long_form(now) {
+            return Some(Switch { words: up, to, asks: None });
+        }
+        let (to, asks) = self.short_form(now)?;
+        Some(Switch { words: down, to, asks })
     }
 }
 

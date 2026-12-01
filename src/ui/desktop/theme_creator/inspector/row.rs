@@ -3,8 +3,8 @@
 //! drawn dim, showing what is in force. A table folds open under its row as rows of its own.
 
 use super::super::fields::{
-    Applies, Form, Ghost, Group, INDENT, INLINE_WIDTH, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict,
-    WIDE_WIDTH, Widget,
+    Applies, Form, Ghost, Group, INDENT, INLINE_WIDTH, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Switch, Unit,
+    Verdict, WIDE_WIDTH, Widget,
 };
 use super::super::geom;
 use super::super::widgets::{heading, note};
@@ -264,7 +264,7 @@ fn one(
             ui.spacing_mut().item_spacing.x = 0.0;
             gutter(ui, p, &mark);
             let r = label(ui, p, row.label, "Click for help, the layer and more", set, depth, Sense::click());
-            row_menu(p, &r, row, key, &sources, &reset);
+            row_menu(p, &r, row, key, shown, &sources, &reset);
             if wide {
                 ui.add_space(GAP + INLINE_WIDTH + UNIT);
                 reset_glyph(ui, p, row, key, &sources, &reset);
@@ -477,12 +477,28 @@ fn reset_glyph(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, sources: &[(Sou
 
 /// The label's menu (a click or a right-click): the key, its help, where its value comes
 /// from, and taking it back.
-fn row_menu(p: &mut Panel, r: &egui::Response, row: &Row, key: &str, sources: &[(Source, Value)], reset: &Reset) {
-    egui::Popup::menu(r).show(|ui| menu_body(ui, p, row, key, sources, reset));
-    egui::Popup::context_menu(r).show(|ui| menu_body(ui, p, row, key, sources, reset));
+fn row_menu(
+    p: &mut Panel,
+    r: &egui::Response,
+    row: &Row,
+    key: &str,
+    shown: Option<&Value>,
+    sources: &[(Source, Value)],
+    reset: &Reset,
+) {
+    egui::Popup::menu(r).show(|ui| menu_body(ui, p, row, key, shown, sources, reset));
+    egui::Popup::context_menu(r).show(|ui| menu_body(ui, p, row, key, shown, sources, reset));
 }
 
-fn menu_body(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, sources: &[(Source, Value)], reset: &Reset) {
+fn menu_body(
+    ui: &mut Ui,
+    p: &mut Panel,
+    row: &Row,
+    key: &str,
+    shown: Option<&Value>,
+    sources: &[(Source, Value)],
+    reset: &Reset,
+) {
     ui.set_max_width(260.0);
     let path = RichText::new(key).monospace().size(11.0).color(p.pal.dim);
     if ui.add(egui::Label::new(path).sense(Sense::click())).on_hover_text("Click to copy").clicked() {
@@ -508,10 +524,38 @@ fn menu_body(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, sources: &[(Sourc
         take_back(ui, p, key, sources, reset);
         ui.close();
     }
+    if let Some(switch) = shown.and_then(|v| row.widget.switch(v)) {
+        ui.separator();
+        switch_form(ui, p, key, switch);
+        if matches!(row.widget.drawn(), Widget::Sides4 | Widget::Corners4) {
+            note(ui, "Saved as one number when all four are the same.", p.pal);
+        }
+    }
     if ui.button("Copy the key path").clicked() {
         ui.ctx().copy_text(key.to_string());
         ui.close();
     }
+}
+
+/// The menu line that switches a key to its other form; one that would lose something asks
+/// first.
+fn switch_form(ui: &mut Ui, p: &mut Panel, key: &str, switch: Switch) {
+    let id = p.id(key);
+    let Some(question) = &switch.asks else {
+        if ui.button(switch.words).clicked() {
+            p.emit(ui, id, key, Some(switch.to));
+            ui.close();
+        }
+        return;
+    };
+    ui.menu_button(switch.words, |ui| {
+        ui.set_max_width(240.0);
+        ui.label(RichText::new(question).size(12.0).color(p.pal.text));
+        if ui.button("Switch anyway").clicked() {
+            p.emit(ui, id, key, Some(switch.to.clone()));
+            ui.close();
+        }
+    });
 }
 
 /// Every layer that sets the key, in the order they are laid: the one that shows marked, the
