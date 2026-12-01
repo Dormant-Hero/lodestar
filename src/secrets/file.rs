@@ -74,6 +74,8 @@ impl KeysFile {
     }
 
     fn write_all(&self, keys: BTreeMap<String, String>) -> Result<()> {
+        #[cfg(test)]
+        let keys = tests::as_the_disk_keeps_it(keys);
         let text = format!("{HEADER}{}", toml::to_string(&Contents { keys })?);
         crate::fsutil::write_atomic_private(&self.path, text.as_bytes())
             .with_context(|| format!("writing {}", self.path.display()))
@@ -130,5 +132,36 @@ impl KeysFile {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The next write on this thread lands changed, as on a disk that doesn't keep what it
+        /// was given.
+        pub static CHANGE_NEXT_WRITE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn as_the_disk_keeps_it(mut keys: BTreeMap<String, String>) -> BTreeMap<String, String> {
+        if CHANGE_NEXT_WRITE.take() {
+            keys.values_mut().for_each(|v| v.push('?'));
+        }
+        keys
+    }
+
+    /// A key the file doesn't give back as written isn't counted as kept.
+    #[test]
+    fn a_write_that_lands_changed_is_caught() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = KeysFile::in_dir(dir.path());
+        CHANGE_NEXT_WRITE.set(true);
+        let e = f.put("steam-web-api-key", "TESTKEY123").unwrap_err();
+        assert!(format!("{e:#}").contains("gave back something else"), "{e:#}");
+        assert!(!format!("{e:#}").contains("TESTKEY"), "{e:#}");
+        f.put("steam-web-api-key", "TESTKEY123").unwrap();
     }
 }
