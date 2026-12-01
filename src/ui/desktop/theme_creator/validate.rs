@@ -2,6 +2,7 @@
 //! and what is only worth knowing.
 
 use super::bindings;
+use super::fields::{Row, Widget};
 use super::ops::ElPath;
 use crate::theme::model::notes::{Note, NoteKind, Wants};
 use crate::theme::paths::ThemeFolder;
@@ -294,6 +295,186 @@ fn by_ids(file: &ThemeFile, view: ViewKind, els: &str) -> Option<ElPath> {
         };
     }
     Some(path)
+}
+
+/// What a key of the descriptor's `widget` takes from the palette when it names an entry.
+fn wants_of(widget: &Widget) -> Option<Wants> {
+    match widget.drawn() {
+        Widget::Color | Widget::Brush => Some(Wants::Colour),
+        Widget::Number { .. } | Widget::Sides4 | Widget::Corners4 | Widget::Points2 => Some(Wants::Number),
+        Widget::Shorthand(short, _) => wants_of(short),
+        Widget::List(entry) => wants_of(entry),
+        _ => None,
+    }
+}
+
+/// Whether the theme's palette has an entry `name` of the kind `wants`: the line saying what
+/// is wrong when it hasn't.
+fn named(file: &ThemeFile, name: &str, wants: Wants) -> Option<String> {
+    let name = name.split('/').next().unwrap_or(name);
+    let colour = palette_slot(&file.palette, name).is_some()
+        || matches!(file.palette.extra.get(name), Some(PaletteValue::Color(_)));
+    let number = matches!(file.palette.extra.get(name), Some(PaletteValue::Number(_)));
+    let (has, other) = match wants {
+        Wants::Colour => (colour, number),
+        Wants::Number => (number, colour),
+    };
+    if has {
+        return None;
+    }
+    if !other {
+        return Some(format!("names “@{name}”, which the theme's [palette] hasn't got: {}", unfilled(wants)));
+    }
+    let (has, needed) = match wants {
+        Wants::Colour => ("a number", "a colour"),
+        Wants::Number => ("a colour", "a number"),
+    };
+    Some(format!("names “@{name}”, {has} in the theme's [palette], where {needed} is needed: {}", unfilled(wants)))
+}
+
+/// The value `v` is of a kind a key edited with `widget` can hold.
+fn fits(widget: &Widget, v: &toml::Value) -> bool {
+    use toml::Value;
+    let reference = v.as_str().is_some_and(|s| s.starts_with('@'));
+    match (widget.drawn(), v) {
+        (Widget::Number { .. }, Value::Integer(_) | Value::Float(_)) => true,
+        (Widget::Number { .. }, _) => reference,
+        (Widget::Sides4 | Widget::Corners4, Value::Integer(_) | Value::Float(_) | Value::Array(_)) => true,
+        (Widget::Sides4 | Widget::Corners4, _) => reference,
+        (Widget::Points2, Value::Array(a)) => a.len() == 2,
+        (Widget::Bool, v) => v.is_bool(),
+        (Widget::Color | Widget::Text | Widget::Binding | Widget::Condition | Widget::Font | Widget::Picture, v) => {
+            v.is_str()
+        }
+        (Widget::Choice(_), v) => v.is_str(),
+        (Widget::Shorthand(short, long), v) => fits(short, v) || fits(long, v),
+        (Widget::Table(_), v) => v.is_table(),
+        _ => true,
+    }
+}
+
+/// What in the change `t` a layer makes to an element (whose keys `rows` describe) the element
+/// can't use: names its palette hasn't got and values of the wrong kind, each with its key
+/// after `at`.
+fn scan_patch(file: &ThemeFile, rows: &[Row], t: &toml::Table, at: &str, out: &mut Vec<(String, String)>) {
+    for (k, v) in t {
+        let Some(row) = rows.iter().find(|r| r.path == k) else { continue };
+        let key = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+        if let (Some(sub), Some(inner)) = (row.widget.table(), v.as_table()) {
+            scan_patch(file, sub, inner, &key, out);
+            continue;
+        }
+        let names = |v: &toml::Value| -> Vec<String> {
+            match v {
+                toml::Value::String(s) => s.strip_prefix('@').map(str::to_string).into_iter().collect(),
+                toml::Value::Array(a) => {
+                    a.iter().filter_map(|x| x.as_str()?.strip_prefix('@').map(str::to_string)).collect()
+                }
+                _ => vec![],
+            }
+        };
+        if let Some(wants) = wants_of(&row.widget) {
+            for name in names(v) {
+                if let Some(line) = named(file, &name, wants) {
+                    out.push((key.clone(), line));
+                }
+            }
+        }
+        if !fits(&row.widget, v) {
+            out.push((key, format!("can't be read: {v} isn't a value it takes")));
+        }
+    }
+}
+
+/// The lines for what the layers' changes can't use: `[variants.Big.games] t.style.color
+/// names “@missing” …`, at the element they change.
+fn patch_lines(file: &ThemeFile, listed: &mut Listed) {
+    for (set_name, sets) in [("variants", &file.variants), ("aspects", &file.aspects), ("overrides", &file.overrides)] {
+        for (k, o) in sets {
+            for (kind, view_key) in VIEW_NAMES.iter().map(|(v, _)| (*v, view_key(*v))) {
+                let Some(view) = file.view(kind) else { continue };
+                for (id, patch) in super::ops::tables(o, kind) {
+                    let Some(i) = view.elements.iter().position(|e| e.common().id == *id) else { continue };
+                    let rows = super::fields::rows_for_kind(view.elements[i].kind());
+                    let rows: Vec<Row> = rows.into_iter().copied().collect();
+                    let mut found = vec![];
+                    scan_patch(file, &rows, patch, "", &mut found);
+                    for (key, line) in found {
+                        listed.add(Level::Problem, || Finding {
+                            level: Level::Problem,
+                            text: format!("[{set_name}.{k}.{view_key}] {id}.{key} {line}."),
+                            at: Some((kind, ElPath::top(i))),
+                            key: Some(key.clone()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A view as the file names its table.
+fn view_key(kind: ViewKind) -> &'static str {
+    match kind {
+        ViewKind::Collections => "collections",
+        ViewKind::Games => "games",
+        ViewKind::Details => "details",
+        ViewKind::Home => "home",
+    }
+}
+
+/// The lines for a colour scheme that sets an entry to a value the palette can't take: the
+/// scheme isn't used at all then. Each entry is tried alone on the palette.
+fn scheme_lines(file: &ThemeFile, listed: &mut Listed) {
+    let Ok(toml::Value::Table(palette)) = toml::Value::try_from(&file.palette) else { return };
+    for (k, scheme) in &file.color_schemes {
+        for (slot, v) in &scheme.palette {
+            let mut one = palette.clone();
+            one.insert(slot.clone(), v.clone());
+            let then = match toml::Value::Table(one).try_into::<Palette>() {
+                Err(_) => "the scheme isn't used",
+                Ok(p) if !p.unread.is_empty() => "the theme's own is used for it",
+                Ok(_) => continue,
+            };
+            listed.add(Level::Warning, || Finding {
+                level: Level::Warning,
+                text: format!("The colour scheme “{k}” sets “{slot}” to {v}, which the palette can't take: {then}."),
+                at: None,
+                key: Some(format!("color_schemes.{k}.palette")),
+            });
+        }
+    }
+}
+
+/// The lines for a box size that names a palette number the theme hasn't got.
+fn box_size_lines(file: &ThemeFile, listed: &mut Listed) {
+    file.each_element(&mut |place, e| {
+        let Ok(t) = e.to_table() else { return };
+        for key in ["width", "height", "row_sizes", "column_sizes"] {
+            let mut names = vec![];
+            words_in(t.get(key), &mut names);
+            for name in names {
+                if let Some(line) = named(file, &name, Wants::Number) {
+                    listed.add(Level::Warning, || Finding {
+                        level: Level::Warning,
+                        text: format!("{place}.{key} {line}."),
+                        at: note_place(file, &format!("{place}.{key}")).0,
+                        key: Some(key.to_string()),
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// The palette names (`@gap`) anywhere in `v`.
+fn words_in(v: Option<&toml::Value>, out: &mut Vec<String>) {
+    match v {
+        Some(toml::Value::String(s)) => out.extend(s.strip_prefix('@').map(str::to_string)),
+        Some(toml::Value::Array(a)) => a.iter().for_each(|x| words_in(Some(x), out)),
+        Some(toml::Value::Table(t)) => t.values().for_each(|x| words_in(Some(x), out)),
+        _ => {}
+    }
 }
 
 /// A note's line, with the element and key its key points to.
@@ -628,6 +809,9 @@ fn check_with<'a>(
             listed.add(Level::Note, || Finding { level: Level::Note, text, at: None, key: Some(key) });
         }
     }
+    patch_lines(file, &mut listed);
+    scheme_lines(file, &mut listed);
+    box_size_lines(file, &mut listed);
     // Unread values are listed above, by section and element.
     for note in &file.read_notes() {
         listed.note(file, note);
@@ -827,6 +1011,51 @@ id = "shelf"
             let missing = found.iter().find(|f| f.text.contains("missing.png")).unwrap_or_else(|| panic!("{found:#?}"));
             assert_eq!(missing.at, Some((ViewKind::Games, child)), "{kind}");
         }
+    }
+
+    #[test]
+    fn a_change_for_a_layer_that_names_what_the_palette_hasnt_got_or_holds_the_wrong_kind_is_named() {
+        let text = "[palette]\nglass = \"#ffffff80\"\n\n[[games.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n\n\
+                    [variants.v.games.t]\nstyle = { color = \"@missing\", font_size = \"big\" }\nopacity = \"@glass\"\n\n\
+                    [aspects.\"4:3\".games.t]\nstyle = { color = \"@glass\" }\n";
+        let found = check(&file(text), None);
+        let lines: Vec<&str> = found.iter().filter(|f| f.text.starts_with('[')).map(|f| f.text.as_str()).collect();
+        let at = Some((ViewKind::Games, ElPath::top(0)));
+        for (start, key) in [
+            ("[variants.v.games] t.style.color names “@missing”", "style.color"),
+            ("[variants.v.games] t.style.font_size can't be read", "style.font_size"),
+            ("[variants.v.games] t.opacity names “@glass”, a colour in the theme's [palette]", "opacity"),
+        ] {
+            let f = found.iter().find(|f| f.text.starts_with(start)).unwrap_or_else(|| panic!("{start}: {lines:#?}"));
+            assert_eq!((f.at.clone(), f.key.as_deref()), (at.clone(), Some(key)));
+        }
+        assert_eq!(lines.len(), 3, "the shape's change uses a colour the palette has: {lines:#?}");
+        assert_eq!(
+            check(&file("[[games.elements]]\ntype = \"text\"\n"), None)
+                .iter()
+                .filter(|f| f.text.starts_with('['))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_colour_scheme_with_a_value_the_palette_cant_take_is_named() {
+        let text = "[color_schemes.x]\npalette = { accent = \"zz\" }\n\n[color_schemes.y]\npalette = { accent = \"#ff0000\" }\n";
+        let found = check(&file(text), None);
+        let schemes: Vec<&str> =
+            found.iter().filter(|f| f.text.contains("colour scheme")).map(|f| f.text.as_str()).collect();
+        assert_eq!(schemes.len(), 1, "{schemes:#?}");
+        assert!(schemes[0].contains("“x”") && schemes[0].contains("accent"));
+    }
+
+    #[test]
+    fn a_box_size_that_names_a_palette_number_the_theme_hasnt_got_is_named() {
+        let text = "[palette]\ngap = 12\n\n[[desktop.views.panel.elements]]\ntype = \"box\"\nid = \"b\"\nwidth = \"@gap\"\nheight = \"@nope\"\n";
+        let found = check(&file(text), None);
+        let sizes: Vec<&Finding> = found.iter().filter(|f| f.text.contains("names “@")).collect();
+        assert_eq!(sizes.len(), 1, "{found:#?}");
+        assert!(sizes[0].text.starts_with("[desktop.views.panel] b.height names “@nope”"), "{}", sizes[0].text);
     }
 
     #[test]
