@@ -287,9 +287,13 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
             }
         });
         match base {
+            // An older scan may have listed the add-on as a game of its own (a PS Vita update or
+            // DLC archive, before its param.sfo was read): that entry hands over to its game.
             Some(g) => {
                 g.files.push(a.rom.clone());
                 g.files.extend(a.files);
+                g.copies.push((a.root, a.rom));
+                g.copies.extend(a.copies);
             }
             // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
             // and how a Vita game folder is copied out of a Vita with its update installed)

@@ -392,6 +392,43 @@ fn a_vpk_and_its_installed_game_listed_apart_before_become_one_entry() {
     assert_eq!(all[0].emu.as_ref().unwrap().rom, m.app.join(ID));
 }
 
+/// An update or DLC archive an older scan listed as a game of its own, before its param.sfo was
+/// read: now one of its game's files, its library entry hands over to the game instead of
+/// staying behind as a missing one.
+#[test]
+fn an_update_or_dlc_archive_listed_as_a_game_before_hands_its_entry_to_the_game() {
+    for (file, category) in [("Amagami v1.03.vpk", "gp"), ("Amagami DLC.vpk", "ac")] {
+        let m = Machine::new();
+        let game = m.roms.join("Amagami.vpk");
+        vita_archive(&game, &[("", "gd")]);
+        let addon = m.roms.join(file);
+        vita_archive(&addon, &[("", category)]);
+        let now = m.scan();
+        assert_eq!(now.len(), 1, "{file}");
+        // The entry the older scan made for the add-on.
+        let mut old = now[0].clone();
+        old.source_id = now[0].source_id.replace("Amagami.vpk", file);
+        old.name = file.trim_end_matches(".vpk").into();
+        old.emu.as_mut().unwrap().rom = addon.clone();
+        old.emu.as_mut().unwrap().files.clear();
+        old.absorbs.clear();
+        let mut db = crate::db::Db::open(&m.ctx.data_dir.join("library.db")).unwrap();
+        let before = merged(&mut db, &[now[0].clone(), old]);
+        assert_eq!(before.len(), 2, "{file}");
+        for g in &before {
+            let addon_row = g.emu.as_ref().unwrap().rom == addon;
+            db.add_playtime(g.id, if addon_row { 700 } else { 300 }).unwrap();
+            db.set_favorite(g.id, addon_row).unwrap();
+        }
+
+        let after = merged(&mut db, &m.scan());
+        assert_eq!(after.len(), 1, "{file}: no entry left behind");
+        let g = &after[0];
+        assert_eq!((g.playtime_secs, g.favorite, g.installed), (1000, true, true), "{file}");
+        assert_eq!(g.emu.as_ref().unwrap().rom, game, "{file}");
+    }
+}
+
 #[test]
 fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
     // Vita3K's own folder isn't scanned (folders found automatically switched off), so the .vpk

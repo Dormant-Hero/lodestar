@@ -118,8 +118,8 @@ pub struct Candidate {
     pub size: Option<u64>,
     pub probe: Probe,
     pub role: Option<Role>,
-    /// Other copies of the game listed with it, (root, ROM): their library entries hand over
-    /// to this one.
+    /// Other copies of the game, and its add-ons, listed with it (root, ROM): library entries
+    /// an older scan made for them hand over to this one.
     pub copies: Vec<(usize, PathBuf)>,
 }
 
