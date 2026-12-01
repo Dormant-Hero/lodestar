@@ -324,6 +324,7 @@ impl DesktopUi {
         f.show_hidden |= with_hidden;
         let mut v = lib.filter(&f);
         v.retain(|&i| self.extra_match(lib, &lib.games[i]));
+        super::random::preset_retain(self.preset, lib, &mut v);
         v
     }
 
