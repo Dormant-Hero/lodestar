@@ -205,11 +205,7 @@ impl DesktopUi {
         // newest first), so talk about reversing rather than ascending/descending.
         // "Recently played" always sorts newest first: show that, and lock the controls.
         let (eff_sort, eff_rev, locked) = self.effective_sort(d);
-        let locked_tip = if d.preset == QuickPreset::MostPlayed {
-            "Most played is always sorted by play time, most first"
-        } else {
-            "Recently played is always sorted by last played, newest first"
-        };
+        let locked_tip = self.sort_lock_tip(d);
         let (icon, tip) = if eff_rev {
             (Icon::SortDesc, "Reversed order — click for the normal order")
         } else {
@@ -222,8 +218,12 @@ impl DesktopUi {
             self.mark_config_dirty();
         }
         let before = d.sort;
-        let sort_text =
-            if fit.sort_prefix { format!("Sort: {}", eff_sort.label()) } else { eff_sort.label().to_string() };
+        // Locked: say so on the control itself, not only in its hover text.
+        let sort_text = match (fit.sort_prefix, locked) {
+            (true, false) => format!("Sort: {}", eff_sort.label()),
+            (false, false) => eff_sort.label().to_string(),
+            (_, true) => format!("{} (locked)", eff_sort.label()),
+        };
         let combo = ui.add_enabled_ui(!locked, |ui| {
             egui::ComboBox::from_id_salt("ls_sort")
                 .selected_text(sort_text)

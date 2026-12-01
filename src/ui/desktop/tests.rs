@@ -382,6 +382,13 @@ fn recently_played_reports_its_real_sort() {
     assert_eq!(ui.effective_sort(&d), (SortBy::Name, true, false));
     ui.lib_sel = LibSel::Recent;
     assert_eq!(ui.effective_sort(&d), (SortBy::LastPlayed, false, true));
+    // The lock's reason names what applies: the Library entry wins over a preset.
+    let most = crate::config::DesktopConfig { preset: crate::config::QuickPreset::MostPlayed, ..d };
+    assert_eq!(ui.effective_sort(&most), (SortBy::LastPlayed, false, true));
+    assert!(ui.sort_lock_tip(&most).starts_with("Recently played is always sorted by last played"));
+    ui.lib_sel = LibSel::All;
+    assert_eq!(ui.effective_sort(&most), (SortBy::Playtime, false, true));
+    assert!(ui.sort_lock_tip(&most).starts_with("Most played is always sorted by play time"));
 }
 
 #[test]

@@ -237,6 +237,7 @@ impl DesktopUi {
         ui.painter().rect_filled(hrect, 0.0, self.fills.header);
         ui.painter().hline(hrect.x_range(), hrect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
         let (eff_sort, eff_rev, locked) = self.effective_sort(&st.config.desktop);
+        let locked_tip = self.sort_lock_tip(&st.config.desktop);
         let cfg = &mut st.config.desktop;
         let mut sort_changed = false;
         for (c, x0, x1) in cols.iter() {
@@ -260,7 +261,7 @@ impl DesktopUi {
                 paint_icon(ui.painter(), ir, if eff_rev { Icon::SortDesc } else { Icon::SortAsc }, pal.selection);
             }
             if locked && c.sort().is_some() {
-                resp.on_hover_text("Recently played is always sorted by last played, newest first");
+                resp.on_hover_text(locked_tip);
             } else if resp.clicked()
                 && let Some(s) = c.sort()
             {

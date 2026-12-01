@@ -63,8 +63,8 @@ impl DesktopUi {
             && self.facet_sel.iter().all(Vec::is_empty)
     }
 
-    /// Sort actually applied to the view: "Recently played" is always newest first, whatever
-    /// the configured sort. Returns (sort, reversed, locked).
+    /// Sort actually applied to the view: "Recently played" is always newest first and "Most
+    /// played" most first, whatever the configured sort. Returns (sort, reversed, locked).
     pub(crate) fn effective_sort(&self, d: &crate::config::DesktopConfig) -> (SortBy, bool, bool) {
         if self.lib_sel == LibSel::Recent || d.preset == QuickPreset::Recent {
             (SortBy::LastPlayed, false, true)
@@ -72,6 +72,18 @@ impl DesktopUi {
             (SortBy::Playtime, false, true)
         } else {
             (d.sort, d.sort_descending, false)
+        }
+    }
+
+    /// Why the sort controls are locked (see `effective_sort`), and how to get them back.
+    pub(crate) fn sort_lock_tip(&self, d: &crate::config::DesktopConfig) -> &'static str {
+        if self.lib_sel == LibSel::Recent {
+            "Recently played is always sorted by last played, newest first. \
+             Pick another Library entry to choose the sort."
+        } else if d.preset == QuickPreset::Recent {
+            "Recent is always sorted by last played, newest first. Turn it off to choose the sort."
+        } else {
+            "Most played is always sorted by play time, most first. Turn it off to choose the sort."
         }
     }
 
