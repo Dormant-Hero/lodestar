@@ -80,14 +80,25 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
 
 /// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out
 /// (a game with its update merged in is a game): (what is launched, its serial), for
-/// `--emulation-report`'s examples. Hashes no ROM.
+/// `--emulation-report`'s examples. Hashes no ROM; a PS Vita archive's title id is read from
+/// its param.sfo (Play starts the game by it once Vita3K has installed it).
 pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
     let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
     let root = roots::configured("report", &folder);
     let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
-    w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)).map(|c| (c.rom, c.probe.serial)).collect()
+    w.out
+        .into_iter()
+        .filter(|c| c.role.is_none() || merged_game(c))
+        .map(|c| {
+            let serial = match c.probe.serial {
+                None if c.platform.id == "sony_vita" && !c.folder_game => identify::vita_archive_title_id(&c.rom),
+                s => s,
+            };
+            (c.rom, serial)
+        })
+        .collect()
 }
 
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,

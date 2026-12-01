@@ -736,6 +736,13 @@ pub fn sfo_is_vita(v: &HashMap<String, String>) -> bool {
         || v.get("TITLE_ID").is_some_and(|id| vita_id(id))
 }
 
+/// The title id of a PS Vita app archive (.vpk / .zip), from its param.sfo.
+pub fn vita_archive_title_id(path: &Path) -> Option<String> {
+    let ext = path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let v = vita_archive_sfo(path).filter(|_| vita_archive_ext(&ext))?;
+    v.get("TITLE_ID").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 /// Extensions of PS Vita app archives (Vita3K installs them).
 fn vita_archive_ext(ext: &str) -> bool {
     matches!(ext, "vpk" | "zip")

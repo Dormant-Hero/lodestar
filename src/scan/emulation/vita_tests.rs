@@ -323,6 +323,8 @@ fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
         }
         let games = m.scan();
         assert_eq!(games.len(), 1);
+        // --emulation-report's example for the folder knows the archive's title id too.
+        assert_eq!(games_in(&m.roms, "sony_vita"), [(vpk.clone(), Some(ID.to_string()))]);
         (vpk, argv(&games[0]).1)
     };
     // Not installed yet: Vita3K installs it from the archive, then starts it.
