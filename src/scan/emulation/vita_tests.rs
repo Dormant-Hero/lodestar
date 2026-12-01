@@ -129,6 +129,9 @@ fn an_installed_vita_game_with_its_update_is_one_game_started_by_its_title_id() 
     assert_eq!(program, m.program.to_string_lossy());
     assert!(args.ends_with(&["-r".to_string(), ID.to_string()]), "{args:?}");
     assert_eq!(g.art.icon.as_deref(), Some(m.app.join(ID).join("sce_sys/icon0.png").as_path()));
+    // The ROM folder's copy is listed with it, and its library entry (if any) hands over.
+    assert_eq!(e.files, [m.roms.join(ID)]);
+    assert_eq!(g.absorbs, [(Source::Emulator, format!("vita/{ID}"))]);
 }
 
 #[test]
@@ -243,4 +246,65 @@ fn two_copies_of_one_vita_archive_are_one_game() {
     assert_eq!(games.len(), 2, "{:?}", games.iter().map(|g| &g.emu.as_ref().unwrap().rom).collect::<Vec<_>>());
     let e = games.iter().find_map(|g| g.emu.as_ref().filter(|e| e.serial.as_deref() == Some(ID))).unwrap();
     assert_eq!(e.files.len(), 1, "the copy is kept with it");
+}
+
+/// The library, as `merge_scan` leaves it after each scan.
+fn merged(db: &mut crate::db::Db, games: &[ScannedGame]) -> Vec<crate::model::Game> {
+    db.merge_scan(games, &[Source::Emulator]).unwrap();
+    db.load_all().unwrap()
+}
+
+#[test]
+fn a_rom_folder_copy_keeps_its_library_entry_once_vita3k_has_the_game_installed() {
+    // The game as a .vpk, or as a folder copy (both listed today), then installed in Vita3K.
+    for copy in ["Amagami.vpk", ID] {
+        let m = Machine::new();
+        let rom = m.roms.join(copy);
+        if copy.ends_with(".vpk") {
+            vita_archive(&rom, &[("", "gd")]);
+        } else {
+            amagami(&rom, "gd");
+        }
+        let mut db = crate::db::Db::open(&m.ctx.data_dir.join("library.db")).unwrap();
+        let before = merged(&mut db, &m.scan());
+        assert_eq!(before.len(), 1, "{copy}");
+        let id = before[0].id;
+        db.set_favorite(id, true).unwrap();
+        db.add_playtime(id, 3600).unwrap();
+
+        amagami(&m.app.join(ID), "gp");
+        let after = merged(&mut db, &m.scan());
+        assert_eq!(after.len(), 1, "{copy}: one game");
+        let g = &after[0];
+        assert!(g.favorite && g.installed, "{copy}");
+        assert_eq!(g.playtime_secs, 3600, "{copy}");
+        let e = g.emu.as_ref().unwrap();
+        assert_eq!((e.rom.clone(), e.files.clone()), (m.app.join(ID), vec![rom.clone()]), "{copy}");
+    }
+}
+
+#[test]
+fn a_vpk_and_its_installed_game_listed_apart_before_become_one_entry() {
+    let m = Machine::new();
+    let vpk = m.roms.join("Amagami.vpk");
+    vita_archive(&vpk, &[("", "gd")]);
+    let from_vpk = m.scan();
+    // Installed since, the .vpk put aside: what an older scan listed as a second game.
+    let aside = m.ctx.data_dir.join("aside.vpk");
+    std::fs::create_dir_all(&m.ctx.data_dir).unwrap();
+    std::fs::rename(&vpk, &aside).unwrap();
+    amagami(&m.app.join(ID), "gp");
+    let from_app = m.scan();
+    let mut db = crate::db::Db::open(&m.ctx.data_dir.join("library.db")).unwrap();
+    let both = merged(&mut db, &[from_vpk, from_app].concat());
+    assert_eq!(both.len(), 2);
+    for (g, secs) in both.iter().zip([600, 60]) {
+        db.add_playtime(g.id, secs).unwrap();
+    }
+
+    std::fs::rename(&aside, &vpk).unwrap();
+    let all = merged(&mut db, &m.scan());
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].playtime_secs, 660, "playtime added up");
+    assert_eq!(all[0].emu.as_ref().unwrap().rom, m.app.join(ID));
 }

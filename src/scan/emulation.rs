@@ -208,6 +208,7 @@ fn scan_roots(
         }
     }
     let cands = same_file_once(cands, roots);
+    let cands = installed_vita_copies(cands);
     let cands = attach_addons(cands);
     let cands = dedupe(cands);
     let media = roots::esde_media_dir(&ctx.home);
@@ -216,7 +217,11 @@ fn scan_roots(
     for c in cands {
         per_root[c.root] += 1;
         let root = &roots[c.root];
-        games.push(build(reg, root, c, media.as_deref()));
+        let absorbs: Vec<(Source, String)> =
+            c.copies.iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
+        let (mut g, region) = build(reg, root, c, media.as_deref());
+        g.absorbs = absorbs;
+        games.push((g, region));
     }
     // Two games with the same name on one console keep their region in the name.
     let mut count: HashMap<(String, String), usize> = HashMap::new();
@@ -296,6 +301,60 @@ fn merged_game(a: &Candidate) -> bool {
     let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     has(&["merged"]) || !has(&["update", "upd", "patch"])
+}
+
+/// A PS Vita game Vita3K has installed (ux0/app/<TITLE_ID>) is listed once: its copies elsewhere
+/// with the same title id (its folder or .vpk / .zip in a ROM folder, a folder with its update
+/// merged in) are kept with it as other files, and the library entries an older scan made for
+/// them hand over to it. Play then starts the installed copy (`-r <TITLE_ID>`) instead of having
+/// Vita3K install an archive again each time, or saying a folder copy isn't installed. Two
+/// installed copies (two Vita3K installs, each with its own saves) stay two games.
+fn installed_vita_copies(cands: Vec<Candidate>) -> Vec<Candidate> {
+    let installed = |c: &Candidate| c.folder_game && c.role.is_none() && walk::in_vita_app_dir(&c.rom);
+    let title_id = |c: &Candidate| {
+        let id = c.probe.serial.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        (c.platform.id == "sony_vita").then(|| id.to_ascii_uppercase())
+    };
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    for (i, c) in cands.iter().enumerate() {
+        if installed(c)
+            && let Some(id) = title_id(c)
+        {
+            by_id.entry(id).or_insert(i);
+        }
+    }
+    if by_id.is_empty() {
+        return cands;
+    }
+    let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
+    // Index of each candidate in `out` (copies are folded away).
+    let mut at: Vec<Option<usize>> = vec![None; cands.len()];
+    let mut later: Vec<(usize, Candidate)> = vec![];
+    for (i, c) in cands.into_iter().enumerate() {
+        let copy_of = title_id(&c)
+            .filter(|_| !installed(&c) && (c.role.is_none() || merged_game(&c)))
+            .and_then(|id| by_id.get(&id).copied());
+        match copy_of {
+            Some(to) => later.push((to, c)),
+            None => {
+                at[i] = Some(out.len());
+                out.push(c);
+            }
+        }
+    }
+    for (to, c) in later {
+        let Some(j) = at[to] else {
+            out.push(c);
+            continue;
+        };
+        let g = &mut out[j];
+        log::info!("emulation: {} is a copy of {}, which Vita3K has installed", c.rom.display(), g.rom.display());
+        g.files.push(c.rom.clone());
+        g.files.extend(c.files);
+        g.copies.push((c.root, c.rom));
+        g.copies.extend(c.copies);
+    }
+    out
 }
 
 /// One ROM reached through two roots (a folder and a link to it, or a Flatpak's document-portal
@@ -403,6 +462,11 @@ fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned()
 }
 
+/// The library's id of the game started from `rom` in `root`.
+fn source_id(root: &roots::Root, rom: &Path) -> String {
+    format!("{}/{}", root.id, rel(&root.path, rom))
+}
+
 /// Box art next to the ROM (`<stem>.png`) or in ES-DE's downloaded media.
 fn local_art(c: &Candidate, platform: &Platform, media: Option<&Path>) -> Art {
     let mut art = Art::default();
@@ -492,7 +556,7 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
     });
     // A Wii U folder Cemu can't open: listed, but Play explains instead of starting it.
     let launch = if registry::unplayable_ref(&emu).is_some() { None } else { launch };
-    let mut g = ScannedGame::new(Source::Emulator, format!("{}/{}", root.id, rel(&root.path, &c.rom)), name);
+    let mut g = ScannedGame::new(Source::Emulator, source_id(root, &c.rom), name);
     g.installed = true;
     g.install_dir = if c.folder_game { Some(c.rom.clone()) } else { c.rom.parent().map(Path::to_path_buf) };
     g.size_bytes = if c.folder_game { None } else { c.size };

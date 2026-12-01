@@ -118,6 +118,9 @@ pub struct Candidate {
     pub size: Option<u64>,
     pub probe: Probe,
     pub role: Option<Role>,
+    /// Other copies of the game listed with it, (root, ROM): their library entries hand over
+    /// to this one.
+    pub copies: Vec<(usize, PathBuf)>,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -456,6 +459,7 @@ impl<'a> Walker<'a> {
             console_dir: console_dir.to_path_buf(),
             size: None,
             probe,
+            copies: vec![],
         })
     }
 
@@ -629,6 +633,7 @@ impl<'a> Walker<'a> {
             console_dir: console_dir.to_path_buf(),
             size: Some(size),
             probe: Probe::default(),
+            copies: vec![],
         }
     }
 }
