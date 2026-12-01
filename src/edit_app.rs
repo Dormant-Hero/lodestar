@@ -9,6 +9,7 @@
 //!   st.calc_install_size(id)                         background folder walk → edits.install_size + toast
 //!   st.size_calculating(id) -> bool
 //!   st.create_desktop_shortcut(id)                   ~/Desktop/<name>.desktop running `lodestar --play <id>`
+//!                                                    (the AppImage file when Lodestar runs from one)
 //!   st.open_url(&str)                                xdg-open in the background (links, manual)
 //!   st.open_path(&Path)                              open a folder / file with the default app
 //!   st.add_game(NewGame) -> Option<GameId>           add a hand-made game (Source::Manual), reload library
@@ -204,15 +205,14 @@ impl AppState {
         self.edit_bg.sizing.contains(&id)
     }
 
-    /// A `.desktop` file on the desktop that starts the game through `lodestar --play <id>`.
+    /// A `.desktop` file on the desktop that starts the game through `lodestar --play <id>`:
+    /// the AppImage file when Lodestar runs from one (its program inside is in a mount that is
+    /// gone once Lodestar quits; an update replaces the file in place), else this binary.
     pub fn create_desktop_shortcut(&mut self, id: GameId) {
         let Some(g) = self.library.get(id).cloned() else { return };
-        let exe = match std::env::current_exe() {
-            Ok(p) => p,
-            Err(e) => {
-                self.notify_error(format!("Couldn't find Lodestar's own program: {e}"));
-                return;
-            }
+        let Some(exe) = crate::autostart::program() else {
+            self.notify_error("Couldn't find Lodestar's own program");
+            return;
         };
         let dir = desktop_dir(&self.paths.home);
         match write_desktop_shortcut(&dir, &g, &exe) {
@@ -849,6 +849,37 @@ mod tests {
         assert_ne!(p2, p);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "[Desktop Entry]\nName=Other\n");
         assert_eq!(std::fs::read_dir(&desk).unwrap().count(), 2, "no temp files left");
+    }
+
+    /// Run by [`a_desktop_shortcut_starts_the_appimage_file`] in a process started as if from an
+    /// AppImage: makes a shortcut. Does nothing as an ordinary test.
+    #[test]
+    fn appimage_shortcut_helper() {
+        let Some(root) = std::env::var_os("LODESTAR_TEST_SHORTCUT_ROOT") else { return };
+        let mut st = AppState::for_test(Path::new(&root));
+        let id = st.add_game(NewGame { name: "Portal".into(), ..Default::default() }).unwrap();
+        st.create_desktop_shortcut(id);
+    }
+
+    #[test]
+    fn a_desktop_shortcut_starts_the_appimage_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // The AppImage runtime's variables: the file, and the mount this program runs from.
+        let appimage = dir.path().join("Lodestar.AppImage");
+        std::fs::write(&appimage, b"\x7fELF\x02\x01\x01\x00AI\x02 the rest").unwrap();
+        let me = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(&me)
+            .args(["--exact", "edit_app::tests::appimage_shortcut_helper", "--test-threads=1"])
+            .env("LODESTAR_TEST_SHORTCUT_ROOT", dir.path())
+            .env("LODESTAR_HOME", dir.path())
+            .env("APPIMAGE", &appimage)
+            .env("APPDIR", me.parent().unwrap())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        let text = std::fs::read_to_string(dir.path().join("Desktop/Portal.desktop")).unwrap();
+        let exec = text.lines().find(|l| l.starts_with("Exec=")).unwrap();
+        assert!(exec.starts_with(&format!("Exec={} --play ", appimage.display())), "{exec}");
     }
 
     #[test]
