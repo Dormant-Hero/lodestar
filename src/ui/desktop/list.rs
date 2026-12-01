@@ -152,6 +152,13 @@ fn col_sort(c: Col, sort: SortBy) -> Option<SortBy> {
     if c == Col::Value { Some(sort) } else { c.sort() }
 }
 
+/// A header is drawn lit when its column is the sort in use, or under the pointer when a click
+/// on it sorts (not Platform or Installed, nor any while the sort is locked).
+fn header_lit(c: Col, sort: SortBy, locked: bool, hovered: bool) -> bool {
+    let Some(s) = col_sort(c, sort) else { return false };
+    s == sort || (hovered && !locked)
+}
+
 /// The Value column's header for `sort`.
 fn value_label(sort: SortBy) -> &'static str {
     match sort {
@@ -325,7 +332,7 @@ impl DesktopUi {
                 if col_sort(c, eff_sort).is_some() && !locked { Sense::click() } else { Sense::hover() },
             );
             let active = col_sort(c, eff_sort) == Some(eff_sort);
-            let color = if active || resp.hovered() { pal.text } else { pal.dim };
+            let color = if header_lit(c, eff_sort, locked, resp.hovered()) { pal.text } else { pal.dim };
             let label = if c == Col::Value { value_label(eff_sort) } else { c.label() };
             let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.5), color);
             let ty = r.center().y - g.size().y / 2.0;
@@ -692,6 +699,17 @@ mod tests {
         // Narrow: kept to the last, like any sorted column.
         let c = columns(40.0 + 130.0 + 16.0 + MIN_NAME_W + 1.0, false, SortBy::ReleaseYear);
         assert_eq!(names(&c), [Col::Icon, Col::Name, Col::Value]);
+    }
+
+    #[test]
+    fn only_headers_that_sort_light_up_under_the_pointer() {
+        use super::header_lit;
+        assert!(!header_lit(Col::Platform, SortBy::Name, false, true));
+        assert!(!header_lit(Col::Installed, SortBy::Name, false, true));
+        assert!(header_lit(Col::Source, SortBy::Name, false, true));
+        assert!(!header_lit(Col::Source, SortBy::Name, true, true), "locked: a click does nothing");
+        assert!(header_lit(Col::Playtime, SortBy::Playtime, true, false), "the sort in use");
+        assert!(!header_lit(Col::Source, SortBy::Name, false, false));
     }
 
     #[test]
