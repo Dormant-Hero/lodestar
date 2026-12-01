@@ -1,6 +1,8 @@
 //! Settings → Controller: controller mode's theme, the menu button, videos and sounds.
 
 use super::*;
+use crate::theme::ThemeInfo;
+use crate::theme::parts::Part;
 use crate::ui::desktop::dialogs::button_row;
 
 /// Settings → Controller → Menu button: "Lodestar's menu button", the combination (a preset,
@@ -391,6 +393,18 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ch
 }
 
+/// Settings → Controller's theme picker: what it shows closed (the theme set, named as in its
+/// rows) and its rows (theme, label, chosen), the same as Appearance → Controller theme's.
+fn theme_picker(st: &AppState) -> (String, Vec<(&ThemeInfo, String, bool)>) {
+    let part = Part::Controller;
+    let label = |t: &ThemeInfo| theme_choice_label(&t.meta.name, &t.meta.origin);
+    let closed = super::appearance::theme_in_use_info(st, part)
+        .map(label)
+        .unwrap_or_else(|| st.controller_theme.file.theme.name.clone());
+    let rows = super::appearance::theme_rows(st, part).into_iter().map(|(t, chosen)| (t, label(t), chosen)).collect();
+    (closed, rows)
+}
+
 /// Settings → Controller: which theme controller mode uses (the same choice, same name and
 /// same entries as Appearance → Controller theme), with each theme's description on hover,
 /// and a way to that theme's options (they live under Appearance with the desktop theme's).
@@ -398,13 +412,9 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
     let mut set = None;
     ui.horizontal(|ui| {
         ui.label("Controller theme");
-        let part = crate::theme::parts::Part::Controller;
-        let cur = super::appearance::theme_in_use_info(st, part)
-            .map(|t| theme_choice_label(&t.meta.name, &t.meta.origin))
-            .unwrap_or_else(|| st.controller_theme.file.theme.name.clone());
-        egui::ComboBox::from_id_salt("ls_ctl_look").width(260.0).selected_text(cur).show_ui(ui, |ui| {
-            for (t, chosen) in super::appearance::theme_rows(st, part) {
-                let label = theme_choice_label(&t.meta.name, &t.meta.origin);
+        let (closed, rows) = theme_picker(st);
+        egui::ComboBox::from_id_salt("ls_ctl_look").width(260.0).selected_text(closed).show_ui(ui, |ui| {
+            for (t, label, chosen) in rows {
                 let r = ui.selectable_label(chosen, label);
                 let r = if t.meta.description.is_empty() { r } else { r.on_hover_text(&t.meta.description) };
                 if r.clicked() {
@@ -416,12 +426,32 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
     if let Some(k) = set {
         st.set_controller_theme(&k);
     }
-    if crate::ui::theme_options::in_use(st, crate::theme::parts::Part::Controller).is_some()
+    if crate::ui::theme_options::in_use(st, Part::Controller).is_some()
         && ui
             .add(egui::Button::new(RichText::new("Theme options…").size(12.5)).frame(false))
             .on_hover_text("Choices this theme's author offers (Settings → Appearance)")
             .clicked()
     {
         d.tab = Tab::Appearance;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::theme_picker;
+    use crate::app::AppState;
+
+    /// Settings → Controller's picker shows a choice saved in other case as chosen, by name.
+    #[test]
+    fn the_controller_picker_shows_a_choice_saved_in_other_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let (closed, rows) = theme_picker(&st);
+        assert_eq!(closed, "Meridian");
+        let chosen: Vec<&str> = rows.iter().filter(|(_, _, on)| *on).map(|(t, _, _)| t.key.as_str()).collect();
+        assert_eq!(chosen, ["Meridian"]);
+        assert_eq!(st.config.controller.theme, "meridian", "nothing is written back");
     }
 }

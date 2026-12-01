@@ -873,6 +873,20 @@ fn controller_theme_list_knows_a_choice_saved_in_other_case() {
     assert_eq!(current, ["Meridian"]);
 }
 
+/// The theme menu opens on the theme set, also when it was saved in other case.
+#[test]
+fn the_theme_menu_opens_on_a_choice_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.theme = "meridian".into();
+    st.controller_theme = st.themes.load("meridian");
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    let m = ui.menus.last().expect("the theme menu is open");
+    assert_eq!(m.kind, MenuKind::Themes);
+    assert_eq!(m.selected_act(), Some(&Act::SetTheme("Meridian".into())));
+}
+
 /// Settings → Visuals → Theme options lists the options of the theme set, also when it was
 /// saved in other case.
 #[test]
