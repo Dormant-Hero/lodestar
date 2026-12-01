@@ -12,7 +12,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
         ui.scroll_to_cursor(Some(egui::Align::TOP));
     }
     heading(ui, "Sidebar", pal);
-    hint_text(ui, "Hiding something never hides its games: they stay in All games.", pal);
+    hint_text(ui, "Only the sidebar changes: no game gets hidden by this.", pal);
     let mut ch = false;
     let shown = &mut st.config.desktop.sidebar;
     ui.label(RichText::new("Library").color(pal.dim));
@@ -29,12 +29,23 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
                 continue;
             }
             let mut on = choice::shows_entry(shown, sel);
-            if ui.checkbox(&mut on, label).changed() {
+            let mut r = ui.checkbox(&mut on, label);
+            if sel == LibSel::Hidden {
+                r = r.on_hover_text(
+                    "Hidden games aren't in All games unless \"Show hidden games in the library\" \
+                     is on in Settings → Libraries",
+                );
+            }
+            if r.changed() {
                 shown.set_entry(sel.key(), on);
                 ch = true;
             }
         }
     });
+    if choice::hidden_games_out_of_reach(&st.config.desktop, desk.counts.hidden) {
+        hint_text(ui, "Hidden games are still listed in Settings → Libraries, under Hidden & excluded.", pal);
+    }
+    let shown = &mut st.config.desktop.sidebar;
     ui.label(RichText::new("Sections").color(pal.dim));
     ui.horizontal_wrapped(|ui| {
         for (key, title) in choice::sections() {

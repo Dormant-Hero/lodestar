@@ -1,9 +1,9 @@
 //! Which LIBRARY entries and sections the sidebar shows (`config::SidebarChoice`, set in
-//! Settings → Appearance → Sidebar and from a section header's right-click menu). Hiding
-//! something never hides its games: they stay in All games, which always shows.
+//! Settings → Appearance → Sidebar and from a section header's right-click menu). Taking
+//! something out never hides a game: All games always shows.
 
 use super::super::{Counts, DesktopUi, Facet, LibSel};
-use crate::config::SidebarChoice;
+use crate::config::{DesktopConfig, SidebarChoice};
 
 /// The LIBRARY entries in sidebar order, with their names. Not installed, Not in your Steam
 /// library and Hidden show only while they have games.
@@ -65,6 +65,13 @@ pub(crate) fn lib_rows(c: &Counts, choice: &SidebarChoice) -> Vec<(LibSel, &'sta
             ((always || n > 0) && shows_entry(choice, sel)).then_some((sel, label, n))
         })
         .collect()
+}
+
+/// Is the Hidden entry taken out while hidden games are left out of All games (Settings →
+/// Libraries → Show hidden games in the library is off)? Settings then says where they still
+/// are, so they are never out of reach.
+pub(crate) fn hidden_games_out_of_reach(d: &DesktopConfig, hidden: usize) -> bool {
+    hidden > 0 && !d.show_hidden && !shows_entry(&d.sidebar, LibSel::Hidden)
 }
 
 impl DesktopUi {
@@ -283,5 +290,18 @@ mod tests {
             }
             assert!(has_hint(&mut ui, &mut st), "{key} alone");
         }
+    }
+
+    /// Hidden games are left out of All games unless Settings → Libraries shows them, so
+    /// taking the Hidden entry out has Settings say where they still are.
+    #[test]
+    fn hidden_games_stay_within_reach() {
+        let mut d = DesktopConfig::default();
+        assert!(!hidden_games_out_of_reach(&d, 3), "the Hidden entry shows");
+        d.sidebar.set_entry("hidden", false);
+        assert!(hidden_games_out_of_reach(&d, 3));
+        assert!(!hidden_games_out_of_reach(&d, 0), "no hidden games");
+        d.show_hidden = true;
+        assert!(!hidden_games_out_of_reach(&d, 3), "in All games");
     }
 }
