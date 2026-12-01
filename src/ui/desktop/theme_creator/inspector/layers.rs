@@ -7,7 +7,7 @@ use super::super::doc::Doc;
 use super::super::fields::Group;
 use super::super::ops::{self, ElPath, Layer, Nest};
 use crate::theme::{Element, ThemeFile, ViewKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use toml::{Table, Value};
 
@@ -168,6 +168,8 @@ pub struct Memory {
     pub groups: HashMap<Group, bool>,
     /// The header's count was clicked: every group is open and every setting drawn.
     pub everything: bool,
+    /// The kinds "All settings" is open for.
+    pub all: HashSet<&'static str>,
     /// What is typed in the search box; it stays while other elements are selected.
     pub search: String,
     /// Where the settings were scrolled to in the last frame, and before the search began

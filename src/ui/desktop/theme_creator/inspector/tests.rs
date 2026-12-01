@@ -67,7 +67,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 files: vec![],
                 select: None,
                 drawn: vec![],
-                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
             };
             row::element(ui, &mut p, kind, place, &shown_table, &shown_table);
@@ -144,7 +144,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 files: vec![],
                 select: None,
                 drawn: vec![],
-                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
             };
             let r = ui.horizontal(|ui| controls::control(ui, &mut p, &row, "format", format.as_ref())).response;
@@ -375,4 +375,37 @@ fn the_theme_own_settings_the_search_finds_are_counted_once_per_state_and_text()
     assert_eq!(n, search::in_sections(&search::Query::new("radius").expect("words"), &file));
     assert!(n > 0);
     assert_eq!(memory.found_in_sections(&doc, "no such words anywhere"), 0);
+}
+
+/// The top-level settings drawn for `e` (an element's moments of motion counted one by one)
+/// before "All settings" is opened, every group open.
+fn by_default(e: &Element) -> Vec<String> {
+    let groups: HashMap<Group, bool> = Group::ALL.into_iter().map(|g| (g, true)).collect();
+    let shows = Shows { everything: false, all: false, groups: &groups, found: None };
+    let place = Place { parent: Parent::Screen, desktop: false, base: true };
+    super::controls::tests::draw_shows(e, &Palette::default(), place, true, false, vec![], shows)
+        .keys
+        .into_iter()
+        .filter(|k| !k.contains('.') || (k.starts_with("transitions.") && k.matches('.').count() == 1))
+        .collect()
+}
+
+#[test]
+fn the_shelf_and_the_title_show_what_they_set_and_their_main_settings_and_the_rest_waits() {
+    let (_, doc) =
+        super::controls::tests::built_ins().into_iter().find(|(n, _)| n == "lodestar.toml").expect("Lodestar");
+    let named =
+        |name: &str| doc.file.games.elements.iter().find(|e| e.common().name == name).expect("an element").clone();
+    let place = Place { parent: Parent::Screen, desktop: false, base: true };
+    for (name, rows) in [("shelf", 25), ("title", 12)] {
+        let e = named(name);
+        let shown = by_default(&e);
+        assert_eq!(shown.len(), rows, "{name}: {shown:?}");
+        assert!(!shown.contains(&"id".to_string()), "an id waits behind All settings");
+        let kind = KINDS.iter().find(|k| k.key == e.kind()).expect("a kind");
+        let t = e.to_table().expect("a table");
+        let d = Element::from_table(Table::from_iter([("type".into(), e.kind().into())])).to_table().expect("a table");
+        let all = row::count(kind, place, &t, &d).1;
+        assert_eq!(row::hidden(kind, place, &t, &d), all - rows, "{name}: the line counts what waits");
+    }
 }

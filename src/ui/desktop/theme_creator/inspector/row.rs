@@ -30,6 +30,8 @@ const DEPTH: usize = 2;
 pub struct Shows<'a> {
     /// Every group open and every setting drawn.
     pub everything: bool,
+    /// Every setting drawn, not only those shown before "All settings" is opened.
+    pub all: bool,
     /// The groups the author opened or closed; the others are open when the element sets
     /// anything in them.
     pub groups: &'a HashMap<Group, bool>,
@@ -110,15 +112,27 @@ pub fn count(kind: &Kind, place: Place, shown: &Table, defaults: &Table) -> (usi
     (keys.iter().filter(|s| **s).count(), keys.len())
 }
 
+/// How many of the settings of an element of `kind` at `place` wait behind "All settings".
+pub fn hidden(kind: &Kind, place: Place, shown: &Table, defaults: &Table) -> usize {
+    walk(&kind.rows(), place, shown, defaults).iter().filter(|w| !by_default(kind, w)).map(|w| w.keys.len()).sum()
+}
+
+/// The row is drawn before "All settings" is opened.
+fn by_default(kind: &Kind, w: &Walked) -> bool {
+    kind.shows_by_default(w.row, w.keys.iter().any(|k| k.set), &w.verdict)
+}
+
 /// Draw the rows of an element of `kind` at `place`, group by group in the panel's order:
 /// `shown` is the element's table as the layer being edited shows it, `defaults` its kind's.
 pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Table, defaults: &Table) {
     let rows = kind.rows();
     let walked = walk(&rows, place, shown, defaults);
+    let every = p.shows.everything || p.shows.all || p.shows.found.is_some();
     for group in Group::ALL {
         let drawn: Vec<_> = walked
             .iter()
             .filter(|w| w.row.group == group)
+            .filter(|w| every || by_default(kind, w))
             .filter(|w| w.keys.iter().any(|k| p.shows.wants(&k.key)))
             .collect();
         let shows = p.shows;

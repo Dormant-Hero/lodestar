@@ -465,7 +465,12 @@ fn settings(
         files: vec![],
         select: None,
         drawn: vec![],
-        shows: row::Shows { everything: d.insp.everything, groups: &d.insp.groups, found: found.as_deref() },
+        shows: row::Shows {
+            everything: d.insp.everything,
+            all: d.insp.all.contains(kind.key),
+            groups: &d.insp.groups,
+            found: found.as_deref(),
+        },
         toggled: None,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
@@ -473,10 +478,38 @@ fn settings(
     if let Some((group, open)) = toggled {
         d.insp.groups.insert(group, open);
     }
+    let hidden = row::hidden(kind, place, &tables.shown, &tables.defaults);
+    all_settings(ui, d, kind, hidden, pal);
     if found.is_some() {
         also_in_sections(ui, d, pal);
     }
     Some(asked)
+}
+
+/// "▸ All settings (19 more)" under the groups: the rest of the element's settings, each in
+/// its own group; "▾ Show fewer settings" puts them away again. Kept per kind.
+fn all_settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &Kind, hidden: usize, pal: &Pal) {
+    if d.insp.everything {
+        return;
+    }
+    ui.add_space(8.0);
+    if search::Query::new(&d.insp.search).is_some() {
+        note(ui, "All settings — on while you are searching", pal);
+        return;
+    }
+    let on = d.insp.all.contains(kind.key);
+    if !on && hidden == 0 {
+        return;
+    }
+    let words = if on { "▾ Show fewer settings".to_string() } else { format!("▸ All settings ({hidden} more)") };
+    let text = RichText::new(words).size(12.5).color(pal.dim);
+    if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() {
+        if on {
+            d.insp.all.remove(kind.key);
+        } else {
+            d.insp.all.insert(kind.key);
+        }
+    }
 }
 
 /// "Also 4 matches in the theme's own settings — show": the search goes on there.

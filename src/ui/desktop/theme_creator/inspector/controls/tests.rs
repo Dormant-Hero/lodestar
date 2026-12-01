@@ -47,6 +47,20 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_found(
     events: Vec<Event>,
     found: Option<&[super::super::search::Found]>,
 ) -> Drawn {
+    let groups = HashMap::new();
+    draw_shows(e, palette, place, top, unfold, events, Shows { everything: true, all: true, groups: &groups, found })
+}
+
+/// `draw`, showing what `shows` says.
+pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
+    e: &Element,
+    palette: &Palette,
+    place: Place,
+    top: bool,
+    unfold: bool,
+    events: Vec<Event>,
+    shows: Shows,
+) -> Drawn {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
     let (fonts, values) = (fonts(), HashMap::new());
@@ -77,7 +91,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_found(
                 files: vec![],
                 select: None,
                 drawn: vec![],
-                shows: Shows { everything: true, groups: &HashMap::new(), found },
+                shows,
                 toggled: None,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
@@ -355,7 +369,7 @@ fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type
                 files: vec![],
                 select: None,
                 drawn: vec![],
-                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
             };
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
