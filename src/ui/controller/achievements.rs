@@ -4,8 +4,11 @@
 //! through a long list, A shows what a hidden achievement is (and hides it again), B goes back
 //! to where it was opened.
 //!
-//! It reads what the game page already asked for (`ui::achievements::for_game`), so opening it
-//! never looks anything up on its own. Only the rows on screen are laid out and drawn.
+//! It reads the game's achievements as the game page does (`ui::achievements::for_game`), which
+//! asks only when no fresh answer is there or on its way. So opening it from the grid's game
+//! menu before the page has asked starts the game's usual first lookup, and the list says
+//! "Looking up achievements…" until the answer comes. Only the rows on screen are laid out and
+//! drawn.
 
 use super::look::Look;
 use crate::achievements::{Achievement, Progress, Service, State};
