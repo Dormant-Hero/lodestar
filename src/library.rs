@@ -254,7 +254,9 @@ impl Library {
                 Some(Reverse((Share(unlocked, total), unlocked)))
             }),
             // In their own order (A to Z, the status order) in the normal direction.
-            SortBy::Source => sort_by_value(v, descending, |i| Some(g[i].source)),
+            SortBy::Source => {
+                sort_by_value(v, descending, |i| Some(crate::names::folded(g[i].source_name()).collect::<String>()))
+            }
             SortBy::Completion => sort_by_value(v, descending, |i| g[i].completion().map(|c| completion_rank(Some(c)))),
             SortBy::InstallFolder => sort_by_value(v, descending, |i| g[i].install_dir.as_deref().map(lower)),
             SortBy::RomPath => sort_by_value(v, descending, |i| g[i].emu.as_ref().map(|e| lower(&e.rom))),
@@ -899,6 +901,23 @@ mod tests {
         assert_eq!(order(&l, SortBy::ReleaseYear, true), ["Doom", "Mass Effect", "Scarlet", "Solasta", "Tales"]);
         // The same with every game equal (one scan: the same added time).
         assert_eq!(order(&l, SortBy::Added, true), order(&l, SortBy::Added, false));
+    }
+
+    /// Sort by Source is A to Z by the names the sidebar shows, not the order sources were added
+    /// to Lodestar in.
+    #[test]
+    fn sources_sort_by_their_name() {
+        let games: Vec<Game> =
+            [(Source::Steam, "A"), (Source::Gog, "B"), (Source::Epic, "C"), (Source::BattleNet, "D")]
+                .into_iter()
+                .zip(1..)
+                .map(|((source, name), id)| Game { id, source, source_id: name.into(), ..Game::blank(name) })
+                .collect();
+        let l = Library::new(games);
+        let mut v: Vec<usize> = (0..l.games.len()).collect();
+        l.sort(&mut v, SortBy::Source, false);
+        let names: Vec<&str> = v.iter().map(|&i| l.games[i].source_name()).collect();
+        assert_eq!(names, ["Battle.net", "Epic Games", "GOG", "Steam"]);
     }
 
     /// Numbers in names sort by their value ("Crystal Sky 44" before "Crystal Sky 120").
