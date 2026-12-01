@@ -1,5 +1,10 @@
 use super::*;
+use crate::theme::limits::Range;
+use crate::theme::notes::NoteKind;
 use crate::theme::*;
+
+mod arms;
+mod model;
 
 #[test]
 fn the_groups_come_in_one_fixed_order() {
@@ -63,7 +68,7 @@ fn written(rows: &[Row], t: &toml::Table, at: &str, out: &mut Vec<String>) {
                 out.push(path.clone());
                 value(&row.widget, v, &path, out);
             }
-            None => out.push(format!("unknown: {path}")),
+            None => out.push(format!("unknown: {at}{k}")),
         }
     }
 }

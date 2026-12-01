@@ -57,6 +57,9 @@ static EASING: &[(&str, &str)] = &[
     ("elastic_in", "Spring in"),
     ("elastic_out", "Spring out"),
     ("elastic_in_out", "Spring in and out"),
+    ("bounce_in", "Bounce in"),
+    ("bounce_out", "Bounce out"),
+    ("bounce_in_out", "Bounce in and out"),
 ];
 static REPLAY: &[(&str, &str)] =
     &[("never", "Only when it starts showing"), ("select", "Also when the selection moves")];
@@ -181,7 +184,7 @@ pub static GLOW: &[Row] = &[
 /// How text looks.
 pub static TEXT_STYLE: &[Row] = &[
     Row::new("font", "Font", Group::Look, Widget::Font, "A font from the theme's fonts, or a font file of the theme.")
-        .ghost(Ghost::Absent("the theme's regular font")),
+        .ghost(Ghost::Drawn { value: "regular", source: "theme/fonts.rs" }),
     Row::new(
         "font_size",
         "Text size",
@@ -214,7 +217,8 @@ pub static TEXT_STYLE: &[Row] = &[
     .unit(Unit::FontSizes)
     .reference(),
     Row::new("shadow", "Shadow", Group::Look, TEXT_SHADOW_FORMS, "A soft shadow behind the letters.")
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("#0000008c"),
     Row::new(
         "based_on",
         "Based on",
@@ -229,13 +233,16 @@ pub static TEXT_STYLE: &[Row] = &[
 pub static TRANSITION: &[Row] = &[
     Row::new("scale", "Grow to", Group::Motion, number(span(0.0, 8.0), 0.01), "How big it gets, times its size.")
         .unit(Unit::Factor)
-        .ghost(Ghost::Absent("unchanged")),
+        .ghost(Ghost::Absent("unchanged"))
+        .adds("1.08"),
     Row::new("opacity", "Fade to", Group::Motion, number(span(0.0, 1.0), 0.01), "How see-through it gets.")
         .unit(Unit::Fraction)
-        .ghost(Ghost::Absent("unchanged")),
+        .ghost(Ghost::Absent("unchanged"))
+        .adds("0"),
     Row::new("translate", "Slide by", Group::Motion, Widget::Points2, "How far it moves, across and down.")
         .unit(ACROSS_DOWN)
-        .ghost(Ghost::Absent("unchanged")),
+        .ghost(Ghost::Absent("unchanged"))
+        .adds("[0, 0.03]"),
     Row::new("duration_ms", "Takes", Group::Motion, number(span(0.0, 60_000.0), 5.0), "How long it lasts.")
         .unit(Unit::Ms),
     Row::new("delay_ms", "Waits", Group::Motion, number(span(0.0, 60_000.0), 5.0), "How long before it starts.")
@@ -249,11 +256,14 @@ static TRANSITION_TABLE: Widget = Widget::Table(TRANSITION);
 /// The four moments an element can animate at: the Motion group's rows.
 pub static TRANSITIONS: &[Row] = &[
     Row::new("appear", "When it appears", Group::Motion, TRANSITION_TABLE, "Plays when it starts being drawn.")
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("{ opacity = 0, duration_ms = 220, easing = \"cubic_out\" }"),
     Row::new("disappear", "When it leaves", Group::Motion, TRANSITION_TABLE, "Plays when it stops being drawn.")
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("{ opacity = 0, duration_ms = 220, easing = \"cubic_out\" }"),
     Row::new("focus", "When focused", Group::Motion, TRANSITION_TABLE, "Lists: plays on an item as it gets the focus.")
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("{ scale = 1.08, duration_ms = 220, easing = \"cubic_out\" }"),
     Row::new(
         "unfocus",
         "When unfocused",
@@ -261,7 +271,8 @@ pub static TRANSITIONS: &[Row] = &[
         TRANSITION_TABLE,
         "Lists: plays on an item as it loses the focus.",
     )
-    .ghost(Ghost::Absent("none")),
+    .ghost(Ghost::Absent("none"))
+    .adds("{ scale = 1.08, duration_ms = 220, easing = \"cubic_out\" }"),
 ];
 
 /// A track of a grid box with limits.
@@ -495,9 +506,11 @@ pub static COMMON: &[Row] = &[
         Widget::Condition,
         "Drawn only when this gives something, like {art.logo} or {game.year} > 2010.",
     )
-    .ghost(Ghost::Absent("always")),
+    .ghost(Ghost::Absent("always"))
+    .adds("{art.logo}"),
     Row::new("hidden_if", "Hidden when", Group::WhenItShows, Widget::Condition, "Not drawn when this gives something.")
-        .ghost(Ghost::Absent("never")),
+        .ghost(Ghost::Absent("never"))
+        .adds("{art.logo}"),
     Row::new("item_fit", "Pictures", Group::Items, Widget::Choice(FIT), "How each item's picture fills its box.")
         .ghost(Ghost::Drawn { value: "contain", source: "render/lists.rs (cover in rows, render/rows.rs)" }),
     Row::new(
@@ -510,7 +523,8 @@ pub static COMMON: &[Row] = &[
     )
     .unit(LENGTH)
     .reference()
-    .ghost(Ghost::Absent("square")),
+    .ghost(Ghost::Absent("square"))
+    .adds("0.01"),
     Row::new(
         "item_background",
         "Card colour",
@@ -518,7 +532,8 @@ pub static COMMON: &[Row] = &[
         Widget::Brush,
         "The card behind each item, seen where it has no picture.",
     )
-    .ghost(Ghost::Absent("none")),
+    .ghost(Ghost::Absent("none"))
+    .adds("@surface_alt"),
     Row::new(
         "item_subtext",
         "Second line",
@@ -554,7 +569,8 @@ pub static COMMON: &[Row] = &[
         "How long a new picture takes to fade in.",
     )
     .unit(Unit::Ms)
-    .ghost(Ghost::Drawn { value: "250 with values, 0 for a file", source: "render/elements.rs" }),
+    .ghost(Ghost::Drawn { value: "250 with values, 0 for a file", source: "render/elements.rs" })
+    .adds("300"),
     Row::new(
         "item_caption",
         "Caption",

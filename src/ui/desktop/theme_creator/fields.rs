@@ -33,6 +33,9 @@ pub struct Row {
     pub unit: Unit,
     /// What the row shows while the key is not set.
     pub ghost: Ghost,
+    /// What setting an unset key puts in, as the file writes it, when that isn't its ghost
+    /// (`"@border"` for a border switched on).
+    pub adds: Option<&'static str>,
     /// A state ("when focused", "when hovered") may change it.
     pub overridable: bool,
     /// A theme may let players change it.
@@ -48,8 +51,8 @@ pub struct Row {
 }
 
 impl Row {
-    /// A row with the usual columns: no unit, the kind's default as its ghost, no palette
-    /// name, everywhere, since the format-3 release; whether a state may change it follows
+    /// A row with the usual columns: no unit, the kind's default as its ghost, a palette name
+    /// for colours only, everywhere, since the format-3 release; whether a state may change it follows
     /// `overridable_by_rule`.
     pub const fn new(path: &'static str, label: &'static str, group: Group, widget: Widget, help: &'static str) -> Row {
         Row {
@@ -60,9 +63,10 @@ impl Row {
             widget,
             unit: Unit::None,
             ghost: Ghost::Model,
+            adds: None,
             overridable: overridable_by_rule(path, group, &widget),
             option_target: false,
-            reference: false,
+            reference: matches!(widget, Widget::Color | Widget::Brush),
             since: FORMAT_3_RELEASE,
             applies: Applies::Always,
             fixed_id: None,
@@ -76,6 +80,11 @@ impl Row {
 
     pub const fn ghost(mut self, ghost: Ghost) -> Row {
         self.ghost = ghost;
+        self
+    }
+
+    pub const fn adds(mut self, value: &'static str) -> Row {
+        self.adds = Some(value);
         self
     }
 
@@ -95,9 +104,12 @@ impl Row {
         self
     }
 
-    /// A key of the theme's own sections: states are per element, so none changes it.
+    /// A key of the theme's own sections: states are per element, so none changes it, and
+    /// it names a palette entry only where `reference` says so (the palette's own colours
+    /// are values).
     pub const fn section(mut self) -> Row {
         self.overridable = false;
+        self.reference = false;
         self
     }
 }

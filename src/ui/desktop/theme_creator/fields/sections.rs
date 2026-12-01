@@ -24,7 +24,7 @@ const fn share(path: &'static str, label: &'static str, help: &'static str) -> R
 }
 
 const fn fill(path: &'static str, label: &'static str, help: &'static str, ghost: &'static str) -> Row {
-    row(path, label, Group::Look, Widget::Brush, help).ghost(Ghost::Absent(ghost))
+    row(path, label, Group::Look, Widget::Brush, help).reference().ghost(Ghost::Absent(ghost))
 }
 
 const fn colour(path: &'static str, label: &'static str, help: &'static str, ghost: &'static str) -> Row {
@@ -254,7 +254,7 @@ static STATE_LOOK: &[Row] = &[
     colour("border", "Border", "Its border.", "Lodestar's"),
 ];
 
-static CONTROL_LOOK: &[Row] = &[
+pub static CONTROL_LOOK: &[Row] = &[
     points("height", "Height", "Its height.", "Lodestar's"),
     points("width", "Width", "Its width.", "Lodestar's"),
     row("padding", "Padding", Group::Look, Widget::Sides4, "Room inside it, per side.")
@@ -320,7 +320,8 @@ pub static DESKTOP: &[Row] = &[
         Group::Look,
         Widget::List(&Widget::Brush),
         "Colours or gradients laid over the art after the darkening; at most 16.",
-    ),
+    )
+    .reference(),
     row("background_image_below_bar", "Art below bar", Group::Place, Widget::Bool, "The art starts under the top bar."),
     row(
         "background_picture_over_art",

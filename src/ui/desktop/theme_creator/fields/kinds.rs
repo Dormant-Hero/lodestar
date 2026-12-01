@@ -246,7 +246,8 @@ static IMAGE: &[Row] = &[
         Widget::Brush,
         "Multiplies the picture: one colour, or two changing across it.",
     )
-    .ghost(Ghost::Absent("none")),
+    .ghost(Ghost::Absent("none"))
+    .adds("#ffffff"),
     Row::new("tile", "Repeat", Group::Own, TILE_FORMS, "Repeats the picture to fill its box."),
     Row::new(
         "overlay",
@@ -255,7 +256,8 @@ static IMAGE: &[Row] = &[
         Widget::Brush,
         "Laid over the picture, often to make text readable.",
     )
-    .ghost(Ghost::Absent("none")),
+    .ghost(Ghost::Absent("none"))
+    .adds("{ stops = [[\"@background/00\", 0], [\"@background/e6\", 1]] }"),
     Row::new(
         "fallback_text",
         "No-picture text",
@@ -286,7 +288,7 @@ static TEXT: &[Row] = &[
     )
     .fixed_id("ls_creator_text_field"),
     style(Group::Own, "How the text looks: a named style, or its own settings."),
-    background("Box behind", "A box behind the text, with its padding and corners."),
+    background("Box behind", "A box behind the text, with its padding and corners.").adds("@surface/c8"),
     Row::new("overflow", "Long text", Group::Own, Widget::Choice(OVERFLOW), "What text too long for its box does."),
     Row::new(
         "max_lines",
@@ -296,12 +298,13 @@ static TEXT: &[Row] = &[
         "Wrapped text stops after this many lines.",
     )
     .applies(Applies::While("overflow", Test::OneOf(&["wrap"])))
-    .ghost(Ghost::Absent("as many as fit")),
+    .ghost(Ghost::Absent("as many as fit"))
+    .adds("2"),
 ];
 
 static RECT: &[Row] = &[
     Row::new("color", "Colour", Group::Own, Widget::Brush, "Its colour, or a gradient."),
-    border_color("A border around it."),
+    border_color("A border around it.").adds("@border"),
     border_width(),
     Row::new(
         "fill",
@@ -314,7 +317,8 @@ static RECT: &[Row] = &[
     Row::new("track", "Track", Group::Own, Widget::Color, "A progress bar's colour for the rest of the bar.")
         .reference()
         .applies(Applies::While("fill", Test::Set))
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("@surface_alt"),
     shadow("A shadow under the shape."),
 ];
 
@@ -333,7 +337,7 @@ static CAROUSEL: &[Row] = &[
     item_text_style(),
     selected_scale("How much bigger the selected item is drawn."),
     unselected_opacity("Others", "How solid the items that aren't selected are."),
-    background("Strip colour", "Drawn behind the whole strip."),
+    background("Strip colour", "Drawn behind the whole strip.").adds("@surface"),
     Row::new(
         "item_align",
         "Items line up",
@@ -452,9 +456,11 @@ static TEXT_LIST: &[Row] = &[
     style(Group::Look, "How the rows' text looks."),
     Row::new("selected_color", "Selected text", Group::Own, Widget::Color, "The selected row's text colour.")
         .reference()
-        .ghost(Ghost::Absent("the style's colour")),
+        .ghost(Ghost::Absent("the style's colour"))
+        .adds("@accent_text"),
     Row::new("selector_color", "Selection bar", Group::Own, Widget::Brush, "The bar behind the selected row.")
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("@accent"),
     Row::new(
         "selector_image",
         "Bar picture",
@@ -482,7 +488,8 @@ static TEXT_LIST: &[Row] = &[
     .reference(),
     Row::new("favorite_color", "Favourites", Group::Own, Widget::Color, "The text colour of favourite games.")
         .reference()
-        .ghost(Ghost::Absent("the style's colour")),
+        .ghost(Ghost::Absent("the style's colour"))
+        .adds("@favorite"),
     Row::new(
         "selector_width",
         "Bar width",
@@ -492,7 +499,8 @@ static TEXT_LIST: &[Row] = &[
     )
     .unit(Unit::Length(Axis::X))
     .reference()
-    .ghost(Ghost::Absent("the whole row")),
+    .ghost(Ghost::Absent("the whole row"))
+    .adds("0.006"),
     Row::new(
         "selector_offset",
         "Bar offset",
@@ -545,7 +553,7 @@ static DATE_TIME: &[Row] = &[
         Widget::Choice(DATE_FORMAT),
         "How it is written: %Y %m %d %H %M and the like, or \"relative\" for 3 days ago.",
     ),
-    background("Box behind", "A box behind the text, with its padding and corners."),
+    background("Box behind", "A box behind the text, with its padding and corners.").adds("@surface"),
 ];
 
 static RAIL: &[Row] = &[
@@ -568,7 +576,8 @@ static RAIL: &[Row] = &[
         "The text and icon of the section that is open.",
     )
     .reference()
-    .ghost(Ghost::Absent("the style's colour")),
+    .ghost(Ghost::Absent("the style's colour"))
+    .adds("@accent"),
     Row::new(
         "selector_color",
         "Selection",
@@ -576,8 +585,9 @@ static RAIL: &[Row] = &[
         Widget::Brush,
         "The bar behind the selection while the rail has the focus.",
     )
-    .ghost(Ghost::Absent("none")),
-    background("Panel", "The panel behind the rail."),
+    .ghost(Ghost::Absent("none"))
+    .adds("@accent/3c"),
+    background("Panel", "The panel behind the rail.").adds("@surface"),
     Row::new("compact", "Labels", Group::Own, Widget::Bool, "Labels show only while the rail has the focus."),
 ];
 
@@ -649,7 +659,8 @@ static BADGES: &[Row] = &[
     ),
     Row::new("color", "Tint", Group::Look, Widget::Color, "Multiplies the badges' pictures.")
         .reference()
-        .ghost(Ghost::Absent("none")),
+        .ghost(Ghost::Absent("none"))
+        .adds("#ffffff"),
 ];
 
 static STACK: &[Row] = &[
@@ -664,7 +675,7 @@ static STACK: &[Row] = &[
         "Where parts sit along the flow when there is room.",
     ),
     children("Its parts, in order; empty ones take no room."),
-    background("Background", "Drawn behind its parts, with its padding and corners."),
+    background("Background", "Drawn behind its parts, with its padding and corners.").adds("@surface/c8"),
     border_color("A border around it."),
     border_width(),
     Row::new(
@@ -684,8 +695,9 @@ static HELP_BAR: &[Row] = &[
     style(Group::Look, "How the hints' text looks."),
     Row::new("icon_color", "Button colour", Group::Own, Widget::Color, "The buttons' colour.")
         .reference()
-        .ghost(Ghost::Absent("the style's colour")),
-    background("Box behind", "A box behind the hints, with its padding and corners."),
+        .ghost(Ghost::Absent("the style's colour"))
+        .adds("@text"),
+    background("Box behind", "A box behind the hints, with its padding and corners.").adds("@surface"),
     Row::new(
         "buttons",
         "Buttons",
