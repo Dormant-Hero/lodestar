@@ -5,8 +5,12 @@ use super::*;
 use crate::ui::desktop::LibSel;
 use crate::ui::desktop::explorer::choice;
 
-pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut DesktopUi) -> bool {
+pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
     ui.add_space(8.0);
+    // "Sidebar sections…" in the sidebar's right-click menus opens Settings here.
+    if std::mem::take(&mut d.to_sidebar) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     heading(ui, "Sidebar", pal);
     hint_text(ui, "Hiding something never hides its games: they stay in All games.", pal);
     let mut ch = false;

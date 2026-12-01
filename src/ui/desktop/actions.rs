@@ -115,6 +115,12 @@ pub(crate) enum Action {
     UpdateSmartCollection(u64),
     /// Menu → Statistics (stats.rs).
     Statistics,
+    /// A section header's right-click → Hide this section (by its id, `SidebarChoice`).
+    HideSidebarSection(&'static str),
+    /// A LIBRARY entry's right-click → Hide from the sidebar.
+    HideSidebarEntry(LibSel),
+    /// "Sidebar sections…": Settings → Appearance at its Sidebar block.
+    SidebarSettings,
 }
 
 impl DesktopUi {
@@ -264,6 +270,22 @@ impl DesktopUi {
             Action::OpenUrl(u) => st.open_url(&u),
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
+            Action::HideSidebarSection(key) => {
+                st.config.desktop.sidebar.set_section(key, false);
+                self.forget_hidden_picks(&st.config.desktop.sidebar);
+                self.mark_config_dirty();
+            }
+            Action::HideSidebarEntry(sel) => {
+                st.config.desktop.sidebar.set_entry(sel.key(), false);
+                self.forget_hidden_picks(&st.config.desktop.sidebar);
+                self.mark_config_dirty();
+            }
+            Action::SidebarSettings => {
+                self.apply(ctx, st, Action::Settings(settings::Tab::Appearance));
+                if let Some(d) = &mut self.dlg.settings {
+                    d.to_sidebar = true;
+                }
+            }
             Action::Settings(tab) => match &mut self.dlg.settings {
                 // Already open (its own window, under another dialog): that page, in front.
                 Some(d) => {

@@ -393,8 +393,7 @@ impl DesktopUi {
         let (open, header) = self.section_resp(ui, "COLLECTIONS", "collections", n, pal);
         let mut acts: Vec<Action> = vec![];
         let can_smart = !self.current_rule(st).is_empty();
-        header.context_menu(|ui| {
-            ui.set_min_width(240.0);
+        self.header_menu(&header, "collections", |ui| {
             if ui.button("New collection…").clicked() {
                 acts.push(Action::NewCollection(vec![]));
             }
@@ -405,6 +404,7 @@ impl DesktopUi {
             {
                 acts.push(Action::NewSmartCollection);
             }
+            ui.separator();
         });
         let dragging = egui::DragAndDrop::has_payload_of_type::<DragGames>(ui.ctx());
         if !open {

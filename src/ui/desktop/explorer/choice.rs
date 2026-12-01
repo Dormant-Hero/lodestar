@@ -157,4 +157,31 @@ mod tests {
         assert!(ui.src_sel.is_empty());
         assert_eq!(ui.facet_sel[genre], ["rpg"]);
     }
+
+    /// A platform is picked, then PLATFORMS is hidden: the games come back (nothing invisible
+    /// keeps filtering), and no chip is left above them.
+    #[test]
+    fn hiding_a_picked_section_shows_its_games_again() {
+        use crate::model::{Game, Source};
+        let games: Vec<Game> = (1..=6)
+            .map(|i| Game {
+                platform: Some(if i % 2 == 0 { "Sony PlayStation 2" } else { "Nintendo 64" }.into()),
+                ..crate::ui::desktop::tests::fake_game(i, &format!("Game {i}"), Source::Desktop)
+            })
+            .collect();
+        let lib = crate::library::Library::new(games);
+        let mut ui = DesktopUi::new();
+        ui.counts = Counts::compute(&lib);
+        let all = ui.filtered_indices(&lib, false).len();
+        let plat = Facet::Platform.index();
+        ui.facet_sel[plat] = vec![ui.counts.facets[plat][0].0.clone()];
+        assert!(ui.filtered_indices(&lib, false).len() < all);
+        assert_eq!(ui.active_filters().len(), 1);
+
+        let mut c = SidebarChoice::default();
+        c.set_section("platform", false);
+        ui.forget_hidden_picks(&c);
+        assert_eq!(ui.filtered_indices(&lib, false).len(), all);
+        assert!(ui.active_filters().is_empty() && ui.no_extra_filters());
+    }
 }

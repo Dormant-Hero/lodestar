@@ -83,6 +83,7 @@ impl DesktopUi {
         let lib_rows = choice::lib_rows(&self.counts, &st.config.desktop.sidebar);
         let mut clicked_lib = None;
         let mut art_for: Option<(LibSel, &str)> = None;
+        let mut hide = None;
         for (sel, label, n) in lib_rows {
             let foc = self.side_nav.is(|e| *e == Entry::Lib(sel));
             let selected = self.lib_sel == sel && no_extra;
@@ -102,9 +103,21 @@ impl DesktopUi {
             if r.clicked() {
                 clicked_lib = Some(sel);
             }
-            if art_menu(&r, n) {
+            let hide_item = |ui: &mut Ui| {
+                if sel != LibSel::All {
+                    ui.separator();
+                    if ui.button("Hide from the sidebar").clicked() {
+                        hide = Some(sel);
+                    }
+                    back_hint(ui, &pal);
+                }
+            };
+            if row_menu(&r, n, hide_item) {
                 art_for = Some((sel, label));
             }
+        }
+        if let Some(sel) = hide {
+            self.push(Action::HideSidebarEntry(sel));
         }
         if let Some((sel, label)) = art_for {
             let recent =
@@ -405,13 +418,42 @@ impl DesktopUi {
         self.facet_sel.iter_mut().for_each(Vec::clear);
     }
 
-    /// Collapsible section header; returns whether the section is open. A collapsed section
-    /// with an active selection shows a dot so the filter is never invisible.
-    fn section(&mut self, ui: &mut Ui, title: &str, key: &str, n: usize, pal: &Pal) -> bool {
-        self.section_resp(ui, title, key, n, pal).0
+    /// Collapsible section header with its right-click menu; returns whether the section is
+    /// open. A collapsed section with an active selection shows a dot so the filter is never
+    /// invisible.
+    fn section(&mut self, ui: &mut Ui, title: &str, key: &'static str, n: usize, pal: &Pal) -> bool {
+        let (open, header) = self.section_resp(ui, title, key, n, pal);
+        self.header_menu(&header, key, |_| {});
+        open
     }
 
-    /// [`Self::section`], also returning the header (for a right-click menu or a drop).
+    /// A section header's right-click menu: `extra` first (Collections: New collection…), then
+    /// hiding the section (not LIBRARY: All games is always there) and the way to Settings →
+    /// Appearance → Sidebar, where hidden sections come back.
+    fn header_menu(&mut self, header: &Response, key: &'static str, extra: impl FnOnce(&mut Ui)) {
+        let pal = self.pal;
+        let mut act = None;
+        header.context_menu(|ui| {
+            ui.set_min_width(240.0);
+            extra(ui);
+            let hideable = key != crate::config::SidebarChoice::LIBRARY;
+            if hideable && ui.button("Hide this section").clicked() {
+                act = Some(Action::HideSidebarSection(key));
+            }
+            if ui.button("Sidebar sections…").clicked() {
+                act = Some(Action::SidebarSettings);
+            }
+            if hideable {
+                back_hint(ui, &pal);
+            }
+        });
+        if let Some(a) = act {
+            self.push(a);
+        }
+    }
+
+    /// [`Self::section`] without the menu, also returning the header (for a menu of its own or
+    /// a drop).
     fn section_resp(&mut self, ui: &mut Ui, title: &str, key: &str, n: usize, pal: &Pal) -> (bool, Response) {
         let open = !self.collapsed.iter().any(|k| k == key);
         let active = match key {
@@ -547,6 +589,11 @@ const PC_INDENT: f32 = 12.0;
 
 /// Right-click menu on an explorer row; true when "Download artwork…" was chosen.
 fn art_menu(r: &Response, n: usize) -> bool {
+    row_menu(r, n, |_| {})
+}
+
+/// [`art_menu`] with `extra` items after Download artwork.
+fn row_menu(r: &Response, n: usize, extra: impl FnOnce(&mut Ui)) -> bool {
     let mut chosen = false;
     r.context_menu(|ui| {
         ui.set_min_width(220.0);
@@ -554,8 +601,14 @@ fn art_menu(r: &Response, n: usize) -> bool {
         if ui.button(label).clicked() {
             chosen = true;
         }
+        extra(ui);
     });
     chosen
+}
+
+/// Under a menu's "Hide …": where hidden things come back.
+fn back_hint(ui: &mut Ui, pal: &Pal) {
+    ui.label(egui::RichText::new("Settings → Appearance → Sidebar shows it again").size(11.5).color(pal.dim));
 }
 
 /// Ids of the library's games matching `pred`, in library order.
