@@ -13,9 +13,9 @@ use toml::Table;
 const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000.0) };
 
 /// What one frame of the panel asked for, and which keys it drew.
-struct Drawn {
-    edits: Vec<Edit>,
-    keys: Vec<String>,
+pub(in crate::ui::desktop::theme_creator::inspector) struct Drawn {
+    pub edits: Vec<Edit>,
+    pub keys: Vec<String>,
 }
 
 fn fonts() -> Vec<String> {
@@ -24,7 +24,14 @@ fn fonts() -> Vec<String> {
 
 /// Draw the rows of `e` at `place` for two frames, the second with `events`, and return what
 /// the second asked for. `unfold`: every table drawn open.
-fn draw(e: &Element, palette: &Palette, place: Place, top: bool, unfold: bool, events: Vec<Event>) -> Drawn {
+pub(in crate::ui::desktop::theme_creator::inspector) fn draw(
+    e: &Element,
+    palette: &Palette,
+    place: Place,
+    top: bool,
+    unfold: bool,
+    events: Vec<Event>,
+) -> Drawn {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
     let (fonts, values) = (fonts(), HashMap::new());

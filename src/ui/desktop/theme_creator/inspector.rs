@@ -5,13 +5,15 @@
 
 use super::super::Pal;
 use super::bindings::Use;
-use super::fields::Widget;
+use super::doc::Doc;
+use super::fields::{KINDS, Kind, Parent, Place, Widget};
 use super::files::Asset;
 use super::ops::{self, ElPath, Layer, Nest};
 use super::widgets::{self, color, heading, note, opt_color, pct, row};
-use super::{AssetFor, BindTarget, CreatorDlg, PickFor};
+use super::{AssetFor, Banner, BindTarget, CreatorDlg, PickFor};
 use crate::app::AppState;
 use crate::theme::*;
+use controls::{Asked, Edit, Panel};
 use egui::{Id, RichText, Ui, vec2};
 use std::collections::HashMap;
 
@@ -20,6 +22,8 @@ mod layers;
 mod row;
 mod search;
 mod units;
+
+pub use layers::Memory;
 
 /// Which file setting a picked file goes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +92,6 @@ struct Ed<'a> {
     values: &'a HashMap<&'static str, String>,
     files: Vec<(Asset, Slot, &'static str)>,
     view: ViewKind,
-    path: ElPath,
 }
 
 impl Ed<'_> {
@@ -647,47 +650,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             note(ui, "Plays in the box when ffmpeg is installed; the picture shows meanwhile.", pal);
         }
-        Element::Text { common, text, style, background, overflow, max_lines } => {
-            heading(ui, "Text", pal);
-            let tid = if ed.path.sub.is_empty() { Id::unique("ls_creator_text_field") } else { id.with("text") };
-            ed.text(ui, "Says", text, &[Use::Text], true, tid);
-            row(ui, "Long text", pal, |ui| {
-                widgets::choice(
-                    ui,
-                    id.with("overflow"),
-                    overflow,
-                    &[
-                        (Overflow::Ellipsis, "One line"),
-                        (Overflow::Wrap, "Wraps"),
-                        (Overflow::Scroll, "Scrolls slowly"),
-                    ],
-                )
-            });
-            row(ui, "At most", pal, |ui| {
-                let mut on = max_lines.is_some();
-                if ui.checkbox(&mut on, "").changed() {
-                    *max_lines = on.then_some(2);
-                }
-                if let Some(n) = max_lines {
-                    ui.add(egui::DragValue::new(n).range(1..=40).suffix(" lines"));
-                }
-            });
-            row(ui, "As pills", pal, |ui| ui.checkbox(&mut common.chips, "each part between | is a pill"));
-            heading(ui, "Look", pal);
-            ed.style(ui, style, id.with("style"));
-            row(ui, "Box behind", pal, |ui| {
-                widgets::opt_brush(ui, background, ed.palette.surface.with_alpha(200), ed.palette, pal)
-            });
-            if background.is_some() || common.chips {
-                row(ui, "Padding", pal, |ui| {
-                    let mut p = common.padding.as_ref().map_or([0.0; 2], |s| [s.left.get(), s.top.get()]);
-                    if widgets::pct2(ui, &mut p, 0.0..=0.2) {
-                        common.padding = Some(Sides::symmetric(p[0], p[1]));
-                    }
-                });
-                row(ui, "Corners", pal, |ui| widgets::opt_corners(ui, &mut common.corner_radius, 0.01, 0.0..=0.2, pal));
-            }
-        }
         Element::Rect { common, color: paint, border_color, border_width, fill, track, .. } => {
             heading(ui, "Shape", pal);
             if let Brush::Solid(c) = paint {
@@ -1063,9 +1025,14 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             ed.style(ui, style, id.with("style"));
         }
-        // `show` returns before the settings for a part it can't read, and the desktop-only
-        // kinds never reach a controller view (they load as unknown parts there).
-        Element::Unknown { .. } | Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
+        // `show` returns before the settings for a part it can't read, draws the kinds of
+        // `DRAWN_FROM_ROWS` from the descriptor, and the desktop-only kinds never reach a
+        // controller view (they load as unknown parts there).
+        Element::Unknown { .. }
+        | Element::Text { .. }
+        | Element::Box { .. }
+        | Element::Scroll { .. }
+        | Element::Slot { .. } => {}
     }
 }
 
@@ -1136,7 +1103,25 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     }
     let mut requests: Vec<(Asset, Slot, &'static str)> = vec![];
-    {
+    let kind = KINDS.iter().find(|k| k.key == el.kind() && DRAWN_FROM_ROWS.contains(&k.key));
+    let mut asked = None;
+    if let Some(kind) = kind {
+        if !nested {
+            ui.horizontal(|ui| {
+                if ui.small_button("Bring to front").clicked() {
+                    el.common_mut().z = z_front;
+                }
+                if ui.small_button("Send to back").clicked() {
+                    el.common_mut().z = z_back;
+                }
+            });
+        }
+        if patched {
+            changed_for(ui, &d.layer, st, pal);
+        }
+        unread_keys(ui, &mut el, pal);
+        asked = settings(ui, d, kind, &p, &values, &fonts, &palette, pal);
+    } else {
         let mut ed = Ed {
             pal,
             palette: &palette,
@@ -1146,7 +1131,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
             values: &values,
             files: vec![],
             view: d.view,
-            path: p.clone(),
         };
         row(ui, "Name", pal, |ui| {
             let mut n = el.common().name.clone();
@@ -1168,13 +1152,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
             });
         }
         if patched {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("● Changed for {}", super::preview::layer_label(&d.layer, st)))
-                        .size(12.0)
-                        .color(pal.accent),
-                );
-            });
+            changed_for(ui, &d.layer, st, pal);
         }
         unread_keys(ui, &mut el, pal);
         kind_settings(ui, &mut ed, &mut el, id);
@@ -1240,6 +1218,15 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     }
     raw_pane(ui, d, &shown, pal);
+    if let Some(asked) = asked {
+        if let Some((nest, i)) = asked.select {
+            d.sel = Some(p.child(nest, i));
+        }
+        if let Some(doc) = d.doc.as_mut() {
+            apply(doc, &d.layer, d.view, &p, asked.edits, &mut d.banner);
+        }
+        requests.extend(asked.files);
+    }
     if el != shown
         && widgets::user_acted(&ctx)
         && let Some(doc) = d.doc.as_mut()
@@ -1252,6 +1239,103 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     let _ = ElPath::top;
     let _ = Nest::Children;
+}
+
+/// The kinds whose settings are drawn from the descriptor's rows.
+const DRAWN_FROM_ROWS: &[&str] = &["text"];
+
+/// "● Changed for <layer>": the layer being edited changes this element.
+fn changed_for(ui: &mut Ui, layer: &Layer, st: &AppState, pal: &Pal) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("● Changed for {}", super::preview::layer_label(layer, st)))
+                .size(12.0)
+                .color(pal.accent),
+        );
+    });
+}
+
+/// The settings of the element at `p`, drawn from the rows of its `kind`, and what they asked
+/// for.
+#[allow(clippy::too_many_arguments)]
+fn settings(
+    ui: &mut Ui,
+    d: &mut CreatorDlg,
+    kind: &'static Kind,
+    p: &ElPath,
+    values: &HashMap<&'static str, String>,
+    fonts: &[String],
+    palette: &Palette,
+    pal: &Pal,
+) -> Option<Asked> {
+    let doc = d.doc.as_ref()?;
+    let shown = layers::Shown {
+        variant: d.pv.variant.clone(),
+        aspect: doc.file.aspect_key(d.pv.shape.ratio()).map(str::to_string),
+        console: None,
+        scheme: d.pv.scheme.clone(),
+    };
+    let place = Place { parent: parent(&doc.file, d.view, p), desktop: false, base: d.layer == Layer::Base };
+    let tables = d.insp.tables(doc, d.view, p, &d.layer, &shown)?;
+    let mut panel = Panel {
+        pal,
+        palette,
+        fonts,
+        values,
+        view: d.view,
+        base: units::Base::new(place.parent, place.desktop, d.pv.shape.ratio()),
+        reading: d.insp.reading,
+        bind: &mut d.bind,
+        pick: &mut d.bind_pick,
+        salt: Id::unique(("ls_creator_insp", d.view, p)),
+        top: p.sub.is_empty(),
+        unfold: false,
+        edits: vec![],
+        files: vec![],
+        select: None,
+        drawn: vec![],
+    };
+    row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
+    Some(panel.asked())
+}
+
+/// What holds the element at `p`.
+fn parent(file: &ThemeFile, view: ViewKind, p: &ElPath) -> Parent {
+    let els = file.view(view).map_or(&[][..], |v| v.elements.as_slice());
+    match p.sub.last() {
+        None => Parent::Screen,
+        Some((Nest::Items, _)) => Parent::Item,
+        Some((Nest::Children, _)) => match p.parent().and_then(|up| ops::get(els, &up)) {
+            Some(Element::Stack { .. }) => Parent::Stack,
+            _ => Parent::Box,
+        },
+    }
+}
+
+/// Make the changes the settings asked for in one frame, as one undo step.
+fn apply(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, edits: Vec<Edit>, banner: &mut Option<Banner>) {
+    let Some(first) = edits.first() else { return };
+    let note = ops::keys::note_key(&doc.file, view, p, &first.key);
+    let (mut lost, mut refused) = (vec![], None);
+    doc.change_key(&note, first.gesture, "Change a setting", |f| {
+        for e in edits {
+            match ops::keys::set_key(f, layer, view, p, &e.key, e.value) {
+                Ok(l) => lost.extend(l),
+                Err(r) => refused = Some(r.0),
+            }
+        }
+    });
+    if let Some(text) = refused {
+        *banner = Some(Banner { text, error: true });
+    } else if !lost.is_empty() {
+        *banner = Some(Banner {
+            text: format!(
+                "Only the theme itself can take away {} — switch “Changes go to” to “The whole theme” for that.",
+                lost.join(", ")
+            ),
+            error: true,
+        });
+    }
 }
 
 /// The keys of this element that couldn't be read: their value and why, kept as they are until
@@ -1461,3 +1545,6 @@ pub fn parse_element(t: &str) -> Result<Element, String> {
     }
     Ok(e)
 }
+
+#[cfg(test)]
+mod tests;

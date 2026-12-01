@@ -3,7 +3,6 @@
 //! desktop window's parts, in points. The panel shows a share in pixels at the preview's
 //! screen size, or as the share itself, whichever the author picked; only the share is ever
 //! written.
-#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel doesn't show units yet"))]
 
 use super::super::fields::{Axis, Parent, Unit};
 use super::super::geom::tidy;
@@ -42,6 +41,7 @@ impl Base {
 pub enum Reading {
     #[default]
     Pixels,
+    #[cfg_attr(not(test), expect(dead_code, reason = "the reading can't be switched to shares yet"))]
     Shares,
 }
 

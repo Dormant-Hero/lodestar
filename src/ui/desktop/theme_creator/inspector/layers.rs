@@ -2,7 +2,6 @@
 //! screen shape and the console look the preview shows each lay a patch over it, in that
 //! order, and a key that names a palette entry takes the colour scheme's value for that entry
 //! when the scheme shown sets one. The last layer that sets a key is the one drawn.
-#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel doesn't mark its rows yet"))]
 
 use super::super::doc::Doc;
 use super::super::ops::{self, ElPath, Layer, Nest};
@@ -21,6 +20,7 @@ pub enum Source {
     /// A console look (an `overrides` key).
     Console(String),
     /// A colour scheme, through the palette entry a key names.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     Scheme(String),
 }
 
@@ -43,8 +43,10 @@ pub struct Tables {
     /// The theme's own table of the element, then the table each patch the preview lays on it
     /// holds for it, and whether that table came inside a list of parts the patch replaces
     /// whole (so a key it holds at the value below changes nothing).
+    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     layers: Vec<(Source, Table, bool)>,
     /// The scheme shown, and the palette entries it sets.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     scheme: Option<(String, Table)>,
 }
 
@@ -89,6 +91,7 @@ impl Tables {
 
     /// Every layer that sets the key at `path` (`style.font_size`), with the value it gives,
     /// in the order they are laid: the last one is drawn. Empty when nothing sets it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     pub fn sources(&self, path: &str) -> Vec<(Source, Value)> {
         let mut out: Vec<(Source, Value)> = Vec::new();
         for (source, table, whole) in &self.layers {
@@ -139,6 +142,8 @@ pub fn value_at<'a>(t: &'a Table, path: &str) -> Option<&'a Value> {
 pub struct Memory {
     /// The selection's tables and the state they were worked out for.
     tables: Option<(Key, Arc<Tables>)>,
+    /// How lengths read: in pixels or as shares.
+    pub reading: super::units::Reading,
 }
 
 /// A state of a theme and a selection: the document and its revision, the view, the element,

@@ -140,7 +140,7 @@ pub(super) const ARM_PATHS: &[(&str, &[&str], &[&str])] = &[
 ];
 
 /// Every key path the hand-written panel wrote for `kind`.
-pub(super) fn arm_paths(kind: &str) -> Vec<String> {
+pub(in crate::ui::desktop::theme_creator) fn arm_paths(kind: &str) -> Vec<String> {
     let Some((_, own, styles)) = ARM_PATHS.iter().find(|(k, _, _)| *k == kind) else { return Vec::new() };
     let list = matches!(kind, "carousel" | "grid" | "rows");
     own.iter()

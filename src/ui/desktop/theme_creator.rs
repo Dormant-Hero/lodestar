@@ -179,6 +179,9 @@ pub(crate) struct CreatorDlg {
     pub bind_pick: Option<(egui::Id, String)>,
     pub export: Option<pages::ExportDlg>,
     pub raw: inspector::RawPane,
+    /// What the settings panel remembers while the window is open: open groups, All settings per kind,
+    /// the search and what it hid, the pixel reading, the selection's tables.
+    pub insp: inspector::Memory,
     pub file_text: Option<(u64, String, Option<String>)>,
     pub consoles: pages::ConsolesPage,
     /// Testing hooks (`theme-creator:…`): open the values picker / export on the first frame.
@@ -218,6 +221,7 @@ impl CreatorDlg {
             bind_pick: None,
             export: None,
             raw: Default::default(),
+            insp: Default::default(),
             file_text: None,
             consoles: Default::default(),
             debug_bind: false,

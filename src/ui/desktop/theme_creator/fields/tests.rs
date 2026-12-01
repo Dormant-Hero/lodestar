@@ -4,7 +4,7 @@ use crate::theme::notes::NoteKind;
 use crate::theme::*;
 
 mod applies;
-mod arms;
+pub(in crate::ui::desktop::theme_creator) mod arms;
 mod main;
 mod measure;
 mod model;

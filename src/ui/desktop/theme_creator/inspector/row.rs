@@ -1,10 +1,9 @@
 //! One setting row: a gutter for the layer mark, the label (left-aligned, one line, its help on
 //! hover), the control, the unit and a gutter for the reset arrow. A row whose key is unset is
 //! drawn dim, showing what is in force. A table folds open under its row as rows of its own.
-#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel isn't drawn from these rows yet"))]
 
 use super::super::fields::{
-    Applies, Form, Group, INDENT, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict, Widget,
+    Applies, Form, Ghost, Group, INDENT, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict, Widget,
 };
 use super::super::widgets::{heading, note};
 use super::controls::{self, Panel};
@@ -120,7 +119,7 @@ fn one(
                 if ui.small_button(format!("{chevron} {words}")).clicked() {
                     ui.data_mut(|d| d.insert_temp(open_id, !open));
                 }
-            } else if value.is_none() && ghost.is_none() && !controls::takes_text(&row.widget) {
+            } else if value.is_none() && matches!(row.ghost, Ghost::Absent(_)) && !controls::takes_text(&row.widget) {
                 switch_on(ui, p, row, key);
             } else {
                 controls::control(ui, p, row, key, shown);
@@ -207,7 +206,7 @@ fn unit(ui: &mut Ui, p: &Panel, unit: Unit) {
 
 /// A key whose being unset means "none": the word, and ＋ to set it.
 fn switch_on(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str) {
-    if let super::super::fields::Ghost::Absent(word) = row.ghost {
+    if let Ghost::Absent(word) = row.ghost {
         ui.label(RichText::new(word).size(12.0).color(p.pal.dim));
     }
     let id = p.id(key);

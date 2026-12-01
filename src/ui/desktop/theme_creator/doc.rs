@@ -89,7 +89,6 @@ impl Doc {
     /// of typing in a field, one click. A gesture's changes to one key are one undo step. A
     /// value of that key that opening the theme held to its range is forgotten, since what the
     /// key holds now was set here.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the settings panel doesn't set keys by path yet"))]
     pub fn change_key(&mut self, note_key: &str, gesture: u64, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {
         let within =
             |k: &str| k.strip_prefix(note_key).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']));

@@ -2,7 +2,6 @@
 //! never changes the theme itself: it asks for an `Edit` of its key, and only when the user
 //! acted this frame, so a control that rounds or clamps a value on its own can't change a
 //! theme nobody touched.
-#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel isn't drawn from these controls yet"))]
 
 use super::super::super::Pal;
 use super::super::bindings::Use;
@@ -91,7 +90,18 @@ fn gesture(ui: &Ui, id: Id) -> u64 {
     })
 }
 
+/// What the controls of one element asked for in a frame.
+pub struct Asked {
+    pub edits: Vec<Edit>,
+    pub files: Vec<(Asset, Slot, &'static str)>,
+    pub select: Option<(Nest, usize)>,
+}
+
 impl Panel<'_> {
+    pub fn asked(self) -> Asked {
+        Asked { edits: self.edits, files: self.files, select: self.select }
+    }
+
     /// Ask for `key` to take `value`, when the user acted.
     pub fn emit(&mut self, ui: &Ui, id: Id, key: &str, value: Option<Value>) {
         if acted(ui.ctx()) {
@@ -716,4 +726,4 @@ fn children(ui: &mut Ui, p: &mut Panel, key: &str, v: Option<&Value>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

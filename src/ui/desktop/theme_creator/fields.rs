@@ -616,4 +616,4 @@ pub fn rows_for_file() -> &'static [Row] {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
