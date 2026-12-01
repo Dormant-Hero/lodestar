@@ -67,8 +67,8 @@ fn each_games_element(theme: &ThemeFile, f: &mut impl FnMut(&Element)) {
 
 /// First letter used for letter jumps ('#' for digits/symbols).
 pub(super) fn letter_of(g: &Game) -> char {
-    match g.sort_name.chars().next() {
-        Some(c) if c.is_alphabetic() => c.to_uppercase().next().unwrap_or(c),
+    match crate::names::first_letter(&g.sort_name) {
+        Some(c) if c.is_alphabetic() => c,
         _ => '#',
     }
 }

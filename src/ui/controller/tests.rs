@@ -130,6 +130,10 @@ fn letter_jumps() {
     assert_eq!(jump_letter(&games, &list, 4, false), 3);
     assert_eq!(jump_letter(&games, &list, 2, false), 1);
     assert_eq!(jump_letter(&games, &list, 1, false), 0);
+    // An accented first letter belongs to its base letter.
+    let games = vec![g(1, "Elden Ring"), g(2, "Élan Vital"), g(3, "Ōkami")];
+    assert_eq!(letter_of(&games[1]), 'E');
+    assert_eq!(jump_letter(&games, &[1, 0, 2], 0, true), 2);
 }
 
 fn lib_of(games: &[(i64, &str)]) -> Library {

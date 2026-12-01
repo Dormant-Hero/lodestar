@@ -5,6 +5,7 @@
 
 use crate::config::SortBy;
 use crate::model::*;
+use crate::names::cmp_names;
 use crate::search;
 use std::collections::HashMap;
 
@@ -228,6 +229,7 @@ impl Library {
     pub fn sort(&self, v: &mut [usize], by: SortBy, descending: bool) {
         let g = &self.games;
         let name = |i: &usize| g[*i].sort_name.as_str();
+        let by_name = |a: &usize, b: &usize| cmp_names(name(a), name(b));
         // Games without the value (no size, no score …): at the end in both directions.
         let mut missing: Option<fn(&Game) -> bool> = None;
         if by == SortBy::Achievements {
@@ -235,50 +237,53 @@ impl Library {
             return;
         }
         match by {
-            SortBy::Name => v.sort_by(|a, b| name(a).cmp(name(b))),
+            SortBy::Name => v.sort_by(by_name),
             SortBy::LastPlayed => v.sort_by(|a, b| {
-                g[*b].last_played.unwrap_or(0).cmp(&g[*a].last_played.unwrap_or(0)).then(name(a).cmp(name(b)))
+                g[*b].last_played.unwrap_or(0).cmp(&g[*a].last_played.unwrap_or(0)).then_with(|| by_name(a, b))
             }),
             SortBy::Playtime => {
-                v.sort_by(|a, b| g[*b].playtime_secs.cmp(&g[*a].playtime_secs).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| g[*b].playtime_secs.cmp(&g[*a].playtime_secs).then_with(|| by_name(a, b)))
             }
-            SortBy::PlayCount => v.sort_by(|a, b| g[*b].play_count.cmp(&g[*a].play_count).then(name(a).cmp(name(b)))),
-            SortBy::Added => v.sort_by(|a, b| g[*b].added.cmp(&g[*a].added).then(name(a).cmp(name(b)))),
+            SortBy::PlayCount => v.sort_by(|a, b| g[*b].play_count.cmp(&g[*a].play_count).then_with(|| by_name(a, b))),
+            SortBy::Added => v.sort_by(|a, b| g[*b].added.cmp(&g[*a].added).then_with(|| by_name(a, b))),
             SortBy::Modified => {
                 let m = |i: &usize| g[*i].modified.unwrap_or(g[*i].added);
-                v.sort_by(|a, b| m(b).cmp(&m(a)).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| m(b).cmp(&m(a)).then_with(|| by_name(a, b)))
             }
             SortBy::ReleaseYear => {
                 missing = Some(|g| release_key(g).is_none());
-                v.sort_by(|a, b| release_key(&g[*b]).cmp(&release_key(&g[*a])).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| release_key(&g[*b]).cmp(&release_key(&g[*a])).then_with(|| by_name(a, b)))
             }
-            SortBy::Source => v.sort_by(|a, b| g[*a].source.cmp(&g[*b].source).then(name(a).cmp(name(b)))),
+            SortBy::Source => v.sort_by(|a, b| g[*a].source.cmp(&g[*b].source).then_with(|| by_name(a, b))),
             SortBy::InstallSize => {
                 missing = Some(|g| g.size_bytes.is_none());
-                v.sort_by(|a, b| g[*b].size_bytes.cmp(&g[*a].size_bytes).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| g[*b].size_bytes.cmp(&g[*a].size_bytes).then_with(|| by_name(a, b)))
             }
             SortBy::UserScore => {
                 missing = Some(|g| g.edits.user_score.is_none());
-                v.sort_by(|a, b| g[*b].edits.user_score.cmp(&g[*a].edits.user_score).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| g[*b].edits.user_score.cmp(&g[*a].edits.user_score).then_with(|| by_name(a, b)))
             }
             SortBy::Completion => {
                 missing = Some(|g| g.completion().is_none());
                 let rank = |i: &usize| completion_rank(g[*i].completion());
-                v.sort_by(|a, b| rank(a).cmp(&rank(b)).then(name(a).cmp(name(b))))
+                v.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| by_name(a, b)))
             }
             SortBy::InstallFolder => {
                 missing = Some(|g| g.install_dir.is_none());
+                // Stable: games in the same folder stay in name order.
+                v.sort_by(by_name);
                 v.sort_by_cached_key(|&i| {
                     let p = g[i].install_dir.as_deref().map(|p| p.to_string_lossy().to_lowercase());
-                    (p.is_none(), p, g[i].sort_name.clone())
+                    (p.is_none(), p)
                 })
             }
             SortBy::Achievements => {}
             SortBy::RomPath => {
                 missing = Some(|g| g.emu.is_none());
+                v.sort_by(by_name);
                 v.sort_by_cached_key(|&i| {
                     let p = g[i].emu.as_ref().map(|e| e.rom.to_string_lossy().to_lowercase());
-                    (p.is_none(), p, g[i].sort_name.clone())
+                    (p.is_none(), p)
                 })
             }
         }
@@ -300,10 +305,10 @@ impl Library {
             (Some((ua, ta)), Some((ub, tb))) => (ub as u64 * ta as u64)
                 .cmp(&(ua as u64 * tb as u64))
                 .then(ub.cmp(&ua))
-                .then(g[a].sort_name.cmp(&g[b].sort_name)),
+                .then_with(|| cmp_names(&g[a].sort_name, &g[b].sort_name)),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => g[a].sort_name.cmp(&g[b].sort_name),
+            (None, None) => cmp_names(&g[a].sort_name, &g[b].sort_name),
         });
         if descending {
             v.reverse();
@@ -889,6 +894,16 @@ mod tests {
         assert!(!l.collections().iter().any(|c| c.kind == CollectionKind::Source(Source::Steam)));
         let all = Collection { kind: CollectionKind::All, name: String::new() };
         assert_eq!(l.collection_games(&all).len(), 2);
+    }
+
+    /// Accented names sort with their base letter (sort keys keep the accents).
+    #[test]
+    fn accented_names_sort_among_their_letter() {
+        let (_db, l) = lib(&["Yakuza 0", "Ōkami HD", "Outer Wilds", "Élan Vital", "Elden Ring", "Okami"]);
+        let mut v: Vec<usize> = (0..l.games.len()).collect();
+        l.sort(&mut v, SortBy::Name, false);
+        let names: Vec<&str> = v.iter().map(|&i| l.games[i].name.as_str()).collect();
+        assert_eq!(names, ["Élan Vital", "Elden Ring", "Okami", "Ōkami HD", "Outer Wilds", "Yakuza 0"]);
     }
 
     /// A search narrows the games; it doesn't replace the chosen sort with its own ranking.

@@ -244,8 +244,8 @@ impl<'a> Binder<'a> {
                 }
             }
             "game.letter" => {
-                if let Some(c) = g.and_then(|g| g.sort_name.chars().next()) {
-                    out.extend(c.to_uppercase());
+                if let Some(c) = g.and_then(|g| crate::names::first_letter(&g.sort_name)) {
+                    out.push(c);
                 }
             }
             _ => self.game_label_value(key, out),
