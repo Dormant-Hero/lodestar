@@ -317,7 +317,7 @@ pub(crate) fn poll_background(st: &mut AppState, t: &mut Themes) -> bool {
         }
         match r {
             Ok(rep) => {
-                let page = if rep.controller { "Controller themes" } else { "Desktop themes" };
+                let page = if rep.controller { Page::Controller } else { Page::Desktop }.title();
                 st.notify_long(format!("Theme “{}” is ready — use it in Add-ons → {page}", rep.name));
             }
             Err(e) => st.notify_error(format!("Theme install failed: {e}")),
@@ -399,6 +399,14 @@ impl Page {
             Page::Controller => Part::Controller,
         }
     }
+
+    /// The page's name in Add-ons.
+    fn title(self) -> &'static str {
+        match self {
+            Page::Desktop => "Desktop themes",
+            Page::Controller => "Controller themes",
+        }
+    }
 }
 
 /// The themes a page lists: those made for its mode, and the one the mode uses now even when
@@ -420,12 +428,10 @@ fn report_in_use(st: &AppState, rep: &Report) -> bool {
 }
 
 /// Where the install report says a theme is listed: on the page of each part it has.
-fn listed_under(parts: Parts) -> &'static str {
-    match (parts.desktop, parts.controller) {
-        (true, true) => "It's listed under Desktop themes and Controller themes.",
-        (false, true) => "It's listed under Controller themes.",
-        _ => "It's listed under Desktop themes.",
-    }
+fn listed_under(parts: Parts) -> String {
+    let pages: Vec<&str> =
+        [Page::Desktop, Page::Controller].into_iter().filter(|p| parts.has(p.part())).map(Page::title).collect();
+    format!("It's listed under {}.", pages.join(" and "))
 }
 
 /// What a theme covers, when that says more than the page it is on: "Desktop and controller",
@@ -907,7 +913,7 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
                 ui.add_space(12.0);
                 let parts = st.themes.list().iter().find(|i| i.key == rep.key).map(Parts::of);
                 let parts = parts.unwrap_or(Parts { desktop: !rep.controller, controller: rep.controller });
-                hint_text(ui, listed_under(parts), pal);
+                hint_text(ui, &listed_under(parts), pal);
                 let in_use = report_in_use(st, rep);
                 let label = match (in_use, rep.controller) {
                     (true, _) => "In use",
