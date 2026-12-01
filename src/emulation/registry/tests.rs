@@ -1342,7 +1342,8 @@ fn a_rom_folder_outside_home_is_given_to_steams_runtime() {
 }
 
 /// Settings names an emulator's own folders from what the last scan remembered, read when the
-/// emulators are looked for: a start without a scan still shows them.
+/// emulators are looked for (`look`, what `refresh` publishes): a start without a scan still
+/// shows them.
 #[test]
 fn labels_of_remembered_folders_are_known_without_a_scan() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1355,7 +1356,9 @@ fn labels_of_remembered_folders_are_known_without_a_scan() {
     write_file(&tmp.path().join("data/emulation/roots.json"), remembered.to_string());
     let mut ctx = crate::scan::desktop::test_support::ctx(&home);
     ctx.data_dir = tmp.path().join("data");
+    ctx.emulation.emulator_dirs_checked = true;
     assert_eq!(root_label(&folder), None);
-    note_remembered_roots(&ctx);
+    let (reg, _) = look(&ctx);
+    assert!(reg.emulators.is_empty(), "nothing looked for on this machine");
     assert_eq!(root_label(&folder).as_deref(), Some(label));
 }
