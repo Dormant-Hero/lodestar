@@ -42,7 +42,7 @@ pub(super) fn actions_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
     let mut pick: Option<(PickFor, PickKind)> = None;
     let cx = CardCtx { n, picking: d.picker.is_some(), emu: d.emu.clone(), id: d.id };
     for (i, a) in d.actions.iter_mut().enumerate() {
-        let preview = d.previews.get(i).and_then(|p| p.as_ref()).map(|(_, p)| p);
+        let preview = d.previews.get(i).and_then(|p| p.as_ref());
         let out = action_card(ui, st, &cx, i, a, preview, pal);
         if let Some(o) = out.op {
             op = Some((i, o));
@@ -150,7 +150,7 @@ fn action_card(
     cx: &CardCtx,
     i: usize,
     a: &mut GameAction,
-    preview: Option<&Result<String, String>>,
+    preview: Option<&ActionPreview>,
     pal: &Pal,
 ) -> CardOut {
     let mut out = CardOut::default();
@@ -191,12 +191,19 @@ fn action_card(
             } else {
                 path_row(ui, i, a, cx, pal, &mut out.pick);
             }
+            // "Open a file" on a program: say it runs (xdg-open would refuse or ask).
+            if preview.is_some_and(|p| p.runs_program) {
+                ui.horizontal(|ui| {
+                    ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                    hint_text(ui, "This is a program: Lodestar runs it.", pal);
+                });
+            }
             if a.kind == ActionKind::Command {
                 command_rows(ui, i, a, cx.picking, pal, &mut out.pick);
             }
             if let Some(p) = preview {
                 form_row(ui, "Will run", pal, |ui, _| {
-                    let (text, col) = match p {
+                    let (text, col) = match &p.will_run {
                         Ok(t) => (t.as_str(), mix(pal.text, pal.dim, 0.35)),
                         Err(e) => (e.as_str(), pal.danger),
                     };

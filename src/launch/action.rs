@@ -121,6 +121,16 @@ pub(super) fn program_behind(target: &str, host: &Host) -> anyhow::Result<Option
     }
 }
 
+/// Does this "Open a file" or link action point at a program Lodestar runs instead of opening
+/// (the action editor's hint)? Reads the file's first bytes: call it when the action changes.
+pub fn opens_a_program(game: &Game, a: &GameAction) -> bool {
+    if !matches!(a.kind, ActionKind::File | ActionKind::Url) {
+        return false;
+    }
+    let target = ActionVars::of(game).expand(a.path.trim(), &mut vec![]);
+    local_file(&target, host()).is_some_and(|p| matches!(crate::addgame::program_at(&p), Some((_, true))))
+}
+
 /// A user-defined action: Command (program + shell-like args, the game's launch options applied
 /// around it), Url (system handler) or File (default application). A File or local Url target
 /// that is a program runs as a Command would.

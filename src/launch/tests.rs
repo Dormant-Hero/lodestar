@@ -1260,6 +1260,26 @@ fn a_game_launched_through_a_file_link_to_a_program_runs_it() {
 }
 
 #[test]
+fn the_action_editor_is_told_which_files_are_programs() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    fake_appimage(&dir.join("Game.AppImage"), true);
+    fake_appimage(&dir.join("Fresh.AppImage"), false);
+    crate::test_support::write_file(&dir.join("Manual.pdf"), b"%PDF-1.7\n");
+    let mut g = game(None, None);
+    g.install_dir = Some(dir.clone());
+    let file = |p: &str| action(ActionKind::File, p, "");
+    assert!(opens_a_program(&g, &file("{InstallDir}/Game.AppImage")));
+    let link = format!("file://{}", dir.join("Game.AppImage").to_string_lossy().replace(' ', "%20"));
+    assert!(opens_a_program(&g, &action(ActionKind::Url, &link, "")));
+    // Not a program to run: a document, a program not allowed to run yet (its error says so),
+    // and Program actions (nothing to point out).
+    assert!(!opens_a_program(&g, &file("{InstallDir}/Manual.pdf")));
+    assert!(!opens_a_program(&g, &file("{InstallDir}/Fresh.AppImage")));
+    assert!(!opens_a_program(&g, &action(ActionKind::Command, "{InstallDir}/Game.AppImage", "")));
+}
+
+#[test]
 fn open_a_file_on_a_windows_program_runs_it_with_proton() {
     let t = tempfile::tempdir().unwrap();
     let pfx = t.path().join("pfx");
