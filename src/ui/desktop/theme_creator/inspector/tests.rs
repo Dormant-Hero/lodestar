@@ -464,3 +464,28 @@ fn a_number_typed_past_its_range_says_what_is_used_instead() {
     assert_eq!((flash.key.as_str(), flash.words.as_deref()), ("visible_items", Some("The most is 50, so 50 is used.")));
     assert!(apply(doc, &Layer::Base, ViewKind::Games, &ElPath::top(0), edit(12), &mut banner).is_none());
 }
+
+#[test]
+fn a_wheel_turn_over_the_settings_scrolls_them_all_at_once() {
+    let ctx = egui::Context::default();
+    let panel = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(360.0, 700.0));
+    let turn = |at: egui::Pos2| {
+        let events = vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out = (None, egui::Vec2::ONE);
+        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            out = (wheel(ui.ctx(), panel), ui.input(|i| i.smooth_scroll_delta));
+        });
+        out
+    };
+    assert_eq!(turn(egui::pos2(200.0, 300.0)), (Some(-200.0), egui::Vec2::ZERO), "all of it, in this frame");
+    assert_eq!(turn(egui::pos2(20.0, 300.0)).0, None, "a turn over the preview is the preview's");
+}

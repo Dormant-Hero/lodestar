@@ -108,10 +108,17 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     let foot = (FOOT + ui.spacing().item_spacing.y) * feet as f32;
     let gap = ui.spacing().item_spacing.y;
     let rest = (height - header::height(head.layer.is_some()) - gap - foot).max(0.0);
-    let mut area =
-        egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]);
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("ls_creator_inspector")
+        .max_height(rest)
+        .auto_shrink([false, false])
+        .animated(false)
+        .scroll_source(egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() });
+    let over = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), rest));
     if let Some(y) = d.insp.scroll_back(searching) {
         area = area.vertical_scroll_offset(y);
+    } else if let Some(dy) = wheel(&ctx, over) {
+        area = area.vertical_scroll_offset((d.insp.scroll - dy).max(0.0));
     }
     let out = area.show(ui, |ui| {
         ui.set_width(WIDE_WIDTH);
@@ -128,6 +135,31 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     }
     header_asked(&ctx, d, asked);
     take_paste(&ctx, d);
+}
+
+/// How far the mouse wheel turned over `over` this frame, in points (down is negative). The
+/// settings move by all of it at once rather than gliding, so a click straight after a turn
+/// lands on what the pointer is over; the turn isn't passed on to the scroll the panel is in.
+fn wheel(ctx: &egui::Context, over: egui::Rect) -> Option<f32> {
+    if !ctx.pointer_hover_pos().is_some_and(|at| over.contains(at)) {
+        return None;
+    }
+    let line = ctx.options(|o| o.input_options.line_scroll_speed);
+    let dy: f32 = ctx.input_mut(|i| {
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.command => Some(match unit {
+                    egui::MouseWheelUnit::Point => delta.y,
+                    egui::MouseWheelUnit::Line => delta.y * line,
+                    egui::MouseWheelUnit::Page => delta.y * over.height(),
+                }),
+                _ => None,
+            })
+            .sum()
+    });
+    (dy != 0.0).then_some(dy)
 }
 
 /// The foot's height while searching.
