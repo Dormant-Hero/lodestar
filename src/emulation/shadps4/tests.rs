@@ -367,4 +367,13 @@ fn a_plain_launcher_keeps_its_versions_in_the_usual_folder() {
         data_dir(&emulator(InstallKind::AppImage { path: ai }), home),
         side.join(".local/share/shadPS4QtLauncher")
     );
+    // An AppImage found in PATH under a plain name is still an AppImage: its runtime gives it
+    // the `.home`, so the versions are there and start with that HOME.
+    let bare = home.join("bin/shadPS4QtLauncher");
+    write_file(&bare, &b"\x7fELF\x02\x01\x01\0AI\x02\0\0\0\0\0rest"[..]);
+    let bare_side = home.join("bin/shadPS4QtLauncher.home");
+    let e = emulator(InstallKind::Binary { path: bare });
+    assert_eq!(data_dir(&e, home), bare_side.join(".local/share/shadPS4QtLauncher"));
+    let l = launcher_for(&e, home).expect("a launcher by its name");
+    assert_eq!(l.env, vec![("HOME".to_string(), bare_side.to_string_lossy().into_owned())]);
 }

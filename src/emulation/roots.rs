@@ -92,16 +92,19 @@ pub fn base(emu: &Emulator, home: &Path) -> Base {
         InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let exe_dir = path.parent().map(Path::to_path_buf);
             // Only the AppImage runtime moves HOME / XDG_CONFIG_HOME to these folders: a plain
-            // program next to a leftover `<name>.home` still uses the usual ones.
-            let appimage = matches!(emu.kind, InstallKind::AppImage { .. });
+            // program next to a leftover `<name>.home` still uses the usual ones. An AppImage found
+            // in PATH or picked under another name is a plain program by kind, so the file decides.
             let side_home = beside(path, ".home");
             let side_cfg = beside(path, ".config");
-            let (h, mut how) = if appimage && side_home.is_dir() {
+            let (home_dir, cfg_dir) = (side_home.is_dir(), side_cfg.is_dir());
+            let appimage = (home_dir || cfg_dir)
+                && (matches!(emu.kind, InstallKind::AppImage { .. }) || super::detect::is_appimage_file(path));
+            let (h, mut how) = if appimage && home_dir {
                 (side_home, Where::AppImageHome)
             } else {
                 (home.to_path_buf(), Where::Usual)
             };
-            let config = if appimage && side_cfg.is_dir() {
+            let config = if appimage && cfg_dir {
                 how = Where::AppImageHome;
                 side_cfg
             } else {

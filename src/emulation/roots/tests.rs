@@ -187,6 +187,17 @@ fn appimage_home_and_config_folders_are_the_emulators_folders() {
     write_file(&PathBuf::from(format!("{}.home", prog.display())).join(".config/PCSX2/bios/usa.bin"), fake_ps2(b'A'));
     let b = emu("pcsx2", "pcsx2", InstallKind::Binary { path: prog });
     assert_eq!(user_dir(&b, &home).unwrap(), UserDir { path: home.join(".config/PCSX2"), how: Where::Usual });
+    // An AppImage without the .AppImage name (found in PATH, or picked with Locate…) is a plain
+    // program by kind, yet its runtime still moves HOME to its own folder.
+    let bare = home.join("bin/pcsx2");
+    write_exe(&bare, APPIMAGE);
+    let bare_side = PathBuf::from(format!("{}.home", bare.display()));
+    write_file(&bare_side.join(".config/PCSX2/bios/usa.bin"), fake_ps2(b'A'));
+    let k = emu("pcsx2", "pcsx2", InstallKind::Binary { path: bare });
+    assert_eq!(
+        user_dir(&k, &home).unwrap(),
+        UserDir { path: bare_side.join(".config/PCSX2"), how: Where::AppImageHome }
+    );
 }
 
 #[test]

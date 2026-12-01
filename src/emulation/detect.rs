@@ -484,7 +484,7 @@ pub fn dirs_to_migrate(cfg: &EmulationConfig, roots: &ProbeRoots) -> Vec<PathBuf
 }
 
 /// An AppImage by its content (ELF with the `AI\x02` mark), whatever its name.
-fn is_appimage_file(p: &Path) -> bool {
+pub(super) fn is_appimage_file(p: &Path) -> bool {
     use std::io::Read;
     let mut head = [0u8; 11];
     std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut head)).is_ok()
