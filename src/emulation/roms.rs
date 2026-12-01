@@ -142,7 +142,16 @@ pub fn rom_ref(g: &Game, base: &EmuRef, key: Option<&str>) -> Result<EmuRef, Str
     }
     let rom = expand(&entry.path, g.install_dir.as_deref());
     // Another file of the same console: none of the scanned file's identity applies.
-    Ok(EmuRef { rom, files: vec![], serial: None, crc: None, dat_name: None, region: None, ..base.clone() })
+    Ok(EmuRef {
+        rom,
+        files: vec![],
+        serial: None,
+        crc: None,
+        dat_name: None,
+        region: None,
+        category: None,
+        ..base.clone()
+    })
 }
 
 /// The default ROM's `EmuRef` (`base` when the list doesn't say otherwise).

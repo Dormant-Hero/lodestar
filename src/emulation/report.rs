@@ -16,10 +16,10 @@ struct Root {
     path: PathBuf,
     from: String,
     consoles: Vec<(PathBuf, Option<&'static Platform>, String)>,
-    /// A game the scan finds there and its serial, for the "will run" line (an emulator's own
-    /// folder; other folders are looked at when their console's lines are written, and get a
-    /// made-up example of the kind of file the emulator opens when they hold no game).
-    example: Option<(PathBuf, Option<String>)>,
+    /// A game the scan finds there, for the "will run" line (an emulator's own folder; other
+    /// folders are looked at when their console's lines are written, and get a made-up example
+    /// of the kind of file the emulator opens when they hold no game).
+    example: Option<EmuRef>,
 }
 
 fn subdirs(p: &Path) -> Vec<PathBuf> {
@@ -364,7 +364,7 @@ fn consoles_in(roots: &[Root]) -> Vec<&'static Platform> {
 fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: &[(&Root, &PathBuf)]) {
     let probe = dirs
         .iter()
-        .find_map(|(r, _)| r.example.as_ref().map(|(rom, _)| rom.clone()))
+        .find_map(|(r, _)| r.example.as_ref().map(|g| g.rom.clone()))
         .or_else(|| dirs.first().map(|(_, d)| d.join("game")))
         .unwrap_or_default();
     let Some((emu, prof)) = registry::choose(reg, p.id, &probe, None, None, None) else {
@@ -377,20 +377,20 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
         // A game found there starts as Play starts it (an installed PS Vita game by its title id).
         // A ROM folder's own example is looked up here (an emulator's folder has one already).
         let example = root.example.clone().or_else(|| crate::scan::emulation::games_in(d, p.id).into_iter().next());
-        let picked = example.as_ref().and_then(|(rom, serial)| {
-            let (emu, prof) = registry::choose(reg, p.id, rom, None, None, None)?;
-            Some((emu, prof, rom.clone(), serial.clone()))
+        let picked = example.and_then(|g| {
+            let (emu, prof) = registry::choose(reg, p.id, &g.rom, None, None, None)?;
+            Some((emu, prof, g))
         });
-        let (emu, prof, rom, serial) =
-            picked.unwrap_or_else(|| (emu.clone(), prof.clone(), example_rom(d, &prof, p), None));
+        let (emu, prof, game) = picked.unwrap_or_else(|| {
+            let rom = example_rom(d, &prof, p);
+            (emu.clone(), prof.clone(), EmuRef { rom, ..Default::default() })
+        });
         let e = EmuRef {
             platform: p.id.to_string(),
             folder: root.id.clone(),
-            rom,
             emulator: emu.id.clone(),
             profile: prof.id.clone(),
-            serial,
-            ..Default::default()
+            ..game
         };
         if emu.flatpak_id().is_some() {
             match registry::needs_filesystem(reg, &emu, &prof, &e) {
@@ -403,7 +403,7 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
                 }
             }
         }
-        if let Some(why) = registry::unplayable_ref(&e) {
+        if let Some(why) = registry::unplayable_ref(&e).or_else(|| registry::archive_problem(reg, &emu, &prof, &e)) {
             let _ = writeln!(out, "    can't start {}: {why}", e.rom.display());
         } else if let Some(spec) = registry::build_spec(reg, &emu, &prof, &e) {
             let _ = writeln!(out, "    will run: {}", shell_line(&spec));
@@ -664,6 +664,39 @@ mod tests {
         assert!(!out.contains("-r ''"), "{out}");
         assert!(out.contains(&format!("can't start {}", roms.join("PCSG00291").display())), "{out}");
         assert!(out.lines().any(|l| l.contains("will run: /usr/bin/Vita3K") && l.ends_with("-r PCSG00291")), "{out}");
+    }
+
+    /// A PS Vita archive with its update merged in, which Vita3K takes for an update: the line
+    /// says so instead of a command that does nothing.
+    #[test]
+    fn a_rom_folders_line_says_vita3k_takes_a_merged_archive_for_an_update() {
+        use crate::scan::emulation::tests::sfo;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let roms = home.join("Games/Vita");
+        let vpk = roms.join("Amagami.vpk");
+        std::fs::create_dir_all(&roms).unwrap();
+        let param = sfo(&[("TITLE", "Amagami"), ("TITLE_ID", "PCSG00291"), ("CATEGORY", "gp")]);
+        crate::emulation::zipread::tests::write_zip(
+            &vpk,
+            &[("eboot.bin", b"SCE", true), ("sce_sys/param.sfo", &param, true)],
+        );
+        let vita = platforms::by_id("sony_vita");
+        let roots = [Root {
+            id: "vita".into(),
+            path: roms.clone(),
+            from: String::new(),
+            consoles: vec![(roms.clone(), vita, ".".into())],
+            example: None,
+        }];
+        let vita3k = emu("vita3k", "vita3k", detect::InstallKind::Binary { path: "/usr/bin/Vita3K".into() });
+        let mut reg = reg_of(vec![vita3k]);
+        reg.home = home.clone();
+        let dirs: Vec<(&Root, &PathBuf)> = roots.iter().map(|r| (r, &r.consoles[0].0)).collect();
+        let mut out = String::new();
+        emulator_lines(&mut out, &reg, vita.unwrap(), &dirs);
+        assert!(out.contains(&format!("can't start {}: Vita3K takes this archive", vpk.display())), "{out}");
+        assert!(!out.contains("will run"), "{out}");
     }
 
     #[test]

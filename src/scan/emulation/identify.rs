@@ -46,8 +46,8 @@ pub struct Probe {
     /// The ROM's file name inside a zip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inner: Option<String>,
-    /// PARAM.SFO CATEGORY of a PS Vita archive's app (.vpk / .zip): "gd" a game, "gp" a game
-    /// with its update merged in (Vita3K installs that one but doesn't start it).
+    /// param.sfo CATEGORY of a PS Vita archive's app (.vpk / .zip): "gd" a game, "gp" an update
+    /// or a game with its update merged in, "ac" DLC.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
 }
@@ -281,10 +281,8 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
             }
         }
         "zip" | "vpk" => {
-            if let Some(v) = vita_archive_sfo(path) {
-                p.serial = v.get("TITLE_ID").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-                p.title = v.get("TITLE").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-                p.category = v.get("CATEGORY").map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty());
+            if let Some(v) = vita_archive_probe(path) {
+                (p.serial, p.title, p.category) = (v.serial, v.title, v.category);
             } else if ext == "zip"
                 && let Some((crc, inner)) = zip_crc(&f, size)
             {
@@ -736,11 +734,18 @@ pub fn sfo_is_vita(v: &HashMap<String, String>) -> bool {
         || v.get("TITLE_ID").is_some_and(|id| vita_id(id))
 }
 
-/// The title id of a PS Vita app archive (.vpk / .zip), from its param.sfo.
-pub fn vita_archive_title_id(path: &Path) -> Option<String> {
+/// What the param.sfo of a PS Vita app archive (.vpk / .zip) says: its title id, title and
+/// category. None: not an archive with a Vita app in it.
+pub fn vita_archive_probe(path: &Path) -> Option<Probe> {
     let ext = path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let v = vita_archive_sfo(path).filter(|_| vita_archive_ext(&ext))?;
-    v.get("TITLE_ID").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    let field = |k: &str| v.get(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    Some(Probe {
+        serial: field("TITLE_ID"),
+        title: field("TITLE"),
+        category: field("CATEGORY").map(|c| c.to_ascii_lowercase()),
+        ..Default::default()
+    })
 }
 
 /// Extensions of PS Vita app archives (Vita3K installs them).
@@ -752,8 +757,8 @@ fn vita_archive_ext(ext: &str) -> bool {
 const MAX_SFO: u64 = 64 << 10;
 
 /// The param.sfo of a PS Vita app archive (.vpk, or a .zip of a game folder: what Vita3K
-/// installs), its game's ("gd") first, as Vita3K starts that one after installing. None: no
-/// Vita app in it (another console's .zip).
+/// installs), its game's ("gd") first: an archive holding a game and its update is the game's.
+/// None: no Vita app in it (another console's .zip).
 fn vita_archive_sfo(path: &Path) -> Option<HashMap<String, String>> {
     let entries = crate::emulation::zipread::list_uncached(path)?;
     let mut apps = entries

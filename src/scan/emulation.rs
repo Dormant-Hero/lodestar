@@ -79,10 +79,10 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
 }
 
 /// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out
-/// (a game with its update merged in is a game): (what is launched, its serial), for
-/// `--emulation-report`'s examples. Hashes no ROM; a PS Vita archive's title id is read from
-/// its param.sfo (Play starts the game by it once Vita3K has installed it).
-pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
+/// (a game with its update merged in is a game): what is launched, its serial and category, for
+/// `--emulation-report`'s examples. Hashes no ROM; a PS Vita archive's title id and category are
+/// read from its param.sfo (they decide how Vita3K starts it).
+pub fn games_in(path: &Path, platform: &str) -> Vec<EmuRef> {
     let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
     let root = roots::configured("report", &folder);
     let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
@@ -92,11 +92,19 @@ pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
         .into_iter()
         .filter(|c| c.role.is_none() || merged_game(c))
         .map(|c| {
-            let serial = match c.probe.serial {
-                None if c.platform.id == "sony_vita" && !c.folder_game => identify::vita_archive_title_id(&c.rom),
-                s => s,
+            let probe = match c.probe.serial {
+                None if c.platform.id == "sony_vita" && !c.folder_game => {
+                    identify::vita_archive_probe(&c.rom).unwrap_or(c.probe)
+                }
+                _ => c.probe,
             };
-            (c.rom, serial)
+            EmuRef {
+                platform: c.platform.id.to_string(),
+                rom: c.rom,
+                serial: probe.serial,
+                category: probe.category,
+                ..Default::default()
+            }
         })
         .collect()
 }
@@ -558,6 +566,7 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
         crc: c.probe.crc.map(|v| format!("{v:08x}")),
         dat_name: ident.dat_name.clone(),
         region: region.clone(),
+        category: c.probe.category.clone(),
     };
     let chosen = registry::choose(reg, platform.id, &c.rom, None, None, root.folder.as_ref());
     let launch = chosen.as_ref().and_then(|(e, p)| {

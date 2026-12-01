@@ -146,8 +146,10 @@ pub(super) fn section(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, id: Optio
             ui.label(RichText::new("Looking for emulators…").size(12.5).color(pal.dim));
         }
     });
-    // The game's own files can't be started (a Wii U folder Cemu can't open): say why.
-    let unplayable = crate::emulation::registry::unplayable(&g);
+    // The game's own files can't be started (a Wii U folder Cemu can't open, a PS Vita archive
+    // Vita3K takes for an update): say why.
+    let unplayable =
+        crate::emulation::registry::unplayable(&g).or_else(|| crate::emulation::registry::archive_problem_now(&g));
     if let Some(why) = &unplayable {
         field(ui, "", pal, |ui| {
             ui.add(egui::Label::new(RichText::new(why).size(12.0).color(pal.danger)).wrap());

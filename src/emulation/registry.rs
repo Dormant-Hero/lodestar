@@ -278,6 +278,52 @@ fn vita3k_has_installed(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Pat
         && vita3k_apps(reg, emu).is_some_and(|apps| is_dir(&apps.join(id)))
 }
 
+/// Vita3K takes a PS Vita archive whose param.sfo says "gp" (an update, or the game with its
+/// update merged in) for an update: it installs one only over the game itself, into ux0/patch,
+/// and starts nothing. So such an archive starts only once this Vita3K has the game installed
+/// (then by its title id); until then, why not and what to do instead.
+fn vita_update_archive(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path) -> Option<String> {
+    if emu.def != "vita3k"
+        || e.category.as_deref() != Some("gp")
+        || !matches!(ext_of(launch).as_str(), "vpk" | "zip")
+        || vita3k_has_installed(reg, emu, e, launch)
+    {
+        return None;
+    }
+    let id = e.serial.as_deref().map(str::trim).filter(|id| !id.is_empty() && !id.contains(['/', '.']));
+    let into = match (vita3k_apps(reg, emu), id) {
+        (Some(apps), Some(id)) => apps.join(id).display().to_string(),
+        (None, Some(id)) => format!("Vita3K's ux0/app/{id}"),
+        _ => "Vita3K's ux0/app, in a folder named by its title id".to_string(),
+    };
+    Some(format!(
+        "Vita3K takes this archive for an update, and installs an update only over the game itself. If it holds \
+         the whole game with its update merged in, unpack it into {into}. If it is only the update, install the \
+         game in Vita3K first, then this archive over it. Then rescan the library: Play starts the installed game."
+    ))
+}
+
+/// Why `emu` can't start this ROM file as it is (None: nothing in the way): a PS Vita archive
+/// Vita3K takes for an update. Cheap (cached facts only).
+pub fn archive_problem(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Option<String> {
+    vita_update_archive(reg, emu, e, &launch_file(profile, e))
+}
+
+/// [`archive_problem`] for a game's default ROM and the emulator Play would use.
+fn archive_problem_for(reg: &Registry, game: &Game) -> Option<String> {
+    let e = &super::roms::default_ref(game, game.emu.as_ref()?);
+    if e.category.as_deref() != Some("gp") {
+        return None;
+    }
+    let (emu, prof) = choose_for(reg, Some(game), e)?;
+    archive_problem(reg, &emu, &prof, e)
+}
+
+/// [`archive_problem_for`] against the published registry.
+pub fn archive_problem_now(game: &Game) -> Option<String> {
+    archive_problem_for(&*current()?, game)
+}
+
 fn is_dir(p: &Path) -> bool {
     if let Some(d) = with_facts(p, |f| f.is_dir) {
         return d;
@@ -693,6 +739,7 @@ pub fn no_fallback_with(reg: Option<&Registry>, game: &Game) -> bool {
             picked(r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
                 || share_problem(r, game).is_some()
                 || cant_start_for(r, game).is_some()
+                || archive_problem_for(r, game).is_some()
         })
 }
 
@@ -917,6 +964,9 @@ pub fn build(
         words.push("{rom}".into());
     }
     let launch = launch_file(profile, e);
+    if let Some(why) = vita_update_archive(reg, emu, e, &launch) {
+        return Err(why);
+    }
     // An archive whose game Vita3K has installed: `-r <TITLE_ID>` in place of the archive (the
     // extra arguments go where they went, before it).
     if replace.is_none()
@@ -1426,6 +1476,9 @@ pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String
     }
     if let Some(why) = share_problem(reg, game) {
         return Some(format!("{why}."));
+    }
+    if let Some(why) = archive_problem_for(reg, game) {
+        return Some(why);
     }
     if choose_for(reg, Some(game), e).is_some() {
         return None;

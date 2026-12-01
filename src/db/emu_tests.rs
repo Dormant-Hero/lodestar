@@ -15,6 +15,7 @@ fn rom(id: &str, name: &str, platform: &str) -> ScannedGame {
         crc: Some("0badf00d".into()),
         dat_name: Some("Some Game (USA)".into()),
         region: Some("USA".into()),
+        category: None,
     });
     g
 }

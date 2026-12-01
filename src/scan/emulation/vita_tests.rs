@@ -102,6 +102,11 @@ impl Machine {
     }
 }
 
+/// The PS Vita games `--emulation-report` finds in a folder: (what is launched, title id).
+fn examples(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
+    games_in(dir, "sony_vita").into_iter().map(|e| (e.rom, e.serial)).collect()
+}
+
 /// The program and arguments of a game's stored command.
 fn argv(g: &ScannedGame) -> (String, Vec<String>) {
     match g.launch.as_ref() {
@@ -150,7 +155,7 @@ fn a_vita_game_folder_with_its_update_merged_in_is_a_game() {
     // Not installed in Vita3K yet: Play says to install it first.
     assert!(crate::emulation::registry::unplayable_ref(e).is_some());
     // The report's example for the folder is the game too.
-    assert_eq!(games_in(&m.roms, "sony_vita"), [(m.roms.join(ID), Some(ID.to_string()))]);
+    assert_eq!(examples(&m.roms), [(m.roms.join(ID), Some(ID.to_string()))]);
 }
 
 /// A .vpk / .zip of a PS Vita app: (folder inside the archive, param.sfo category) per app.
@@ -324,7 +329,7 @@ fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
         let games = m.scan();
         assert_eq!(games.len(), 1);
         // --emulation-report's example for the folder knows the archive's title id too.
-        assert_eq!(games_in(&m.roms, "sony_vita"), [(vpk.clone(), Some(ID.to_string()))]);
+        assert_eq!(examples(&m.roms), [(vpk.clone(), Some(ID.to_string()))]);
         (vpk, argv(&games[0]).1)
     };
     // Not installed yet: Vita3K installs it from the archive, then starts it.
@@ -334,6 +339,46 @@ fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
     let (vpk, args) = run(true);
     assert!(args.ends_with(&["-r".to_string(), ID.to_string()]), "{args:?}");
     assert!(!args.contains(&vpk.to_string_lossy().into_owned()), "{args:?}");
+}
+
+/// The library's game for a scanned one.
+fn game_of(scanned: &ScannedGame) -> crate::model::Game {
+    let mut g = crate::model::Game::blank(&scanned.name);
+    g.emu = scanned.emu.clone();
+    g.launch = scanned.launch.clone();
+    g
+}
+
+#[test]
+fn a_vpk_with_its_update_merged_in_starts_once_vita3k_has_the_game() {
+    // Vita3K takes such an archive for an update and installs it only over the game itself.
+    let run = |installed: bool| {
+        let mut m = Machine::new();
+        m.ctx.emulation.auto_folders = false;
+        vita_archive(&m.roms.join("Amagami.vpk"), &[("", "gp")]);
+        // Vita3K has been used: its own home folder holds its files.
+        std::fs::create_dir_all(&m.app).unwrap();
+        if installed {
+            amagami(&m.app.join(ID), "gd");
+        }
+        let scanned = m.scan().remove(0);
+        assert_eq!(scanned.emu.as_ref().unwrap().category.as_deref(), Some("gp"));
+        (m, scanned)
+    };
+    let (m, scanned) = run(false);
+    assert_eq!(scanned.launch, None, "never handed to Vita3K, which would do nothing");
+    let g = game_of(&scanned);
+    let reg = m.reg();
+    use crate::emulation::registry::{missing_reason_with, no_fallback_with};
+    let why = missing_reason_with(Some(&reg), &g).expect("says why");
+    assert!(why.contains("takes this archive for an update"), "{why}");
+    assert!(why.contains(&m.app.join(ID).display().to_string()), "where to unpack it: {why}");
+    assert!(why.contains("If it is only the update, install the game in Vita3K first"), "{why}");
+    assert!(no_fallback_with(Some(&reg), &g));
+
+    let (m, scanned) = run(true);
+    assert!(argv(&scanned).1.ends_with(&["-r".to_string(), ID.to_string()]));
+    assert_eq!(missing_reason_with(Some(&m.reg()), &game_of(&scanned)), None);
 }
 
 /// The AppImage renamed to "Vita3K" in a "Vita3K" folder of ~/Applications (where unpacked
