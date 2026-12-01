@@ -77,6 +77,9 @@ impl ShellState {
                 ctx.request_repaint();
                 false
             }
+            // Not on screen yet. If the X server never says so within watch_shown's minute (a
+            // window manager keeping it on another desktop), dialog windows stay shut until the
+            // main window gets the focus, which counts as shown too. Nothing retries on a timer.
             None => false,
         }
     }
