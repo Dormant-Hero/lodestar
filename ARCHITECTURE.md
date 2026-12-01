@@ -46,7 +46,7 @@ the module path is the parent's name followed by the part (for example `launch::
 |---|---|---|
 | Entry point | `main`, `cli` | `main` starts the GUI; `cli` handles every command-line option (`--help`, `--scan`, theme import, headless test runs) |
 | App core | `app`, `*_app` | `AppState`, the frame loop, polling background work; `edit_app`, `art_app`, `romm_app` … are the `AppState` methods for one area each |
-| Data model | `model`, `library`, `library_collections`, `db`, `search` | `Game`, `GameId`, `Source`, metadata; the in-memory library with its collections and filtered views; the SQLite store; fuzzy search |
+| Data model | `model`, `library`, `library_collections`, `db`, `search`, `names` | `Game`, `GameId`, `Source`, metadata; the in-memory library with its collections and filtered views; the SQLite store; fuzzy search; the order of names (accents folded, numbers by value) |
 | Configuration | `config`, `config_menu_button` | `~/.config/lodestar/config.toml` (serde, lenient: an invalid value drops only itself) and the standard paths (`Paths`, `LODESTAR_HOME`) |
 | Finding games | `scan::*`, `steam_names*` | One scanner per library (Steam, Heroic, Lutris, Bottles, Faugus, itch, Minecraft, Moonlight, Wine-prefix stores, desktop entries, ROM folders, RomM, add-ons); `steam_names` looks up, in the background, the names of Steam games Steam's files don't name and the owned-games list (user's Web API key), which the Steam scanner reads from the cache; `steam_owned` marks not-installed Steam games played here that left the account's library (an ended subscription), whose Install opens Steam |
 | Emulation | `emulation::*`, `scan::emulation*` | Consoles, built-in emulator definitions, detecting emulators, BIOS / firmware, several ROMs per game, the ROM hash database |
@@ -153,6 +153,8 @@ The binary re-executes itself under `xvfb-run`, so no window appears on screen. 
   pointer and keyboard events. In desktop mode it also sends controller presses (`pad:down*3,pad:a`) through
   the pad's rule, in a made-up situation (`game:up`, `focus:off`, `seen:on`, `wait:1500`).
 * `LODESTAR_FRAME_STATS=1`, `LODESTAR_LATENCY_PROBE=1` and `LODESTAR_IDLE_PROBE=5` measure performance.
+* `LODESTAR_DUMP_VIEW=/tmp/view.txt` also writes the shown games as text (order, the sort's values, filters,
+  selection, first visible row), for order checks without reading the picture.
 
 `lodestar --help` lists the rest. `LODESTAR_HOME` keeps the config, library and caches in one folder, so a test
 never touches a real setup.
