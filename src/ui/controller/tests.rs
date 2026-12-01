@@ -217,7 +217,7 @@ fn rescan_shrinking_library_under_open_list() {
 }
 
 /// A search narrows the open collection and keeps its order (the chosen sort, or the
-/// collection's own one); a new query starts on the closest name.
+/// collection's own one); a new query starts at the top of the list.
 #[test]
 fn search_keeps_the_sort() {
     use crate::config::SortBy;
@@ -234,7 +234,7 @@ fn search_keeps_the_sort() {
     ui.search = "doom".into();
     ui.refresh_list(&lib);
     assert_eq!(names(&ui), ["Doom Eternal", "Final Doom", "Doom"]);
-    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Doom"), "the closest name, wherever it sorts");
+    assert_eq!(ui.game_sel, 0, "the top of the list, not the closest name further down");
     ui.descending = true;
     ui.refresh_list(&lib);
     assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);

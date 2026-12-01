@@ -253,20 +253,14 @@ impl ControllerUi {
         } else if descending {
             list.reverse();
         }
-        // A new search query starts on its closest match; a new sort, a reversed one or a
-        // cleared search at the top of the list; anything else keeps the selected game.
-        let new_query =
-            same_coll && !key.search.is_empty() && self.list_key.as_ref().is_some_and(|k| k.search != key.search);
+        // A new sort, a reversed one or a changed search starts at the top of the list, as in
+        // the desktop; anything else keeps the selected game.
         let reordered = same_coll
             && self.list_key.as_ref().is_some_and(|k| {
                 k.home_order == key.home_order
-                    && (k.sort != key.sort
-                        || k.descending != key.descending
-                        || (!k.search.is_empty() && key.search.is_empty()))
+                    && (k.sort != key.sort || k.descending != key.descending || k.search != key.search)
             });
-        let sel = if new_query {
-            lib.best_match(&key.search, &list).unwrap_or(0)
-        } else if reordered {
+        let sel = if reordered {
             0
         } else {
             let want = prev_id.or_else(|| self.remembered.get(&key.coll).copied());
