@@ -45,7 +45,6 @@ pub struct Row {
     /// It may name a `[palette]` entry (`"@accent"`, `"@gap"`) instead of holding a value.
     pub reference: bool,
     /// The first release that reads it.
-    #[expect(dead_code, reason = "saving doesn't yet say which Lodestar a theme needs")]
     pub since: &'static str,
     /// Where it does something.
     pub applies: Applies,

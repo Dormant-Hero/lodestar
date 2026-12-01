@@ -1,5 +1,6 @@
 //! The theme being edited: its file, where it lives, undo / redo, and what is saved.
 
+use super::fields::{self, Row, Widget};
 use crate::theme::paths::ThemeFolder;
 use crate::theme::{Note, ThemeFile};
 use std::path::{Path, PathBuf};
@@ -175,9 +176,21 @@ impl Doc {
         self.file != self.saved
     }
 
-    /// The text to save.
+    /// The text to save. Its `[theme] needs` names the newest Lodestar a key it uses came
+    /// with, when that is newer than the first one that read its format; one the author typed
+    /// that is newer still is kept.
     pub fn text(&self) -> anyhow::Result<String> {
-        self.file.to_theme_toml(Some(&self.raw))
+        let text = self.file.to_theme_toml(Some(&self.raw))?;
+        // Past the size a theme may be, saving refuses it anyway.
+        let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
+        match needs(fields::rows_for_file(), &written, &self.file.theme.needs) {
+            None => Ok(text),
+            Some(needs) => {
+                let mut file = self.file.clone();
+                file.theme.needs = needs;
+                file.to_theme_toml(Some(&self.raw))
+            }
+        }
     }
 
     /// The text was written: that is what's on disk now.
@@ -185,3 +198,54 @@ impl Doc {
         self.saved = file;
     }
 }
+
+/// The `needs` a theme written as `written` (its keys as `rows` describe them) is to be saved
+/// with, when it changes: the newest `since` of the keys it uses, if later than the release
+/// that first read its format and than `typed`, the one the author gave.
+fn needs(rows: &[Row], written: &toml::Table, typed: &str) -> Option<String> {
+    let newest = newest(rows, written)?;
+    (later(newest, fields::FORMAT_3_RELEASE) && later(newest, typed)).then(|| newest.to_string())
+}
+
+/// The newest `since` among the keys of `t` that `rows` describe, nested tables and elements
+/// included.
+fn newest(rows: &[Row], t: &toml::Table) -> Option<&'static str> {
+    let mut out: Option<&'static str> = None;
+    let mut take = |since: &'static str| {
+        if out.is_none_or(|o| later(since, o)) {
+            out = Some(since);
+        }
+    };
+    for (k, v) in t {
+        let Some(row) = rows.iter().find(|r| r.path == k).or_else(|| rows.iter().find(|r| r.path == "*")) else {
+            continue;
+        };
+        take(row.since);
+        let inner = match (row.widget.drawn(), v) {
+            (Widget::Children, toml::Value::Array(els)) => {
+                for e in els.iter().filter_map(toml::Value::as_table) {
+                    let kind = e.get("type").and_then(toml::Value::as_str).unwrap_or("");
+                    let rows: Vec<Row> = fields::rows_for_kind(kind).into_iter().copied().collect();
+                    newest(&rows, e).into_iter().for_each(&mut take);
+                }
+                None
+            }
+            (Widget::Map(entry), toml::Value::Table(t)) => {
+                entry.table().map(|sub| t.values().filter_map(|e| newest(sub, e.as_table()?)).collect::<Vec<_>>())
+            }
+            (w, toml::Value::Table(t)) => w.table().map(|sub| newest(sub, t).into_iter().collect()),
+            _ => None,
+        };
+        inner.into_iter().flatten().for_each(&mut take);
+    }
+    out
+}
+
+/// Release `a` ("0.19.1") is later than `b` ("0.18"); anything is later than "".
+fn later(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u32> { v.split('.').map(|n| n.trim().parse().unwrap_or(0)).collect() };
+    parts(a) > parts(b)
+}
+
+#[cfg(test)]
+mod tests;
