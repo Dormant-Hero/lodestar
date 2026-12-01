@@ -326,11 +326,16 @@ impl ControllerUi {
     }
 
     fn enter_collection(&mut self, lib: &Library, i: usize, now: f64) {
+        self.search.clear();
+        self.show_collection(lib, i, now);
+    }
+
+    /// Show category `i`'s games, with the search as it is.
+    fn show_collection(&mut self, lib: &Library, i: usize, now: f64) {
         if i >= self.colls.len() {
             return;
         }
         self.cur = Some(i);
-        self.search.clear();
         self.list_key = None;
         self.refresh_list(lib);
         self.renderer.reset_view(ViewKind::Games);
@@ -508,14 +513,15 @@ impl ControllerUi {
                 }
             }
             // A theme that draws filter tabs (All Games, Favourites …): LB / RB switch
-            // them, as in Playnite, instead of paging.
+            // them, as in Playnite, instead of paging. The tabs are views of one list: the
+            // search stays, like the sort.
             Nav::PageUp | Nav::PageDown if !lists::theme_tab_keys(&st.controller_theme.file).is_empty() => {
                 let next = self.tab_step(&st.controller_theme.file, nav == Nav::PageDown);
                 if let Some(i) = next.filter(|&i| Some(i) != self.cur) {
                     self.remember();
                     self.coll_sel = i;
                     self.coll_key = Some(self.colls[i].collection.key());
-                    self.enter_collection(&st.library, i, now);
+                    self.show_collection(&st.library, i, now);
                 }
             }
             Nav::JumpUp | Nav::JumpDown => self.jump_in_games(st, nav == Nav::JumpDown, now),

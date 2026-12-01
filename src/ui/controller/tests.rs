@@ -994,6 +994,21 @@ fn shoulder_buttons_walk_a_themes_filter_tabs_in_order_and_wrap() {
     assert_consistent(&ui, &st.library);
 }
 
+/// LB / RB to another tab keep the search, as they keep the sort; B still clears it.
+#[test]
+fn shoulder_buttons_keep_the_search() {
+    let (_d, mut st, mut ui) = tabs_setup("");
+    ui.search = "a".into();
+    ui.refresh_list(&st.library);
+    assert_eq!(press(&mut ui, &mut st, Nav::PageDown), "recent");
+    assert_eq!(ui.search, "a");
+    let names: Vec<&str> = ui.list.iter().map(|&i| st.library.games[i].name.as_str()).collect();
+    assert_eq!(names, ["Alpha", "Bravo"], "Recently played, narrowed by the search");
+    press(&mut ui, &mut st, Nav::Back);
+    assert!(ui.search.is_empty(), "B clears it");
+    assert_eq!(ui.cur_key().as_deref(), Some("recent"), "and stays on the tab");
+}
+
 #[test]
 fn shoulder_buttons_skip_tabs_without_games_and_leave_other_collections_for_the_first_tab() {
     let (_d, mut st, mut ui) = tabs_setup("");
