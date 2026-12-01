@@ -455,12 +455,24 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
         }
     });
     if s.contains('{') {
-        let now = super::resolve(p.values, s);
-        let now = if now.trim().is_empty() { "(empty for this game)".to_string() } else { now };
-        let line: String = format!("Now: {now}").chars().take(120).collect();
+        let line = now_line(&super::resolve(p.values, s), kinds);
         ui.label(RichText::new(line).size(11.5).color(p.pal.dim));
     }
     changed
+}
+
+/// "Now: …", what a text with values shows for the selected game: a picture by its file's
+/// name, not its whole path.
+fn now_line(now: &str, kinds: Use) -> String {
+    let now = match (now.trim(), kinds) {
+        ("", _) => "(empty for this game)".to_string(),
+        (path, Use::Picture) => {
+            let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+            format!("a picture ({})", name.unwrap_or_default())
+        }
+        _ => now.to_string(),
+    };
+    format!("Now: {now}").chars().take(120).collect()
 }
 
 /// The mode of `visible_if` / `hidden_if`: always, while a value is there, while it is

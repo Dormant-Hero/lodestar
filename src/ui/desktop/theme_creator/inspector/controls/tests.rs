@@ -536,3 +536,11 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
         assert_eq!(chains, usize::from(!gutter_unlinks), "gutter unlinks: {gutter_unlinks}");
     }
 }
+
+#[test]
+fn a_picture_shows_now_by_its_files_name() {
+    let path = "/home/someone/.local/share/Steam/appcache/librarycache/1/library_600x900.jpg";
+    assert_eq!(now_line(path, Use::Picture), "Now: a picture (library_600x900.jpg)");
+    assert_eq!(now_line("Old School RuneScape", Use::Text), "Now: Old School RuneScape");
+    assert_eq!(now_line(" ", Use::Picture), "Now: (empty for this game)");
+}
