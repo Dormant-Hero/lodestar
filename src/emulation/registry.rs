@@ -232,13 +232,19 @@ fn rewarm_facts() {
     m.extend(fresh);
 }
 
+/// Tests: look the cached disk facts up again, as a refresh does.
+#[cfg(test)]
+pub fn rewarm_for_tests() {
+    rewarm_facts();
+}
+
 /// Fill the disk facts for these games (their launch commands, whether they can start) so the
 /// UI never has to look at the disk for them. Call off the UI thread, after a refresh.
 pub fn warm(games: &[Game]) {
     let Some(reg) = current() else { return };
     for g in games {
         if let Some(e) = &g.emu {
-            let _ = unplayable_ref(e);
+            let _ = unplayable_with(Some(&reg), g);
             let _ = spec_with(&reg, g, e, None);
             // The other ROMs of its list, and what its emulator actions start.
             for r in super::roms::list(g).iter().skip(1) {
@@ -270,14 +276,15 @@ fn vita3k_apps(reg: &Registry, emu: &Emulator) -> Option<PathBuf> {
 /// game ("gd"). Has this Vita3K installed the game of the archive `launch` already (its
 /// `ux0/app/<TITLE_ID>`)? Then Play starts that, as for a game found installed.
 fn vita3k_has_installed(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path) -> bool {
-    matches!(ext_of(launch).as_str(), "vpk" | "zip") && vita3k_installed(reg, emu, e.serial.as_deref()).is_some()
+    matches!(ext_of(launch).as_str(), "vpk" | "zip") && vita3k_installed(reg, emu, e.serial.as_deref())
 }
 
-/// The game folder this Vita3K has installed for a title id (its `ux0/app/<TITLE_ID>`).
-pub fn vita3k_installed(reg: &Registry, emu: &Emulator, title_id: Option<&str>) -> Option<PathBuf> {
-    let id = title_id.map(str::trim).filter(|id| !id.is_empty() && !id.contains(['/', '.']))?;
-    let dir = vita3k_apps(reg, emu).filter(|_| emu.def == "vita3k")?.join(id);
-    is_dir(&dir).then_some(dir)
+/// Has this Vita3K installed the game of a title id (its `ux0/app/<TITLE_ID>`)?
+fn vita3k_installed(reg: &Registry, emu: &Emulator, title_id: Option<&str>) -> bool {
+    let Some(id) = title_id.map(str::trim).filter(|id| !id.is_empty() && !id.contains(['/', '.'])) else {
+        return false;
+    };
+    vita3k_apps(reg, emu).filter(|_| emu.def == "vita3k").is_some_and(|apps| is_dir(&apps.join(id)))
 }
 
 /// Vita3K takes a PS Vita archive whose param.sfo says "gp" (an update, or the game with its
@@ -307,8 +314,9 @@ fn vita_update_archive(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path
 
 /// A PS Vita game folder with its update merged in (param.sfo "gp") outside Vita3K's ux0/app:
 /// Vita3K takes it, or an archive made of it, for an update, which it installs only over the
-/// game itself. Copied as it is into ux0/app, it is the installed game.
-fn vita_merged_folder(e: &EmuRef) -> Option<String> {
+/// game itself. Copied as it is into ux0/app, it is the installed game. `apps`: the ux0/app
+/// folder of the Vita3K Play would use, when known.
+fn vita_merged_folder(e: &EmuRef, apps: Option<&Path>) -> Option<String> {
     if e.platform != "sony_vita"
         || e.category.as_deref() != Some("gp")
         || crate::scan::emulation::walk::in_vita_app_dir(&e.rom)
@@ -316,12 +324,47 @@ fn vita_merged_folder(e: &EmuRef) -> Option<String> {
     {
         return None;
     }
-    let id = e.serial.as_deref().map(str::trim).filter(|id| !id.is_empty()).unwrap_or("its title id");
+    let id = e.serial.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    let into = match (apps, id) {
+        (Some(apps), Some(id)) => format!("to {}", apps.join(id).display()),
+        (None, Some(id)) => format!("into Vita3K's ux0/app folder, named {id}"),
+        _ => "into Vita3K's ux0/app folder, named by its title id".to_string(),
+    };
     Some(format!(
         "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. It holds \
          the game with its update merged in, which Vita3K takes for an update and installs only over the game \
-         itself. Copy the folder as it is into Vita3K's ux0/app folder, named {id}, then rescan the library."
+         itself. Copy the folder as it is {into}, then rescan the library."
     ))
+}
+
+/// [`unplayable_ref`], knowing the emulator Play uses: a copy of a PS Vita game folder starts
+/// (by its title id) when that Vita3K has the game installed, wherever the copy is. Cheap
+/// (cached facts only).
+pub fn unplayable_for(reg: &Registry, emu: Option<&Emulator>, e: &EmuRef) -> Option<String> {
+    let why = unplayable_ref(e)?;
+    let Some(vita3k) = emu.filter(|x| x.def == "vita3k" && e.platform == "sony_vita" && is_dir(&e.rom)) else {
+        return Some(why);
+    };
+    if vita3k_installed(reg, vita3k, e.serial.as_deref()) {
+        return None;
+    }
+    Some(vita_merged_folder(e, vita3k_apps(reg, vita3k).as_deref()).unwrap_or(why))
+}
+
+/// Why this emulated game's files can't be started, in plain words (None: they can, or it isn't
+/// an emulated game), by the emulator Play would use under `reg` (see [`unplayable_for`]; None =
+/// nothing published yet: by the files alone). Cached; the disk is read once per game.
+pub fn unplayable_with(reg: Option<&Registry>, game: &Game) -> Option<String> {
+    let e = game.emu.as_ref()?;
+    let why = unplayable_ref(e)?;
+    let Some(reg) = reg else { return Some(why) };
+    let emu = choose_for(reg, Some(game), e).map(|(x, _)| x);
+    unplayable_for(reg, emu.as_ref(), e)
+}
+
+/// [`unplayable_with`] against the published registry.
+pub fn unplayable_now(game: &Game) -> Option<String> {
+    unplayable_with(current().as_deref(), game)
 }
 
 /// Why `emu` can't start this ROM file as it is (None: nothing in the way): a PS Vita archive
@@ -497,7 +540,7 @@ fn wiiu_problem(dir: &Path) -> Option<String> {
 }
 
 pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
-    if let Some(why) = vita_merged_folder(e) {
+    if let Some(why) = vita_merged_folder(e, None) {
         return Some(why);
     }
     match e.platform.as_str() {
@@ -521,12 +564,6 @@ fn vita_problem(e: &EmuRef) -> Option<String> {
          installed games by itself."
             .to_string()
     })
-}
-
-/// Why this emulated game's files can't be started by any emulator, in plain words (None: they
-/// can, or it isn't an emulated game). Cached; the disk is read once per game.
-pub fn unplayable(game: &Game) -> Option<String> {
-    unplayable_ref(game.emu.as_ref()?)
 }
 
 const SHEETS: &[&str] = &["cue", "ccd", "toc", "m3u", "gdi", "mds"];
@@ -758,7 +795,7 @@ pub fn no_fallback(game: &Game) -> bool {
 
 /// [`no_fallback`] against a given registry (None = nothing published yet).
 pub fn no_fallback_with(reg: Option<&Registry>, game: &Game) -> bool {
-    unplayable(game).is_some()
+    unplayable_with(reg, game).is_some()
         || reg.is_some_and(|r| {
             picked(r, game).is_some_and(|x| x.blocked || x.missing || x.problem.is_some())
                 || share_problem(r, game).is_some()
@@ -1279,10 +1316,10 @@ pub fn build_spec(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef)
 /// `e` is the scanned ROM; the game's default ROM (the first of its ROM list) is started.
 pub fn spec_with(reg: &Registry, game: &Game, e: &EmuRef, fullscreen: Option<bool>) -> Option<LaunchSpec> {
     let e = &super::roms::default_ref(game, e);
-    if unplayable_ref(e).is_some() {
+    let (emu, prof) = choose_for(reg, Some(game), e)?;
+    if unplayable_for(reg, Some(&emu), e).is_some() {
         return None;
     }
-    let (emu, prof) = choose_for(reg, Some(game), e)?;
     build(reg, &emu, &prof, e, &BuildOpts { fullscreen, game: Some(game), action: None }).ok()
 }
 
@@ -1332,11 +1369,12 @@ pub fn action_spec(
 ) -> Result<LaunchSpec, String> {
     let base = game.emu.as_ref().ok_or("this isn't an emulated game")?;
     let e = &super::roms::rom_ref(game, base, a.rom.as_deref())?;
-    if let Some(why) = unplayable_ref(e) {
+    let a = if a.kind == crate::model::ActionKind::Emulator { a.clone() } else { program_as_emulator(e, a)? };
+    let choice = action_choice(reg, game, &a);
+    if let Some(why) = unplayable_for(reg, choice.as_ref().ok().map(|(x, _)| x), e) {
         return Err(why);
     }
-    let a = if a.kind == crate::model::ActionKind::Emulator { a.clone() } else { program_as_emulator(e, a)? };
-    let (emu, prof) = action_choice(reg, game, &a)?;
+    let (emu, prof) = choice?;
     build(reg, &emu, &prof, e, &BuildOpts { fullscreen, game: Some(game), action: Some(&a) })
 }
 
@@ -1473,7 +1511,7 @@ pub fn missing_reason(game: &Game) -> Option<String> {
 /// [`missing_reason`] against a given registry (None = nothing published yet).
 pub fn missing_reason_with(reg: Option<&Registry>, game: &Game) -> Option<String> {
     let e = game.emu.as_ref()?;
-    if let Some(why) = unplayable_ref(e) {
+    if let Some(why) = unplayable_with(reg, game) {
         return Some(why);
     }
     let console = super::platforms::by_id(&e.platform)

@@ -171,7 +171,7 @@ pub fn main_copies(reg: &Registry) -> BTreeSet<String> {
 /// other games, and when there is nothing to choose between (one way only).
 pub fn choices(reg: &Registry, g: &Game) -> Vec<PlayWith> {
     let Some(e) = g.emu.as_ref() else { return vec![] };
-    if registry::unplayable_ref(e).is_some() {
+    if registry::unplayable_with(Some(reg), g).is_some() {
         return vec![];
     }
     // What Play uses: an emulator Play action's choice, else the game's.
@@ -258,7 +258,7 @@ pub fn automatic_choice(reg: &Registry, g: &Game) -> Option<PlayWith> {
     let own = [&g.edits.emulator, &g.edits.emulator_profile]
         .iter()
         .any(|s| s.as_deref().is_some_and(|s| !s.trim().is_empty()));
-    if !own || registry::unplayable_ref(e).is_some() {
+    if !own || registry::unplayable_with(Some(reg), g).is_some() {
         return None;
     }
     let mut plain = g.clone();

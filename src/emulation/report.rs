@@ -385,12 +385,6 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
             let rom = example_rom(d, &prof, p);
             (emu.clone(), prof.clone(), EmuRef { rom, ..Default::default() })
         });
-        // A copy of a PS Vita game folder this Vita3K has installed: the library lists it with
-        // the installed game, which Play starts.
-        let game = match registry::vita3k_installed(reg, &emu, game.serial.as_deref()) {
-            Some(dir) if game.rom.is_dir() => EmuRef { rom: dir, ..game },
-            _ => game,
-        };
         let e = EmuRef {
             platform: p.id.to_string(),
             folder: root.id.clone(),
@@ -409,7 +403,9 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
                 }
             }
         }
-        if let Some(why) = registry::unplayable_ref(&e).or_else(|| registry::archive_problem(reg, &emu, &prof, &e)) {
+        if let Some(why) =
+            registry::unplayable_for(reg, Some(&emu), &e).or_else(|| registry::archive_problem(reg, &emu, &prof, &e))
+        {
             let _ = writeln!(out, "    can't start {}: {why}", e.rom.display());
         } else if let Some(spec) = registry::build_spec(reg, &emu, &prof, &e) {
             let _ = writeln!(out, "    will run: {}", shell_line(&spec));

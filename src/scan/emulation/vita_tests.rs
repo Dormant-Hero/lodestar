@@ -160,6 +160,55 @@ fn a_vita_game_folder_with_its_update_merged_in_is_a_game() {
     assert_eq!(examples(&m.roms), [(m.roms.join(ID), Some(ID.to_string()))]);
 }
 
+/// Vita3K's own folder isn't scanned (folders found automatically off, or its installed games
+/// switched off), so the ROM folder's copy of a game Vita3K has installed is the game's only
+/// entry: Play starts the installed game from it, by its title id.
+#[test]
+fn a_rom_folder_copy_starts_the_game_vita3k_has_installed_when_its_folder_isnt_scanned() {
+    use crate::emulation::registry::{missing_reason_with, no_fallback_with, unplayable_with};
+    for (category, auto_folders) in [("gp", false), ("gd", false), ("gp", true)] {
+        let run = |installed: bool| {
+            let mut m = Machine::new();
+            m.ctx.emulation.auto_folders = auto_folders;
+            if auto_folders {
+                m.ctx.emulation.ignored_folders.push(m.app.clone());
+            }
+            std::fs::create_dir_all(&m.app).unwrap();
+            amagami(&m.roms.join(ID), category);
+            if installed {
+                amagami(&m.app.join(ID), "gp");
+            }
+            let games = m.scan();
+            assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [TITLE], "{category} {auto_folders}");
+            assert_eq!(games[0].emu.as_ref().unwrap().rom, m.roms.join(ID));
+            let g = game_of(&games[0]);
+            (m, games.into_iter().next().unwrap(), g)
+        };
+        let (m, scanned, g) = run(true);
+        let reg = m.reg();
+        assert!(argv(&scanned).1.ends_with(&["-r".to_string(), ID.to_string()]), "{category} {auto_folders}");
+        assert_eq!(unplayable_with(Some(&reg), &g), None);
+        assert_eq!(missing_reason_with(Some(&reg), &g), None);
+        assert!(!no_fallback_with(Some(&reg), &g));
+        let spec = crate::emulation::registry::spec_with(&reg, &g, g.emu.as_ref().unwrap(), None);
+        assert_eq!(spec, scanned.launch);
+
+        // Not installed: Play says where to put it, and once it is there the copy starts.
+        let (m, scanned, g) = run(false);
+        assert_eq!(scanned.launch, None);
+        let why = missing_reason_with(Some(&m.reg()), &g).expect("says why");
+        if category == "gp" {
+            let to = m.app.join(ID);
+            assert!(why.contains(&format!("Copy the folder as it is to {}", to.display())), "{why}");
+        }
+        amagami(&m.app.join(ID), "gp");
+        crate::emulation::registry::rewarm_for_tests();
+        let games = m.scan();
+        assert!(argv(&games[0]).1.ends_with(&["-r".to_string(), ID.to_string()]), "{category} {auto_folders}");
+        assert_eq!(missing_reason_with(Some(&m.reg()), &game_of(&games[0])), None);
+    }
+}
+
 /// A .vpk / .zip of a PS Vita app: (folder inside the archive, param.sfo category) per app.
 fn vita_archive(path: &Path, apps: &[(&str, &str)]) {
     vita_archive_of(path, ID, apps);
