@@ -11,6 +11,7 @@ use crate::app::AppState;
 use crate::theme::catalog::install::{self, Progress, Report};
 use crate::theme::catalog::installed::{self, From, InstalledTheme};
 use crate::theme::catalog::{self, Entry, Index};
+use crate::theme::parts::{Part, Parts};
 use crate::theme::playnite::{self, Found, Mode};
 use crate::ui::widgets::{Icon, icon_button, lazy_spinner, mix, paint_icon, with_alpha};
 use crossbeam_channel::{Receiver, TryRecvError};
@@ -401,13 +402,37 @@ fn swatch(ui: &mut Ui, t: &InstalledTheme) {
     p.rect_filled(egui::Rect::from_min_size(r.min + vec2(7.0, 32.0), vec2(30.0, 5.0)), 2.5, accent);
 }
 
-/// Which themes a page lists: (shown first, "also usable here").
-fn split_for(page: Page, list: &[InstalledTheme]) -> (Vec<&InstalledTheme>, Vec<&InstalledTheme>) {
-    match page {
-        // Every theme colours the desktop; themes made for controller mode come second.
-        Page::Desktop => list.iter().partition(|t| t.builtin() || !t.controller),
-        Page::Controller => (list.iter().filter(|t| t.controller).collect(), vec![]),
+impl Page {
+    fn part(self) -> Part {
+        match self {
+            Page::Desktop => Part::Desktop,
+            Page::Controller => Part::Controller,
+        }
     }
+}
+
+/// The themes a page lists: those made for its mode, and the one the mode uses now even when
+/// it isn't (a choice from before the theme lists were split stays visible).
+pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str) -> Vec<&'a InstalledTheme> {
+    list.iter().filter(|t| t.parts.offered(page.part(), &t.key, in_use)).collect()
+}
+
+/// The theme the page's mode uses now.
+pub(super) fn in_use(st: &AppState, page: Page) -> &str {
+    match page {
+        Page::Desktop => &st.desktop_theme.key,
+        Page::Controller => &st.controller_theme.key,
+    }
+}
+
+/// What a theme covers, when that says more than the page it is on: "Desktop and controller",
+/// or the other mode for a theme listed because it is in use.
+fn covers_label(parts: Parts, page: Page) -> Option<&'static str> {
+    let only_here = match page {
+        Page::Desktop => !parts.controller,
+        Page::Controller => !parts.desktop,
+    };
+    (!only_here).then(|| parts.label())
 }
 
 /// Desktop themes / Controller themes. Returns a section to switch to (Browse).
@@ -470,7 +495,8 @@ pub(super) fn page(
         .into_iter()
         .filter(|x| q.is_empty() || x.name.to_lowercase().contains(&q) || x.author.to_lowercase().contains(&q))
         .collect();
-    let (main, more) = split_for(page, &shown);
+    let in_use = in_use(st, page).to_string();
+    let listed = shown_on(page, &shown, &in_use);
     egui::ScrollArea::vertical()
         .id_salt(("ls_addon_themes", page == Page::Desktop))
         .max_height(max_h - 50.0)
@@ -482,24 +508,11 @@ pub(super) fn page(
                     lazy_spinner(ui, 16.0, pal.dim);
                     ui.label(RichText::new("Looking at the installed themes…").color(pal.dim));
                 });
-            } else if main.is_empty() && more.is_empty() {
+            } else if listed.is_empty() {
                 hint_text(ui, "No theme matches.", pal);
             }
-            for th in &main {
+            for th in listed {
                 theme_card(ui, st, t, th, page, pal);
-            }
-            if !more.is_empty() {
-                egui::CollapsingHeader::new(
-                    RichText::new(format!("Controller themes can colour the desktop too ({})", more.len()))
-                        .size(13.0)
-                        .color(pal.dim),
-                )
-                .id_salt("ls_addon_themes_more")
-                .show(ui, |ui| {
-                    for th in &more {
-                        theme_card(ui, st, t, th, page, pal);
-                    }
-                });
             }
             unreadable_section(ui, st, t, pal);
             ui.add_space(8.0);
@@ -549,7 +562,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
         Page::Controller => st.config.controller.theme == th.key,
     };
     let also = match page {
-        Page::Desktop => th.controller && st.config.controller.theme == th.key,
+        Page::Desktop => th.parts.controller && st.config.controller.theme == th.key,
         Page::Controller => st.config.desktop_theme == th.key,
     };
     let busy = t.busy();
@@ -573,6 +586,9 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                     }
                     if th.builtin() {
                         kind_chip(ui, "Built in", pal);
+                    }
+                    if let Some(covers) = covers_label(th.parts, page) {
+                        kind_chip(ui, covers, pal);
                     }
                     if in_use {
                         kind_chip(ui, "In use", pal);
@@ -617,7 +633,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                         let d = dir.clone();
                         st.open_path(&d);
                     }
-                    if th.controller
+                    if th.parts.controller
                         && icon_button(ui, Icon::Pencil, false, 28.0, "Edit it in the theme creator").clicked()
                     {
                         t.open_creator = Some(Some(th.key.clone()));
@@ -1057,7 +1073,56 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, builtin_blurb};
+    use super::{Page, builtin_blurb, covers_label, shown_on};
+    use crate::theme::catalog::installed;
+    use crate::theme::parts::Parts;
+    use crate::theme::{TempThemes, ThemeManager};
+
+    fn installed_themes() -> Vec<installed::InstalledTheme> {
+        let dir = TempThemes::new();
+        let write = |key: &str, header: &str| {
+            crate::test_support::write_file(&dir.path().join(key).join("theme.toml"), header);
+        };
+        write("harmony", "[theme]\nname = \"Harmony\"\norigin = \"playnite\"\ncontroller_mode = false\n");
+        write("aniki", "[theme]\nname = \"Aniki\"\norigin = \"playnite\"\n");
+        write("mine", "[theme]\nname = \"Mine\"\norigin = \"lodestar\"\n");
+        installed::list(ThemeManager::new(dir.path().to_path_buf()).list())
+    }
+
+    fn keys(list: Vec<&installed::InstalledTheme>) -> Vec<&str> {
+        list.into_iter().map(|t| t.key.as_str()).collect()
+    }
+
+    /// Each page lists the themes made for its mode, plus the theme the mode uses now.
+    #[test]
+    fn each_themes_page_lists_its_modes_themes_and_the_one_in_use() {
+        let list = installed_themes();
+        assert_eq!(
+            keys(shown_on(Page::Desktop, &list, "Lodestar")),
+            ["Lodestar", "Lodestar Ambient", "harmony", "mine"]
+        );
+        let controller = keys(shown_on(Page::Controller, &list, "Lodestar"));
+        assert!(controller.contains(&"aniki") && controller.contains(&"mine") && controller.contains(&"Meridian"));
+        assert!(!controller.contains(&"harmony") && !controller.contains(&"Lodestar Ambient"), "{controller:?}");
+        // Kept from before the split: a controller theme on the desktop, and the other way round.
+        assert!(keys(shown_on(Page::Desktop, &list, "aniki")).contains(&"aniki"));
+        assert!(!keys(shown_on(Page::Desktop, &list, "aniki")).contains(&"Meridian"));
+        assert!(keys(shown_on(Page::Controller, &list, "harmony")).contains(&"harmony"));
+    }
+
+    /// The label says what a theme covers only where the page doesn't already say it.
+    #[test]
+    fn a_theme_says_what_it_covers_when_the_page_doesnt() {
+        let both = Parts { desktop: true, controller: true };
+        let desktop = Parts { desktop: true, controller: false };
+        let controller = Parts { desktop: false, controller: true };
+        assert_eq!(covers_label(both, Page::Desktop), Some("Desktop and controller"));
+        assert_eq!(covers_label(both, Page::Controller), Some("Desktop and controller"));
+        assert_eq!(covers_label(desktop, Page::Desktop), None);
+        assert_eq!(covers_label(controller, Page::Controller), None);
+        assert_eq!(covers_label(controller, Page::Desktop), Some("Controller"));
+        assert_eq!(covers_label(desktop, Page::Controller), Some("Desktop"));
+    }
 
     /// Remove confirmed while another theme job runs: nothing changes (the theme stays in use,
     /// the running job stays), and a message says why.

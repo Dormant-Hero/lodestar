@@ -846,6 +846,20 @@ fn controller_theme_list_has_no_desktop_only_duplicates() {
     assert!(!names.iter().any(|x| x == "Lodestar Ambient"), "identical to Lodestar in controller mode: {names:?}");
 }
 
+/// Controller mode set to a desktop-only theme before the pickers were split keeps it, marked
+/// as the current one; it goes once another theme is picked.
+#[test]
+fn controller_theme_list_keeps_a_desktop_only_theme_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.set_controller_theme("Lodestar Ambient");
+    let items = ControllerUi::theme_items(&st);
+    let ambient = items.iter().find(|i| i.label == "Lodestar Ambient").expect("the theme in use is listed");
+    assert_eq!(ambient.value.as_deref(), Some("Current"));
+    st.set_controller_theme("Lodestar");
+    assert!(!ControllerUi::theme_items(&st).iter().any(|i| i.label == "Lodestar Ambient"));
+}
+
 #[test]
 fn hints_name_what_a_does_on_the_built_in_details_page() {
     let dir = tempfile::tempdir().unwrap();

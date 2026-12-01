@@ -519,8 +519,8 @@ fn installed_offline(ui: &mut Ui, b: &mut Browse, t: &Themes, pal: &Pal, max_h: 
             index.is_some()
                 && match b.filter {
                     Filter::All => true,
-                    Filter::Desktop => !th.controller,
-                    Filter::Controller => th.controller,
+                    Filter::Desktop => !th.parts.controller,
+                    Filter::Controller => th.parts.controller,
                 }
         })
         .collect();

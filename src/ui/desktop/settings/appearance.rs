@@ -1,17 +1,22 @@
 //! Settings → Appearance: the desktop theme, UI scale and how the library looks.
 
 use super::*;
+use crate::theme::ThemeInfo;
+use crate::theme::parts::{self, Part};
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
     let mut ch = false;
     heading(ui, "Themes", pal);
-    let infos: Vec<(String, String, bool, String)> = st
-        .themes
-        .list()
-        .iter()
-        .map(|i| (i.key.clone(), i.meta.name.clone(), i.meta.controller_mode, i.meta.origin.clone()))
-        .collect();
-    let name_of = |key: &str| infos.iter().find(|i| i.0 == key).map(|i| i.1.clone()).unwrap_or_else(|| key.to_string());
+    let entries = |part: Part| -> Vec<(String, String)> {
+        theme_choices(st, part)
+            .into_iter()
+            .map(|i| (i.key.clone(), theme_choice_label(&i.meta.name, &i.meta.origin)))
+            .collect()
+    };
+    let (desktop_themes, controller_themes) = (entries(Part::Desktop), entries(Part::Controller));
+    let name_of = |key: &str| {
+        st.themes.list().iter().find(|i| i.key == key).map(|i| i.meta.name.clone()).unwrap_or_else(|| key.to_string())
+    };
     let mut set_desktop = None;
     let mut set_controller = None;
     let mut set_scheme: Option<(bool, Option<String>)> = None;
@@ -21,8 +26,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             .width(260.0)
             .selected_text(name_of(&st.config.desktop_theme))
             .show_ui(ui, |ui| {
-                for (key, name, _, origin) in &infos {
-                    let label = theme_choice_label(name, origin);
+                for (key, label) in &desktop_themes {
                     if ui.selectable_label(*key == st.config.desktop_theme, label).clicked() {
                         set_desktop = Some(key.clone());
                     }
@@ -34,11 +38,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             .width(260.0)
             .selected_text(name_of(&st.config.controller.theme))
             .show_ui(ui, |ui| {
-                for (key, name, controller, origin) in &infos {
-                    if !controller {
-                        continue;
-                    }
-                    let label = theme_choice_label(name, origin);
+                for (key, label) in &controller_themes {
                     if ui.selectable_label(*key == st.config.controller.theme, label).clicked() {
                         set_controller = Some(key.clone());
                     }
@@ -162,6 +162,16 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch
 }
 
+/// The themes a picker for `part` offers: those made for that mode, and the one the mode uses
+/// now even when it isn't (a choice from before the pickers were split stays as it was).
+pub(crate) fn theme_choices(st: &AppState, part: Part) -> Vec<&ThemeInfo> {
+    let in_use = match part {
+        Part::Desktop => &st.desktop_theme.key,
+        Part::Controller => &st.controller_theme.key,
+    };
+    parts::offered(st.themes.list(), part, in_use)
+}
+
 /// A theme in the theme pickers: "Classic" for Lodestar's own, "Classic · Playnite" for
 /// imported ones, so an imported "Classic" isn't a second identical
 /// entry next to the built-in one.
@@ -176,7 +186,42 @@ pub(crate) fn theme_choice_label(name: &str, origin: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::theme_choice_label;
+    use super::{Part, theme_choice_label, theme_choices};
+    use crate::app::AppState;
+
+    fn choices(st: &AppState, part: Part) -> Vec<String> {
+        theme_choices(st, part).into_iter().map(|i| i.key.clone()).collect()
+    }
+
+    /// The desktop picker offers desktop themes, the controller picker controller themes;
+    /// Lodestar has both parts and is in both.
+    #[test]
+    fn each_theme_picker_offers_the_themes_made_for_its_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        assert_eq!(choices(&st, Part::Desktop), ["Lodestar", "Lodestar Ambient"]);
+        let controller = choices(&st, Part::Controller);
+        assert!(controller.contains(&"Lodestar".to_string()) && controller.contains(&"Meridian".to_string()));
+        assert!(!controller.contains(&"Lodestar Ambient".to_string()), "{controller:?}");
+    }
+
+    /// A desktop theme chosen before the split that is a controller theme stays chosen and
+    /// listed, until something else is picked; the same the other way round.
+    #[test]
+    fn a_theme_chosen_before_the_split_stays_in_its_picker() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.set_desktop_theme("Meridian");
+        assert_eq!(st.config.desktop_theme, "Meridian");
+        assert_eq!(choices(&st, Part::Desktop), ["Lodestar", "Lodestar Ambient", "Meridian"]);
+        st.set_desktop_theme("Lodestar");
+        assert_eq!(choices(&st, Part::Desktop), ["Lodestar", "Lodestar Ambient"]);
+
+        st.set_controller_theme("Lodestar Ambient");
+        assert!(choices(&st, Part::Controller).contains(&"Lodestar Ambient".to_string()));
+        st.set_controller_theme("Shelf");
+        assert!(!choices(&st, Part::Controller).contains(&"Lodestar Ambient".to_string()));
+    }
 
     /// Imported themes say where they come from, in words: an imported "Classic" is not a
     /// second identical entry next to the built-in one.
