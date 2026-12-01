@@ -287,7 +287,10 @@ impl DesktopUi {
                     } else {
                         LibSel::All
                     };
-                    self.set_lib_sel(sel);
+                    // Never an entry the user took out of the sidebar: it would narrow the
+                    // games with nothing showing it.
+                    let shown = super::explorer::choice::shows_entry(&st.config.desktop.sidebar, sel);
+                    self.set_lib_sel(if shown { sel } else { LibSel::All });
                     self.filter.search.clear();
                 }
                 self.push(Action::Select(id));
@@ -591,5 +594,34 @@ mod tests {
         ui.sync_filter(&st);
         ui.refresh_view_for(&st.library);
         assert!(ui.view.iter().any(|&i| st.library.games[i].id == 3), "now in view");
+    }
+
+    /// A game outside the view never lands on a LIBRARY entry the user took out of the
+    /// sidebar: All games instead, so nothing invisible narrows the games.
+    #[test]
+    fn a_game_click_skips_entries_taken_out_of_the_sidebar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut hidden = game(2, Source::Gog, true);
+        hidden.hidden = true;
+        st.library = Library::new(vec![game(1, Source::Steam, true), hidden, game(3, Source::Steam, false)]);
+        st.config.desktop.installed_only = true;
+        st.config.desktop.preset = crate::config::QuickPreset::Installed;
+        st.config.desktop.sidebar.set_entry("notinstalled", false);
+        st.config.desktop.sidebar.set_entry("hidden", false);
+        let mut ui = DesktopUi::new();
+        ui.sync_filter(&st);
+        ui.refresh_view_for(&st.library);
+        for id in [3, 2] {
+            ui.lib_sel = LibSel::Favorites;
+            ui.stats_click(&st, Click::Game(id), false);
+            assert_eq!(ui.lib_sel, LibSel::All, "game {id}");
+            ui.apply_actions(&st.ctx().clone(), &mut st);
+            assert_eq!(ui.selected, Some(id));
+        }
+        // With the entry shown, the click still goes there.
+        st.config.desktop.sidebar.set_entry("hidden", true);
+        ui.stats_click(&st, Click::Game(2), false);
+        assert_eq!(ui.lib_sel, LibSel::Hidden);
     }
 }
