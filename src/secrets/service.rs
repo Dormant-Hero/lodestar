@@ -1,0 +1,243 @@
+//! The desktop's keyring through the freedesktop Secret Service API (`org.freedesktop.secrets` on
+//! the session bus), which KDE Wallet (Plasma 6) and GNOME Keyring both provide.
+//!
+//! Lodestar's items live in the default collection with the attributes
+//! `{application: "lodestar", name: <secret name>}`. The session uses the "plain" algorithm: the
+//! value travels only over the local session bus, and the keyring stores it encrypted.
+//!
+//! Every call here blocks (an unlock waits for the user's answer), so only the secrets worker
+//! thread uses this.
+
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+use zbus::blocking::{Connection, Proxy};
+use zbus::proxy::CacheProperties;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+
+const BUS_NAME: &str = "org.freedesktop.secrets";
+const SERVICE_PATH: &str = "/org/freedesktop/secrets";
+const SERVICE: &str = "org.freedesktop.Secret.Service";
+const COLLECTION: &str = "org.freedesktop.Secret.Collection";
+const ITEM: &str = "org.freedesktop.Secret.Item";
+const PROMPT: &str = "org.freedesktop.Secret.Prompt";
+/// A keyring that doesn't answer at all must not hold up Lodestar for long. Prompts aren't
+/// bounded by this: waiting for the user's answer is a signal, not a method reply.
+const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// A secret as the API passes it: (session, parameters, value, content type).
+type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+/// Which bus to look for the keyring on.
+#[derive(Clone, Debug)]
+pub enum Bus {
+    /// The desktop session's bus (`DBUS_SESSION_BUS_ADDRESS`).
+    Session,
+    /// A bus of its own (tests, with a stand-in keyring).
+    #[cfg_attr(not(test), allow(dead_code))]
+    Address(String),
+}
+
+/// What a prompt (unlocking the keyring) ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Done,
+    Declined,
+}
+
+pub struct Keyring {
+    conn: Connection,
+    session: OwnedObjectPath,
+    collection: OwnedObjectPath,
+    /// The `application` attribute of Lodestar's items.
+    application: String,
+    /// "KDE Wallet", "GNOME Keyring" … (None: a keyring Lodestar doesn't know by name).
+    pub provider: Option<String>,
+}
+
+/// Connect to `bus`. Ok(None) when nothing there provides a keyring (no Secret Service running
+/// and none that the bus can start).
+pub fn connect(bus: &Bus) -> Result<Option<Connection>> {
+    let builder = match bus {
+        Bus::Session => session_builder()?,
+        Bus::Address(a) => zbus::blocking::connection::Builder::address(a.as_str())?,
+    };
+    let conn = builder.method_timeout(CALL_TIMEOUT).build().context("connecting to the session bus")?;
+    let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+    let name = zbus::names::BusName::try_from(BUS_NAME)?;
+    let running = dbus.name_has_owner(name.clone())?;
+    let startable = || -> Result<bool> { Ok(dbus.list_activatable_names()?.iter().any(|n| n.as_str() == BUS_NAME)) };
+    Ok((running || startable()?).then_some(conn))
+}
+
+#[cfg(not(test))]
+fn session_builder() -> Result<zbus::blocking::connection::Builder<'static>> {
+    Ok(zbus::blocking::connection::Builder::session()?)
+}
+
+/// Tests never reach the desktop's real keyring, whatever the environment says.
+#[cfg(test)]
+fn session_builder() -> Result<zbus::blocking::connection::Builder<'static>> {
+    bail!("tests use a private bus, never the session bus")
+}
+
+fn proxy<'a, P>(conn: &Connection, path: P, interface: &'a str) -> Result<Proxy<'a>>
+where
+    P: TryInto<ObjectPath<'a>>,
+    P::Error: Into<zbus::Error>,
+{
+    Ok(zbus::blocking::proxy::Builder::new(conn)
+        .destination(BUS_NAME)?
+        .path(path)?
+        .interface(interface)?
+        .cache_properties(CacheProperties::No)
+        .build()?)
+}
+
+fn is_none_path(p: &OwnedObjectPath) -> bool {
+    p.as_str() == "/"
+}
+
+impl Keyring {
+    /// Open a session and find the default collection (creating it when the keyring has none,
+    /// which asks the user). Unlocking is separate (`locked`, `unlock`).
+    pub fn open(conn: Connection, application: &str) -> Result<Keyring> {
+        let service = proxy(&conn, SERVICE_PATH, SERVICE)?;
+        let (_, session): (OwnedValue, OwnedObjectPath) =
+            service.call("OpenSession", &("plain", Value::from(""))).context("opening a keyring session")?;
+        let provider = provider_name(&conn);
+        let mut collection: OwnedObjectPath = service.call("ReadAlias", &("default",))?;
+        if is_none_path(&collection) {
+            let props: HashMap<&str, Value<'_>> =
+                HashMap::from([("org.freedesktop.Secret.Collection.Label", Value::from("Login"))]);
+            let (made, prompt): (OwnedObjectPath, OwnedObjectPath) =
+                service.call("CreateCollection", &(props, "default"))?;
+            collection = if is_none_path(&made) {
+                match prompt_for(&conn, &prompt)? {
+                    (Answer::Done, v) => OwnedObjectPath::try_from(v).context("the new keyring's path")?,
+                    (Answer::Declined, _) => bail!("the keyring wasn't set up"),
+                }
+            } else {
+                made
+            };
+        }
+        Ok(Keyring { conn, session, collection, application: application.to_string(), provider })
+    }
+
+    pub fn locked(&self) -> Result<bool> {
+        Ok(proxy(&self.conn, &self.collection, COLLECTION)?.get_property::<bool>("Locked")?)
+    }
+
+    /// Ask the desktop to unlock the collection (it shows its own password dialog).
+    pub fn unlock(&self) -> Result<Answer> {
+        let service = proxy(&self.conn, SERVICE_PATH, SERVICE)?;
+        let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+            service.call("Unlock", &(vec![&self.collection],))?;
+        if is_none_path(&prompt) {
+            return Ok(Answer::Done);
+        }
+        Ok(prompt_for(&self.conn, &prompt)?.0)
+    }
+
+    /// Lodestar's items in the collection (also locked ones: searching needs no unlock).
+    fn items(&self, name: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
+        let mut attrs = HashMap::from([("application", self.application.as_str())]);
+        if let Some(n) = name {
+            attrs.insert("name", n);
+        }
+        let found: Vec<OwnedObjectPath> =
+            proxy(&self.conn, &self.collection, COLLECTION)?.call("SearchItems", &(attrs,))?;
+        Ok(found)
+    }
+
+    /// Lodestar has items here (whether or not the collection is unlocked).
+    pub fn has_items(&self) -> Result<bool> {
+        Ok(!self.items(None)?.is_empty())
+    }
+
+    /// Every Lodestar secret in the collection, by name. Needs an unlocked collection.
+    pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
+        let mut out = BTreeMap::new();
+        for item in self.items(None)? {
+            let p = proxy(&self.conn, &item, ITEM)?;
+            let attrs: HashMap<String, String> = p.get_property("Attributes")?;
+            let Some(name) = attrs.get("name") else { continue };
+            if out.contains_key(name) {
+                continue;
+            }
+            out.insert(name.clone(), self.secret_of(&p)?);
+        }
+        Ok(out)
+    }
+
+    fn secret_of(&self, item: &Proxy<'_>) -> Result<String> {
+        let (_, _, value, _): Secret = item.call("GetSecret", &(&self.session,))?;
+        String::from_utf8(value).map_err(|_| anyhow!("a stored value isn't text"))
+    }
+
+    /// Store `value` under `name` (replacing what was there) and read it back.
+    pub fn put(&self, name: &str, label: &str, value: &str) -> Result<()> {
+        let attrs: HashMap<&str, &str> = HashMap::from([("application", self.application.as_str()), ("name", name)]);
+        let props: HashMap<&str, Value<'_>> = HashMap::from([
+            ("org.freedesktop.Secret.Item.Label", Value::from(label)),
+            ("org.freedesktop.Secret.Item.Attributes", Value::from(attrs)),
+        ]);
+        let secret: Secret = (self.session.clone(), vec![], value.as_bytes().to_vec(), "text/plain".into());
+        let (mut item, prompt): (OwnedObjectPath, OwnedObjectPath) =
+            proxy(&self.conn, &self.collection, COLLECTION)?.call("CreateItem", &(props, secret, true))?;
+        if is_none_path(&item) {
+            match prompt_for(&self.conn, &prompt)? {
+                (Answer::Done, v) => item = OwnedObjectPath::try_from(v).context("the stored item's path")?,
+                (Answer::Declined, _) => bail!("the keyring didn't take it"),
+            }
+        }
+        if self.secret_of(&proxy(&self.conn, &item, ITEM)?)? != value {
+            bail!("the keyring gave back something else than it was given");
+        }
+        Ok(())
+    }
+
+    /// Remove `name` (every copy of it).
+    pub fn delete(&self, name: &str) -> Result<()> {
+        for item in self.items(Some(name))? {
+            let prompt: OwnedObjectPath = proxy(&self.conn, &item, ITEM)?.call("Delete", &())?;
+            if !is_none_path(&prompt) && prompt_for(&self.conn, &prompt)?.0 == Answer::Declined {
+                bail!("the keyring kept it");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Show a prompt and wait for the user's answer (the `Completed` signal) with its result.
+fn prompt_for(conn: &Connection, path: &OwnedObjectPath) -> Result<(Answer, OwnedValue)> {
+    let p = proxy(conn, path, PROMPT)?;
+    // Listening before asking, so the answer can't come before anyone listens.
+    let mut answers = p.receive_signal("Completed")?;
+    p.call::<_, _, ()>("Prompt", &("",))?;
+    let msg = answers.next().ok_or_else(|| anyhow!("the keyring's prompt went away"))?;
+    let (dismissed, result): (bool, OwnedValue) = msg.body().deserialize()?;
+    Ok((if dismissed { Answer::Declined } else { Answer::Done }, result))
+}
+
+/// The keyring program's everyday name, from the process that owns the bus name.
+fn provider_name(conn: &Connection) -> Option<String> {
+    let dbus = zbus::blocking::fdo::DBusProxy::new(conn).ok()?;
+    let pid = dbus.get_connection_unix_process_id(zbus::names::BusName::try_from(BUS_NAME).ok()?).ok()?;
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    provider_for(comm.trim()).map(str::to_string)
+}
+
+/// "KDE Wallet" for kwalletd6 … (None: unknown).
+pub fn provider_for(program: &str) -> Option<&'static str> {
+    let p = program.to_ascii_lowercase();
+    Some(if p.starts_with("kwalletd") || p.starts_with("ksecretd") {
+        "KDE Wallet"
+    } else if p.starts_with("gnome-keyring") {
+        "GNOME Keyring"
+    } else if p.starts_with("keepassxc") {
+        "KeePassXC"
+    } else {
+        return None;
+    })
+}

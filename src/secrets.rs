@@ -1,0 +1,311 @@
+//! Keys, tokens and passwords (API keys for artwork and metadata, the Steam Web API key,
+//! RetroAchievements, the RomM server, add-on secrets) are kept out of config.toml: in the
+//! desktop's keyring (`service`, the Secret Service API that KDE Wallet and GNOME Keyring
+//! provide) or, on a desktop without one, in a private keys file (`file`).
+//!
+//! In memory the values stay where the rest of Lodestar reads them (`Config`'s fields), so every
+//! user works as before; they are never written to config.toml (`#[serde(skip_serializing)]`).
+//! A [`Keeper`] thread does every keyring call (an unlock waits for the user), and reports back:
+//!
+//! - At start it reads what is stored, moves the keys a keys file still holds to a keyring that
+//!   has appeared since, and moves the keys an older config.toml still holds. A key leaves
+//!   config.toml only once the store has it and gave it back (`Report::moved`); until then
+//!   `Config::save` writes it back where it was.
+//! - After that the app hands it every secret the config has whenever the settings are saved
+//!   (`Keeper::sync`), and it stores what changed and removes what was cleared.
+
+mod file;
+mod service;
+mod worker;
+
+pub use service::Bus;
+
+use crate::config::Config;
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// One of Lodestar's own secrets: its name in the keyring and keys file, what the keyring shows
+/// for it, and where it sat in config.toml before (the config field has the same name).
+pub struct Known {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub path: [&'static str; 2],
+    get: fn(&Config) -> &Option<String>,
+    slot: fn(&mut Config) -> &mut Option<String>,
+}
+
+macro_rules! known {
+    ($name:literal, $label:literal, $section:ident . $field:ident) => {
+        Known {
+            name: $name,
+            label: $label,
+            path: [stringify!($section), stringify!($field)],
+            get: |c| &c.$section.$field,
+            slot: |c| &mut c.$section.$field,
+        }
+    };
+}
+
+pub const KNOWN: &[Known] = &[
+    known!("steamgriddb-key", "SteamGridDB API key", metadata.steamgriddb_key),
+    known!("igdb-client-id", "IGDB client ID", metadata.igdb_client_id),
+    known!("igdb-client-secret", "IGDB client secret", metadata.igdb_client_secret),
+    known!("thegamesdb-key", "TheGamesDB API key", metadata.thegamesdb_key),
+    known!("steam-web-api-key", "Steam Web API key", achievements.steam_web_api_key),
+    known!("retroachievements-api-key", "RetroAchievements Web API key", achievements.ra_api_key),
+    known!("romm-token", "RomM API token", romm.token),
+    known!("romm-username", "RomM username", romm.username),
+    known!("romm-password", "RomM password", romm.password),
+];
+
+const ADDON_PREFIX: &str = "addon/";
+
+/// The name of add-on `id`'s secret setting `key`.
+pub fn addon_name(id: &str, key: &str) -> String {
+    format!("{ADDON_PREFIX}{id}/{key}")
+}
+
+fn split_addon_name(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(ADDON_PREFIX)?.split_once('/')
+}
+
+/// A name this Lodestar keeps (a newer version's secrets are left alone).
+fn is_ours(name: &str) -> bool {
+    KNOWN.iter().any(|k| k.name == name) || split_addon_name(name).is_some()
+}
+
+/// What the keyring shows for `name`.
+pub fn label(name: &str) -> String {
+    match (KNOWN.iter().find(|k| k.name == name), split_addon_name(name)) {
+        (Some(k), _) => format!("Lodestar: {}", k.label),
+        (None, Some((id, key))) => format!("Lodestar: {id} add-on, {key}"),
+        _ => format!("Lodestar: {name}"),
+    }
+}
+
+fn set(v: &str) -> bool {
+    !v.trim().is_empty()
+}
+
+/// Every secret `c` holds, by name (blank ones left out).
+pub fn in_config(c: &Config) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = KNOWN
+        .iter()
+        .filter_map(|k| (k.get)(c).as_ref().filter(|v| set(v)).map(|v| (k.name.to_string(), v.clone())))
+        .collect();
+    for (id, values) in &c.addons.secrets {
+        for (key, v) in values.iter().filter(|(_, v)| set(v)) {
+            out.insert(addon_name(id, key), v.clone());
+        }
+    }
+    out
+}
+
+/// Put the stored `values` into `c` where it has nothing yet (a key typed in the meantime wins).
+pub fn fill_config(c: &mut Config, values: &BTreeMap<String, String>) {
+    for (name, v) in values {
+        if let Some(k) = KNOWN.iter().find(|k| k.name == name) {
+            let slot = (k.slot)(c);
+            if slot.as_deref().is_none_or(|s| !set(s)) {
+                *slot = Some(v.clone());
+            }
+        } else if let Some((id, key)) = split_addon_name(name) {
+            let m = c.addons.secrets.entry(id.to_string()).or_default();
+            if m.get(key).is_none_or(|s| !set(s)) {
+                m.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+}
+
+/// Where secret `name` sat in config.toml.
+fn toml_path(name: &str) -> Option<Vec<&str>> {
+    if let Some(k) = KNOWN.iter().find(|k| k.name == name) {
+        return Some(k.path.to_vec());
+    }
+    let (id, key) = split_addon_name(name)?;
+    Some(vec!["addons", "settings", id, key])
+}
+
+/// Put `value` back at `name`'s place in a config table (a key not moved yet, `Config::save`).
+pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
+    let Some((last, parents)) = toml_path(name).and_then(|p| {
+        let (l, ps) = p.split_last()?;
+        Some((l.to_string(), ps.iter().map(|s| s.to_string()).collect::<Vec<_>>()))
+    }) else {
+        return;
+    };
+    let mut at = t;
+    for p in parents {
+        let entry = at.entry(p).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let Some(next) = entry.as_table_mut() else { return };
+        at = next;
+    }
+    at.insert(last, toml::Value::String(value.to_string()));
+}
+
+/// config.toml `text` with the lines of the secrets `names` taken out (for `config.toml.bak`).
+/// Works on text that isn't valid TOML too, line by line under the `[section]` it is in; for
+/// valid TOML that still holds one (an inline table, say), the table is written out without it.
+pub fn strip_from_text(text: &str, names: &[String]) -> String {
+    let paths: Vec<Vec<&str>> = names.iter().filter_map(|n| toml_path(n)).collect();
+    let mut section: Vec<String> = vec![];
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let t = line.trim();
+        if let Some(h) = t.strip_prefix('[') {
+            let h = h.trim_start_matches('[');
+            let h = h.split(']').next().unwrap_or("");
+            section = key_parts(h);
+        } else if let Some((k, _)) = t.split_once('=')
+            && !t.starts_with('#')
+        {
+            let full: Vec<String> = section.iter().cloned().chain(key_parts(k)).collect();
+            if paths.iter().any(|p| p.len() == full.len() && p.iter().zip(&full).all(|(a, b)| a == b)) {
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    match toml::from_str::<toml::Table>(&out) {
+        Ok(mut t) => {
+            let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
+            if removed > 0 { toml::to_string_pretty(&t).unwrap_or(out) } else { out }
+        }
+        Err(_) => out,
+    }
+}
+
+/// "a. \"b\" .c" → ["a", "b", "c"].
+fn key_parts(k: &str) -> Vec<String> {
+    k.split('.').map(|p| p.trim().trim_matches('"').trim_matches('\'').to_string()).collect()
+}
+
+/// Remove `name` from a config table; true when it was there.
+fn take_from_table(t: &mut toml::Table, name: &str) -> bool {
+    let Some(path) = toml_path(name) else { return false };
+    let Some((last, parents)) = path.split_last() else { return false };
+    let mut at = t;
+    for p in parents {
+        let Some(next) = at.get_mut(*p).and_then(toml::Value::as_table_mut) else { return false };
+        at = next;
+    }
+    at.remove(*last).is_some()
+}
+
+/// Secrets config.toml still holds, by name, until the store has taken them over
+/// (`Config::secrets_in_file`). `Debug` shows only the names.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Unmoved(BTreeMap<String, String>);
+
+impl Unmoved {
+    pub fn new(values: BTreeMap<String, String>) -> Unmoved {
+        Unmoved(values)
+    }
+
+    pub fn add(&mut self, name: String, value: String) {
+        self.0.insert(name, value);
+    }
+
+    /// The store has `name` now.
+    pub fn moved(&mut self, name: &str) {
+        self.0.remove(name);
+    }
+
+    pub fn values(&self) -> &BTreeMap<String, String> {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Unmoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
+/// Where the keys are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The desktop's keyring, by its everyday name when Lodestar knows it ("KDE Wallet").
+    Keyring(Option<String>),
+    /// The private keys file (the desktop has no keyring).
+    File(PathBuf),
+}
+
+/// What the keeper says after a step.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// None: there is a keyring but Lodestar can't use it (see `problem`).
+    pub place: Option<Place>,
+    /// The keyring is locked: the keys can't be read or saved until it is unlocked.
+    pub locked: bool,
+    /// A (re)load finished: what the store holds now.
+    pub loaded: Option<BTreeMap<String, String>>,
+    /// Secrets the store now holds that config.toml still had.
+    pub moved: Vec<String>,
+    /// Plain words about what didn't work.
+    pub problem: Option<String>,
+}
+
+enum Job {
+    Sync(BTreeMap<String, String>),
+}
+
+/// How a keeper starts.
+pub struct Start {
+    /// Where to look for a keyring (None: use the keys file, as with no keyring).
+    pub bus: Option<Bus>,
+    pub config_dir: PathBuf,
+    /// The `application` attribute of the items ("lodestar").
+    pub application: String,
+    /// Secrets config.toml still holds, to move.
+    pub from_config: BTreeMap<String, String>,
+    /// Called after each report (the app's repaint).
+    pub wake: Box<dyn Fn() + Send>,
+}
+
+/// The secrets thread: every store call happens there, never on the UI thread.
+pub struct Keeper {
+    jobs: Sender<Job>,
+    reports: Receiver<Report>,
+}
+
+impl Keeper {
+    pub fn start(start: Start) -> Keeper {
+        let (jobs, job_rx) = unbounded();
+        let (report_tx, reports) = unbounded();
+        let failed = report_tx.clone();
+        let spawned =
+            std::thread::Builder::new().name("secrets".into()).spawn(move || worker::run(start, &job_rx, &report_tx));
+        if let Err(e) = spawned {
+            // Said like any other trouble, so nothing waits for a report that never comes.
+            log::warn!("couldn't start the secrets thread: {e}");
+            let problem = Some(format!("Lodestar couldn't read your keys ({e})"));
+            let _ = failed.send(Report { problem, ..Default::default() });
+        }
+        Keeper { jobs, reports }
+    }
+
+    /// Store what changed in `wanted` (every secret the config holds) and remove the ones that
+    /// were cleared.
+    pub fn sync(&self, wanted: BTreeMap<String, String>) {
+        let _ = self.jobs.send(Job::Sync(wanted));
+    }
+
+    /// Reports since the last call.
+    pub fn reports(&self) -> Vec<Report> {
+        self.reports.try_iter().collect()
+    }
+
+    /// Wait for the next report (command-line runs and tests).
+    pub fn wait(&self, timeout: std::time::Duration) -> Option<Report> {
+        self.reports.recv_timeout(timeout).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod service_tests;

@@ -448,7 +448,8 @@ fn theme_options(paths: &Paths, key: &str, set: Option<&str>) -> i32 {
 
 /// `--scan`: scan every library, print per-source counts, merge the result into the library.
 fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
-    let ctx = scan::ScanContext::from_config(config);
+    let config = crate::secrets_app::with_stored_keys(paths, config);
+    let ctx = scan::ScanContext::from_config(&config);
     let report = scan::run_all(&ctx);
     for (src, r) in &report.per_source {
         match &r.error {

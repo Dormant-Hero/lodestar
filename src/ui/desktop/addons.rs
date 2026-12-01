@@ -954,8 +954,10 @@ fn field_row(
     if !f.help.is_empty() {
         lr.on_hover_text(&f.help);
     }
-    let current =
-        st.config.addons.settings.get(id).and_then(|m| m.get(&f.key)).cloned().unwrap_or_else(|| f.default.clone());
+    // Secret settings are kept apart from the others (never in config.toml).
+    let secret = f.kind == SettingKind::Secret;
+    let values = if secret { &st.config.addons.secrets } else { &st.config.addons.settings };
+    let current = values.get(id).and_then(|m| m.get(&f.key)).cloned().unwrap_or_else(|| f.default.clone());
     let mut value = current.clone();
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -1005,7 +1007,8 @@ fn field_row(
         }
     });
     if value != current {
-        st.config.addons.settings.entry(id.to_string()).or_default().insert(f.key.clone(), value);
+        let values = if secret { &mut st.config.addons.secrets } else { &mut st.config.addons.settings };
+        values.entry(id.to_string()).or_default().insert(f.key.clone(), value);
         *ch = true;
     }
 }

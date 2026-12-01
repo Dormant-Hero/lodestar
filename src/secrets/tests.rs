@@ -1,0 +1,275 @@
+use super::file::KeysFile;
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+fn mode(p: &Path) -> u32 {
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn map(v: &[(&str, &str)]) -> BTreeMap<String, String> {
+    v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+}
+
+/// A config.toml from before the keys moved out, with every built-in secret set.
+pub(super) const OLD_CONFIG: &str = r#"
+[metadata]
+steam_store = true
+steamgriddb_key = "TESTKEY-sgdb"
+igdb_client_id = "TESTKEY-igdb-id"
+igdb_client_secret = "TESTKEY-igdb-secret"
+thegamesdb_key = "TESTKEY-tgdb"
+
+[achievements]
+steam_web_api_key = "TESTKEY123"
+ra_username = "player"
+ra_api_key = "TESTKEY-ra"
+
+[romm]
+url = "http://192.168.1.10:8080"
+token = "TESTKEY-rmm"
+username = "TESTKEY-user"
+password = "TESTKEY-pass"
+"#;
+
+#[test]
+fn every_secret_in_the_config_has_a_name_and_comes_back() {
+    let (c, problems) = Config::parse_lenient(OLD_CONFIG);
+    assert!(problems.is_empty(), "{problems:?}");
+    let found = in_config(&c);
+    assert_eq!(found.len(), KNOWN.len(), "{found:?}");
+    assert_eq!(found["steam-web-api-key"], "TESTKEY123");
+    assert_eq!(c.secrets_in_file.values(), &found, "what config.toml held is remembered until it moves");
+    let mut empty = Config::default();
+    fill_config(&mut empty, &found);
+    assert_eq!(in_config(&empty), found);
+    assert_eq!(empty.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"));
+    assert_eq!(label("steam-web-api-key"), "Lodestar: Steam Web API key");
+}
+
+#[test]
+fn a_key_typed_meanwhile_is_not_overwritten() {
+    let mut c = Config::default();
+    c.metadata.steamgriddb_key = Some("typed".into());
+    c.metadata.thegamesdb_key = Some("  ".into());
+    fill_config(&mut c, &map(&[("steamgriddb-key", "stored"), ("thegamesdb-key", "stored-tgdb")]));
+    assert_eq!(c.metadata.steamgriddb_key.as_deref(), Some("typed"));
+    assert_eq!(c.metadata.thegamesdb_key.as_deref(), Some("stored-tgdb"), "a blank field takes the stored one");
+}
+
+#[test]
+fn addon_secrets_leave_the_ordinary_settings() {
+    let (mut c, _) = Config::parse_lenient("[addons.settings.foo]\ntoken = \"TESTKEY-addon\"\nregion = \"eu\"\n");
+    let moved = c.addons.split_secrets([("foo", "token"), ("bar", "token")]);
+    assert_eq!(moved, vec![("addon/foo/token".to_string(), "TESTKEY-addon".to_string())]);
+    assert_eq!(c.addons.settings["foo"].len(), 1);
+    assert_eq!(in_config(&c)["addon/foo/token"], "TESTKEY-addon");
+    assert_eq!(label("addon/foo/token"), "Lodestar: foo add-on, token");
+    let text = toml::to_string_pretty(&c).unwrap();
+    assert!(!text.contains("TESTKEY") && text.contains("region"), "{text}");
+    // Stored ones come back where the add-on reads them.
+    let mut fresh = Config::default();
+    fill_config(&mut fresh, &map(&[("addon/foo/token", "x")]));
+    assert_eq!(fresh.addons.secrets["foo"]["token"], "x");
+}
+
+#[test]
+fn saving_writes_no_secret_once_moved_and_the_file_is_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, OLD_CONFIG).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut c = Config::load(&path);
+    // Not moved yet: saving keeps every key where it was.
+    c.save(&path).unwrap();
+    assert_eq!(mode(&path), 0o600);
+    let again = Config::load(&path);
+    assert_eq!(in_config(&again), in_config(&c));
+    // A key changed before it moved: the old one isn't written back.
+    c.metadata.thegamesdb_key = Some("TESTKEY-new".into());
+    c.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("TESTKEY-tgdb") && !text.contains("TESTKEY-new"), "{text}");
+    // All moved: none of them is in the file, and every other setting is.
+    c.secrets_in_file = Default::default();
+    c.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+    assert!(text.contains("ra_username = \"player\"") && text.contains("192.168.1.10"), "{text}");
+    let back = Config::load(&path);
+    assert!(in_config(&back).is_empty());
+    assert_eq!(back.achievements.ra_username, "player");
+}
+
+#[test]
+fn a_config_without_keys_loads_as_before() {
+    let (c, problems) = Config::parse_lenient("[metadata]\nsteam_store = false\n[romm]\nurl = \"http://x\"\n");
+    assert!(problems.is_empty());
+    assert!(in_config(&c).is_empty() && c.secrets_in_file.values().is_empty());
+    assert!(!c.metadata.steam_store);
+    // An older Lodestar reads what this one writes: the same settings, no keys.
+    let text = toml::to_string_pretty(&c).unwrap();
+    assert_eq!(Config::parse_lenient(&text).0, c);
+}
+
+#[test]
+fn the_backup_of_a_broken_config_has_no_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, format!("ui_scale = \"big\"\n{OLD_CONFIG}")).unwrap();
+    let c = Config::load(&path);
+    assert_eq!(c.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"), "the keys are still used");
+    let bak = dir.path().join("config.toml.bak");
+    let text = std::fs::read_to_string(&bak).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+    assert!(text.contains("ui_scale = \"big\"") && text.contains("ra_username"), "{text}");
+    assert_eq!(mode(&bak), 0o600);
+}
+
+#[test]
+fn keys_are_stripped_from_any_shape_of_config_text() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    // Not valid TOML at all: line by line, under its section.
+    let broken = "[achievements]\nsteam_web_api_key = \"TESTKEY1\"\nshow = \nother = [\n[metadata]\n  steamgriddb_key=\"TESTKEY2\"\n# steamgriddb_key = \"comment\"\n";
+    let out = strip_from_text(broken, &names);
+    assert!(!out.contains("TESTKEY"), "{out}");
+    assert!(out.contains("show =") && out.contains("# steamgriddb_key"), "{out}");
+    // The same name in another section is someone else's.
+    let other = "[desktop]\ntoken = \"keep\"\n[romm]\ntoken = \"TESTKEY3\"\n";
+    assert_eq!(strip_from_text(other, &names), "[desktop]\ntoken = \"keep\"\n[romm]\n");
+    // Dotted keys and an inline table.
+    let dotted = "achievements.ra_api_key = \"TESTKEY4\"\nromm = { url = \"u\", password = \"TESTKEY5\" }\n";
+    let out = strip_from_text(dotted, &names);
+    assert!(!out.contains("TESTKEY") && out.contains("url"), "{out}");
+    // Add-on secrets by their names.
+    let addon = "[addons.settings.foo]\ntoken = \"TESTKEY6\"\nregion = \"eu\"\n";
+    assert_eq!(strip_from_text(addon, &["addon/foo/token".into()]), "[addons.settings.foo]\nregion = \"eu\"\n");
+}
+
+#[test]
+fn the_keys_file_is_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = KeysFile::in_dir(&dir.path().join("lodestar"));
+    assert!(f.read_all().unwrap().is_empty() && !f.exists());
+    f.put("steam-web-api-key", "TESTKEY123").unwrap();
+    f.put("addon/foo/token", "TESTKEY-2").unwrap();
+    assert_eq!(mode(&f.path), 0o600);
+    assert_eq!(mode(&dir.path().join("lodestar")), 0o700, "a folder Lodestar made is private too");
+    assert_eq!(f.read_all().unwrap(), map(&[("addon/foo/token", "TESTKEY-2"), ("steam-web-api-key", "TESTKEY123")]));
+    f.delete("addon/foo/token").unwrap();
+    assert_eq!(f.read_all().unwrap().len(), 1);
+    // One others could read (copied in by hand) is made private when read.
+    std::fs::set_permissions(&f.path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    f.read_all().unwrap();
+    assert_eq!(mode(&f.path), 0o600);
+}
+
+fn file_keeper(config_dir: &Path, from_config: BTreeMap<String, String>) -> Keeper {
+    Keeper::start(Start {
+        bus: None,
+        config_dir: config_dir.to_path_buf(),
+        application: "lodestar".into(),
+        from_config,
+        wake: Box::new(|| {}),
+    })
+}
+
+fn next(k: &Keeper) -> Report {
+    k.wait(Duration::from_secs(20)).expect("a report from the secrets thread")
+}
+
+#[test]
+fn without_a_keyring_keys_move_to_the_private_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let from_config = map(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]);
+    let k = file_keeper(dir.path(), from_config.clone());
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::File(dir.path().join("secrets.toml"))));
+    assert_eq!(r.loaded.as_ref(), Some(&from_config));
+    assert_eq!(r.moved, vec!["romm-token".to_string(), "steam-web-api-key".to_string()]);
+    assert!(r.problem.is_none() && !r.locked);
+    let f = KeysFile::in_dir(dir.path());
+    assert_eq!(f.read_all().unwrap(), from_config);
+    assert_eq!(mode(&f.path), 0o600);
+}
+
+#[test]
+fn saved_settings_store_changes_and_remove_cleared_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = KeysFile::in_dir(dir.path());
+    f.put("steam-web-api-key", "TESTKEY123").unwrap();
+    f.put("romm-token", "TESTKEY-rmm").unwrap();
+    // A newer Lodestar's secret: this one leaves it alone.
+    f.put("some-later-key", "TESTKEY-later").unwrap();
+    let k = file_keeper(dir.path(), BTreeMap::new());
+    assert_eq!(next(&k).loaded.unwrap().len(), 3);
+    k.sync(map(&[("steam-web-api-key", "TESTKEY456"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert!(next(&k).problem.is_none());
+    assert_eq!(
+        f.read_all().unwrap(),
+        map(&[
+            ("some-later-key", "TESTKEY-later"),
+            ("steam-web-api-key", "TESTKEY456"),
+            ("thegamesdb-key", "TESTKEY-tgdb")
+        ])
+    );
+}
+
+#[test]
+fn a_store_that_fails_says_so_without_the_value() {
+    let dir = tempfile::tempdir().unwrap();
+    // The keys file's place is taken by a folder: nothing can be written there.
+    std::fs::create_dir_all(dir.path().join("secrets.toml/x")).unwrap();
+    let k = file_keeper(dir.path(), map(&[("steam-web-api-key", "TESTKEY-secret-value")]));
+    let r = next(&k);
+    let problem = r.problem.unwrap_or_default();
+    assert!(!problem.is_empty() && r.moved.is_empty(), "{problem}");
+    assert!(!problem.contains("TESTKEY-secret-value"), "{problem}");
+}
+
+/// What the secrets code logged during this test run (secrets.rs, secrets_app.rs).
+fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
+    static LINES: std::sync::OnceLock<parking_lot::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+            m.target().starts_with("lodestar::secrets")
+        }
+        fn log(&self, r: &log::Record<'_>) {
+            if self.enabled(r.metadata()) {
+                secrets_log().lock().push(r.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+    LINES.get_or_init(|| {
+        if log::set_boxed_logger(Box::new(Capture)).is_ok() {
+            log::set_max_level(log::LevelFilter::Trace);
+        }
+        parking_lot::Mutex::new(vec![])
+    })
+}
+
+#[test]
+fn keys_never_reach_the_log() {
+    secrets_log();
+    const VALUE: &str = "TESTKEY-never-logged";
+    // A store that fails …
+    let broken = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(broken.path().join("secrets.toml/x")).unwrap();
+    let k = file_keeper(broken.path(), map(&[("steam-web-api-key", VALUE)]));
+    next(&k);
+    // … and a start that moves a key out of config.toml.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    crate::test_support::write_file(&file, format!("[achievements]\nsteam_web_api_key = \"{VALUE}\"\n"));
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let lines = secrets_log().lock().clone();
+    assert!(lines.iter().any(|l| l.contains("reading the keys")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("moved 1 key(s)")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains(VALUE)), "{lines:?}");
+}

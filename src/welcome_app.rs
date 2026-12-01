@@ -201,11 +201,17 @@ mod tests {
     fn continue_saves_the_key() {
         let tmp = tempfile::tempdir().unwrap();
         let mut st = start(tmp.path());
+        // The keys file stands in for the keyring.
+        st.start_secrets(None, false);
+        assert!(st.poll_until(std::time::Duration::from_secs(20), |st| st.secrets.ready));
         st.welcome.key = "  0123abcd  ".into();
         st.finish_welcome(true);
         assert_eq!(st.config.metadata.steamgriddb_key.as_deref(), Some("0123abcd"));
+        let keys = st.paths.config_dir.join("secrets.toml");
+        let stored = |_: &crate::app::AppState| std::fs::read_to_string(&keys).is_ok_and(|t| t.contains("0123abcd"));
+        assert!(st.poll_until(std::time::Duration::from_secs(20), stored), "kept with the other keys");
         let saved = Config::load(&st.paths.config_file());
-        assert_eq!(saved.metadata.steamgriddb_key.as_deref(), Some("0123abcd"));
+        assert_eq!(saved.metadata.steamgriddb_key, None, "never in config.toml");
         assert!(!saved.welcome_pending);
     }
 }

@@ -42,6 +42,8 @@ mod romm_app;
 mod running_app;
 mod scan;
 mod search;
+mod secrets;
+mod secrets_app;
 mod steam_names;
 mod steam_names_app;
 mod steam_owned;

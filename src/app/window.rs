@@ -161,13 +161,16 @@ impl App {
                 crate::autostart::dir(),
                 crate::autostart::in_test_home(),
             ),
+            secrets: Default::default(),
             paths,
             config,
             db,
         };
         let had_games = !games.is_empty();
         st.set_games(games);
-        st.refresh_steam_owned();
+        // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
+        // it); the library from the database shows meanwhile.
+        st.start_secrets(crate::secrets_app::keyring_bus(), st.config.scan.on_startup && !opts.no_scan);
         st.init_welcome(had_games);
         // The tray and answering later starts: the real GUI only (never screenshot runs).
         st.init_shell(opts.screenshot.is_none(), instance);
@@ -199,9 +202,6 @@ impl App {
         // Games still running from before (Lodestar was closed while they played) and Steam
         // games: shown as running again, their sessions recorded when they end.
         st.adopt_running_games();
-        if st.config.scan.on_startup && !opts.no_scan {
-            st.rescan();
-        }
         log::info!("startup: {} games loaded in {:?}", st.library.games.len(), t0.elapsed());
         let scripted = opts.screenshot.is_some();
         App {

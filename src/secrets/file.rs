@@ -1,0 +1,83 @@
+//! The keys file for desktops without a keyring: `secrets.toml` next to config.toml, readable
+//! and writable by the user's account only (mode 0600), never part of config.toml itself.
+
+use anyhow::{Context, Result, bail};
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+pub const FILE_NAME: &str = "secrets.toml";
+
+const HEADER: &str = "# Lodestar's keys and passwords. Only your account can read this file.\n";
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Contents {
+    #[serde(default)]
+    keys: BTreeMap<String, String>,
+}
+
+pub struct KeysFile {
+    pub path: PathBuf,
+}
+
+impl KeysFile {
+    pub fn in_dir(config_dir: &Path) -> KeysFile {
+        KeysFile { path: config_dir.join(FILE_NAME) }
+    }
+
+    pub fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
+    /// Every value in the file (empty when there is no file). A file that others could read
+    /// (copied in by hand, say) is made private first.
+    pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.path.display())),
+        };
+        if let Ok(meta) = std::fs::metadata(&self.path)
+            && meta.permissions().mode() & 0o077 != 0
+        {
+            let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
+        }
+        let c: Contents = toml::from_str(&text).with_context(|| format!("reading {}", self.path.display()))?;
+        Ok(c.keys)
+    }
+
+    fn write_all(&self, keys: BTreeMap<String, String>) -> Result<()> {
+        let text = format!("{HEADER}{}", toml::to_string(&Contents { keys })?);
+        crate::fsutil::write_atomic_private(&self.path, text.as_bytes())
+            .with_context(|| format!("writing {}", self.path.display()))
+    }
+
+    /// Store `value` under `name` and read it back.
+    pub fn put(&self, name: &str, value: &str) -> Result<()> {
+        let mut keys = self.read_all()?;
+        keys.insert(name.to_string(), value.to_string());
+        self.write_all(keys)?;
+        if self.read_all()?.get(name).map(String::as_str) != Some(value) {
+            bail!("{} gave back something else than was written", self.path.display());
+        }
+        Ok(())
+    }
+
+    pub fn delete(&self, name: &str) -> Result<()> {
+        let mut keys = self.read_all()?;
+        if keys.remove(name).is_some() {
+            self.write_all(keys)?;
+        }
+        Ok(())
+    }
+
+    /// Remove the file (its keys went to the keyring).
+    pub fn remove(&self) -> Result<()> {
+        match std::fs::remove_file(&self.path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("removing {}", self.path.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+}

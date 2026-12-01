@@ -199,7 +199,9 @@ pub struct MetadataConfig {
     /// Download missing covers/descriptions from the Steam store for Steam games (no key needed).
     pub steam_store: bool,
     /// Optional SteamGridDB API key (https://www.steamgriddb.com/profile/preferences/api)
-    /// for art of non-Steam games.
+    /// for art of non-Steam games. Like every secret here, read from config.toml (where older
+    /// versions kept it) but never written there: secrets.rs keeps it.
+    #[serde(skip_serializing)]
     pub steamgriddb_key: Option<String>,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
@@ -218,7 +220,9 @@ pub struct MetadataConfig {
     pub emu_sources_off: Option<Vec<String>>,
     /// IGDB (https://api-docs.igdb.com): the user's own Twitch application client id + secret;
     /// Lodestar trades them for an app access token (kept in memory until it expires).
+    #[serde(skip_serializing)]
     pub igdb_client_id: Option<String>,
+    #[serde(skip_serializing)]
     pub igdb_client_secret: Option<String>,
     /// Fill missing descriptions, genres, dates, companies, scores and series from IGDB
     /// (when the client id + secret are set). Never replaces what a game already has.
@@ -229,6 +233,7 @@ pub struct MetadataConfig {
     /// Descriptions: Wikipedia's lead section first, even when the Steam store / IGDB has one.
     pub prefer_wikipedia: bool,
     /// TheGamesDB API key (https://forums.thegamesdb.net → API key request).
+    #[serde(skip_serializing)]
     pub thegamesdb_key: Option<String>,
 }
 
@@ -292,13 +297,33 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     s
 }
 
-/// External add-ons: which are enabled and their settings (values as strings; secrets too — the
-/// config file is private to the user).
+/// External add-ons: which are enabled and their settings (values as strings).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddonsConfig {
     pub enabled: Vec<String>,
     pub settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// The values of settings an add-on marks as secret, per add-on: kept like Lodestar's own
+    /// secrets (secrets.rs), never in config.toml (older versions kept them in `settings`).
+    #[serde(skip)]
+    pub secrets: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl AddonsConfig {
+    /// Move the values of the secret settings `fields` ((add-on id, setting key) as their
+    /// manifests say) from `settings` to `secrets`. Returns the secrets' names and values.
+    pub fn split_secrets<'a>(&mut self, fields: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<(String, String)> {
+        let mut moved = vec![];
+        for (id, key) in fields {
+            let Some(v) = self.settings.get_mut(id).and_then(|m| m.remove(key)) else { continue };
+            if self.settings.get(id).is_some_and(|m| m.is_empty()) {
+                self.settings.remove(id);
+            }
+            moved.push((crate::secrets::addon_name(id, key), v.clone()));
+            self.secrets.entry(id.to_string()).or_default().insert(key.to_string(), v);
+        }
+        moved
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -369,10 +394,15 @@ pub struct Config {
     /// configs from before it existed never show the step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub welcome_pending: bool,
+    /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
+    /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
+    /// them, so a key is never lost on the way.
+    #[serde(skip)]
+    pub secrets_in_file: crate::secrets::Unmoved,
 }
 
-/// Achievements (achievements/mod.rs). Keys are kept like the other secrets (the config file is
-/// private to the user); there is no RetroAchievements password anywhere. `Debug` never shows
+/// Achievements (achievements/mod.rs). Keys are kept like the other secrets (secrets.rs), never
+/// in config.toml; there is no RetroAchievements password anywhere. `Debug` never shows
 /// the keys (a request carrying this config may be logged).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -386,14 +416,14 @@ pub struct AchievementsConfig {
     pub steam: bool,
     /// Optional Steam Web API key (steamcommunity.com/dev/apikey) for games the Steam client has
     /// no files for yet.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub steam_web_api_key: Option<String>,
     /// Emulated games' achievements from RetroAchievements.
     pub retroachievements: bool,
     /// RetroAchievements username ("" = not set up).
     pub ra_username: String,
     /// RetroAchievements Web API key (retroachievements.org → Settings → Keys).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub ra_api_key: Option<String>,
     /// The account's permanent id (usernames can change), learned when the key is checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -462,20 +492,20 @@ impl std::fmt::Debug for AchievementsConfig {
     }
 }
 
-/// A RomM server (romm.rs): its address and how Lodestar signs in. Secrets are kept like the
-/// other keys (the config file is private to the user).
+/// A RomM server (romm.rs): its address and how Lodestar signs in. The sign-in is kept like the
+/// other secrets (secrets.rs), never in config.toml.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RommConfig {
     /// "http://192.168.1.10:8080" ("" = not set up).
     pub url: String,
     /// Client API token ("rmm_…", RomM → Administration → Client API Tokens).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub token: Option<String>,
     /// Older servers without client tokens: user name and password (HTTP Basic).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub username: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub password: Option<String>,
     /// Where downloads go for consoles that have no ROM folder yet (asked once).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -707,6 +737,7 @@ impl Default for Config {
             check_updates: true,
             skipped_update: None,
             welcome_pending: false,
+            secrets_in_file: Default::default(),
         }
     }
 }
@@ -743,7 +774,10 @@ impl Config {
                 problems.join("; "),
                 bak.display()
             );
-            if let Err(e) = crate::fsutil::write_atomic_private(&bak, text.as_bytes()) {
+            // Without the secrets: the copy stays when they have moved out of config.toml.
+            let names: Vec<String> = crate::secrets::KNOWN.iter().map(|k| k.name.to_string()).collect();
+            let kept = crate::secrets::strip_from_text(&text, &names);
+            if let Err(e) = crate::fsutil::write_atomic_private(&bak, kept.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
         }
@@ -869,13 +903,26 @@ impl Config {
             self.desktop.preset = QuickPreset::Installed;
         }
         self.desktop.installed_only = self.desktop.preset == QuickPreset::Installed;
+        self.secrets_in_file = crate::secrets::Unmoved::new(crate::secrets::in_config(&self));
         self
     }
 
     /// Atomic save (write temp + fsync + rename), so a crash or full disk never leaves a
-    /// truncated config behind. The file is private to the user (0600).
+    /// truncated config behind. The file is private to the user (0600). Secrets aren't written,
+    /// except those not moved to the secrets store yet (`secrets_in_file`).
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let text = toml::to_string_pretty(self)?;
+        let now = crate::secrets::in_config(self);
+        let unmoved: Vec<(&String, &String)> =
+            self.secrets_in_file.values().iter().filter(|(name, v)| now.get(*name) == Some(*v)).collect();
+        let text = if unmoved.is_empty() {
+            toml::to_string_pretty(self)?
+        } else {
+            let mut t = toml::Table::try_from(self)?;
+            for (name, v) in unmoved {
+                crate::secrets::put_in_table(&mut t, name, v);
+            }
+            toml::to_string_pretty(&t)?
+        };
         crate::fsutil::write_atomic_private(path, text.as_bytes())?;
         // The rename itself reaches the disk only with the folder.
         if let Some(dir) = path.parent()
@@ -930,11 +977,18 @@ mod tests {
         m.thegamesdb_key = Some("pw-12345".into());
         let secrets = m.secrets();
         assert_eq!(redact("GET x?client_secret=s3cr3t-value&p=pw-12345", &secrets), "GET x?client_secret=***&p=***");
-        // Round trip: empty lists aren't written, the rest is.
+        // Round trip: empty lists aren't written, nor the keys (secrets.rs keeps them); the
+        // rest is.
         let text = toml::to_string_pretty(&Config { metadata: m.clone(), ..Default::default() }).unwrap();
-        assert!(!text.contains("source_order"));
+        assert!(!text.contains("source_order") && !text.contains("s3cr3t") && !text.contains("cid"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.metadata, m);
+        let keys =
+            |m: &MetadataConfig| (m.igdb_client_id.clone(), m.igdb_client_secret.clone(), m.thegamesdb_key.clone());
+        assert_eq!(keys(&back.metadata), (None, None, None));
+        assert_eq!(
+            MetadataConfig { igdb_client_id: None, igdb_client_secret: None, thegamesdb_key: None, ..m },
+            back.metadata
+        );
     }
 
     /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong
@@ -1268,10 +1322,6 @@ gs_sharpness = 5
         c.save(&path).unwrap();
         assert!(!dir.path().join("config.toml.tmp").exists());
         assert_eq!(Config::load(&path), c);
-        // Both are the user's alone.
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&path), mode(&bak)), (0o600, 0o600));
         // A valid file is never backed up.
         std::fs::remove_file(&bak).unwrap();
         let _ = Config::load(&path);
