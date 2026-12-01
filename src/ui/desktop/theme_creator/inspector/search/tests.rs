@@ -21,7 +21,7 @@ fn paths(found: &[Found]) -> Vec<&str> {
 #[test]
 fn a_setting_is_found_by_its_label_key_help_group_choices_or_value() {
     let by_label = find("carousel", "", "items shown");
-    assert_eq!(paths(&by_label), ["visible_items"]);
+    assert_eq!(paths(&by_label), ["visible_items", "items_around"], "the wheel's count names it in its help");
     assert!(!by_label[0].shows_key);
 
     let by_key = find("carousel", "", "item_text_style.font_size");

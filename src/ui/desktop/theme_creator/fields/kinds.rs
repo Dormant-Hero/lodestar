@@ -432,7 +432,8 @@ static CAROUSEL: &[Row] = &[
         "Either side",
         Group::Own,
         Widget::List(&ITEMS_AROUND),
-        "How many items a wheel draws before and after the selection.",
+        "How many items a wheel draws before and after the selection. A straight strip draws as many as Items \
+         shown says, the selected one in them.",
     )
     .applies(Applies::While("orientation", Test::OneOf(WHEELS)))
     .ghost(Ghost::Absent("what fits"))
