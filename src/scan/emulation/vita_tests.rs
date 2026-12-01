@@ -102,9 +102,9 @@ impl Machine {
     }
 }
 
-/// The PS Vita games `--emulation-report` finds in a folder: (what is launched, title id).
-fn examples(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
-    games_in(dir, "sony_vita").into_iter().map(|e| (e.rom, e.serial)).collect()
+/// The PS Vita game `--emulation-report` shows for a folder: (what is launched, title id).
+fn example(dir: &Path) -> Option<(PathBuf, Option<String>)> {
+    first_game_in(dir, "sony_vita").map(|e| (e.rom, e.serial))
 }
 
 /// The program and arguments of a game's stored command.
@@ -157,7 +157,7 @@ fn a_vita_game_folder_with_its_update_merged_in_is_a_game() {
     let why = crate::emulation::registry::unplayable_ref(e).expect("says why");
     assert!(why.contains(&format!("Copy the folder as it is into Vita3K's ux0/app folder, named {ID}")), "{why}");
     // The report's example for the folder is the game too.
-    assert_eq!(examples(&m.roms), [(m.roms.join(ID), Some(ID.to_string()))]);
+    assert_eq!(example(&m.roms), Some((m.roms.join(ID), Some(ID.to_string()))));
 }
 
 /// Vita3K's own folder isn't scanned (folders found automatically off, or its installed games
@@ -331,6 +331,20 @@ fn a_vita_update_archive_goes_with_its_game() {
     assert_eq!(e.files, [update]);
 }
 
+/// An update archive whose name says so, alone: no game, and not the report's example either.
+/// Named like a game, it may be the game with its update merged in, and both list it.
+#[test]
+fn a_lone_vita_update_archive_named_as_one_is_left_out() {
+    let m = Machine::new();
+    vita_archive(&m.roms.join("PCSG00291 Update.vpk"), &[("", "gp")]);
+    assert!(m.scan().is_empty());
+    assert_eq!(example(&m.roms), None);
+    let merged = m.roms.join("Amagami v1.03.vpk");
+    vita_archive(&merged, &[("", "gp")]);
+    assert_eq!(m.scan().len(), 1);
+    assert_eq!(example(&m.roms), Some((merged, Some(ID.to_string()))));
+}
+
 /// The library, as `merge_scan` leaves it after each scan.
 fn merged(db: &mut crate::db::Db, games: &[ScannedGame]) -> Vec<crate::model::Game> {
     db.merge_scan(games, &[Source::Emulator]).unwrap();
@@ -444,7 +458,7 @@ fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
         let games = m.scan();
         assert_eq!(games.len(), 1);
         // --emulation-report's example for the folder knows the archive's title id too.
-        assert_eq!(examples(&m.roms), [(vpk.clone(), Some(ID.to_string()))]);
+        assert_eq!(example(&m.roms), Some((vpk.clone(), Some(ID.to_string()))));
         (vpk, argv(&games[0]).1)
     };
     // Not installed yet: Vita3K installs it from the archive, then starts it.

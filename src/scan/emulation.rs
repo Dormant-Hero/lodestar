@@ -78,35 +78,42 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
     out
 }
 
-/// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out
-/// (a game with its update merged in is a game): what is launched, its serial and category, for
-/// `--emulation-report`'s examples. Hashes no ROM; a PS Vita archive's title id and category are
-/// read from its param.sfo (they decide how Vita3K starts it).
-pub fn games_in(path: &Path, platform: &str) -> Vec<EmuRef> {
+/// The first game a scan finds in `path` as a folder of `platform`'s games, updates and DLC left
+/// out (a game with its update merged in is a game): what is launched, its serial and category,
+/// for `--emulation-report`'s example. Hashes no ROM. A PS Vita archive's title id and category
+/// decide how Vita3K starts it, so its param.sfo is read, one archive after another only until a
+/// game is found: an archive Vita3K takes for an update ("gp") is the example only when the
+/// folder has nothing else, and only when the scan lists it (its name doesn't say it is an
+/// update, see [`merged_game`]).
+pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
     let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
     let root = roots::configured("report", &folder);
     let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
-    w.out
-        .into_iter()
-        .filter(|c| c.role.is_none() || merged_game(c))
-        .map(|c| {
-            let probe = match c.probe.serial {
-                None if c.platform.id == "sony_vita" && !c.folder_game => {
-                    identify::vita_archive_probe(&c.rom).unwrap_or(c.probe)
-                }
-                _ => c.probe,
-            };
-            EmuRef {
-                platform: c.platform.id.to_string(),
-                rom: c.rom,
-                serial: probe.serial,
-                category: probe.category,
-                ..Default::default()
+    let mut update = None;
+    for c in w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)) {
+        let archive = c.platform.id == "sony_vita" && !c.folder_game;
+        let probe = match c.probe.serial {
+            None if archive => identify::vita_archive_probe(&c.rom).unwrap_or(c.probe),
+            _ => c.probe,
+        };
+        let e = EmuRef {
+            platform: c.platform.id.to_string(),
+            rom: c.rom,
+            serial: probe.serial,
+            category: probe.category,
+            ..Default::default()
+        };
+        if archive && e.category.as_deref() == Some("gp") {
+            if !named_as_patch(&e.rom) {
+                update.get_or_insert(e);
             }
-        })
-        .collect()
+            continue;
+        }
+        return Some(e);
+    }
+    update
 }
 
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
@@ -325,10 +332,16 @@ fn merged_game(a: &Candidate) -> bool {
     {
         return false;
     }
-    let name = a.rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    !named_as_patch(&a.rom)
+}
+
+/// Its name says it is an update or patch alone ("CUSA03173 Update", "Game [Patch]"), not a game
+/// with its update merged in ("Game (Update merged)").
+fn named_as_patch(rom: &Path) -> bool {
+    let name = rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    has(&["merged"]) || !has(&["update", "upd", "patch"])
+    !has(&["merged"]) && has(&["update", "upd", "patch"])
 }
 
 /// A PS Vita game Vita3K has installed (ux0/app/<TITLE_ID>) is listed once: its copies elsewhere
