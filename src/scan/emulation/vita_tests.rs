@@ -255,6 +255,17 @@ fn two_copies_of_one_vita_archive_are_one_game() {
     assert_eq!(e.files.len(), 1, "the copy is kept with it");
 }
 
+#[test]
+fn a_vita_dlc_archive_goes_with_its_game() {
+    let m = Machine::new();
+    vita_archive(&m.roms.join("Amagami.vpk"), &[("", "gd")]);
+    let dlc = m.roms.join("Amagami DLC.vpk");
+    vita_archive(&dlc, &[("", "ac")]);
+    let games = m.scan();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].emu.as_ref().unwrap().files, [dlc]);
+}
+
 /// The library, as `merge_scan` leaves it after each scan.
 fn merged(db: &mut crate::db::Db, games: &[ScannedGame]) -> Vec<crate::model::Game> {
     db.merge_scan(games, &[Source::Emulator]).unwrap();

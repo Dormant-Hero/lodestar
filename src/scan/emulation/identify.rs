@@ -282,6 +282,8 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
         }
         "zip" | "vpk" => {
             if let Some(v) = vita_archive_probe(path) {
+                // DLC goes with its game; Vita3K installs it into ux0/addcont and starts nothing.
+                p.role = (v.category.as_deref() == Some("ac")).then_some(Role::Dlc);
                 (p.serial, p.title, p.category) = (v.serial, v.title, v.category);
             } else if ext == "zip"
                 && let Some((crc, inner)) = zip_crc(&f, size)
