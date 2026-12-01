@@ -130,7 +130,9 @@ impl Paths {
     /// The folders every start needs. Not the themes folder: what writes a theme makes it, and
     /// one that has gone away has to stay missing, or the theme list takes it for an empty one.
     pub fn ensure(&self) {
-        for d in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
+        // The settings folder (config.toml, maybe the keys file) is private when Lodestar makes it.
+        let _ = crate::fsutil::create_private_dir(&self.config_dir);
+        for d in [&self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
             let _ = std::fs::create_dir_all(d);
         }
     }
@@ -741,7 +743,7 @@ impl Config {
                 problems.join("; "),
                 bak.display()
             );
-            if let Err(e) = std::fs::copy(path, &bak) {
+            if let Err(e) = crate::fsutil::write_atomic_private(&bak, text.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
         }
@@ -871,10 +873,10 @@ impl Config {
     }
 
     /// Atomic save (write temp + fsync + rename), so a crash or full disk never leaves a
-    /// truncated config behind.
+    /// truncated config behind. The file is private to the user (0600).
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         let text = toml::to_string_pretty(self)?;
-        crate::fsutil::write_atomic(path, text.as_bytes())?;
+        crate::fsutil::write_atomic_private(path, text.as_bytes())?;
         // The rename itself reaches the disk only with the folder.
         if let Some(dir) = path.parent()
             && let Ok(d) = std::fs::File::open(dir)
@@ -1266,6 +1268,10 @@ gs_sharpness = 5
         c.save(&path).unwrap();
         assert!(!dir.path().join("config.toml.tmp").exists());
         assert_eq!(Config::load(&path), c);
+        // Both are the user's alone.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&path), mode(&bak)), (0o600, 0o600));
         // A valid file is never backed up.
         std::fs::remove_file(&bak).unwrap();
         let _ = Config::load(&path);

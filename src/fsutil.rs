@@ -8,13 +8,40 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// file: write a temporary file next to it, flush it to disk, then rename it over `dest`.
 /// Creates the parent folder. On failure the temporary file is removed and `dest` is unchanged.
 pub fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_mode(dest, bytes, 0o666)
+}
+
+/// [`write_atomic`] for a file only the user's account may read or write (mode 0600 from the
+/// start, so it is never readable by others, not even for a moment). A missing folder is made
+/// private too (0700).
+pub fn write_atomic_private(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = dest.parent() {
+        create_private_dir(dir)?;
+    }
+    write_atomic_mode(dest, bytes, 0o600)
+}
+
+/// Create `dir` (and missing parents) as 0700. A folder that already exists keeps its mode.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    if dir.as_os_str().is_empty() || dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// `mode` goes through the umask like any new file's.
+fn write_atomic_mode(dest: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
     let dir = dest.parent().ok_or_else(|| std::io::Error::other("no parent"))?;
     if !dir.as_os_str().is_empty() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = temp_path(dir, dest);
+    // A leftover of an earlier run with the same name would keep its own mode.
+    let _ = std::fs::remove_file(&tmp);
     let written = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         std::fs::rename(&tmp, dest)
@@ -65,6 +92,27 @@ mod tests {
         assert!(write_atomic(&dest, b"x").is_err());
         assert!(dest.join("inside").is_dir());
         assert_eq!(entries(dir.path()), ["taken"]);
+    }
+
+    #[test]
+    fn private_files_and_new_folders_are_for_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("new/keys.toml");
+        write_atomic_private(&dest, b"one").unwrap();
+        assert_eq!(mode(&dest), 0o600);
+        assert_eq!(mode(&dir.path().join("new")), 0o700);
+        // Replacing a file others could read leaves a private one.
+        let open = dir.path().join("config.toml");
+        std::fs::write(&open, "x").unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic_private(&open, b"two").unwrap();
+        assert_eq!(mode(&open), 0o600);
+        // A folder that exists keeps its own mode.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_atomic_private(&dir.path().join("other.toml"), b"x").unwrap();
+        assert_eq!(mode(dir.path()), 0o755);
     }
 
     #[test]
