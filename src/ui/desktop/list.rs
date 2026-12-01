@@ -40,6 +40,8 @@ enum Col {
     LastPlayed,
     /// "31 / 54" with a bar (only while the library shows achievement counts).
     Achievements,
+    /// The value of a sort no other column shows (Release date, Install size …).
+    Value,
     Installed,
 }
 
@@ -53,6 +55,7 @@ impl Col {
             Col::Playtime => "Play time",
             Col::LastPlayed => "Last played",
             Col::Achievements => "Achievements",
+            Col::Value => "",
             Col::Installed => "Installed",
         }
     }
@@ -74,7 +77,7 @@ impl Col {
 /// edge; the column of the sort in use goes last, so the order shown stays explained.
 #[derive(Clone, Copy, Debug)]
 struct Columns {
-    cols: [(Col, f32, f32); 8],
+    cols: [(Col, f32, f32); 9],
     n: usize,
 }
 
@@ -104,11 +107,15 @@ fn columns(w: f32, achievements: bool, sort: SortBy) -> Columns {
     if achievements {
         all.push((Col::Achievements, ACH_W));
     }
+    if value_column(sort, achievements) {
+        let paths = matches!(sort, SortBy::InstallFolder | SortBy::RomPath);
+        all.push((Col::Value, if paths { 200.0 } else { 130.0 }));
+    }
     all.push((Col::Installed, 90.0));
     // The drop order: Installed first (an uninstalled game's row is dimmed anyway), then from
     // the end of the list, the sort's column last. Icon and Name always stay.
     let mut drops: Vec<Col> = all.iter().map(|c| c.0).filter(|&c| c != Col::Icon && c != Col::Name).rev().collect();
-    drops.sort_by_key(|&c| (c != Col::Installed, c.sort() == Some(sort)));
+    drops.sort_by_key(|&c| (c != Col::Installed, col_sort(c, sort) == Some(sort)));
     let pad = 16.0;
     let (all, drops) = (&all, &drops);
     let kept = |dropped: usize| all.iter().copied().filter(move |c| !drops[..dropped].contains(&c.0));
@@ -118,7 +125,7 @@ fn columns(w: f32, achievements: bool, sort: SortBy) -> Columns {
         dropped += 1;
     }
     let name_w = (w - fixed(dropped) - pad).max(140.0);
-    let mut cols = [(Col::Icon, 0.0, 0.0); 8];
+    let mut cols = [(Col::Icon, 0.0, 0.0); 9];
     let mut x = 8.0;
     let mut n = 0;
     for (c, cw) in kept(dropped) {
@@ -128,6 +135,64 @@ fn columns(w: f32, achievements: bool, sort: SortBy) -> Columns {
         n += 1;
     }
     Columns { cols, n }
+}
+
+/// The sort has no column of its own (with `achievements`: the library shows achievement
+/// counts, so Achievements has one).
+fn value_column(sort: SortBy, achievements: bool) -> bool {
+    match sort {
+        SortBy::Name | SortBy::Source | SortBy::Playtime | SortBy::LastPlayed => false,
+        SortBy::Achievements => !achievements,
+        _ => true,
+    }
+}
+
+/// The sort a click on column `c` picks (`sort`: the one in use, which the Value column shows).
+fn col_sort(c: Col, sort: SortBy) -> Option<SortBy> {
+    if c == Col::Value { Some(sort) } else { c.sort() }
+}
+
+/// The Value column's header for `sort`.
+fn value_label(sort: SortBy) -> &'static str {
+    match sort {
+        SortBy::Added => "Added",
+        SortBy::Modified => "Modified",
+        SortBy::ReleaseYear => "Released",
+        _ => sort.label(),
+    }
+}
+
+/// The Value column's text: what `sort` orders `g` by, as people read it ("—" for nothing).
+fn value_text(lib: &crate::library::Library, g: &Game, sort: SortBy) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let none = || "—".to_string();
+    match sort {
+        SortBy::Added => format_last_played(Some(g.added)),
+        SortBy::Modified => format_last_played(Some(g.modified.unwrap_or(g.added))),
+        SortBy::ReleaseYear => match crate::library::release_key(g) {
+            Some((y, 0, _)) => y.to_string(),
+            Some((y, m, 0)) => format!("{} {y}", MONTHS[m as usize - 1]),
+            Some((y, m, d)) => format!("{d} {} {y}", MONTHS[m as usize - 1]),
+            None => none(),
+        },
+        SortBy::PlayCount if g.play_count > 0 => g.play_count.to_string(),
+        SortBy::InstallSize => g.size_bytes.map_or_else(none, super::details::format_size),
+        SortBy::UserScore => match g.user_stars() {
+            Some(1) => "1 star".into(),
+            Some(n) => format!("{n} stars"),
+            None => none(),
+        },
+        SortBy::Completion => g.completion().map_or_else(none, |c| c.label().to_string()),
+        SortBy::InstallFolder => g.install_dir.as_ref().map_or_else(none, |p| p.display().to_string()),
+        SortBy::RomPath => {
+            g.emu.as_ref().and_then(|e| e.rom.file_name()).map_or_else(none, |f| f.to_string_lossy().into_owned())
+        }
+        SortBy::Achievements => match lib.achievements.get(&g.id) {
+            Some(&(u, t)) if t > 0 => format!("{} / {t}", u.min(t)),
+            _ => none(),
+        },
+        _ => none(),
+    }
 }
 
 impl DesktopUi {
@@ -166,7 +231,8 @@ impl DesktopUi {
         let full = ui.available_rect_before_wrap();
         // The library's achievement counts (the column shows while there are any to show).
         let counts = st.achievements.counts().clone();
-        let cols = columns(full.width(), !counts.is_empty(), self.effective_sort(&st.config.desktop).0);
+        let sort = self.effective_sort(&st.config.desktop).0;
+        let cols = columns(full.width(), !counts.is_empty(), sort);
         // Rows start right under the header (no item spacing between them).
         ui.spacing_mut().item_spacing.y = 0.0;
         self.list_header(ui, st, &cols, full.width());
@@ -222,7 +288,8 @@ impl DesktopUi {
                 for (c, x0, x1) in cols.iter() {
                     let cell = Rect::from_x_y_ranges(rect.left() + x0..=rect.left() + x1, rect.y_range());
                     let ach = if c == Col::Achievements { counts.get(&g.id).copied() } else { None };
-                    paint_cell(p, &mut st.images, g, c, cell, &pal, ach);
+                    let value = if c == Col::Value { value_text(&st.library, g, sort) } else { String::new() };
+                    paint_cell(p, &mut st.images, g, (c, &value), cell, &pal, ach);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, ROW_H)), 0.0, pal.accent);
@@ -255,11 +322,12 @@ impl DesktopUi {
             let resp = ui.interact(
                 r,
                 ui.scope_id().with(("ls_hdr", c as u8)),
-                if c.sort().is_some() && !locked { Sense::click() } else { Sense::hover() },
+                if col_sort(c, eff_sort).is_some() && !locked { Sense::click() } else { Sense::hover() },
             );
-            let active = c.sort() == Some(eff_sort);
+            let active = col_sort(c, eff_sort) == Some(eff_sort);
             let color = if active || resp.hovered() { pal.text } else { pal.dim };
-            let g = ui.painter().layout_no_wrap(c.label().to_owned(), egui::FontId::proportional(12.5), color);
+            let label = if c == Col::Value { value_label(eff_sort) } else { c.label() };
+            let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.5), color);
             let ty = r.center().y - g.size().y / 2.0;
             let gw = g.size().x;
             ui.painter().galley(pos2(r.left() + 6.0, ty), g, color);
@@ -267,10 +335,10 @@ impl DesktopUi {
                 let ir = Rect::from_min_size(pos2(r.left() + 10.0 + gw, r.center().y - 7.0), vec2(14.0, 14.0));
                 paint_icon(ui.painter(), ir, if eff_rev { Icon::SortDesc } else { Icon::SortAsc }, pal.selection);
             }
-            if locked && c.sort().is_some() {
+            if locked && col_sort(c, eff_sort).is_some() {
                 resp.on_hover_text(locked_tip);
             } else if resp.clicked()
-                && let Some(s) = c.sort()
+                && let Some(s) = col_sort(c, eff_sort)
             {
                 if cfg.sort == s {
                     cfg.sort_descending = !cfg.sort_descending;
@@ -460,7 +528,7 @@ fn paint_cell(
     p: &egui::Painter,
     images: &mut ImageCache,
     g: &Game,
-    c: Col,
+    (c, value): (Col, &str),
     cell: Rect,
     pal: &Pal,
     achievements: Option<(u32, u32)>,
@@ -524,6 +592,7 @@ fn paint_cell(
                 Col::Source => g.source_name().to_string(),
                 Col::Playtime => format_playtime(g.playtime_secs),
                 Col::LastPlayed => format_last_played(g.last_played),
+                Col::Value => value.to_string(),
                 _ => String::new(),
             };
             let color = if dimmed { mix(pal.dim, pal.bg, 0.2) } else { pal.dim };
@@ -594,6 +663,54 @@ mod tests {
         // Switched off: the table is as before.
         assert_eq!(names(&columns(1400.0, false, SortBy::Name)).len(), 7);
         assert!(columns(1400.0, false, SortBy::Name).iter().all(|c| c.0 != Col::Achievements));
+    }
+
+    #[test]
+    fn a_sort_without_a_column_gets_one() {
+        let names = |c: &super::Columns| c.iter().map(|c| c.0).collect::<Vec<_>>();
+        let c = columns(1600.0, false, SortBy::InstallSize);
+        assert_eq!(
+            names(&c),
+            [
+                Col::Icon,
+                Col::Name,
+                Col::Source,
+                Col::Platform,
+                Col::Playtime,
+                Col::LastPlayed,
+                Col::Value,
+                Col::Installed
+            ]
+        );
+        assert_eq!(super::col_sort(Col::Value, SortBy::InstallSize), Some(SortBy::InstallSize));
+        assert_eq!(super::value_label(SortBy::ReleaseYear), "Released");
+        for s in [SortBy::Name, SortBy::Source, SortBy::Playtime, SortBy::LastPlayed] {
+            assert!(columns(1600.0, false, s).iter().all(|c| c.0 != Col::Value), "{s:?} has its own column");
+        }
+        assert!(columns(1600.0, true, SortBy::Achievements).iter().all(|c| c.0 != Col::Value));
+        assert!(columns(1600.0, false, SortBy::Achievements).iter().any(|c| c.0 == Col::Value));
+        // Narrow: kept to the last, like any sorted column.
+        let c = columns(40.0 + 130.0 + 16.0 + MIN_NAME_W + 1.0, false, SortBy::ReleaseYear);
+        assert_eq!(names(&c), [Col::Icon, Col::Name, Col::Value]);
+    }
+
+    #[test]
+    fn value_cells_read_like_the_sort() {
+        let mut g = crate::model::Game::blank("A");
+        let lib = crate::library::Library::new(vec![]);
+        let text = |g: &crate::model::Game, s| super::value_text(&lib, g, s);
+        assert_eq!(text(&g, SortBy::ReleaseYear), "—");
+        g.meta.release_year = Some(2015);
+        assert_eq!(text(&g, SortBy::ReleaseYear), "2015");
+        g.meta.release_date = Some("2015-07-07".into());
+        assert_eq!(text(&g, SortBy::ReleaseYear), "7 Jul 2015");
+        g.size_bytes = Some(3 * 1024 * 1024 * 1024);
+        assert_eq!(text(&g, SortBy::InstallSize), "3.0 GB");
+        assert_eq!(text(&g, SortBy::PlayCount), "—");
+        g.play_count = 4;
+        assert_eq!(text(&g, SortBy::PlayCount), "4");
+        g.user_rating = Some(4);
+        assert_eq!(text(&g, SortBy::UserScore), "4 stars");
     }
 
     #[test]
