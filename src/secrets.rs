@@ -233,8 +233,8 @@ pub enum Place {
     File(PathBuf),
 }
 
-/// What the keeper says after a step.
-#[derive(Clone, Debug, Default)]
+/// What the keeper says after a step. `Debug` shows the keys' names only.
+#[derive(Clone, Default)]
 pub struct Report {
     /// None: there is a keyring but Lodestar can't use it (see `problem`).
     pub place: Option<Place>,
@@ -246,6 +246,18 @@ pub struct Report {
     pub moved: Vec<String>,
     /// Plain words about what didn't work.
     pub problem: Option<String>,
+}
+
+impl std::fmt::Debug for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Report")
+            .field("place", &self.place)
+            .field("locked", &self.locked)
+            .field("loaded", &self.loaded.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
+            .field("moved", &self.moved)
+            .field("problem", &self.problem)
+            .finish()
+    }
 }
 
 enum Job {

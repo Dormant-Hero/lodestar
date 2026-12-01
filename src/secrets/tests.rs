@@ -55,6 +55,10 @@ fn debug_output_never_shows_a_key() {
     let shown = format!("{c:?}");
     assert!(!shown.contains("TESTKEY"), "{shown}");
     assert!(shown.contains("steam-web-api-key") && shown.contains("token"), "names only: {shown}");
+    // What the secrets thread reports, too.
+    let report = Report { loaded: Some(in_config(&c)), ..Default::default() };
+    let shown = format!("{report:?}");
+    assert!(!shown.contains("TESTKEY") && shown.contains("steam-web-api-key"), "{shown}");
 }
 
 #[test]
