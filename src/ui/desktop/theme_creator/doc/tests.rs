@@ -26,3 +26,16 @@ fn a_key_newer_than_the_format_names_the_lodestar_it_needs_and_a_newer_one_typed
     assert_eq!(needs(&rows, &written("old = true"), ""), None, "no key newer than the format");
     assert!(later("0.19.1", "0.18") && later("0.18.2", "") && !later("0.18.2", "0.18.2"));
 }
+
+#[test]
+fn an_older_theme_says_once_that_saving_writes_it_in_the_new_format() {
+    let open = |text: &str| Doc::new("t".into(), "/nonexistent/c0-doc".into(), text).expect("a theme");
+    assert!(open("[theme]\nformat = 2\nname = \"Old\"\n").older, "format 2");
+    assert!(open("[theme]\nname = \"Older\"\n").older, "no format at all");
+    let today = format!("[theme]\nformat = {}\nname = \"New\"\n", crate::theme::model::FORMAT);
+    assert!(!open(&today).older);
+    let mut old = open("[theme]\nname = \"Older\"\n");
+    let file = old.file.clone();
+    old.mark_saved(file);
+    assert!(!old.older, "gone once saved");
+}

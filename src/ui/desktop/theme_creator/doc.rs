@@ -36,6 +36,9 @@ pub(crate) struct Doc {
     pub rev: u64,
     /// The values opening the theme changed (held to their ranges), for the Check page.
     pub opened: Vec<Note>,
+    /// The file was written for an older Lodestar (its `[theme] format` is older than today's,
+    /// or it has none): saving writes it in today's format. Until it is first saved.
+    pub older: bool,
     /// What the last fill of `file` found (palette names its palette hasn't got, palette
     /// numbers held to a key's range), for the Check page: the theme as it is now.
     pub filled: Vec<Note>,
@@ -51,7 +54,9 @@ impl Doc {
         let last_tag = None;
         static OPENED: AtomicU64 = AtomicU64::new(1);
         let serial = OPENED.fetch_add(1, Ordering::Relaxed);
-        Ok(Doc { serial, key, folder, saved: file.clone(), file, raw, undo, redo, last_tag, rev: 1, opened, filled })
+        let older = older(&raw);
+        let saved = file.clone();
+        Ok(Doc { serial, key, folder, saved, file, raw, undo, redo, last_tag, rev: 1, opened, filled, older })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {
@@ -196,7 +201,15 @@ impl Doc {
     /// The text was written: that is what's on disk now.
     pub fn mark_saved(&mut self, file: ThemeFile) {
         self.saved = file;
+        self.older = false;
     }
+}
+
+/// The theme file as read, `raw`, is of an older format than this Lodestar writes. A file with
+/// no `format` is: every format-3 file says so.
+fn older(raw: &toml::Table) -> bool {
+    let format = raw.get("theme").and_then(|t| t.get("format")).and_then(toml::Value::as_integer);
+    format.is_none_or(|f| f < i64::from(crate::theme::model::FORMAT))
 }
 
 /// The `needs` a theme written as `written` (its keys as `rows` describe them) is to be saved

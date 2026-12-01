@@ -413,6 +413,10 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(p) = d.sel.clone() else {
         if d.insp.section.is_none() && d.insp.reveal.is_none() {
+            if doc.older {
+                note(ui, "This theme was made for an older Lodestar. Saving writes it in today's format.", pal);
+                ui.add_space(4.0);
+            }
             note(ui, "Click an element in the preview or in the list to change it. ＋ Add puts in new ones.", pal);
             ui.add_space(8.0);
             view_settings(ui, d, pal);
