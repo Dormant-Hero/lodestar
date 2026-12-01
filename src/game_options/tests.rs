@@ -365,6 +365,17 @@ fn steam_kind_gets_notes_only() {
 }
 
 #[test]
+fn a_steam_launch_gets_none_of_the_options() {
+    // What Settings → Games says (settings/games.rs `STEAM_LINE`).
+    let c = Case { kind: LaunchKind::Steam, ..cmd("steam", &["-applaunch", "570"]) };
+    let out = c.run(&full_stack());
+    assert_eq!((out.program.as_str(), out.args.clone()), ("steam", sv(&["-applaunch", "570"])));
+    assert!(out.env.is_empty());
+    assert!(!out.report.is_empty());
+    assert!(out.report.iter().all(|(_, _, s)| matches!(s, OptionState::Suppressed(_))), "{:?}", out.report);
+}
+
+#[test]
 fn url_note() {
     let g = GameOptions { mangohud: on(), ..Default::default() };
     let c = Case { kind: LaunchKind::Url, ..cmd("xdg-open", &["heroic://launch/legendary/x"]) };
