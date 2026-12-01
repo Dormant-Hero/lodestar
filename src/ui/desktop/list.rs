@@ -71,7 +71,7 @@ impl Col {
 /// Visible columns and their x-ranges for a table width (pure; the name column takes the slack).
 /// When the table is narrow, the least important columns are dropped (Installed, then
 /// Achievements, Last played, Playtime, Platform, Source) instead of overflowing past the panel
-/// edge.
+/// edge; the column of the sort in use goes last, so the order shown stays explained.
 #[derive(Clone, Copy, Debug)]
 struct Columns {
     cols: [(Col, f32, f32); 8],
@@ -89,9 +89,10 @@ const MIN_NAME_W: f32 = 200.0;
 /// Width of the Achievements column.
 const ACH_W: f32 = 104.0;
 
-/// `achievements`: the library shows achievement counts (the column is there).
-fn columns(w: f32, achievements: bool) -> Columns {
-    // In display order; the drop order is from the end of this list (Name is never dropped).
+/// `achievements`: the library shows achievement counts (the column is there). `sort`: the
+/// sort in use.
+fn columns(w: f32, achievements: bool, sort: SortBy) -> Columns {
+    // In display order.
     let mut all = vec![
         (Col::Icon, 40.0),
         (Col::Name, 0.0),
@@ -104,27 +105,27 @@ fn columns(w: f32, achievements: bool) -> Columns {
         all.push((Col::Achievements, ACH_W));
     }
     all.push((Col::Installed, 90.0));
-    // Installed goes first when room is short (an uninstalled game's row is dimmed anyway).
-    let drop_first = |n: usize| -> Vec<(Col, f32)> {
-        if n == all.len() {
-            all.clone()
-        } else {
-            all.iter().copied().filter(|c| c.0 != Col::Installed).take(n).collect()
-        }
-    };
+    // The drop order: Installed first (an uninstalled game's row is dimmed anyway), then from
+    // the end of the list, the sort's column last. Icon and Name always stay.
+    let mut drops: Vec<Col> = all.iter().map(|c| c.0).filter(|&c| c != Col::Icon && c != Col::Name).rev().collect();
+    drops.sort_by_key(|&c| (c != Col::Installed, c.sort() == Some(sort)));
     let pad = 16.0;
-    let mut n = all.len();
-    let fixed = |n: usize| drop_first(n).iter().map(|c| c.1).sum::<f32>();
-    while n > 2 && w - fixed(n) - pad < MIN_NAME_W {
-        n -= 1;
+    let (all, drops) = (&all, &drops);
+    let kept = |dropped: usize| all.iter().copied().filter(move |c| !drops[..dropped].contains(&c.0));
+    let fixed = |dropped: usize| kept(dropped).map(|c| c.1).sum::<f32>();
+    let mut dropped = 0;
+    while dropped < drops.len() && w - fixed(dropped) - pad < MIN_NAME_W {
+        dropped += 1;
     }
-    let name_w = (w - fixed(n) - pad).max(140.0);
+    let name_w = (w - fixed(dropped) - pad).max(140.0);
     let mut cols = [(Col::Icon, 0.0, 0.0); 8];
     let mut x = 8.0;
-    for (i, &(c, cw)) in drop_first(n).iter().enumerate() {
+    let mut n = 0;
+    for (c, cw) in kept(dropped) {
         let cw = if c == Col::Name { name_w } else { cw };
-        cols[i] = (c, x, x + cw);
+        cols[n] = (c, x, x + cw);
         x += cw;
+        n += 1;
     }
     Columns { cols, n }
 }
@@ -165,7 +166,7 @@ impl DesktopUi {
         let full = ui.available_rect_before_wrap();
         // The library's achievement counts (the column shows while there are any to show).
         let counts = st.achievements.counts().clone();
-        let cols = columns(full.width(), !counts.is_empty());
+        let cols = columns(full.width(), !counts.is_empty(), self.effective_sort(&st.config.desktop).0);
         // Rows start right under the header (no item spacing between them).
         ui.spacing_mut().item_spacing.y = 0.0;
         self.list_header(ui, st, &cols, full.width());
@@ -535,10 +536,11 @@ fn paint_cell(
 #[cfg(test)]
 mod tests {
     use super::{Col, MIN_NAME_W, columns};
+    use crate::config::SortBy;
 
     #[test]
     fn columns_are_contiguous_and_name_flexes() {
-        let c = columns(1100.0, false);
+        let c = columns(1100.0, false, SortBy::Name);
         assert_eq!(c.n, 7, "all columns fit at 1100 px");
         let v: Vec<_> = c.iter().collect();
         for w in v.windows(2) {
@@ -551,18 +553,18 @@ mod tests {
     #[test]
     fn narrow_tables_drop_columns_instead_of_overflowing() {
         for w in [700.0, 560.0, 420.0, 330.0] {
-            let c = columns(w, false);
+            let c = columns(w, false, SortBy::Name);
             let last = c.iter().last().unwrap();
             assert!(last.2 <= w, "width {w}: columns end at {}", last.2);
             let name = c.iter().find(|c| c.0 == Col::Name).unwrap();
             assert!(name.2 - name.1 >= MIN_NAME_W - 0.5, "width {w}");
         }
         // Drop order: Installed goes first, Source last.
-        let c = columns(600.0, false);
+        let c = columns(600.0, false, SortBy::Name);
         assert!(c.iter().all(|c| c.0 != Col::Installed));
         assert!(c.iter().any(|c| c.0 == Col::Source));
         // Never fewer than icon + name, even when absurdly narrow.
-        let tiny = columns(100.0, false);
+        let tiny = columns(100.0, false, SortBy::Name);
         assert_eq!(tiny.n, 2);
         assert!(tiny.iter().any(|c| c.0 == Col::Name));
     }
@@ -570,7 +572,7 @@ mod tests {
     #[test]
     fn the_achievements_column_is_added_next_to_installed_and_dropped_after_it() {
         let names = |c: &super::Columns| c.iter().map(|c| c.0).collect::<Vec<_>>();
-        let wide = columns(1400.0, true);
+        let wide = columns(1400.0, true, SortBy::Name);
         assert_eq!(
             names(&wide),
             [
@@ -587,10 +589,25 @@ mod tests {
         // A little short: Installed goes, Achievements stays.
         let fixed: f32 = wide.iter().filter(|c| c.0 != Col::Name).map(|c| c.2 - c.1).sum();
         let w = fixed + 16.0 + super::MIN_NAME_W - 10.0;
-        let c = columns(w, true);
+        let c = columns(w, true, SortBy::Name);
         assert!(c.iter().any(|c| c.0 == Col::Achievements) && c.iter().all(|c| c.0 != Col::Installed), "{w}");
         // Switched off: the table is as before.
-        assert_eq!(names(&columns(1400.0, false)).len(), 7);
-        assert!(columns(1400.0, false).iter().all(|c| c.0 != Col::Achievements));
+        assert_eq!(names(&columns(1400.0, false, SortBy::Name)).len(), 7);
+        assert!(columns(1400.0, false, SortBy::Name).iter().all(|c| c.0 != Col::Achievements));
+    }
+
+    #[test]
+    fn the_sorted_column_is_dropped_last() {
+        let has = |c: &super::Columns, col: Col| c.iter().any(|c| c.0 == col);
+        // Room for Name and one more column: under Last played it is Last played.
+        let w = 40.0 + 130.0 + 16.0 + MIN_NAME_W + 1.0;
+        let c = columns(w, true, SortBy::LastPlayed);
+        assert!(has(&c, Col::LastPlayed), "{c:?}");
+        assert_eq!(c.n, 3);
+        let c = columns(w + 40.0, true, SortBy::Achievements);
+        assert!(has(&c, Col::Achievements) && !has(&c, Col::LastPlayed), "{c:?}");
+        // Under Name the usual order: Source is the last to go.
+        let c = columns(40.0 + 110.0 + 16.0 + MIN_NAME_W + 1.0, true, SortBy::Name);
+        assert!(has(&c, Col::Source) && c.n == 3, "{c:?}");
     }
 }
