@@ -1259,6 +1259,39 @@ fn a_game_launched_through_a_file_link_to_a_program_runs_it() {
     assert!(e.contains("isn't allowed to run yet"), "{e}");
 }
 
+/// A Proton build in `home` and a Steam game whose compatdata prefix was last run with it.
+fn steam_game_with_proton(t: &Path) -> (Game, Host, PathBuf) {
+    let home = t.join("home");
+    let proton = home.join(".steam/root/compatibilitytools.d/GE-Proton10-1");
+    write_exe(&proton.join("proton"), b"#!/bin/sh\n");
+    let pfx = t.join("lib/steamapps/compatdata/620/pfx");
+    crate::test_support::write_file(
+        &pfx.join("config_info"),
+        format!("GE-Proton10-1\n{}/files/share/fonts/\n", proton.display()).as_bytes(),
+    );
+    let mut g = game(None, None);
+    g.source = Source::Steam;
+    g.source_id = "620".into();
+    g.install_dir = Some(t.join("lib/steamapps/common/Portal 2"));
+    let h = Host { home: Some(home), ..host(SteamCmd::Native) };
+    (g, h, pfx)
+}
+
+#[test]
+fn a_launch_link_to_a_windows_program_uses_the_games_prefix() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut g, h, pfx) = steam_game_with_proton(t.path());
+    // Not inside any prefix: only the game tells which one it runs in.
+    let exe = t.path().join("Downloads/Setup.exe");
+    crate::test_support::write_file(&exe, b"MZ\x90\0");
+    g.launch = Some(LaunchSpec::Url(format!("file://{}", exe.display())));
+    let r = resolve_with(&g, &h).unwrap();
+    assert!(r.program == "umu-run" || r.program.ends_with("GE-Proton10-1/proton"), "{}", r.program);
+    assert_eq!(r.args.last().map(String::as_str), Some(&*exe.to_string_lossy()));
+    assert!(r.env.contains(&("WINEPREFIX".into(), pfx.to_string_lossy().into_owned())), "{:?}", r.env);
+    assert!(r.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", r.notes);
+}
+
 #[test]
 fn the_action_editor_is_told_which_files_are_programs() {
     let t = tempfile::tempdir().unwrap();
