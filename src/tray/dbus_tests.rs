@@ -5,7 +5,6 @@
 
 use super::*;
 use std::collections::HashMap;
-use std::io::BufRead;
 use std::time::Duration;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -16,46 +15,17 @@ const DONE: &str = "tray checks on the private bus done";
 
 #[test]
 fn tray_on_a_private_bus() {
-    let Some(daemon) = crate::launch::find_in_path("dbus-daemon") else {
+    let Some(bus) = crate::test_support::PrivateBus::start() else {
         eprintln!("dbus-daemon not available; skipping");
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("bus");
-    // No service dirs: nothing on this bus is ever auto-started.
-    let conf = dir.path().join("bus.conf");
-    std::fs::write(
-        &conf,
-        format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n \
-             \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
-             <busconfig><type>session</type><listen>unix:path={}</listen>\
-             <auth>EXTERNAL</auth>\
-             <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
-             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",
-            sock.display()
-        ),
-    )
-    .unwrap();
-    let mut bus = std::process::Command::new(daemon)
-        .arg(format!("--config-file={}", conf.display()))
-        .args(["--nofork", "--print-address=1"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut addr = String::new();
-    std::io::BufReader::new(bus.stdout.take().unwrap()).read_line(&mut addr).unwrap();
-    let addr = addr.trim().to_string();
-    assert!(addr.starts_with("unix:"), "{addr:?}");
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", CHILD, "--nocapture", "--test-threads=1"])
-        .env("DBUS_SESSION_BUS_ADDRESS", &addr)
-        .env(BUS_ENV, &addr)
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .env(BUS_ENV, &bus.address)
         .output()
         .unwrap();
-    let _ = bus.kill();
-    let _ = bus.wait();
+    drop(bus);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("1 passed") && text.contains(DONE), "{text}");
 }
