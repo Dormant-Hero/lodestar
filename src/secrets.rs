@@ -25,7 +25,8 @@ pub use service::Bus;
 use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Changed keys that no store can take (the keys file couldn't be read).
 pub const NOT_KEPT: &str = "Lodestar can't save keys right now, so keys you change are used only until Lodestar closes";
@@ -317,21 +318,35 @@ pub struct Start {
 pub struct Keeper {
     jobs: Sender<Job>,
     reports: Receiver<Report>,
+    /// Closed when the thread ends.
+    done: Receiver<()>,
 }
 
 impl Keeper {
     pub fn start(start: Start) -> Keeper {
         let (jobs, job_rx) = unbounded();
         let (report_tx, reports) = unbounded();
+        let (done_tx, done) = crossbeam_channel::bounded::<()>(0);
         let failed = report_tx.clone();
-        let spawned =
-            std::thread::Builder::new().name("secrets".into()).spawn(move || worker::run(start, &job_rx, &report_tx));
+        let spawned = std::thread::Builder::new().name("secrets".into()).spawn(move || {
+            let _done = done_tx;
+            worker::run(start, &job_rx, &report_tx);
+        });
         if let Err(e) = spawned {
             // Said like any other trouble, so nothing waits for a report that never comes.
             log::warn!("couldn't start the secrets thread: {e}");
             let _ = failed.send(Report { problems: vec![NOT_KEPT.into()], ..Default::default() });
         }
-        Keeper { jobs, reports }
+        Keeper { jobs, reports, done }
+    }
+
+    /// Quitting: take no more jobs, and wait up to `timeout` for the ones handed over already.
+    /// Returns whether they finished, and the reports not taken yet.
+    pub fn finish(self, timeout: Duration) -> (bool, Vec<Report>) {
+        let Keeper { jobs, reports, done } = self;
+        drop(jobs);
+        let finished = !matches!(done.recv_timeout(timeout), Err(crossbeam_channel::RecvTimeoutError::Timeout));
+        (finished, reports.try_iter().collect())
     }
 
     /// Store what changed in `wanted` (every secret the config holds) and remove the ones that
@@ -352,9 +367,15 @@ impl Keeper {
     }
 
     /// Wait for the next report (command-line runs and tests).
-    pub fn wait(&self, timeout: std::time::Duration) -> Option<Report> {
+    pub fn wait(&self, timeout: Duration) -> Option<Report> {
         self.reports.recv_timeout(timeout).ok()
     }
+}
+
+/// Put `keys` in the keys file of `config_dir` (quitting before the store took them); the next
+/// start moves them into the keyring.
+pub fn keep_for_later(config_dir: &Path, keys: &BTreeMap<String, String>) -> anyhow::Result<()> {
+    file::KeysFile::in_dir(config_dir).put_all(keys)
 }
 
 #[cfg(test)]

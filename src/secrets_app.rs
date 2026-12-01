@@ -5,6 +5,10 @@
 use crate::app::AppState;
 use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// How long quitting waits for the secrets thread to store what it was handed.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct SecretsState {
@@ -154,6 +158,42 @@ impl AppState {
         if lost && !self.secrets.problems.iter().any(|p| p == secrets::NOT_KEPT) {
             self.notify_error(secrets::NOT_KEPT);
             self.secrets.problems.push(secrets::NOT_KEPT.into());
+        }
+    }
+
+    /// Quitting: give the secrets thread a moment to store what it was handed. A key it hasn't
+    /// stored by then (the desktop still asking to unlock the keyring, say) goes to the keys file,
+    /// which the next start moves into the keyring: a key never leaves with the process.
+    pub(crate) fn finish_secrets(&mut self) {
+        let Some(k) = self.secrets.keeper.take() else { return };
+        let (finished, reports) = k.finish(QUIT_WAIT);
+        let mut moved = vec![];
+        for r in reports {
+            if let Some(held) = r.holds {
+                self.secrets.held = held;
+            }
+            moved.extend(r.moved);
+        }
+        if !moved.is_empty() {
+            for name in &moved {
+                self.config.secrets_in_file.moved(name);
+            }
+            let file = self.paths.config_file();
+            match self.config.save(&file) {
+                Ok(()) => scrub_backup(&file, &moved),
+                Err(e) => log::warn!("couldn't save settings: {e:#}"),
+            }
+        }
+        let left = self.unsaved_keys();
+        if left.is_empty() {
+            return;
+        }
+        if !finished {
+            log::info!("quitting while the keyring is still busy");
+        }
+        match secrets::keep_for_later(&self.paths.config_dir, &left) {
+            Ok(()) => log::info!("{} key(s) not stored yet wait in the keys file for the next start", left.len()),
+            Err(e) => log::warn!("{} key(s) couldn't be kept: {e:#}", left.len()),
         }
     }
 

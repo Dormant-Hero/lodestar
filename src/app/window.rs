@@ -727,6 +727,8 @@ impl eframe::App for App {
         }
         if self.st.quit || (close && !cancel) {
             self.desktop.on_quit(&mut self.st);
+            // After the settings' last save: keys still on their way are kept.
+            self.st.finish_secrets();
             if self.main_win.pending() {
                 self.main_win = Default::default();
                 self.save_window_state();

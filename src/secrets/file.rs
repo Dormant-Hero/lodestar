@@ -70,10 +70,16 @@ impl KeysFile {
 
     /// Store `value` under `name` and read it back.
     pub fn put(&self, name: &str, value: &str) -> Result<()> {
+        self.put_all(&BTreeMap::from([(name.to_string(), value.to_string())]))
+    }
+
+    /// Store `values` (replacing those names) and read them back.
+    pub fn put_all(&self, values: &BTreeMap<String, String>) -> Result<()> {
         let mut keys = self.read_all()?;
-        keys.insert(name.to_string(), value.to_string());
+        keys.extend(values.iter().map(|(n, v)| (n.clone(), v.clone())));
         self.write_all(keys)?;
-        if self.read_all()?.get(name).map(String::as_str) != Some(value) {
+        let back = self.read_all()?;
+        if values.iter().any(|(n, v)| back.get(n) != Some(v)) {
             bail!("{} gave back something else than was written", self.path.display());
         }
         Ok(())

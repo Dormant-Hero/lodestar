@@ -44,6 +44,8 @@ struct Shared {
     /// What the user answers when asked to set up a keyring.
     accept_create: bool,
     create_prompts: u32,
+    /// Prompts are never answered (the user is still looking at them).
+    hang_prompts: bool,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -210,6 +212,9 @@ impl Prompt {
     ) -> zbus::fdo::Result<()> {
         let (accept, result) = {
             let mut s = self.0.lock();
+            if s.hang_prompts {
+                return Ok(());
+            }
             match self.1 {
                 Asks::Unlock => {
                     s.unlock_prompts += 1;
@@ -567,4 +572,38 @@ fn a_keyring_never_set_up_is_left_alone_until_asked() {
     assert_eq!(mock.state.lock().create_prompts, 1);
     assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY123");
     assert!(!dir.path().join("secrets.toml").exists());
+}
+
+/// Quitting while a key is on its way to the keyring (the desktop still asking to unlock it):
+/// the key waits in the private file, and the next start moves it in. It never leaves with the
+/// process.
+#[test]
+fn quitting_keeps_a_key_still_on_its_way() {
+    let Some(mock) = Mock::start(Shared { locked: true, hang_prompts: true, ..Default::default() }) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    // A locked keyring without Lodestar's keys: nothing asked at start; saving a key asks.
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-quit".into());
+    st.save_config();
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keys_place_text().0.starts_with("Waiting")));
+    st.finish_secrets();
+    let keys = file::KeysFile::in_dir(&st.paths.config_dir);
+    assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-quit")]));
+    let config = st.paths.config_file();
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("TESTKEY"));
+    // The next start, where the user unlocks the keyring: the key moves in.
+    {
+        let mut s = mock.state.lock();
+        s.hang_prompts = false;
+        s.accept_unlock = true;
+    }
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load(&config);
+    st.start_secrets(Some(mock.bus()), false);
+    let back = |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-quit");
+    assert!(st.poll_until(Duration::from_secs(20), back));
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY-quit");
+    assert!(!keys.exists());
 }
