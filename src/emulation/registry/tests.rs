@@ -793,7 +793,7 @@ fn the_vita3k_hint_says_how_installed_games_are_found() {
     assert!(folder.contains("switch Vita3K's installed games back on under ROM folders"), "{folder}");
     assert!(!folder.contains("by itself"), "{folder}");
     let own = vita_problem(&e, VitaFinds::OwnFolder).unwrap();
-    assert!(own.contains("finds them in the ux0/app folder you added to your ROM folders"), "{own}");
+    assert!(own.contains("Lodestar finds it in the ux0/app folder you added to your ROM folders"), "{own}");
     assert!(!own.contains("by itself") && !own.contains("switch on"), "{own}");
 }
 

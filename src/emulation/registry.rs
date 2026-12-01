@@ -459,7 +459,7 @@ fn vita_problem(e: &EmuRef, finds: VitaFinds) -> Option<String> {
     let then = match finds {
         VitaFinds::Yes => "then rescan the library: Lodestar finds Vita3K's installed games by itself.",
         VitaFinds::OwnFolder => {
-            "then rescan the library: Lodestar finds them in the ux0/app folder you added to your \
+            "then rescan the library: Lodestar finds it in the ux0/app folder you added to your \
              ROM folders."
         }
         VitaFinds::AutoOff => {
