@@ -774,7 +774,12 @@ fn the_vita3k_hint_says_how_installed_games_are_found() {
     // Taken over as the user's own ROM folder: still scanned.
     cfg.rom_folders.insert("f1".into(), RomFolder { path: ux0.clone(), enabled: true, ..Default::default() });
     assert_eq!(vita_finds(Some(&cfg)), VitaFinds::Yes);
+    // Automatic folders off: found only through the user's own ux0/app folder.
     cfg.auto_folders = false;
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::Yes, "ux0/app added as the user's own ROM folder");
+    cfg.rom_folders.get_mut("f1").unwrap().enabled = false;
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::AutoOff);
+    cfg.rom_folders.clear();
     assert_eq!(vita_finds(Some(&cfg)), VitaFinds::AutoOff);
     let e = EmuRef {
         platform: "sony_vita".into(),

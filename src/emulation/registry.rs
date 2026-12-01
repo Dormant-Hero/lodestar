@@ -428,13 +428,16 @@ enum VitaFinds {
 /// folder is told by its name, without looking at the disk: the hint is drawn on the UI thread.
 fn vita_finds(cfg: Option<&EmulationConfig>) -> VitaFinds {
     let Some(cfg) = cfg else { return VitaFinds::Yes };
-    if !cfg.auto_folders {
-        return VitaFinds::AutoOff;
-    }
     let ux0_app = |p: &Path| {
         let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_ascii_lowercase());
         name(Some(p)).as_deref() == Some("app") && name(p.parent()).as_deref() == Some("ux0")
     };
+    if !cfg.auto_folders {
+        // ux0/app added as the user's own ROM folder (what 0.18.4's hint said to do) is scanned
+        // with automatic folders off too.
+        let own = cfg.rom_folders.values().any(|f| f.enabled && ux0_app(&f.path));
+        return if own { VitaFinds::Yes } else { VitaFinds::AutoOff };
+    }
     let taken_over = |p: &Path| cfg.rom_folders.values().any(|f| f.enabled && f.path == p);
     if cfg.ignored_folders.iter().any(|p| ux0_app(p) && !taken_over(p)) {
         return VitaFinds::FolderOff;
