@@ -11,6 +11,7 @@ pub mod fonts;
 pub mod identities;
 mod layout;
 pub mod model;
+pub mod parts;
 pub mod paths;
 pub mod playnite;
 pub mod render;
