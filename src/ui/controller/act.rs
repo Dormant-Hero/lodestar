@@ -224,7 +224,10 @@ impl ControllerUi {
                 self.refresh_game_options(st, id);
             }
             Act::SortMenu => {
-                self.menus.push(Menu::new(MenuKind::Sort, "Sort by", self.sort_items(), now));
+                // Opens on the sort in use, so A by reflex doesn't pick another one.
+                let mut m = Menu::new(MenuKind::Sort, "Sort by", self.sort_items(), now);
+                m.select_act(&Act::SetSort(self.sort));
+                self.menus.push(m);
             }
             Act::LaunchersMenu => {
                 self.menus.push(Menu::new(MenuKind::Launchers, "Launchers", Self::launchers_items(st), now));

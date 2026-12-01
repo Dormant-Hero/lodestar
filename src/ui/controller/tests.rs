@@ -1161,6 +1161,21 @@ fn the_sort_is_remembered_between_launches() {
     ui.menu_act(&mut st, Act::ToggleDescending, 0.0);
     let saved = crate::config::Config::load(&st.paths.config_file());
     assert_eq!((saved.controller.sort, saved.controller.sort_descending), (Some(SortBy::Playtime), true));
+
     let next = ControllerUi::new().with_saved_sort(&saved.controller);
     assert_eq!(next.sort_label(), "Play time, reversed");
+}
+
+/// The Sort by menu opens on the sort in use, so A pressed by reflex keeps it.
+#[test]
+fn the_sort_menu_opens_on_the_sort_in_use() {
+    use crate::config::SortBy;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.items[m.sel].label.as_str()), Some("Default"));
+    ui.menu_act(&mut st, Act::SetSort(Some(SortBy::LastPlayed)), 0.0);
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.items[m.sel].label.as_str()), Some("Last played"));
 }
