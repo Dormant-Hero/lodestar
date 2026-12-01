@@ -212,6 +212,37 @@ fn rescan_shrinking_library_under_open_list() {
     assert!(jump_letter(&lib3.games, &ui.list, ui.game_sel, true) == 0);
 }
 
+/// A search narrows the open collection and keeps its order (the chosen sort, or the
+/// collection's own one); a new query starts on the closest name.
+#[test]
+fn search_keeps_the_sort() {
+    use crate::config::SortBy;
+    let mut games = vec![g(1, "Doom"), g(2, "Doom Eternal"), g(3, "Final Doom"), g(4, "Quake")];
+    for (g, (hours, played)) in games.iter_mut().zip([(1, 40), (30, 10), (5, 30), (50, 20)]) {
+        g.playtime_secs = hours * 3600;
+        g.last_played = Some(1_700_000_000 + played);
+    }
+    let lib = Library::new(games);
+    let names = |ui: &ControllerUi| ui.list.iter().map(|&i| lib.games[i].name.as_str()).collect::<Vec<_>>();
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.sort = Some(SortBy::Playtime);
+    ui.search = "doom".into();
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom Eternal", "Final Doom", "Doom"]);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Doom"), "the closest name, wherever it sorts");
+    ui.descending = true;
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Doom"), "same query: the selection stays");
+    // No sort picked: Recently played keeps its own order, newest first.
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "recent");
+    ui.search = "doom".into();
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+}
+
 /// A rescan that adds a game sorting first and reorders `library.games` keeps the same
 /// game (and collection) selected.
 #[test]
