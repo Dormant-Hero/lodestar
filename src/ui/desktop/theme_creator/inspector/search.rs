@@ -1,0 +1,173 @@
+//! Finding a setting: by its label, its key, its help, its group, the words of its choices
+//! or the value it holds as the panel shows it (`#69a2ff`, `@accent`, `{art.cover}`). Every
+//! word typed must be found, in any order and any case. Keys the element doesn't use are
+//! found too, with the reason, so nothing is out of reach.
+#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel has no search box yet"))]
+
+use super::super::fields::{self, KINDS, Kind, Place, Row, Verdict, Widget};
+use toml::{Table, Value};
+
+/// What was typed, as lower-case words.
+pub struct Query(Vec<String>);
+
+impl Query {
+    /// None for text with no words.
+    pub fn new(text: &str) -> Option<Query> {
+        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        (!words.is_empty()).then_some(Query(words))
+    }
+
+    /// Every word is in one of `sources`.
+    fn finds(&self, sources: &[&str]) -> bool {
+        let sources: Vec<String> = sources.iter().map(|s| s.to_lowercase()).collect();
+        self.0.iter().all(|w| sources.iter().any(|s| s.contains(w.as_str())))
+    }
+
+    /// Whether `row`, at `path`, under the group heading `group`, holding `value`, is found;
+    /// `Some(true)` when its label alone doesn't say why (the panel then shows its key).
+    fn row(&self, row: &Row, path: &str, group: &str, value: Option<&str>) -> Option<bool> {
+        let mut sources = vec![row.label, path, row.help, group];
+        sources.extend(choices(&row.widget));
+        sources.extend(value);
+        self.finds(&sources).then(|| !self.finds(&[row.label]))
+    }
+}
+
+/// The words a choice row shows.
+fn choices(w: &Widget) -> Vec<&'static str> {
+    match w.drawn() {
+        Widget::Choice(c) => c.iter().map(|(_, l)| *l).collect(),
+        Widget::Shorthand(a, b) => [choices(a), choices(b)].concat(),
+        Widget::List(e) | Widget::Map(e) => choices(e),
+        _ => Vec::new(),
+    }
+}
+
+/// A value as the panel shows it: text as it is, anything else as the file writes it.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// A row search found.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    /// Its key path in the element (`item_text_style.color`).
+    pub path: String,
+    pub label: &'static str,
+    /// Why it does nothing here, when it doesn't: the row is drawn dim, with this.
+    pub dim: Option<String>,
+    /// Its label doesn't say why it was found: the panel shows its key under the label.
+    pub shows_key: bool,
+}
+
+/// The rows of an element of `kind` at `place` that `q` finds, in the panel's order, then the
+/// keys of other kinds it doesn't use. `set` is the element's table, `defaults` its kind's.
+pub fn in_element(q: &Query, kind: &Kind, place: Place, set: &Table, defaults: &Table) -> Vec<Found> {
+    let rows = kind.rows();
+    let mut out = Vec::new();
+    for row in &rows {
+        let dim = match row.verdict(place, &rows, set, defaults) {
+            Verdict::Absent(why) => Some(why),
+            Verdict::Applies | Verdict::Greyed(_) => None,
+        };
+        let group = row.group.title(kind.label);
+        walk(q, row, row.path.to_string(), group, set.get(row.path), &dim, &mut out);
+    }
+    let not_used = format!("{} doesn't use this", a_kind(kind));
+    let mut others: Vec<&'static Row> = Vec::new();
+    for other in KINDS {
+        for row in other.rows() {
+            if !rows.iter().any(|r| r.path == row.path) && !others.iter().any(|r| r.path == row.path) {
+                others.push(row);
+            }
+        }
+    }
+    for row in others {
+        walk(q, row, row.path.to_string(), row.group.title(""), set.get(row.path), &Some(not_used.clone()), &mut out);
+    }
+    out
+}
+
+/// `row` and the rows of the table it holds.
+fn walk(
+    q: &Query,
+    row: &Row,
+    path: String,
+    group: &str,
+    value: Option<&Value>,
+    dim: &Option<String>,
+    out: &mut Vec<Found>,
+) {
+    let text = value.filter(|v| !v.is_table()).map(shown);
+    if let Some(shows_key) = q.row(row, &path, group, text.as_deref()) {
+        out.push(Found { path: path.clone(), label: row.label, dim: dim.clone(), shows_key });
+    }
+    if let Some(sub) = table_rows(&row.widget) {
+        let inner = value.and_then(Value::as_table);
+        for r in sub {
+            walk(q, r, format!("{path}.{}", r.path), group, inner.and_then(|t| t.get(r.path)), dim, out);
+        }
+    }
+}
+
+/// The rows of the table a row holds itself (not a list's or a map's entries).
+fn table_rows(w: &Widget) -> Option<&'static [Row]> {
+    match w {
+        Widget::List(_) | Widget::Map(_) => None,
+        w => w.table(),
+    }
+}
+
+/// "a carousel", "an image".
+fn a_kind(kind: &Kind) -> String {
+    let label = kind.label.to_lowercase();
+    let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) { "An" } else { "A" };
+    format!("{article} {label}")
+}
+
+/// How many settings of the theme's own sections (its details, palette, fonts, the desktop
+/// window …) `q` finds; `file` is the theme as its file holds it.
+pub fn in_sections(q: &Query, file: &Table) -> usize {
+    let mut n = 0;
+    count(q, fields::rows_for_file(), "", Some(file), &mut n);
+    n
+}
+
+/// Counts the rows `q` finds under `rows`, with their values in `t`; a map's rows once per
+/// entry it holds (once with no values when it holds none). Elements are not settings of a
+/// section and are left out.
+fn count(q: &Query, rows: &[Row], at: &str, t: Option<&Table>, n: &mut usize) {
+    for row in rows {
+        if matches!(row.widget, Widget::Children) {
+            continue;
+        }
+        let path = format!("{at}{}", row.path);
+        let value = t.and_then(|t| t.get(row.path));
+        let text = value.filter(|v| !v.is_table()).map(shown);
+        if q.row(row, &path, row.group.title(""), text.as_deref()).is_some() {
+            *n += 1;
+        }
+        match (&row.widget, table_rows(&row.widget)) {
+            (_, Some(sub)) => count(q, sub, &format!("{path}."), value.and_then(Value::as_table), n),
+            (Widget::Map(entry), None) => {
+                if let Some(sub) = entry.table() {
+                    match value.and_then(Value::as_table).filter(|t| !t.is_empty()) {
+                        Some(entries) => {
+                            for (name, v) in entries {
+                                count(q, sub, &format!("{path}.{name}."), v.as_table(), n);
+                            }
+                        }
+                        None => count(q, sub, &format!("{path}.*."), None, n),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

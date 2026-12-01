@@ -15,6 +15,8 @@ mod common;
 mod kinds;
 mod sections;
 
+pub use kinds::{KINDS, Kind};
+
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
 
