@@ -1,5 +1,53 @@
 # Lodestar changelog
 
+## 0.18.5 — 1 December 2026
+
+### Controller mode
+- **Every achievement of a game.** Open the list from the game's menu (Achievements), or move right past Options on
+  the game page and press A. LB and RB show all, unlocked or locked achievements, Y sorts them by unlock date, rarity
+  or name, and LT and RT move a page at a time. Press A on a hidden Steam achievement to see what it is; it is hidden
+  again when you close the list.
+
+### Themes
+- **Each theme list shows the themes made for its mode.** The desktop theme pickers and Add-ons → Desktop themes now
+  list only desktop themes, and the controller theme pickers and Add-ons → Controller themes only controller themes.
+  Themes made for both, such as Lodestar and the themes you make in the theme creator, appear in both. The theme you
+  use stays chosen, even if it was made for the other mode, until you pick another.
+
+### Emulation
+- **"Choose when playing" offers only what can start the game.** When an emulator action asks which profile to use,
+  it lists only the profiles that can start that game, and with a choice of ROMs each ROM gets the profiles that
+  start it. A PS Vita game installed in Vita3K now just starts.
+- For a PS Vita game folder Vita3K hasn't installed, Play now says to install the game in Vita3K and rescan the
+  library: Lodestar finds Vita3K's installed games by itself. If finding them is switched off, it says which setting
+  to switch on.
+- An emulator's own games folder that you switch off in Settings → Emulation keeps its name there ("RPCS3's
+  installed games", say), also after a restart.
+- An emulator installed as a plain program, shadPS4's Qt launcher included, now uses its usual folders even when a
+  leftover "<name>.home" folder sits beside it. An AppImage still uses its own home folder, also when it is found in
+  PATH or picked under a name without .AppImage.
+- When Lodestar couldn't tell in time whether a shadPS4 AppImage is the Qt launcher (on a busy disk, say), it now
+  looks again the next time it starts, instead of taking it for the emulator until the file changes.
+
+### Fixes
+- **Closing a game from Lodestar lets it save.** Lodestar asked the game and everything that started it to quit at
+  the same moment, so the game could be told twice, or be ended by the program that started it (Steam's runtime, a
+  Flatpak) before it had finished. RetroArch quits without saving its settings when told twice, so a change made
+  inside it, such as an overlay, was lost. Lodestar now asks the game first, once, and what started it once the game
+  has quit. A game that is still running after 3 seconds, because a helper program ignores the request or keeps
+  starting again, has everything else asked then, so it can still save before it is ended. Gamescope and a
+  Flatpak's helpers are asked only after the game has quit, so the game keeps its window while it saves.
+- "Start it from Steam" no longer leaves a log that grows for as long as Steam runs, and big logs of programs opened
+  from Lodestar are trimmed when Lodestar starts.
+- Settings and other windows that were open while Lodestar sat in the tray come back safely on a busy or slow
+  desktop, instead of Lodestar closing.
+- "Update to …" in Settings shows What's new inside the Settings window, not behind it.
+- Desktop shortcuts made while running the AppImage start the AppImage itself, so they keep working after Lodestar
+  quits or updates.
+- Settings → Games now says that its options don't reach games Steam or Heroic start with their own settings. For a
+  library picked under "Applies to", it says what its values reach: for Steam games, only the line each game's
+  Launch options give you to paste into Steam.
+
 ## 0.18.4 — 30 November 2026
 
 ### Emulation
