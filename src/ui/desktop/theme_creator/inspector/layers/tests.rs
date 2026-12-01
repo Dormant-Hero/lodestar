@@ -117,3 +117,71 @@ fn another_theme_at_the_same_revision_is_not_taken_for_the_first() {
     let b = memory.tables(&second, ViewKind::Games, &at, &Layer::Base, &Shown::default()).unwrap();
     assert_eq!((size(&a), size(&b)), (Some(float(0.021)), Some(float(0.03))));
 }
+
+const CONSOLES: &str = r##"
+[[games.elements]]
+type = "text"
+id = "title"
+text = "{game.name}"
+style = { font_size = 0.021 }
+
+[overrides."platform:snes".games.title]
+style = { font_size = 0.03 }
+"##;
+
+#[test]
+fn each_state_of_a_row_has_its_own_reset() {
+    let doc = doc(THEME);
+    let title = ElPath::top(0);
+    let tables = |layer: &Layer, shown: &Shown| {
+        Tables::new(&doc.file, ViewKind::Games, &title, layer, shown).expect("the title")
+    };
+    let shape = Source::Aspect("4:3".into());
+    let base_only = tables(&Layer::Base, &Shown::default());
+    let size = base_only.sources("style.font_size");
+    let default = float(0.03);
+    assert_eq!(
+        reset(&size, &Source::Base, Some(&default)),
+        Reset::Default { to: Some(default.clone()) },
+        "the theme sets it"
+    );
+    assert_eq!(mark(&size, &Source::Base), Mark::Plain, "nothing marks the theme's own values");
+    let in_shape = tables(&Layer::Aspect("4:3".into()), &Shown::default()).sources("style.font_size");
+    assert_eq!(
+        reset(&in_shape, &shape, Some(&default)),
+        Reset::TakeOut { gone: float(0.019), then: Some(float(0.021)) },
+        "the layer being edited sets it: taking it out shows the theme's own value"
+    );
+    assert_eq!(mark(&in_shape, &shape), Mark::Here);
+    let max_lines = tables(&Layer::Aspect("4:3".into()), &Shown::default()).sources("text");
+    assert_eq!(reset(&max_lines, &shape, None), Reset::Nothing, "set below the layer being edited: nothing to take");
+    assert_eq!(mark(&max_lines, &shape), Mark::Plain);
+    let over = tables(&Layer::Base, &four_three(None)).sources("style.font_size");
+    assert_eq!(reset(&over, &Source::Base, Some(&default)), Reset::EditIn(shape.clone()), "a shape laid over it wins");
+    assert_eq!(mark(&over, &Source::Base), Mark::Above(shape.clone()));
+    let colour = base_only.sources("style.color");
+    assert_eq!(reset(&colour, &Source::Base, None), Reset::Unlink { name: "accent".into() }, "it follows the palette");
+    let night = tables(&Layer::Base, &four_three(Some("night"))).sources("style.color");
+    assert_eq!(reset(&night, &Source::Base, None), Reset::EditIn(Source::Scheme("night".into())), "the scheme wins");
+    assert_eq!(
+        base_only.sources("style"),
+        [(Source::Base, base_only.shown["style"].clone())],
+        "a table is one row too"
+    );
+}
+
+#[test]
+fn a_console_look_the_preview_shows_wins_over_the_theme_with_a_hollow_dot() {
+    let doc = doc(CONSOLES);
+    let console = Shown { console: Some("platform:snes".into()), ..Default::default() };
+    let t = Tables::new(&doc.file, ViewKind::Games, &ElPath::top(0), &Layer::Base, &console).expect("the title");
+    let look = Source::Console("platform:snes".into());
+    let size = t.sources("style.font_size");
+    assert_eq!(mark(&size, &Source::Base), Mark::Above(look.clone()));
+    assert_eq!(look.words(Some("Super Nintendo")), "the Super Nintendo look");
+    let mut memory = Memory::default();
+    let editing = Layer::Console("platform:snes".into());
+    let t = memory.tables(&doc, ViewKind::Games, &ElPath::top(0), &editing, &Shown::default()).expect("the title");
+    assert_eq!(mark(&t.sources("style.font_size"), &look), Mark::Here, "editing that look, it is set here");
+    assert_eq!(t.set_by(&look), 1, "and the look changes one setting");
+}

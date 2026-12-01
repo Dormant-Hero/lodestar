@@ -69,6 +69,12 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 drawn: vec![],
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
+                marks: None,
+                flash: None,
+                reveal: None,
+                revealed: false,
+                reset: None,
+                jump: None,
             };
             row::element(ui, &mut p, kind, place, &shown_table, &shown_table);
         });
@@ -146,6 +152,12 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 drawn: vec![],
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
+                marks: None,
+                flash: None,
+                reveal: None,
+                revealed: false,
+                reset: None,
+                jump: None,
             };
             let r = ui.horizontal(|ui| controls::control(ui, &mut p, &row, "format", format.as_ref())).response;
             if step == 0 {
@@ -408,4 +420,43 @@ fn the_shelf_and_the_title_show_what_they_set_and_their_main_settings_and_the_re
         let all = row::count(kind, place, &t, &d).1;
         assert_eq!(row::hidden(kind, place, &t, &d), all - rows, "{name}: the line counts what waits");
     }
+}
+
+#[test]
+fn going_to_the_layer_that_wins_edits_there_and_scrolls_back_to_the_row() {
+    let mut d = creator(LAYERED, Layer::Base);
+    jump(&mut d, layers::Source::Aspect("4:3".into()), "pos".into());
+    assert_eq!(d.layer, Layer::Aspect("4:3".into()));
+    assert_eq!(d.pv.shape, super::super::preview::Shape::from_key("4:3"), "the preview shows that shape");
+    assert_eq!(d.insp.reveal.as_deref(), Some("pos"));
+    assert!(d.insp.flash.as_ref().is_some_and(|f| f.lights("pos")));
+    jump(&mut d, layers::Source::Console("platform:snes".into()), "pos".into());
+    assert_eq!(d.layer, Layer::Console("platform:snes".into()));
+    jump(&mut d, layers::Source::Scheme("night".into()), "style.color".into());
+    assert_eq!(d.page, super::super::Page::Colours, "a colour scheme is changed on the Colours page");
+}
+
+#[test]
+fn taking_a_setting_back_in_a_layer_leaves_the_theme_and_is_one_step() {
+    let mut d = creator(LAYERED, Layer::Aspect("4:3".into()));
+    let before = d.doc.as_ref().expect("a theme").file.clone();
+    let mut banner = None;
+    let doc = d.doc.as_mut().expect("a theme");
+    take_back(doc, &Layer::Aspect("4:3".into()), ViewKind::Games, &ElPath::top(0), "pos", &mut banner);
+    assert!(banner.is_none());
+    assert!(doc.file.aspects.get("4:3").is_none_or(|o| o.games.get("title").is_none_or(|t| !t.contains_key("pos"))));
+    assert_eq!(doc.file.games, before.games);
+    assert!(doc.undo());
+    assert_eq!(doc.file, before);
+}
+
+#[test]
+fn a_number_typed_past_its_range_says_what_is_used_instead() {
+    let mut d = creator("[[games.elements]]\ntype = \"carousel\"\nid = \"shelf\"\n", Layer::Base);
+    let doc = d.doc.as_mut().expect("a theme");
+    let edit = |n| vec![Edit { key: "visible_items".into(), value: Some(toml::Value::Integer(n)), gesture: 1 }];
+    let mut banner = None;
+    let flash = apply(doc, &Layer::Base, ViewKind::Games, &ElPath::top(0), edit(999), &mut banner).expect("a flash");
+    assert_eq!((flash.key.as_str(), flash.words.as_deref()), ("visible_items", Some("The most is 50, so 50 is used.")));
+    assert!(apply(doc, &Layer::Base, ViewKind::Games, &ElPath::top(0), edit(12), &mut banner).is_none());
 }

@@ -213,14 +213,56 @@ fn layer_words(layer: &Layer, st: &AppState) -> String {
     }
 }
 
-/// What the preview lays on the view being edited.
+/// What the preview lays on the view being edited, as the preview itself works it out.
 fn shown_stack(d: &CreatorDlg) -> layers::Shown {
-    layers::Shown {
-        variant: d.pv.variant.clone(),
-        aspect: d.doc.as_ref().and_then(|doc| doc.file.aspect_key(d.pv.shape.ratio())).map(str::to_string),
-        console: None,
-        scheme: d.pv.scheme.clone(),
+    let Some(doc) = d.doc.as_ref() else { return layers::Shown::default() };
+    let super::preview::Shown { variant, aspect, console } = d.pv.shown_stack(&doc.file, d.view, &d.layer);
+    layers::Shown { variant, aspect, console, scheme: d.pv.scheme.clone() }
+}
+
+/// Go to the layer `source` to change the key at `key` there, as "Changes go to" does, and
+/// scroll back to its row. A colour scheme is changed on the Colours page.
+fn jump(d: &mut CreatorDlg, source: layers::Source, key: String) {
+    d.layer = match source {
+        layers::Source::Scheme(_) => {
+            d.page = super::Page::Colours;
+            return;
+        }
+        layers::Source::Base => Layer::Base,
+        layers::Source::Variant(v) => Layer::Variant(v),
+        layers::Source::Aspect(a) => {
+            d.pv.shape = super::preview::Shape::from_key(&a);
+            Layer::Aspect(a)
+        }
+        layers::Source::Console(k) => {
+            d.pv.show_console(&k, d.view);
+            Layer::Console(k)
+        }
+    };
+    d.insp.flash = Some(layers::Flash::new(&key, None));
+    d.insp.reveal = Some(key);
+}
+
+/// Take back what `layer` sets at the key `key` of the element `p`, as one undo step.
+fn take_back(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, key: &str, banner: &mut Option<Banner>) {
+    let note = ops::keys::note_key(&doc.file, view, p, key);
+    let mut said = None;
+    doc.change_key(&note, 0, "Take a setting back", |f| match ops::keys::reset_key(f, layer, view, p, key) {
+        Ok(lost) if !lost.is_empty() => said = Some(lost_words(&lost)),
+        Ok(_) => {}
+        Err(r) => said = Some(r.0),
+    });
+    if let Some(text) = said {
+        *banner = Some(Banner { text, error: true });
     }
+}
+
+/// What a layer couldn't take away, and how to.
+fn lost_words(lost: &[String]) -> String {
+    format!(
+        "Only the theme itself can take away {} — switch “Changes go to” to “The whole theme” for that.",
+        lost.join(", ")
+    )
 }
 
 /// Do what the header was asked.
@@ -369,7 +411,12 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) else { return };
     unread_keys(ui, &mut el, pal);
-    let asked = settings(ui, d, kind, &p, &values, &fonts, &palette, pal);
+    let console = match &d.layer {
+        Layer::Console(k) => Some(k.clone()),
+        _ => shown_stack(d).console,
+    };
+    let console = console.map(|k| super::preview::console_label(&k, st));
+    let asked = settings(ui, d, kind, &p, &values, &fonts, &palette, console, pal);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if nested {
@@ -405,8 +452,19 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         if let Some((nest, i)) = asked.select {
             d.sel = Some(p.child(nest, i));
         }
+        if asked.revealed {
+            d.insp.reveal = None;
+        }
         if let Some(doc) = d.doc.as_mut() {
-            apply(doc, &d.layer, d.view, &p, asked.edits, &mut d.banner);
+            if let Some(flash) = apply(doc, &d.layer, d.view, &p, asked.edits, &mut d.banner) {
+                d.insp.flash = Some(flash);
+            }
+            if let Some(key) = &asked.reset {
+                take_back(doc, &d.layer, d.view, &p, key, &mut d.banner);
+            }
+        }
+        if let Some((source, key)) = asked.jump {
+            jump(d, source, key);
         }
         for (kind, slot, title) in asked.files {
             d.pick(&ctx, PickFor::Asset(kind, AssetFor::Element(d.view, p.clone(), slot)), title);
@@ -432,6 +490,7 @@ fn settings(
     values: &HashMap<&'static str, String>,
     fonts: &[String],
     palette: &Palette,
+    console: Option<String>,
     pal: &Pal,
 ) -> Option<Asked> {
     let shown = shown_stack(d);
@@ -472,6 +531,12 @@ fn settings(
             found: found.as_deref(),
         },
         toggled: None,
+        marks: Some(layers::Marks { tables: &tables, editing: layers::Source::of(&d.layer), console }),
+        flash: d.insp.flash.as_ref(),
+        reveal: d.insp.reveal.as_deref(),
+        revealed: false,
+        reset: None,
+        jump: None,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
     let (toggled, asked) = (panel.toggled, panel.asked());
@@ -546,8 +611,19 @@ fn parent(file: &ThemeFile, view: ViewKind, p: &ElPath) -> Parent {
 }
 
 /// Make the changes the settings asked for in one frame, as one undo step.
-fn apply(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, edits: Vec<Edit>, banner: &mut Option<Banner>) {
-    let Some(first) = edits.first() else { return };
+/// A number typed past the range the model holds it to is held to it: the row says so for a
+/// moment.
+fn apply(
+    doc: &mut Doc,
+    layer: &Layer,
+    view: ViewKind,
+    p: &ElPath,
+    edits: Vec<Edit>,
+    banner: &mut Option<Banner>,
+) -> Option<layers::Flash> {
+    let first = edits.first()?;
+    let asked: Vec<(String, f64)> =
+        edits.iter().filter_map(|e| Some((e.key.clone(), e.value.as_ref().and_then(number)?))).collect();
     let note = ops::keys::note_key(&doc.file, view, p, &first.key);
     let (mut lost, mut refused) = (vec![], None);
     doc.change_key(&note, first.gesture, "Change a setting", |f| {
@@ -561,14 +637,31 @@ fn apply(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, edits: Vec<Ed
     if let Some(text) = refused {
         *banner = Some(Banner { text, error: true });
     } else if !lost.is_empty() {
-        *banner = Some(Banner {
-            text: format!(
-                "Only the theme itself can take away {} — switch “Changes go to” to “The whole theme” for that.",
-                lost.join(", ")
-            ),
-            error: true,
-        });
+        *banner = Some(Banner { text: lost_words(&lost), error: true });
     }
+    let now = doc.file.view(view).and_then(|v| v.elements.get(p.top)).and_then(|top| {
+        let top = ops::shown_in_layer(&doc.file, layer, view, top);
+        ops::get(std::slice::from_ref(&top), &ElPath { top: 0, sub: p.sub.clone() })?.to_table().ok()
+    })?;
+    asked.into_iter().find_map(|(key, typed)| {
+        let held = layers::value_at(&now, &key).and_then(number)?;
+        let words = match held {
+            h if h < typed => format!("The most is {}, so {} is used.", tidy(h), tidy(h)),
+            h if h > typed => format!("The least is {}, so {} is used.", tidy(h), tidy(h)),
+            _ => return None,
+        };
+        Some(layers::Flash::new(&key, Some(words)))
+    })
+}
+
+/// A number as the file writes it.
+fn number(v: &toml::Value) -> Option<f64> {
+    v.as_float().or_else(|| v.as_integer().map(|n| n as f64))
+}
+
+/// A number as the panel writes it in words: no needless digits.
+fn tidy(x: f64) -> String {
+    super::geom::tidy(x as f32).to_string()
 }
 
 /// The keys of this element that couldn't be read: their value and why, kept as they are until

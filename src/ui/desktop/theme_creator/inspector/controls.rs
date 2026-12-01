@@ -11,6 +11,7 @@ use super::super::ops::Nest;
 use super::super::widgets::{self, edit_two_stops};
 use super::super::{BindTarget, geom};
 use super::Slot;
+use super::layers::{Flash, Marks, Source};
 use super::row::Shows;
 use super::units::{Base, Reading, Scale};
 use crate::theme::limits::Unit as Units;
@@ -61,6 +62,17 @@ pub struct Panel<'a> {
     pub shows: Shows<'a>,
     /// A group's heading was clicked: it is to be open (true) or closed.
     pub toggled: Option<(Group, bool)>,
+    /// Where each value comes from, when the layers are known.
+    pub marks: Option<Marks<'a>>,
+    /// A row lit for a moment, and a row to scroll to.
+    pub flash: Option<&'a Flash>,
+    pub reveal: Option<&'a str>,
+    /// The row to scroll to was drawn.
+    pub revealed: bool,
+    /// A row's reset was clicked: take back what the layer being edited sets at this key.
+    pub reset: Option<String>,
+    /// Go to the layer that wins at this key, to change it there.
+    pub jump: Option<(Source, String)>,
 }
 
 #[cfg(test)]
@@ -98,13 +110,26 @@ fn gesture(ui: &Ui, id: Id) -> u64 {
 /// What the controls of one element asked for in a frame.
 pub struct Asked {
     pub edits: Vec<Edit>,
+    /// Take back what the layer being edited sets at this key.
+    pub reset: Option<String>,
+    /// Go to the layer that wins at this key.
+    pub jump: Option<(Source, String)>,
+    /// The row to scroll to was drawn.
+    pub revealed: bool,
     pub files: Vec<(Asset, Slot, &'static str)>,
     pub select: Option<(Nest, usize)>,
 }
 
 impl Panel<'_> {
     pub fn asked(self) -> Asked {
-        Asked { edits: self.edits, files: self.files, select: self.select }
+        Asked {
+            edits: self.edits,
+            reset: self.reset,
+            jump: self.jump,
+            revealed: self.revealed,
+            files: self.files,
+            select: self.select,
+        }
     }
 
     /// Ask for `key` to take `value`, when the user acted.
@@ -113,6 +138,11 @@ impl Panel<'_> {
             let gesture = gesture(ui, id);
             self.edits.push(Edit { key: key.to_string(), value, gesture });
         }
+    }
+
+    /// How the panel names a layer.
+    pub fn words(&self, source: &Source) -> String {
+        self.marks.as_ref().map_or_else(|| source.words(None), |m| m.words(source))
     }
 
     pub fn id(&self, key: &str) -> Id {
@@ -137,6 +167,13 @@ pub fn ghost(row: &Row, default: Option<&Value>) -> Option<Value> {
         Ghost::Drawn { value, .. } => Some(literal(value)),
         Ghost::Absent(_) => None,
     }
+}
+
+/// A value that follows a palette colour, as that colour itself: it then stays as it is
+/// whatever the palette does.
+pub fn unlinked(v: &Value, palette: &Palette) -> Option<Value> {
+    let c = colour(v, palette)?;
+    Value::try_from(Ref::new(c.get())).ok()
 }
 
 /// What switching on a key whose being unset means "none" puts in.

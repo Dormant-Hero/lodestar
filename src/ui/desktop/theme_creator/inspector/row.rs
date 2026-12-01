@@ -6,11 +6,14 @@ use super::super::fields::{
     Applies, Form, Ghost, Group, INDENT, INLINE_WIDTH, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict,
     WIDE_WIDTH, Widget,
 };
+use super::super::geom;
 use super::super::widgets::{heading, note};
 use super::controls::{self, Panel};
+use super::layers::{self, Mark, Reset, Source};
 use super::search::Found;
 use super::units::Scale;
 use crate::theme::{Common, Element, Overflow, Palette, Ref, TextStyle};
+use crate::ui::widgets::{Icon, icon_button};
 use egui::{Align, Align2, Layout, RichText, Sense, Ui, vec2};
 use std::collections::HashMap;
 use toml::{Table, Value};
@@ -164,7 +167,7 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
                 let word = |k: &str| shown.get(k).and_then(Value::as_str);
                 ui.horizontal(|ui| {
                     ui.add_space(MARK);
-                    label(ui, p, "Shows", "When the element is drawn.", true, 0);
+                    label(ui, p, "Shows", "When the element is drawn.", true, 0, Sense::hover());
                     controls::condition_mode(ui, p, word("visible_if"), word("hidden_if"));
                 });
             }
@@ -183,7 +186,7 @@ fn not_here(ui: &mut Ui, p: &Panel, f: &Found) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(MARK);
-        label(ui, p, f.label, "", false, 0);
+        label(ui, p, f.label, "", false, 0, Sense::hover());
         ui.add_space(GAP);
         ui.add(egui::Label::new(RichText::new(&f.path).monospace().size(10.5).color(p.pal.dim)).truncate());
     });
@@ -246,17 +249,25 @@ fn one(
     let open = p.unfold
         || p.shows.opens(key)
         || ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(set && (fold.is_some() || four));
+    let sources = p.marks.as_ref().map(|m| m.tables.sources(key)).unwrap_or_default();
+    let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
+    let mark = layers::mark(&sources, &editing);
+    let reset = layers::reset(&sources, &editing, default);
+    let top = ui.cursor().top();
     ui.add_enabled_ui(editable, |ui| {
-        if !set {
+        if !set || matches!(mark, Mark::Above(_)) {
             ui.visuals_mut().override_text_color = Some(p.pal.dim);
         }
         let wide = row.widget.form() == Form::Wide && fold.is_none();
         ui.horizontal(|ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(MARK);
-            label(ui, p, row.label, row.help, set, depth);
+            gutter(ui, p, &mark);
+            let r = label(ui, p, row.label, "Click for help, the layer and more", set, depth, Sense::click());
+            row_menu(p, &r, row, key, &sources, &reset);
             if wide {
+                ui.add_space(GAP + INLINE_WIDTH + UNIT);
+                reset_glyph(ui, p, row, key, &sources, &reset);
                 return;
             }
             ui.add_space(GAP);
@@ -280,7 +291,7 @@ fn one(
                 }
             });
             unit(ui, p, row.unit);
-            ui.add_space(RESET);
+            reset_glyph(ui, p, row, key, &sources, &reset);
         });
         if wide {
             ui.horizontal(|ui| {
@@ -302,6 +313,23 @@ fn one(
     }
     if let Verdict::Greyed(why) = verdict {
         under(ui, p, why);
+    }
+    match &mark {
+        Mark::Here => under(ui, p, &format!("set by {}", p.words(&editing))),
+        Mark::Above(winner) => under(ui, p, &format!("{} wins here", p.words(winner))),
+        Mark::Plain => {}
+    }
+    if let Some(flash) = p.flash.filter(|f| f.lights(key)) {
+        if let Some(words) = &flash.words {
+            under(ui, p, words);
+        }
+        let lit = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+        ui.painter().rect_filled(lit, 3.0, crate::ui::widgets::with_alpha(p.pal.accent, 28));
+    }
+    if p.reveal == Some(key) {
+        let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+        ui.scroll_to_rect(rect, Some(Align::Center));
+        p.revealed = true;
     }
     if editable {
         p.drawn.push(key.to_string());
@@ -355,18 +383,172 @@ fn under(ui: &mut Ui, p: &Panel, words: &str) {
     });
 }
 
-/// The label column: one line, cut with "…", its help on hover; dim while the key is unset.
-fn label(ui: &mut Ui, p: &Panel, text: &str, help: &str, set: bool, depth: usize) {
+/// The label column: one line, cut with "…", `help` on hover; dim while the key is unset.
+fn label(ui: &mut Ui, p: &Panel, text: &str, help: &str, set: bool, depth: usize, sense: Sense) -> egui::Response {
     let width = LABEL_WIDTH - INDENT * depth as f32;
     ui.add_space(INDENT * depth as f32);
     ui.allocate_ui_with_layout(vec2(width, 20.0), Layout::left_to_right(Align::Center), |ui| {
         ui.set_width(width);
         let color = if set { p.pal.text } else { p.pal.dim };
-        let r = ui.add(egui::Label::new(RichText::new(text).size(LABEL_SIZE).color(color)).truncate());
-        if !help.is_empty() {
-            r.on_hover_text(help);
+        let r = ui.add(egui::Label::new(RichText::new(text).size(LABEL_SIZE).color(color)).truncate().sense(sense));
+        if help.is_empty() { r } else { r.on_hover_text(help) }
+    })
+    .inner
+}
+
+/// The gutter left of the label: a filled dot where the layer being edited sets the value, a
+/// hollow one where a layer laid over it wins.
+fn gutter(ui: &mut Ui, p: &Panel, mark: &Mark) {
+    let (rect, _) = ui.allocate_exact_size(vec2(MARK, 20.0), Sense::hover());
+    let at = rect.center();
+    match mark {
+        Mark::Here => {
+            ui.painter().circle_filled(at, 3.0, p.pal.accent);
         }
-    });
+        Mark::Above(_) => {
+            ui.painter().circle_stroke(at, 3.0, egui::Stroke::new(1.5, p.pal.danger));
+        }
+        Mark::Plain => {}
+    }
+}
+
+/// What the reset glyph and its menu line say: what it does, and what shows afterwards.
+fn reset_words(p: &Panel, row: &Row, editing: &Source, reset: &Reset) -> Option<(String, String)> {
+    let value = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    Some(match reset {
+        Reset::Nothing => return None,
+        Reset::TakeOut { gone, then } => (
+            format!("Take out what {} sets", p.words(editing)),
+            match then {
+                Some(v) => format!("Removes {}; {} shows", value(gone), value(v)),
+                None => format!("Removes {}; the default shows", value(gone)),
+            },
+        ),
+        Reset::Default { to } => (
+            "Back to the default".to_string(),
+            match to {
+                Some(v) => format!("Sets {} back to {}", row.label, value(v)),
+                None => format!("Takes {} out", row.label),
+            },
+        ),
+        Reset::EditIn(winner) => {
+            (format!("Edit it in {}", p.words(winner)), "That is what shows here; a change here wouldn't".to_string())
+        }
+        Reset::Unlink { name } => {
+            ("Unlink".to_string(), format!("Keeps the colour it shows and stops following “{name}”"))
+        }
+    })
+}
+
+/// Do what a row's reset says.
+fn take_back(ui: &Ui, p: &mut Panel, key: &str, sources: &[(Source, Value)], reset: &Reset) {
+    match reset {
+        Reset::Nothing => {}
+        Reset::TakeOut { .. } | Reset::Default { .. } => p.reset = Some(key.to_string()),
+        Reset::EditIn(winner) => p.jump = Some((winner.clone(), key.to_string())),
+        Reset::Unlink { .. } => {
+            if let Some(v) = sources.last().and_then(|(_, v)| controls::unlinked(v, p.palette)) {
+                let id = p.id(key);
+                p.emit(ui, id, key, Some(v));
+            }
+        }
+    }
+}
+
+/// The reset glyph in the row's right gutter, drawn only when there is something to take
+/// back.
+fn reset_glyph(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, sources: &[(Source, Value)], reset: &Reset) {
+    let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
+    let Some((what, then)) = reset_words(p, row, &editing, reset) else {
+        ui.add_space(RESET);
+        return;
+    };
+    let icon = match reset {
+        Reset::EditIn(_) => Icon::ChevronRight,
+        Reset::Unlink { .. } => Icon::Link,
+        _ => Icon::Reset,
+    };
+    ui.add_space(1.0);
+    if icon_button(ui, icon, false, RESET - 2.0, &format!("{what}\n{then}")).clicked() {
+        take_back(ui, p, key, sources, reset);
+    }
+    ui.add_space(1.0);
+}
+
+/// The label's menu (a click or a right-click): the key, its help, where its value comes
+/// from, and taking it back.
+fn row_menu(p: &mut Panel, r: &egui::Response, row: &Row, key: &str, sources: &[(Source, Value)], reset: &Reset) {
+    egui::Popup::menu(r).show(|ui| menu_body(ui, p, row, key, sources, reset));
+    egui::Popup::context_menu(r).show(|ui| menu_body(ui, p, row, key, sources, reset));
+}
+
+fn menu_body(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, sources: &[(Source, Value)], reset: &Reset) {
+    ui.set_max_width(260.0);
+    let path = RichText::new(key).monospace().size(11.0).color(p.pal.dim);
+    if ui.add(egui::Label::new(path).sense(Sense::click())).on_hover_text("Click to copy").clicked() {
+        ui.ctx().copy_text(key.to_string());
+        ui.close();
+    }
+    ui.label(RichText::new(row.help).size(12.0).color(p.pal.text));
+    if let Some(range) = range_words(row) {
+        note(ui, &range, p.pal);
+    }
+    ui.separator();
+    let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
+    let said = match (layers::mark(sources, &editing), sources.last()) {
+        (Mark::Above(winner), _) => format!("{} wins here.", p.words(&winner)),
+        (_, Some((winner, _))) => format!("Set by {}.", p.words(winner)),
+        (_, None) => "Nothing sets it: the default shows.".to_string(),
+    };
+    note(ui, &capital(&said), p.pal);
+    ui.menu_button("Where this comes from…", |ui| where_from(ui, p, sources));
+    if let Some((what, _)) = reset_words(p, row, &editing, reset)
+        && ui.button(what).clicked()
+    {
+        take_back(ui, p, key, sources, reset);
+        ui.close();
+    }
+    if ui.button("Copy the key path").clicked() {
+        ui.ctx().copy_text(key.to_string());
+        ui.close();
+    }
+}
+
+/// Every layer that sets the key, in the order they are laid: the one that shows marked, the
+/// ones it beats struck through.
+fn where_from(ui: &mut Ui, p: &Panel, sources: &[(Source, Value)]) {
+    ui.set_min_width(220.0);
+    if sources.is_empty() {
+        note(ui, "Nothing sets it: the default shows.", p.pal);
+        return;
+    }
+    let last = sources.len() - 1;
+    for (i, (source, v)) in sources.iter().enumerate() {
+        let value = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        let words = capital(&p.words(source));
+        let text = if i == last {
+            RichText::new(format!("● {words}   {value}")).size(12.0).color(p.pal.text).strong()
+        } else {
+            RichText::new(format!("   {words}   {value}")).size(12.0).color(p.pal.dim).strikethrough()
+        };
+        ui.label(text);
+    }
+}
+
+/// "Range 1 to 50." for a number the model or the control holds to a range.
+fn range_words(row: &Row) -> Option<String> {
+    let Widget::Number { range: Limit::Model(r) | Limit::Widget(r), .. } = row.widget.drawn() else { return None };
+    let end = |x: f32| if x >= f32::MAX / 2.0 { None } else { Some(geom::tidy(x)) };
+    Some(match end(r.max) {
+        Some(max) => format!("Range {} to {max}.", geom::tidy(r.min)),
+        None => format!("At least {}.", geom::tidy(r.min)),
+    })
+}
+
+/// `s` with its first letter a capital.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// The unit's slot: the word after the number, with why it reads so on hover.

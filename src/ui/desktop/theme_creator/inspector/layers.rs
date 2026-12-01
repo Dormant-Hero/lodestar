@@ -22,11 +22,33 @@ pub enum Source {
     /// A console look (an `overrides` key).
     Console(String),
     /// A colour scheme, through the palette entry a key names.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     Scheme(String),
 }
 
 impl Source {
+    /// Its place in the order the layers are laid: a later one wins.
+    fn rank(&self) -> u8 {
+        match self {
+            Source::Base => 0,
+            Source::Variant(_) => 1,
+            Source::Aspect(_) => 2,
+            Source::Console(_) => 3,
+            Source::Scheme(_) => 4,
+        }
+    }
+
+    /// How the panel names it: "the 4:3 shape". `console` is the name of the console a
+    /// console look is for, when it is known.
+    pub fn words(&self, console: Option<&str>) -> String {
+        match self {
+            Source::Base => "the theme itself".into(),
+            Source::Variant(k) => format!("the variant “{k}”"),
+            Source::Aspect(k) => format!("the {k} shape"),
+            Source::Console(k) => format!("the {} look", console.unwrap_or(k)),
+            Source::Scheme(k) => format!("the colour scheme “{k}”"),
+        }
+    }
+
     /// The layer that edits go to, as a source of values.
     pub fn of(layer: &Layer) -> Source {
         match layer {
@@ -59,7 +81,6 @@ pub struct Tables {
     /// whole (so a key it holds at the value below changes nothing).
     layers: Vec<(Source, Table, bool)>,
     /// The scheme shown, and the palette entries it sets.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     scheme: Option<(String, Table)>,
 }
 
@@ -110,7 +131,6 @@ impl Tables {
 
     /// Every layer that sets the key at `path` (`style.font_size`), with the value it gives,
     /// in the order they are laid: the last one is drawn. Empty when nothing sets it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     pub fn sources(&self, path: &str) -> Vec<(Source, Value)> {
         let mut out: Vec<(Source, Value)> = Vec::new();
         for (source, table, whole) in &self.layers {
@@ -131,6 +151,62 @@ impl Tables {
         }
         out
     }
+}
+
+/// What a row's gutter says about where its value comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    /// Nothing to say: the theme itself is being edited, or what shows comes from a layer
+    /// under the one being edited, or nothing sets it.
+    Plain,
+    /// The layer being edited, not the theme itself, sets it, and that is what shows.
+    Here,
+    /// A layer laid over the one being edited wins: what is set here doesn't show.
+    Above(Source),
+}
+
+/// The mark of a key whose value `sources` give (in the order they are laid), while
+/// `editing` is being edited.
+pub fn mark(sources: &[(Source, Value)], editing: &Source) -> Mark {
+    match sources.last() {
+        Some((winner, _)) if winner.rank() > editing.rank() => Mark::Above(winner.clone()),
+        Some((winner, _)) if winner == editing && *editing != Source::Base => Mark::Here,
+        _ => Mark::Plain,
+    }
+}
+
+/// What a row's reset takes back, and what shows afterwards.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reset {
+    /// The layer being edited sets nothing here: there is nothing to take back.
+    Nothing,
+    /// Take out what the layer being edited sets: `gone`; `then` shows afterwards (the theme's
+    /// own value, or the default when None).
+    TakeOut { gone: Value, then: Option<Value> },
+    /// The theme itself sets it: back to the kind's default, `to` (None: unset means none).
+    Default { to: Option<Value> },
+    /// A layer laid over the one being edited wins: that is where to change it.
+    EditIn(Source),
+    /// It follows the palette entry `name`: keep what it shows and stop following.
+    Unlink { name: String },
+}
+
+/// The reset of a key whose value `sources` give while `editing` is being edited; `default`
+/// is the kind's default for it.
+pub fn reset(sources: &[(Source, Value)], editing: &Source, default: Option<&Value>) -> Reset {
+    if let Mark::Above(winner) = mark(sources, editing) {
+        return Reset::EditIn(winner);
+    }
+    let Some(i) = sources.iter().position(|(s, _)| s == editing) else { return Reset::Nothing };
+    let own = &sources[i].1;
+    if let Some(name) = own.as_str().and_then(|s| s.strip_prefix('@')) {
+        return Reset::Unlink { name: name.split('/').next().unwrap_or(name).to_string() };
+    }
+    if *editing == Source::Base {
+        return Reset::Default { to: default.cloned() };
+    }
+    let then = sources[..i].last().map(|(_, v)| v.clone());
+    Reset::TakeOut { gone: own.clone(), then: then.or_else(|| default.cloned()) }
 }
 
 /// The table of the part at `sub` inside the element table `t`.
@@ -179,9 +255,49 @@ pub struct Memory {
     /// How many settings of the theme's own the search finds, and for which theme state and
     /// text.
     found_in_sections: Option<((u64, u64, String), usize)>,
+    /// A row to scroll to once (a jump to the layer that sets it).
+    pub reveal: Option<String>,
+    /// A row lit for a moment, with words under it (a value held to its range).
+    pub flash: Option<Flash>,
     /// "Paste over this element" asked the system for its clipboard: the element it goes to,
     /// and the pass it asked in.
     pub paste: Option<(ElPath, u64)>,
+}
+
+/// What the rows read to mark where their values come from.
+pub struct Marks<'a> {
+    pub tables: &'a Tables,
+    /// The layer being edited.
+    pub editing: Source,
+    /// The name of the console the preview shows, for a console look's words.
+    pub console: Option<String>,
+}
+
+impl Marks<'_> {
+    pub fn words(&self, source: &Source) -> String {
+        source.words(self.console.as_deref())
+    }
+}
+
+/// A row lit for a moment after something happened to it.
+pub struct Flash {
+    pub key: String,
+    pub words: Option<String>,
+    pub until: std::time::Instant,
+}
+
+impl Flash {
+    /// Lit for this long.
+    pub const FOR: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    pub fn new(key: &str, words: Option<String>) -> Flash {
+        Flash { key: key.to_string(), words, until: std::time::Instant::now() + Flash::FOR }
+    }
+
+    /// The row at `key` is lit now.
+    pub fn lights(&self, key: &str) -> bool {
+        self.key == key && std::time::Instant::now() < self.until
+    }
 }
 
 /// A state of a theme and a selection: the document and its revision, the view, the element,

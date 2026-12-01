@@ -93,6 +93,12 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
                 drawn: vec![],
                 shows,
                 toggled: None,
+                marks: None,
+                flash: None,
+                reveal: None,
+                revealed: false,
+                reset: None,
+                jump: None,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
             out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
@@ -371,6 +377,12 @@ fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type
                 drawn: vec![],
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
+                marks: None,
+                flash: None,
+                reveal: None,
+                revealed: false,
+                reset: None,
+                jump: None,
             };
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
             at = r.rect.left_center() + vec2(8.0, 0.0);

@@ -70,7 +70,6 @@ pub fn put_in(e: &mut Element, key: &str, value: Option<Value>) {
 /// Take the key at `key` out of what `layer` sets for the element `p`: in the theme itself it
 /// goes back to its default, in a layer to what the theme itself has. Returns what the layer
 /// couldn't take away.
-#[cfg_attr(not(test), expect(dead_code, reason = "no row takes its setting back yet"))]
 pub fn reset_key(
     file: &mut ThemeFile,
     layer: &Layer,
@@ -159,7 +158,6 @@ fn held(row: &Row, v: Value, unit: Unit) -> Value {
 }
 
 /// The value at a dotted key path of `t`.
-#[cfg_attr(not(test), expect(dead_code, reason = "no row takes its setting back yet"))]
 fn value_at<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
     let mut keys = key.split('.');
     let mut v = t.get(keys.next()?)?;
