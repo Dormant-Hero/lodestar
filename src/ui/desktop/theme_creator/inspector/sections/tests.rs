@@ -291,3 +291,12 @@ fn unset_text_sizes_show_the_sizes_the_window_uses() {
     let sizes = ["Normal", "Small", "Large", "Larger", "Largest"].map(shown);
     assert_eq!(sizes, ["1.000", "0.82143", "1.07143", "1.42857", "1.85714"]);
 }
+
+#[test]
+fn an_empty_list_of_the_desktop_window_says_what_it_takes() {
+    let (_, texts) = draw_section(&doc(), "desktop");
+    for label in ["Art fades", "Over the art"] {
+        let after = texts.iter().skip_while(|t| *t != label).nth(1).map(String::as_str);
+        assert_eq!(after, Some("none: a TOML list, [ … ]"), "{label}");
+    }
+}

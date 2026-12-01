@@ -296,9 +296,9 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
         }
         Widget::List(entry) => match entry {
             Widget::Choice(choices) => words(ui, p, id, key, shown, choices),
-            _ => toml_text(ui, p, id, key, shown),
+            _ => toml_text(ui, p, id, key, shown, "none: a TOML list, [ … ]"),
         },
-        Widget::Table(_) | Widget::Map(_) => toml_text(ui, p, id, key, shown),
+        Widget::Table(_) | Widget::Map(_) => toml_text(ui, p, id, key, shown, "none: a TOML table, { … }"),
         Widget::Children => children(ui, p, key, shown),
     }
 }
@@ -749,8 +749,9 @@ fn words(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>, choic
 }
 
 /// A value of the theme's own shape (a list of tables, a map) as its TOML: what is typed is
-/// taken once it reads, and until then the reason it doesn't is shown under it.
-fn toml_text(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
+/// taken once it reads, and until then the reason it doesn't is shown under it. `hint` stands
+/// in the field while it is empty.
+fn toml_text(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>, hint: &str) {
     let now = v.map(Value::to_string).unwrap_or_default();
     let kept = ui.data(|d| d.get_temp::<(String, String)>(id)).filter(|(made, _)| *made == now);
     let mut text = kept.map_or_else(|| now.clone(), |(_, t)| t);
@@ -758,6 +759,7 @@ fn toml_text(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
         .desired_rows(1)
         .desired_width(172.0)
         .font(egui::TextStyle::Monospace)
+        .hint_text(hint)
         .id(id);
     let read = |text: &str| match text.trim() {
         "" => Some(None),
