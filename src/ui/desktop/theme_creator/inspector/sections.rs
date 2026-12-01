@@ -81,8 +81,9 @@ fn table_at<'a>(t: &'a Table, at: &str) -> Option<&'a Table> {
     layers::value_at(t, at).and_then(Value::as_table)
 }
 
-/// The theme's own settings: the list of sections, or the one open.
-pub fn show(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+/// The theme's own settings: the list of sections, or the one open. `desktop_theme` names the
+/// theme the desktop window uses, when that isn't this one.
+pub fn show(ui: &mut Ui, d: &mut CreatorDlg, desktop_theme: Option<&str>, pal: &Pal) {
     if let Some(key) = d.insp.reveal.clone()
         && let Some((section, rest)) = section_of(&key)
     {
@@ -90,7 +91,12 @@ pub fn show(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         d.insp.reveal = Some(rest);
     }
     match d.insp.section.clone().and_then(|path| Some((open_at(&path)?, path))) {
-        Some((open, path)) => section(ui, d, &path, open, pal),
+        Some((open, path)) => {
+            if let Some(words) = desktop_theme.and_then(|name| not_shown(&open.at, name)) {
+                note(ui, &words, pal);
+            }
+            section(ui, d, &path, open, pal)
+        }
         None => list(ui, d, pal),
     }
 }
@@ -126,6 +132,18 @@ fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             ui.label(RichText::new(words).size(11.0).color(pal.dim));
         });
     }
+}
+
+/// What to say over the section at `at` when `name` is the desktop theme instead: the
+/// desktop window's settings show only on the desktop theme's window.
+fn not_shown(at: &str, name: &str) -> Option<String> {
+    (at == "desktop" || at.starts_with("desktop.")).then(|| {
+        format!(
+            "These settings are for the desktop window, which uses “{name}” now, not this theme, and the preview \
+             shows controller screens only. To see them, choose this theme in Settings ▸ Appearance ▸ Desktop \
+             theme."
+        )
+    })
 }
 
 /// One section open: back to where it was opened from, then its rows.

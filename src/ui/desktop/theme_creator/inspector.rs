@@ -446,6 +446,11 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(p) = d.sel.clone() else {
+        let desktop_theme = &st.desktop_theme;
+        let elsewhere = (desktop_theme.key != doc.key).then(|| match desktop_theme.file.theme.name.trim() {
+            "" => desktop_theme.key.clone(),
+            name => name.to_string(),
+        });
         if d.insp.section.is_none() && d.insp.reveal.is_none() {
             if doc.older {
                 note(ui, "This theme was made for an older Lodestar. Saving writes it in today's format.", pal);
@@ -455,7 +460,7 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
             ui.add_space(8.0);
             view_settings(ui, d, pal);
         }
-        sections::show(ui, d, pal);
+        sections::show(ui, d, elsewhere.as_deref(), pal);
         return;
     };
     let Some(view) = doc.file.view(d.view) else { return };

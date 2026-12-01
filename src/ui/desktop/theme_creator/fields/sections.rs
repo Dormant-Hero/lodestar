@@ -339,7 +339,12 @@ pub static DESKTOP: &[Row] = &[
         "Panels without a fill of their own show the window background.",
     ),
     points("control_radius", "Control corners", "Buttons, fields and boxes' corners, in points.", "5"),
-    points("window_radius", "Window corners", "Dialogs' and windows' corners, in points.", "8"),
+    points(
+        "window_radius",
+        "Menu corners",
+        "The corners of menus, drop-down lists and tips: three quarters of this, in points.",
+        "8",
+    ),
     points("cover_radius", "Cover corners", "Covers' corners in the grid and on game pages, in points.", "6"),
     points("cover_gap", "Cover gap", "Room between grid covers, in points.", "a tenth of a cover"),
     row("cover_title", "Game names", Group::Own, Widget::Choice(COVER_TITLE), "Where game names go in the grid.")

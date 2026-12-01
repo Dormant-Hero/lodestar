@@ -257,3 +257,13 @@ fn a_control_of_the_desktop_window_goes_back_to_the_window_and_a_section_left_al
     assert!(table_of(&ThemeFile::default()).get("desktop").is_none_or(Value::is_table));
     assert!(drawn(&doc, "desktop").iter().any(|k| k == "window_radius"));
 }
+
+#[test]
+fn the_desktop_windows_settings_say_when_another_theme_is_on_the_desktop() {
+    for at in ["desktop", "desktop.controls.button", "desktop.rows"] {
+        let words = not_shown(at, "Lodestar Ambient").expect("said");
+        assert!(words.contains("“Lodestar Ambient”") && words.contains("Settings ▸ Appearance"), "{words}");
+    }
+    assert_eq!(not_shown("palette", "Lodestar Ambient"), None);
+    assert_eq!(not_shown("desktop_extra", "Lodestar Ambient"), None);
+}
