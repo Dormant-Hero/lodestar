@@ -13,6 +13,7 @@ use crate::theme::limits::{ByUnit, Range};
 
 mod common;
 mod kinds;
+mod sections;
 
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
@@ -356,6 +357,8 @@ pub enum Applies {
     BaseOnly,
     /// Only while the key named (a sibling) passes the test.
     While(&'static str, Test),
+    /// Lodestar writes it; the panel shows it with the reason and never changes it.
+    ReadOnly(&'static str),
 }
 
 /// A test on a sibling key's value, as the file writes it.
@@ -376,11 +379,27 @@ pub fn rows_for_kind(kind: &str) -> Vec<&'static Row> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Theme,
+    Palette,
+    Fonts,
+    /// A view's own keys (its background, its scaling).
+    View,
+    Desktop,
 }
 
 /// The rows of one of the theme's own sections.
-pub fn rows_for_section(_section: Section) -> &'static [Row] {
-    &[]
+pub fn rows_for_section(section: Section) -> &'static [Row] {
+    match section {
+        Section::Theme => sections::THEME,
+        Section::Palette => sections::PALETTE,
+        Section::Fonts => sections::FONTS,
+        Section::View => sections::VIEW,
+        Section::Desktop => sections::DESKTOP,
+    }
+}
+
+/// The rows of the whole file, one per section; each section's rows are its table's.
+pub fn rows_for_file() -> &'static [Row] {
+    sections::THEME_FILE
 }
 
 #[cfg(test)]
