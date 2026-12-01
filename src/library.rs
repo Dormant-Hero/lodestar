@@ -7,6 +7,7 @@ use crate::config::SortBy;
 use crate::model::*;
 use crate::names::cmp_names;
 use crate::search;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 mod categories;
@@ -226,93 +227,37 @@ impl Library {
         v
     }
 
+    /// Sort `v` (indices into `games`) by `by`. Reversing flips only the chosen value: games with
+    /// the same value stay in name order, and games without one (no size, no score …) stay at
+    /// the end, in both directions.
     pub fn sort(&self, v: &mut [usize], by: SortBy, descending: bool) {
         let g = &self.games;
-        let name = |i: &usize| g[*i].sort_name.as_str();
-        let by_name = |a: &usize, b: &usize| cmp_names(name(a), name(b));
-        // Games without the value (no size, no score …): at the end in both directions.
-        let mut missing: Option<fn(&Game) -> bool> = None;
-        if by == SortBy::Achievements {
-            self.sort_by_achievements(v, descending);
-            return;
-        }
+        v.sort_by(|&a, &b| cmp_names(&g[a].sort_name, &g[b].sort_name));
+        let lower = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
         match by {
-            SortBy::Name => v.sort_by(by_name),
-            SortBy::LastPlayed => v.sort_by(|a, b| {
-                g[*b].last_played.unwrap_or(0).cmp(&g[*a].last_played.unwrap_or(0)).then_with(|| by_name(a, b))
+            SortBy::Name => {
+                if descending {
+                    v.reverse();
+                }
+            }
+            // Newest, most, biggest or best first in the normal direction.
+            SortBy::LastPlayed => sort_by_value(v, descending, |i| Some(Reverse(g[i].last_played.unwrap_or(0)))),
+            SortBy::Playtime => sort_by_value(v, descending, |i| Some(Reverse(g[i].playtime_secs))),
+            SortBy::PlayCount => sort_by_value(v, descending, |i| Some(Reverse(g[i].play_count))),
+            SortBy::Added => sort_by_value(v, descending, |i| Some(Reverse(g[i].added))),
+            SortBy::Modified => sort_by_value(v, descending, |i| Some(Reverse(g[i].modified.unwrap_or(g[i].added)))),
+            SortBy::ReleaseYear => sort_by_value(v, descending, |i| release_key(&g[i]).map(Reverse)),
+            SortBy::InstallSize => sort_by_value(v, descending, |i| g[i].size_bytes.map(Reverse)),
+            SortBy::UserScore => sort_by_value(v, descending, |i| g[i].edits.user_score.map(Reverse)),
+            SortBy::Achievements => sort_by_value(v, descending, |i| {
+                let (unlocked, total) = self.achievements.get(&g[i].id).copied().filter(|c| c.1 > 0)?;
+                Some(Reverse((Share(unlocked, total), unlocked)))
             }),
-            SortBy::Playtime => {
-                v.sort_by(|a, b| g[*b].playtime_secs.cmp(&g[*a].playtime_secs).then_with(|| by_name(a, b)))
-            }
-            SortBy::PlayCount => v.sort_by(|a, b| g[*b].play_count.cmp(&g[*a].play_count).then_with(|| by_name(a, b))),
-            SortBy::Added => v.sort_by(|a, b| g[*b].added.cmp(&g[*a].added).then_with(|| by_name(a, b))),
-            SortBy::Modified => {
-                let m = |i: &usize| g[*i].modified.unwrap_or(g[*i].added);
-                v.sort_by(|a, b| m(b).cmp(&m(a)).then_with(|| by_name(a, b)))
-            }
-            SortBy::ReleaseYear => {
-                missing = Some(|g| release_key(g).is_none());
-                v.sort_by(|a, b| release_key(&g[*b]).cmp(&release_key(&g[*a])).then_with(|| by_name(a, b)))
-            }
-            SortBy::Source => v.sort_by(|a, b| g[*a].source.cmp(&g[*b].source).then_with(|| by_name(a, b))),
-            SortBy::InstallSize => {
-                missing = Some(|g| g.size_bytes.is_none());
-                v.sort_by(|a, b| g[*b].size_bytes.cmp(&g[*a].size_bytes).then_with(|| by_name(a, b)))
-            }
-            SortBy::UserScore => {
-                missing = Some(|g| g.edits.user_score.is_none());
-                v.sort_by(|a, b| g[*b].edits.user_score.cmp(&g[*a].edits.user_score).then_with(|| by_name(a, b)))
-            }
-            SortBy::Completion => {
-                missing = Some(|g| g.completion().is_none());
-                let rank = |i: &usize| completion_rank(g[*i].completion());
-                v.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| by_name(a, b)))
-            }
-            SortBy::InstallFolder => {
-                missing = Some(|g| g.install_dir.is_none());
-                // Stable: games in the same folder stay in name order.
-                v.sort_by(by_name);
-                v.sort_by_cached_key(|&i| {
-                    let p = g[i].install_dir.as_deref().map(|p| p.to_string_lossy().to_lowercase());
-                    (p.is_none(), p)
-                })
-            }
-            SortBy::Achievements => {}
-            SortBy::RomPath => {
-                missing = Some(|g| g.emu.is_none());
-                v.sort_by(by_name);
-                v.sort_by_cached_key(|&i| {
-                    let p = g[i].emu.as_ref().map(|e| e.rom.to_string_lossy().to_lowercase());
-                    (p.is_none(), p)
-                })
-            }
-        }
-        if descending {
-            v.reverse();
-            if let Some(m) = missing {
-                // Stable: keeps the reversed order within both parts.
-                v.sort_by_key(|&i| m(&g[i]));
-            }
-        }
-    }
-
-    /// Most complete first (share unlocked, then more unlocked, then the name); games without a
-    /// count stay at the end in both directions.
-    fn sort_by_achievements(&self, v: &mut [usize], descending: bool) {
-        let g = &self.games;
-        let count = |i: usize| self.achievements.get(&g[i].id).copied().filter(|c| c.1 > 0);
-        v.sort_by(|&a, &b| match (count(a), count(b)) {
-            (Some((ua, ta)), Some((ub, tb))) => (ub as u64 * ta as u64)
-                .cmp(&(ua as u64 * tb as u64))
-                .then(ub.cmp(&ua))
-                .then_with(|| cmp_names(&g[a].sort_name, &g[b].sort_name)),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => cmp_names(&g[a].sort_name, &g[b].sort_name),
-        });
-        if descending {
-            v.reverse();
-            v.sort_by_key(|&i| count(i).is_none());
+            // In their own order (A to Z, the status order) in the normal direction.
+            SortBy::Source => sort_by_value(v, descending, |i| Some(g[i].source)),
+            SortBy::Completion => sort_by_value(v, descending, |i| g[i].completion().map(|c| completion_rank(Some(c)))),
+            SortBy::InstallFolder => sort_by_value(v, descending, |i| g[i].install_dir.as_deref().map(lower)),
+            SortBy::RomPath => sort_by_value(v, descending, |i| g[i].emu.as_ref().map(|e| lower(&e.rom))),
         }
     }
 
@@ -400,6 +345,36 @@ impl UserData {
 /// it isn't known.
 pub fn platform_label(id: &str) -> String {
     crate::emulation::platforms::by_id(id).map(|p| p.name.to_string()).unwrap_or_else(|| id.to_string())
+}
+
+/// Stable sort of `v` by each game's value (worked out once per game): ascending, or descending
+/// when `descending`; games without a value (None) go last either way.
+fn sort_by_value<K: Ord>(v: &mut [usize], descending: bool, value: impl Fn(usize) -> Option<K>) {
+    let mut keyed: Vec<(Option<K>, usize)> = v.iter().map(|&i| (value(i), i)).collect();
+    keyed.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Some(a), Some(b)) if descending => b.cmp(a),
+        (Some(a), Some(b)) => a.cmp(b),
+        (a, b) => a.is_none().cmp(&b.is_none()),
+    });
+    for (slot, (_, i)) in v.iter_mut().zip(keyed) {
+        *slot = i;
+    }
+}
+
+/// A share of achievements unlocked (unlocked, total; total > 0), compared exactly.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Share(u32, u32);
+
+impl Ord for Share {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        (self.0 as u64 * o.1 as u64).cmp(&(o.0 as u64 * self.1 as u64))
+    }
+}
+
+impl PartialOrd for Share {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
 }
 
 /// Release date for sorting: (year, month, day) from the full date when known, else
@@ -792,7 +767,7 @@ mod tests {
         l.sort(&mut v, SortBy::Achievements, false);
         assert_eq!(names(&v), ["Gamma", "Delta", "Beta", "Epsilon", "Alpha", "Zeta"]);
         l.sort(&mut v, SortBy::Achievements, true);
-        assert_eq!(names(&v), ["Epsilon", "Beta", "Delta", "Gamma", "Zeta", "Alpha"], "without a count: still last");
+        assert_eq!(names(&v), ["Epsilon", "Beta", "Delta", "Gamma", "Alpha", "Zeta"], "without a count: still last");
     }
 
     /// `all_tags`: one entry per tag whatever its case, in case-insensitive order; the spelling
@@ -834,11 +809,11 @@ mod tests {
             v.into_iter().map(|i| l.games[i].name.clone()).collect::<Vec<_>>()
         };
         assert_eq!(order(&l, SortBy::InstallSize, false), ["B", "A", "C", "D"]);
-        assert_eq!(order(&l, SortBy::InstallSize, true), ["A", "B", "D", "C"], "no size: last both ways");
+        assert_eq!(order(&l, SortBy::InstallSize, true), ["A", "B", "C", "D"], "no size: last both ways");
         assert_eq!(order(&l, SortBy::UserScore, false), ["C", "D", "A", "B"]);
         assert_eq!(order(&l, SortBy::ReleaseYear, false), ["C", "A", "B", "D"], "full date beats the year");
         assert_eq!(order(&l, SortBy::Completion, false), ["C", "D", "A", "B"], "status order, not set last");
-        assert_eq!(order(&l, SortBy::Completion, true), ["D", "C", "B", "A"]);
+        assert_eq!(order(&l, SortBy::Completion, true), ["D", "C", "A", "B"]);
         // Every change above counts as modified; the last one touched C.
         assert!(l.games.iter().all(|g| g.modified.is_some()));
         l.update(ids[1], |g| g.playtime_secs = 99);
@@ -904,6 +879,26 @@ mod tests {
         l.sort(&mut v, SortBy::Name, false);
         let names: Vec<&str> = v.iter().map(|&i| l.games[i].name.as_str()).collect();
         assert_eq!(names, ["Élan Vital", "Elden Ring", "Okami", "Ōkami HD", "Outer Wilds", "Yakuza 0"]);
+    }
+
+    /// Reversing a sort flips its value only: games with the same value stay A to Z.
+    #[test]
+    fn reversing_keeps_equal_values_in_name_order() {
+        let (_db, mut l) = lib(&["Tales", "Solasta", "Scarlet", "Mass Effect", "Doom"]);
+        for g in l.games.clone() {
+            let year = if g.name == "Doom" { 2016 } else { 2021 };
+            l.update(g.id, |g| g.meta.release_year = Some(year));
+        }
+        let order = |l: &Library, by: SortBy, desc: bool| {
+            let mut v: Vec<usize> = (0..l.games.len()).collect();
+            l.sort(&mut v, by, desc);
+            v.into_iter().map(|i| l.games[i].name.clone()).collect::<Vec<_>>()
+        };
+        let newest = ["Mass Effect", "Scarlet", "Solasta", "Tales", "Doom"];
+        assert_eq!(order(&l, SortBy::ReleaseYear, false), newest);
+        assert_eq!(order(&l, SortBy::ReleaseYear, true), ["Doom", "Mass Effect", "Scarlet", "Solasta", "Tales"]);
+        // The same with every game equal (one scan: the same added time).
+        assert_eq!(order(&l, SortBy::Added, true), order(&l, SortBy::Added, false));
     }
 
     /// Numbers in names sort by their value ("Crystal Sky 44" before "Crystal Sky 120").
