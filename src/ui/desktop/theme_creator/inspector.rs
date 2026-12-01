@@ -22,6 +22,7 @@ mod kept;
 mod layers;
 mod row;
 mod search;
+mod sections;
 mod units;
 
 pub use layers::Memory;
@@ -171,6 +172,15 @@ fn problem_foot(ui: &mut Ui, d: &mut CreatorDlg, n: usize, first: &str, pal: &Pa
 fn showing(n: usize, all: usize) -> String {
     let settings = if all == 1 { "setting" } else { "settings" };
     format!("Showing {n} of {all} {settings}")
+}
+
+/// Every setting of the selected element's kind is shown, not only those shown before "All
+/// settings" is opened.
+pub fn show_all(d: &mut CreatorDlg) {
+    let kind = d.doc.as_ref().and_then(|doc| ops::get(&doc.file.view(d.view)?.elements, d.sel.as_ref()?).cloned());
+    if let Some(kind) = kind.and_then(|e| KINDS.iter().find(|k| k.key == e.kind())) {
+        d.insp.all.insert(kind.key);
+    }
 }
 
 /// What the header says about the selection.
@@ -402,9 +412,12 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(p) = d.sel.clone() else {
-        note(ui, "Click an element in the preview or in the list to change it. ＋ Add puts in new ones.", pal);
-        ui.add_space(8.0);
-        view_settings(ui, d, pal);
+        if d.insp.section.is_none() && d.insp.reveal.is_none() {
+            note(ui, "Click an element in the preview or in the list to change it. ＋ Add puts in new ones.", pal);
+            ui.add_space(8.0);
+            view_settings(ui, d, pal);
+        }
+        sections::show(ui, d, pal);
         return;
     };
     let Some(view) = doc.file.view(d.view) else { return };
@@ -566,6 +579,7 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
         revealed: false,
         reset: None,
         jump: None,
+        drill: None,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
     let (toggled, asked) = (panel.toggled, panel.asked());

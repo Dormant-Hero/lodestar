@@ -100,6 +100,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
                 revealed: false,
                 reset: None,
                 jump: None,
+                drill: None,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
             out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
@@ -160,7 +161,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn built_ins() -> Vec<(Stri
 
 /// Values for `row` other than `now` that the model reads, the first tried first: none for a
 /// row with no single value to try (a table, a list of its own, the parts inside).
-fn probe(row: &Row, key: &str, now: Option<&Value>) -> Vec<Value> {
+pub(in crate::ui::desktop::theme_creator::inspector) fn probe(row: &Row, key: &str, now: Option<&Value>) -> Vec<Value> {
     if now.is_none() && matches!(row.ghost, fields::Ghost::Absent(_)) && !takes_text(&row.widget) {
         return vec![switched_on(row)];
     }
@@ -385,6 +386,7 @@ fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type
                 revealed: false,
                 reset: None,
                 jump: None,
+                drill: None,
             };
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
             at = r.rect.left_center() + vec2(8.0, 0.0);

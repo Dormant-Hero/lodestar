@@ -130,6 +130,16 @@ fn a_kind(kind: &Kind) -> String {
     format!("{article} {label}")
 }
 
+/// The rows of one of the theme's own sections (`rows`, holding `t`) that `q` finds.
+pub fn in_section(q: &Query, rows: &[Row], t: &Table) -> Vec<Found> {
+    let mut out = Vec::new();
+    for row in rows {
+        let group = (row.group, row.group.title(""));
+        walk(q, row, row.path.to_string(), group, t.get(row.path), &None, &mut out);
+    }
+    out
+}
+
 /// How many settings of the theme's own sections (its details, palette, fonts, the desktop
 /// window …) `q` finds; `file` is the theme as its file holds it.
 pub fn in_sections(q: &Query, file: &Table) -> usize {

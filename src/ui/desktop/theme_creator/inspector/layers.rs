@@ -261,6 +261,11 @@ pub struct Memory {
     pub reveal: Option<String>,
     /// A row lit for a moment, with words under it (a value held to its range).
     pub flash: Option<Flash>,
+    /// The section of the theme's own settings open with nothing selected (`desktop`,
+    /// `desktop.controls.play`); None: the list of them.
+    pub section: Option<String>,
+    /// The theme file as a table, and the state of the theme it was made for.
+    file: Option<((u64, u64), Arc<Table>)>,
     /// "Paste over this element" asked the system for its clipboard: the element it goes to,
     /// and the pass it asked in.
     pub paste: Option<(ElPath, u64)>,
@@ -315,6 +320,22 @@ struct Key {
 }
 
 impl Memory {
+    /// The theme file as a table, every key written, made again only when the theme changed.
+    pub fn file_table(&mut self, doc: &Doc) -> Arc<Table> {
+        let key = (doc.serial, doc.rev);
+        if let Some((k, t)) = &self.file
+            && *k == key
+        {
+            return t.clone();
+        }
+        let t = Arc::new(match Value::try_from(&doc.file) {
+            Ok(Value::Table(t)) => t,
+            _ => Table::new(),
+        });
+        self.file = Some((key, t.clone()));
+        t
+    }
+
     /// Where to scroll the settings to this frame: back to where they were before a search
     /// that was just cleared.
     pub fn scroll_back(&mut self, searching: bool) -> Option<f32> {

@@ -3,8 +3,8 @@
 //! drawn dim, showing what is in force. A table folds open under its row as rows of its own.
 
 use super::super::fields::{
-    Applies, Form, Ghost, Group, INDENT, INLINE_WIDTH, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Switch, Unit,
-    Verdict, WIDE_WIDTH, Widget,
+    Applies, Form, Ghost, Group, INDENT, INLINE_WIDTH, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Parent, Place, Row,
+    Switch, Unit, Verdict, WIDE_WIDTH, Widget,
 };
 use super::super::geom;
 use super::super::widgets::{heading, note};
@@ -728,4 +728,123 @@ fn text_part(palette: &Palette) -> Element {
         overflow: Overflow::Wrap,
         max_lines: None,
     }
+}
+
+/// The rows of one of the theme's own sections, holding `shown` (`defaults` when the theme
+/// sets nothing), group by group; the first group is headed `title`. A list of tables (the
+/// controls' looks) is a line per entry that opens it; a desktop part is its TOML; names of the
+/// theme's own (palette entries, fonts) are a row each, and a new one can be added.
+pub fn section(ui: &mut Ui, p: &mut Panel, title: &str, rows: &[Row], shown: &Table, defaults: &Table) {
+    let desktop = p.base == super::units::Base::Points;
+    let place = Place { parent: Parent::Screen, desktop, base: true };
+    let refs: Vec<&Row> = rows.iter().collect();
+    for group in Group::ALL {
+        let drawn: Vec<&Row> = rows.iter().filter(|r| r.group == group).filter(|r| p.shows.wants(r.path)).collect();
+        let own_names = drawn.iter().any(|r| r.path == "*");
+        if drawn.is_empty() && !own_names {
+            continue;
+        }
+        heading(ui, if group == Group::Own { title } else { group.title("") }, p.pal);
+        for row in drawn {
+            let verdict = row.verdict(place, &refs, shown, defaults);
+            match (row.path, row.widget.drawn()) {
+                ("*", _) => names(ui, p, row, rows, shown),
+                ("views", Widget::Map(_)) => parts(ui, p, row, shown.get(row.path)),
+                (_, Widget::Map(entry)) if entry.table().is_some() => entries(ui, p, row, shown.get(row.path)),
+                _ => one(ui, p, place, row, row.path, shown.get(row.path), defaults.get(row.path), 0, &verdict),
+            }
+        }
+    }
+}
+
+/// A list of tables of the theme's own (`controls`): a line per entry, which opens it.
+fn entries(ui: &mut Ui, p: &mut Panel, row: &Row, v: Option<&Value>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(MARK);
+        label(ui, p, row.label, row.help, v.is_some(), 0, Sense::hover());
+    });
+    let Some(t) = v.and_then(Value::as_table).filter(|t| !t.is_empty()) else {
+        under(ui, p, "None yet: the TOML of the theme file adds them.");
+        return;
+    };
+    for name in t.keys() {
+        ui.horizontal(|ui| {
+            ui.add_space(MARK + INDENT);
+            if ui.add(egui::Button::new(format!("▸ {name}")).small()).clicked() {
+                p.drill = Some(format!("{}.{name}", row.path));
+            }
+        });
+    }
+}
+
+/// The desktop window's parts, each as the TOML of its table.
+fn parts(ui: &mut Ui, p: &mut Panel, row: &Row, v: Option<&Value>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(MARK);
+        label(ui, p, row.label, row.help, v.is_some(), 0, Sense::hover());
+    });
+    let Some(t) = v.and_then(Value::as_table).filter(|t| !t.is_empty()) else {
+        under(ui, p, "None: Lodestar draws every part itself.");
+        return;
+    };
+    let text = Row::new("", "", row.group, Widget::Table(&[]), "");
+    for (name, part) in t {
+        let key = format!("{}.{name}", row.path);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(MARK + INDENT);
+            ui.label(RichText::new(name).monospace().size(11.0).color(p.pal.text));
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(MARK + INDENT);
+            controls::control(ui, p, &text, &key, Some(part));
+        });
+        p.drawn.push(key);
+    }
+}
+
+/// Names of the theme's own (`[palette]` entries, fonts): a row each, under its own name, and a
+/// line to add one.
+fn names(ui: &mut Ui, p: &mut Panel, row: &Row, rows: &[Row], shown: &Table) {
+    let own = shown.iter().filter(|(k, _)| !rows.iter().any(|r| r.path == k.as_str()));
+    for (name, v) in own {
+        let named = Row { label: "", ..*row };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(MARK);
+            ui.allocate_ui_with_layout(vec2(LABEL_WIDTH, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_width(LABEL_WIDTH);
+                ui.add(egui::Label::new(RichText::new(name).monospace().size(11.5).color(p.pal.text)).truncate());
+            });
+            ui.add_space(GAP);
+            ui.allocate_ui_with_layout(vec2(INLINE_WIDTH, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_width(INLINE_WIDTH);
+                controls::control(ui, p, &named, name, Some(v));
+            });
+            let id = p.id(name).with("remove");
+            if ui.add(egui::Button::new("✕").small()).on_hover_text("Take this name out").clicked() {
+                p.emit(ui, id, name, None);
+            }
+        });
+        p.drawn.push(name.clone());
+    }
+    let id = p.id(row.path).with("new");
+    let mut typed = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add_space(MARK);
+        let field = egui::TextEdit::singleline(&mut typed).hint_text("a new name").desired_width(LABEL_WIDTH + 40.0);
+        if ui.add(field).changed() {
+            ui.data_mut(|d| d.insert_temp(id, typed.clone()));
+        }
+        let name = typed.trim().to_string();
+        let free = !name.is_empty() && !shown.contains_key(&name) && !name.contains(['.', ' ']);
+        if ui.add_enabled(free, egui::Button::new("＋ Add")).on_hover_text(row.help).clicked() {
+            let colour = matches!(row.widget.drawn(), Widget::Shorthand(..));
+            let new = Value::String(if colour { "#808080" } else { "" }.to_string());
+            p.emit(ui, id, &name, Some(new));
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    });
 }

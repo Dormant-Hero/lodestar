@@ -67,7 +67,7 @@ fn only_the_theme_itself_names_its_elements() {
         assert_eq!(verdict("text", key, TOP, ""), Verdict::Applies);
         assert_eq!(verdict("text", key, layer, ""), Verdict::Greyed("only the theme itself names its elements".into()));
     }
-    let theme: Vec<&Row> = rows_for_section(Section::Theme).iter().collect();
+    let theme: Vec<&Row> = sections::THEME.iter().collect();
     let read_only: Vec<&str> = theme
         .iter()
         .filter(|r| matches!(r.verdict(TOP, &theme, &toml::Table::new(), &toml::Table::new()), Verdict::Greyed(_)))

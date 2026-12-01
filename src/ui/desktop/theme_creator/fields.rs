@@ -454,7 +454,7 @@ impl Widget {
 /// four-value key is that key's row, and a map's entry name is passed over.
 pub fn row_at(rows: &[&'static Row], path: &str) -> Option<&'static Row> {
     let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
-    let row = *rows.iter().find(|r| r.path == head)?;
+    let row = *rows.iter().find(|r| r.path == head).or_else(|| rows.iter().find(|r| r.path == "*"))?;
     let Some(rest) = rest else { return Some(row) };
     let (inner, rest) = match row.widget.drawn() {
         w if w.side(rest).is_some() => return Some(row),
@@ -694,30 +694,6 @@ pub enum Test {
 /// The rows of an element kind (`"carousel"`), in the panel's order.
 pub fn rows_for_kind(kind: &str) -> Vec<&'static Row> {
     kinds::kind(kind).map(kinds::Kind::rows).unwrap_or_default()
-}
-
-/// The theme's own sections that have rows of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(dead_code, reason = "the theme's own sections aren't drawn from rows yet")]
-pub enum Section {
-    Theme,
-    Palette,
-    Fonts,
-    /// A view's own keys (its background, its scaling).
-    View,
-    Desktop,
-}
-
-/// The rows of one of the theme's own sections.
-#[cfg_attr(not(test), expect(dead_code, reason = "the theme's own sections aren't drawn from rows yet"))]
-pub fn rows_for_section(section: Section) -> &'static [Row] {
-    match section {
-        Section::Theme => sections::THEME,
-        Section::Palette => sections::PALETTE,
-        Section::Fonts => sections::FONTS,
-        Section::View => sections::VIEW,
-        Section::Desktop => sections::DESKTOP,
-    }
 }
 
 /// The rows of the whole file, one per section; each section's rows are its table's.

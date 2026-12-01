@@ -113,7 +113,6 @@ pub fn reset_key(
 /// Set the key at `key` of the theme's own sections (`desktop.window_radius`,
 /// `palette.accent`, `desktop.controls.play.fill`), or take it out. The sections belong to
 /// the theme itself, so there is no layer.
-#[cfg_attr(not(test), expect(dead_code, reason = "the theme's own sections aren't drawn from rows yet"))]
 pub fn set_section_key(file: &mut ThemeFile, key: &str, value: Option<Value>) -> Result<(), Refused> {
     let rows: Vec<&'static Row> = fields::rows_for_file().iter().collect();
     let row = fields::row_at(&rows, key).ok_or_else(no_such_setting)?;

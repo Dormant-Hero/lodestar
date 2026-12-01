@@ -268,7 +268,8 @@ impl CreatorDlg {
     /// theme is copied first ("My <name>"); options: a page name (layout, colours, consoles …),
     /// view=<collections|games|details|home>, select=<element name>, shape=<16:9|deck|4:3|21:9>,
     /// outlines, try, bindings (the values picker for the selected element), export (the export
-    /// window), layer=<variant:name|shape:16:10|console:key>, scheme=<name>.
+    /// window), layer=<variant:name|shape:16:10|console:key>, scheme=<name>; for the settings panel,
+    /// search=<text>, all (every setting of the selected element), section=<desktop, theme …>.
     pub fn debug(st: &mut AppState, spec: &str) -> CreatorDlg {
         let mut d = CreatorDlg::new();
         let mut parts = spec.split(':');
@@ -317,6 +318,12 @@ impl CreatorDlg {
                 "bindings" => d.debug_bind = true,
                 "export" => d.export = Some(pages::ExportDlg::default()),
                 "scheme" => d.pv.scheme = Some(v.to_string()),
+                "search" => d.insp.search = v.to_string(),
+                "all" => inspector::show_all(&mut d),
+                "section" => {
+                    d.sel = None;
+                    d.insp.section = Some(v.to_string());
+                }
                 "layer" => {
                     // layer=shape:16:10 has a colon in it: take the rest.
                     let whole = rest[i..].join(":");

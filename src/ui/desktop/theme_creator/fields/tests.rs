@@ -824,8 +824,8 @@ fn every_section_has_one_row_per_key_and_no_more() {
     // The writer sets `format` itself, so it is never in the model's own table.
     let have: Vec<String> = have.into_iter().chain(["theme.format".to_string()]).collect();
     assert_same("the theme file", &have, &want);
-    assert_eq!(rows_for_section(Section::Theme).len(), 20);
-    assert_eq!(rows_for_section(Section::Desktop).len(), 36);
+    assert_eq!(sections::THEME.len(), 20);
+    assert_eq!(sections::DESKTOP.len(), 36);
 
     // A change for a layer holds keys of the element it changes.
     let base_rows = rows_for_kind("rect");

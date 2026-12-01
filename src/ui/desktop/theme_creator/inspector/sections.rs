@@ -1,0 +1,210 @@
+//! The theme's own settings, shown with nothing selected: its details, palette, fonts, the
+//! desktop window and the rest, a line each, each opening to its rows (one of the window's
+//! controls one level further). They belong to the theme itself, whichever layer is edited.
+
+use super::super::super::Pal;
+use super::super::doc::Doc;
+use super::super::fields::{self, Row, Widget};
+use super::super::ops::keys;
+use super::super::widgets::{heading, note};
+use super::super::{Banner, CreatorDlg};
+use super::controls::{Edit, Panel};
+use super::{layers, row, search, units};
+use crate::theme::ThemeFile;
+use egui::{Id, RichText, Ui};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use toml::{Table, Value};
+
+/// The sections listed: the screens are changed by selecting on them, and variants, screen
+/// shapes and console looks on their own page.
+const LISTED: [&str; 8] =
+    ["theme", "palette", "fonts", "desktop", "sounds", "music", "color_schemes", "collection_art"];
+
+/// What an open section shows: its rows, where their values are in the file (`desktop`,
+/// `desktop.controls.play`, or the file itself for a list of the theme's own), and its heading.
+struct Open {
+    rows: &'static [Row],
+    at: String,
+    title: String,
+}
+
+/// The rows the file's path `path` opens to, or None for a path that opens nothing.
+fn open_at(path: &str) -> Option<Open> {
+    let file: Vec<&'static Row> = fields::rows_for_file().iter().collect();
+    let row = fields::row_at(&file, path)?;
+    let name = path.rsplit('.').next().unwrap_or(path);
+    let title = if row.path == path { row.label.to_string() } else { name.to_string() };
+    match (row.widget.drawn(), row.path == path) {
+        (Widget::Table(rows), true) => Some(Open { rows, at: path.to_string(), title }),
+        (Widget::Map(entry), false) => Some(Open { rows: entry.table()?, at: path.to_string(), title }),
+        (_, true) => Some(Open { rows: std::slice::from_ref(row), at: String::new(), title }),
+        _ => None,
+    }
+}
+
+/// The section a key of the theme's own (`desktop.controls.play.fill`) is shown in, and the
+/// key within it.
+pub fn section_of(key: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = key.split('.').collect();
+    for n in (1..parts.len()).rev() {
+        let path = parts[..n].join(".");
+        if let Some(open) = open_at(&path) {
+            let rest = if open.at.is_empty() { key.to_string() } else { parts[n..].join(".") };
+            return Some((path, rest));
+        }
+    }
+    open_at(key).map(|o| (key.to_string(), if o.at.is_empty() { key.to_string() } else { String::new() }))
+}
+
+/// The theme file as a table, every key written (not only those away from their defaults).
+fn table_of(file: &ThemeFile) -> Table {
+    match Value::try_from(file) {
+        Ok(Value::Table(t)) => t,
+        _ => Table::new(),
+    }
+}
+
+/// A theme with nothing set, as a table: what each key of the theme's own shows unset.
+fn defaults() -> &'static Table {
+    static DEFAULTS: OnceLock<Table> = OnceLock::new();
+    DEFAULTS.get_or_init(|| table_of(&ThemeFile::default()))
+}
+
+/// The table at the dotted path `at` of `t` (`t` itself for an empty path).
+fn table_at<'a>(t: &'a Table, at: &str) -> Option<&'a Table> {
+    if at.is_empty() {
+        return Some(t);
+    }
+    layers::value_at(t, at).and_then(Value::as_table)
+}
+
+/// The theme's own settings: the list of sections, or the one open.
+pub fn show(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+    if let Some(key) = d.insp.reveal.clone()
+        && let Some((section, rest)) = section_of(&key)
+    {
+        d.insp.section = Some(section);
+        d.insp.reveal = Some(rest);
+    }
+    match d.insp.section.clone().and_then(|path| Some((open_at(&path)?, path))) {
+        Some((open, path)) => section(ui, d, &path, open, pal),
+        None => list(ui, d, pal),
+    }
+}
+
+/// A line per section, saying how much of it the theme sets, or how much a search finds.
+fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+    let Some(doc) = d.doc.as_ref() else { return };
+    heading(ui, "The theme's own settings", pal);
+    let file = d.insp.file_table(doc);
+    let query = search::Query::new(&d.insp.search);
+    for row in fields::rows_for_file().iter().filter(|r| LISTED.contains(&r.path)) {
+        let Some(open) = open_at(row.path) else { continue };
+        let table = table_at(&file, &open.at);
+        let words = match (&query, table) {
+            (Some(q), Some(t)) => match search::in_section(q, open.rows, t).len() {
+                0 => continue,
+                n => format!("{n} found"),
+            },
+            (_, Some(t)) => {
+                let base = table_at(defaults(), &open.at);
+                let set = open.rows.iter().filter(|r| t.get(r.path) != base.and_then(|b| b.get(r.path))).count();
+                format!("{set} set")
+            }
+            _ => String::new(),
+        };
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(format!("▸ {}", row.label)).small()).on_hover_text(row.help).clicked() {
+                d.insp.section = Some(row.path.to_string());
+            }
+            ui.label(RichText::new(words).size(11.0).color(pal.dim));
+        });
+    }
+}
+
+/// One section open: back to where it was opened from, then its rows.
+fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
+    let Some(doc) = d.doc.as_ref() else { return };
+    let up = path.rsplit_once('.').map(|(up, _)| up.to_string()).filter(|up| open_at(up).is_some());
+    let back = up.as_deref().and_then(open_at).map_or("The theme's own settings".to_string(), |o| o.title);
+    if ui.button(format!("◀ {back}")).clicked() {
+        d.insp.section = up;
+        return;
+    }
+    let file = d.insp.file_table(doc);
+    let empty = Table::new();
+    let shown = table_at(&file, &open.at).unwrap_or(&empty);
+    let base = table_at(defaults(), &open.at).unwrap_or(&empty);
+    let found = search::Query::new(&d.insp.search).map(|q| search::in_section(&q, open.rows, shown));
+    if found.as_ref().is_some_and(Vec::is_empty) {
+        note(ui, &format!("Nothing here matches “{}”.", d.insp.search.trim()), pal);
+    }
+    let palette = doc.file.palette.clone();
+    let mut fonts: Vec<String> = vec!["regular".into(), "bold".into(), "title".into()];
+    fonts.extend(doc.file.fonts.extra.keys().cloned());
+    let values = HashMap::new();
+    let desktop = open.at.starts_with("desktop");
+    let parent = super::super::fields::Parent::Screen;
+    let mut panel = Panel {
+        pal,
+        palette: &palette,
+        fonts: &fonts,
+        values: &values,
+        view: d.view,
+        base: units::Base::new(parent, desktop, d.pv.shape.ratio()),
+        reading: d.insp.reading,
+        bind: &mut d.bind,
+        pick: &mut d.bind_pick,
+        salt: Id::unique(("ls_creator_section", path)),
+        top: false,
+        unfold: false,
+        edits: vec![],
+        files: vec![],
+        select: None,
+        drawn: vec![],
+        shows: row::Shows { everything: true, all: true, groups: &d.insp.groups, found: found.as_deref() },
+        toggled: None,
+        marks: None,
+        problems: &[],
+        flash: d.insp.flash.as_ref(),
+        reveal: d.insp.reveal.as_deref(),
+        revealed: false,
+        reset: None,
+        jump: None,
+        drill: None,
+    };
+    row::section(ui, &mut panel, &open.title, open.rows, shown, base);
+    let asked = panel.asked();
+    if asked.revealed {
+        d.insp.reveal = None;
+    }
+    if let Some(entry) = asked.drill {
+        let at = if open.at.is_empty() { entry } else { format!("{}.{entry}", open.at) };
+        d.insp.section = Some(at);
+    }
+    if let Some(doc) = d.doc.as_mut() {
+        apply(doc, &open.at, asked.edits, &mut d.banner);
+    }
+}
+
+/// Make the changes a section's rows asked for, as one undo step. `at` is where its keys are.
+fn apply(doc: &mut Doc, at: &str, edits: Vec<Edit>, banner: &mut Option<Banner>) {
+    let Some(first) = edits.first() else { return };
+    let full = |key: &str| if at.is_empty() { key.to_string() } else { format!("{at}.{key}") };
+    let tag = full(&first.key);
+    let mut refused = None;
+    doc.change_key(&tag, first.gesture, "Change a setting", |f| {
+        for e in edits {
+            if let Err(r) = keys::set_section_key(f, &full(&e.key), e.value) {
+                refused = Some(r.0);
+            }
+        }
+    });
+    if let Some(text) = refused {
+        *banner = Some(Banner { text, error: true });
+    }
+}
+
+#[cfg(test)]
+mod tests;

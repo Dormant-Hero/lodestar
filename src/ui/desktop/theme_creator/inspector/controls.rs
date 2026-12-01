@@ -76,6 +76,8 @@ pub struct Panel<'a> {
     pub reset: Option<String>,
     /// Go to the layer that wins at this key, to change it there.
     pub jump: Option<(Source, String)>,
+    /// An entry of one of the theme's own lists (a control's look) to open: its key.
+    pub drill: Option<String>,
 }
 
 #[cfg(test)]
@@ -113,6 +115,8 @@ fn gesture(ui: &Ui, id: Id) -> u64 {
 /// What the controls of one element asked for in a frame.
 pub struct Asked {
     pub edits: Vec<Edit>,
+    /// An entry of one of the theme's own lists to open.
+    pub drill: Option<String>,
     /// Take back what the layer being edited sets at this key.
     pub reset: Option<String>,
     /// Go to the layer that wins at this key.
@@ -126,6 +130,7 @@ pub struct Asked {
 impl Panel<'_> {
     pub fn asked(self) -> Asked {
         Asked {
+            drill: self.drill,
             edits: self.edits,
             reset: self.reset,
             jump: self.jump,
