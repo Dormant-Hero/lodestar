@@ -148,7 +148,9 @@ mod tests {
         let ctx = st.ctx().clone();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280.0, 6000.0));
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let full = ctx.run_ui(input, |eui| ui.explorer(eui, st));
+        let mut full = ctx.run_ui(input, |eui| ui.explorer(eui, st));
+        // Nothing renders here: unapplied texture changes would trip epaint's debug check.
+        full.textures_delta.clear();
         let mut out = vec![];
         full.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
         out
