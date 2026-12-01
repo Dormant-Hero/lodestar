@@ -165,8 +165,9 @@ struct ActionPreview {
     action: GameAction,
     /// The "Will run" line, or the problem.
     will_run: Result<String, String>,
-    /// "Open a file" / a link that points at a program (which Lodestar runs).
-    runs_program: bool,
+    /// "Open a file" / a link that points at a program (which Lodestar runs, or which isn't
+    /// allowed to run yet).
+    program: Option<crate::launch::TargetProgram>,
 }
 
 /// Library values the dialog only writes back when the user changed them.
@@ -445,8 +446,8 @@ impl EditDlg {
                 g
             });
             let will_run = crate::launch::preview_action(g, a).map(|r| r.display).map_err(|e| format!("{e:#}"));
-            let runs_program = crate::launch::opens_a_program(g, a);
-            self.previews[i] = Some(ActionPreview { action: a.clone(), will_run, runs_program });
+            let program = crate::launch::target_program(g, a);
+            self.previews[i] = Some(ActionPreview { action: a.clone(), will_run, program });
         }
     }
 

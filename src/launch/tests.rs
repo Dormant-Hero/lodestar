@@ -1308,7 +1308,7 @@ fn a_windows_program_with_no_proton_known_is_still_opened() {
         assert_eq!((r.program.as_str(), r.kind), ("xdg-open", ResolvedKind::OpenUrl));
         assert!(says_why(&r), "{:?}", r.notes);
         assert!(!r.notes.iter().any(|n| n.contains("runs it instead")), "{:?}", r.notes);
-        assert!(!opens_a_program(&g, &a), "no hint that Lodestar runs it");
+        assert_eq!(target_program(&g, &a), None, "no hint that Lodestar runs it");
     }
     // The game's own launch as such a link.
     g.edits.actions.clear();
@@ -1323,19 +1323,23 @@ fn the_action_editor_is_told_which_files_are_programs() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("My Game");
     fake_appimage(&dir.join("Game.AppImage"), true);
-    fake_appimage(&dir.join("Fresh.AppImage"), false);
+    let fresh = dir.join("Fresh.AppImage");
+    fake_appimage(&fresh, false);
     crate::test_support::write_file(&dir.join("Manual.pdf"), b"%PDF-1.7\n");
     let mut g = game(None, None);
     g.install_dir = Some(dir.clone());
     let file = |p: &str| action(ActionKind::File, p, "");
-    assert!(opens_a_program(&g, &file("{InstallDir}/Game.AppImage")));
+    assert_eq!(target_program(&g, &file("{InstallDir}/Game.AppImage")), Some(TargetProgram::Runs));
     let link = format!("file://{}", dir.join("Game.AppImage").to_string_lossy().replace(' ', "%20"));
-    assert!(opens_a_program(&g, &action(ActionKind::Url, &link, "")));
-    // Not a program to run: a document, a program not allowed to run yet (its error says so),
-    // and Program actions (nothing to point out).
-    assert!(!opens_a_program(&g, &file("{InstallDir}/Manual.pdf")));
-    assert!(!opens_a_program(&g, &file("{InstallDir}/Fresh.AppImage")));
-    assert!(!opens_a_program(&g, &action(ActionKind::Command, "{InstallDir}/Game.AppImage", "")));
+    assert_eq!(target_program(&g, &action(ActionKind::Url, &link, "")), Some(TargetProgram::Runs));
+    // A program not allowed to run yet: the editor offers to allow it, then it runs.
+    let blocked = file("{InstallDir}/Fresh.AppImage");
+    assert_eq!(target_program(&g, &blocked), Some(TargetProgram::NotAllowed(fresh.clone())));
+    crate::emulation::detect::allow_to_run(&fresh).unwrap();
+    assert_eq!(target_program(&g, &blocked), Some(TargetProgram::Runs));
+    // Nothing to point out: a document, and Program actions.
+    assert_eq!(target_program(&g, &file("{InstallDir}/Manual.pdf")), None);
+    assert_eq!(target_program(&g, &action(ActionKind::Command, "{InstallDir}/Game.AppImage", "")), None);
 }
 
 #[test]

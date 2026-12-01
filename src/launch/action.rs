@@ -140,15 +140,28 @@ pub(super) fn program_behind(
     }
 }
 
-/// Does this "Open a file" or link action point at a program Lodestar runs instead of opening
-/// (the action editor's hint)? Reads the file's first bytes: call it when the action changes.
-pub fn opens_a_program(game: &Game, a: &GameAction) -> bool {
+/// A program behind an "Open a file" or link action, as the action editor shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetProgram {
+    /// Lodestar runs it instead of opening it.
+    Runs,
+    /// It isn't allowed to run yet (no executable bit): the editor offers "Allow it to run".
+    NotAllowed(PathBuf),
+}
+
+/// Does this "Open a file" or link action point at a program (the action editor's hint and
+/// "Allow it to run")? Reads the file's first bytes: call it when the action changes.
+pub fn target_program(game: &Game, a: &GameAction) -> Option<TargetProgram> {
     if !matches!(a.kind, ActionKind::File | ActionKind::Url) {
-        return false;
+        return None;
     }
     let vars = ActionVars::of(game);
     let target = vars.expand(a.path.trim(), &mut vec![]);
-    program_behind(&target, &vars, host(), &mut vec![]).is_ok_and(|p| p.is_some())
+    match program_behind(&target, &vars, host(), &mut vec![]) {
+        Ok(program) => program.map(|_| TargetProgram::Runs),
+        // The only error: a program without the executable bit.
+        Err(_) => local_file(&target, host()).map(TargetProgram::NotAllowed),
+    }
 }
 
 /// A user-defined action: Command (program + shell-like args, the game's launch options applied
