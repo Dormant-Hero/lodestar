@@ -37,7 +37,9 @@ pub enum Act {
     CategoriesMenu,
     /// Show or hide one category (its collection key).
     ToggleCategory(String),
-    /// The menu on a focused category: leave it out of the lists.
+    /// The menu on a focused category: ask, then leave it out of the lists (HideCategory).
+    AskHideCategory(String),
+    /// Leave a category out of the lists (its collection key).
     HideCategory(String),
     ToggleHideLaunchers,
     ToggleCloseLaunchers,

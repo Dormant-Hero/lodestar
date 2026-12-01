@@ -238,6 +238,7 @@ impl ControllerUi {
                 self.menus.push(m);
             }
             Act::ToggleCategory(key) => self.toggle_category(st, &key),
+            Act::AskHideCategory(key) => self.ask_hide_category(st, &key, now),
             Act::HideCategory(key) => self.hide_category(st, &key),
             Act::ToggleHideLaunchers
             | Act::ToggleCloseLaunchers
