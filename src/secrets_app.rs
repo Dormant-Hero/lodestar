@@ -264,7 +264,9 @@ impl AppState {
 }
 
 /// `config` with the stored keys filled in, for command-line runs (`--scan`: add-ons' secret
-/// settings), which have no window to wait in. Nothing is moved or written.
+/// settings), which have no window to wait in. Keys config.toml still holds stay there (the next
+/// window start moves them) and config.toml isn't written; a keys file the keyring can take now
+/// moves into it, as at any start.
 pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Config) -> crate::config::Config {
     let mut c = config.clone();
     let keeper = Keeper::start(secrets::Start {
