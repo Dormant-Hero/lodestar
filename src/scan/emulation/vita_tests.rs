@@ -308,3 +308,28 @@ fn a_vpk_and_its_installed_game_listed_apart_before_become_one_entry() {
     assert_eq!(all[0].playtime_secs, 660, "playtime added up");
     assert_eq!(all[0].emu.as_ref().unwrap().rom, m.app.join(ID));
 }
+
+#[test]
+fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
+    // Vita3K's own folder isn't scanned (folders found automatically switched off), so the .vpk
+    // is the game's only copy in the library.
+    let run = |installed: bool| {
+        let mut m = Machine::new();
+        m.ctx.emulation.auto_folders = false;
+        let vpk = m.roms.join("Amagami.vpk");
+        vita_archive(&vpk, &[("", "gd")]);
+        if installed {
+            amagami(&m.app.join(ID), "gd");
+        }
+        let games = m.scan();
+        assert_eq!(games.len(), 1);
+        (vpk, argv(&games[0]).1)
+    };
+    // Not installed yet: Vita3K installs it from the archive, then starts it.
+    let (vpk, args) = run(false);
+    assert_eq!(args.last().map(String::as_str), Some(vpk.to_string_lossy().as_ref()));
+    // Installed: started from there, not installed again.
+    let (vpk, args) = run(true);
+    assert!(args.ends_with(&["-r".to_string(), ID.to_string()]), "{args:?}");
+    assert!(!args.contains(&vpk.to_string_lossy().into_owned()), "{args:?}");
+}

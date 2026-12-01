@@ -224,6 +224,8 @@ fn rewarm_facts() {
         }
         fresh.insert(p, n);
     }
+    // Vita3K's folders follow its settings: looked up again when next asked.
+    *VITA3K_APPS.lock() = None;
     // Swap in the new facts; anything cached meanwhile (not in the snapshot) is kept.
     let mut g = FS.lock();
     let m = g.get_or_insert_with(HashMap::new);
@@ -247,6 +249,33 @@ pub fn warm(games: &[Game]) {
             }
         }
     }
+}
+
+/// Where each Vita3K install keeps its installed apps (`<its files>/ux0/app`), by (home folder,
+/// emulator id, program), cached until the next refresh: its `config.yml` may move them.
+type Vita3kApps = HashMap<(PathBuf, String, Option<PathBuf>), Option<PathBuf>>;
+static VITA3K_APPS: Mutex<Option<Vita3kApps>> = Mutex::new(None);
+
+fn vita3k_apps(reg: &Registry, emu: &Emulator) -> Option<PathBuf> {
+    let key = (reg.home.clone(), emu.id.clone(), emu.program_path().map(Path::to_path_buf));
+    if let Some(v) = VITA3K_APPS.lock().as_ref().and_then(|m| m.get(&key)) {
+        return v.clone();
+    }
+    let v = super::roots::vita3k_fs(emu, &reg.home).map(|fs| fs.join("ux0/app"));
+    VITA3K_APPS.lock().get_or_insert_with(HashMap::new).insert(key, v.clone());
+    v
+}
+
+/// Vita3K installs a .vpk / .zip it is given every time, and then starts it only when it is a
+/// game ("gd"). Has this Vita3K installed the game of the archive `launch` already (its
+/// `ux0/app/<TITLE_ID>`)? Then Play starts that, as for a game found installed.
+fn vita3k_has_installed(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path) -> bool {
+    let id = e.serial.as_deref().map(str::trim).unwrap_or_default();
+    emu.def == "vita3k"
+        && matches!(ext_of(launch).as_str(), "vpk" | "zip")
+        && !id.is_empty()
+        && !id.contains(['/', '.'])
+        && vita3k_apps(reg, emu).is_some_and(|apps| is_dir(&apps.join(id)))
 }
 
 fn is_dir(p: &Path) -> bool {
@@ -888,6 +917,14 @@ pub fn build(
         words.push("{rom}".into());
     }
     let launch = launch_file(profile, e);
+    // An archive whose game Vita3K has installed: `-r <TITLE_ID>` in place of the archive (the
+    // extra arguments go where they went, before it).
+    if replace.is_none()
+        && vita3k_has_installed(reg, emu, e, &launch)
+        && let Some(i) = words.iter().position(|w| matches!(w.as_str(), "{rom}" | "{Rom}" | "{ImagePath}"))
+    {
+        words.splice(i..=i, ["{args}", "-r", "{serial}"].map(String::from));
+    }
     let s = |p: &Path| p.to_string_lossy().into_owned();
     let version = if for_launcher_itself(&words) { None } else { launcher_version(reg, emu, o.game) };
     let vars = Vars {
