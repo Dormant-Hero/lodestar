@@ -140,6 +140,12 @@ const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
 /// wineserver is gone — found stopping a Proton game).
 const AUTO_KILL_AFTER: Duration = Duration::from_secs(6);
 
+/// After Stop, every process of the game not asked yet is asked to quit this long after the
+/// first SIGTERM: a game process whose child ignores SIGTERM, or that keeps starting new ones
+/// (Chromium and Electron helpers, a script looping on `sleep`), never runs out of children,
+/// and should still get its chance to save before [`AUTO_KILL_AFTER`].
+const ASK_ALL_AFTER: Duration = Duration::from_secs(3);
+
 /// Environment variable set on every launched game; its value identifies the launch.
 /// Wine/Proton put the game and wineserver in sessions of their own, reparented away from the
 /// launcher, so session and parent links alone lose them (found launching a Proton game
@@ -322,7 +328,7 @@ impl Monitor {
                 if sig == libc::SIGKILL {
                     kill_entry(e, &procs);
                 } else {
-                    term_wave(e, &procs);
+                    term_wave(e, &procs, Ask::Leaves);
                 }
                 // Still waiting for a store client (login, update …): end the launch's own helper
                 // (`lodestar --client-launch …`) too, or it would hand the client the request
@@ -368,9 +374,11 @@ impl Monitor {
                     log::info!("game {} ignored the stop request; killing what is left", e.id);
                     e.killed = true;
                     kill_entry(e, &procs);
+                } else if e.term_sent.is_some_and(|t| t.elapsed() >= ASK_ALL_AFTER) {
+                    term_wave(e, &procs, Ask::All);
                 } else {
                     // Wrappers whose game has gone but that stay are asked in turn.
-                    term_wave(e, &procs);
+                    term_wave(e, &procs, Ask::Leaves);
                 }
             }
             !done
@@ -729,13 +737,23 @@ fn kill_entry(e: &Entry, procs: &[ProcInfo]) {
     log::info!("killed game {}", e.id);
 }
 
+/// Which processes of the game Stop's polite step asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    /// Those that run nothing themselves.
+    Leaves,
+    /// Every one (from [`ASK_ALL_AFTER`] on).
+    All,
+}
+
 /// Stop's polite step: SIGTERM to each process of the game that runs nothing itself, once.
 /// What runs the game (a shell script, Steam's runtime, Flatpak's bubblewrap, a launcher) is
 /// asked only once what it runs has gone, at a later scan if it stays: many wrappers kill what
 /// they run when they are signalled themselves, or pass the signal on, and a second SIGTERM
-/// makes some emulators (RetroArch) quit at once without saving their settings.
-fn term_wave(e: &mut Entry, procs: &[ProcInfo]) {
-    let targets = term_targets(e, procs, Myself::now());
+/// makes some emulators (RetroArch) quit at once without saving their settings. With
+/// [`Ask::All`] the rest are asked too, still once each.
+fn term_wave(e: &mut Entry, procs: &[ProcInfo], ask: Ask) {
+    let targets = term_targets(e, procs, Myself::now(), ask);
     for &(pid, _) in &targets {
         // SAFETY: kill(2) on the game's own processes, just read from /proc.
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -746,14 +764,15 @@ fn term_wave(e: &mut Entry, procs: &[ProcInfo]) {
     e.termed.extend(targets);
 }
 
-/// The processes `term_wave` signals now: the game's processes with no live child, that
-/// haven't been asked before. Sorted by pid.
-fn term_targets(e: &Entry, procs: &[ProcInfo], my: Myself) -> Vec<(i32, u64)> {
+/// The processes `term_wave` signals now: the game's processes that haven't been asked before,
+/// with [`Ask::Leaves`] only those with no live child. Sorted by pid.
+fn term_targets(e: &Entry, procs: &[ProcInfo], my: Myself, ask: Ask) -> Vec<(i32, u64)> {
     let (_, pids) = stop_targets(e, procs, my);
     let parents: HashSet<i32> = procs.iter().filter(|p| !p.zombie).map(|p| p.ppid).collect();
     let mut out: Vec<(i32, u64)> = procs
         .iter()
-        .filter(|p| !p.zombie && !parents.contains(&p.pid) && pids.binary_search(&p.pid).is_ok())
+        .filter(|p| !p.zombie && pids.binary_search(&p.pid).is_ok())
+        .filter(|p| ask == Ask::All || !parents.contains(&p.pid))
         .map(|p| (p.pid, p.start))
         .filter(|k| !e.termed.contains(k))
         .collect();
@@ -1784,17 +1803,21 @@ mod tests {
             zombie,
             p(FAKE + 99, 1, FAKE + 99, FAKE + 98),
         ];
-        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 13), k(FAKE + 14)]);
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 13), k(FAKE + 14)]);
         // Each is asked once: a scan while RetroArch saves its settings sends nothing more.
-        e.termed.extend(term_targets(&e, &procs, my));
-        assert_eq!(term_targets(&e, &procs, my), vec![]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves));
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![]);
         // RetroArch quit, its script stays: the script is asked next, then what ran it.
         procs.retain(|p| p.pid != FAKE + 13);
-        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 12)]);
-        e.termed.extend(term_targets(&e, &procs, my));
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 12)]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves));
         procs.retain(|p| p.pid != FAKE + 12);
         // Only a zombie child left: pv-adverb counts as running nothing.
-        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 11)]);
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 11)]);
+        // Asking everyone left reaches what runs the game too, but still nobody twice.
+        assert_eq!(term_targets(&e, &procs, my, Ask::All), vec![k(FAKE + 10), k(FAKE + 11)]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::All));
+        assert_eq!(term_targets(&e, &procs, my, Ask::All), vec![]);
     }
 
     #[test]
