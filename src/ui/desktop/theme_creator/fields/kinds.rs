@@ -4,7 +4,7 @@ use super::common::{
     ACROSS_DOWN, ALIGN, BOX_KEYS, COMMON, DIRECTION, FIT, GRID_TILES, LENGTH, SHADOW_FORMS, STYLE_FORMS, TILE_FORMS,
     number, span,
 };
-use super::{Applies, Axis, Ghost, Group, Limit, Row, Test, Unit, Widget};
+use super::{Applies, Axis, Ghost, Group, Limit, Row, Test, Unit, Verdict, Widget};
 use crate::theme::limits;
 
 /// An element kind as the panel shows it.
@@ -18,6 +18,17 @@ pub struct Kind {
     pub boxed: bool,
     /// The keys every element has that this kind uses; the rest do nothing on it.
     pub shared: &'static [&'static [&'static str]],
+    /// The keys shown before "All settings" is opened.
+    pub main: Main,
+}
+
+/// Which keys a kind shows before "All settings" is opened, besides the ones its element
+/// sets: those a third or more of its elements set, in imported themes or in the built-in
+/// ones (`id` aside, which is behind "All settings"); for a kind no theme uses yet, every
+/// key of its own. When it shows is always there.
+pub enum Main {
+    Measured(&'static [&'static str]),
+    EveryOwnKey,
 }
 
 impl Kind {
@@ -36,6 +47,27 @@ impl Kind {
 }
 
 impl Kind {
+    pub fn is_main(&self, row: &Row) -> bool {
+        row.group == Group::WhenItShows
+            || match self.main {
+                Main::Measured(keys) => keys.contains(&row.path),
+                Main::EveryOwnKey => {
+                    self.own.iter().chain(if self.boxed { BOX_KEYS } else { &[] }).any(|r| r.path == row.path)
+                }
+            }
+    }
+
+    /// The row is drawn before "All settings" is opened: the element sets it, or it is one of
+    /// the kind's main keys and does something now. An element's id is always behind it.
+    pub fn shows_by_default(&self, row: &Row, set: bool, verdict: &Verdict) -> bool {
+        row.path != "id"
+            && match verdict {
+                Verdict::Absent(_) => false,
+                Verdict::Greyed(_) => set,
+                Verdict::Applies => set || self.is_main(row),
+            }
+    }
+
     /// It uses `key`, one of the keys every element has.
     pub fn uses(&self, key: &str) -> bool {
         self.shared.iter().any(|keys| keys.contains(&key))
@@ -755,6 +787,7 @@ pub static KINDS: &[Kind] = &[
         own: IMAGE,
         boxed: false,
         shared: &[ANY, &["corner_radius", "blur", "brightness", "saturation", "mask", "placeholder", "fade_ms"]],
+        main: Main::Measured(&["size", "path", "fit", "name", "z", "fade_ms", "pos", "opacity", "origin", "blur"]),
     },
     Kind {
         key: "text",
@@ -762,39 +795,215 @@ pub static KINDS: &[Kind] = &[
         own: TEXT,
         boxed: false,
         shared: &[ANY, &["corner_radius", "padding", "chips"]],
+        main: Main::Measured(&["text", "style", "name", "pos", "z", "size", "origin", "max_lines"]),
     },
-    Kind { key: "rect", label: "Shape", own: RECT, boxed: false, shared: &[ANY, &["corner_radius"]] },
-    Kind { key: "carousel", label: "Carousel", own: CAROUSEL, boxed: false, shared: &[ANY, LIST] },
-    Kind { key: "grid", label: "Grid", own: GRID, boxed: false, shared: &[ANY, LIST] },
+    Kind {
+        key: "rect",
+        label: "Shape",
+        own: RECT,
+        boxed: false,
+        shared: &[ANY, &["corner_radius"]],
+        main: Main::Measured(&["size", "color", "name", "z", "pos"]),
+    },
+    Kind {
+        key: "carousel",
+        label: "Carousel",
+        own: CAROUSEL,
+        boxed: false,
+        shared: &[ANY, LIST],
+        main: Main::Measured(&[
+            "visible_items",
+            "item_image",
+            "item_size",
+            "pos",
+            "size",
+            "selected_scale",
+            "item_text_style",
+            "name",
+            "z",
+            "unselected_opacity",
+            "item_fit",
+            "selected_border",
+            "item_background",
+            "corner_radius",
+            "selected_position",
+            "item_text",
+            "item_subtext",
+            "orientation",
+            "item_align",
+            "favorite_badge",
+            "controller_badge",
+            "item_caption",
+        ]),
+    },
+    Kind {
+        key: "grid",
+        label: "Grid",
+        own: GRID,
+        boxed: false,
+        shared: &[ANY, LIST],
+        main: Main::Measured(&[
+            "item_image",
+            "pos",
+            "size",
+            "selected_scale",
+            "item_text_style",
+            "name",
+            "z",
+            "unselected_opacity",
+            "item_fit",
+            "selected_border",
+            "item_background",
+            "corner_radius",
+            "item_text",
+            "item_subtext",
+            "favorite_badge",
+            "controller_badge",
+            "item_caption",
+            "columns",
+            "spacing",
+            "item_aspect",
+            "selected_glow",
+            "selected_border_width",
+            "selected_radius",
+        ]),
+    },
     Kind {
         key: "textlist",
         label: "List",
         own: TEXT_LIST,
         boxed: false,
         shared: &[ANY, &["corner_radius", "controller_badge", "favorite_badge"]],
+        main: Main::Measured(&[
+            "controller_badge",
+            "corner_radius",
+            "favorite_badge",
+            "favorite_color",
+            "item_padding",
+            "item_text",
+            "name",
+            "pos",
+            "row_height",
+            "selected_color",
+            "selector_color",
+            "size",
+            "style",
+            "z",
+        ]),
     },
-    Kind { key: "rating", label: "Stars", own: RATING, boxed: false, shared: &[ANY] },
+    Kind {
+        key: "rating",
+        label: "Stars",
+        own: RATING,
+        boxed: false,
+        shared: &[ANY],
+        main: Main::Measured(&["color", "name", "pos", "size", "value", "visible_if", "z"]),
+    },
     Kind {
         key: "datetime",
         label: "Date",
         own: DATE_TIME,
         boxed: false,
         shared: &[ANY, &["corner_radius", "padding"]],
+        main: Main::Measured(&["format", "z", "style", "pos", "clock", "name", "origin"]),
     },
-    Kind { key: "rail", label: "Navigation rail", own: RAIL, boxed: false, shared: &[ANY, &["corner_radius"]] },
-    Kind { key: "rows", label: "Cover rows", own: ROWS, boxed: false, shared: &[ANY, LIST] },
-    Kind { key: "badges", label: "Badges", own: BADGES, boxed: false, shared: &[ANY] },
-    Kind { key: "stack", label: "Stack", own: STACK, boxed: false, shared: &[ANY, &["corner_radius", "padding"]] },
+    Kind {
+        key: "rail",
+        label: "Navigation rail",
+        own: RAIL,
+        boxed: false,
+        shared: &[ANY, &["corner_radius"]],
+        main: Main::Measured(&[
+            "background",
+            "compact",
+            "current_color",
+            "name",
+            "pos",
+            "selector_color",
+            "size",
+            "style",
+            "z",
+        ]),
+    },
+    Kind {
+        key: "rows",
+        label: "Cover rows",
+        own: ROWS,
+        boxed: false,
+        shared: &[ANY, LIST],
+        main: Main::Measured(&[
+            "controller_badge",
+            "corner_radius",
+            "favorite_badge",
+            "item_background",
+            "item_fit",
+            "item_image",
+            "item_size",
+            "item_text",
+            "item_text_style",
+            "max_rows",
+            "name",
+            "pos",
+            "row_items",
+            "row_spacing",
+            "rows",
+            "selected_border",
+            "selected_scale",
+            "size",
+            "spacing",
+            "title",
+            "title_style",
+            "unselected_opacity",
+            "z",
+        ]),
+    },
+    Kind { key: "badges", label: "Badges", own: BADGES, boxed: false, shared: &[ANY], main: Main::EveryOwnKey },
+    Kind {
+        key: "stack",
+        label: "Stack",
+        own: STACK,
+        boxed: false,
+        shared: &[ANY, &["corner_radius", "padding"]],
+        main: Main::Measured(&[
+            "children",
+            "name",
+            "align",
+            "direction",
+            "size",
+            "pos",
+            "z",
+            "gap",
+            "origin",
+            "visible_if",
+            "justify",
+            "margin",
+        ]),
+    },
     Kind {
         key: "helpbar",
         label: "Button hints",
         own: HELP_BAR,
         boxed: false,
         shared: &[ANY, &["corner_radius", "padding"]],
+        main: Main::Measured(&["z", "style", "pos", "name", "size", "origin", "icon_color"]),
     },
-    Kind { key: "box", label: "Box", own: BOX, boxed: true, shared: &[ANY, &["corner_radius", "padding"]] },
-    Kind { key: "scroll", label: "Scroll box", own: BOX, boxed: true, shared: &[ANY, &["corner_radius", "padding"]] },
-    Kind { key: "slot", label: "Lodestar control", own: SLOT, boxed: false, shared: &[ANY] },
+    Kind {
+        key: "box",
+        label: "Box",
+        own: BOX,
+        boxed: true,
+        shared: &[ANY, &["corner_radius", "padding"]],
+        main: Main::EveryOwnKey,
+    },
+    Kind {
+        key: "scroll",
+        label: "Scroll box",
+        own: BOX,
+        boxed: true,
+        shared: &[ANY, &["corner_radius", "padding"]],
+        main: Main::EveryOwnKey,
+    },
+    Kind { key: "slot", label: "Lodestar control", own: SLOT, boxed: false, shared: &[ANY], main: Main::EveryOwnKey },
 ];
 
 /// The kind the file names `key`.

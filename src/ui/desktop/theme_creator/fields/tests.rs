@@ -5,6 +5,7 @@ use crate::theme::*;
 
 mod applies;
 mod arms;
+mod main;
 mod measure;
 mod model;
 
