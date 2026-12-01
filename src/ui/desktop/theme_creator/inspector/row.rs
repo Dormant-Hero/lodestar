@@ -768,7 +768,8 @@ fn entries(ui: &mut Ui, p: &mut Panel, row: &Row, v: Option<&Value>) {
         under(ui, p, "None yet: the TOML of the theme file adds them.");
         return;
     };
-    for name in t.keys() {
+    more_than_shown(ui, p, t.len());
+    for name in t.keys().take(kept::SHOWN) {
         ui.horizontal(|ui| {
             ui.add_space(MARK + INDENT);
             if ui.add(egui::Button::new(format!("▸ {name}")).small()).clicked() {
@@ -790,7 +791,8 @@ fn parts(ui: &mut Ui, p: &mut Panel, row: &Row, v: Option<&Value>) {
         return;
     };
     let text = Row::new("", "", row.group, Widget::Table(&[]), "");
-    for (name, part) in t {
+    more_than_shown(ui, p, t.len());
+    for (name, part) in t.iter().take(kept::SHOWN) {
         let key = format!("{}.{name}", row.path);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -805,11 +807,20 @@ fn parts(ui: &mut Ui, p: &mut Panel, row: &Row, v: Option<&Value>) {
     }
 }
 
+/// A list of the theme's own longer than the panel draws: how many it leaves to the theme file.
+fn more_than_shown(ui: &mut Ui, p: &Panel, n: usize) {
+    if n > kept::SHOWN {
+        under(ui, p, &format!("The first {} of {n}; the rest are on the Theme file page.", kept::SHOWN));
+    }
+}
+
 /// Names of the theme's own (`[palette]` entries, fonts): a row each, under its own name, and a
 /// line to add one.
 fn names(ui: &mut Ui, p: &mut Panel, row: &Row, rows: &[Row], shown: &Table) {
-    let own = shown.iter().filter(|(k, _)| !rows.iter().any(|r| r.path == k.as_str()));
-    for (name, v) in own {
+    let own: Vec<(&String, &Value)> =
+        shown.iter().filter(|(k, _)| !rows.iter().any(|r| r.path == k.as_str())).collect();
+    more_than_shown(ui, p, own.len());
+    for (name, v) in own.into_iter().take(kept::SHOWN) {
         let named = Row { label: "", ..*row };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;

@@ -235,3 +235,16 @@ fn a_key_of_the_theme_own_opens_the_section_that_shows_it() {
     assert_eq!(at("sounds"), ("sounds".into(), "sounds".into()));
     assert_eq!(at("color_schemes.night.label"), ("color_schemes.night".into(), "label".into()));
 }
+
+#[test]
+fn ten_thousand_palette_names_draw_two_hundred_rows() {
+    let mut text = String::from("[palette]\n");
+    for i in 0..10_000 {
+        text.push_str(&format!("n{i} = \"#102030\"\n"));
+    }
+    let doc = Doc::new("t".into(), "/nonexistent/c0-sections".into(), &text).expect("a theme");
+    let started = std::time::Instant::now();
+    let names = drawn(&doc, "palette").into_iter().filter(|k| k.starts_with('n')).count();
+    assert_eq!(names, super::super::kept::SHOWN);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+}
