@@ -13,18 +13,20 @@ pub fn retain_matches<'a>(query: &str, games: &mut Vec<usize>, name: impl Fn(usi
 }
 
 /// Leave out loose acronym matches from `games` (the games actually shown, every one a match)
-/// when one of them matches `query` more closely: "dead" finds the Dead Rising games, not
-/// "DRAGON QUEST … Definitive Edition" as well, while "tlou" still finds The Last of Us. It
-/// has to see the shown games only: a closer match the view hides must not take the loose
-/// ones away.
+/// when the query is a whole word, or whole words, of one of their names: "dead" finds the
+/// Dead Rising games, not "DRAGON QUEST … Definitive Edition" as well. Letters that are only
+/// part of a word keep them, so initials still find their game when another name happens to
+/// contain them: "ff" finds the FINAL FANTASY games next to Mass Effect, "tes" The Elder
+/// Scrolls next to a Test Server. It has to see the shown games only: a game the view hides
+/// must not take the loose matches on screen away.
 pub fn leave_out_loose<'a>(query: &str, games: &mut Vec<usize>, name: impl Fn(usize) -> &'a str) {
-    if query.trim().is_empty() {
+    let q = plain(query);
+    if q.is_empty() {
         return;
     }
-    let scored: Vec<(usize, i32)> = games.iter().filter_map(|&i| score(query, name(i)).map(|s| (i, s))).collect();
-    if scored.iter().any(|&(_, s)| s >= CLOSE) {
-        games.clear();
-        games.extend(scored.into_iter().filter(|&(_, s)| s >= CLOSE).map(|(i, _)| i));
+    let words = format!(" {q} ");
+    if games.iter().any(|&i| format!(" {} ", plain(name(i))).contains(&words)) {
+        games.retain(|&i| score(query, name(i)).is_some_and(|s| s >= CLOSE));
     }
 }
 
@@ -166,13 +168,20 @@ mod tests {
     }
 
     #[test]
-    fn loose_matches_only_without_closer_ones() {
+    fn loose_matches_only_without_a_whole_word_match() {
         let names = [
             "Dead Rising 2",
             "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition",
             "FIFA 22",
             "FINAL FANTASY VII REMAKE",
             "The Last of Us",
+            "Mass Effect",
+            "The Elder Scrolls V: Skyrim",
+            "Tom Clancy's Rainbow Six Siege - Test Server",
+            "Rocket League",
+            "HITMAN World of Assassination",
+            "METAL GEAR SOLID V",
+            "mgo2.exe",
         ];
         let found = |q: &str| {
             let mut v: Vec<usize> = (0..names.len()).collect();
@@ -184,6 +193,12 @@ mod tests {
         assert_eq!(found("fifa"), ["FIFA 22"]);
         assert_eq!(found("tlou"), ["The Last of Us"], "an acronym alone still finds its game");
         assert_eq!(found("ffvii"), ["FINAL FANTASY VII REMAKE"]);
+        assert_eq!(found("dead rising"), ["Dead Rising 2"], "several whole words");
+        // Initials that are only part of another name's word still find their game.
+        assert_eq!(found("ff"), ["FINAL FANTASY VII REMAKE", "Mass Effect"]);
+        assert_eq!(found("tes"), ["The Elder Scrolls V: Skyrim", "Tom Clancy's Rainbow Six Siege - Test Server"]);
+        assert_eq!(found("rl"), ["Rocket League", "HITMAN World of Assassination"]);
+        assert_eq!(found("mg"), ["METAL GEAR SOLID V", "mgo2.exe"]);
     }
 
     #[test]
