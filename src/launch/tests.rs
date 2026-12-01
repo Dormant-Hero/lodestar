@@ -1240,6 +1240,26 @@ fn file_links_to_programs_run_them() {
 }
 
 #[test]
+fn a_game_launched_through_a_file_link_to_a_program_runs_it() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    let ai = dir.join("Game.AppImage");
+    fake_appimage(&ai, true);
+    let url = format!("file://{}", ai.to_string_lossy().replace(' ', "%20"));
+    let g = game(Some(LaunchSpec::Url(url)), opts("MANGOHUD=1 %command% -windowed"));
+    let x = r(&g);
+    assert_eq!((x.program.as_str(), x.args.clone()), (&*ai.to_string_lossy(), sv(&["-windowed"])));
+    assert_eq!(x.env, ev(&[("MANGOHUD", "1")]));
+    assert_eq!(x.kind, ResolvedKind::Process);
+    assert_eq!(x.cwd.as_deref(), Some(dir.as_path()));
+    assert!(x.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", x.notes);
+    // Not allowed to run yet: says so instead of opening it.
+    fake_appimage(&ai, false);
+    let e = resolve_with(&g, &host(SteamCmd::Native)).unwrap_err().to_string();
+    assert!(e.contains("isn't allowed to run yet"), "{e}");
+}
+
+#[test]
 fn open_a_file_on_a_windows_program_runs_it_with_proton() {
     let t = tempfile::tempdir().unwrap();
     let pfx = t.path().join("pfx");

@@ -432,7 +432,20 @@ fn resolve_parts(
                 let kind = steam_kind_of(&program, &args).unwrap_or(ResolvedKind::Process);
                 (program, args, env, ov_cwd(ov, host).or(cwd), kind)
             }
-            Base::Url(url) => (str_s("xdg-open"), vec![url], vec![], ov_cwd(ov, host), ResolvedKind::OpenUrl),
+            Base::Url(url) => match program_behind(&url, host)? {
+                // A link to a program runs it, as a Program launch would (xdg-open wouldn't).
+                Some(program) => {
+                    let cwd = Path::new(&program).parent().map(Path::to_path_buf);
+                    let mut link_notes =
+                        vec![str_s("This link points at a program: Lodestar runs it instead of opening it.")];
+                    let spec = windows_action_spec(&program, &[], None, &ActionVars::default(), host, &mut link_notes)
+                        .unwrap_or(LaunchSpec::Command { program, args: vec![], cwd, env: vec![] });
+                    let mut r = resolve_parts(Some(&spec), Some(ov), source_opts, host, toggles)?;
+                    r.notes.splice(0..0, link_notes);
+                    return Ok(r);
+                }
+                None => (str_s("xdg-open"), vec![url], vec![], ov_cwd(ov, host), ResolvedKind::OpenUrl),
+            },
             Base::SteamUrl(url) => {
                 if !opts.env.is_empty() || !opts.prefix.is_empty() || !opts.suffix.is_empty() {
                     bail!(STEAM_WRAPPER_ERR);
