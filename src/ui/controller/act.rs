@@ -157,6 +157,10 @@ impl ControllerUi {
                 self.close_menus(st);
                 self.open_viewer(st, id);
             }
+            Act::Achievements(id) => {
+                self.close_menus(st);
+                self.open_achievements(id);
+            }
             Act::ShowDetails(id) => self.show_details_of(st, id, now),
             Act::ToggleFavorite(id) => {
                 st.toggle_favorite(id);

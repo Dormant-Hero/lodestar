@@ -6,6 +6,7 @@
 //! through `theme::render::Renderer`; menus, keyboard and the fallback details page are drawn
 //! here with the theme's palette and fonts.
 
+mod achievements;
 mod act;
 pub(crate) mod categories;
 pub(crate) mod combo;
@@ -128,6 +129,8 @@ pub struct ControllerUi {
     update_gen: u64,
     /// The artwork viewer (details page → Artwork, or the game menu's "View artwork").
     viewer: Option<viewer::CtlViewer>,
+    /// A game's full list of achievements (the game menu's "Achievements").
+    achievements: Option<achievements::AchievementList>,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -247,6 +250,7 @@ impl ControllerUi {
             prompt_style: None,
             update_gen: 0,
             viewer: None,
+            achievements: None,
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
@@ -282,6 +286,8 @@ impl ControllerUi {
             Some("Keyboard".to_string())
         } else if self.viewer.is_some() {
             Some("Viewer".to_string())
+        } else if self.achievements.is_some() {
+            Some("Achievements".to_string())
         } else {
             self.sys.menus.last().or(self.menus.last()).map(|m| match &m.kind {
                 MenuKind::Settings => format!("Settings:{}", m.title),
@@ -402,6 +408,12 @@ impl ControllerUi {
         if let Some(v) = &mut self.viewer {
             if !v.nav(nav) {
                 self.viewer = None;
+            }
+            return true;
+        }
+        if let Some(l) = &mut self.achievements {
+            if !l.nav(nav) {
+                self.achievements = None;
             }
             return true;
         }
@@ -539,8 +551,15 @@ impl ControllerUi {
                 }
             }
             Nav::Right if !themed => {
+                // Past Options: the achievements column, when the page shows one.
+                let ach = crate::ui::achievements::for_game(st, id);
+                let last = if details::achievements_focusable(ach.as_ref()) {
+                    details::ACHIEVEMENTS
+                } else {
+                    details::BUTTONS - 1
+                };
                 if let Some(d) = &mut self.details {
-                    d.focus = (d.focus + 1).min(details::BUTTONS - 1);
+                    d.focus = (d.focus + 1).min(last);
                 }
             }
             Nav::Up | Nav::Down => {
@@ -601,8 +620,14 @@ impl ControllerUi {
             },
             1 => st.toggle_favorite(id),
             2 => self.open_viewer(st, id),
+            details::ACHIEVEMENTS => self.open_achievements(id),
             _ => self.open_game_options(st, id, now),
         }
+    }
+
+    /// The full list of `id`'s achievements, over the page it was opened from.
+    fn open_achievements(&mut self, id: GameId) {
+        self.achievements = Some(achievements::AchievementList::new(id));
     }
 
     /// The artwork viewer for `id` (a note when the game has no artwork).
@@ -898,6 +923,7 @@ impl ControllerUi {
                     1 if fav => "Unfavourite",
                     1 => "Favourite",
                     2 => "Artwork",
+                    details::ACHIEVEMENTS => "Achievements",
                     _ => "Options",
                 };
                 vec![
@@ -952,6 +978,7 @@ impl ControllerUi {
         let overlay_open = self.osk.is_some()
             || st.welcome.open
             || self.viewer.is_some()
+            || self.achievements.is_some()
             || !self.menus.is_empty()
             || self.overlay_shown()
             || switch_ask.is_some()
@@ -995,6 +1022,7 @@ impl ControllerUi {
                 animating |= v.draw(ui, screen, &look, &mut st.images);
             }
         }
+        animating |= self.draw_achievements(ui, st, &look, screen, dt);
         // An armed "Hide game" expires: clear its prompt then (and repaint at that moment).
         if let Some((_, t)) = self.hide_armed {
             let left = HIDE_CONFIRM_SECS - (now - t);
@@ -1029,7 +1057,12 @@ impl ControllerUi {
         {
             crate::ui::launching::answer_prompt(st, ask.kind, answer);
         }
-        if self.osk.is_none() && self.viewer.is_none() && self.menus.is_empty() && self.sys.menus.is_empty() {
+        if self.osk.is_none()
+            && self.viewer.is_none()
+            && self.achievements.is_none()
+            && self.menus.is_empty()
+            && self.sys.menus.is_empty()
+        {
             self.draw_status(ui.painter(), st, screen, &look, now);
         }
         animating |= self.draw_sys(ui.painter(), st, screen, &look, now, pointer);

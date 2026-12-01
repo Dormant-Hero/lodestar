@@ -994,3 +994,86 @@ fn an_unknown_element_is_a_leaf_to_the_tab_walker() {
     assert!(keys.contains(&"all".to_string()) && !keys.contains(&"gog".to_string()), "{keys:?}");
     assert!(!lists::theme_prompts_shoulders(&theme));
 }
+
+/// Alpha (id 1) with three achievements, one unlocked.
+fn achievements_setup() -> (tempfile::TempDir, AppState, ControllerUi) {
+    use crate::achievements::{Achievement, Progress, Service, State};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.set_controller_theme("Lodestar");
+    st.library.replace(vec![Game { installed: true, ..g(1, "Alpha") }, g(2, "Bravo")]);
+    let list: Vec<Achievement> = (0..3)
+        .map(|i| Achievement {
+            id: format!("A{i}"),
+            name: format!("A{i}"),
+            unlocked_at: (i == 0).then_some(5),
+            ..Default::default()
+        })
+        .collect();
+    let p = Progress {
+        service: Service::Steam,
+        unlocked: 1,
+        total: 3,
+        list,
+        page_url: None,
+        note: None,
+        synced: true,
+        probable: false,
+    };
+    st.achievements.set_state(1, State::Ready(Arc::new(p)));
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    (dir, st, ui)
+}
+
+#[test]
+fn the_game_menu_opens_the_achievement_list_and_b_comes_back() {
+    let (_dir, mut st, mut ui) = achievements_setup();
+    let entry = |ui: &ControllerUi, st: &AppState, id| {
+        ui.game_option_items(st, id).into_iter().find(|i| i.label == "Achievements").map(|i| (i.value, i.act))
+    };
+    assert_eq!(entry(&ui, &st, 2), None, "nothing known about Bravo: no line");
+    let (value, act) = entry(&ui, &st, 1).expect("Alpha has some");
+    assert_eq!(value.as_deref(), Some("1 of 3"));
+    ui.screen = Screen::Details;
+    ui.details = Some(details::DetailsState::new(1));
+    ui.details.as_mut().unwrap().focus = 3;
+    ui.menu_act(&mut st, act.unwrap(), 0.0);
+    assert!(ui.menus.is_empty() && ui.achievements.as_ref().is_some_and(|l| l.game == 1));
+    assert_eq!(ui.probe_where(), "Details/Achievements");
+    // The list takes the pad; B goes back to the page as it was.
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+    ui.handle_nav(&mut st, Nav::Down, screen, 0.0, (false, false));
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+    ui.handle_nav(&mut st, Nav::Back, screen, 0.0, (false, false));
+    assert!(ui.achievements.is_none());
+    assert_eq!((ui.screen, ui.details.as_ref().map(|d| d.focus)), (Screen::Details, Some(3)));
+}
+
+#[test]
+fn right_past_options_focuses_the_achievements_and_a_opens_them() {
+    let (_dir, mut st, mut ui) = achievements_setup();
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+    let a =
+        |ui: &ControllerUi, st: &AppState| ui.hints(st).into_iter().find(|h| h.button == Button::A).map(|h| h.label);
+    ui.screen = Screen::Details;
+    ui.details = Some(details::DetailsState::new(1));
+    for _ in 0..6 {
+        ui.handle_nav(&mut st, Nav::Right, screen, 0.0, (false, false));
+    }
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(details::ACHIEVEMENTS), "stops on the column");
+    assert_eq!(a(&ui, &st).as_deref(), Some("Achievements"));
+    ui.handle_nav(&mut st, Nav::Accept, screen, 0.0, (false, false));
+    assert!(ui.achievements.as_ref().is_some_and(|l| l.game == 1));
+    ui.handle_nav(&mut st, Nav::Back, screen, 0.0, (false, false));
+    assert!(ui.achievements.is_none());
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(details::ACHIEVEMENTS), "focus kept");
+    ui.handle_nav(&mut st, Nav::Left, screen, 0.0, (false, false));
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+    // A game without any: Options is the last stop.
+    ui.details = Some(details::DetailsState::new(2));
+    for _ in 0..6 {
+        ui.handle_nav(&mut st, Nav::Right, screen, 0.0, (false, false));
+    }
+    assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+}
