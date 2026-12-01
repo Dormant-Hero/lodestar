@@ -241,9 +241,14 @@ impl Library {
                 }
             }
             // Newest, most, biggest or best first in the normal direction.
-            SortBy::LastPlayed => sort_by_value(v, descending, |i| Some(Reverse(g[i].last_played.unwrap_or(0)))),
-            SortBy::Playtime => sort_by_value(v, descending, |i| Some(Reverse(g[i].playtime_secs))),
-            SortBy::PlayCount => sort_by_value(v, descending, |i| Some(Reverse(g[i].play_count))),
+            // Never-played games have no value for these three: last both ways.
+            SortBy::LastPlayed => sort_by_value(v, descending, |i| g[i].last_played.map(Reverse)),
+            SortBy::Playtime => {
+                sort_by_value(v, descending, |i| Some(g[i].playtime_secs).filter(|&s| s > 0).map(Reverse))
+            }
+            SortBy::PlayCount => {
+                sort_by_value(v, descending, |i| Some(g[i].play_count).filter(|&n| n > 0).map(Reverse))
+            }
             SortBy::Added => sort_by_value(v, descending, |i| Some(Reverse(g[i].added))),
             SortBy::Modified => sort_by_value(v, descending, |i| Some(Reverse(g[i].modified.unwrap_or(g[i].added)))),
             SortBy::ReleaseYear => sort_by_value(v, descending, |i| release_key(&g[i]).map(Reverse)),
@@ -944,6 +949,30 @@ mod tests {
         };
         assert_eq!(order(false), ["Rated five", "Score 95", "Score 70", "Rated two", "Unrated"]);
         assert_eq!(order(true), ["Rated two", "Score 70", "Score 95", "Rated five", "Unrated"]);
+    }
+
+    /// Games never played stay at the end of Last played, Play time and Play count, also when
+    /// the sort is reversed.
+    #[test]
+    fn never_played_games_stay_last() {
+        let (_db, mut l) = lib(&["Never A", "Old", "New", "Never B"]);
+        for g in l.games.clone() {
+            let (last, secs, count) = match g.name.as_str() {
+                "Old" => (Some(100), 60, 1),
+                "New" => (Some(200), 600, 3),
+                _ => (None, 0, 0),
+            };
+            l.update(g.id, |g| (g.last_played, g.playtime_secs, g.play_count) = (last, secs, count));
+        }
+        for by in [SortBy::LastPlayed, SortBy::Playtime, SortBy::PlayCount] {
+            let order = |desc: bool| {
+                let mut v: Vec<usize> = (0..l.games.len()).collect();
+                l.sort(&mut v, by, desc);
+                v.into_iter().map(|i| l.games[i].name.as_str()).collect::<Vec<_>>()
+            };
+            assert_eq!(order(false), ["New", "Old", "Never A", "Never B"], "{by:?}");
+            assert_eq!(order(true), ["Old", "New", "Never A", "Never B"], "{by:?} reversed");
+        }
     }
 
     /// Numbers in names sort by their value ("Crystal Sky 44" before "Crystal Sky 120").
