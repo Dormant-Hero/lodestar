@@ -937,6 +937,51 @@ mod tests {
 
     /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong
     /// value drops only itself.
+    /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
+    /// an older file (without the choice) shows everything, and ids this version doesn't know
+    /// load without a problem and change nothing.
+    #[test]
+    fn desktop_sidebar_choice_round_trip() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!text.contains("sidebar]") && !text.contains("hidden_sections"), "{text}");
+        let mut c = Config::default();
+        c.desktop.sidebar.set_entry("favorites", false);
+        c.desktop.sidebar.set_section("platform", false);
+        c.desktop.sidebar.set_section("tags", false);
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.desktop.sidebar, c.desktop.sidebar);
+        assert!(!back.desktop.sidebar.shows_entry("favorites") && !back.desktop.sidebar.shows_section("tags"));
+
+        let (old, problems) = Config::parse_lenient("[desktop]\nview = \"list\"\nshow_sidebar = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(old.desktop.sidebar.is_empty() && old.desktop.view == DesktopView::List);
+
+        let future = "[desktop]\nview = \"list\"\n[desktop.sidebar]\nhidden_sections = [\"badges\", \"tags\"]\n\
+                      hidden_entries = [\"all\", \"wishlist\"]\nsomething_new = 1\n";
+        let (f, problems) = Config::parse_lenient(future);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!f.desktop.sidebar.shows_section("tags") && f.desktop.sidebar.shows_section("platform"));
+        assert!(f.desktop.sidebar.shows_entry("all"), "All games always shows");
+        assert_eq!(f.desktop.view, DesktopView::List);
+    }
+
+    /// The choice's rules: All games and LIBRARY can't be hidden, setting twice keeps one id,
+    /// showing again leaves no trace.
+    #[test]
+    fn desktop_sidebar_choice_set() {
+        let mut s = SidebarChoice::default();
+        s.set_entry("all", false);
+        s.set_section("library", false);
+        assert!(s.is_empty());
+        s.set_section("genre", false);
+        s.set_section("genre", false);
+        assert_eq!(s.hidden_sections, ["genre"]);
+        s.set_section("genre", true);
+        assert!(s.is_empty());
+    }
+
     #[test]
     fn controller_categories_round_trip() {
         let text = toml::to_string_pretty(&Config::default()).unwrap();

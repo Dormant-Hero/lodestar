@@ -17,6 +17,7 @@ mod controller;
 mod games;
 mod general;
 mod metadata;
+mod sidebar;
 mod theme_options;
 
 pub(crate) use achievements::AchPage;

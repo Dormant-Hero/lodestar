@@ -2,6 +2,7 @@
 //! Tags / Genres / … / Developers / Publishers filters with counts (counts are cached per
 //! library generation, see `Counts`).
 //! Sections collapse; the selection and collapsed sections persist (DB kv `desktop.explorer`).
+//! The user can leave LIBRARY entries and whole sections out (`choice`).
 
 use super::{Action, DesktopUi, Facet, FilterValue, LibSel, Pal, SrcKey};
 use crate::app::AppState;
@@ -11,6 +12,7 @@ use egui::{Color32, Response, Sense, Ui, pos2, vec2};
 pub(super) mod nav;
 use nav::Entry;
 
+pub(super) mod choice;
 pub(super) mod colls;
 
 use crate::ui::platform_icons::{self, Shape};
@@ -23,22 +25,28 @@ impl DesktopUi {
         egui::ScrollArea::vertical().id_salt("ls_explorer_scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             colls::drag_ghost(ui.ctx(), st, &pal);
+            let shows = |st: &AppState, key: &str| st.config.desktop.sidebar.shows_section(key);
             if self.section(ui, "LIBRARY", "library", 0, &pal) {
                 self.library_rows(ui, st);
             }
-            self.collections_section(ui, st, &pal);
-            if !self.counts.sources.is_empty()
+            if shows(st, "collections") {
+                self.collections_section(ui, st, &pal);
+            }
+            if shows(st, "sources")
+                && !self.counts.sources.is_empty()
                 && self.section(ui, "SOURCES", "sources", self.counts.sources.len(), &pal)
             {
                 self.source_rows(ui, st);
             }
-            self.platforms_section(ui, st, &pal, multi_key(ui));
-            if self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
+            if shows(st, Facet::Platform.key()) {
+                self.platforms_section(ui, st, &pal, multi_key(ui));
+            }
+            if shows(st, "tags") && self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
                 self.tag_rows(ui, st);
             }
             for f in Facet::ALL {
                 // Platforms have their own section (with icons) above.
-                if !self.counts.shows(f) || f == Facet::Platform {
+                if !self.counts.shows(f) || f == Facet::Platform || !shows(st, f.key()) {
                     continue;
                 }
                 let n = self.counts.facets[f.index()].len();
@@ -68,23 +76,11 @@ impl DesktopUi {
     }
 
     /// LIBRARY: All games, Installed, Not installed (and under it, Not in your Steam library),
-    /// Favourites, Recently played, Hidden.
+    /// Favourites, Recently played, Hidden; the ones the user didn't take out.
     fn library_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
         let no_extra = self.no_extra_filters();
-        let c = &self.counts;
-        let mut lib_rows = vec![(LibSel::All, "All games", c.all), (LibSel::Installed, "Installed", c.installed)];
-        if c.not_installed > 0 {
-            lib_rows.push((LibSel::NotInstalled, "Not installed", c.not_installed));
-        }
-        if c.not_in_steam_library > 0 {
-            lib_rows.push((LibSel::NotInSteamLibrary, "Not in your Steam library", c.not_in_steam_library));
-        }
-        lib_rows.push((LibSel::Favorites, "Favourites", c.favorites));
-        lib_rows.push((LibSel::Recent, "Recently played", c.recent));
-        if c.hidden > 0 {
-            lib_rows.push((LibSel::Hidden, "Hidden", c.hidden));
-        }
+        let lib_rows = choice::lib_rows(&self.counts, &st.config.desktop.sidebar);
         let mut clicked_lib = None;
         let mut art_for: Option<(LibSel, &str)> = None;
         for (sel, label, n) in lib_rows {
