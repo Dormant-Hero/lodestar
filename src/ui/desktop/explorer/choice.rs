@@ -259,4 +259,29 @@ mod tests {
         assert!(!st.config.desktop.sidebar.shows_entry("favorites"));
         assert_eq!(ui.lib_sel, LibSel::All);
     }
+
+    /// "Ctrl+click to pick several" shows only while a section that can pick several is
+    /// there: not under All games alone, nor under COLLECTIONS (one collection at a time).
+    #[test]
+    fn the_multi_pick_hint_needs_a_section_to_pick_in() {
+        const HINT: &str = "Ctrl+click to pick several";
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = full_state(dir.path());
+        let mut ui = DesktopUi::new();
+        let has_hint = |ui: &mut DesktopUi, st: &mut AppState| drawn(ui, st).iter().any(|(t, _)| t == HINT);
+        assert!(has_hint(&mut ui, &mut st));
+        for (key, _) in sections() {
+            st.config.desktop.sidebar.set_section(key, false);
+        }
+        assert!(!has_hint(&mut ui, &mut st), "LIBRARY alone");
+        st.config.desktop.sidebar.set_section("collections", true);
+        assert!(!has_hint(&mut ui, &mut st), "COLLECTIONS picks one");
+        for (key, _) in sections().filter(|(k, _)| *k != "collections") {
+            st.config.desktop.sidebar = SidebarChoice::default();
+            for (other, _) in sections().filter(|(k, _)| k != &key) {
+                st.config.desktop.sidebar.set_section(other, false);
+            }
+            assert!(has_hint(&mut ui, &mut st), "{key} alone");
+        }
+    }
 }

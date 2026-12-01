@@ -26,29 +26,37 @@ impl DesktopUi {
             ui.spacing_mut().item_spacing.y = 1.0;
             colls::drag_ghost(ui.ctx(), st, &pal);
             let shows = |st: &AppState, key: &str| st.config.desktop.sidebar.shows_section(key);
+            // Is a section shown whose rows Ctrl+click can pick several of (all but LIBRARY
+            // and COLLECTIONS)?
+            let mut multi_pick = false;
             if self.section(ui, "LIBRARY", "library", 0, &pal) {
                 self.library_rows(ui, st);
             }
             if shows(st, "collections") {
                 self.collections_section(ui, st, &pal);
             }
-            if shows(st, "sources")
-                && !self.counts.sources.is_empty()
-                && self.section(ui, "SOURCES", "sources", self.counts.sources.len(), &pal)
-            {
-                self.source_rows(ui, st);
+            if shows(st, "sources") && !self.counts.sources.is_empty() {
+                multi_pick = true;
+                if self.section(ui, "SOURCES", "sources", self.counts.sources.len(), &pal) {
+                    self.source_rows(ui, st);
+                }
             }
             if shows(st, Facet::Platform.key()) {
+                multi_pick |= !self.counts.facets[Facet::Platform.index()].is_empty();
                 self.platforms_section(ui, st, &pal, multi_key(ui));
             }
-            if shows(st, "tags") && self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
-                self.tag_rows(ui, st);
+            if shows(st, "tags") {
+                multi_pick = true;
+                if self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
+                    self.tag_rows(ui, st);
+                }
             }
             for f in Facet::ALL {
                 // Platforms have their own section (with icons) above.
                 if !self.counts.shows(f) || f == Facet::Platform || !shows(st, f.key()) {
                     continue;
                 }
+                multi_pick = true;
                 let n = self.counts.facets[f.index()].len();
                 if self.section(ui, f.title(), f.key(), n, &pal) {
                     self.facet_rows(ui, st, f);
@@ -63,14 +71,16 @@ impl DesktopUi {
                     }
                 });
             }
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.label(
-                    egui::RichText::new("Ctrl+click to pick several")
-                        .size(11.0)
-                        .color(super::super::widgets::with_alpha(pal.dim, 150)),
-                );
-            });
+            if multi_pick {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        egui::RichText::new("Ctrl+click to pick several")
+                            .size(11.0)
+                            .color(super::super::widgets::with_alpha(pal.dim, 150)),
+                    );
+                });
+            }
             ui.add_space(4.0);
         });
     }
