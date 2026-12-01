@@ -24,6 +24,8 @@ pub(crate) mod walk;
 mod installed_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod vita_tests;
 
 use walk::Candidate;
 
@@ -76,15 +78,16 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
     out
 }
 
-/// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out:
-/// (what is launched, its serial), for `--emulation-report`'s examples. Hashes no ROM.
+/// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out
+/// (a game with its update merged in is a game): (what is launched, its serial), for
+/// `--emulation-report`'s examples. Hashes no ROM.
 pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
     let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
     let root = roots::configured("report", &folder);
     let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
-    w.out.into_iter().filter(|c| c.role.is_none()).map(|c| (c.rom, c.probe.serial)).collect()
+    w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)).map(|c| (c.rom, c.probe.serial)).collect()
 }
 
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
@@ -264,10 +267,11 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 g.files.push(a.rom.clone());
                 g.files.extend(a.files);
             }
-            // A PS4 game with its update merged in (the usual way PS4 dumps are kept) carries the
-            // update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
-            None if merged_ps4_game(&a) => {
-                log::info!("emulation: {} is a PS4 game with its update merged in", a.rom.display());
+            // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
+            // and how a Vita game folder is copied out of a Vita with its update installed)
+            // carries the update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
+            None if merged_game(&a) => {
+                log::info!("emulation: {} is a {} game with its update merged in", a.rom.display(), a.platform.name);
                 let mut g = a;
                 g.role = None;
                 g.probe.role = None;
@@ -279,12 +283,13 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     games
 }
 
-/// A PS4 folder marked as an update ("gp") that is a whole game: its eboot.bin and game data
-/// (not a lone patch folder whose name says so: "CUSA00900-UPDATE", "CUSA03173 Update",
-/// "CUSA03173-UPDATE-1.09", "Game [Patch]"). The word anywhere in the name, not only as an
-/// "-update" ending; a name that also says "merged" is the merged game.
-fn merged_ps4_game(a: &Candidate) -> bool {
-    if a.platform.id != "sony_playstation4" || a.role != Some(Role::Update) || !a.folder_game {
+/// A PS4 or PS Vita folder marked as an update ("gp") that is a whole game: its eboot.bin and
+/// game data (not a lone patch folder whose name says so: "CUSA00900-UPDATE", "CUSA03173 Update",
+/// "CUSA03173-UPDATE-1.09", "Game [Patch]"; the walker never enters a Vita's `ux0/patch`, where
+/// patches are named by title id only). The word anywhere in the name, not only as an "-update"
+/// ending; a name that also says "merged" is the merged game.
+fn merged_game(a: &Candidate) -> bool {
+    if !matches!(a.platform.id, "sony_playstation4" | "sony_vita") || a.role != Some(Role::Update) || !a.folder_game {
         return false;
     }
     let name = a.rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
