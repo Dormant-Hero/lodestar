@@ -66,6 +66,8 @@ struct ListKey {
     sort: Option<SortBy>,
     descending: bool,
     search: String,
+    /// Opened from a home row: in the row's order (see `refresh_list`).
+    home_order: bool,
 }
 
 struct ThemePreview {
@@ -313,6 +315,10 @@ impl ControllerUi {
     // ------------------------------------------------------------------ navigation
 
     fn go(&mut self, screen: Screen, now: f64) {
+        if screen != Screen::Details {
+            // Back from a game opened on the home page: its list takes the chosen sort again.
+            self.home.details_from_home = false;
+        }
         if self.screen != screen {
             self.screen = screen;
             self.transition = now;

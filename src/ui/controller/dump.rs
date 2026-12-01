@@ -16,9 +16,10 @@ impl ControllerUi {
         let _ = writeln!(out, "category: {}", coll.map_or("none", |c| c.name.as_str()));
         let _ = writeln!(
             out,
-            "sort: {} {}",
+            "sort: {} {}{}",
             self.sort.map_or("Default", SortBy::label),
-            if self.descending { "reversed" } else { "normal" }
+            if self.descending { "reversed" } else { "normal" },
+            if self.list_key.as_ref().is_some_and(|k| k.home_order) { " (list in the home row's order)" } else { "" }
         );
         let _ = writeln!(out, "search: {:?}", self.search.trim());
         let _ = writeln!(out, "selected: {} of {}", self.game_sel, self.list.len());

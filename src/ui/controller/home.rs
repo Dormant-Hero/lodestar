@@ -394,6 +394,7 @@ impl ControllerUi {
         self.search.clear();
         self.list_key = None;
         self.remembered.insert(key, id);
+        self.home.details_from_home = true;
         self.refresh_list(&st.library);
         if let Some(p) = self.list_ids.iter().position(|&g| g == id) {
             self.game_sel = p;
@@ -832,6 +833,28 @@ mod tests {
         nav(&mut ui, &mut st, &[Nav::Back]);
         assert_eq!(ui.screen, Screen::Home);
         assert_eq!(ui.home_game(&st).map(|g| g.id), Some(2));
+    }
+
+    /// A game opened from a home row steps (LB / RB) through the row's covers in the row's
+    /// order, whatever sort the games lists use; the lists themselves keep that sort.
+    #[test]
+    fn details_from_home_step_in_the_rows_order() {
+        let (_d, mut st, mut ui) = setup();
+        ui.sort = Some(crate::config::SortBy::Name);
+        ui.descending = true;
+        // Continue Playing: Alpha, Bravo, Charlie (last played first). Open Alpha.
+        let row: Vec<GameId> = ui.home.rows[ui.home.row].1.iter().map(|&i| st.library.games[i].id).collect();
+        nav(&mut ui, &mut st, &[Nav::Accept]);
+        assert_eq!(ui.screen, Screen::Details);
+        assert_eq!(ui.list_ids[..row.len()], row[..], "the row's order, not Name reversed");
+        assert_eq!(ui.sel_id(), Some(row[0]));
+        // Back home and into All games: the chosen sort again.
+        nav(&mut ui, &mut st, &[Nav::Back]);
+        assert!(!ui.home.details_from_home);
+        nav(&mut ui, &mut st, &[Nav::Left, Nav::Down, Nav::Accept]);
+        assert_eq!(ui.screen, Screen::Games);
+        let names: Vec<&str> = ui.list.iter().map(|&i| st.library.games[i].name.as_str()).collect();
+        assert_eq!(names, ["Echo", "Delta", "Charlie", "Bravo", "Alpha"]);
     }
 
     #[test]

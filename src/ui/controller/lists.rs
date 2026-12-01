@@ -224,12 +224,18 @@ impl ControllerUi {
             self.list_key = None;
             return;
         };
+        // A game opened from a home row: the list keeps the row's order (the collection's
+        // own), so LB / RB on its page go to the next cover of the row, not to the next game of
+        // a sort the home page doesn't show.
+        let home_order = self.home.details_from_home;
+        let (sort, descending) = if home_order { (None, false) } else { (self.sort, self.descending) };
         let key = ListKey {
-            generation: lib.view_generation(self.sort.unwrap_or_default()),
+            generation: lib.view_generation(sort.unwrap_or_default()),
             coll: self.colls[ci].collection.key(),
-            sort: self.sort,
-            descending: self.descending,
+            sort,
+            descending,
             search: self.search.trim().to_string(),
+            home_order,
         };
         if self.list_key.as_ref() == Some(&key) {
             return;
@@ -241,9 +247,9 @@ impl ControllerUi {
         if !key.search.is_empty() {
             crate::search::retain_matches(&key.search, &mut list, |i| lib.games[i].display_name());
         }
-        if let Some(s) = self.sort {
-            lib.sort(&mut list, s, self.descending);
-        } else if self.descending {
+        if let Some(s) = sort {
+            lib.sort(&mut list, s, descending);
+        } else if descending {
             list.reverse();
         }
         // A new search query starts on its closest match; a new sort, a reversed one or a
@@ -252,7 +258,10 @@ impl ControllerUi {
             same_coll && !key.search.is_empty() && self.list_key.as_ref().is_some_and(|k| k.search != key.search);
         let reordered = same_coll
             && self.list_key.as_ref().is_some_and(|k| {
-                k.sort != key.sort || k.descending != key.descending || (!k.search.is_empty() && key.search.is_empty())
+                k.home_order == key.home_order
+                    && (k.sort != key.sort
+                        || k.descending != key.descending
+                        || (!k.search.is_empty() && key.search.is_empty()))
             });
         let sel = if new_query {
             lib.best_match(&key.search, &list).unwrap_or(0)
