@@ -1,8 +1,8 @@
 //! Controller-mode list of every achievement of a game (the game menu's "Achievements"): icon,
 //! name, description, when it was unlocked or "Locked", and how rare it is. LB / RB (or ← / →)
 //! pick All / Unlocked / Locked, Y changes the order (unlock date, rarity, name), LT / RT page
-//! through a long list, A shows what a hidden achievement is (and hides it again), B goes back
-//! to where it was opened.
+//! through a long list (the keyboard's Home / End go to its ends), A shows what a hidden
+//! achievement is (and hides it again), B goes back to where it was opened.
 //!
 //! It reads the game's achievements as the game page does (`ui::achievements::for_game`), which
 //! asks only when no fresh answer is there or on its way. So opening it from the grid's game
@@ -179,6 +179,8 @@ pub struct AchievementList {
     page: usize,
     /// Hidden achievements the player asked to see (ids), for as long as the list is open.
     revealed: HashSet<String>,
+    /// Keyboard Home / End held this frame (see [`AchievementList::hold_ends`]).
+    ends: (bool, bool),
 }
 
 impl AchievementList {
@@ -195,7 +197,14 @@ impl AchievementList {
             scroll_init: false,
             page: 6,
             revealed: HashSet::new(),
+            ends: (false, false),
         }
+    }
+
+    /// Keyboard Home / End are held this frame. They come as the same presses as LT / RT
+    /// (a page up / down); with them held, those go to the first / last row instead.
+    pub fn hold_ends(&mut self, (home, end): (bool, bool)) {
+        self.ends = (home, end);
     }
 
     /// The game's answer this frame: a new list replaces the old one, keeping the selected
@@ -285,6 +294,8 @@ impl AchievementList {
             Nav::Back | Nav::Menu | Nav::Guide => return false,
             Nav::Up => self.move_sel(-1),
             Nav::Down => self.move_sel(1),
+            Nav::JumpUp if self.ends.0 => self.sel = 0,
+            Nav::JumpDown if self.ends.1 => self.sel = self.rows.len().saturating_sub(1),
             Nav::JumpUp => self.move_sel(-(self.page.max(1) as isize)),
             Nav::JumpDown => self.move_sel(self.page.max(1) as isize),
             Nav::Left => self.set_filter(Filter::ALL[f.saturating_sub(1)]),
@@ -871,6 +882,24 @@ mod tests {
         l.nav(Nav::JumpDown);
         assert_eq!(l.sel, 2, "a page down stops at the end");
         assert!(!l.nav(Nav::Back), "B closes");
+    }
+
+    #[test]
+    fn home_and_end_go_to_the_first_and_last_row() {
+        let list: Vec<Achievement> = (1..=40).map(|i| a(&format!("A{i}"), None, None, false)).collect();
+        let mut l = open(list);
+        l.page = 6;
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 6, "RT: a page");
+        l.hold_ends((false, true));
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 39, "End: the last row");
+        l.hold_ends((true, false));
+        l.nav(Nav::JumpUp);
+        assert_eq!(l.sel, 0, "Home: the first row");
+        l.hold_ends((false, false));
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 6);
     }
 
     #[test]

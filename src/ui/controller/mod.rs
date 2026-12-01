@@ -953,6 +953,9 @@ impl ControllerUi {
         let screen = ui.max_rect();
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0)));
         let kb = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        if let Some(l) = &mut self.achievements {
+            l.hold_ends(ui.input(|i| (i.keys_down.contains(&egui::Key::Home), i.keys_down.contains(&egui::Key::End))));
+        }
         self.frame_start(ui, st, !navs.is_empty(), now);
         for &nav in navs {
             log::debug!("controller nav {nav:?} on {:?}", self.screen);
