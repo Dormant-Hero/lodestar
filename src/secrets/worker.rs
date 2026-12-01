@@ -29,6 +29,8 @@ struct Worker {
     in_keyring: Option<BTreeSet<String>>,
     /// Secrets config.toml still holds that aren't in the store yet.
     to_move: BTreeMap<String, String>,
+    /// The names config.toml says the keyring holds.
+    recorded: BTreeSet<String>,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     reports: Sender<Report>,
@@ -45,6 +47,7 @@ pub(super) fn run(start: Start, jobs: &Receiver<Job>, reports: &Sender<Report>) 
         values: None,
         in_keyring: None,
         to_move: start.from_config,
+        recorded: start.recorded,
         said: Cell::new(None),
         reports: reports.clone(),
         wake: start.wake,
@@ -98,6 +101,9 @@ impl Worker {
 
     fn send(&self, mut r: Report) {
         r.place = Some(self.place());
+        if self.keyring().is_some() {
+            r.in_keyring.clone_from(&self.in_keyring);
+        }
         // A keyring that stopped answering is said once (leaving it locked was the user's own
         // answer).
         if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
@@ -201,7 +207,11 @@ impl Worker {
     fn read_keyring(&mut self) -> Result<BTreeMap<String, String>, Fallback> {
         let Some(k) = self.keyring() else { return Ok(BTreeMap::new()) };
         if k.locked().map_err(|e| failed("asking whether it is locked", &e))? {
-            let needed = !self.to_move.is_empty() || self.file.exists() || k.has_items().unwrap_or(true);
+            // What config.toml remembers counts too: a locked keyring may hide its items.
+            let needed = !self.recorded.is_empty()
+                || !self.to_move.is_empty()
+                || self.file.exists()
+                || k.has_items().unwrap_or(true);
             if !needed {
                 self.in_keyring = Some(BTreeSet::new());
                 return Ok(BTreeMap::new());

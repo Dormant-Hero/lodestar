@@ -63,6 +63,7 @@ impl AppState {
             config_dir: self.paths.config_dir.clone(),
             application: application(),
             from_config: self.config.secrets_in_file.values().clone(),
+            recorded: self.config.keys_in_keyring.clone(),
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.secrets.scan_when_ready = scan;
@@ -124,15 +125,14 @@ impl AppState {
                 self.queue_metadata();
             }
         }
-        if !r.moved.is_empty() {
-            for name in &r.moved {
-                self.config.secrets_in_file.moved(name);
-            }
+        if self.note_keys_kept(&r.moved, r.in_keyring) {
             let file = self.paths.config_file();
             match self.config.save(&file) {
                 Ok(()) => {
-                    log::info!("moved {} key(s) out of {}", r.moved.len(), file.display());
-                    scrub_backup(&file, &r.moved);
+                    if !r.moved.is_empty() {
+                        log::info!("moved {} key(s) out of {}", r.moved.len(), file.display());
+                        scrub_backup(&file, &r.moved);
+                    }
                 }
                 Err(e) => self.notify_error(format!("Couldn't save settings: {e:#}")),
             }
@@ -168,16 +168,15 @@ impl AppState {
         let Some(k) = self.secrets.keeper.take() else { return };
         let (finished, reports) = k.finish(QUIT_WAIT);
         let mut moved = vec![];
+        let mut changed = false;
         for r in reports {
             if let Some(held) = r.holds {
                 self.secrets.held = held;
             }
+            changed |= self.note_keys_kept(&r.moved, r.in_keyring);
             moved.extend(r.moved);
         }
-        if !moved.is_empty() {
-            for name in &moved {
-                self.config.secrets_in_file.moved(name);
-            }
+        if changed {
             let file = self.paths.config_file();
             match self.config.save(&file) {
                 Ok(()) => scrub_backup(&file, &moved),
@@ -195,6 +194,20 @@ impl AppState {
             Ok(()) => log::info!("{} key(s) not stored yet wait in the keys file for the next start", left.len()),
             Err(e) => log::warn!("{} key(s) couldn't be kept: {e:#}", left.len()),
         }
+    }
+
+    /// Note in the settings what the keeper says it keeps: keys that left config.toml, and the
+    /// names in the keyring. True when the settings changed (to be saved).
+    fn note_keys_kept(&mut self, moved: &[String], in_keyring: Option<std::collections::BTreeSet<String>>) -> bool {
+        for name in moved {
+            self.config.secrets_in_file.moved(name);
+        }
+        let names = in_keyring.filter(|n| *n != self.config.keys_in_keyring);
+        let renamed = names.is_some();
+        if let Some(n) = names {
+            self.config.keys_in_keyring = n;
+        }
+        !moved.is_empty() || renamed
     }
 
     /// Keys the settings hold that neither the store nor config.toml has.
@@ -263,6 +276,7 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         config_dir: paths.config_dir.clone(),
         application: application(),
         from_config: Default::default(),
+        recorded: config.keys_in_keyring.clone(),
         wake: Box::new(|| {}),
     });
     // A locked keyring asks first; the user's answer may take a while.

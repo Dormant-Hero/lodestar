@@ -24,7 +24,7 @@ pub use service::Bus;
 
 use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -298,6 +298,9 @@ pub struct Report {
     pub holds: Option<BTreeMap<String, String>>,
     /// Secrets the store now holds that config.toml still had.
     pub moved: Vec<String>,
+    /// Lodestar's names in the keyring, when keys go there and it was read
+    /// (`Config::keys_in_keyring` keeps them).
+    pub in_keyring: Option<BTreeSet<String>>,
     /// Plain words about what didn't work, for the user.
     pub problems: Vec<String>,
     /// Something to tell the user once (a keyring that stopped answering).
@@ -312,6 +315,7 @@ impl std::fmt::Debug for Report {
             .field("loaded", &self.loaded)
             .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
+            .field("in_keyring", &self.in_keyring)
             .field("problems", &self.problems)
             .field("notice", &self.notice)
             .finish()
@@ -333,6 +337,8 @@ pub struct Start {
     pub application: String,
     /// Secrets config.toml still holds, to move.
     pub from_config: BTreeMap<String, String>,
+    /// The names config.toml says the keyring holds (`Config::keys_in_keyring`).
+    pub recorded: BTreeSet<String>,
     /// Called after each report (the app's repaint).
     pub wake: Box<dyn Fn() + Send>,
 }

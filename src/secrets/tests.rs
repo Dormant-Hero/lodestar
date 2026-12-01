@@ -184,6 +184,7 @@ fn file_keeper(config_dir: &Path, from_config: BTreeMap<String, String>) -> Keep
         config_dir: config_dir.to_path_buf(),
         application: "lodestar".into(),
         from_config,
+        recorded: Default::default(),
         wake: Box::new(|| {}),
     })
 }

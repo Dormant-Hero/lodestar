@@ -432,6 +432,11 @@ pub struct Config {
     /// configs from before it existed never show the step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub welcome_pending: bool,
+    /// The names of the keys Lodestar keeps in the desktop's keyring, never the keys themselves.
+    /// A locked keyring may hide its items, so this is what says to ask to unlock it at start
+    /// (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_in_keyring: std::collections::BTreeSet<String>,
     /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
     /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
     /// them, so a key is never lost on the way.
@@ -787,6 +792,7 @@ impl Default for Config {
             check_updates: true,
             skipped_update: None,
             welcome_pending: false,
+            keys_in_keyring: Default::default(),
             secrets_in_file: Default::default(),
         }
     }

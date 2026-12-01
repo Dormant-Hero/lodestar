@@ -46,6 +46,8 @@ struct Shared {
     create_prompts: u32,
     /// Prompts are never answered (the user is still looking at them).
     hang_prompts: bool,
+    /// Searching finds nothing while locked (as a closed KDE Wallet may).
+    hide_when_locked: bool,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -114,6 +116,9 @@ struct Collection(State);
 impl Collection {
     fn search_items(&self, attributes: HashMap<String, String>) -> Vec<OwnedObjectPath> {
         let s = self.0.lock();
+        if s.locked && s.hide_when_locked {
+            return vec![];
+        }
         s.items
             .iter()
             .filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v)))
@@ -302,6 +307,7 @@ fn keeper(mock: &Mock, config_dir: &Path, from_config: BTreeMap<String, String>)
         config_dir: config_dir.to_path_buf(),
         application: "lodestar".into(),
         from_config,
+        recorded: Default::default(),
         wake: Box::new(|| {}),
     })
 }
@@ -351,6 +357,7 @@ fn no_keyring_on_the_bus_means_the_private_file() {
         config_dir: dir.path().to_path_buf(),
         application: "lodestar".into(),
         from_config: map(&[("steam-web-api-key", "TESTKEY123")]),
+        recorded: Default::default(),
         wake: Box::new(|| {}),
     });
     let r = next(&k);
@@ -606,4 +613,34 @@ fn quitting_keeps_a_key_still_on_its_way() {
     assert!(st.poll_until(Duration::from_secs(20), back));
     assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY-quit");
     assert!(!keys.exists());
+}
+
+/// config.toml remembers which keys are in the keyring (names only), so a keyring that hides
+/// its items while locked (as KDE Wallet may when closed) is still unlocked at start to read
+/// them. An older Lodestar ignores the list.
+#[test]
+fn the_names_in_the_keyring_are_remembered_for_a_keyring_that_hides_them() {
+    let Some(mock) = Mock::start(Shared { hide_when_locked: true, accept_unlock: true, ..Default::default() }) else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-hidden".into());
+    st.save_config();
+    let names = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_in_keyring == names));
+    let config = st.paths.config_file();
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains("keys_in_keyring") && !text.contains("TESTKEY"), "{text}");
+    // The next session: the keyring is locked and shows nothing; the list gets it unlocked.
+    mock.state.lock().locked = true;
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load(&config);
+    st.start_secrets(Some(mock.bus()), false);
+    let back =
+        |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-hidden");
+    assert!(st.poll_until(Duration::from_secs(20), back));
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
 }
