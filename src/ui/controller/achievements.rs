@@ -84,8 +84,9 @@ impl Order {
 }
 
 /// Indices into `list` of the achievements `filter` keeps, in `order`. Ties keep the game's own
-/// order. Names sort by what the list shows, so a hidden achievement still locked sorts as
-/// "Hidden achievement" and its place gives nothing away.
+/// order. Names sort by what the list shows, numbers by their value ("Level 9" before "Level
+/// 10"), so a hidden achievement still locked sorts as "Hidden achievement" and its place gives
+/// nothing away.
 pub fn rows(list: &[Achievement], filter: Filter, order: Order) -> Vec<usize> {
     let mut v: Vec<usize> = (0..list.len()).filter(|&i| filter.keeps(&list[i])).collect();
     match order {
@@ -96,7 +97,10 @@ pub fn rows(list: &[Achievement], filter: Filter, order: Order) -> Vec<usize> {
             let (ra, rb) = (list[a].rarity, list[b].rarity);
             ra.is_none().cmp(&rb.is_none()).then_with(|| ra.unwrap_or(0.0).total_cmp(&rb.unwrap_or(0.0)))
         }),
-        Order::Name => v.sort_by_cached_key(|&i| ach::shown_name(&list[i]).to_lowercase()),
+        Order::Name => {
+            let names: Vec<String> = list.iter().map(|a| ach::shown_name(a).to_lowercase()).collect();
+            v.sort_by(|&a, &b| crate::model::natural_cmp(&names[a], &names[b]));
+        }
     }
     v
 }
@@ -785,6 +789,12 @@ mod tests {
         // Unlocked, it shows (and sorts by) its real name.
         l[5].unlocked_at = Some(1);
         assert_eq!(rows(&l, Filter::All, Order::Name)[0], 5);
+        // Numbers by their value.
+        let n: Vec<Achievement> = ["Level 10", "level 9", "Level 100", "Level 9b"]
+            .into_iter()
+            .map(|name| a(name, Some(1), None, false))
+            .collect();
+        assert_eq!(names(&n, &rows(&n, Filter::All, Order::Name)), ["level 9", "Level 9b", "Level 10", "Level 100"]);
     }
 
     #[test]
