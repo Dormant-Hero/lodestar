@@ -349,3 +349,22 @@ fn a_runtime_that_says_nothing_is_stopped() {
     assert_eq!(holds_launcher(&p, Duration::from_millis(200)), None);
     assert!(t.elapsed() < Duration::from_secs(5));
 }
+
+/// The launcher's versions are where it keeps them: an AppImage's in its own home folder (its
+/// runtime sets HOME), a plain program's in the usual one, also with a `.home` beside it.
+#[test]
+fn a_plain_launcher_keeps_its_versions_in_the_usual_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let usual = home.join(".local/share/shadPS4QtLauncher");
+    let bin = home.join("bin/shadPS4QtLauncher");
+    std::fs::create_dir_all(home.join("bin/shadPS4QtLauncher.home")).unwrap();
+    assert_eq!(data_dir(&emulator(InstallKind::Binary { path: bin }), home), usual);
+    let ai = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    let side = home.join("Applications/shadPS4QtLauncher-qt.AppImage.home");
+    std::fs::create_dir_all(&side).unwrap();
+    assert_eq!(
+        data_dir(&emulator(InstallKind::AppImage { path: ai }), home),
+        side.join(".local/share/shadPS4QtLauncher")
+    );
+}
