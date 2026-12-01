@@ -104,11 +104,30 @@ fn local_file(target: &str, host: &Host) -> Option<PathBuf> {
 }
 
 /// The program an "Open a file" target or file link points at, to run instead of handing it to
-/// xdg-open. None: a document, folder or web link, which opens with its usual app. An error for
-/// a program that isn't allowed to run yet (a download without the executable bit).
-pub(super) fn program_behind(target: &str, host: &Host) -> anyhow::Result<Option<String>> {
+/// xdg-open. None: a document, folder or web link, which opens with its usual app. A Windows
+/// program counts only when it can run with Proton (a known prefix and Proton build); otherwise
+/// the desktop opens it as before, with a note. An error for a program that isn't allowed to
+/// run yet (a download without the executable bit).
+pub(super) fn program_behind(
+    target: &str,
+    vars: &ActionVars,
+    host: &Host,
+    notes: &mut Vec<String>,
+) -> anyhow::Result<Option<String>> {
     let Some(path) = local_file(target, host) else { return Ok(None) };
     match crate::addgame::program_at(&path) {
+        Some((crate::addgame::ProgramKind::Windows, _)) => {
+            let program = path.to_string_lossy().into_owned();
+            if windows_action_spec(&program, &[], None, vars, host, &mut vec![]).is_some() {
+                return Ok(Some(program));
+            }
+            notes.push(
+                "This is a Windows program, but no Wine prefix or Proton build is known for this game, \
+                 so it opens with the desktop's usual app for it."
+                    .into(),
+            );
+            Ok(None)
+        }
         Some((_, true)) => Ok(Some(path.to_string_lossy().into_owned())),
         Some((_, false)) => {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -127,8 +146,9 @@ pub fn opens_a_program(game: &Game, a: &GameAction) -> bool {
     if !matches!(a.kind, ActionKind::File | ActionKind::Url) {
         return false;
     }
-    let target = ActionVars::of(game).expand(a.path.trim(), &mut vec![]);
-    local_file(&target, host()).is_some_and(|p| matches!(crate::addgame::program_at(&p), Some((_, true))))
+    let vars = ActionVars::of(game);
+    let target = vars.expand(a.path.trim(), &mut vec![]);
+    program_behind(&target, &vars, host(), &mut vec![]).is_ok_and(|p| p.is_some())
 }
 
 /// A user-defined action: Command (program + shell-like args, the game's launch options applied
@@ -162,8 +182,11 @@ pub(super) fn resolve_user_action(
     }
     // "Open a file", or a link to a local file, that points at a program runs it as a Program
     // action would: handed to xdg-open, desktops such as KDE refuse to start programs.
+    let mut behind_notes = vec![];
     let behind = match a.kind {
-        ActionKind::File | ActionKind::Url => program_behind(&path, host).map_err(|e| anyhow!("{label}: {e}"))?,
+        ActionKind::File | ActionKind::Url => {
+            program_behind(&path, &vars, host, &mut behind_notes).map_err(|e| anyhow!("{label}: {e}"))?
+        }
         _ => None,
     };
     let runs_behind = behind.is_some();
@@ -226,6 +249,7 @@ pub(super) fn resolve_user_action(
             r
         }
     };
+    r.notes.extend(behind_notes);
     if !missing.is_empty() {
         r.notes.push(format!("Not known for this game, left empty: {}", missing.join(", ")));
     }

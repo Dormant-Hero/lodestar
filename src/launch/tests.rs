@@ -1293,6 +1293,32 @@ fn a_launch_link_to_a_windows_program_uses_the_games_prefix() {
 }
 
 #[test]
+fn a_windows_program_with_no_proton_known_is_still_opened() {
+    let t = tempfile::tempdir().unwrap();
+    // A hand-added game: no Wine prefix of its own, and the program isn't inside one.
+    let exe = t.path().join("Win Game/Game.exe");
+    crate::test_support::write_file(&exe, b"MZ\x90\0");
+    let link = format!("file://{}", exe.to_string_lossy().replace(' ', "%20"));
+    let h = host(SteamCmd::Native);
+    let mut g = game(Some(cmd("/opt/game/run", &[])), None);
+    let says_why = |r: &Resolved| r.notes.iter().any(|n| n.contains("no Wine prefix or Proton build is known"));
+    for a in [file_action(&exe), GameAction { play: true, ..action(ActionKind::Url, &link, "") }] {
+        g.edits.actions = vec![a.clone()];
+        let r = resolve_with(&g, &h).unwrap();
+        assert_eq!((r.program.as_str(), r.kind), ("xdg-open", ResolvedKind::OpenUrl));
+        assert!(says_why(&r), "{:?}", r.notes);
+        assert!(!r.notes.iter().any(|n| n.contains("runs it instead")), "{:?}", r.notes);
+        assert!(!opens_a_program(&g, &a), "no hint that Lodestar runs it");
+    }
+    // The game's own launch as such a link.
+    g.edits.actions.clear();
+    g.launch = Some(LaunchSpec::Url(link));
+    let r = resolve_with(&g, &h).unwrap();
+    assert_eq!((r.program.as_str(), r.kind), ("xdg-open", ResolvedKind::OpenUrl));
+    assert!(says_why(&r), "{:?}", r.notes);
+}
+
+#[test]
 fn the_action_editor_is_told_which_files_are_programs() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("My Game");

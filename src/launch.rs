@@ -282,13 +282,17 @@ fn resolve_game(
             // A launch that is a link to a program runs it, as a Program launch would (xdg-open
             // wouldn't), with the game's Wine prefix and Proton for a Windows program.
             let mut link_notes = vec![];
+            let vars = ActionVars::of(game);
             let linked = match spec {
-                Some(LaunchSpec::Url(url)) if !custom => program_behind(url, host)?.map(|program| {
-                    link_notes.push(str_s("This link points at a program: Lodestar runs it instead of opening it."));
-                    let cwd = Path::new(&program).parent().map(Path::to_path_buf);
-                    windows_action_spec(&program, &[], None, &ActionVars::of(game), host, &mut link_notes)
-                        .unwrap_or(LaunchSpec::Command { program, args: vec![], cwd, env: vec![] })
-                }),
+                Some(LaunchSpec::Url(url)) if !custom => {
+                    program_behind(url, &vars, host, &mut link_notes)?.map(|program| {
+                        link_notes
+                            .push(str_s("This link points at a program: Lodestar runs it instead of opening it."));
+                        let cwd = Path::new(&program).parent().map(Path::to_path_buf);
+                        windows_action_spec(&program, &[], None, &vars, host, &mut link_notes)
+                            .unwrap_or(LaunchSpec::Command { program, args: vec![], cwd, env: vec![] })
+                    })
+                }
                 _ => None,
             };
             let mut r =
