@@ -204,10 +204,11 @@ impl App {
         }
         log::info!("startup: {} games loaded in {:?}", st.library.games.len(), t0.elapsed());
         let scripted = opts.screenshot.is_some();
+        let controller = ControllerUi::new().with_saved_sort(&st.config.controller);
         App {
             st,
             desktop: DesktopUi::new(),
-            controller: ControllerUi::new(),
+            controller,
             opts,
             frames: 0,
             screenshot_requested: false,

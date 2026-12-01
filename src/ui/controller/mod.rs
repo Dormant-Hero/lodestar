@@ -151,6 +151,15 @@ const HIDE_CONFIRM_SECS: f64 = 3.0;
 /// character, so its key (`tag:\u{1}hidden`) can't collide with one.
 const HIDDEN_TAG: &str = "\u{1}hidden";
 
+impl ControllerUi {
+    /// The sort saved by the last session (`ControllerConfig::sort`).
+    pub(crate) fn with_saved_sort(mut self, c: &crate::config::ControllerConfig) -> Self {
+        self.sort = c.sort;
+        self.descending = c.sort_descending;
+        self
+    }
+}
+
 impl Default for ControllerUi {
     fn default() -> Self {
         ControllerUi::new()

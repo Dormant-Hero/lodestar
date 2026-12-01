@@ -1147,3 +1147,20 @@ fn right_past_options_focuses_the_achievements_and_a_opens_them() {
     }
     assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
 }
+
+/// The controller's Sort by and Reverse order are saved and come back at the next launch.
+#[test]
+fn the_sort_is_remembered_between_launches() {
+    use crate::config::SortBy;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetSort(Some(SortBy::Playtime)), 0.0);
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    ui.menu_act(&mut st, Act::ToggleDescending, 0.0);
+    let saved = crate::config::Config::load(&st.paths.config_file());
+    assert_eq!((saved.controller.sort, saved.controller.sort_descending), (Some(SortBy::Playtime), true));
+    let next = ControllerUi::new().with_saved_sort(&saved.controller);
+    assert_eq!(next.sort_label(), "Play time, reversed");
+}
