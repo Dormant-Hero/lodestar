@@ -315,6 +315,22 @@ fn a_vita_dlc_archive_goes_with_its_game() {
     assert_eq!(games[0].emu.as_ref().unwrap().files, [dlc]);
 }
 
+/// An update archive next to its game's, named like neither an update nor a patch (its
+/// param.sfo says "gp"): it goes with the game, as an update folder does.
+#[test]
+fn a_vita_update_archive_goes_with_its_game() {
+    let m = Machine::new();
+    let game = m.roms.join("Amagami.vpk");
+    vita_archive(&game, &[("", "gd")]);
+    let update = m.roms.join("Amagami v1.03.vpk");
+    vita_archive(&update, &[("", "gp")]);
+    let games = m.scan();
+    assert_eq!(games.len(), 1, "{:?}", games.iter().map(|g| &g.name).collect::<Vec<_>>());
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!((e.rom.as_path(), e.category.as_deref()), (game.as_path(), Some("gd")));
+    assert_eq!(e.files, [update]);
+}
+
 /// The library, as `merge_scan` leaves it after each scan.
 fn merged(db: &mut crate::db::Db, games: &[ScannedGame]) -> Vec<crate::model::Game> {
     db.merge_scan(games, &[Source::Emulator]).unwrap();

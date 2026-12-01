@@ -282,8 +282,14 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
         }
         "zip" | "vpk" => {
             if let Some(v) = vita_archive_probe(path) {
-                // DLC goes with its game; Vita3K installs it into ux0/addcont and starts nothing.
-                p.role = (v.category.as_deref() == Some("ac")).then_some(Role::Dlc);
+                // DLC and updates go with their game; Vita3K installs them into ux0/addcont and
+                // ux0/patch and starts nothing. An update with no game of its own may be the
+                // game with its update merged in (see `merged_game`).
+                p.role = match v.category.as_deref() {
+                    Some("ac") => Some(Role::Dlc),
+                    Some("gp") => Some(Role::Update),
+                    _ => None,
+                };
                 (p.serial, p.title, p.category) = (v.serial, v.title, v.category);
             } else if ext == "zip"
                 && let Some((crc, inner)) = zip_crc(&f, size)

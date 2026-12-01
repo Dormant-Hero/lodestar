@@ -311,9 +311,14 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
 /// game data (not a lone patch folder whose name says so: "CUSA00900-UPDATE", "CUSA03173 Update",
 /// "CUSA03173-UPDATE-1.09", "Game [Patch]"; the walker never enters a Vita's `ux0/patch`, where
 /// patches are named by title id only). The word anywhere in the name, not only as an "-update"
-/// ending; a name that also says "merged" is the merged game.
+/// ending; a name that also says "merged" is the merged game. A PS Vita .vpk / .zip marked as an
+/// update counts too: with no game of its own it may well be the game.
 fn merged_game(a: &Candidate) -> bool {
-    if !matches!(a.platform.id, "sony_playstation4" | "sony_vita") || a.role != Some(Role::Update) || !a.folder_game {
+    let vita_archive = a.platform.id == "sony_vita" && a.probe.category.as_deref() == Some("gp");
+    if !matches!(a.platform.id, "sony_playstation4" | "sony_vita")
+        || a.role != Some(Role::Update)
+        || !(a.folder_game || vita_archive)
+    {
         return false;
     }
     let name = a.rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
