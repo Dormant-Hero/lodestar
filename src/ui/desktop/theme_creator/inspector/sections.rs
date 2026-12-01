@@ -10,7 +10,7 @@ use super::super::widgets::{heading, note};
 use super::super::{Banner, CreatorDlg};
 use super::controls::{Edit, Panel};
 use super::{layers, row, search, units};
-use crate::theme::ThemeFile;
+use crate::theme::{FontScale, ThemeFile};
 use egui::{Id, RichText, Ui};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -67,10 +67,15 @@ fn table_of(file: &ThemeFile) -> Table {
     }
 }
 
-/// A theme with nothing set, as a table: what each key of the theme's own shows unset.
+/// A theme with nothing set, as a table: what each key of the theme's own shows unset. The
+/// desktop window's text sizes, unset, are Lodestar's own.
 fn defaults() -> &'static Table {
     static DEFAULTS: OnceLock<Table> = OnceLock::new();
-    DEFAULTS.get_or_init(|| table_of(&ThemeFile::default()))
+    DEFAULTS.get_or_init(|| {
+        let mut file = ThemeFile::default();
+        file.desktop.font_scale = Some(FontScale::default());
+        table_of(&file)
+    })
 }
 
 /// The table at the dotted path `at` of `t` (`t` itself for an empty path).

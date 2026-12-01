@@ -24,6 +24,12 @@ fn doc() -> Doc {
 
 /// The keys the open section `path` draws with a control that can change them.
 fn drawn(doc: &Doc, path: &str) -> Vec<String> {
+    draw_section(doc, path).0
+}
+
+/// The open section `path` with every table unfolded: the keys it draws with a control that
+/// can change them, and every text it paints.
+fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
     let open = open_at(path).expect("a section");
     let file = table_of(&doc.file);
     let empty = Table::new();
@@ -35,7 +41,7 @@ fn drawn(doc: &Doc, path: &str) -> Vec<String> {
     let (fonts, values, groups) = (vec!["regular".to_string()], HashMap::new(), HashMap::new());
     let (mut bind, mut pick) = (None, None);
     let mut keys = vec![];
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let out = ctx.run_ui(Default::default(), |ui| {
         let mut p = Panel {
             pal: &pal,
             palette: &palette,
@@ -68,7 +74,15 @@ fn drawn(doc: &Doc, path: &str) -> Vec<String> {
         row::section(ui, &mut p, &open.title, open.rows, &shown, &base);
         keys = p.drawn;
     });
-    keys
+    let texts = out
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    (keys, texts)
 }
 
 /// A key at or under `key` that `rows` describe and values for it the model reads, other than
@@ -267,4 +281,13 @@ fn the_desktop_windows_settings_say_when_another_theme_is_on_the_desktop() {
     }
     assert_eq!(not_shown("palette", "Lodestar Ambient"), None);
     assert_eq!(not_shown("desktop_extra", "Lodestar Ambient"), None);
+}
+
+#[test]
+fn unset_text_sizes_show_the_sizes_the_window_uses() {
+    let (_, texts) = draw_section(&doc(), "desktop");
+    let at = texts.iter().position(|t| t == "Text sizes").expect("the text sizes");
+    let shown = |label: &str| texts[at..].iter().skip_while(|t| *t != label).nth(1).cloned().unwrap_or_default();
+    let sizes = ["Normal", "Small", "Large", "Larger", "Largest"].map(shown);
+    assert_eq!(sizes, ["1.000", "0.82143", "1.07143", "1.42857", "1.85714"]);
 }
