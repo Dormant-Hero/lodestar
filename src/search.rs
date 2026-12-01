@@ -1,15 +1,18 @@
 //! Fuzzy matching for the search box. No allocations on the hot path beyond lowercasing.
 
+use crate::names::{fold_char, folded};
+
 /// Score `query` against `text`; `None` = no match. Higher is better.
 /// Prefers: exact > prefix > word-prefix > substring > in-order subsequence (with bonuses for
-/// matches at word starts and consecutive runs). Case-insensitive.
+/// matches at word starts and consecutive runs). Ignores case and accents ("okami" finds
+/// "Ōkami", "pokémon" finds "Pokemon").
 pub fn score(query: &str, text: &str) -> Option<i32> {
-    let q: Vec<char> = query.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).collect();
+    let q: Vec<char> = folded(query).filter(|c| !c.is_whitespace()).collect();
     if q.is_empty() {
         return Some(0);
     }
-    let t_lower = text.to_lowercase();
-    let q_str: String = query.trim().to_lowercase();
+    let t_lower: String = folded(text).collect();
+    let q_str: String = folded(query.trim()).collect();
     if t_lower == q_str {
         return Some(10_000);
     }
@@ -29,6 +32,11 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
     let mut starts: Vec<bool> = Vec::with_capacity(text.len());
     let mut prev: Option<char> = None;
     for c in text.chars() {
+        let mut lower = fold_char(c).peekable();
+        if lower.peek().is_none() {
+            // A separate accent mark: part of the letter before it.
+            continue;
+        }
         let word_start = match prev {
             None => true,
             Some(p) => {
@@ -37,7 +45,7 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
                     || (c.is_uppercase() && p.is_lowercase())
             }
         };
-        for (k, l) in c.to_lowercase().enumerate() {
+        for (k, l) in lower.enumerate() {
             t.push(l);
             starts.push(word_start && k == 0);
         }
@@ -94,5 +102,14 @@ mod tests {
         assert!(score("mr", "Metaphor: ReFantazio").is_some());
         assert!(score("cape", "Old School RuneScape").is_some()); // substring
         assert!(score("İs", "İstanbul Stories").is_some()); // lowercase expands to two chars
+    }
+
+    #[test]
+    fn accents_dont_matter() {
+        assert!(score("okami", "Ōkami HD").is_some());
+        assert!(score("pokemon", "Pokémon Légendes: Arceus").is_some());
+        assert!(score("pokémon", "Pokemon Snap").is_some());
+        assert!(score("ok", "O\u{304}kami").is_some(), "a separate accent mark");
+        assert_eq!(score("élan vital", "Élan Vital"), Some(10_000), "still an exact match");
     }
 }
