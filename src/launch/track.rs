@@ -753,7 +753,8 @@ enum Ask {
 /// makes some emulators (RetroArch) quit at once without saving their settings. With
 /// [`Ask::All`] the rest are asked too, still once each.
 fn term_wave(e: &mut Entry, procs: &[ProcInfo], ask: Ask) {
-    let targets = term_targets(e, procs, Myself::now(), ask);
+    let helper = |pid: i32| is_helper(Path::new("/proc"), pid);
+    let targets = term_targets(e, procs, Myself::now(), ask, &helper);
     for &(pid, _) in &targets {
         // SAFETY: kill(2) on the game's own processes, just read from /proc.
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -765,19 +766,37 @@ fn term_wave(e: &mut Entry, procs: &[ProcInfo], ask: Ask) {
 }
 
 /// The processes `term_wave` signals now: the game's processes that haven't been asked before,
-/// with [`Ask::Leaves`] only those with no live child. Sorted by pid.
-fn term_targets(e: &Entry, procs: &[ProcInfo], my: Myself, ask: Ask) -> Vec<(i32, u64)> {
+/// with [`Ask::Leaves`] only those with no live child. Helpers the game needs while it quits
+/// (`helper`, see [`HELPERS`]) wait until no other process of the game that runs nothing
+/// itself is left. Sorted by pid.
+fn term_targets(e: &Entry, procs: &[ProcInfo], my: Myself, ask: Ask, helper: &dyn Fn(i32) -> bool) -> Vec<(i32, u64)> {
     let (_, pids) = stop_targets(e, procs, my);
     let parents: HashSet<i32> = procs.iter().filter(|p| !p.zombie).map(|p| p.ppid).collect();
-    let mut out: Vec<(i32, u64)> = procs
+    let game: Vec<&ProcInfo> = procs.iter().filter(|p| !p.zombie && pids.binary_search(&p.pid).is_ok()).collect();
+    let mut helpers: HashMap<i32, bool> = HashMap::new();
+    let mut serves = |pid: i32| *helpers.entry(pid).or_insert_with(|| helper(pid));
+    let game_runs = game.iter().any(|p| !parents.contains(&p.pid) && !serves(p.pid));
+    let mut out: Vec<(i32, u64)> = game
         .iter()
-        .filter(|p| !p.zombie && pids.binary_search(&p.pid).is_ok())
         .filter(|p| ask == Ask::All || !parents.contains(&p.pid))
+        .filter(|p| !e.termed.contains(&(p.pid, p.start)))
+        .filter(|p| !game_runs || !serves(p.pid))
         .map(|p| (p.pid, p.start))
-        .filter(|k| !e.termed.contains(k))
         .collect();
     out.sort_unstable();
     out
+}
+
+/// Programs that serve the game rather than being it: a display server (gamescope and its
+/// Xwayland), a Flatpak's D-Bus proxy and its bubblewrap. Asked together with the game, they
+/// can go first and take the game down before it has saved (a game loses its X server), so
+/// they are asked once the game has gone. They still get SIGKILL with the rest at the end.
+const HELPERS: &[&str] = &["Xwayland", "gamescope", "xdg-dbus-proxy", "bwrap"];
+
+/// `pid` under `proc_root` runs one of [`HELPERS`] (by its command name).
+fn is_helper(proc_root: &Path, pid: i32) -> bool {
+    std::fs::read_to_string(proc_root.join(pid.to_string()).join("comm"))
+        .is_ok_and(|c| HELPERS.contains(&c.trim_end_matches('\n')))
 }
 
 /// Lodestar's own pid, process group and session (never signalled).
@@ -1788,6 +1807,7 @@ mod tests {
     fn stop_asks_the_game_first_and_what_runs_it_once_it_has_gone() {
         let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
         let k = |pid: i32| (pid, pid as u64 * 10);
+        let none = |_: i32| false;
         // Steam's RetroArch: its runtime's wrappers, its script, RetroArch; plus a helper the
         // game left running on its own.
         let mut e = adopted_entry(1, adopt_msg(Mode::Session, &[k(FAKE + 10), k(FAKE + 14)], 60), Instant::now());
@@ -1803,21 +1823,60 @@ mod tests {
             zombie,
             p(FAKE + 99, 1, FAKE + 99, FAKE + 98),
         ];
-        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 13), k(FAKE + 14)]);
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &none), vec![k(FAKE + 13), k(FAKE + 14)]);
         // Each is asked once: a scan while RetroArch saves its settings sends nothing more.
-        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves));
-        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves, &none));
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &none), vec![]);
         // RetroArch quit, its script stays: the script is asked next, then what ran it.
         procs.retain(|p| p.pid != FAKE + 13);
-        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 12)]);
-        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves));
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &none), vec![k(FAKE + 12)]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::Leaves, &none));
         procs.retain(|p| p.pid != FAKE + 12);
         // Only a zombie child left: pv-adverb counts as running nothing.
-        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves), vec![k(FAKE + 11)]);
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &none), vec![k(FAKE + 11)]);
         // Asking everyone left reaches what runs the game too, but still nobody twice.
-        assert_eq!(term_targets(&e, &procs, my, Ask::All), vec![k(FAKE + 10), k(FAKE + 11)]);
-        e.termed.extend(term_targets(&e, &procs, my, Ask::All));
-        assert_eq!(term_targets(&e, &procs, my, Ask::All), vec![]);
+        assert_eq!(term_targets(&e, &procs, my, Ask::All, &none), vec![k(FAKE + 10), k(FAKE + 11)]);
+        e.termed.extend(term_targets(&e, &procs, my, Ask::All, &none));
+        assert_eq!(term_targets(&e, &procs, my, Ask::All, &none), vec![]);
+    }
+
+    #[test]
+    fn display_and_d_bus_helpers_are_asked_once_the_game_has_gone() {
+        let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
+        let k = |pid: i32| (pid, pid as u64 * 10);
+        // gamescope with its Xwayland and the game; a Flatpak's D-Bus proxy under its bubblewrap.
+        let helpers = [FAKE + 10, FAKE + 11, FAKE + 20, FAKE + 21];
+        let helper = |pid: i32| helpers.contains(&pid);
+        let mut e = adopted_entry(1, adopt_msg(Mode::Session, &[k(FAKE + 10), k(FAKE + 20)], 60), Instant::now());
+        let mut procs = vec![
+            p(FAKE + 10, 1, FAKE + 10, FAKE + 10),         // gamescope
+            p(FAKE + 11, FAKE + 10, FAKE + 10, FAKE + 10), // Xwayland
+            p(FAKE + 12, FAKE + 10, FAKE + 10, FAKE + 10), // the game
+            p(FAKE + 20, 1, FAKE + 20, FAKE + 20),         // bwrap
+            p(FAKE + 21, FAKE + 20, FAKE + 20, FAKE + 20), // xdg-dbus-proxy
+        ];
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &helper), vec![k(FAKE + 12)]);
+        // Asking everyone (the game is slow to quit) still leaves them be.
+        assert_eq!(term_targets(&e, &procs, my, Ask::All, &helper), vec![k(FAKE + 12)]);
+        e.termed.insert(k(FAKE + 12));
+        assert_eq!(term_targets(&e, &procs, my, Ask::All, &helper), vec![]);
+        procs.retain(|p| p.pid != FAKE + 12);
+        assert_eq!(term_targets(&e, &procs, my, Ask::Leaves, &helper), vec![k(FAKE + 11), k(FAKE + 21)]);
+        // Without a game in between, a helper is asked like anything else.
+        let alone = vec![p(FAKE + 10, 1, FAKE + 10, FAKE + 10)];
+        let e = adopted_entry(2, adopt_msg(Mode::Session, &[k(FAKE + 10)], 60), Instant::now());
+        assert_eq!(term_targets(&e, &alone, my, Ask::Leaves, &helper), vec![k(FAKE + 10)]);
+    }
+
+    #[test]
+    fn helpers_are_known_by_their_command_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for (pid, comm) in [(1, "Xwayland\n"), (2, "xdg-dbus-proxy\n"), (3, "retroarch\n"), (4, "Xwaylandx\n")] {
+            std::fs::create_dir_all(dir.path().join(pid.to_string())).unwrap();
+            std::fs::write(dir.path().join(pid.to_string()).join("comm"), comm).unwrap();
+        }
+        let found: Vec<i32> = (1..=5).filter(|&pid| is_helper(dir.path(), pid)).collect();
+        assert_eq!(found, vec![1, 2]);
     }
 
     #[test]
