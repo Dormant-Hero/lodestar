@@ -420,6 +420,9 @@ enum VitaFinds {
     Yes,
     /// Find ROM folders automatically is off.
     AutoOff,
+    /// Automatic folders are off, and a ux0/app is among the user's own ROM folders (what
+    /// 0.18.4's hint said to add): the scan finds the games there, not by itself.
+    OwnFolder,
     /// Vita3K's installed games folder is switched off in Settings → Emulation.
     FolderOff,
 }
@@ -436,7 +439,7 @@ fn vita_finds(cfg: Option<&EmulationConfig>) -> VitaFinds {
         // ux0/app added as the user's own ROM folder (what 0.18.4's hint said to do) is scanned
         // with automatic folders off too.
         let own = cfg.rom_folders.values().any(|f| f.enabled && ux0_app(&f.path));
-        return if own { VitaFinds::Yes } else { VitaFinds::AutoOff };
+        return if own { VitaFinds::OwnFolder } else { VitaFinds::AutoOff };
     }
     let taken_over = |p: &Path| cfg.rom_folders.values().any(|f| f.enabled && f.path == p);
     if cfg.ignored_folders.iter().any(|p| ux0_app(p) && !taken_over(p)) {
@@ -455,6 +458,10 @@ fn vita_problem(e: &EmuRef, finds: VitaFinds) -> Option<String> {
         && e.serial.as_ref().is_some_and(|s| dir.as_deref() == Some(s.to_ascii_lowercase().as_str()));
     let then = match finds {
         VitaFinds::Yes => "then rescan the library: Lodestar finds Vita3K's installed games by itself.",
+        VitaFinds::OwnFolder => {
+            "then rescan the library: Lodestar finds them in the ux0/app folder you added to your \
+             ROM folders."
+        }
         VitaFinds::AutoOff => {
             "then switch on Find ROM folders automatically in Settings → Emulation and rescan the library: \
              Lodestar then finds Vita3K's installed games by itself."
