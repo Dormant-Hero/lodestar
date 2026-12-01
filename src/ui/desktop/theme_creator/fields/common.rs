@@ -472,7 +472,8 @@ pub static COMMON: &[Row] = &[
     .applies(Applies::BaseOnly)
     .ghost(Ghost::Absent("none")),
     Row::new("pos", "Position", Group::Place, Widget::Points2, "Where it sits: from the left, from the top.")
-        .unit(ACROSS_DOWN),
+        .unit(ACROSS_DOWN)
+        .applies(Applies::Placed),
     Row::new("size", "Size", Group::Place, Widget::Points2, "Its width and height (0 = from what it holds).")
         .unit(ACROSS_DOWN),
     Row::new(
@@ -482,8 +483,10 @@ pub static COMMON: &[Row] = &[
         Widget::Points2,
         "The point of the element that sits at its position, shares of its box.",
     )
-    .unit(SHARES),
-    Row::new("z", "Layer (z)", Group::Place, number(Limit::None, 0.1), "Higher is drawn in front."),
+    .unit(SHARES)
+    .applies(Applies::Placed),
+    Row::new("z", "Layer (z)", Group::Place, number(Limit::None, 0.1), "Higher is drawn in front.")
+        .applies(Applies::Placed),
     Row::new("visible", "Shown", Group::WhenItShows, Widget::Bool, "Unticked, it is never drawn."),
     Row::new("opacity", "Opacity", Group::Place, number(span(0.0, 1.0), 0.01), "0 is invisible, 1 solid.")
         .unit(Unit::Fraction)

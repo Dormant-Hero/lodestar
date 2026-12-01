@@ -3,6 +3,7 @@ use crate::theme::limits::Range;
 use crate::theme::notes::NoteKind;
 use crate::theme::*;
 
+mod applies;
 mod arms;
 mod measure;
 mod model;

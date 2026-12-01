@@ -393,6 +393,8 @@ pub enum Applies {
     InBox,
     /// Only for an element inside a stack.
     InStack,
+    /// Only where the element places itself: not inside a stack, which places it.
+    Placed,
     /// Only in the desktop window's parts.
     DesktopView,
     /// Only on the theme itself, not in a variant, screen shape or console look.
@@ -401,6 +403,102 @@ pub enum Applies {
     While(&'static str, Test),
     /// Lodestar writes it; the panel shows it with the reason and never changes it.
     ReadOnly(&'static str),
+}
+
+/// What holds the element being edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Parent {
+    /// The view itself: it places itself on the screen.
+    Screen,
+    Stack,
+    /// A box or a scroll box.
+    Box,
+    /// A list's item: it is drawn over each item.
+    Item,
+}
+
+/// Where the element being edited sits, and which layer is being edited.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub parent: Parent,
+    /// In one of the desktop window's parts.
+    pub desktop: bool,
+    /// Edits go to the theme itself, not a variant, screen shape or console look.
+    pub base: bool,
+}
+
+/// Whether a row does something where the element sits.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict {
+    Applies,
+    /// It does nothing here whatever its value: the panel leaves it out (search finds it,
+    /// with the reason).
+    Absent(String),
+    /// It does nothing now, or can't be changed here: drawn greyed, with the reason.
+    Greyed(String),
+}
+
+impl Row {
+    /// Whether the row does something for an element at `place`. `rows` are the element's
+    /// rows, `set` its table as the file holds it and `defaults` its kind's defaults, for a
+    /// row that depends on another key's value.
+    pub fn verdict(&self, place: Place, rows: &[&Row], set: &toml::Table, defaults: &toml::Table) -> Verdict {
+        let absent = |why: &str| Verdict::Absent(why.to_string());
+        match self.applies {
+            Applies::Always => Verdict::Applies,
+            Applies::InBox if place.parent != Parent::Box => absent("takes effect when this sits in a box"),
+            Applies::InStack if place.parent != Parent::Stack => absent("takes effect when this sits in a stack"),
+            Applies::Placed if place.parent == Parent::Stack => absent("the stack it sits in places it"),
+            Applies::DesktopView if !place.desktop => absent("takes effect in the desktop window's parts"),
+            Applies::BaseOnly if !place.base => Verdict::Greyed("only the theme itself names its elements".to_string()),
+            Applies::ReadOnly(why) => Verdict::Greyed(why.to_string()),
+            Applies::While(key, test) => {
+                let value = set.get(key).or_else(|| defaults.get(key));
+                if test.passes(value) {
+                    return Verdict::Applies;
+                }
+                let sibling = rows.iter().find(|r| r.path == key);
+                let label = sibling.map_or(key, |r| r.label);
+                Verdict::Greyed(match test {
+                    Test::Set => format!("Only used when {label} is set"),
+                    Test::OneOf(words) => format!("Only used when {label} is {}", said(sibling, words)),
+                    Test::NoneOf(words) => format!("Not used when {label} is {}", said(sibling, words)),
+                })
+            }
+            Applies::InBox | Applies::InStack | Applies::Placed | Applies::DesktopView | Applies::BaseOnly => {
+                Verdict::Applies
+            }
+        }
+    }
+}
+
+impl Test {
+    fn passes(self, value: Option<&toml::Value>) -> bool {
+        let word = |v: &toml::Value| match v {
+            toml::Value::String(s) => s.clone(),
+            v => v.to_string(),
+        };
+        match self {
+            Test::Set => value.is_some_and(|v| v.as_str() != Some("")),
+            Test::OneOf(words) => value.is_some_and(|v| words.contains(&word(v).as_str())),
+            Test::NoneOf(words) => !value.is_some_and(|v| words.contains(&word(v).as_str())),
+        }
+    }
+}
+
+/// `words` as the sibling's control says them: "“On a curve” or “Wheel, down”", "off".
+fn said(sibling: Option<&&Row>, words: &[&str]) -> String {
+    let on_screen = |w: &str| match sibling.map(|r| &r.widget) {
+        Some(Widget::Choice(c)) => c.iter().find(|(v, _)| *v == w).map_or(w, |(_, l)| *l).to_string(),
+        Some(Widget::Bool) if w == "true" => "on".to_string(),
+        Some(Widget::Bool) if w == "false" => "off".to_string(),
+        _ => w.to_string(),
+    };
+    let all: Vec<String> = words.iter().map(|w| format!("“{}”", on_screen(w))).collect();
+    match all.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => all.concat(),
+    }
 }
 
 /// A test on a sibling key's value, as the file writes it.

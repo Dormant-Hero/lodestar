@@ -106,7 +106,7 @@ fn theme_with(element: toml::Table, desktop: Option<toml::Value>) -> toml::Table
 }
 
 /// Boxes, scroll boxes and Lodestar's controls are drawn only in the desktop window's parts.
-fn desktop_only(kind: &str) -> bool {
+pub(super) fn desktop_only(kind: &str) -> bool {
     !crate::theme::allow::allowed(ViewKind::Games.into(), kind)
 }
 
