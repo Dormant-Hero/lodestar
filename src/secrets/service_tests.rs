@@ -644,3 +644,25 @@ fn the_names_in_the_keyring_are_remembered_for_a_keyring_that_hides_them() {
     assert!(st.poll_until(Duration::from_secs(20), back));
     assert_eq!(mock.state.lock().unlock_prompts, 1);
 }
+
+/// A keys file that isn't valid next to a keyring that works: the notice says that changed keys
+/// go to the keyring (not that they are lost at closing), and the file's trouble is logged once,
+/// not once per key moved.
+#[test]
+fn a_broken_keys_file_next_to_a_working_keyring_is_said_once() {
+    super::tests::secrets_log();
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    std::fs::write(&keys.path, "[keys]\nromm-token = \"x\n").unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123"), ("romm-password", "TESTKEY-pass")]));
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.moved.len(), 2, "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("line 2 of") && problem.contains("kept in your desktop's keyring"), "{problem}");
+    assert!(!problem.contains("until Lodestar closes"), "{problem}");
+    let at = keys.path.display().to_string();
+    let lines: Vec<String> = super::tests::secrets_log().lock().iter().filter(|l| l.contains(&at)).cloned().collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}

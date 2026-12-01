@@ -247,7 +247,7 @@ const NEVER_LOGGED: &str = "TESTKEY-never-logged";
 
 /// What the secrets code and the app (its notices) logged during this test run, and any line
 /// from elsewhere that carries a value the log tests use.
-fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
+pub(super) fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
     static LINES: std::sync::OnceLock<parking_lot::Mutex<Vec<String>>> = std::sync::OnceLock::new();
     struct Capture;
     impl log::Log for Capture {

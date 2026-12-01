@@ -12,7 +12,7 @@ use super::file::KeysFile;
 use super::service::{self, Answer, Bus, Keyring};
 use super::{Fallback, Job, Place, Report, Start, is_ours, label, said};
 use crossbeam_channel::{Receiver, Sender};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Worker {
@@ -33,6 +33,8 @@ struct Worker {
     recorded: BTreeSet<String>,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
+    /// The last trouble with the keys file that was logged (each said once).
+    file_trouble: RefCell<Option<String>>,
     reports: Sender<Report>,
     wake: Box<dyn Fn() + Send>,
 }
@@ -49,6 +51,7 @@ pub(super) fn run(start: Start, jobs: &Receiver<Job>, reports: &Sender<Report>) 
         to_move: start.from_config,
         recorded: start.recorded,
         said: Cell::new(None),
+        file_trouble: RefCell::new(None),
         reports: reports.clone(),
         wake: start.wake,
     };
@@ -159,7 +162,8 @@ impl Worker {
             match self.file.read_all() {
                 Ok(v) => v,
                 Err(e) => {
-                    problems.push(unreadable(&e));
+                    problems.push(unreadable(&e, from_keyring.is_some()));
+                    *self.file_trouble.borrow_mut() = Some(format!("{e:#}"));
                     if from_keyring.is_none() {
                         // Nothing written over a file the user may still mend.
                         self.values = None;
@@ -273,12 +277,17 @@ impl Worker {
         self.file.put(name, value)
     }
 
-    /// A key the keyring has now leaves the keys file (which goes once it is empty).
+    /// A key the keyring has now leaves the keys file (which goes once it is empty). A file that
+    /// can't be read fails the same way for every key: logged once.
     fn forget_in_file(&self, name: &str) {
         if self.file.exists()
             && let Err(e) = self.file.delete(name)
         {
-            log::warn!("keys file: {e:#}");
+            let e = format!("{e:#}");
+            if self.file_trouble.borrow().as_ref() != Some(&e) {
+                log::warn!("keys file: {e}");
+                *self.file_trouble.borrow_mut() = Some(e);
+            }
         }
     }
 
@@ -358,13 +367,22 @@ fn failed(what: &str, e: &anyhow::Error) -> Fallback {
 const NOT_ANSWERING: &str = "Your desktop's keyring didn't respond, so Lodestar keeps its keys in a private file for \
                              now. They move to the keyring on a later start";
 
-/// The keys file couldn't be read: where it went wrong (never what the file says there).
-fn unreadable(e: &anyhow::Error) -> String {
+/// The keys file couldn't be read: where it went wrong (never what the file says there). Keys
+/// changed meanwhile go to the keyring when it is used (`to_keyring`); without it they can't be
+/// kept.
+fn unreadable(e: &anyhow::Error, to_keyring: bool) -> String {
     log::warn!("reading the keys file: {e:#}");
-    format!(
-        "Lodestar couldn't read its keys file: {e:#}. Until it is fixed, keys you change are used only until \
-         Lodestar closes"
-    )
+    if to_keyring {
+        format!(
+            "Lodestar couldn't read its keys file: {e:#}. The keys in it can't be used until it is fixed; keys you \
+             change are kept in your desktop's keyring"
+        )
+    } else {
+        format!(
+            "Lodestar couldn't read its keys file: {e:#}. Until it is fixed, keys you change are used only until \
+             Lodestar closes"
+        )
+    }
 }
 
 fn stays_in_config(name: &str, e: &anyhow::Error) -> String {
