@@ -437,6 +437,13 @@ impl Keeper {
     }
 }
 
+/// Copies a crash left in the settings folder `config_dir`: temporary files of config.toml, its
+/// backup and the keys file that were written but never renamed. They are private, but may
+/// hold keys.
+pub fn remove_leftovers(config_dir: &Path) {
+    crate::fsutil::remove_stale_temp_files(config_dir, &["config.toml", "config.toml.bak", file::FILE_NAME]);
+}
+
 /// Put `keys` in the keys file of `config_dir` (quitting before the store took them); the next
 /// start moves them into the keyring.
 pub fn keep_for_later(config_dir: &Path, keys: &BTreeMap<String, String>) -> anyhow::Result<()> {

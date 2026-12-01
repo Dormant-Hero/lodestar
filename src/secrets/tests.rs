@@ -477,3 +477,20 @@ fn a_handed_over_keys_file_takes_no_more_changes() {
     assert!(f.delete("romm-token").is_err());
     assert_eq!(KeysFile::in_dir(dir.path()).read_all().unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
 }
+
+/// A temporary copy of config.toml or the keys file that a crash left behind (written, never
+/// renamed) goes at the next start.
+#[test]
+fn copies_a_crash_left_behind_go_at_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let dir = st.paths.config_dir.clone();
+    let left = [".config.toml.4194305.0.tmp", ".secrets.toml.4194305.2.tmp", ".config.toml.bak.4194305.1.tmp"];
+    for f in left {
+        crate::test_support::write_file(&dir.join(f), "steam-web-api-key = \"TESTKEY123\"\n");
+    }
+    st.start_secrets(None, false);
+    for f in left {
+        assert!(!dir.join(f).exists(), "{f}");
+    }
+}

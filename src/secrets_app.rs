@@ -60,6 +60,7 @@ impl AppState {
         }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
         scrub_backup(&self.paths.config_file(), &fields);
+        secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
             bus,

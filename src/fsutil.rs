@@ -62,6 +62,31 @@ fn temp_path(dir: &Path, dest: &Path) -> PathBuf {
     dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()))
 }
 
+/// Remove the temporary files that writes of `names` in `dir` left behind when a process was
+/// cut off between writing and renaming (a crash, a power cut). Only those of processes that
+/// are gone: another running Lodestar may be writing one right now.
+pub fn remove_stale_temp_files(dir: &Path, names: &[&str]) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let file = e.file_name();
+        let Some(pid) = file.to_str().and_then(|f| names.iter().find_map(|n| temp_owner(f, n))) else { continue };
+        if pid != std::process::id()
+            && !Path::new(&format!("/proc/{pid}")).exists()
+            && let Err(err) = std::fs::remove_file(e.path())
+        {
+            log::warn!("couldn't remove {}: {err}", e.path().display());
+        }
+    }
+}
+
+/// The process that wrote `file`, when it is a temporary file of `name` (see `temp_path`).
+fn temp_owner(file: &str, name: &str) -> Option<u32> {
+    let rest = file.strip_prefix('.')?.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let (pid, n) = rest.split_once('.')?;
+    n.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +154,32 @@ mod tests {
         assert_eq!(got.len(), 4096);
         assert!(got.iter().all(|&b| b == got[0]), "one writer's bytes, whole");
         assert_eq!(entries(dir.path()), ["cover.png"]);
+    }
+
+    #[test]
+    fn leftovers_of_gone_processes_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let me = std::process::id();
+        // pid_max is at most 2^22: no process has this one.
+        let gone = 4_194_305;
+        for f in [
+            format!(".config.toml.{gone}.0.tmp"),
+            format!(".config.toml.bak.{gone}.3.tmp"),
+            format!(".config.toml.{me}.1.tmp"),
+            ".config.toml.1.0.tmp".into(),
+            format!(".other.toml.{gone}.0.tmp"),
+            "config.toml".into(),
+        ] {
+            std::fs::write(dir.path().join(f), "x").unwrap();
+        }
+        remove_stale_temp_files(dir.path(), &["config.toml", "config.toml.bak"]);
+        let mut want = vec![
+            ".config.toml.1.0.tmp".to_string(),
+            format!(".config.toml.{me}.1.tmp"),
+            format!(".other.toml.{gone}.0.tmp"),
+            "config.toml".into(),
+        ];
+        want.sort();
+        assert_eq!(entries(dir.path()), want);
     }
 }
