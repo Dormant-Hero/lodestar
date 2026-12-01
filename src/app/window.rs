@@ -94,6 +94,7 @@ impl App {
             crate::metadata::wikipedia::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         addons.refresh();
+        crate::launch::detached::trim_left_logs(paths.cache_dir.join("logs"));
         let mut st = AppState {
             addons,
             images: ImageCache::new(&ctx, paths.thumbs_dir()),
