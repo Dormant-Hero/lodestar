@@ -1057,3 +1057,19 @@ fn clearing_an_empty_search_keeps_the_filters() {
     assert_eq!((ui.coll_sel, ui.src_sel.len(), d.preset), (Some(7), 0, QuickPreset::All));
     assert!(!ui.filtered_besides_search(&d), "the collection alone isn't a filter to clear");
 }
+
+/// The status bar names the collection you are in: it has no chip, and the sidebar that
+/// highlights it may be hidden.
+#[test]
+fn the_status_bar_names_the_collection() {
+    let st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.count_text(ui.view.len()), format!("11 games · {} installed", ui.view_installed));
+    ui.coll_sel = Some(7);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.count_text(ui.view.len()), format!("10 of 11 games in Ten · {} installed", ui.view_installed));
+}

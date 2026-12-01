@@ -6,19 +6,24 @@ use crate::ui::widgets::{Icon, lazy_spinner, paint_icon};
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 
 impl DesktopUi {
+    /// "6 of 195 games in Weekend · 2 installed": the collection is named, as it has no chip
+    /// and the sidebar may be hidden.
+    pub(super) fn count_text(&self, n: usize) -> String {
+        let total = self.counts.all;
+        let place = self.collection_name().map(|c| format!(" in {c}")).unwrap_or_default();
+        if n == total || self.lib_sel == super::LibSel::Hidden {
+            format!("{n} game{}{place} · {} installed", if n == 1 { "" } else { "s" }, self.view_installed)
+        } else {
+            format!("{n} of {total} games{place} · {} installed", self.view_installed)
+        }
+    }
+
     pub(super) fn status_bar(&mut self, ui: &mut Ui, st: &mut AppState, view: &[usize]) {
         let pal = self.pal;
         ui.set_height(20.0);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let n = view.len();
-            let total = self.counts.all;
-            let text = if n == total || self.lib_sel == super::LibSel::Hidden {
-                format!("{n} game{} · {} installed", if n == 1 { "" } else { "s" }, self.view_installed)
-            } else {
-                format!("{n} of {total} games · {} installed", self.view_installed)
-            };
-            ui.label(RichText::new(text).size(12.0).color(pal.dim));
+            ui.label(RichText::new(self.count_text(view.len())).size(12.0).color(pal.dim));
             if self.multi.len() > 1 {
                 let r = ui.label(
                     RichText::new(format!("· {} selected", self.multi.len())).size(12.0).strong().color(pal.text),
