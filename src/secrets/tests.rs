@@ -49,6 +49,15 @@ fn every_secret_in_the_config_has_a_name_and_comes_back() {
 }
 
 #[test]
+fn debug_output_never_shows_a_key() {
+    let (mut c, _) = Config::parse_lenient(OLD_CONFIG);
+    c.addons.secrets.entry("foo".into()).or_default().insert("token".into(), "TESTKEY-addon".into());
+    let shown = format!("{c:?}");
+    assert!(!shown.contains("TESTKEY"), "{shown}");
+    assert!(shown.contains("steam-web-api-key") && shown.contains("token"), "names only: {shown}");
+}
+
+#[test]
 fn a_key_typed_meanwhile_is_not_overwritten() {
     let mut c = Config::default();
     c.metadata.steamgriddb_key = Some("typed".into());

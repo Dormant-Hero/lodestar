@@ -193,7 +193,8 @@ impl Default for ScanConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// `Debug` never shows the keys (`set_or_none`).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataConfig {
     /// Download missing covers/descriptions from the Steam store for Steam games (no key needed).
@@ -256,6 +257,30 @@ impl Default for MetadataConfig {
     }
 }
 
+impl std::fmt::Debug for MetadataConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MetadataConfig")
+            .field("steam_store", &self.steam_store)
+            .field("steamgriddb_key", &set_or_none(&self.steamgriddb_key))
+            .field("source_order", &self.source_order)
+            .field("sources_off", &self.sources_off)
+            .field("emu_source_order", &self.emu_source_order)
+            .field("emu_sources_off", &self.emu_sources_off)
+            .field("igdb_client_id", &set_or_none(&self.igdb_client_id))
+            .field("igdb_client_secret", &set_or_none(&self.igdb_client_secret))
+            .field("igdb_metadata", &self.igdb_metadata)
+            .field("wikipedia", &self.wikipedia)
+            .field("prefer_wikipedia", &self.prefer_wikipedia)
+            .field("thegamesdb_key", &set_or_none(&self.thegamesdb_key))
+            .finish()
+    }
+}
+
+/// How `Debug` shows a secret: whether it is set, never the value.
+fn set_or_none(v: &Option<String>) -> &'static str {
+    if secret(v).is_some() { "<set>" } else { "<none>" }
+}
+
 /// A trimmed, non-empty secret / id from the config.
 pub fn secret(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
@@ -297,8 +322,9 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     s
 }
 
-/// External add-ons: which are enabled and their settings (values as strings).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// External add-ons: which are enabled and their settings (values as strings). `Debug` shows
+/// the secret settings' names only.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddonsConfig {
     pub enabled: Vec<String>,
@@ -307,6 +333,18 @@ pub struct AddonsConfig {
     /// secrets (secrets.rs), never in config.toml (older versions kept them in `settings`).
     #[serde(skip)]
     pub secrets: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl std::fmt::Debug for AddonsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secrets: Vec<(&String, Vec<&String>)> =
+            self.secrets.iter().map(|(id, m)| (id, m.keys().collect())).collect();
+        f.debug_struct("AddonsConfig")
+            .field("enabled", &self.enabled)
+            .field("settings", &self.settings)
+            .field("secrets", &secrets)
+            .finish()
+    }
 }
 
 impl AddonsConfig {
@@ -478,23 +516,22 @@ impl AchievementsConfig {
 
 impl std::fmt::Debug for AchievementsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let set = |v: &Option<String>| if secret(v).is_some() { "<set>" } else { "<none>" };
         f.debug_struct("AchievementsConfig")
             .field("show", &self.show)
             .field("library_counts", &self.library_counts)
             .field("steam", &self.steam)
-            .field("steam_web_api_key", &set(&self.steam_web_api_key))
+            .field("steam_web_api_key", &set_or_none(&self.steam_web_api_key))
             .field("retroachievements", &self.retroachievements)
             .field("ra_username", &self.ra_username)
-            .field("ra_api_key", &set(&self.ra_api_key))
+            .field("ra_api_key", &set_or_none(&self.ra_api_key))
             .field("ra_ulid", &self.ra_ulid)
             .finish()
     }
 }
 
 /// A RomM server (romm.rs): its address and how Lodestar signs in. The sign-in is kept like the
-/// other secrets (secrets.rs), never in config.toml.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// other secrets (secrets.rs), never in config.toml. `Debug` never shows them.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RommConfig {
     /// "http://192.168.1.10:8080" ("" = not set up).
@@ -512,6 +549,19 @@ pub struct RommConfig {
     pub download_dir: Option<PathBuf>,
     /// Accept a self-signed HTTPS certificate (home servers).
     pub accept_invalid_certs: bool,
+}
+
+impl std::fmt::Debug for RommConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RommConfig")
+            .field("url", &self.url)
+            .field("token", &set_or_none(&self.token))
+            .field("username", &set_or_none(&self.username))
+            .field("password", &set_or_none(&self.password))
+            .field("download_dir", &self.download_dir)
+            .field("accept_invalid_certs", &self.accept_invalid_certs)
+            .finish()
+    }
 }
 
 /// Before 0.4: what closing the window did while a game Lodestar followed ran. Only read from
