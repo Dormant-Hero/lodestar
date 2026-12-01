@@ -556,15 +556,20 @@ fn import_row(ui: &mut Ui, t: &mut Themes, page: Page, pal: &Pal) {
         });
 }
 
-fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledTheme, page: Page, pal: &Pal) {
-    let in_use = match page {
-        Page::Desktop => st.config.desktop_theme == th.key,
-        Page::Controller => st.config.controller.theme == th.key,
-    };
+/// Whether a card's theme is the one its page's mode uses now, and whether the other mode
+/// uses it. By the keys the themes loaded under, so a choice saved under a theme's older name
+/// or in other case is still "In use".
+fn use_state(st: &AppState, th: &InstalledTheme, page: Page) -> (bool, bool) {
+    let here = in_use(st, page) == th.key;
     let also = match page {
-        Page::Desktop => th.parts.controller && st.config.controller.theme == th.key,
-        Page::Controller => st.config.desktop_theme == th.key,
+        Page::Desktop => th.parts.controller && in_use(st, Page::Controller) == th.key,
+        Page::Controller => in_use(st, Page::Desktop) == th.key,
     };
+    (here, also)
+}
+
+fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledTheme, page: Page, pal: &Pal) {
+    let (in_use, also) = use_state(st, th, page);
     let busy = t.busy();
     card_frame(pal, in_use).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1073,7 +1078,7 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, builtin_blurb, covers_label, shown_on};
+    use super::{Page, builtin_blurb, covers_label, shown_on, use_state};
     use crate::theme::catalog::installed;
     use crate::theme::parts::Parts;
     use crate::theme::{TempThemes, ThemeManager};
@@ -1108,6 +1113,23 @@ mod tests {
         assert!(keys(shown_on(Page::Desktop, &list, "aniki")).contains(&"aniki"));
         assert!(!keys(shown_on(Page::Desktop, &list, "aniki")).contains(&"Meridian"));
         assert!(keys(shown_on(Page::Controller, &list, "harmony")).contains(&"harmony"));
+    }
+
+    /// A choice saved under Top Bar's former name, or in other case, is "In use" on its card.
+    #[test]
+    fn a_choice_saved_under_another_name_is_in_use_on_its_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        st.config.desktop_theme = "Playnite Classic".into();
+        st.desktop_theme = st.themes.load("Playnite Classic");
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let list = installed::list(st.themes.list());
+        let card = |key: &str| list.iter().find(|t| t.key == key).unwrap_or_else(|| panic!("{key} listed"));
+        assert_eq!(use_state(&st, card("Top Bar"), Page::Desktop), (true, false));
+        assert_eq!(use_state(&st, card("Top Bar"), Page::Controller), (false, true), "in use on the desktop");
+        assert_eq!(use_state(&st, card("Meridian"), Page::Controller), (true, false));
+        assert_eq!(use_state(&st, card("Lodestar"), Page::Desktop), (false, false));
     }
 
     /// The label says what a theme covers only where the page doesn't already say it.

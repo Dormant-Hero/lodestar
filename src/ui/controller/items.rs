@@ -295,7 +295,7 @@ impl ControllerUi {
             .map(|t| {
                 let tag = if t.dir.is_none() { "Built-in" } else { "" };
                 let mut it = Item::value(t.meta.name.clone(), tag, Act::SetTheme(t.key.clone()));
-                if t.key == st.config.controller.theme {
+                if t.key == st.controller_theme.key {
                     it.value = Some("Current".into());
                 }
                 it

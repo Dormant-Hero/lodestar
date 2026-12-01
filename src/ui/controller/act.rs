@@ -315,7 +315,7 @@ impl ControllerUi {
             let p = st.prompts();
             format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
         });
-        m.select_act(&Act::SetTheme(st.config.controller.theme.clone()));
+        m.select_act(&Act::SetTheme(st.controller_theme.key.clone()));
         self.menus.push(m);
     }
 

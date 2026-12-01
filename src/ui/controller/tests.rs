@@ -860,6 +860,19 @@ fn controller_theme_list_keeps_a_desktop_only_theme_in_use() {
     assert!(!ControllerUi::theme_items(&st).iter().any(|i| i.label == "Lodestar Ambient"));
 }
 
+/// A choice saved in other case is the theme in use: the menu calls it Current.
+#[test]
+fn controller_theme_list_knows_a_choice_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.theme = "meridian".into();
+    st.controller_theme = st.themes.load("meridian");
+    let items = ControllerUi::theme_items(&st);
+    let current: Vec<&str> =
+        items.iter().filter(|i| i.value.as_deref() == Some("Current")).map(|i| i.label.as_str()).collect();
+    assert_eq!(current, ["Meridian"]);
+}
+
 #[test]
 fn hints_name_what_a_does_on_the_built_in_details_page() {
     let dir = tempfile::tempdir().unwrap();

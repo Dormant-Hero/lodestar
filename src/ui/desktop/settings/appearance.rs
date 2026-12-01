@@ -7,43 +7,43 @@ use crate::theme::parts::{self, Part};
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
     let mut ch = false;
     heading(ui, "Themes", pal);
-    let entries = |part: Part| -> Vec<(String, String)> {
-        theme_choices(st, part)
+    let entries = |part: Part| -> Vec<(String, String, bool)> {
+        theme_rows(st, part)
             .into_iter()
-            .map(|i| (i.key.clone(), theme_choice_label(&i.meta.name, &i.meta.origin)))
+            .map(|(i, chosen)| (i.key.clone(), theme_choice_label(&i.meta.name, &i.meta.origin), chosen))
             .collect()
     };
     let (desktop_themes, controller_themes) = (entries(Part::Desktop), entries(Part::Controller));
-    let name_of = |key: &str| {
-        st.themes.list().iter().find(|i| i.key == key).map(|i| i.meta.name.clone()).unwrap_or_else(|| key.to_string())
+    let shown = |part: Part| {
+        theme_in_use_info(st, part).map_or_else(|| theme_in_use(st, part).to_string(), |i| i.meta.name.clone())
     };
     let mut set_desktop = None;
     let mut set_controller = None;
     let mut set_scheme: Option<(bool, Option<String>)> = None;
     egui::Grid::new("ls_theme_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Desktop theme");
-        egui::ComboBox::from_id_salt("ls_desk_theme")
-            .width(260.0)
-            .selected_text(name_of(&st.config.desktop_theme))
-            .show_ui(ui, |ui| {
-                for (key, label) in &desktop_themes {
-                    if ui.selectable_label(*key == st.config.desktop_theme, label).clicked() {
+        egui::ComboBox::from_id_salt("ls_desk_theme").width(260.0).selected_text(shown(Part::Desktop)).show_ui(
+            ui,
+            |ui| {
+                for (key, label, chosen) in &desktop_themes {
+                    if ui.selectable_label(*chosen, label).clicked() {
                         set_desktop = Some(key.clone());
                     }
                 }
-            });
+            },
+        );
         ui.end_row();
         ui.label("Controller theme");
-        egui::ComboBox::from_id_salt("ls_ctl_theme")
-            .width(260.0)
-            .selected_text(name_of(&st.config.controller.theme))
-            .show_ui(ui, |ui| {
-                for (key, label) in &controller_themes {
-                    if ui.selectable_label(*key == st.config.controller.theme, label).clicked() {
+        egui::ComboBox::from_id_salt("ls_ctl_theme").width(260.0).selected_text(shown(Part::Controller)).show_ui(
+            ui,
+            |ui| {
+                for (key, label, chosen) in &controller_themes {
+                    if ui.selectable_label(*chosen, label).clicked() {
                         set_controller = Some(key.clone());
                     }
                 }
-            });
+            },
+        );
         ui.end_row();
         for (controller, theme) in [(false, st.desktop_theme.clone()), (true, st.controller_theme.clone())] {
             if theme.file.color_schemes.is_empty() {
@@ -162,14 +162,27 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch
 }
 
-/// The themes a picker for `part` offers: those made for that mode, and the one the mode uses
-/// now even when it isn't (a choice from before the pickers were split stays as it was).
-pub(crate) fn theme_choices(st: &AppState, part: Part) -> Vec<&ThemeInfo> {
-    let in_use = match part {
+/// The key of the theme `part`'s mode uses now, as it loaded. A choice saved under a theme's
+/// older name ("Playnite Classic") or in other case ("meridian") is the theme it loaded.
+pub(crate) fn theme_in_use(st: &AppState, part: Part) -> &str {
+    match part {
         Part::Desktop => &st.desktop_theme.key,
         Part::Controller => &st.controller_theme.key,
-    };
-    parts::offered(st.themes.list(), part, in_use)
+    }
+}
+
+/// The theme `part`'s mode uses now, from the list (what a closed picker shows).
+pub(crate) fn theme_in_use_info(st: &AppState, part: Part) -> Option<&ThemeInfo> {
+    let key = theme_in_use(st, part);
+    st.themes.list().iter().find(|i| i.key == key)
+}
+
+/// The rows of a theme picker for `part`, each with whether it is the theme in use: the
+/// themes made for that mode, and the one the mode uses now even when it isn't (a choice from
+/// before the pickers were split stays as it was, and stays chosen).
+pub(crate) fn theme_rows(st: &AppState, part: Part) -> Vec<(&ThemeInfo, bool)> {
+    let in_use = theme_in_use(st, part);
+    parts::offered(st.themes.list(), part, in_use).into_iter().map(|i| (i, i.key == in_use)).collect()
 }
 
 /// A theme in the theme pickers: "Classic" for Lodestar's own, "Classic · Playnite" for
@@ -186,11 +199,31 @@ pub(crate) fn theme_choice_label(name: &str, origin: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, theme_choice_label, theme_choices};
+    use super::{Part, theme_choice_label, theme_in_use_info, theme_rows};
     use crate::app::AppState;
 
     fn choices(st: &AppState, part: Part) -> Vec<String> {
-        theme_choices(st, part).into_iter().map(|i| i.key.clone()).collect()
+        theme_rows(st, part).into_iter().map(|(i, _)| i.key.clone()).collect()
+    }
+
+    fn chosen(st: &AppState, part: Part) -> Vec<String> {
+        theme_rows(st, part).into_iter().filter(|(_, on)| *on).map(|(i, _)| i.key.clone()).collect()
+    }
+
+    /// A choice saved under a key that isn't the theme's own (Top Bar's former name, other
+    /// case) shows as chosen, and the closed picker names the theme.
+    #[test]
+    fn a_choice_saved_under_another_name_shows_as_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.desktop_theme = "Playnite Classic".into();
+        st.desktop_theme = st.themes.load(&st.config.desktop_theme);
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load(&st.config.controller.theme);
+        assert_eq!(chosen(&st, Part::Desktop), ["Top Bar"]);
+        assert_eq!(theme_in_use_info(&st, Part::Desktop).map(|i| i.meta.name.as_str()), Some("Top Bar"));
+        assert_eq!(chosen(&st, Part::Controller), ["Meridian"]);
+        assert_eq!(st.config.desktop_theme, "Playnite Classic", "nothing is written back");
     }
 
     /// The desktop picker offers desktop themes, the controller picker controller themes;
