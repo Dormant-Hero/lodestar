@@ -906,6 +906,16 @@ mod tests {
         assert_eq!(names, ["Élan Vital", "Elden Ring", "Okami", "Ōkami HD", "Outer Wilds", "Yakuza 0"]);
     }
 
+    /// Numbers in names sort by their value ("Crystal Sky 44" before "Crystal Sky 120").
+    #[test]
+    fn numbers_in_names_sort_by_value() {
+        let (_db, l) = lib(&["Crystal Sky 120", "Crystal Sky 44", "Crystal Sky 11", "Dark Star 9"]);
+        let mut v: Vec<usize> = (0..l.games.len()).collect();
+        l.sort(&mut v, SortBy::Name, true);
+        let names: Vec<&str> = v.iter().map(|&i| l.games[i].name.as_str()).collect();
+        assert_eq!(names, ["Dark Star 9", "Crystal Sky 120", "Crystal Sky 44", "Crystal Sky 11"]);
+    }
+
     /// A search narrows the games; it doesn't replace the chosen sort with its own ranking.
     #[test]
     fn search_keeps_the_chosen_sort() {
