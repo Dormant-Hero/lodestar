@@ -30,8 +30,6 @@ pub use layers::Memory;
 pub enum Slot {
     Path,
     Video,
-    ItemImage,
-    SelectorImage,
     StarFilled,
     StarEmpty,
     /// The key at this path: the first picture of a list of them, or the whole value.
@@ -43,10 +41,6 @@ pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
     match (s, e) {
         (Slot::Path, Element::Image { path, .. }) => path.set_first(rel),
         (Slot::Video, Element::Image { path, .. }) => path.set_video(Some(rel)),
-        (Slot::ItemImage, Element::Carousel { item_image, .. })
-        | (Slot::ItemImage, Element::Grid { item_image, .. })
-        | (Slot::ItemImage, Element::Rows { item_image, .. }) => item_image.set_first(rel),
-        (Slot::SelectorImage, Element::TextList { selector_image, .. }) => *selector_image = Some(rel),
         (Slot::StarFilled, Element::Rating { filled_path, .. }) => *filled_path = Some(rel),
         (Slot::StarEmpty, Element::Rating { unfilled_path, .. }) => *unfilled_path = Some(rel),
         (Slot::Key(key), e) => {
@@ -88,7 +82,6 @@ struct Ed<'a> {
     palette: &'a Palette,
     bind: &'a mut Option<BindTarget>,
     pick: &'a mut Option<(Id, String)>,
-    fonts: Vec<String>,
     values: &'a HashMap<&'static str, String>,
     files: Vec<(Asset, Slot, &'static str)>,
     view: ViewKind,
@@ -207,74 +200,6 @@ impl Ed<'_> {
         });
         self.text(ui, "", s, &[Use::Picture], false, id);
         *s != before
-    }
-
-    fn style(&mut self, ui: &mut Ui, st: &mut TextStyle, id: Id) -> bool {
-        let before = st.clone();
-        row(ui, "Font", self.pal, |ui| {
-            let cur = st.font.clone().unwrap_or_else(|| "regular".into());
-            egui::ComboBox::from_id_salt(id.with("font")).selected_text(font_label(&cur)).width(150.0).show_ui(
-                ui,
-                |ui| {
-                    for f in &self.fonts {
-                        if ui.selectable_label(cur == *f, font_label(f)).clicked() {
-                            st.font = if f == "regular" { None } else { Some(f.clone()) };
-                        }
-                    }
-                },
-            );
-        });
-        row(ui, "Size", self.pal, |ui| {
-            ui.spacing_mut().slider_width = 110.0;
-            let mut px = st.font_size.get() * 1080.0;
-            if ui
-                .add(egui::Slider::new(&mut px, 8.0..=200.0).suffix(" px").fixed_decimals(0).logarithmic(true))
-                .changed()
-            {
-                st.font_size.set(super::geom::tidy(px / 1080.0));
-            }
-        });
-        row(ui, "Colour", self.pal, |ui| color(ui, &mut st.color, self.palette, self.pal));
-        row(ui, "Align", self.pal, |ui| {
-            widgets::choice(
-                ui,
-                id.with("al"),
-                &mut st.align,
-                &[(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")],
-            );
-            widgets::choice(
-                ui,
-                id.with("va"),
-                &mut st.valign,
-                &[(VAlign::Top, "Top"), (VAlign::Center, "Middle"), (VAlign::Bottom, "Bottom")],
-            );
-        });
-        row(ui, "Letters", self.pal, |ui| {
-            let mut upper = st.upper();
-            if ui.checkbox(&mut upper, "CAPITALS").changed() {
-                st.case = if upper { Case::Upper } else { Case::None };
-            }
-            widgets::num_ref(ui, &mut st.letter_spacing, 0.005, -0.2..=1.0, 2);
-        });
-        row(ui, "Line height", self.pal, |ui| {
-            widgets::num_ref(ui, &mut st.line_spacing, 0.01, 0.6..=3.0, 2);
-        });
-        row(ui, "Shadow", self.pal, |ui| {
-            let mut c = st.shadow_color().map(Ref::new);
-            if opt_color(ui, &mut c, Color([0, 0, 0, 140]), self.palette, self.pal) {
-                st.shadow = c.map(|c| Shadow { color: Some(c), ..st.shadow.clone().unwrap_or_default() });
-            }
-        });
-        *st != before
-    }
-}
-
-fn font_label(f: &str) -> String {
-    match f {
-        "regular" => "Regular".into(),
-        "bold" => "Bold".into(),
-        "title" => "Title".into(),
-        other => other.to_string(),
     }
 }
 
@@ -529,49 +454,8 @@ fn transitions(ui: &mut Ui, ed: &mut Ed, c: &mut Common, list: bool, id: Id) {
     }
 }
 
-/// Settings that only lists have (carousel, grid, rows).
-fn list_look(ui: &mut Ui, ed: &mut Ed, c: &mut Common, games: bool, id: Id) {
-    row(ui, "Pictures", ed.pal, |ui| {
-        let mut fit = c.item_fit.unwrap_or_default();
-        if widgets::choice(
-            ui,
-            id.with("fit"),
-            &mut fit,
-            &[(Fit::Contain, "Whole picture"), (Fit::Cover, "Fill (crop)"), (Fit::Stretch, "Stretch")],
-        ) {
-            c.item_fit = Some(fit);
-        }
-    });
-    row(ui, "Corners", ed.pal, |ui| widgets::opt_corners(ui, &mut c.corner_radius, 0.012, 0.0..=0.2, ed.pal));
-    row(ui, "Card colour", ed.pal, |ui| {
-        widgets::opt_brush(ui, &mut c.item_background, ed.palette.surface_alt, ed.palette, ed.pal)
-    });
-    let mut cap = c.item_caption.clone();
-    let mut s = cap.clone().unwrap_or_default();
-    if ed.text(ui, "Caption over pictures", &mut s, &[Use::Text], false, id.with("cap")) {
-        cap = (!s.trim().is_empty()).then_some(s);
-        c.item_caption = cap;
-    }
-    let mut sub = c.item_subtext.clone().unwrap_or_default();
-    if ed.text(ui, "Second line", &mut sub, &[Use::Text], false, id.with("sub")) {
-        c.item_subtext = (!sub.trim().is_empty()).then_some(sub);
-    }
-    row(ui, "Focus border", ed.pal, |ui| {
-        widgets::opt_num_ref(ui, &mut c.selected_border_width, 0.004, true, 0.0..=0.05, ed.pal)
-    });
-    if games {
-        row(ui, "Badges", ed.pal, |ui| {
-            ui.checkbox(&mut c.favorite_badge, "★ favourites");
-            ui.checkbox(&mut c.controller_badge, "🎮 controller");
-        });
-    }
-    row(ui, "Brightness", ed.pal, |ui| ui.add(egui::Slider::new(&mut c.brightness, -2.0..=2.0).fixed_decimals(2)));
-    row(ui, "Colourfulness", ed.pal, |ui| ui.add(egui::Slider::new(&mut c.saturation, 0.0..=2.0).fixed_decimals(2)));
-}
-
 /// The settings of one kind of element.
 fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
-    let games = ed.view != ViewKind::Collections;
     let pal = ed.pal;
     match e {
         Element::Image { common, path, fit, tint, tile, overlay, fallback_text, .. } => {
@@ -675,209 +559,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                 row(ui, "Track", pal, |ui| opt_color(ui, track, ed.palette.surface_alt, ed.palette, pal));
             }
         }
-        Element::Carousel {
-            common,
-            orientation,
-            item_size,
-            visible_items,
-            item_image,
-            item_text,
-            item_text_style,
-            selected_scale,
-            unselected_opacity,
-            item_align,
-            selected_position,
-            wheel_angle,
-            selected_border,
-            background,
-            ..
-        } => {
-            heading(ui, "Carousel", pal);
-            row(ui, "Runs", pal, |ui| {
-                widgets::choice(
-                    ui,
-                    id.with("or"),
-                    orientation,
-                    &[
-                        (Orientation::Horizontal, "Across"),
-                        (Orientation::Vertical, "Down"),
-                        (Orientation::Wheel, "On a curve"),
-                        (Orientation::VerticalWheel, "Wheel, down"),
-                        (Orientation::HorizontalWheel, "Wheel, across"),
-                    ],
-                )
-            });
-            row(ui, "Item size", pal, |ui| widgets::pct2(ui, item_size, 0.01..=1.0));
-            row(ui, "Items shown", pal, |ui| {
-                ui.add(egui::DragValue::new(visible_items).speed(0.05).range(1.0..=30.0).fixed_decimals(1))
-            });
-            row(ui, "Selection at", pal, |ui| {
-                ui.add(egui::Slider::new(selected_position, 0.0..=1.0).fixed_decimals(2))
-            });
-            row(ui, "Items line up", pal, |ui| ui.add(egui::Slider::new(item_align, 0.0..=1.0).fixed_decimals(2)));
-            row(ui, "Selected grows", pal, |ui| {
-                ui.add(egui::DragValue::new(selected_scale).speed(0.01).range(0.3..=3.0).suffix("×"))
-            });
-            row(ui, "Others", pal, |ui| ui.add(egui::Slider::new(unselected_opacity, 0.0..=1.0)));
-            if orientation.is_arc_wheel() || *orientation == Orientation::Wheel {
-                row(ui, "Wheel angle", pal, |ui| {
-                    ui.add(egui::DragValue::new(wheel_angle).speed(0.2).range(-90.0..=90.0).suffix("°"))
-                });
-            }
-            row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
-            row(ui, "Strip colour", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
-            heading(ui, "Items", pal);
-            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
-            ed.text(ui, "Item text (no picture)", item_text, &[Use::Text], false, id.with("it"));
-            ed.style(ui, item_text_style, id.with("its"));
-            list_look(ui, ed, common, games, id);
-        }
-        Element::Grid {
-            common,
-            columns,
-            item_aspect,
-            spacing,
-            item_image,
-            item_text,
-            item_text_style,
-            show_labels,
-            selected_scale,
-            selected_border,
-            unselected_opacity,
-            ..
-        } => {
-            heading(ui, "Grid", pal);
-            row(ui, "Columns", pal, |ui| {
-                let mut n = columns.count();
-                if ui.add(egui::DragValue::new(&mut n).range(1..=20)).changed() {
-                    *columns = Columns::Count(n as u32);
-                }
-            });
-            row(ui, "Item shape", pal, |ui| {
-                ui.add(egui::DragValue::new(item_aspect).speed(0.01).range(0.2..=4.0).fixed_decimals(2))
-                    .on_hover_text("Height ÷ width (1.5 = a cover)");
-                if ui.small_button("Cover").clicked() {
-                    *item_aspect = 1.5;
-                }
-                if ui.small_button("Wide").clicked() {
-                    *item_aspect = 0.47;
-                }
-                if ui.small_button("Square").clicked() {
-                    *item_aspect = 1.0;
-                }
-            });
-            row(ui, "Gap", pal, |ui| widgets::pct_ref(ui, spacing, 0.0..=0.2));
-            row(ui, "Selected grows", pal, |ui| {
-                ui.add(egui::DragValue::new(selected_scale).speed(0.01).range(0.3..=3.0).suffix("×"))
-            });
-            row(ui, "Others", pal, |ui| ui.add(egui::Slider::new(unselected_opacity, 0.0..=1.0)));
-            row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
-
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
-            row(ui, "Names", pal, |ui| ui.checkbox(show_labels, "under every item"));
-            heading(ui, "Items", pal);
-            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
-            ed.text(ui, "Item text", item_text, &[Use::Text], false, id.with("it"));
-            ed.style(ui, item_text_style, id.with("its"));
-            list_look(ui, ed, common, games, id);
-        }
-        Element::TextList {
-            item_text,
-            style,
-            selected_color,
-            selector_color,
-            row_height,
-            item_padding,
-            favorite_color,
-            selector_width,
-            selector_image,
-            common,
-            ..
-        } => {
-            heading(ui, "List", pal);
-            ed.text(ui, "Each row says", item_text, &[Use::Text], false, id.with("it"));
-            row(ui, "Row height", pal, |ui| {
-                ui.add(egui::DragValue::new(row_height).speed(0.01).range(0.8..=5.0).suffix("× text"))
-            });
-            row(ui, "Inner margin", pal, |ui| widgets::pct_ref(ui, item_padding, 0.0..=0.2));
-            row(ui, "Selected text", pal, |ui| opt_color(ui, selected_color, ed.palette.accent_text, ed.palette, pal));
-            row(ui, "Selection bar", pal, |ui| {
-                widgets::opt_brush(ui, selector_color, ed.palette.accent, ed.palette, pal)
-            });
-            row(ui, "Bar width", pal, |ui| widgets::opt_num_ref(ui, selector_width, 0.006, true, 0.0..=1.0, pal));
-            row(ui, "Bar corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.1));
-            row(ui, "Favourites", pal, |ui| opt_color(ui, favorite_color, ed.palette.favorite, ed.palette, pal));
-            row(ui, "Bar picture", pal, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(selector_image.clone().unwrap_or_else(|| "none".into())).size(12.0))
-                        .truncate(),
-                );
-                if ui.small_button("File…").on_hover_text("A picture stretched over the selected row").clicked() {
-                    ed.files.push((Asset::Picture, Slot::SelectorImage, "Choose a picture for the selection bar"));
-                }
-                if selector_image.is_some() && ui.small_button("✕").clicked() {
-                    *selector_image = None;
-                }
-            });
-            heading(ui, "Look", pal);
-            ed.style(ui, style, id.with("style"));
-        }
-        Element::Rows {
-            rows,
-            max_rows,
-            row_items,
-            item_size,
-            spacing,
-            row_spacing,
-            title,
-            title_style,
-            item_image,
-            selected_scale,
-            selected_border,
-            unselected_opacity,
-            common,
-            ..
-        } => {
-            heading(ui, "Cover rows", pal);
-            ui.label(RichText::new("Rows, in order").size(12.5).color(pal.dim));
-            for (k, l) in [
-                ("recent", "Recently played"),
-                ("favorites", "Favourites"),
-                ("installed", "Installed"),
-                ("controller", "Controller-friendly"),
-                ("platforms", "One per console"),
-                ("sources", "One per store"),
-                ("collections", "Your collections"),
-                ("all", "All games"),
-            ] {
-                let mut on = rows.iter().any(|r| r == k);
-                if ui.checkbox(&mut on, l).changed() {
-                    if on {
-                        rows.push(k.to_string());
-                    } else {
-                        rows.retain(|r| r != k);
-                    }
-                }
-            }
-            row(ui, "At most", pal, |ui| {
-                ui.add(egui::DragValue::new(max_rows).range(1..=30).suffix(" rows"));
-                ui.add(egui::DragValue::new(row_items).range(1..=200).suffix(" games each"));
-            });
-            row(ui, "Item size", pal, |ui| widgets::pct2(ui, item_size, 0.01..=1.0));
-            row(ui, "Gaps", pal, |ui| {
-                widgets::pct_ref(ui, spacing, 0.0..=0.2).on_hover_text("Between covers");
-                widgets::pct_ref(ui, row_spacing, 0.0..=0.3).on_hover_text("Between rows");
-            });
-            row(ui, "Selected grows", pal, |ui| {
-                ui.add(egui::DragValue::new(selected_scale).speed(0.01).range(0.3..=3.0).suffix("×"))
-            });
-            row(ui, "Other rows", pal, |ui| ui.add(egui::Slider::new(unselected_opacity, 0.0..=1.0)));
-            row(ui, "Focus colour", pal, |ui| opt_color(ui, selected_border, ed.palette.selection, ed.palette, pal));
-            ed.text(ui, "Row title", title, &[Use::Text], false, id.with("title"));
-            ed.style(ui, title_style, id.with("ts"));
-            ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
-            list_look(ui, ed, common, true, id);
-        }
         Element::Rating { value, color: c, .. } => {
             heading(ui, "Stars", pal);
             ed.text(ui, "Value (0 to 1)", value, &[Use::Share], false, id.with("v"));
@@ -946,6 +627,10 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
         // controller view (they load as unknown parts there).
         Element::Unknown { .. }
         | Element::Text { .. }
+        | Element::Carousel { .. }
+        | Element::Grid { .. }
+        | Element::TextList { .. }
+        | Element::Rows { .. }
         | Element::DateTime { .. }
         | Element::Rail { .. }
         | Element::HelpBar { .. }
@@ -1046,7 +731,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
             palette: &palette,
             bind: &mut d.bind,
             pick: &mut d.bind_pick,
-            fonts,
             values: &values,
             files: vec![],
             view: d.view,
@@ -1081,22 +765,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         let list = matches!(el, Element::Carousel { .. } | Element::Grid { .. } | Element::Rows { .. });
         transitions(ui, &mut ed, el.common_mut(), list, id.with("motion"));
         requests = std::mem::take(&mut ed.files);
-    }
-    if matches!(el, Element::Carousel { .. } | Element::Grid { .. } | Element::Rows { .. }) && !nested {
-        heading(ui, "Parts over each item", pal);
-        note(
-            ui,
-            &format!("{} part(s): a title strip, a badge … drawn over every item.", el.common().item_elements.len()),
-            pal,
-        );
-        ui.horizontal(|ui| {
-            if ui.small_button("＋ Title strip").clicked() {
-                el.common_mut().item_elements.push(item_title(&palette));
-            }
-            if ui.small_button("＋ Focus glow text").clicked() {
-                el.common_mut().item_elements.push(item_focus_text(&palette));
-            }
-        });
     }
     if let Element::Stack { children, .. } = &mut el
         && !nested
@@ -1161,7 +829,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
 }
 
 /// The kinds whose settings are drawn from the descriptor's rows.
-const DRAWN_FROM_ROWS: &[&str] = &["text", "datetime", "rail", "helpbar"];
+const DRAWN_FROM_ROWS: &[&str] = &["text", "datetime", "rail", "helpbar", "carousel", "grid", "textlist", "rows"];
 
 /// "● Changed for <layer>": the layer being edited changes this element.
 fn changed_for(ui: &mut Ui, layer: &Layer, st: &AppState, pal: &Pal) {

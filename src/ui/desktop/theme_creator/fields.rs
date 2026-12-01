@@ -379,7 +379,8 @@ pub const LABEL_SIZE: f32 = 12.5;
 pub enum Form {
     /// Beside the label, this wide.
     Inline(f32),
-    /// On a line of its own: text that may hold values, a picture, a condition.
+    /// On a line of its own: text that may hold values, a picture or a list of them, a
+    /// condition.
     Wide,
 }
 
@@ -389,7 +390,7 @@ impl Widget {
             Widget::Number { .. } => Form::Inline(72.0),
             Widget::Points2 => Form::Inline(152.0),
             Widget::Bool => Form::Inline(24.0),
-            Widget::Binding | Widget::Condition | Widget::Picture => Form::Wide,
+            Widget::Binding | Widget::Condition | Widget::Picture | Widget::Chain => Form::Wide,
             _ => Form::Inline(INLINE_WIDTH),
         }
     }

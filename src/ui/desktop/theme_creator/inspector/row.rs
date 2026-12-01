@@ -3,7 +3,8 @@
 //! drawn dim, showing what is in force. A table folds open under its row as rows of its own.
 
 use super::super::fields::{
-    Applies, Form, Ghost, Group, INDENT, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict, Widget,
+    Applies, Form, Ghost, Group, INDENT, Kind, LABEL_SIZE, LABEL_WIDTH, Limit, Place, Row, Unit, Verdict, WIDE_WIDTH,
+    Widget,
 };
 use super::super::widgets::{heading, note};
 use super::controls::{self, Panel};
@@ -130,14 +131,20 @@ fn one(
         if wide {
             ui.horizontal(|ui| {
                 ui.add_space(MARK + INDENT * depth as f32);
-                ui.vertical(|ui| controls::control(ui, p, row, key, shown));
+                ui.vertical(|ui| {
+                    ui.set_max_width(WIDE_WIDTH - MARK - INDENT * depth as f32);
+                    controls::control(ui, p, row, key, shown);
+                });
             });
         }
     });
     if let Verdict::Greyed(why) = verdict {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.add_space(MARK + LABEL_WIDTH);
-            note(ui, why, p.pal);
+            ui.vertical(|ui| {
+                ui.set_max_width(WIDE_WIDTH - LABEL_WIDTH);
+                note(ui, why, p.pal);
+            });
         });
     }
     if editable {

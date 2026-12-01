@@ -156,3 +156,14 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
     assert_eq!(words, "true", "the dropdown opened");
     assert_eq!(edits, vec![], "nothing was picked: the theme's own format stays");
 }
+
+#[test]
+fn the_lists_are_drawn_from_their_rows_and_reach_every_key_they_had() {
+    let style = "item_text_style = { font_size = 0.02 }";
+    let wheel = element(&format!("type = 'carousel'\norientation = 'wheel'\n{style}"));
+    reaches_what_the_hand_written_panel_did("carousel", &wheel);
+    reaches_what_the_hand_written_panel_did("grid", &element(&format!("type = 'grid'\n{style}")));
+    reaches_what_the_hand_written_panel_did("textlist", &element("type = 'textlist'\nstyle = { font_size = 0.02 }"));
+    let rows = element("type = 'rows'\nrows = ['recent']\ntitle_style = { font_size = 0.02 }");
+    reaches_what_the_hand_written_panel_did("rows", &rows);
+}

@@ -52,6 +52,7 @@ pub fn pct_ref(ui: &mut Ui, v: &mut Ref<f32>, range: std::ops::RangeInclusive<f3
 }
 
 /// `num` for one of those.
+#[expect(dead_code, reason = "the settings panel draws these from its rows now")]
 pub fn num_ref(
     ui: &mut Ui,
     v: &mut Ref<f32>,
@@ -68,6 +69,7 @@ pub fn num_ref(
 }
 
 /// `opt_num` for one of those.
+#[expect(dead_code, reason = "the settings panel draws these from its rows now")]
 pub fn opt_num_ref(
     ui: &mut Ui,
     v: &mut Option<Ref<f32>>,
@@ -102,6 +104,7 @@ pub fn pct_corners(ui: &mut Ui, v: &mut Option<Corners>, range: std::ops::RangeI
 }
 
 /// One radius for every corner, or the kind's own (`opt_num`).
+#[expect(dead_code, reason = "the settings panel draws these from its rows now")]
 pub fn opt_corners(
     ui: &mut Ui,
     v: &mut Option<Corners>,
