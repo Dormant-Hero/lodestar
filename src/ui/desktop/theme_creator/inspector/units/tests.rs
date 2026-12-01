@@ -79,3 +79,14 @@ fn a_part_inside_a_box_or_an_item_says_its_pixels_come_later() {
     let desktop = Scale::of(unit, Base::new(fields::Parent::Box, true, 16.0 / 9.0), Reading::Pixels);
     assert_eq!((desktop.unit, desktop.flips, desktop.shown(12.0)), ("pt", false, 12.0), "points already");
 }
+
+#[test]
+fn a_number_typed_shows_again_as_it_was_typed() {
+    let across = Scale::of(Unit::Length(Axis::X), WIDE, Reading::Pixels);
+    let down = Scale::of(Unit::Length(Axis::Y), WIDE, Reading::Pixels);
+    for (scale, typed) in [(&across, 200.0), (&across, 37.0), (&down, 34.0), (&down, 30.0), (&down, 285.5)] {
+        assert_eq!(scale.shown(scale.stored(typed)), typed);
+    }
+    assert_eq!(across.stored(200.0), 0.104167, "the shortest share that shows 200");
+    assert_eq!(down.stored(108.0), 0.1, "no longer than it needs");
+}

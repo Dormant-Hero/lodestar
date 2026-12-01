@@ -5,7 +5,6 @@
 //! written.
 
 use super::super::fields::{Axis, Parent, Unit};
-use super::super::geom::tidy;
 
 /// The screen height a theme is laid out for: a share of the height times this is a pixel.
 pub const SCREEN_HEIGHT: f32 = 1080.0;
@@ -89,14 +88,26 @@ impl Scale {
         }
     }
 
-    /// The stored number as it is shown.
+    /// The stored number as it is shown: a share shown as pixels or a percentage to the
+    /// hundredth, any other number as it is.
     pub fn shown(&self, stored: f32) -> f32 {
-        stored * self.factor
+        match self.factor {
+            1.0 => stored,
+            factor => (stored * factor * 100.0).round() / 100.0,
+        }
     }
 
-    /// The number to store for one typed as shown: a share, tidied, never a pixel count.
+    /// The number to store for one typed as shown: the shortest share (four decimals at
+    /// least) that shows as the number typed to the hundredth, never a pixel count.
     pub fn stored(&self, shown: f32) -> f32 {
-        tidy(shown / self.factor)
+        let share = f64::from(shown) / f64::from(self.factor);
+        (4..=8)
+            .map(|places| {
+                let step = 10f64.powi(places);
+                ((share * step).round() / step) as f32
+            })
+            .find(|s| (self.shown(*s) - shown).abs() < 0.005)
+            .unwrap_or(share as f32)
     }
 }
 
