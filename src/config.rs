@@ -935,8 +935,6 @@ mod tests {
         assert_eq!(back.metadata, m);
     }
 
-    /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong
-    /// value drops only itself.
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
     /// an older file (without the choice) shows everything, and ids this version doesn't know
     /// load without a problem and change nothing.
@@ -982,6 +980,8 @@ mod tests {
         assert!(s.is_empty());
     }
 
+    /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong
+    /// value drops only itself.
     #[test]
     fn controller_categories_round_trip() {
         let text = toml::to_string_pretty(&Config::default()).unwrap();
