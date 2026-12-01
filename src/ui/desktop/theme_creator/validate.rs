@@ -566,10 +566,8 @@ fn check_with<'a>(
                         key: Some(k.to_string()),
                     });
                 }
-                if let Element::Stack { children, .. } = e {
-                    for (j, ch) in children.iter().enumerate() {
-                        stack.push((p.child(super::ops::Nest::Children, j), ch));
-                    }
+                for (j, ch) in e.children().iter().enumerate() {
+                    stack.push((p.child(super::ops::Nest::Children, j), ch));
                 }
                 for (j, ch) in c.item_elements.iter().enumerate() {
                     stack.push((p.child(super::ops::Nest::Items, j), ch));
@@ -810,6 +808,24 @@ id = "shelf"
             let mut unknown = vec![];
             unknown_section_keys(&raw, &mut unknown);
             assert_eq!(unknown, Vec::<String>::new(), "{:?}", f.path());
+        }
+    }
+
+    #[test]
+    fn a_part_inside_a_box_or_a_scroll_box_is_checked_and_shown_where_it_is() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let folder = ThemeFolder::open(dir.path().to_path_buf());
+        for kind in ["box", "scroll"] {
+            // A controller screen can't hold a box yet (loading one there sets it aside), but the
+            // model can, and the desktop window's parts do.
+            let mut f = file("[[games.elements]]\ntype = \"carousel\"\n");
+            let part = format!("type = \"{kind}\"\nchildren = [{{ type = \"image\", path = \"missing.png\" }}]");
+            f.games.elements.push(Element::from_table(toml::from_str(&part).expect("a table")));
+            assert_eq!(f.games.elements[1].kind(), kind);
+            let found = check(&f, Some(&*folder));
+            let child = ElPath::top(1).child(super::super::ops::Nest::Children, 0);
+            let missing = found.iter().find(|f| f.text.contains("missing.png")).unwrap_or_else(|| panic!("{found:#?}"));
+            assert_eq!(missing.at, Some((ViewKind::Games, child)), "{kind}");
         }
     }
 
