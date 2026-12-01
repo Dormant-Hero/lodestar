@@ -784,3 +784,24 @@ fn a_search_shows_matches_in_collapsed_groups() {
     ui.refresh_view_for(&st.library);
     assert!(steam_shown(&ui).is_some_and(|n| n > 0), "a new search opens it again");
 }
+
+/// Changing or reversing the sort keeps a multi-selection: the same games are shown.
+#[test]
+fn a_sort_change_keeps_the_multi_selection() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.multi = [1, 2, 3].into();
+    st.config.desktop.sort = SortBy::Playtime;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    st.config.desktop.sort_descending = true;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.multi.len(), 3, "kept through a sort change and a reverse");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(ui.multi.is_empty(), "a new filter still clears it");
+}

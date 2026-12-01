@@ -106,7 +106,11 @@ impl DesktopUi {
         self.groups.stamp += 1;
         let same_filter = matches!(&self.view_key, Some((_, f, fs, p, x))
             if *f == self.filter && *fs == self.facet_sel && *p == self.preset && *x == extra);
-        if !same_filter {
+        // The same games in another order (only the sort changed): the multi-selection stays.
+        let same_games = same_filter
+            || matches!(&self.view_key, Some((_, f, fs, p, x))
+                if same_but_order(f, &self.filter) && *fs == self.facet_sel && *p == self.preset && *x == extra);
+        if !same_games {
             self.multi.clear();
         } else if !self.multi.is_empty() {
             let in_view: std::collections::HashSet<GameId> = self.view.iter().map(|&i| lib.games[i].id).collect();
@@ -135,4 +139,9 @@ impl DesktopUi {
             self.scroll_to_sel = true;
         }
     }
+}
+
+/// `a` and `b` narrow the games alike (they may sort them differently).
+fn same_but_order(a: &Filter, b: &Filter) -> bool {
+    *a == Filter { sort: a.sort, descending: a.descending, ..b.clone() }
 }
