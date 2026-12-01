@@ -82,14 +82,8 @@ pub(crate) fn drive_of<'a>(mounts: &'a [String], path: &str) -> &'a str {
         .map_or("/", |m| m.as_str())
 }
 
-/// Play time buckets (most first) and the never-played one.
-const PLAYTIME: [(u64, &str, &str); 5] = [
-    (100 * 3600, "100h", "Over 100 hours"),
-    (20 * 3600, "20h", "20 to 100 hours"),
-    (5 * 3600, "5h", "5 to 20 hours"),
-    (3600, "1h", "1 to 5 hours"),
-    (1, "0h", "Under 1 hour"),
-];
+/// Group keys of the sidebar's "Time played" ranges (`facets::PLAYTIME`, same order).
+const PLAYTIME_KEYS: [&str; 5] = ["never", "0h", "1h", "10h", "50h"];
 
 /// Group order: (no value: last, rank, lowercase label).
 type Order = (bool, i64, String);
@@ -202,10 +196,12 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
                 Some(t) if t >= cx.month => add("month", "This month", false, 2),
                 Some(_) => add("earlier", "Earlier", false, 3),
             },
-            GroupBy::Playtime => match PLAYTIME.iter().position(|b| g.playtime_secs >= b.0) {
-                Some(r) => add(PLAYTIME[r].1, PLAYTIME[r].2, false, r as i64),
-                None => add("never", "Not played", true, 0),
-            },
+            // The sidebar's ranges, most first; Never last.
+            GroupBy::Playtime => {
+                let label = super::facets::playtime_bucket(g.playtime_secs);
+                let r = super::facets::PLAYTIME.iter().position(|b| *b == label).unwrap_or(0);
+                add(PLAYTIME_KEYS[r], label, r == 0, -(r as i64))
+            }
             GroupBy::InstallDrive => {
                 let path = g
                     .install_dir
@@ -674,7 +670,7 @@ mod tests {
         let lp: Vec<String> = group_games(&l, &view, GroupBy::LastPlayed, &back).into_iter().map(|g| g.label).collect();
         assert_eq!(lp, ["Earlier", "This month", "This week", "Today", "Never"], "reversed: Never still last");
         let pt: Vec<String> = group_games(&l, &view, GroupBy::Playtime, &cx).into_iter().map(|g| g.label).collect();
-        assert_eq!(pt, ["Over 100 hours", "1 to 5 hours", "Under 1 hour", "Not played"]);
+        assert_eq!(pt, ["50 h or more", "1–10 h", "Under 1 h", "Never"], "the sidebar's ranges");
     }
 
     #[test]
