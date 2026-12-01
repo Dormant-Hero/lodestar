@@ -32,11 +32,12 @@
 //! * Other Wayland compositors: nothing to do before; the first frame minimises it.
 //!
 //! CONTRACT: `platform(wayland, compositor) -> Platform` (pure); `hide(ctx, p)` / `show(ctx, p)`
-//! / `activate_pids` never block the caller (KWin / X11 / tool calls run on a short-lived
+//! / `watch_shown(ctx, p) -> Shown` / `activate_pids` never block the caller (KWin / X11 / tool calls run on a short-lived
 //! thread), except `show` undoing `start_out_of_sight` on X11 (one quick X round trip, which
 //! must be done before the window maps). `out_of_sight()`: whether that is still to undo.
 
 use crate::launch::winhide_wayland::{self, Compositor};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The window was kept out of sight before it first mapped, and not shown since (X11).
@@ -200,6 +201,56 @@ pub fn show(ctx: &egui::Context, p: Platform) {
         }
     }
     ctx.request_repaint();
+}
+
+/// Whether the main window, shown again, is on screen yet: dialog windows can't be made before
+/// that (own_window.rs).
+#[derive(Clone, Debug)]
+pub struct Shown(Arc<AtomicBool>);
+
+impl Shown {
+    /// On screen already (nothing to wait for).
+    pub fn now() -> Shown {
+        Shown(Arc::new(AtomicBool::new(true)))
+    }
+
+    /// Not on screen yet; [`Shown::set`] says when it is.
+    pub fn waiting() -> Shown {
+        Shown(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// After [`show`]: when the main window is on screen. On X11 the window manager maps it when it
+/// gets round to it, which can take a while on a busy system; a thread waits for the X server
+/// to say so, then wakes the UI. Elsewhere there is nothing to wait for. When the X server
+/// can't be asked, it counts as on screen.
+pub fn watch_shown(ctx: &egui::Context, p: Platform) -> Shown {
+    if p != Platform::X11 {
+        return Shown::now();
+    }
+    let shown = Shown::waiting();
+    let (flag, ctx) = (shown.clone(), ctx.clone());
+    spawn("x11-shown", move || {
+        let limit = std::time::Duration::from_secs(60);
+        match crate::launch::winhide::wait_until_shown(None, std::process::id(), limit) {
+            Ok(true) => flag.set(),
+            Ok(false) => log::warn!("the window wasn't on screen a minute after it was shown"),
+            Err(e) => {
+                log::info!("can't tell when the window is on screen: {e:#}");
+                flag.set();
+            }
+        }
+        ctx.request_repaint();
+    });
+    shown
 }
 
 /// Bring the first normal window of `pids` to the front (X11 / XWayland first, then the
