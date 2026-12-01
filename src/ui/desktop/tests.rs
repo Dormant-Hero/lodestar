@@ -757,3 +757,30 @@ fn reversing_the_sort_reverses_groups_that_follow_it() {
     ui.refresh_view_for(&st.library);
     assert_eq!(headers(&ui), ["GOG", "Steam"]);
 }
+
+/// A search opens collapsed groups, so a match is never hidden in one; closing a group during
+/// the search lasts until the search is cleared and isn't saved.
+#[test]
+fn a_search_shows_matches_in_collapsed_groups() {
+    use crate::config::GroupBy;
+    let mut st = sort_lib();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.collapsed_groups = vec!["source:steam".into()];
+    let mut ui = DesktopUi::new();
+    let steam_shown = |ui: &DesktopUi| ui.groups.spans.iter().find(|s| s.label == "Steam").map(|s| s.len);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(steam_shown(&ui), Some(0), "collapsed");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(steam_shown(&ui).is_some_and(|n| n > 0), "open while searching");
+    ui.toggle_group(&mut st, "source:steam");
+    ui.refresh_view_for(&st.library);
+    assert_eq!(steam_shown(&ui), Some(0), "closed during the search");
+    assert_eq!(st.config.desktop.collapsed_groups, ["source:steam"], "the saved state is untouched");
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(steam_shown(&ui).is_some_and(|n| n > 0), "a new search opens it again");
+}

@@ -255,6 +255,16 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
     groups.into_iter().map(|(_, g)| g).collect()
 }
 
+/// Add `key` to `list`, or take it out when it is there.
+fn toggle_key(list: &mut Vec<String>, key: &str) {
+    match list.iter().position(|k| k == key) {
+        Some(i) => {
+            list.remove(i);
+        }
+        None => list.push(key.to_string()),
+    }
+}
+
 /// A group as shown: its header and the run of `items` it covers (none while collapsed).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Span {
@@ -423,6 +433,9 @@ pub(crate) struct GroupState {
     /// Grouping and collapsed groups (copied from the config each frame).
     pub by: GroupBy,
     pub collapsed: Vec<String>,
+    /// While searching every group is open, so no match is hidden; these are the ones closed
+    /// during the search (not saved, forgotten when the search is cleared).
+    search_collapsed: Vec<String>,
     /// The position clicked this frame (a game shown twice is selected where it was clicked).
     pub clicked_pos: Option<usize>,
     day_checked: Option<Instant>,
@@ -447,8 +460,13 @@ impl DesktopUi {
             gs.day = GroupCtx::now(GroupBy::None).day();
         }
         let day = if gs.by == GroupBy::LastPlayed { gs.day } else { 0 };
+        let searching = !self.filter.search.trim().is_empty();
+        if !searching {
+            gs.search_collapsed.clear();
+        }
+        let collapsed = if searching { &gs.search_collapsed } else { &gs.collapsed };
         let fresh =
-            matches!(&gs.key, Some((s, b, c, d)) if *s == gs.stamp && *b == gs.by && *c == gs.collapsed && *d == day);
+            matches!(&gs.key, Some((s, b, c, d)) if *s == gs.stamp && *b == gs.by && c == collapsed && *d == day);
         if fresh {
             return;
         }
@@ -458,7 +476,7 @@ impl DesktopUi {
             self.scroll_to_sel = true;
         }
         let gs = &mut self.groups;
-        gs.key = Some((gs.stamp, gs.by, gs.collapsed.clone(), day));
+        let collapsed = if searching { gs.search_collapsed.clone() } else { gs.collapsed.clone() };
         if gs.by == GroupBy::None {
             gs.items = self.view.clone();
             gs.spans.clear();
@@ -466,8 +484,9 @@ impl DesktopUi {
             let mut cx = GroupCtx::now(gs.by);
             cx.reversed = self.filter.descending && groups_follow_sort(gs.by, self.filter.sort);
             let groups = group_games(lib, &self.view, gs.by, &cx);
-            (gs.items, gs.spans) = flatten(groups, gs.by, &gs.collapsed);
+            (gs.items, gs.spans) = flatten(groups, gs.by, &collapsed);
         }
+        gs.key = Some((gs.stamp, gs.by, collapsed, day));
         self.place_selection(lib);
     }
 
@@ -517,15 +536,15 @@ impl DesktopUi {
         group_games(lib, &[i], by, cx).iter().any(|g| format!("{}:{}", by.key(), g.key) == s.key)
     }
 
-    /// Collapse / expand a group (remembered in the config).
+    /// Collapse / expand a group (remembered in the config; during a search only until it is
+    /// cleared).
     pub(crate) fn toggle_group(&mut self, st: &mut AppState, key: &str) {
-        let c = &mut st.config.desktop.collapsed_groups;
-        match c.iter().position(|k| k == key) {
-            Some(i) => {
-                c.remove(i);
-            }
-            None => c.push(key.to_string()),
+        if !self.filter.search.trim().is_empty() {
+            toggle_key(&mut self.groups.search_collapsed, key);
+            return;
         }
+        let c = &mut st.config.desktop.collapsed_groups;
+        toggle_key(c, key);
         self.groups.collapsed = c.clone();
         self.mark_config_dirty();
     }
