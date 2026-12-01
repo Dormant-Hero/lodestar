@@ -4,9 +4,10 @@
 //!
 //! Their output goes straight into `<log dir>/open-<name>.log`, so they never depend on Lodestar
 //! still running. While it runs, a log that grows past [`TRIM`]'s size loses its middle: the first
-//! part stays, then a line saying output was left out, then what the program wrote since. ("Start
-//! it from Steam" while Steam isn't running starts the Steam client, which would log its whole
-//! session.) After Lodestar quits nothing trims it; opening the program again starts it afresh.
+//! part stays, then a line saying output was left out, then what the program wrote since. After
+//! Lodestar quits nothing trims it; opening the program again starts it afresh.
+//! Steam's own output is never kept: "Start it from Steam" while Steam isn't running starts the
+//! Steam client, which would write to the log for as long as Steam runs (days), Lodestar or not.
 //! One that fails at once (exits non-zero within the same window as a failed Play) is reported,
 //! with what its log says, by [`take_failures`] (polled by the app, which shows it).
 
@@ -52,6 +53,15 @@ pub(crate) fn take_failures() -> Vec<String> {
 /// Where `name`'s output goes.
 pub(crate) fn log_path(log_dir: &Path, name: &str) -> PathBuf {
     log_dir.join(format!("open-{}.log", super::spawn::slug(name)))
+}
+
+/// Put in a Steam start's log instead of its output.
+const STEAM_LEFT_OUT: &str = "# Steam's own output isn't kept here: it would grow for as long as Steam runs\n";
+
+/// Whether `program` with `args` goes through Steam (`steam …`, Flatpak Steam, `xdg-open
+/// steam://…`): it may become the Steam client.
+fn starts_steam(program: &str, args: &[String]) -> bool {
+    super::base::is_steam_program(program, args) || args.iter().any(|a| a.to_ascii_lowercase().starts_with("steam://"))
 }
 
 /// The log file, emptied, with a header like a game launch's: Lodestar's own handle (for
@@ -109,7 +119,11 @@ fn start_with(
                 cmd.env_remove(&k);
             }
         }
-        let files = open_log(&log, &name, &program, &args);
+        let steam = starts_steam(&program, &args);
+        let mut files = open_log(&log, &name, &program, &args);
+        if steam && let Some((_, mut f)) = files.take() {
+            let _ = f.write_all(STEAM_LEFT_OUT.as_bytes());
+        }
         let (out, err, own) = match files {
             Some((own, f)) => match f.try_clone() {
                 Ok(f2) => (f.into(), f2.into(), Some(own)),
@@ -294,6 +308,52 @@ mod tests {
         program.write_all(b"newer").unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.ends_with(&format!("\n\n0123456789{LEFT_OUT}newer")), "{text}");
+    }
+
+    /// `/bin/sh` under the name `steam`, in `dir`.
+    fn fake_steam(dir: &Path) -> String {
+        let steam = dir.join("steam");
+        std::os::unix::fs::symlink("/bin/sh", &steam).unwrap();
+        steam.display().to_string()
+    }
+
+    #[test]
+    fn steam_s_own_output_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(dir.path(), "Steam");
+        let script = "echo client output; echo more >&2; exit 0";
+        let args = vec!["-c".to_string(), script.into(), "steam://rungameid/1118310".into()];
+        let spec = LaunchSpec::Command { program: fake_steam(dir.path()), args, cwd: None, env: vec![] };
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        start_with(spec, "Steam", log.clone(), QUICK, move |f| tx.send(f).unwrap()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err(), "not reported");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.starts_with("# Lodestar: opening Steam"), "{text}");
+        assert!(text.ends_with(STEAM_LEFT_OUT), "{text}");
+        // Only the header (which names the command, words and all) and that line.
+        assert!(text.lines().all(|l| l.is_empty() || l.starts_with("# ")), "{text}");
+    }
+
+    #[test]
+    fn a_steam_start_that_fails_at_once_is_still_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = vec!["-c".to_string(), "echo nope >&2; exit 3".into()];
+        let spec = LaunchSpec::Command { program: fake_steam(dir.path()), args, cwd: None, env: vec![] };
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_with(spec, "Steam", log_path(dir.path(), "Steam"), QUICK, move |f| tx.send(f).unwrap()).unwrap();
+        let got = rx.recv_timeout(Duration::from_secs(5)).expect("reported");
+        assert!(got.starts_with("Steam: exited with code 3 (log: "), "{got}");
+    }
+
+    #[test]
+    fn steam_starts_are_told_apart() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(starts_steam("steam", &s(&["steam://rungameid/1118310"])));
+        assert!(starts_steam("/usr/bin/steam", &s(&["-applaunch", "1118310"])));
+        assert!(starts_steam("flatpak", &s(&["run", "com.valvesoftware.Steam", "steam://rungameid/1"])));
+        assert!(starts_steam("xdg-open", &s(&["steam://rungameid/1118310"])));
+        assert!(!starts_steam("flatpak", &s(&["run", "org.libretro.RetroArch", "--menu"])));
+        assert!(!starts_steam("/opt/retroarch/retroarch", &s(&["--menu"])));
     }
 
     /// Run by [`a_detached_program_outlives_lodestar`] as Lodestar: starts a program that writes
