@@ -245,7 +245,9 @@ pub struct DesktopConfig {
 /// sections ("collections", "platform", "tags" …) the user took out of the sidebar. Only what
 /// was taken out is kept, so everything shows by default, including sections added later. An
 /// id this version doesn't know is kept and ignored. All games and the LIBRARY section always
-/// show: every game stays one click away.
+/// show, so every game that isn't hidden stays one click away. Hidden games are there too
+/// while Settings → Libraries shows them in the library; else they are under the Hidden
+/// entry, or, with that taken out, listed in Settings → Libraries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarChoice {
@@ -256,7 +258,7 @@ pub struct SidebarChoice {
 }
 
 impl SidebarChoice {
-    /// The LIBRARY entry every game is under, never hidden.
+    /// The All games entry, never taken out.
     pub const ALL_GAMES: &str = "all";
     /// The section holding All games, never hidden.
     pub const LIBRARY: &str = "library";

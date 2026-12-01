@@ -24,8 +24,10 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
             }
             let label = format!("{name} ({n})");
             if sel == LibSel::All {
-                ui.add_enabled(false, egui::Checkbox::new(&mut true, label))
-                    .on_disabled_hover_text("Always shown: every game stays one click away");
+                ui.add_enabled(false, egui::Checkbox::new(&mut true, label)).on_disabled_hover_text(
+                    "Always shown: it lists every game that isn't hidden, and hidden ones too \
+                     while \"Show hidden games in the library\" is on in Settings → Libraries",
+                );
                 continue;
             }
             let mut on = choice::shows_entry(shown, sel);
