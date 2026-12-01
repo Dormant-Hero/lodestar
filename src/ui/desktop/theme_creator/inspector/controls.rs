@@ -184,7 +184,8 @@ pub fn unlinked(v: &Value, palette: &Palette) -> Option<Value> {
     Value::try_from(Ref::new(c.get())).ok()
 }
 
-/// What switching on a key whose being unset means "none" puts in.
+/// What switching on a key whose being unset means "none" puts in: a number starts from the
+/// one shown while it was unset.
 pub fn switched_on(row: &Row) -> Value {
     if let Some(adds) = row.adds {
         return literal(adds);
@@ -197,7 +198,10 @@ pub fn switched_on(row: &Row) -> Value {
         Widget::Shorthand(short, _) => switched_on(&Row { widget: *short, adds: None, ..*row }),
         Widget::Table(_) | Widget::Map(_) => Value::Table(toml::Table::new()),
         Widget::List(_) => Value::Array(vec![]),
-        Widget::Number { .. } => Value::Float(0.0),
+        Widget::Number { .. } => match row.ghost {
+            Ghost::Absent(word) => Value::Float(word.parse().unwrap_or(0.0)),
+            _ => Value::Float(0.0),
+        },
         Widget::Sides4 => Value::try_from(Sides::all(0.0)).unwrap_or(Value::Float(0.0)),
         Widget::Corners4 => Value::try_from(Corners::all(0.0)).unwrap_or(Value::Float(0.0)),
         _ => Value::String(String::new()),

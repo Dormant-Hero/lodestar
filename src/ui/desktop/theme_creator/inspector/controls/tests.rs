@@ -474,3 +474,12 @@ fn a_label_opens_one_menu_with_either_mouse_button() {
         assert_eq!(menus, 1, "{button:?}: the name's help drawn {menus} times");
     }
 }
+
+#[test]
+fn a_number_switched_on_starts_from_what_it_showed() {
+    let file: Vec<&'static Row> = fields::rows_for_file().iter().collect();
+    let on = |path: &str| switched_on(fields::row_at(&file, path).expect("a row"));
+    assert_eq!(on("desktop.window_radius"), Value::Float(8.0));
+    assert_eq!(on("desktop.details_background_fade"), Value::Float(0.65));
+    assert_eq!(on("desktop.cover_gap"), Value::Float(0.0), "a default that isn't a number starts at 0");
+}
