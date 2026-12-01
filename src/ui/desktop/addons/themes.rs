@@ -1196,6 +1196,20 @@ mod tests {
         assert_eq!(t.banner.as_ref().map(|b| b.0.as_str()), Some(super::BUSY));
     }
 
+    /// Remove switches a mode set to the theme under another spelling to Lodestar's own theme
+    /// before the folder goes.
+    #[test]
+    fn removing_a_theme_saved_in_other_case_leaves_it_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+        st.config.desktop_theme = "OPTS".into();
+        st.desktop_theme = st.themes.load("OPTS");
+        let mut t = super::Themes::default();
+        t.start_remove(&mut st, "Opts".into(), "Opts".into());
+        assert_eq!(st.config.desktop_theme, "Lodestar");
+    }
+
     #[test]
     fn desktop_page_describes_built_ins_by_what_the_desktop_uses() {
         let shelf = "Dense cover wall with a slim info strip.";

@@ -438,7 +438,7 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
 
 #[cfg(test)]
 mod tests {
-    use super::theme_picker;
+    use super::{SettingsDlg, Tab, controller_look, theme_picker};
     use crate::app::AppState;
 
     /// Settings → Controller's picker shows a choice saved in other case as chosen, by name.
@@ -453,5 +453,33 @@ mod tests {
         let chosen: Vec<&str> = rows.iter().filter(|(_, _, on)| *on).map(|(t, _, _)| t.key.as_str()).collect();
         assert_eq!(chosen, ["Meridian"]);
         assert_eq!(st.config.controller.theme, "meridian", "nothing is written back");
+    }
+
+    /// The texts the controller theme row draws.
+    fn look_texts(st: &mut AppState) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut d = SettingsDlg::new(Tab::Controller);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| controller_look(ui, st, &mut d));
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The "Theme options…" link is there for a controller theme with options, also when it
+    /// was saved in other case.
+    #[test]
+    fn the_theme_options_link_shows_for_a_choice_saved_in_other_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        assert!(!look_texts(&mut st).iter().any(|t| t == "Theme options…"), "Lodestar has none");
+        crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+        st.config.controller.theme = "OPTS".into();
+        st.controller_theme = st.themes.load("OPTS");
+        assert!(look_texts(&mut st).iter().any(|t| t == "Theme options…"));
     }
 }
