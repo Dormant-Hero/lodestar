@@ -335,3 +335,52 @@ fn a_vpk_starts_the_game_vita3k_has_installed_from_it() {
     assert!(args.ends_with(&["-r".to_string(), ID.to_string()]), "{args:?}");
     assert!(!args.contains(&vpk.to_string_lossy().into_owned()), "{args:?}");
 }
+
+/// The AppImage renamed to "Vita3K" in a "Vita3K" folder of ~/Applications (where unpacked
+/// programs are looked for by that name) is an AppImage too, so its own home folder is where its
+/// games are.
+#[test]
+fn a_vita3k_appimage_in_a_folder_of_its_own_is_an_appimage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let program = home.join("Applications/Vita3K/Vita3K");
+    appimage_file(&program);
+    let app = home.join("Applications/Vita3K/Vita3K.home/.local/share/Vita3K/Vita3K/ux0/app");
+    amagami(&app.join(ID), "gp");
+    let mut ctx = crate::scan::desktop::test_support::ctx(&home);
+    ctx.data_dir = tmp.path().join("data");
+    ctx.emulation = EmulationConfig { auto_emulators: true, auto_folders: true, ..EmulationConfig::detect_nothing() };
+    let emulators = detect::detect_with(&ctx, &ProbeRoots::under(tmp.path(), &home));
+    let vita3k = emulators.iter().find(|e| e.def == "vita3k").expect("Vita3K found");
+    assert_eq!(vita3k.kind, InstallKind::AppImage { path: program.clone() });
+    let found = roots::collect_for_scan(&ctx, &Env::default(), &emulators);
+    let reg = Registry { emulators: emulators.clone(), config: ctx.emulation.clone(), home: home.clone() };
+    let games = scan_roots(&ctx, &reg, &found, &mut identify::HashCache::load(None)).0;
+    assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [TITLE]);
+    assert!(argv(&games[0]).1.ends_with(&["-r".to_string(), ID.to_string()]));
+}
+
+/// A second Vita3K, an AppImage in a folder named like the program, keeps the id it had when
+/// such a file was taken for a plain program, so what was picked for a game still matches.
+#[test]
+fn a_second_vita3k_in_a_folder_of_its_own_keeps_its_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let system = tmp.path().join("usr/bin/Vita3K");
+    write_file(&system, b"\x7fELF");
+    chmod_exe(&system);
+    let program = home.join("Applications/Vita3K/Vita3K");
+    appimage_file(&program);
+    let mut ctx = crate::scan::desktop::test_support::ctx(&home);
+    ctx.emulation = EmulationConfig { auto_emulators: true, ..EmulationConfig::detect_nothing() };
+    let emulators = detect::detect_with(&ctx, &ProbeRoots::under(tmp.path(), &home));
+    let ids: Vec<(&str, &InstallKind)> =
+        emulators.iter().filter(|e| e.def == "vita3k").map(|e| (e.id.as_str(), &e.kind)).collect();
+    assert_eq!(
+        ids,
+        [
+            ("vita3k", &InstallKind::Binary { path: system.clone() }),
+            ("vita3k-program", &InstallKind::AppImage { path: program.clone() })
+        ]
+    );
+}
