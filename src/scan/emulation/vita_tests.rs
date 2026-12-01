@@ -149,3 +149,98 @@ fn a_vita_game_folder_with_its_update_merged_in_is_a_game() {
     // The report's example for the folder is the game too.
     assert_eq!(games_in(&m.roms, "sony_vita"), [(m.roms.join(ID), Some(ID.to_string()))]);
 }
+
+/// A .vpk / .zip of a PS Vita app: (folder inside the archive, param.sfo category) per app.
+fn vita_archive(path: &Path, apps: &[(&str, &str)]) {
+    vita_archive_of(path, ID, apps);
+}
+
+/// [`vita_archive`] of another title id.
+fn vita_archive_of(path: &Path, id: &str, apps: &[(&str, &str)]) {
+    let mut files: Vec<(String, Vec<u8>)> = vec![];
+    for (dir, category) in apps {
+        let entries = [("TITLE", TITLE), ("TITLE_ID", id), ("CATEGORY", *category), ("PSP2_DISP_VER", "03.150")];
+        files.push((format!("{dir}eboot.bin"), b"SCE".to_vec()));
+        files.push((format!("{dir}sce_sys/param.sfo"), sfo(&entries)));
+    }
+    let entries: Vec<(&str, &[u8], bool)> = files.iter().map(|(n, d)| (n.as_str(), d.as_slice(), true)).collect();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::emulation::zipread::tests::write_zip(path, &entries);
+}
+
+#[test]
+fn vita_archives_are_known_by_their_param_sfo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vpk = tmp.path().join("Amagami.vpk");
+    vita_archive(&vpk, &[("", "gd")]);
+    let size = std::fs::metadata(&vpk).unwrap().len();
+    let p = identify::probe_file(&vpk, size);
+    assert_eq!((p.serial.as_deref(), p.title.as_deref()), (Some(ID), Some(TITLE)));
+    assert_eq!((p.category.as_deref(), p.crc), (Some("gd"), None));
+    // A .zip of a game folder with its update merged in, and one holding the update and the
+    // game: Vita3K starts the game ("gd") after installing, never the update alone.
+    let zip = tmp.path().join("merged.zip");
+    vita_archive(&zip, &[("PCSG00291/", "gp")]);
+    let p = identify::probe_file(&zip, std::fs::metadata(&zip).unwrap().len());
+    assert_eq!((p.serial.as_deref(), p.category.as_deref(), p.crc), (Some(ID), Some("gp"), None));
+    let both = tmp.path().join("both.zip");
+    vita_archive(&both, &[("patch/", "gp"), ("app/", "gd")]);
+    let p = identify::probe_file(&both, std::fs::metadata(&both).unwrap().len());
+    assert_eq!(p.category.as_deref(), Some("gd"));
+    // Another console's .zip: its ROM's stored CRC as before.
+    let gba = tmp.path().join("Game.zip");
+    crate::emulation::zipread::tests::write_zip(&gba, &[("Game.gba", b"rom", true)]);
+    let p = identify::probe_file(&gba, std::fs::metadata(&gba).unwrap().len());
+    assert_eq!((p.serial, p.category, p.inner.as_deref()), (None, None, Some("Game.gba")));
+    assert!(p.crc.is_some());
+}
+
+#[test]
+fn an_older_scan_cache_reads_vita_archives_again_and_keeps_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vpk = tmp.path().join("roms/psvita/PCSG00291.vpk");
+    vita_archive(&vpk, &[("", "gd")]);
+    let gba = tmp.path().join("roms/gba/Game.gba");
+    write_file(&gba, b"rom");
+    let size = |p: &Path| std::fs::metadata(p).unwrap().len();
+    // What version 1 stored: nothing for the archive, a CRC for the ROM.
+    let old = serde_json::json!({
+        "version": 1,
+        "files": {
+            vpk.to_string_lossy(): { "size": size(&vpk), "mtime": 7, "probe": {} },
+            gba.to_string_lossy(): { "size": size(&gba), "mtime": 7, "probe": { "crc": 1234 } },
+        }
+    });
+    let cache_file = tmp.path().join("hash-cache.json");
+    write_file(&cache_file, serde_json::to_vec(&old).unwrap());
+    let mut cache = identify::HashCache::load(Some(cache_file));
+    assert_eq!(cache.probe(&gba, size(&gba), 7).crc, Some(1234), "kept");
+    assert_eq!(cache.probe(&vpk, size(&vpk), 7).serial.as_deref(), Some(ID), "read again");
+    assert_eq!((cache.hits, cache.probed), (1, 1));
+}
+
+#[test]
+fn a_vita_archive_named_by_its_title_id_takes_the_games_title() {
+    let m = Machine::new();
+    vita_archive(&m.roms.join("PCSG00291.vpk"), &[("", "gd")]);
+    let games = m.scan();
+    assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [TITLE]);
+    assert_eq!(games[0].emu.as_ref().unwrap().serial.as_deref(), Some(ID));
+}
+
+#[test]
+fn two_copies_of_one_vita_archive_are_one_game() {
+    let m = Machine::new();
+    let (vpk, copy) = (m.roms.join("Amagami.vpk"), m.roms.join("more/Amagami.vpk"));
+    vita_archive(&vpk, &[("", "gd")]);
+    vita_archive(&copy, &[("", "gd")]);
+    // Another game's archive of the same size stays its own game.
+    let other = m.roms.join("Other.vpk");
+    vita_archive_of(&other, "PCSG00292", &[("", "gd")]);
+    let size = |p: &Path| std::fs::metadata(p).unwrap().len();
+    assert_eq!(size(&other), size(&vpk));
+    let games = m.scan();
+    assert_eq!(games.len(), 2, "{:?}", games.iter().map(|g| &g.emu.as_ref().unwrap().rom).collect::<Vec<_>>());
+    let e = games.iter().find_map(|g| g.emu.as_ref().filter(|e| e.serial.as_deref() == Some(ID))).unwrap();
+    assert_eq!(e.files.len(), 1, "the copy is kept with it");
+}

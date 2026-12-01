@@ -350,16 +350,37 @@ fn crc_agrees(a: &Candidate, b: &Candidate) -> bool {
     }
 }
 
-/// The same ROM twice on one console (same CRC): one game, the other copy kept as an alternate.
+/// What tells two copies of one ROM file apart from other files.
+#[derive(PartialEq, Eq, Hash)]
+enum SameFile {
+    /// Its CRC, on one console.
+    Crc(&'static str, u32),
+    /// A PS Vita archive, which isn't hashed: its title id, category and size.
+    VitaArchive(String, Option<String>, u64),
+}
+
+fn same_file_key(c: &Candidate) -> Option<SameFile> {
+    if c.folder_game {
+        return None;
+    }
+    if let Some(crc) = c.probe.crc {
+        return Some(SameFile::Crc(c.platform.id, crc));
+    }
+    let id = c.probe.serial.clone().filter(|_| c.platform.id == "sony_vita" && c.probe.category.is_some())?;
+    Some(SameFile::VitaArchive(id, c.probe.category.clone(), c.size?))
+}
+
+/// The same ROM twice on one console (same CRC, or for a PS Vita archive the same title id,
+/// category and size): one game, the other copy kept as an alternate.
 fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
-    let mut by_crc: HashMap<(&'static str, u32), usize> = HashMap::new();
+    let mut seen: HashMap<SameFile, usize> = HashMap::new();
     for c in cands {
-        let Some(crc) = c.probe.crc.filter(|_| !c.folder_game) else {
+        let Some(key) = same_file_key(&c) else {
             out.push(c);
             continue;
         };
-        match by_crc.get(&(c.platform.id, crc)) {
+        match seen.get(&key) {
             Some(&i) => {
                 let better = |x: &Candidate| (x.nested, !names::has_region_tag(&x.name_src));
                 if better(&c) < better(&out[i]) {
@@ -370,7 +391,7 @@ fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
                 }
             }
             None => {
-                by_crc.insert((c.platform.id, crc), out.len());
+                seen.insert(key, out.len());
                 out.push(c);
             }
         }
@@ -441,6 +462,9 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
                 {
                     t.clone()
                 }
+                // A ROM file named only by its serial or title id ("PCSG00291.vpk", "ULUS10041.pbp"):
+                // the title its own header gives.
+                (Some(t), false) if names::uninformative(&name_src) => t.clone(),
                 _ => from_file,
             };
             let region = names::region(&name_src).or_else(|| ident.region.clone());

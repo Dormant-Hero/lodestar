@@ -46,6 +46,10 @@ pub struct Probe {
     /// The ROM's file name inside a zip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inner: Option<String>,
+    /// PARAM.SFO CATEGORY of a PS Vita archive's app (.vpk / .zip): "gd" a game, "gp" a game
+    /// with its update merged in (Vita3K installs that one but doesn't start it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -65,7 +69,9 @@ struct CacheFile {
     files: HashMap<String, CacheEntry>,
 }
 
-const CACHE_VERSION: u32 = 1;
+/// Version 2 reads the param.sfo of PS Vita archives: a version 1 cache is kept but for its
+/// .vpk / .zip entries.
+const CACHE_VERSION: u32 = 2;
 
 /// Probes by (path, size, mtime) in `<data_dir>/emulation/hash-cache.json`.
 #[derive(Default)]
@@ -85,8 +91,14 @@ impl HashCache {
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
-            .filter(|c| c.version == CACHE_VERSION)
-            .map(|c| c.files)
+            .filter(|c| c.version == CACHE_VERSION || c.version == 1)
+            .map(|mut c| {
+                if c.version == 1 {
+                    let ext = |k: &str| Path::new(k).extension().map(|x| x.to_string_lossy().to_ascii_lowercase());
+                    c.files.retain(|k, _| !ext(k).is_some_and(|x| vita_archive_ext(&x)));
+                }
+                c.files
+            })
             .unwrap_or_default();
         HashCache { path, files, ..Default::default() }
     }
@@ -268,8 +280,14 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
                 p.title = v.get("TITLE").cloned();
             }
         }
-        "zip" => {
-            if let Some((crc, inner)) = zip_crc(&f, size) {
+        "zip" | "vpk" => {
+            if let Some(v) = vita_archive_sfo(path) {
+                p.serial = v.get("TITLE_ID").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                p.title = v.get("TITLE").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+                p.category = v.get("CATEGORY").map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty());
+            } else if ext == "zip"
+                && let Some((crc, inner)) = zip_crc(&f, size)
+            {
                 p.crc = Some(crc);
                 p.inner = Some(inner);
             }
@@ -291,7 +309,9 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
             _ => Some(Role::Dlc),
         };
     }
-    if size <= MAX_CRC && size > 0 && p.crc.is_none() && !COMPRESSED.contains(&ext.as_str()) {
+    // A PS Vita archive is known by its title id; its CRC matches no database.
+    let vita_app = vita_archive_ext(&ext) && p.serial.is_some();
+    if size <= MAX_CRC && size > 0 && p.crc.is_none() && !vita_app && !COMPRESSED.contains(&ext.as_str()) {
         let (crc, alt) = crc_file(&f, &head, &ext, size);
         p.crc = crc;
         p.crc_alt = alt;
@@ -714,6 +734,37 @@ pub fn sfo_is_vita(v: &HashMap<String, String>) -> bool {
     v.contains_key("PSP2_SYSTEM_VER")
         || v.contains_key("PSP2_DISP_VER")
         || v.get("TITLE_ID").is_some_and(|id| vita_id(id))
+}
+
+/// Extensions of PS Vita app archives (Vita3K installs them).
+fn vita_archive_ext(ext: &str) -> bool {
+    matches!(ext, "vpk" | "zip")
+}
+
+/// Largest param.sfo read out of an archive.
+const MAX_SFO: u64 = 64 << 10;
+
+/// The param.sfo of a PS Vita app archive (.vpk, or a .zip of a game folder: what Vita3K
+/// installs), its game's ("gd") first, as Vita3K starts that one after installing. None: no
+/// Vita app in it (another console's .zip).
+fn vita_archive_sfo(path: &Path) -> Option<HashMap<String, String>> {
+    let entries = crate::emulation::zipread::list_uncached(path)?;
+    let mut apps = entries
+        .iter()
+        .filter(|e| {
+            let n = e.name.to_ascii_lowercase();
+            n == "sce_sys/param.sfo" || n.ends_with("/sce_sys/param.sfo")
+        })
+        .take(8)
+        .filter_map(|e| crate::emulation::zipread::read(path, e, MAX_SFO))
+        .map(|b| sfo_values(&b))
+        .filter(sfo_is_vita);
+    let first = apps.next()?;
+    let is_game = |v: &HashMap<String, String>| v.get("CATEGORY").is_some_and(|c| c.trim().eq_ignore_ascii_case("gd"));
+    if is_game(&first) {
+        return Some(first);
+    }
+    Some(apps.find(is_game).unwrap_or(first))
 }
 
 /// PS3 / PSP `PARAM.SFO` file.
