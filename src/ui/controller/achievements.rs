@@ -112,9 +112,11 @@ fn counts(list: &[Achievement]) -> [usize; 3] {
 }
 
 /// A row's first right-hand line: "Unlocked 12 Mar 2026" (just "Unlocked" when the service
-/// didn't say when), or "Locked".
-pub fn unlocked_line(a: &Achievement) -> String {
+/// didn't say when), or "Locked". Nothing while the player's progress isn't known (`synced`
+/// false): the header says so once instead of every row claiming "Locked".
+pub fn unlocked_line(a: &Achievement, synced: bool) -> String {
     match a.unlocked_at {
+        None if !synced => String::new(),
         None => "Locked".into(),
         Some(t) if t <= 0 => "Unlocked".into(),
         Some(t) => {
@@ -219,6 +221,11 @@ impl AchievementList {
         self.progress.as_deref().map_or(&[], |p| p.list.as_slice())
     }
 
+    /// The player's progress is known (see [`Progress::synced`]).
+    fn synced(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.synced)
+    }
+
     fn selected(&self) -> Option<&Achievement> {
         self.rows.get(self.sel).and_then(|&i| self.list().get(i))
     }
@@ -242,7 +249,12 @@ impl AchievementList {
     /// gliding.
     fn rebuild(&mut self, snap: bool) {
         let keep = self.selected_id().map(str::to_string);
-        self.rows = rows(self.list(), self.filter, self.order);
+        // Progress not known: which ones are unlocked isn't either.
+        self.rows = if self.synced() || self.filter == Filter::All {
+            rows(self.list(), self.filter, self.order)
+        } else {
+            vec![]
+        };
         let list = self.list();
         self.sel = keep.and_then(|id| self.rows.iter().position(|&i| list[i].id == id)).unwrap_or(0);
         if snap {
@@ -347,9 +359,8 @@ impl AchievementList {
 
     /// What an empty filter says.
     fn empty_text(&self) -> String {
-        let synced = self.progress.as_ref().is_some_and(|p| p.synced);
         match self.filter {
-            Filter::Unlocked if !synced => "Your progress isn't known yet".into(),
+            Filter::Unlocked | Filter::Locked if !self.synced() => "Your progress isn't known yet".into(),
             Filter::Unlocked => "None unlocked yet".into(),
             Filter::Locked => "Every achievement is unlocked".into(),
             Filter::All => "No achievements for this game".into(),
@@ -453,8 +464,8 @@ impl AchievementList {
         for (i, f) in Filter::ALL.iter().enumerate() {
             let on = *f == self.filter;
             let c = if on { look.text } else { look.dim };
-            let label =
-                if self.progress.is_some() { format!("{}  {}", f.label(), counts[i]) } else { f.label().into() };
+            let counted = self.progress.is_some() && (self.synced() || *f == Filter::All);
+            let label = if counted { format!("{}  {}", f.label(), counts[i]) } else { f.label().into() };
             let g = p.layout_no_wrap(label, tab_font.clone(), c);
             let size = g.size();
             let r = Rect::from_min_size(pos2(x, ty), size);
@@ -541,7 +552,7 @@ impl AchievementList {
             let shown = (r.bottom().min(list.bottom()) - r.top().max(list.top())) / r.height();
             let mut rp = lp.clone();
             rp.multiply_opacity(shown.clamp(0.0, 1.0));
-            paint_row(&rp, r, look, images, a, (pr.service, self.revealed.contains(&a.id)), &m);
+            paint_row(&rp, r, look, images, a, (pr.service, self.revealed.contains(&a.id), pr.synced), &m);
             if let Some((pos, true)) = pointer
                 && r.contains(pos)
                 && list.contains(pos)
@@ -607,14 +618,15 @@ fn icon_path(a: &Achievement) -> Option<&str> {
 }
 
 /// One achievement in `r`: picture, name and description, and on the right when it was
-/// unlocked (or "Locked") over how rare it is. Locked ones are dimmer.
+/// unlocked (or "Locked", when the progress is known) over how rare it is. Locked ones are
+/// dimmer.
 fn paint_row(
     p: &egui::Painter,
     r: Rect,
     look: &Look,
     images: &mut ImageCache,
     a: &Achievement,
-    (service, revealed): (Service, bool),
+    (service, revealed, synced): (Service, bool, bool),
     m: &RowMetrics,
 ) {
     let locked = a.unlocked_at.is_none();
@@ -630,13 +642,17 @@ fn paint_row(
         }
     }
     let right_w = 0.2 * look.sw;
-    let when = p.layout_no_wrap(unlocked_line(a), look.medium(0.02), if locked { look.dim } else { look.text });
+    let when = unlocked_line(a, synced);
+    let when = (!when.is_empty()).then(|| p.layout_no_wrap(when, look.medium(0.02), look.dim));
     let detail = detail_line(a, service, revealed);
     let detail = (!detail.is_empty()).then(|| layout_line(p, &detail, look.font(0.017), look.dim, right_w));
     let rx = r.right() - m.pad;
-    let rh = when.size().y + detail.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let when_h = when.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let rh = when_h + detail.as_ref().map_or(0.0, |g| g.size().y);
     let mut ry = r.center().y - rh / 2.0;
-    p.galley(pos2(rx - when.size().x, ry), when, look.dim);
+    if let Some(g) = when {
+        p.galley(pos2(rx - g.size().x, ry), g, look.dim);
+    }
     ry += rh - detail.as_ref().map_or(0.0, |g| g.size().y);
     if let Some(g) = detail {
         p.galley(pos2(rx - g.size().x, ry), g, look.dim);
@@ -799,10 +815,11 @@ mod tests {
 
     #[test]
     fn right_hand_lines() {
-        assert_eq!(unlocked_line(&a("x", None, None, false)), "Locked");
-        assert_eq!(unlocked_line(&a("x", Some(0), None, false)), "Unlocked");
+        assert_eq!(unlocked_line(&a("x", None, None, false), true), "Locked");
+        assert_eq!(unlocked_line(&a("x", None, None, false), false), "", "progress not known");
+        assert_eq!(unlocked_line(&a("x", Some(0), None, false), true), "Unlocked");
         // 1 March 2024, 12:00 UTC.
-        assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false)), "Unlocked 1 Mar 2024");
+        assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false), true), "Unlocked 1 Mar 2024");
         let mut hc = a("x", Some(5), Some(0.4), false);
         hc.hardcore = true;
         assert_eq!(detail_line(&hc, Service::RetroAchievements, false), "Hardcore · Under 1% of players");
@@ -854,6 +871,20 @@ mod tests {
         l.nav(Nav::JumpDown);
         assert_eq!(l.sel, 2, "a page down stops at the end");
         assert!(!l.nav(Nav::Back), "B closes");
+    }
+
+    #[test]
+    fn unknown_progress_claims_nothing_is_locked() {
+        let list: Vec<Achievement> = sample().into_iter().map(|x| Achievement { unlocked_at: None, ..x }).collect();
+        let mut l = open(list);
+        let p = Progress { synced: false, unlocked: 0, ..(**l.progress.as_ref().unwrap()).clone() };
+        l.update(Some(&State::Ready(Arc::new(p))));
+        assert_eq!(l.rows.len(), 5, "All lists every one");
+        for f in [Filter::Unlocked, Filter::Locked] {
+            l.set_filter(f);
+            assert!(l.rows.is_empty(), "{f:?}");
+            assert_eq!(l.empty_text(), "Your progress isn't known yet");
+        }
     }
 
     #[test]
