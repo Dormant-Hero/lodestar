@@ -99,7 +99,8 @@ impl DesktopUi {
         // The library's achievement counts (empty when switched off): one lookup per cover.
         let counts = st.achievements.counts().clone();
         let sel_pos = self.sel_pos;
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let to_top = std::mem::take(&mut self.scroll_to_top);
+        let scroll_to = std::mem::take(&mut self.scroll_to_sel) && !to_top;
         // Rows of covers under group headers (one block without groups).
         let blocks_for =
             |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, GROUP_H, (lay.gap, 0.0));
@@ -113,6 +114,9 @@ impl DesktopUi {
         let mut wanted = None;
         let mut short = false;
         let mut area = egui::ScrollArea::vertical().id_salt("ls_grid").auto_shrink([false, false]);
+        if to_top {
+            area = area.vertical_scroll_offset(0.0);
+        }
         if scroll_to && let Some(p) = sel_pos {
             let lay = GridLayout::styled(content_w, cover_w, items.len(), show_names, look.gap);
             let b = blocks_for(&lay);

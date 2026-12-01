@@ -805,3 +805,40 @@ fn a_sort_change_keeps_the_multi_selection() {
     ui.refresh_view_for(&st.library);
     assert!(ui.multi.is_empty(), "a new filter still clears it");
 }
+
+/// Changing the sort, a filter or the search shows the list from its top; the selected game
+/// stays selected but isn't scrolled to. The first view and a jump to a game do scroll to it,
+/// and a library update moves nothing.
+#[test]
+fn a_new_sort_or_filter_starts_at_the_top() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(9);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert!(ui.scroll_to_sel && !ui.scroll_to_top, "the first view shows the remembered game");
+    ui.scroll_to_sel = false;
+    for change in ["sort", "reverse", "search", "source"] {
+        match change {
+            "sort" => st.config.desktop.sort = SortBy::Playtime,
+            "reverse" => st.config.desktop.sort_descending = true,
+            "search" => ui.filter.search = "i".into(),
+            _ => ui.src_sel = vec![SrcKey::source(Source::Gog)],
+        }
+        ui.sync_filter(&st);
+        ui.refresh_view_for(&st.library);
+        assert!(ui.scroll_to_top && !ui.scroll_to_sel, "{change}");
+        assert_eq!(ui.selected, Some(9), "{change}: India stays selected");
+        ui.scroll_to_top = false;
+    }
+    // A library update with the same filter moves nothing.
+    st.library.update(3, |g| g.favorite = true);
+    ui.refresh_view_for(&st.library);
+    assert!(!ui.scroll_to_top && !ui.scroll_to_sel);
+    // A jump to a game (Statistics) changes the filter and asks for the game: it wins.
+    ui.filter.search.clear();
+    ui.scroll_to_sel = true;
+    ui.refresh_view_for(&st.library);
+    assert!(ui.scroll_to_sel && !ui.scroll_to_top);
+}

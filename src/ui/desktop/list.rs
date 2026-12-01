@@ -174,10 +174,15 @@ impl DesktopUi {
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let to_top = std::mem::take(&mut self.scroll_to_top);
         let stripe = self.fills.stripe;
         let b = Blocks::new(spans, items.len(), 1, ROW_H, GROUP_H, (0.0, 0.0));
         let content_h = b.total_h;
-        let range = sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0));
+        let range = if to_top {
+            Some((0.0, 0.0))
+        } else {
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0))
+        };
         let area = egui::ScrollArea::vertical().id_salt("ls_list").auto_shrink([false, false]);
         let out = self.list_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
@@ -320,9 +325,14 @@ impl DesktopUi {
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let to_top = std::mem::take(&mut self.scroll_to_top);
         let b = Blocks::new(spans, items.len(), 1, COMPACT_ROW_H, COMPACT_GROUP_H, (6.0, 6.0));
         let content_h = b.total_h;
-        let range = sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0));
+        let range = if to_top {
+            Some((0.0, 0.0))
+        } else {
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0))
+        };
         let area = egui::ScrollArea::vertical().id_salt("ls_compact").auto_shrink([false, false]);
         let out = self.compact_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();

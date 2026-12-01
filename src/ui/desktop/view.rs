@@ -88,6 +88,9 @@ impl DesktopUi {
     }
 
     pub(super) fn refresh_view_for(&mut self, lib: &crate::library::Library) {
+        // Something asked last frame to show the selected game (a jump from Statistics, an
+        // added game): that wins over going to the top.
+        let asked_for_sel = self.scroll_to_sel;
         let extra = (self.match_all, self.lib_sel, self.src_sel.clone());
         let generation = lib.view_generation(self.filter.sort);
         let fresh = matches!(&self.view_key, Some((g, f, fs, p, x))
@@ -119,16 +122,22 @@ impl DesktopUi {
                 self.multi.clear();
             }
         }
+        let had_view = self.view_key.is_some();
         self.view_key = Some((generation, self.filter.clone(), self.facet_sel.clone(), self.preset, extra));
         self.view_installed = self.view.iter().filter(|&&i| lib.games[i].installed).count();
         // `sel_pos` (a place in the shown, grouped list) is set by `regroup`.
         self.sel_pos = None;
         self.regroup(lib);
-        // Keep the selection on screen when the user changed what the list shows (filter, search,
-        // sidebar entry). A library update alone (metadata / art arriving, a rescan) must not move
-        // a list the user scrolled away from the selection.
+        // The user changed the sort, a filter, the search or the sidebar entry: show the list
+        // from its top (the selected game stays selected). A library update alone (metadata,
+        // art, a rescan) doesn't move the list; the first view shows the remembered selection.
         if !same_filter {
-            self.scroll_to_sel = true;
+            if had_view && !asked_for_sel {
+                self.scroll_to_top = true;
+                self.scroll_to_sel = false;
+            } else {
+                self.scroll_to_sel = true;
+            }
         }
     }
 

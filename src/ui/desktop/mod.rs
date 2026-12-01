@@ -171,6 +171,9 @@ pub struct DesktopUi {
     /// When the last bulk artwork download's result started showing in the status bar.
     bulk_done_at: Option<Instant>,
     scroll_to_sel: bool,
+    /// Scroll the games to the top next frame (the user changed the sort, a filter or the
+    /// search); wins over `scroll_to_sel` in that frame.
+    scroll_to_top: bool,
     /// The first game drawn in the games' scroll area last frame (its place in the shown list).
     first_shown: Option<usize>,
     grid_cols: usize,
@@ -265,6 +268,7 @@ impl Default for DesktopUi {
             multi_anchor: None,
             bulk_done_at: None,
             scroll_to_sel: false,
+            scroll_to_top: false,
             first_shown: None,
             grid_cols: 1,
             grid_view_size: None,
