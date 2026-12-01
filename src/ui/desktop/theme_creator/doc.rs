@@ -4,6 +4,7 @@ use crate::theme::paths::ThemeFolder;
 use crate::theme::{Note, ThemeFile};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Undo steps kept.
 const MAX_UNDO: usize = 300;
@@ -15,6 +16,9 @@ struct Step {
 }
 
 pub(crate) struct Doc {
+    /// Which document this is, apart from every other opened while Lodestar runs: `rev`
+    /// starts at 1 for each, so the two together say which state of which theme is meant.
+    pub serial: u64,
     /// The theme's folder name (its key in the config).
     pub key: String,
     folder: Arc<ThemeFolder>,
@@ -44,7 +48,9 @@ impl Doc {
         let folder = ThemeFolder::open(dir);
         let (undo, redo) = (vec![], vec![]);
         let last_tag = None;
-        Ok(Doc { key, folder, saved: file.clone(), file, raw, undo, redo, last_tag, rev: 1, opened, filled })
+        static OPENED: AtomicU64 = AtomicU64::new(1);
+        let serial = OPENED.fetch_add(1, Ordering::Relaxed);
+        Ok(Doc { serial, key, folder, saved: file.clone(), file, raw, undo, redo, last_tag, rev: 1, opened, filled })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {

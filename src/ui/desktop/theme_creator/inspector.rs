@@ -14,6 +14,7 @@ use crate::theme::*;
 use egui::{Id, RichText, Ui, vec2};
 use std::collections::HashMap;
 
+mod layers;
 mod search;
 
 /// Which file setting a picked file goes to.

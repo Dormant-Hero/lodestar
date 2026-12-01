@@ -1,0 +1,187 @@
+//! Where a setting's value comes from. The theme itself holds every element; the variant, the
+//! screen shape and the console look the preview shows each lay a patch over it, in that
+//! order, and a key that names a palette entry takes the colour scheme's value for that entry
+//! when the scheme shown sets one. The last layer that sets a key is the one drawn.
+#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel doesn't mark its rows yet"))]
+
+use super::super::doc::Doc;
+use super::super::ops::{self, ElPath, Layer, Nest};
+use crate::theme::{Element, ThemeFile, ViewKind};
+use std::sync::Arc;
+use toml::{Table, Value};
+
+/// A layer a value may come from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// The theme itself.
+    Base,
+    Variant(String),
+    /// A screen shape (an `aspects` key, "4:3").
+    Aspect(String),
+    /// A console look (an `overrides` key).
+    Console(String),
+    /// A colour scheme, through the palette entry a key names.
+    Scheme(String),
+}
+
+/// What the preview lays on the view being edited: its variant, screen shape and console
+/// look, and the colour scheme it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Shown {
+    pub variant: Option<String>,
+    pub aspect: Option<String>,
+    pub console: Option<String>,
+    pub scheme: Option<String>,
+}
+
+/// The selected element's tables, worked out once for each state of the theme and selection.
+pub struct Tables {
+    /// The element as the layer being edited shows it, as the file writes it.
+    pub shown: Table,
+    /// A bare element of its kind, as the file writes it.
+    pub defaults: Table,
+    /// The theme's own table of the element, then the table each patch the preview lays on it
+    /// holds for it, and whether that table came inside a list of parts the patch replaces
+    /// whole (so a key it holds at the value below changes nothing).
+    layers: Vec<(Source, Table, bool)>,
+    /// The scheme shown, and the palette entries it sets.
+    scheme: Option<(String, Table)>,
+}
+
+impl Tables {
+    /// The element at `path` of view `view` as `layer` is being edited, with the patches and
+    /// the scheme `shown` laid on it. None when there is no such element.
+    pub fn new(file: &ThemeFile, view: ViewKind, path: &ElPath, layer: &Layer, shown: &Shown) -> Option<Tables> {
+        let top = file.view(view)?.elements.get(path.top)?;
+        let sub = ElPath { top: 0, sub: path.sub.clone() };
+        let in_layer = ops::shown_in_layer(file, layer, view, top);
+        let element = ops::get(std::slice::from_ref(&in_layer), &sub)?;
+        let bare = Table::from_iter([("type".to_string(), Value::String(element.kind().to_string()))]);
+        let base = top.to_table().ok()?;
+        let mut layers = vec![(Source::Base, descend(&base, &path.sub)?.clone(), false)];
+        let id = &top.common().id;
+        let mut stack = [
+            (shown.variant.clone(), Source::Variant as fn(String) -> Source, &file.variants),
+            (shown.aspect.clone(), Source::Aspect, &file.aspects),
+            (shown.console.clone(), Source::Console, &file.overrides),
+        ];
+        match layer {
+            Layer::Base => {}
+            Layer::Variant(k) => stack[0].0 = Some(k.clone()),
+            Layer::Aspect(k) => stack[1].0 = Some(k.clone()),
+            Layer::Console(k) => stack[2].0 = Some(k.clone()),
+        }
+        for (key, source, sets) in stack {
+            let Some(key) = key.filter(|_| !id.is_empty()) else { continue };
+            let patch = sets.get(&key).and_then(|o| ops::tables(o, view).get(id));
+            if let Some(t) = patch.and_then(|p| descend(p, &path.sub)) {
+                layers.push((source(key), t.clone(), !path.sub.is_empty()));
+            }
+        }
+        let scheme = shown.scheme.as_ref().and_then(|k| Some((k.clone(), file.color_schemes.get(k)?.palette.clone())));
+        Some(Tables {
+            shown: element.to_table().ok()?,
+            defaults: Element::from_table(bare).to_table().ok()?,
+            layers,
+            scheme,
+        })
+    }
+
+    /// Every layer that sets the key at `path` (`style.font_size`), with the value it gives,
+    /// in the order they are laid: the last one is drawn. Empty when nothing sets it.
+    pub fn sources(&self, path: &str) -> Vec<(Source, Value)> {
+        let mut out: Vec<(Source, Value)> = Vec::new();
+        for (source, table, whole) in &self.layers {
+            let Some(v) = value_at(table, path) else { continue };
+            if *whole && out.last().is_some_and(|(_, below)| below == v) {
+                continue;
+            }
+            out.push((source.clone(), v.clone()));
+        }
+        let named = match out.last() {
+            Some((_, Value::String(s))) => s.strip_prefix('@').map(|n| n.split('/').next().unwrap_or(n)),
+            _ => None,
+        };
+        if let (Some(name), Some((scheme, palette))) = (named, &self.scheme)
+            && let Some(v) = palette.get(name)
+        {
+            out.push((Source::Scheme(scheme.clone()), v.clone()));
+        }
+        out
+    }
+}
+
+/// The table of the part at `sub` inside the element table `t`.
+fn descend<'a>(t: &'a Table, sub: &[(Nest, usize)]) -> Option<&'a Table> {
+    let mut t = t;
+    for (nest, i) in sub {
+        let list = match nest {
+            Nest::Children => "children",
+            Nest::Items => "item_elements",
+        };
+        t = t.get(list)?.as_array()?.get(*i)?.as_table()?;
+    }
+    Some(t)
+}
+
+/// The value at a dotted key path of `t`.
+pub fn value_at<'a>(t: &'a Table, path: &str) -> Option<&'a Value> {
+    let mut keys = path.split('.');
+    let mut v = t.get(keys.next()?)?;
+    for k in keys {
+        v = v.as_table()?.get(k)?;
+    }
+    Some(v)
+}
+
+/// What the settings panel keeps while the creator is open.
+#[derive(Default)]
+pub struct Memory {
+    /// The selection's tables and the state they were worked out for.
+    tables: Option<(Key, Arc<Tables>)>,
+}
+
+/// A state of a theme and a selection: the document and its revision, the view, the element,
+/// the layer being edited and what the preview lays on it.
+#[derive(Clone, PartialEq)]
+struct Key {
+    serial: u64,
+    rev: u64,
+    view: ViewKind,
+    path: ElPath,
+    layer: Layer,
+    shown: Shown,
+}
+
+impl Memory {
+    /// The tables of the element at `path`, worked out again only when the theme, the
+    /// selection, the layer or what the preview shows has changed since the last call.
+    pub fn tables(
+        &mut self,
+        doc: &Doc,
+        view: ViewKind,
+        path: &ElPath,
+        layer: &Layer,
+        shown: &Shown,
+    ) -> Option<Arc<Tables>> {
+        let key = Key {
+            serial: doc.serial,
+            rev: doc.rev,
+            view,
+            path: path.clone(),
+            layer: layer.clone(),
+            shown: shown.clone(),
+        };
+        if let Some((k, t)) = &self.tables
+            && *k == key
+        {
+            return Some(t.clone());
+        }
+        let t = Arc::new(Tables::new(&doc.file, view, path, layer, shown)?);
+        self.tables = Some((key, t.clone()));
+        Some(t)
+    }
+}
+
+#[cfg(test)]
+mod tests;
