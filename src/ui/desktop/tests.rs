@@ -711,6 +711,45 @@ fn a_search_selects_its_closest_match() {
     assert_eq!(ui.selected, Some(5), "still found: kept");
 }
 
+/// Whether a search leaves out its loose acronym matches is decided on the games shown: a
+/// closer match that the sidebar or the Show: preset hides doesn't take away the loose ones
+/// that are on screen.
+#[test]
+fn loose_matches_are_judged_on_the_games_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let names =
+        [(1, "Dead Rising 2", "Action"), (2, "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition", "RPG")];
+    let games = names
+        .iter()
+        .map(|&(id, name, genre)| {
+            let mut g = fake_game(id, name, Source::Steam);
+            g.meta.genres = vec![genre.into()];
+            g.playtime_secs = if id == 2 { 3600 } else { 0 };
+            g.last_played = (id == 2).then_some(1_700_000_000);
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let mut ui = DesktopUi::new();
+    let shown = |ui: &mut DesktopUi, st: &AppState| {
+        ui.sync_filter(st);
+        ui.refresh_view_for(&st.library);
+        let view: Vec<GameId> = ui.view.iter().map(|&i| st.library.games[i].id).collect();
+        let listed: Vec<GameId> =
+            ui.filtered_indices(&st.library, false).iter().map(|&i| st.library.games[i].id).collect();
+        assert_eq!(view, listed, "the view and what Statistics counts agree");
+        view
+    };
+    ui.filter.search = "dead".into();
+    assert_eq!(shown(&mut ui, &st), [1], "Dead Rising leaves the loose match out");
+    ui.facet_sel[Facet::Genre.index()] = vec!["rpg".into()];
+    assert_eq!(shown(&mut ui, &st), [2], "Dead Rising is hidden: DRAGON QUEST is what matches");
+    ui.facet_sel[Facet::Genre.index()].clear();
+    st.config.desktop.preset = crate::config::QuickPreset::MostPlayed;
+    assert_eq!(shown(&mut ui, &st), [2], "Most played hides the never-played Dead Rising");
+}
+
 /// The view dump of screenshot runs (`LODESTAR_DUMP_VIEW`) lists the shown games in order under
 /// their group headers, with the sort's value and the selection marked.
 #[test]

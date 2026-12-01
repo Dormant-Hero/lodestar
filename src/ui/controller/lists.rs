@@ -246,6 +246,7 @@ impl ControllerUi {
         let mut list: Vec<usize> = self.colls_games[ci].clone();
         if !key.search.is_empty() {
             crate::search::retain_matches(&key.search, &mut list, |i| lib.games[i].display_name());
+            crate::search::leave_out_loose(&key.search, &mut list, |i| lib.games[i].display_name());
         }
         if let Some(s) = sort {
             lib.sort(&mut list, s, descending);

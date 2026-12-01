@@ -150,8 +150,7 @@ impl DesktopUi {
         let mut lib_filter = self.filter.clone();
         lib_filter.tags.clear();
         let mut indices: Vec<usize> = self.cache.get(lib, &lib_filter).to_vec();
-        indices.retain(|&i| self.extra_match(lib, &lib.games[i]));
-        random::preset_retain(self.preset, lib, &mut indices);
+        self.narrow(lib, &mut indices);
         self.view = indices;
         self.groups.stamp += 1;
         let same_filter = matches!(&self.view_key, Some((_, f, fs, p, x))
@@ -186,6 +185,15 @@ impl DesktopUi {
                 self.scroll_to_sel = true;
             }
         }
+    }
+
+    /// What narrows the games on top of `Library::filter`, in order: the sidebar's entries,
+    /// fields and tags (`extra_match`), the Show: preset, then the search's loose matches,
+    /// which are decided on the games left (see `search::leave_out_loose`).
+    pub(super) fn narrow(&self, lib: &crate::library::Library, v: &mut Vec<usize>) {
+        v.retain(|&i| self.extra_match(lib, &lib.games[i]));
+        random::preset_retain(self.preset, lib, v);
+        crate::search::leave_out_loose(&self.filter.search, v, |i| lib.games[i].display_name());
     }
 
     pub(crate) fn select_pos(&mut self, st: &AppState, pos: usize) {

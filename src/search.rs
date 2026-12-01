@@ -5,15 +5,27 @@ use crate::names::{fold_char, folded};
 /// Scores from here up are word or substring matches; below are the loose acronym ones.
 const CLOSE: i32 = 2_000;
 
-/// Narrow `games` (kept in their order) to those whose name, from `name`, matches `query`.
-/// Loose acronym matches only count when no game matches more closely: "dead" finds the Dead
-/// Rising games, not "DRAGON QUEST … Definitive Edition" as well, while "tlou" still finds
-/// The Last of Us.
+/// Narrow `games` (kept in their order) to those whose name, from `name`, matches `query`,
+/// loose acronym matches included: [`leave_out_loose`] decides on those once the games shown
+/// are known.
 pub fn retain_matches<'a>(query: &str, games: &mut Vec<usize>, name: impl Fn(usize) -> &'a str) {
+    games.retain(|&i| score(query, name(i)).is_some());
+}
+
+/// Leave out loose acronym matches from `games` (the games actually shown, every one a match)
+/// when one of them matches `query` more closely: "dead" finds the Dead Rising games, not
+/// "DRAGON QUEST … Definitive Edition" as well, while "tlou" still finds The Last of Us. It
+/// has to see the shown games only: a closer match the view hides must not take the loose
+/// ones away.
+pub fn leave_out_loose<'a>(query: &str, games: &mut Vec<usize>, name: impl Fn(usize) -> &'a str) {
+    if query.trim().is_empty() {
+        return;
+    }
     let scored: Vec<(usize, i32)> = games.iter().filter_map(|&i| score(query, name(i)).map(|s| (i, s))).collect();
-    let close = scored.iter().any(|&(_, s)| s >= CLOSE);
-    games.clear();
-    games.extend(scored.into_iter().filter(|&(_, s)| !close || s >= CLOSE).map(|(i, _)| i));
+    if scored.iter().any(|&(_, s)| s >= CLOSE) {
+        games.clear();
+        games.extend(scored.into_iter().filter(|&(_, s)| s >= CLOSE).map(|(i, _)| i));
+    }
 }
 
 /// Score `query` against `text`; `None` = no match. Higher is better.
@@ -165,6 +177,7 @@ mod tests {
         let found = |q: &str| {
             let mut v: Vec<usize> = (0..names.len()).collect();
             super::retain_matches(q, &mut v, |i| names[i]);
+            super::leave_out_loose(q, &mut v, |i| names[i]);
             v.into_iter().map(|i| names[i]).collect::<Vec<_>>()
         };
         assert_eq!(found("dead"), ["Dead Rising 2"]);

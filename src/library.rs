@@ -272,8 +272,9 @@ impl Library {
         }
     }
 
-    /// Apply a filter + sort. A search query narrows the games like any other filter; the
-    /// order stays the chosen sort's (see [`Library::best_match`] for the closest name).
+    /// Apply a filter + sort. A search query narrows the games like any other filter, loose
+    /// acronym matches included (see `search::leave_out_loose`); the order stays the chosen
+    /// sort's (see [`Library::best_match`] for the closest name).
     pub fn filter(&self, f: &Filter) -> Vec<usize> {
         let q = f.search.trim();
         let mut v: Vec<usize> = vec![];
@@ -659,9 +660,10 @@ mod tests {
         assert_eq!(tr, vec!["Rise of the Tomb Raider", "Shadow of the Tomb Raider", "Tomb Raider"]);
         let dead = search(&l, "dead");
         assert_eq!(dead.len(), 2, "{dead:?}");
-        // A plain word leaves out loose acronym matches when it finds closer ones.
+        // Loose acronym matches are kept here: the view decides on them once it knows the games
+        // it shows (`search::leave_out_loose`).
         let (_db, l2) = lib(&["Dead Rising 2", "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition"]);
-        assert_eq!(search(&l2, "dead"), ["Dead Rising 2"]);
+        assert_eq!(search(&l2, "dead").len(), 2);
         assert_eq!(search(&l2, "dqxi"), ["DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition"]);
         assert!(search(&l, "zzzz").is_empty());
         assert!(search(&l, "e").len() > 20);
