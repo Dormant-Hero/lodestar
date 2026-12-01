@@ -160,28 +160,40 @@ pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
     at.insert(last, toml::Value::String(value.to_string()));
 }
 
-/// Config `text` line by line, each with the secret (of `names`) it sets, if any. Works on text
-/// that isn't valid TOML too: a line belongs to the `[section]` above it.
-fn secret_lines<'a>(text: &'a str, names: &'a [String]) -> Vec<(&'a str, Option<&'a String>)> {
-    let paths: Vec<(&String, Vec<&str>)> = names.iter().filter_map(|n| Some((n, toml_path(n)?))).collect();
+/// Config `text` line by line, each with the full key it sets, if any ("achievements",
+/// "steam_web_api_key"). Works on text that isn't valid TOML too: a line belongs to the
+/// `[section]` above it.
+fn key_lines(text: &str) -> Vec<(&str, Option<Vec<String>>)> {
     let mut section: Vec<String> = vec![];
     let mut out = vec![];
     for line in text.split_inclusive('\n') {
         let t = line.trim();
-        let mut name = None;
+        let mut key = None;
         if let Some(h) = t.strip_prefix('[') {
             let h = h.trim_start_matches('[');
             section = key_parts(h.split(']').next().unwrap_or(""));
         } else if let Some((k, _)) = t.split_once('=')
             && !t.starts_with('#')
         {
-            let full: Vec<String> = section.iter().cloned().chain(key_parts(k)).collect();
-            let at = |p: &Vec<&str>| p.len() == full.len() && p.iter().zip(&full).all(|(a, b)| a == b);
-            name = paths.iter().find(|(_, p)| at(p)).map(|(n, _)| *n);
+            key = Some(section.iter().cloned().chain(key_parts(k)).collect());
         }
-        out.push((line, name));
+        out.push((line, key));
     }
     out
+}
+
+/// [`key_lines`] with the secret (of `names`) each line sets, if any.
+fn secret_lines<'a>(text: &'a str, names: &'a [String]) -> Vec<(&'a str, Option<&'a String>)> {
+    let paths: Vec<(&String, Vec<&str>)> = names.iter().filter_map(|n| Some((n, toml_path(n)?))).collect();
+    key_lines(text)
+        .into_iter()
+        .map(|(line, key)| {
+            let at = |p: &Vec<&str>| {
+                key.as_ref().is_some_and(|k| p.len() == k.len() && p.iter().zip(k).all(|(a, b)| a == b))
+            };
+            (line, paths.iter().find(|(_, p)| at(p)).map(|(n, _)| *n))
+        })
+        .collect()
 }
 
 /// config.toml `text` with the lines of the secrets `names` taken out (for `config.toml.bak`).
@@ -201,18 +213,33 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 /// Secrets config.toml `text` holds that its settings didn't give (text that isn't valid TOML,
 /// read as defaults): found line by line, put in `c` and counted as not moved yet, so they move
 /// to the store like any others instead of being lost with the rest of the file.
+///
+/// Add-on settings are recovered the same way into `addons.settings`: which of them are secret
+/// is known only once the add-ons are (`AddonsConfig::split_secrets` at start), and until then
+/// saving writes them back like any add-on setting.
 pub fn recover_from_text(c: &mut Config, text: &str) {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    for (line, name) in secret_lines(text, &names) {
-        let Some(k) = name.and_then(|n| KNOWN.iter().find(|k| k.name == n.as_str())) else { continue };
-        let Some((_, value)) = line.split_once('=') else { continue };
-        let Ok(t) = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())) else { continue };
-        let Some(v) = t.get("v").and_then(toml::Value::as_str).filter(|v| set(v)) else { continue };
-        if crate::config::secret((k.get)(c)).is_none() {
-            *(k.slot)(c) = Some(v.to_string());
-            c.secrets_in_file.add(k.name.to_string(), v.to_string());
+    for (line, key) in key_lines(text) {
+        let Some(key) = key else { continue };
+        let Some(v) = line.split_once('=').and_then(|(_, value)| string_value(value)) else { continue };
+        if let Some(k) = KNOWN.iter().find(|k| k.path.iter().eq(key.iter())) {
+            if crate::config::secret((k.get)(c)).is_none() {
+                *(k.slot)(c) = Some(v.clone());
+                c.secrets_in_file.add(k.name.to_string(), v);
+            }
+        } else if let [addons, settings, id, field] = key.as_slice()
+            && addons == "addons"
+            && settings == "settings"
+        {
+            c.addons.settings.entry(id.clone()).or_default().entry(field.clone()).or_insert(v);
         }
     }
+}
+
+/// The text of a `key = "value"` line's value (a trailing comment allowed); None for anything
+/// else, or a blank one.
+fn string_value(value: &str) -> Option<String> {
+    let t = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())).ok()?;
+    t.get("v").and_then(toml::Value::as_str).filter(|v| set(v)).map(str::to_string)
 }
 
 /// "a. \"b\" .c" → ["a", "b", "c"].

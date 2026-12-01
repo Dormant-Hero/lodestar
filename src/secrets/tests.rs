@@ -354,3 +354,20 @@ fn keys_in_a_config_that_is_not_valid_toml_still_move() {
     c.save(&path).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("TESTKEY"));
 }
+
+/// An add-on's secret setting in a config.toml that isn't valid TOML: which settings are secret
+/// is known only once the add-ons are, so it comes back as an add-on setting, and saving keeps
+/// it until the start moves it like any other key.
+#[test]
+fn addon_settings_in_a_config_that_is_not_valid_toml_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let text = "ui_scale = = 2\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\nregion = 'eu'\n";
+    std::fs::write(&path, text).unwrap();
+    let mut c = Config::load(&path);
+    assert_eq!(c.addons.settings["foo"], map(&[("api_key", "TESTKEY-addon"), ("region", "eu")]));
+    c.save(&path).unwrap();
+    assert_eq!(Config::load(&path).addons.settings["foo"]["api_key"], "TESTKEY-addon", "not lost on saving");
+    let moved = c.addons.split_secrets([("foo", "api_key")]);
+    assert_eq!(moved, vec![("addon/foo/api_key".to_string(), "TESTKEY-addon".to_string())]);
+}
