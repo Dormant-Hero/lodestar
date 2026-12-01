@@ -688,4 +688,44 @@ mod tests {
         assert!(click(&mut ui, &mut st, 4));
         assert_eq!((ui.lib_sel, preset(&st)), (LibSel::Hidden, QuickPreset::All));
     }
+
+    /// Show: Favourites, Recent and Most played leave a game out as Installed does, and a click
+    /// on it lifts them the same way. A game the preset keeps, left out only by the search,
+    /// keeps the preset: the search is cleared instead.
+    #[test]
+    fn a_game_click_lifts_any_show_preset_that_leaves_it_out() {
+        use crate::config::QuickPreset;
+        /// Click game `id` under preset `p` and search `search` (it is out of view then): is it
+        /// in view after the click?
+        fn click(ui: &mut DesktopUi, st: &mut AppState, id: GameId, p: QuickPreset, search: &str) -> bool {
+            let in_view = |ui: &DesktopUi, st: &AppState| ui.view.iter().any(|&i| st.library.games[i].id == id);
+            ui.set_preset(&mut st.config.desktop, p);
+            ui.set_lib_sel(LibSel::All);
+            ui.filter.search = search.into();
+            ui.sync_filter(st);
+            ui.refresh_view_for(&st.library);
+            assert!(!in_view(ui, st), "game {id} out of view under {p:?}");
+            ui.stats_click(st, Click::Game(id), false);
+            ui.apply_actions(&st.ctx().clone(), st);
+            ui.sync_filter(st);
+            ui.refresh_view_for(&st.library);
+            in_view(ui, st)
+        }
+        let mut kept = game(1, Source::Steam, true);
+        kept.favorite = true;
+        kept.last_played = Some(1_700_000_000);
+        let mut left_out = game(2, Source::Steam, true);
+        left_out.playtime_secs = 0;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.library = Library::new(vec![kept, left_out]);
+        let mut ui = DesktopUi::new();
+        for p in [QuickPreset::Favorites, QuickPreset::Recent, QuickPreset::MostPlayed] {
+            assert!(click(&mut ui, &mut st, 2, p, ""), "{p:?}");
+            assert_eq!(st.config.desktop.preset, QuickPreset::All, "{p:?}");
+            assert!(click(&mut ui, &mut st, 1, p, "no such game"), "{p:?}");
+            assert_eq!(st.config.desktop.preset, p);
+            assert!(ui.filter.search.is_empty(), "{p:?}");
+        }
+    }
 }
