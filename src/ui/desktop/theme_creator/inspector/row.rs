@@ -515,8 +515,10 @@ fn row_menu(
     sources: &[(Source, Value)],
     reset: &Reset,
 ) {
-    egui::Popup::menu(r).show(|ui| menu_body(ui, p, row, key, shown, sources, reset));
-    egui::Popup::context_menu(r).show(|ui| menu_body(ui, p, row, key, shown, sources, reset));
+    let clicked = r.clicked() || r.secondary_clicked();
+    egui::Popup::menu(r)
+        .open_memory(clicked.then_some(egui::SetOpenCommand::Toggle))
+        .show(|ui| menu_body(ui, p, row, key, shown, sources, reset));
 }
 
 fn menu_body(

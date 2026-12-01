@@ -61,6 +61,20 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
     events: Vec<Event>,
     shows: Shows,
 ) -> Drawn {
+    frames(e, palette, place, top, unfold, vec![vec![], events], shows).0
+}
+
+/// Draw the rows of `e` once per entry of `frames`, each frame with its events: what the last
+/// frame asked for, and the texts it painted with where each starts.
+pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
+    e: &Element,
+    palette: &Palette,
+    place: Place,
+    top: bool,
+    unfold: bool,
+    frames: Vec<Vec<Event>>,
+    shows: Shows,
+) -> (Drawn, Vec<(String, Pos2)>) {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
     let (fonts, values) = (fonts(), HashMap::new());
@@ -69,10 +83,11 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
     let bare = Table::from_iter([("type".to_string(), Value::String(e.kind().to_string()))]);
     let defaults = Element::from_table(bare).to_table().expect("a table");
     let mut out = Drawn { edits: vec![], keys: vec![], width: 0.0 };
-    for events in [vec![], events] {
+    let mut texts = vec![];
+    for events in frames {
         let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
         let (mut bind, mut pick) = (None, None);
-        let _ = ctx.run_ui(input, |ui| {
+        let painted = ctx.run_ui(input, |ui| {
             ui.set_width(346.0);
             let mut p = Panel {
                 pal: &pal,
@@ -105,17 +120,24 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
             row::element(ui, &mut p, kind, place, &shown, &defaults);
             out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
         });
+        texts = painted
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                _ => None,
+            })
+            .collect();
     }
-    out
+    (out, texts)
 }
 
 fn click(at: Pos2) -> Vec<Event> {
-    let button = |pressed| Event::PointerButton {
-        pos: at,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
+    press(at, PointerButton::Primary)
+}
+
+fn press(at: Pos2, button: PointerButton) -> Vec<Event> {
+    let button = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
     vec![Event::PointerMoved(at), button(true), button(false)]
 }
 
@@ -430,4 +452,23 @@ fn a_colour_edited_over_a_palette_colour_is_kept_as_the_author_left_it() {
     picked.fill(accent);
     settle(&Ref::new(Color([0, 0, 0, 0])), &mut picked, &palette);
     assert_eq!(written(&picked), Value::String("@accent".into()), "not an invisible link");
+}
+
+#[test]
+fn a_label_opens_one_menu_with_either_mouse_button() {
+    let text = Element::from_table(Table::from_iter([("type".to_string(), Value::String("text".into()))]));
+    let place = Place { parent: Parent::Screen, desktop: false, base: true };
+    let groups = HashMap::new();
+    let shows = Shows { everything: true, all: true, groups: &groups, found: None };
+    let palette = Palette::default();
+    let name = KINDS.iter().find(|k| k.key == "text").and_then(|k| k.rows().into_iter().find(|r| r.path == "name"));
+    let name = name.expect("a text has a name");
+    let (_, texts) = frames(&text, &palette, place, true, false, vec![vec![]], shows);
+    let (_, at) = texts.iter().find(|(t, _)| t == name.label).expect("the name's label");
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        let clicked = vec![vec![], press(*at + vec2(4.0, 6.0), button), vec![]];
+        let (_, texts) = frames(&text, &palette, place, true, false, clicked, shows);
+        let menus = texts.iter().filter(|(t, _)| t == name.help).count();
+        assert_eq!(menus, 1, "{button:?}: the name's help drawn {menus} times");
+    }
 }
