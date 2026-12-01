@@ -963,6 +963,11 @@ mod tests {
         assert!(!f.desktop.sidebar.shows_section("tags") && f.desktop.sidebar.shows_section("platform"));
         assert!(f.desktop.sidebar.shows_entry("all"), "All games always shows");
         assert_eq!(f.desktop.view, DesktopView::List);
+
+        // Only one of the two lists written (the other is left out while empty).
+        let (one, problems) = Config::parse_lenient("[desktop.sidebar]\nhidden_sections = [\"tags\"]\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!one.desktop.sidebar.shows_section("tags") && one.desktop.sidebar.hidden_entries.is_empty());
     }
 
     /// The choice's rules: All games and LIBRARY can't be hidden, setting twice keeps one id,

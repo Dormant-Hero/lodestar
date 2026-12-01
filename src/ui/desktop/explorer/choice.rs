@@ -102,29 +102,72 @@ impl DesktopUi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::desktop::SrcKey;
+    use crate::app::AppState;
+    use crate::ui::desktop::{Action, SrcKey};
 
-    /// Every section the sidebar draws can be hidden, each once; LIBRARY is not one of them.
+    /// A library with something in every section, so the sidebar draws them all.
+    fn full_state(dir: &std::path::Path) -> AppState {
+        use crate::model::{CompletionStatus, Source};
+        let mut st = AppState::for_test(dir);
+        let mut g = crate::ui::desktop::tests::fake_game(1, "Game 1", Source::Steam);
+        g.hidden = false;
+        g.platform = Some("Sony PlayStation 2".into());
+        g.tags = vec!["Co-op".into()];
+        g.meta.genres = vec!["RPG".into()];
+        g.meta.features = vec!["Single player".into()];
+        g.meta.developer = Some("Studio".into());
+        g.meta.publisher = Some("Label".into());
+        g.edits.completion = Some(CompletionStatus::Playing);
+        g.user_rating = Some(4);
+        g.size_bytes = Some(3 << 30);
+        st.library = crate::library::Library::new(vec![g]);
+        st
+    }
+
+    /// What the sidebar draws in one frame, in drawing order: (text, is a section header).
+    fn drawn(ui: &mut DesktopUi, st: &mut AppState) -> Vec<(String, bool)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, bool)>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    // Headers are the only text drawn with letter spacing.
+                    let header = t.galley.job.sections.iter().any(|s| s.format.extra_letter_spacing > 0.0);
+                    out.push((t.galley.text().to_string(), header));
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        ui.counts = Counts::compute(&st.library);
+        let ctx = st.ctx().clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280.0, 6000.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let full = ctx.run_ui(input, |eui| ui.explorer(eui, st));
+        let mut out = vec![];
+        full.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    fn headers(text: &[(String, bool)]) -> Vec<String> {
+        text.iter().filter(|(_, h)| *h).map(|(t, _)| t.clone()).collect()
+    }
+
+    /// Settings lists every section the sidebar draws, in the sidebar's order, LIBRARY aside;
+    /// taking one out leaves out exactly that header.
     #[test]
-    fn every_section_is_listed_once() {
-        let ids: Vec<&str> = sections().map(|(k, _)| k).collect();
-        assert_eq!(
-            ids,
-            [
-                "collections",
-                "sources",
-                "platform",
-                "tags",
-                "genre",
-                "feature",
-                "completion",
-                "playtime",
-                "score",
-                "size",
-                "developer",
-                "publisher"
-            ]
-        );
+    fn every_drawn_section_is_listed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = full_state(dir.path());
+        let mut ui = DesktopUi::new();
+        let titles: Vec<String> = sections().map(|(_, t)| t.to_string()).collect();
+        let all = headers(&drawn(&mut ui, &mut st));
+        assert_eq!(all[0], "LIBRARY");
+        assert_eq!(all[1..], titles);
+        for (key, title) in sections() {
+            st.config.desktop.sidebar = SidebarChoice::default();
+            st.config.desktop.sidebar.set_section(key, false);
+            let left: Vec<String> = titles.iter().filter(|t| *t != title).cloned().collect();
+            assert_eq!(headers(&drawn(&mut ui, &mut st))[1..], left, "{key} hidden");
+        }
         assert_eq!(sentence_case("PLAY TIME"), "Play time");
         assert_eq!(sentence_case("COLLECTIONS"), "Collections");
     }
@@ -190,5 +233,30 @@ mod tests {
         ui.forget_hidden_picks(&c);
         assert_eq!(ui.filtered_indices(&lib, false).len(), all);
         assert!(ui.active_filters().is_empty() && ui.no_extra_filters());
+    }
+
+    /// Right-click → Hide this section drops that section's picks and nothing else, and
+    /// saves the choice.
+    #[test]
+    fn hide_this_section_drops_its_picks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = full_state(dir.path());
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        let (plat, genre) = (Facet::Platform.index(), Facet::Genre.index());
+        ui.facet_sel[plat] = vec!["sony playstation 2".into()];
+        ui.facet_sel[genre] = vec!["rpg".into()];
+        ui.push(Action::HideSidebarSection("platform"));
+        ui.apply_actions(&ctx, &mut st);
+        assert!(!st.config.desktop.sidebar.shows_section("platform"));
+        assert!(ui.config_dirty.is_some(), "saved");
+        assert!(ui.facet_sel[plat].is_empty());
+        assert_eq!(ui.facet_sel[genre], ["rpg"]);
+        // Same for a LIBRARY entry from its own menu.
+        ui.lib_sel = LibSel::Favorites;
+        ui.push(Action::HideSidebarEntry(LibSel::Favorites));
+        ui.apply_actions(&ctx, &mut st);
+        assert!(!st.config.desktop.sidebar.shows_entry("favorites"));
+        assert_eq!(ui.lib_sel, LibSel::All);
     }
 }
