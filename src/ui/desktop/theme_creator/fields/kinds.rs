@@ -433,7 +433,8 @@ static CAROUSEL: &[Row] = &[
         "How many items a wheel draws before and after the selection.",
     )
     .applies(Applies::While("orientation", Test::OneOf(WHEELS)))
-    .ghost(Ghost::Absent("what fits")),
+    .ghost(Ghost::Absent("what fits"))
+    .adds("[2, 2]"),
     Row::new("item_tint", "Picture tint", Group::Items, Widget::Color, "Multiplies the items' pictures.")
         .reference()
         .ghost(Ghost::Absent("none")),
@@ -719,7 +720,8 @@ static STACK: &[Row] = &[
     )
     .unit(Unit::Length(Axis::X))
     .reference()
-    .ghost(Ghost::Absent("no limit")),
+    .ghost(Ghost::Absent("no limit"))
+    .adds("0.3"),
     shadow("A shadow under its background."),
 ];
 

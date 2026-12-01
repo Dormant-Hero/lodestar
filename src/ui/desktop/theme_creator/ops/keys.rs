@@ -55,13 +55,17 @@ pub fn set_key(
         None => key.split_once('.').filter(|(head, side)| side_of(&rows, head, side)).map_or(key, |(head, _)| head),
         Some(_) => key,
     };
-    edit_in_layer(file, layer, view, p, |e| {
-        if let Ok(mut t) = e.to_table() {
-            put(&mut t, &rows, key, value);
-            *e = Element::from_table(t);
-        }
-    })
-    .map_err(|()| no_such_setting())
+    edit_in_layer(file, layer, view, p, |e| put_in(e, key, value)).map_err(|()| no_such_setting())
+}
+
+/// Put `value` at the key path `key` of `e` itself, or take the key out: through its table and
+/// back, a short form switched to the long form first.
+pub fn put_in(e: &mut Element, key: &str, value: Option<Value>) {
+    let rows = fields::rows_for_kind(e.kind());
+    if let Ok(mut t) = e.to_table() {
+        put(&mut t, &rows, key, value);
+        *e = Element::from_table(t);
+    }
 }
 
 /// Take the key at `key` out of what `layer` sets for the element `p`: in the theme itself it

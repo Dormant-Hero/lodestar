@@ -126,7 +126,8 @@ pub static GRADIENT: &[Row] = &[
         "A round gradient instead: its centre and its two radii, shares of the box.",
     )
     .unit(Unit::Fraction)
-    .ghost(Ghost::Absent("straight")),
+    .ghost(Ghost::Absent("straight"))
+    .adds("[0.5, 0.5, 0.5, 0.5]"),
 ];
 
 /// A shadow's table.
@@ -594,7 +595,8 @@ pub static COMMON: &[Row] = &[
         "Fades the picture out towards its edges: left, top, right, bottom, shares of its box.",
     )
     .unit(Unit::Fraction)
-    .ghost(Ghost::Absent("none")),
+    .ghost(Ghost::Absent("none"))
+    .adds("[0, 0, 0, 0]"),
     Row::new("controller_badge", "Pad badge", Group::Items, Widget::Bool, "Marks games with full controller support."),
     Row::new("favorite_badge", "Favourite badge", Group::Items, Widget::Bool, "Marks favourite games with a star."),
     Row::new(
@@ -631,7 +633,8 @@ pub static COMMON: &[Row] = &[
         Widget::Table(GLOW),
         "A glow around the focused item; a see-through colour turns it off.",
     )
-    .ghost(Ghost::Absent("a soft glow in the focus colour")),
+    .ghost(Ghost::Absent("a soft glow in the focus colour"))
+    .adds("{ color = \"@selection/80\" }"),
     Row::new(
         "uninstalled_scrim",
         "Not installed",

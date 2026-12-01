@@ -1,0 +1,383 @@
+//! The controls drawn headless, and the writing net: no control asks for a change nobody made,
+//! and the change each drawn row asks for is to its own key and nothing else.
+
+use super::super::super::doc::Doc;
+use super::super::super::fields::{self, KINDS, Parent, Place, Row};
+use super::super::row;
+use super::super::units::{Base, Reading};
+use super::*;
+use crate::theme::{Element, ThemeFile};
+use egui::{Event, PointerButton, Pos2, RawInput, Rect};
+use toml::Table;
+
+const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000.0) };
+
+/// What one frame of the panel asked for, and which keys it drew.
+struct Drawn {
+    edits: Vec<Edit>,
+    keys: Vec<String>,
+}
+
+fn fonts() -> Vec<String> {
+    ["regular", "bold", "title"].map(str::to_string).to_vec()
+}
+
+/// Draw the rows of `e` at `place` for two frames, the second with `events`, and return what
+/// the second asked for. `unfold`: every table drawn open.
+fn draw(e: &Element, palette: &Palette, place: Place, top: bool, unfold: bool, events: Vec<Event>) -> Drawn {
+    let ctx = egui::Context::default();
+    let pal = Pal::from_palette(palette);
+    let (fonts, values) = (fonts(), HashMap::new());
+    let kind = KINDS.iter().find(|k| k.key == e.kind()).expect("a kind with rows");
+    let shown = e.to_table().expect("a table");
+    let bare = Table::from_iter([("type".to_string(), Value::String(e.kind().to_string()))]);
+    let defaults = Element::from_table(bare).to_table().expect("a table");
+    let mut out = Drawn { edits: vec![], keys: vec![] };
+    for events in [vec![], events] {
+        let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
+        let (mut bind, mut pick) = (None, None);
+        let _ = ctx.run_ui(input, |ui| {
+            ui.set_width(346.0);
+            let mut p = Panel {
+                pal: &pal,
+                palette,
+                fonts: &fonts,
+                values: &values,
+                view: ViewKind::Games,
+                base: Base::new(place.parent, place.desktop, 16.0 / 9.0),
+                reading: Reading::Pixels,
+                bind: &mut bind,
+                pick: &mut pick,
+                salt: Id::unique("net"),
+                top,
+                unfold,
+                edits: vec![],
+                files: vec![],
+                select: None,
+                drawn: vec![],
+            };
+            row::element(ui, &mut p, kind, place, &shown, &defaults);
+            out = Drawn { edits: p.edits, keys: p.drawn };
+        });
+    }
+    out
+}
+
+fn click(at: Pos2) -> Vec<Event> {
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![Event::PointerMoved(at), button(true), button(false)]
+}
+
+/// Every element of a theme, with where it sits.
+fn elements(file: &ThemeFile) -> Vec<(Element, Place, bool)> {
+    fn walk(e: &Element, parent: Parent, out: &mut Vec<(Element, Place, bool)>) {
+        let place = Place { parent, desktop: false, base: true };
+        out.push((e.clone(), place, parent == Parent::Screen));
+        let inside = match e {
+            Element::Stack { .. } => Parent::Stack,
+            _ => Parent::Box,
+        };
+        for c in e.children() {
+            walk(c, inside, out);
+        }
+        for c in &e.common().item_elements {
+            walk(c, Parent::Item, out);
+        }
+    }
+    let mut out = vec![];
+    for view in [ViewKind::Collections, ViewKind::Games, ViewKind::Details, ViewKind::Home] {
+        for e in file.view(view).map_or(&[][..], |v| v.elements.as_slice()) {
+            walk(e, Parent::Screen, &mut out);
+        }
+    }
+    out
+}
+
+fn built_ins() -> Vec<(String, Doc)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).expect("the built-in themes").flatten().map(|f| f.path()).collect();
+    files.sort();
+    files
+        .into_iter()
+        .filter(|f| f.extension().is_some_and(|x| x == "toml"))
+        .map(|f| {
+            let text = std::fs::read_to_string(&f).expect("a theme");
+            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (name, Doc::new("t".into(), "/nonexistent/c0-net".into(), &text).expect("a theme"))
+        })
+        .collect()
+}
+
+/// Values for `row` other than `now` that the model reads, the first tried first: none for a
+/// row with no single value to try (a table, a list of its own, the parts inside).
+fn probe(row: &Row, key: &str, now: Option<&Value>) -> Vec<Value> {
+    if now.is_none() && matches!(row.ghost, fields::Ghost::Absent(_)) && !takes_text(&row.widget) {
+        return vec![switched_on(row)];
+    }
+    let word = |w: &str| Value::String(w.to_string());
+    let differs = |v: Value| (Some(&v) != now).then_some(v).into_iter().collect::<Vec<_>>();
+    match row.widget.drawn() {
+        Widget::Number { range, step } => {
+            let ends = match range {
+                Limit::Widget(r) => Some(*r),
+                limit => limit.held(Units::Screen),
+            };
+            let fits = |x: f32| ends.is_none_or(|r| r.min <= x && x <= r.max);
+            let whole = matches!(now, Some(Value::Integer(_))) || (now.is_none() && *step >= 1.0);
+            [2.0f32, 3.0, 1.0, 0.25, 0.5]
+                .into_iter()
+                .filter(|x| fits(*x))
+                .map(|x| number_value(x, now.filter(|_| whole), if whole { 1.0 } else { 0.0 }))
+                .filter(|v| Some(v) != now)
+                .collect()
+        }
+        Widget::Points2 => differs(Value::Array(vec![Value::Float(0.125), Value::Float(0.25)])),
+        Widget::Sides4 | Widget::Corners4 if row.widget.side(key.rsplit('.').next().unwrap_or("")).is_some() => {
+            differs(Value::Float(0.0125))
+        }
+        // Four values fold out as a row each; the key's own row is their summary.
+        Widget::Sides4 | Widget::Corners4 if matches!(now, Some(Value::Array(_))) => vec![],
+        Widget::Sides4 | Widget::Corners4 => differs(Value::Float(0.0125)),
+        Widget::Text | Widget::Binding | Widget::Condition => {
+            differs(word(if key.ends_with("id") { "probe" } else { "probe words" }))
+        }
+        Widget::Picture | Widget::Chain => differs(word("probe.png")),
+        Widget::Font => ["bold", "title"].into_iter().map(word).filter(|v| Some(v) != now).collect(),
+        Widget::Color | Widget::Brush => differs(word("#123456")),
+        Widget::Bool => vec![Value::Boolean(!now.and_then(Value::as_bool).unwrap_or(false))],
+        Widget::Choice(c) => c.iter().map(|(w, _)| word(w)).filter(|v| Some(v) != now).collect(),
+        Widget::Shorthand(short, _)
+            if !matches!(now, Some(Value::Table(_))) && !matches!(short.drawn(), Widget::Text) =>
+        {
+            probe(&Row { widget: **short, ..*row }, key, now)
+        }
+        Widget::List(entry) => match entry.drawn() {
+            Widget::Choice(c) => differs(Value::Array(vec![word(c[0].0)])),
+            _ => vec![],
+        },
+        _ => vec![],
+    }
+}
+
+/// The key paths whose values differ between `a` and `b` (a list counts as one value).
+fn changed(a: &Table, b: &Table, at: &str, out: &mut Vec<String>) {
+    for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
+        let path = format!("{at}{k}");
+        let empty = Table::new();
+        match (a.get(k), b.get(k)) {
+            (Some(Value::Table(x)), Some(Value::Table(y))) => changed(x, y, &format!("{path}."), out),
+            (None, Some(Value::Table(y))) => changed(&empty, y, &format!("{path}."), out),
+            (Some(Value::Table(x)), None) => changed(x, &empty, &format!("{path}."), out),
+            (x, y) if x != y => out.push(path),
+            _ => {}
+        }
+    }
+}
+
+/// The value at a key path of an element table, a side or corner as its four-value key.
+fn at<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
+    super::super::layers::value_at(t, key)
+}
+
+/// The writing net over every element of `doc`: (a) drawn as if the user acted, but with
+/// nothing done, nothing is asked for; (b) a click on empty panel space asks for nothing; (c)
+/// each drawn row's own change reaches its key and nothing else. Returns the rows tried.
+fn net(name: &str, doc: &Doc, wrong: &mut Vec<String>) -> usize {
+    let mut tried = 0;
+    for (e, place, top) in elements(&doc.file) {
+        if matches!(e, Element::Unknown { .. }) {
+            continue;
+        }
+        let what = format!("{name}: {} “{}”", e.kind(), e.common().name);
+        FORCE_ACTED.with(|f| f.set(true));
+        for unfold in [false, true] {
+            let still = draw(&e, &doc.file.palette, place, top, unfold, vec![]);
+            assert_eq!(still.edits, vec![], "{what}: asked for a change nobody made");
+        }
+        FORCE_ACTED.with(|f| f.set(false));
+        let away = draw(&e, &doc.file.palette, place, top, false, click(Pos2::new(395.0, 5990.0)));
+        assert_eq!(away.edits, vec![], "{what}: a click on empty space changed it");
+
+        let drawn = draw(&e, &doc.file.palette, place, top, true, vec![]);
+        let rows = fields::rows_for_kind(e.kind());
+        let before = e.to_table().expect("a table");
+        let unread = e.unread_values().count();
+        for key in &drawn.keys {
+            let Some(row) = fields::row_at(&rows, key) else { panic!("{what}: “{key}” has no row") };
+            let side = key.rsplit_once('.').filter(|(_, s)| row.widget.side(s).is_some()).map(|(head, _)| head);
+            let now = match side {
+                Some(head) => at(&before, head).and_then(Value::as_array).and_then(|a| a.first()),
+                None => at(&before, key),
+            };
+            let tries = probe(row, key, now);
+            if tries.is_empty() {
+                continue;
+            }
+            // The first value that changes something: a value equal to the model's default of
+            // a key it doesn't write changes nothing, as it should.
+            let mut found = None;
+            for value in tries {
+                let mut edited = e.clone();
+                crate::ui::desktop::theme_creator::ops::keys::put_in(&mut edited, key, Some(value.clone()));
+                let mut diff = vec![];
+                changed(&before, &edited.to_table().expect("a table"), "", &mut diff);
+                if !diff.is_empty() {
+                    found = Some((value, edited, diff));
+                    break;
+                }
+            }
+            let Some((value, edited, diff)) = found else {
+                wrong.push(format!("{what}: “{key}”: no value changed anything"));
+                continue;
+            };
+            // A key inside a table the element doesn't hold yet sets that table up with it.
+            let mut own = side.unwrap_or(key).to_string();
+            let steps: Vec<&str> = key.split('.').collect();
+            if let Some(n) = (1..steps.len()).find(|n| at(&before, &steps[..*n].join(".")).is_none()) {
+                own = steps[..n].join(".");
+            }
+            let say = |why: String| format!("{what}: “{key}” = {value} {why}");
+            if !diff.iter().all(|d| *d == own || d.starts_with(&format!("{own}."))) {
+                wrong.push(say(format!("changed {diff:?}")));
+            } else if edited.unread_values().count() != unread {
+                wrong.push(say("can't be read".into()));
+            }
+            tried += 1;
+        }
+    }
+    tried
+}
+
+#[test]
+fn every_row_of_every_built_in_writes_its_own_key_and_only_when_asked() {
+    let (mut tried, mut wrong) = (0, vec![]);
+    for (name, doc) in built_ins() {
+        tried += net(&name, &doc, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{} rows wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(tried > 2_000, "{tried} rows tried");
+}
+
+/// The import sample: every 7th of the imported themes by folder name. They live outside the
+/// repository (`LODESTAR_IMPORTS`), so this runs only when asked for.
+#[test]
+#[ignore = "needs the imported themes: LODESTAR_IMPORTS=<folder> cargo test --release -- --ignored"]
+fn every_row_of_the_import_sample_writes_its_own_key_and_only_when_asked() {
+    let dir = std::env::var("LODESTAR_IMPORTS").expect("LODESTAR_IMPORTS names the imported themes' folder");
+    let mut folders: Vec<_> =
+        std::fs::read_dir(dir).expect("a folder").flatten().map(|f| f.path()).filter(|f| f.is_dir()).collect();
+    folders.sort();
+    let sample: Vec<_> = folders.iter().step_by(7).collect();
+    assert_eq!(sample.len(), 12, "every 7th of 84");
+    let mut wrong = vec![];
+    for f in sample {
+        let text = std::fs::read_to_string(f.join("theme.toml")).expect("a theme");
+        let doc = Doc::new("t".into(), f.clone(), &text).expect("a theme");
+        net(&f.display().to_string(), &doc, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{} rows wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn every_kind_draws_each_of_its_rows_at_its_defaults() {
+    FORCE_ACTED.with(|f| f.set(true));
+    for kind in KINDS {
+        let bare = Table::from_iter([("type".to_string(), Value::String(kind.key.to_string()))]);
+        let e = Element::from_table(bare);
+        let desktop = matches!(kind.key, "box" | "scroll" | "slot");
+        let place = Place { parent: if desktop { Parent::Box } else { Parent::Screen }, desktop, base: true };
+        let drawn = draw(&e, &Palette::default(), place, true, true, vec![]);
+        assert_eq!(drawn.edits, vec![], "{}", kind.key);
+        assert!(drawn.keys.iter().any(|k| k == "name"), "{}: {:?}", kind.key, drawn.keys);
+        assert!(drawn.keys.len() > 15, "{}: {:?}", kind.key, drawn.keys);
+    }
+    FORCE_ACTED.with(|f| f.set(false));
+}
+
+#[test]
+fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type() {
+    static TICK: Widget = Widget::Editor { name: "x", fallback: &Widget::Bool };
+    let row = Row::new("shrink", "Gives way", fields::Group::Place, TICK, "Gives way.");
+    let ctx = egui::Context::default();
+    let palette = Palette::default();
+    let pal = Pal::from_palette(&palette);
+    let (fonts, values) = (fonts(), HashMap::new());
+    let mut edits = vec![];
+    let mut at = Pos2::ZERO;
+    for events in [vec![], vec![], click(Pos2::ZERO)] {
+        let events = if events.is_empty() { events } else { click(at) };
+        let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
+        let (mut bind, mut pick) = (None, None);
+        let _ = ctx.run_ui(input, |ui| {
+            let mut p = Panel {
+                pal: &pal,
+                palette: &palette,
+                fonts: &fonts,
+                values: &values,
+                view: ViewKind::Games,
+                base: Base::new(Parent::Screen, false, 16.0 / 9.0),
+                reading: Reading::Pixels,
+                bind: &mut bind,
+                pick: &mut pick,
+                salt: Id::unique("click"),
+                top: true,
+                unfold: false,
+                edits: vec![],
+                files: vec![],
+                select: None,
+                drawn: vec![],
+            };
+            let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
+            at = r.rect.left_center() + vec2(8.0, 0.0);
+            edits = p.edits;
+        });
+    }
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!((edits[0].key.as_str(), &edits[0].value), ("shrink", &Some(Value::Boolean(true))), "a tick box");
+}
+
+#[test]
+fn a_picture_brought_in_for_a_tile_lands_at_its_key() {
+    let mut grid = Element::from_table(Table::from_iter([("type".to_string(), Value::String("grid".into()))]));
+    super::super::set_slot(&mut grid, Slot::Key("tiles.selector_image".into()), "images/focus.png".into());
+    let t = grid.to_table().expect("a table");
+    assert_eq!(at(&t, "tiles.selector_image"), Some(&Value::String("images/focus.png".into())));
+    let mut image =
+        Element::from_table(toml::from_str("type = 'image'\npath = ['{art.logo}', 'b.png']").expect("a table"));
+    super::super::set_slot(&mut image, Slot::Key("path".into()), "a.png".into());
+    let path = image.to_table().expect("a table")["path"].clone();
+    assert_eq!(
+        path,
+        Value::Array(vec![Value::String("a.png".into()), Value::String("b.png".into())]),
+        "the first of a list"
+    );
+}
+
+#[test]
+fn a_colour_edited_over_a_palette_colour_is_kept_as_the_author_left_it() {
+    let palette = Palette::default();
+    let accent = palette.accent;
+    let linked = || {
+        let mut r = Ref::named("accent", None);
+        r.fill(accent);
+        r
+    };
+    let written = |c: &Ref<Color>| Value::try_from(c).expect("a value");
+    let mut typed = linked();
+    typed.set(Color([1, 2, 3, 255]));
+    settle(&linked(), &mut typed, &palette);
+    assert_eq!(written(&typed), Value::String("#010203".into()), "another colour stops following");
+    let mut lighter = linked();
+    lighter.set(accent.with_alpha(0x80));
+    settle(&linked(), &mut lighter, &palette);
+    assert_eq!(written(&lighter), Value::String("@accent/80".into()), "only its transparency changed");
+    let mut picked = Ref::named("accent", Some(0));
+    picked.fill(accent);
+    settle(&Ref::new(Color([0, 0, 0, 0])), &mut picked, &palette);
+    assert_eq!(written(&picked), Value::String("@accent".into()), "not an invisible link");
+}

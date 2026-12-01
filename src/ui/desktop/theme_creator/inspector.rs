@@ -5,6 +5,7 @@
 
 use super::super::Pal;
 use super::bindings::Use;
+use super::fields::Widget;
 use super::files::Asset;
 use super::ops::{self, ElPath, Layer, Nest};
 use super::widgets::{self, color, heading, note, opt_color, pct, row};
@@ -14,12 +15,14 @@ use crate::theme::*;
 use egui::{Id, RichText, Ui, vec2};
 use std::collections::HashMap;
 
+mod controls;
 mod layers;
+mod row;
 mod search;
 mod units;
 
 /// Which file setting a picked file goes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Slot {
     Path,
     Video,
@@ -27,6 +30,8 @@ pub enum Slot {
     SelectorImage,
     StarFilled,
     StarEmpty,
+    /// The key at this path: the first picture of a list of them, or the whole value.
+    Key(String),
 }
 
 /// Put theme path `rel` into slot `s` of `e`.
@@ -40,6 +45,19 @@ pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
         (Slot::SelectorImage, Element::TextList { selector_image, .. }) => *selector_image = Some(rel),
         (Slot::StarFilled, Element::Rating { filled_path, .. }) => *filled_path = Some(rel),
         (Slot::StarEmpty, Element::Rating { unfilled_path, .. }) => *unfilled_path = Some(rel),
+        (Slot::Key(key), e) => {
+            let rows = super::fields::rows_for_kind(e.kind());
+            let chain = super::fields::row_at(&rows, &key).is_some_and(|r| matches!(r.widget.drawn(), Widget::Chain));
+            let now = e.to_table().ok().and_then(|t| layers::value_at(&t, &key).cloned());
+            let value = match now.and_then(|v| v.try_into::<Chain>().ok()) {
+                Some(mut pictures) if chain => {
+                    pictures.set_first(rel);
+                    toml::Value::try_from(&pictures).ok()
+                }
+                _ => Some(toml::Value::String(rel)),
+            };
+            ops::keys::put_in(e, &key, value);
+        }
         _ => {}
     }
 }
@@ -174,7 +192,7 @@ impl Ed<'_> {
                 }
                 ui.separator();
                 if ui.selectable_label(false, "A file…").clicked() {
-                    self.files.push((Asset::Picture, slot, "Choose a picture"));
+                    self.files.push((Asset::Picture, slot.clone(), "Choose a picture"));
                 }
                 if ui.selectable_label(false, "None").clicked() {
                     s.clear();
