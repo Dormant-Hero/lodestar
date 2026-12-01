@@ -250,6 +250,7 @@ pub struct Report {
 
 enum Job {
     Sync(BTreeMap<String, String>),
+    Unlock,
 }
 
 /// How a keeper starts.
@@ -291,6 +292,11 @@ impl Keeper {
     /// were cleared.
     pub fn sync(&self, wanted: BTreeMap<String, String>) {
         let _ = self.jobs.send(Job::Sync(wanted));
+    }
+
+    /// Ask the desktop again to unlock the keyring, then read it.
+    pub fn unlock(&self) {
+        let _ = self.jobs.send(Job::Unlock);
     }
 
     /// Reports since the last call.

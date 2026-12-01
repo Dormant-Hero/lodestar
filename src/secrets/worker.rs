@@ -59,6 +59,7 @@ pub(super) fn run(start: Start, jobs: &Receiver<Job>, reports: &Sender<Report>) 
     for job in jobs {
         match job {
             Job::Sync(wanted) => w.sync(wanted),
+            Job::Unlock => w.load(),
         }
     }
 }

@@ -101,6 +101,7 @@ pub(super) fn settings_block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool 
             if link_text(ui, "How to make a token", crate::romm::TOKEN_DOCS_URL, pal) {
                 st.open_url(crate::romm::TOKEN_DOCS_URL);
             }
+            super::sources_ui::keys_place(ui, st, pal);
         });
     });
     ui.add_space(6.0);

@@ -1,5 +1,6 @@
 //! The app's side of secrets.rs: starting the keeper with what config.toml still holds, taking
-//! in what it reads, and handing it the settings when they are saved.
+//! in what it reads, handing it the settings when they are saved, and the words Settings uses
+//! for where the keys are.
 
 use crate::app::AppState;
 use crate::secrets::{self, Bus, Keeper, Place, Report};
@@ -11,6 +12,10 @@ pub struct SecretsState {
     pub ready: bool,
     /// The store was read: saving the settings may store and remove keys from now on.
     loaded: bool,
+    /// Where the keys are (None: not known yet, or a keyring Lodestar can't use).
+    pub place: Option<Place>,
+    /// The keyring is locked (Settings offers Unlock once the user said no).
+    locked: bool,
     /// The last problem reported (each is said once).
     problem: Option<String>,
     /// The scan on start waits for the first report.
@@ -82,6 +87,8 @@ impl AppState {
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
+        self.secrets.place = r.place;
+        self.secrets.locked = r.locked;
         self.secrets.problem = r.problem;
         self.secrets.ready = true;
         if let Some(values) = r.loaded {
@@ -125,6 +132,35 @@ impl AppState {
     pub(crate) fn store_secrets(&self) {
         if let (Some(k), true) = (&self.secrets.keeper, self.secrets.loaded) {
             k.sync(secrets::in_config(&self.config));
+        }
+    }
+
+    /// Settings → "Unlock": ask the desktop again to unlock the keyring.
+    pub fn unlock_keyring(&mut self) {
+        if let Some(k) = &self.secrets.keeper {
+            k.unlock();
+        }
+    }
+
+    /// Settings' line about where the keys are, and whether to offer Unlock.
+    pub fn keys_place_text(&self) -> (String, bool) {
+        let s = &self.secrets;
+        if s.locked {
+            let text = s.problem.clone().unwrap_or_else(|| "Waiting for your keyring to be unlocked…".into());
+            return (text, s.problem.is_some());
+        }
+        let place = match &s.place {
+            Some(Place::Keyring(Some(name))) => format!("Kept in your desktop's keyring ({name})"),
+            Some(Place::Keyring(None)) => "Kept in your desktop's keyring".into(),
+            Some(Place::File(_)) => {
+                "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into()
+            }
+            None if s.keeper.is_none() || !s.ready => "Reading your keys…".into(),
+            None => "Keys are used only until Lodestar closes".into(),
+        };
+        match &s.problem {
+            Some(p) => (format!("{place}. {p}"), false),
+            None => (place, false),
         }
     }
 }

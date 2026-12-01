@@ -342,6 +342,15 @@ fn a_locked_keyring_is_unlocked_or_lodestar_carries_on_without_it() {
     let r = next(&k);
     assert!(r.locked && r.problem.unwrap().contains("until Lodestar closes"));
     assert_eq!(mock.state.lock().unlock_prompts, 1);
+    // Unlock (Settings) and the user says yes: the keys are read and the waiting one moves.
+    mock.state.lock().accept_unlock = true;
+    k.unlock();
+    let r = next(&k);
+    assert!(r.locked, "said while the prompt is up");
+    let r = next(&k);
+    assert!(!r.locked && r.problem.is_none(), "{:?}", r.problem);
+    assert_eq!(r.moved, ["romm-token"]);
+    assert_eq!(r.loaded.unwrap(), map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY123")]));
 }
 
 #[test]
@@ -380,8 +389,9 @@ fn starting_with_an_old_config_moves_its_keys_and_rewrites_it_without_them() {
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
     assert!(!bak.contains("TESTKEY"), "{bak}");
-    // Still used in memory.
+    // Still used in memory, and Settings says where they are.
     assert_eq!(st.config.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"));
+    assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
     // The next start reads them from the keyring.
     let mut st = crate::app::AppState::for_test(tmp.path());
     st.config = Config::load(&file);

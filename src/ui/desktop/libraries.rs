@@ -452,6 +452,7 @@ fn steam_key_block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     if let Some(s) = status.filter(|_| crate::config::secret(&st.config.achievements.steam_web_api_key).is_some()) {
         hint_text(ui, &s, pal);
     }
+    super::sources_ui::keys_place(ui, st, pal);
     ch
 }
 

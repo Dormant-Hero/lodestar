@@ -110,6 +110,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     {
         ui.horizontal(|ui| crate::ui::desktop::welcome_ui::key_status(ui, &c, pal));
     }
+    crate::ui::desktop::sources_ui::keys_place(ui, st, pal);
     ui.add_space(10.0);
     heading(ui, "More sources with your own key", pal);
     ch |= crate::ui::desktop::sources_ui::keyed_sources(ui, st, &mut d.show_key, pal);

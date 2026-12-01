@@ -162,6 +162,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         ch = true;
     }
     ch |= account_check(ui, st, p, pal);
+    crate::ui::desktop::sources_ui::keys_place(ui, st, pal);
 
     ui.add_space(14.0);
     emulators(ui, st, p, pal);

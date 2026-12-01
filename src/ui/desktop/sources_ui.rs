@@ -268,6 +268,19 @@ pub(crate) fn value_field(
     ch
 }
 
+/// Where the keys are kept (under the key fields in Settings), with Unlock when the desktop's
+/// keyring stayed locked.
+pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    let (text, offer_unlock) = st.keys_place_text();
+    let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.dim)).wrap());
+    if let Some(crate::secrets::Place::File(path)) = &st.secrets.place {
+        r.on_hover_text(path.display().to_string());
+    }
+    if offer_unlock && ui.small_button("Unlock keyring").clicked() {
+        st.unlock_keyring();
+    }
+}
+
 /// A collapsible section header: "<name>  ·  <status>".
 fn keyed_section(ui: &mut Ui, k: SourceKind, status: (&str, egui::Color32), body: impl FnOnce(&mut Ui)) {
     // Scrolled to every frame until the section has finished opening (its height grows while
