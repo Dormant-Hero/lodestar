@@ -37,6 +37,9 @@ pub(super) struct Answers {
     file: Option<PathBuf>,
     loaded: bool,
     seen: Vec<Answer>,
+    /// Looks that got no answer (an AppImage that didn't say where it mounted in time): taken
+    /// as "not the launcher" until Lodestar starts again, never kept in `file`.
+    unsure: Vec<Answer>,
 }
 
 impl Answers {
@@ -45,18 +48,30 @@ impl Answers {
     }
 
     /// The answer for `path` (`meta`: its metadata now): the one kept while the file is
-    /// unchanged, else `look`'s, which is then kept.
-    pub(super) fn answer(&mut self, path: &Path, meta: &std::fs::Metadata, look: impl FnOnce() -> bool) -> bool {
+    /// unchanged, else `look`'s, which is then kept. `look` gives None when it got no answer:
+    /// "not the launcher" for now, looked at again on the next start.
+    pub(super) fn answer(
+        &mut self,
+        path: &Path,
+        meta: &std::fs::Metadata,
+        look: impl FnOnce() -> Option<bool>,
+    ) -> bool {
         if !self.loaded {
             self.loaded = true;
             let text = self.file.as_ref().and_then(|f| std::fs::read(f).ok());
             self.seen = text.and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
         }
         let (len, modified) = (meta.len(), meta.modified().ok());
-        if let Some(a) = self.seen.iter().find(|a| a.path == path && a.len == len && a.modified == modified) {
+        let same = |a: &&Answer| a.path == path && a.len == len && a.modified == modified;
+        if let Some(a) = self.seen.iter().chain(&self.unsure).find(same) {
             return a.launcher;
         }
-        let launcher = look();
+        let Some(launcher) = look() else {
+            log::info!("{}: couldn't tell whether it is shadPS4's launcher; trying again next start", path.display());
+            self.unsure.retain(|a| a.path != path);
+            self.unsure.push(Answer { path: path.to_path_buf(), len, modified, launcher: false });
+            return false;
+        };
         self.seen.retain(|a| a.path != path);
         self.seen.push(Answer { path: path.to_path_buf(), len, modified, launcher });
         if let Some(f) = &self.file {
@@ -89,10 +104,12 @@ pub fn is_launcher(path: &Path, appimage: bool) -> bool {
     // Held while looking: two detections at once mount an AppImage once.
     let mut answers = ANSWERS.lock();
     answers.get_or_insert_with(|| Answers::stored_in(store_file())).answer(path, &meta, || {
-        if appimage {
-            is_type2_appimage(path) && holds_launcher(path, MOUNT_WAIT).unwrap_or(false)
+        if !appimage {
+            Some(contains(path, MARKER))
+        } else if is_type2_appimage(path) {
+            holds_launcher(path, MOUNT_WAIT)
         } else {
-            contains(path, MARKER)
+            Some(false)
         }
     })
 }
