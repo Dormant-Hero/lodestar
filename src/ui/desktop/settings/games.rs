@@ -7,6 +7,11 @@ fn newly_shown(last: Option<u64>, pass: u64) -> bool {
     last.is_none_or(|l| pass > l.saturating_add(1))
 }
 
+/// Steam starts its games itself, with the launch options set in Steam (game_options/compose.rs:
+/// a Steam launch gets none of these).
+const STEAM_LINE: &str =
+    "These apply to games Lodestar starts itself, not to Steam games: Steam starts those with its own settings.";
+
 /// Settings → Games: the global game options (every game follows these unless its own Launch
 /// options say otherwise).
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
@@ -18,6 +23,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
          Launch options. Auto = Lodestar adds nothing; Off switches a feature off.",
         pal,
     );
+    hint_text(ui, STEAM_LINE, pal);
     // Shown again (tab picked, Settings reopened): look again for tools installed meanwhile
     // (background; nothing while a probe runs).
     let seen_id = egui::Id::NULL.with("ls_go_games_seen");

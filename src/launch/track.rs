@@ -110,8 +110,10 @@ struct Entry {
     untagged: HashSet<(i32, u64)>,
     log: PathBuf,
     stopping: bool,
-    /// When SIGTERM was sent; asking again a while after that sends SIGKILL.
+    /// When Stop first sent SIGTERM; asking again a while after that sends SIGKILL.
     term_sent: Option<Instant>,
+    /// (pid, start) of processes already sent SIGTERM (each is asked once, see `term_wave`).
+    termed: HashSet<(i32, u64)>,
     /// SIGKILL already sent by the automatic escalation.
     killed: bool,
     /// `Mode::Folder`: the install folder and what is known about processes in it.
@@ -129,13 +131,13 @@ struct Entry {
 /// double press doesn't).
 const KILL_AFTER: Duration = Duration::from_secs(3);
 
-/// After Stop, anything of the game still alive this long after SIGTERM gets SIGKILL without
-/// the user having to press Stop again (Wine's winedevice.exe ignores SIGTERM once its
-/// wineserver is gone — found stopping a Proton game).
 /// How long to wait for a game started through a store client (Battle.net, EA, Ubisoft …) to
 /// appear: the client may update, ask for a login, or need the user to press Play.
 const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
 
+/// After Stop, anything of the game still alive this long after the first SIGTERM gets SIGKILL
+/// without the user having to press Stop again (Wine's winedevice.exe ignores SIGTERM once its
+/// wineserver is gone — found stopping a Proton game).
 const AUTO_KILL_AFTER: Duration = Duration::from_secs(6);
 
 /// Environment variable set on every launched game; its value identifies the launch.
@@ -258,6 +260,7 @@ impl Monitor {
                     log,
                     stopping: false,
                     term_sent: None,
+                    termed: HashSet::new(),
                     killed: false,
                     folder,
                     in_folder: HashSet::new(),
@@ -316,7 +319,11 @@ impl Monitor {
                 };
                 e.stopping = true;
                 e.term_sent.get_or_insert_with(Instant::now);
-                stop_entry(e, &procs, sig);
+                if sig == libc::SIGKILL {
+                    kill_entry(e, &procs);
+                } else {
+                    term_wave(e, &procs);
+                }
                 // Still waiting for a store client (login, update …): end the launch's own helper
                 // (`lodestar --client-launch …`) too, or it would hand the client the request
                 // later (one game at a time switched to another game meanwhile). Only that
@@ -356,10 +363,15 @@ impl Monitor {
                 Mode::Steam { appid } => update_steam(e, appid, &procs, &mut events, now, timeout),
                 Mode::Untracked => true,
             };
-            if !done && e.stopping && !e.killed && e.term_sent.is_some_and(|t| t.elapsed() >= AUTO_KILL_AFTER) {
-                log::info!("game {} ignored the stop request; killing what is left", e.id);
-                e.killed = true;
-                stop_entry(e, &procs, libc::SIGKILL);
+            if !done && e.stopping && !e.killed {
+                if e.term_sent.is_some_and(|t| t.elapsed() >= AUTO_KILL_AFTER) {
+                    log::info!("game {} ignored the stop request; killing what is left", e.id);
+                    e.killed = true;
+                    kill_entry(e, &procs);
+                } else {
+                    // Wrappers whose game has gone but that stay are asked in turn.
+                    term_wave(e, &procs);
+                }
             }
             !done
         });
@@ -703,18 +715,50 @@ fn descendants<'a>(roots: &[i32], procs: &'a [ProcInfo]) -> Vec<&'a ProcInfo> {
     out
 }
 
-fn stop_entry(e: &Entry, procs: &[ProcInfo], sig: libc::c_int) {
-    let me = std::process::id() as i32;
-    // SAFETY: getpgrp/getsid/kill are plain syscalls.
-    let (my_pgrp, my_sid) = unsafe { (libc::getpgrp(), libc::getsid(0)) };
-    let (groups, pids) = stop_targets(e, procs, Myself { pid: me, pgrp: my_pgrp, sid: my_sid });
+/// SIGKILL to everything of the game, whole process groups included.
+fn kill_entry(e: &Entry, procs: &[ProcInfo]) {
+    let (groups, pids) = stop_targets(e, procs, Myself::now());
     for g in groups {
-        unsafe { libc::kill(-g, sig) };
+        // SAFETY: kill(2) on groups `stop_targets` found to hold only the game's processes.
+        unsafe { libc::kill(-g, libc::SIGKILL) };
     }
     for p in pids {
-        unsafe { libc::kill(p, sig) };
+        // SAFETY: kill(2) on the game's own processes.
+        unsafe { libc::kill(p, libc::SIGKILL) };
     }
-    log::info!("sent signal {sig} to game {}", e.id);
+    log::info!("killed game {}", e.id);
+}
+
+/// Stop's polite step: SIGTERM to each process of the game that runs nothing itself, once.
+/// What runs the game (a shell script, Steam's runtime, Flatpak's bubblewrap, a launcher) is
+/// asked only once what it runs has gone, at a later scan if it stays: many wrappers kill what
+/// they run when they are signalled themselves, or pass the signal on, and a second SIGTERM
+/// makes some emulators (RetroArch) quit at once without saving their settings.
+fn term_wave(e: &mut Entry, procs: &[ProcInfo]) {
+    let targets = term_targets(e, procs, Myself::now());
+    for &(pid, _) in &targets {
+        // SAFETY: kill(2) on the game's own processes, just read from /proc.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    if !targets.is_empty() {
+        log::info!("asked game {} to quit (pids {:?})", e.id, targets.iter().map(|t| t.0).collect::<Vec<_>>());
+    }
+    e.termed.extend(targets);
+}
+
+/// The processes `term_wave` signals now: the game's processes with no live child, that
+/// haven't been asked before. Sorted by pid.
+fn term_targets(e: &Entry, procs: &[ProcInfo], my: Myself) -> Vec<(i32, u64)> {
+    let (_, pids) = stop_targets(e, procs, my);
+    let parents: HashSet<i32> = procs.iter().filter(|p| !p.zombie).map(|p| p.ppid).collect();
+    let mut out: Vec<(i32, u64)> = procs
+        .iter()
+        .filter(|p| !p.zombie && !parents.contains(&p.pid) && pids.binary_search(&p.pid).is_ok())
+        .map(|p| (p.pid, p.start))
+        .filter(|k| !e.termed.contains(k))
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 /// Lodestar's own pid, process group and session (never signalled).
@@ -723,6 +767,14 @@ struct Myself {
     pid: i32,
     pgrp: i32,
     sid: i32,
+}
+
+impl Myself {
+    fn now() -> Myself {
+        // SAFETY: getpgrp/getsid are plain syscalls.
+        let (pgrp, sid) = unsafe { (libc::getpgrp(), libc::getsid(0)) };
+        Myself { pid: std::process::id() as i32, pgrp, sid }
+    }
 }
 
 /// What Stop signals for `e`: whole process groups (each only when every live member is the
@@ -849,6 +901,7 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         log: PathBuf::new(),
         stopping: false,
         term_sent: None,
+        termed: HashSet::new(),
         killed: false,
         folder: a.folder,
         in_folder: HashSet::new(),
@@ -1713,6 +1766,38 @@ mod tests {
     }
 
     #[test]
+    fn stop_asks_the_game_first_and_what_runs_it_once_it_has_gone() {
+        let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
+        let k = |pid: i32| (pid, pid as u64 * 10);
+        // Steam's RetroArch: its runtime's wrappers, its script, RetroArch; plus a helper the
+        // game left running on its own.
+        let mut e = adopted_entry(1, adopt_msg(Mode::Session, &[k(FAKE + 10), k(FAKE + 14)], 60), Instant::now());
+        let mut zombie = p(FAKE + 15, FAKE + 11, FAKE + 10, FAKE + 10);
+        zombie.zombie = true;
+        let mut procs = vec![
+            p(1, 0, 1, 1),
+            p(FAKE + 10, 1, FAKE + 10, FAKE + 10),         // bwrap
+            p(FAKE + 11, FAKE + 10, FAKE + 10, FAKE + 10), // pv-adverb
+            p(FAKE + 12, FAKE + 11, FAKE + 10, FAKE + 10), // sh retroarch.sh
+            p(FAKE + 13, FAKE + 12, FAKE + 10, FAKE + 10), // retroarch
+            p(FAKE + 14, 1, FAKE + 14, FAKE + 14),         // helper
+            zombie,
+            p(FAKE + 99, 1, FAKE + 99, FAKE + 98),
+        ];
+        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 13), k(FAKE + 14)]);
+        // Each is asked once: a scan while RetroArch saves its settings sends nothing more.
+        e.termed.extend(term_targets(&e, &procs, my));
+        assert_eq!(term_targets(&e, &procs, my), vec![]);
+        // RetroArch quit, its script stays: the script is asked next, then what ran it.
+        procs.retain(|p| p.pid != FAKE + 13);
+        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 12)]);
+        e.termed.extend(term_targets(&e, &procs, my));
+        procs.retain(|p| p.pid != FAKE + 12);
+        // Only a zombie child left: pv-adverb counts as running nothing.
+        assert_eq!(term_targets(&e, &procs, my), vec![k(FAKE + 11)]);
+    }
+
+    #[test]
     fn a_game_is_adopted_once() {
         let (ev_tx, _ev_rx) = unbounded();
         let (tx, _rx) = unbounded();
@@ -1831,6 +1916,7 @@ mod tests {
             log: PathBuf::new(),
             stopping: false,
             term_sent: None,
+            termed: HashSet::new(),
             killed: false,
             folder: None,
             in_folder: HashSet::new(),

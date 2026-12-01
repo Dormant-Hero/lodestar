@@ -810,3 +810,22 @@ fn vita3k_files_follow_its_pref_path_unless_portable() {
     write_file(&tmp.path().join("apps/portable/config.yml"), "pref-path: /elsewhere\n");
     assert_eq!(vita3k_fs(&e, &home), Some(tmp.path().join("apps/portable/fs")));
 }
+
+/// Which copy of an emulator holds a game installed into it: one with folders of its own (an
+/// AppImage's `.home` or `.config`, a portable folder beside the program). The usual folders
+/// are no copy's in particular.
+#[test]
+fn a_copy_holds_the_games_installed_into_its_own_folders() {
+    let home = Path::new("/home/u");
+    let ai = home.join("Applications/rpcs3.AppImage");
+    let a = emu("rpcs3", "rpcs3", appimage(&ai));
+    assert!(holds(&a, &home.join("Applications/rpcs3.AppImage.home/.config/rpcs3/dev_hdd0/game/NPUA80134")));
+    assert!(holds(&a, &home.join("Applications/rpcs3.AppImage.config/rpcs3/dev_hdd0/game/NPUA80134")));
+    assert!(holds(&a, &home.join("Applications/portable/dev_hdd0/game/NPUA80134")));
+    assert!(!holds(&a, &home.join(".config/rpcs3/dev_hdd0/game/NPUA80134")));
+    assert!(!holds(&a, &home.join("Applications/rpcs3.AppImage.homework/NPUA80134")));
+    let p = emu("vita3k", "vita3k", program(&home.join("Emulators/Vita3K/Vita3K")));
+    assert!(holds(&p, &home.join("Emulators/Vita3K/portable/fs/ux0/app/PCSG00291")));
+    assert!(!holds(&p, &home.join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291")));
+    assert!(!holds(&emu("rpcs3", "rpcs3", flatpak("net.rpcs3.RPCS3")), &home.join(".var/app/net.rpcs3.RPCS3")));
+}

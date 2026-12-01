@@ -314,6 +314,16 @@ fn an_emulators_own_folder_moves_with_it() {
     let game = home.join("AppImages/rpcs3-v0.0.38-x86_64.AppImage.home/.config/rpcs3/dev_hdd0/game");
     assert_eq!(g.emu.as_ref().unwrap().rom, game.join("NPUA80134"));
 
+    // Switched off in Settings: not scanned, but Settings can still say whose folder it is.
+    let label_now = "RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)";
+    let entry = (roots::auto_id(&game), game.clone(), label_now.to_string());
+    c.emulation.ignored_folders.push(game.clone());
+    assert!(scan_env(&c, &Env::default()).unwrap().is_empty());
+    assert!(remembered_roots(&data).contains(&entry));
+    c.emulation.ignored_folders.clear();
+    assert_eq!(scan_env(&c, &Env::default()).unwrap().len(), 1);
+    assert!(remembered_roots(&data).contains(&entry));
+
     // Deleted along with its games: forgotten too, the game "not installed".
     std::fs::remove_dir_all(home.join("AppImages")).unwrap();
     assert!(scan_env(&c, &Env::default()).unwrap().is_empty());

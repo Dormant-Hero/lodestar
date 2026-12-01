@@ -4,9 +4,11 @@
 //!
 //! Their output goes straight into `<log dir>/open-<name>.log`, so they never depend on Lodestar
 //! still running. While it runs, a log that grows past [`TRIM`]'s size loses its middle: the first
-//! part stays, then a line saying output was left out, then what the program wrote since. ("Start
-//! it from Steam" while Steam isn't running starts the Steam client, which would log its whole
-//! session.) After Lodestar quits nothing trims it; opening the program again starts it afresh.
+//! part stays, then a line saying output was left out, then what the program wrote since. A log
+//! left growing by a program an earlier Lodestar started is trimmed the same way at start-up
+//! ([`trim_left_logs`]); opening the program again starts it afresh.
+//! Steam's own output is never kept: "Start it from Steam" while Steam isn't running starts the
+//! Steam client, which would write to the log for as long as Steam runs (days), Lodestar or not.
 //! One that fails at once (exits non-zero within the same window as a failed Play) is reported,
 //! with what its log says, by [`take_failures`] (polled by the app, which shows it).
 
@@ -54,6 +56,15 @@ pub(crate) fn log_path(log_dir: &Path, name: &str) -> PathBuf {
     log_dir.join(format!("open-{}.log", super::spawn::slug(name)))
 }
 
+/// Put in a Steam start's log instead of its output.
+const STEAM_LEFT_OUT: &str = "# Steam's own output isn't kept here: it would grow for as long as Steam runs\n";
+
+/// Whether `program` with `args` goes through Steam (`steam …`, Flatpak Steam, `xdg-open
+/// steam://…`): it may become the Steam client.
+fn starts_steam(program: &str, args: &[String]) -> bool {
+    super::base::is_steam_program(program, args) || args.iter().any(|a| a.to_ascii_lowercase().starts_with("steam://"))
+}
+
 /// The log file, emptied, with a header like a game launch's: Lodestar's own handle (for
 /// trimming) and one for the program, which appends, so its output lands at the end after a trim
 /// (None: it can't be written; the output is dropped then).
@@ -66,6 +77,26 @@ fn open_log(path: &Path, name: &str, program: &str, args: &[String]) -> Option<(
         Ok((f, append))
     });
     made.map_err(|e| log::warn!("log file {}: {e}", path.display())).ok()
+}
+
+/// Trim every `open-*.log` in `log_dir` that grew too big, on a thread of its own. A program an
+/// earlier Lodestar started may still be writing to one; it appends, so that is safe.
+pub(crate) fn trim_left_logs(log_dir: PathBuf) {
+    let trimming = move || trim_logs_in(&log_dir, TRIM);
+    if let Err(e) = std::thread::Builder::new().name("log-trim".into()).spawn(trimming) {
+        log::warn!("trimming old logs: {e}");
+    }
+}
+
+fn trim_logs_in(dir: &Path, t: Trim) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let ours = name.to_str().is_some_and(|n| n.starts_with("open-") && n.ends_with(".log"));
+        if ours && let Ok(f) = std::fs::OpenOptions::new().write(true).open(e.path()) {
+            trim_log(&f, t);
+        }
+    }
 }
 
 /// Leave out what follows a log's first `t.keep` bytes once more than `t.room` does: they stay,
@@ -109,7 +140,11 @@ fn start_with(
                 cmd.env_remove(&k);
             }
         }
-        let files = open_log(&log, &name, &program, &args);
+        let steam = starts_steam(&program, &args);
+        let mut files = open_log(&log, &name, &program, &args);
+        if steam && let Some((_, mut f)) = files.take() {
+            let _ = f.write_all(STEAM_LEFT_OUT.as_bytes());
+        }
         let (out, err, own) = match files {
             Some((own, f)) => match f.try_clone() {
                 Ok(f2) => (f.into(), f2.into(), Some(own)),
@@ -294,6 +329,70 @@ mod tests {
         program.write_all(b"newer").unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.ends_with(&format!("\n\n0123456789{LEFT_OUT}newer")), "{text}");
+    }
+
+    /// `/bin/sh` under the name `steam`, in `dir`.
+    fn fake_steam(dir: &Path) -> String {
+        let steam = dir.join("steam");
+        std::os::unix::fs::symlink("/bin/sh", &steam).unwrap();
+        steam.display().to_string()
+    }
+
+    #[test]
+    fn steam_s_own_output_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(dir.path(), "Steam");
+        let script = "echo client output; echo more >&2; exit 0";
+        let args = vec!["-c".to_string(), script.into(), "steam://rungameid/1118310".into()];
+        let spec = LaunchSpec::Command { program: fake_steam(dir.path()), args, cwd: None, env: vec![] };
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        start_with(spec, "Steam", log.clone(), QUICK, move |f| tx.send(f).unwrap()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err(), "not reported");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.starts_with("# Lodestar: opening Steam"), "{text}");
+        assert!(text.ends_with(STEAM_LEFT_OUT), "{text}");
+        // Only the header (which names the command, words and all) and that line.
+        assert!(text.lines().all(|l| l.is_empty() || l.starts_with("# ")), "{text}");
+    }
+
+    #[test]
+    fn a_steam_start_that_fails_at_once_is_still_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = vec!["-c".to_string(), "echo nope >&2; exit 3".into()];
+        let spec = LaunchSpec::Command { program: fake_steam(dir.path()), args, cwd: None, env: vec![] };
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_with(spec, "Steam", log_path(dir.path(), "Steam"), QUICK, move |f| tx.send(f).unwrap()).unwrap();
+        let got = rx.recv_timeout(Duration::from_secs(5)).expect("reported");
+        assert!(got.starts_with("Steam: exited with code 3 (log: "), "{got}");
+    }
+
+    #[test]
+    fn steam_starts_are_told_apart() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(starts_steam("steam", &s(&["steam://rungameid/1118310"])));
+        assert!(starts_steam("/usr/bin/steam", &s(&["-applaunch", "1118310"])));
+        assert!(starts_steam("flatpak", &s(&["run", "com.valvesoftware.Steam", "steam://rungameid/1"])));
+        assert!(starts_steam("xdg-open", &s(&["steam://rungameid/1118310"])));
+        assert!(!starts_steam("flatpak", &s(&["run", "org.libretro.RetroArch", "--menu"])));
+        assert!(!starts_steam("/opt/retroarch/retroarch", &s(&["--menu"])));
+    }
+
+    #[test]
+    fn oversized_logs_left_by_an_earlier_lodestar_are_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = Trim { keep: 100, room: 50, ..QUICK };
+        let write = |name: &str, len: usize| std::fs::write(dir.path().join(name), vec![b'x'; len]).unwrap();
+        write("open-steam.log", 5000);
+        write("open-retroarch.log", 120);
+        write("game-1.log", 5000);
+        trim_logs_in(dir.path(), t);
+        let text = std::fs::read_to_string(dir.path().join("open-steam.log")).unwrap();
+        assert_eq!(text, format!("{}{LEFT_OUT}", "x".repeat(100)));
+        let len = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().len();
+        assert_eq!(len("open-retroarch.log"), 120, "small enough already");
+        assert_eq!(len("game-1.log"), 5000, "not one of these logs");
+        // A folder that isn't there yet is no trouble.
+        trim_logs_in(&dir.path().join("missing"), t);
     }
 
     /// Run by [`a_detached_program_outlives_lodestar`] as Lodestar: starts a program that writes

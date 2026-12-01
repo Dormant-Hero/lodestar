@@ -469,8 +469,9 @@ impl Launcher {
         self.started.last().copied()
     }
 
-    /// Ask the running game to quit (SIGTERM to its processes), best effort. Asking again once
-    /// it has ignored that for a few seconds kills it (SIGKILL). While a Steam game hasn't shown
+    /// Ask the running game to quit (SIGTERM, once, to its processes: the game first, what runs
+    /// it once that has gone), best effort. Asking again once it has ignored that for a few
+    /// seconds kills it (SIGKILL), as does the monitor a few seconds later on its own. While a Steam game hasn't shown
     /// up yet, this just stops waiting for it (Exited { secs: 0 }); while its before-start
     /// scripts run, the game isn't started at all.
     pub fn stop(&mut self) {

@@ -181,14 +181,37 @@ pub(super) fn folder_console_text(platform: &str, found: Option<&std::collection
     }
 }
 
-/// How a folder found automatically was found: " · found automatically", or what an emulator's
-/// own folder is (" · RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)").
+/// How a folder found automatically was found: "found automatically", or what an emulator's
+/// own folder is ("RPCS3's installed games (rpcs3-v0.0.38-x86_64.AppImage)"); ", not scanned"
+/// after either while it is switched off.
 pub(super) fn found_text(enabled: bool, label: Option<&str>) -> String {
-    match label {
-        _ if !enabled => " · found automatically, not scanned".into(),
-        Some(l) => format!(" · {l}"),
-        None => " · found automatically".into(),
+    let how = label.unwrap_or("found automatically");
+    if enabled { how.to_string() } else { format!("{how}, not scanned") }
+}
+
+/// The line under a ROM folder's path: its consoles, its games while it is scanned, and how it
+/// got there. A switched-off emulator's own folder isn't read, so its label alone says what it
+/// holds ("RPCS3's installed games …, not scanned").
+pub(super) fn folder_row_text(
+    platform: &str,
+    found: Option<&std::collections::BTreeSet<String>>,
+    r: &FolderRow,
+    games: usize,
+    label: Option<&str>,
+) -> String {
+    let mut parts = vec![];
+    if r.user || r.enabled || label.is_none() {
+        parts.push(folder_console_text(platform, found));
     }
+    if r.enabled || r.user {
+        parts.push(plural(games, "game", "games"));
+    }
+    if !r.user {
+        parts.push(found_text(r.enabled, label));
+    } else if !r.enabled {
+        parts.push("off".into());
+    }
+    parts.join(" · ")
 }
 
 /// Returns (config changed, scan settings changed).
@@ -292,16 +315,9 @@ fn folder_row(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, r: &FolderRow, ho
     let cfg = &st.config.emulation;
     let platform = cfg.rom_folders.get(&r.key).map(|rf| rf.platform.clone()).unwrap_or_default();
     let n = p.facts.per_folder.get(&r.key).copied().unwrap_or(0);
-    let mut sub = vec![(folder_console_text(&platform, p.facts.folder_platforms.get(&r.key)), pal.dim)];
-    if r.enabled || r.user {
-        sub.push((format!(" · {}", plural(n, "game", "games")), pal.dim));
-    }
-    if !r.user {
-        let label = crate::emulation::registry::root_label(&r.path);
-        sub.push((found_text(r.enabled, label.as_deref()), pal.dim));
-    } else if !r.enabled {
-        sub.push((" · off".into(), pal.dim));
-    }
+    let label = if r.user { None } else { crate::emulation::registry::root_label(&r.path) };
+    let found = p.facts.folder_platforms.get(&r.key);
+    let sub = [(folder_row_text(&platform, found, r, n, label.as_deref()), pal.dim)];
     let missing_here = r.user && r.enabled && !p.facts.per_folder.contains_key(&r.key);
     let _ = missing_here;
     let mut set_platform: Option<String> = None;

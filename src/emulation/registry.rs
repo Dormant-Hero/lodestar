@@ -418,9 +418,8 @@ fn vita_problem(e: &EmuRef) -> Option<String> {
         && e.serial.as_ref().is_some_and(|s| dir.as_deref() == Some(s.to_ascii_lowercase().as_str()));
     (!installed).then(|| {
         "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. Install the \
-         game in Vita3K first (from its .vpk, .zip or .pkg), then add Vita3K's ux0/app folder \
-         (~/.local/share/Vita3K/Vita3K/ux0/app unless you moved it) in Settings → Emulation with PlayStation Vita as \
-         its console, and rescan."
+         game in Vita3K first (from its .vpk, .zip or .pkg), then rescan the library: Lodestar finds Vita3K's \
+         installed games by itself."
             .to_string()
     })
 }
@@ -890,10 +889,7 @@ pub fn build(
     }
     let launch = launch_file(profile, e);
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    // Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
-    // knew its versions): the launcher starts the game, as typed.
-    let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
-    let version = if for_launcher { None } else { launcher_version(reg, emu, o.game) };
+    let version = if for_launcher_itself(&words) { None } else { launcher_version(reg, emu, o.game) };
     let vars = Vars {
         rom: s(&launch),
         rom_dir: launch.parent().map(s).unwrap_or_default(),
@@ -1022,6 +1018,12 @@ pub fn build(
         }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env })
+}
+
+/// Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
+/// knew its versions): the launcher starts the game, as typed, not a version of its own.
+pub fn for_launcher_itself(words: &[String]) -> bool {
+    words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"))
 }
 
 /// The shadPS4 version a launcher install starts `game` with (None: not a launcher, or it has no

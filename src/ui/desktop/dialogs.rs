@@ -547,10 +547,21 @@ impl DesktopUi {
         {
             self.dlg.theme_job = Some(t);
         }
+        // Lodestar's own update (asked for by a toast, Settings or About): over everything else.
+        // Settings in its own window shows it itself: the main window waits behind that one.
+        if std::mem::take(&mut st.update.show_notes) {
+            self.dlg.update = true;
+        }
         if self.dlg.settings.is_some() {
             let mut d = self.dlg.settings.take();
             let keep = self
-                .host(ctx, st, Win::Settings, |me, ctx, st| d.as_mut().is_some_and(|d| me.settings_dialog(ctx, st, d)))
+                .host(ctx, st, Win::Settings, |me, ctx, st| {
+                    let keep = d.as_mut().is_some_and(|d| me.settings_dialog(ctx, st, d));
+                    if me.dlg.update && super::own_window::in_own_window(ctx) {
+                        me.dlg.update = super::update_ui::update_dialog(ctx, st, &pal, &fam);
+                    }
+                    keep
+                })
                 .unwrap_or(true);
             if keep {
                 self.dlg.settings = d;
@@ -558,11 +569,12 @@ impl DesktopUi {
                 self.push(super::Action::Addons(section));
             }
         }
-        // Lodestar's own update (asked for by a toast, Settings or About): over everything else.
-        if std::mem::take(&mut st.update.show_notes) {
-            self.dlg.update = true;
+        if st.update.show_notes {
+            // Asked for by Settings' own button just now: shown from the next pass.
+            ctx.request_repaint();
         }
-        if self.dlg.update && !super::update_ui::update_dialog(ctx, st, &pal, &fam) {
+        let in_settings = self.dlg.settings.is_some() && self.own_windows_on(ctx, st);
+        if self.dlg.update && !in_settings && !super::update_ui::update_dialog(ctx, st, &pal, &fam) {
             self.dlg.update = false;
         }
         // Closed windows forgotten (sizes remembered); the main window's veil while one is open.

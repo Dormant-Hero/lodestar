@@ -214,6 +214,39 @@ fn choose_profile_times_choose_rom_and_pinned_roms() {
 }
 
 #[test]
+fn choose_when_playing_offers_only_the_profiles_that_start_the_game() {
+    let t = tempfile::tempdir().unwrap();
+    let vita3k = Emulator {
+        id: "vita3k".into(),
+        def: "vita3k".into(),
+        name: "Vita3K".into(),
+        kind: InstallKind::Binary { path: "/usr/bin/Vita3K".into() },
+        ..rpcs3()
+    };
+    let reg = Registry { emulators: vec![vita3k], config: EmulationConfig::detect_nothing(), home: t.path().into() };
+    let game = |rom: PathBuf| {
+        let mut g = Game::blank("Amagami");
+        g.emu =
+            Some(EmuRef { platform: "sony_vita".into(), rom, serial: Some("PCSG00291".into()), ..Default::default() });
+        g.edits.actions = vec![GameAction { choose_profile: true, ..emu_action("Play") }];
+        g
+    };
+    let profiles =
+        |g: &Game| -> Vec<String> { action_profiles(&reg, g, &g.edits.actions[0]).into_iter().map(|p| p.1).collect() };
+    // Installed into Vita3K: only "Installed game" starts it, so Play just starts it.
+    let installed = t.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291");
+    write_file(&installed.join("eboot.bin"), b"SCE");
+    write_file(&installed.join("sce_sys/param.sfo"), b"PSF");
+    let g = game(installed);
+    assert_eq!(profiles(&g), ["installed"]);
+    assert!(entries(Some(&reg), &g).is_empty(), "nothing to choose between");
+    // A .vpk: only Default opens it.
+    let vpk = t.path().join("Vita/Amagami.vpk");
+    write_file(&vpk, b"PK");
+    assert_eq!(profiles(&game(vpk)), ["default"]);
+}
+
+#[test]
 fn several_play_actions_and_the_remembered_one() {
     let mut g = Game::blank("Portal");
     g.edits.actions = vec![

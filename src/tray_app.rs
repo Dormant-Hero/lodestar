@@ -34,9 +34,9 @@ pub(crate) struct ShellState {
     tray_host: bool,
     /// The window is hidden to the tray.
     pub hidden: bool,
-    /// The main window's pass in which [`AppState::show_window`] brought the window back (the
-    /// dialog windows wait for the next one, own_window.rs).
-    pub shown_in_pass: Option<u64>,
+    /// The window was brought back by [`AppState::show_window`] and dialog windows may not be
+    /// made yet: [`ShellState::windows_may_open`].
+    pub(crate) back: Option<Back>,
     /// The tray may be used this session: the GUI, never screenshot runs or tests (they must not
     /// put an icon on the user's desktop).
     allowed: bool,
@@ -50,6 +50,38 @@ pub(crate) struct ShellState {
     tray_start: Option<TrayStart>,
 }
 
+/// The main window coming back on screen.
+#[derive(Debug)]
+pub(crate) struct Back {
+    pub shown: crate::winctl::Shown,
+    /// The pass that first found it on screen.
+    pub seen_in_pass: Option<u64>,
+}
+
+impl ShellState {
+    /// Whether a dialog window may be made in the main window's pass `pass`. Not until a pass
+    /// after the one that found the main window on screen: until then eframe may run a pass
+    /// outside its event loop (the main window still out of sight as it began), where a window
+    /// can't be made and egui panics. Waiting is woken by [`crate::winctl::watch_shown`] and
+    /// by this, never by a timer.
+    pub(crate) fn windows_may_open(&mut self, ctx: &egui::Context, pass: u64) -> bool {
+        let Some(back) = &mut self.back else { return true };
+        match back.seen_in_pass {
+            Some(seen) if seen < pass => {
+                self.back = None;
+                true
+            }
+            Some(_) => false,
+            None if back.shown.is() => {
+                back.seen_in_pass = Some(pass);
+                ctx.request_repaint();
+                false
+            }
+            None => false,
+        }
+    }
+}
+
 impl Default for ShellState {
     fn default() -> Self {
         let (activate_tx, activate_rx) = crossbeam_channel::unbounded();
@@ -61,7 +93,7 @@ impl Default for ShellState {
             tray: None,
             tray_host: false,
             hidden: false,
-            shown_in_pass: None,
+            back: None,
             allowed: false,
             platform: Platform::X11,
             sent: None,
@@ -348,7 +380,11 @@ impl AppState {
     pub(crate) fn show_window(&mut self) {
         crate::winctl::show(self.ctx(), self.shell.platform);
         self.shell.hidden = false;
-        self.shell.shown_in_pass = Some(self.ctx().cumulative_pass_nr());
+        let shown = match self.shell.allowed {
+            true => crate::winctl::watch_shown(self.ctx(), self.shell.platform),
+            false => crate::winctl::Shown::now(),
+        };
+        self.shell.back = Some(Back { shown, seen_in_pass: None });
         self.shell.tray_start = None;
     }
 
@@ -360,6 +396,9 @@ impl AppState {
     /// The window got the focus: whatever hid it, it is shown now.
     pub(crate) fn on_shown(&mut self) {
         self.shell.hidden = false;
+        if let Some(back) = &self.shell.back {
+            back.shown.set();
+        }
     }
 
     /// Per frame: the window has the keyboard focus.

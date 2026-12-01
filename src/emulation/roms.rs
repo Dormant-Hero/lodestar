@@ -170,7 +170,9 @@ fn action_label(a: &GameAction) -> String {
 }
 
 /// The profiles "Choose when playing" offers for an emulator action: (emulator id, profile id,
-/// profile name) of its emulator (automatic = the one Play would use) for the game's console.
+/// profile name) of its emulator (automatic = the one Play would use) for the game's console
+/// that can start this kind of game ([`super::registry::opens_kind`]: an installed PS Vita
+/// game only with Vita3K's "Installed game", a .vpk only with its Default).
 pub fn action_profiles(reg: &Registry, g: &Game, a: &GameAction) -> Vec<(String, String, String)> {
     let Some(e) = g.emu.as_ref() else { return vec![] };
     let mut plain = a.clone();
@@ -178,7 +180,7 @@ pub fn action_profiles(reg: &Registry, g: &Game, a: &GameAction) -> Vec<(String,
     let Ok((emu, _)) = super::registry::action_choice(reg, g, &plain) else { return vec![] };
     super::detect::profiles(&emu, &reg.config)
         .into_iter()
-        .filter(|p| p.supports(&e.platform))
+        .filter(|p| p.supports(&e.platform) && super::registry::opens_kind(p, &e.platform, &e.rom))
         .map(|p| (emu.id.clone(), p.id, p.name))
         .collect()
 }

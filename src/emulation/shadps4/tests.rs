@@ -249,7 +249,7 @@ fn a_file_is_looked_into_once_not_on_every_start() {
     let ask = |answers: &mut Answers| {
         answers.answer(&app, &std::fs::metadata(&app).unwrap(), || {
             looks.set(looks.get() + 1);
-            true
+            Some(true)
         })
     };
     let mut first = Answers::stored_in(Some(store.clone()));
@@ -266,9 +266,36 @@ fn a_file_is_looked_into_once_not_on_every_start() {
     let other = tmp.path().join("bin/shadps4");
     write_file(&other, b"\x7fELF");
     std::fs::remove_file(&app).unwrap();
-    Answers::stored_in(Some(store.clone())).answer(&other, &std::fs::metadata(&other).unwrap(), || false);
+    Answers::stored_in(Some(store.clone())).answer(&other, &std::fs::metadata(&other).unwrap(), || Some(false));
     let kept = std::fs::read_to_string(&store).unwrap();
     assert!(kept.contains("bin/shadps4") && !kept.contains("shadPS4.AppImage"), "{kept}");
+}
+
+/// An AppImage that didn't say where it mounted in time (a cold disk, a busy machine) is taken
+/// for the emulator for now, and looked into again on the next start, not kept as that.
+#[test]
+fn a_look_without_an_answer_is_tried_again_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("cache/shadps4-programs.json");
+    let app = tmp.path().join("Applications/shadPS4.AppImage");
+    write_file(&app, b"\x7fELF");
+    let looks = std::cell::Cell::new(0);
+    let ask = |answers: &mut Answers, said: Option<bool>| {
+        answers.answer(&app, &std::fs::metadata(&app).unwrap(), || {
+            looks.set(looks.get() + 1);
+            said
+        })
+    };
+    let mut first = Answers::stored_in(Some(store.clone()));
+    assert!(!ask(&mut first, None));
+    assert!(!store.exists(), "nothing kept");
+    // Not mounted again while Lodestar runs.
+    assert!(!ask(&mut first, Some(true)));
+    assert_eq!(looks.get(), 1);
+    // The next start looks again, and keeps the answer it gets.
+    assert!(ask(&mut Answers::stored_in(Some(store.clone())), Some(true)));
+    assert!(ask(&mut Answers::stored_in(Some(store.clone())), None));
+    assert_eq!(looks.get(), 2);
 }
 
 #[test]
@@ -321,4 +348,23 @@ fn a_runtime_that_says_nothing_is_stopped() {
     let t = std::time::Instant::now();
     assert_eq!(holds_launcher(&p, Duration::from_millis(200)), None);
     assert!(t.elapsed() < Duration::from_secs(5));
+}
+
+/// The launcher's versions are where it keeps them: an AppImage's in its own home folder (its
+/// runtime sets HOME), a plain program's in the usual one, also with a `.home` beside it.
+#[test]
+fn a_plain_launcher_keeps_its_versions_in_the_usual_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let usual = home.join(".local/share/shadPS4QtLauncher");
+    let bin = home.join("bin/shadPS4QtLauncher");
+    std::fs::create_dir_all(home.join("bin/shadPS4QtLauncher.home")).unwrap();
+    assert_eq!(data_dir(&emulator(InstallKind::Binary { path: bin }), home), usual);
+    let ai = home.join("Applications/shadPS4QtLauncher-qt.AppImage");
+    let side = home.join("Applications/shadPS4QtLauncher-qt.AppImage.home");
+    std::fs::create_dir_all(&side).unwrap();
+    assert_eq!(
+        data_dir(&emulator(InstallKind::AppImage { path: ai }), home),
+        side.join(".local/share/shadPS4QtLauncher")
+    );
 }

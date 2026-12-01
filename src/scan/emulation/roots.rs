@@ -12,7 +12,8 @@
 //!   blocks the emulation library for good;
 //! * folders on removable drives (/run/media, /media) never block: unplugging a stick just makes
 //!   its games "not installed" until it is back;
-//! * a remembered folder that was since ignored, or automatic folders switched off, is forgotten;
+//! * a remembered folder that was since ignored, or automatic folders switched off, is forgotten
+//!   (an emulator's own folder that was switched off is kept, without games, for its label);
 //! * an emulator's own folder (the games installed into it) that is missing is forgotten at
 //!   once: it went with the emulator (an AppImage and its `.home` moved, renamed or deleted), and
 //!   its games are found again wherever the emulator keeps them now.
@@ -888,6 +889,13 @@ pub fn check(roots: &[Root], mem: &mut RootsFile, cfg: &EmulationConfig, env: &E
         if !m.auto {
             // A configured folder: kept while it is configured (missing ones were reported above).
             return configured.contains(m.path.as_path());
+        }
+        if m.in_emulator && !m.label.is_empty() && under_any(&m.path, &cfg.ignored_folders) && m.path.is_dir() {
+            // Switched off in Settings: kept for its label, which says there whose folder the
+            // row is. Not scanned, so it has no games to miss.
+            m.games = 0;
+            m.misses = 0;
+            return true;
         }
         if !cfg.auto_folders
             || under_any(&m.path, &cfg.ignored_folders)

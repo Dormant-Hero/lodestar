@@ -19,9 +19,9 @@
 //! * While such a window is open the main window waits behind a light veil that says so and
 //!   brings the window back on a click, as Playnite's dialogs do: the dialogs keep their
 //!   one-at-a-time assumptions (an Edit window never sees its game changed under it).
-//! * Hidden to the tray: the windows go with the main window and come back with it, a pass
-//!   later (their state is kept). Controller mode closes Settings and hides the others until
-//!   desktop mode is back. Quitting saves their sizes.
+//! * Hidden to the tray: the windows go with the main window and come back with it, once it is
+//!   on screen again (their state is kept). Controller mode closes Settings and hides the
+//!   others until desktop mode is back. Quitting saves their sizes.
 //! * Controller input: Lodestar counts as focused when any of its windows has the focus
 //!   (input/gate.rs `lodestar_focus`).
 
@@ -322,12 +322,8 @@ impl DesktopUi {
         // New, or back after a frame without it (tray, controller mode, re-open): from the last
         // size and position.
         let new = s.builder.is_none() || s.shown_pass.is_none_or(|p| p + 1 < pass);
-        if new && st.shell.shown_in_pass == Some(pass) {
-            // Back from the tray in this pass: eframe may run it outside its event loop (the
-            // main window was still out of sight when it began), where it can't make a window
-            // and panics. The window opens in the next pass.
-            ctx.request_repaint();
-            return None;
+        if new && !st.shell.windows_may_open(ctx, pass) {
+            return None; // back from the tray, not on screen yet
         }
         if new {
             let b = self.own_builder(ctx, st, win);
@@ -631,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dialog_window_waits_for_the_pass_after_the_window_comes_back() {
+    fn a_dialog_window_waits_until_the_window_is_back_on_screen() {
         use std::cell::{Cell, RefCell};
         thread_local! {
             static OUT_OF_LOOP: Cell<bool> = const { Cell::new(false) };
@@ -675,9 +671,21 @@ mod tests {
         // eframe runs the pass that shows the window again outside its event loop.
         assert_eq!(pass(&mut st, true), None);
         assert!(!st.shell.hidden);
-        // The next pass has the event loop: the window opens.
+        // A slow window manager: until it has put the window on screen, eframe keeps running
+        // passes outside its event loop (every 100 ms), however many.
+        assert!(st.shell.back.is_some(), "waiting");
+        let shown = crate::winctl::Shown::waiting();
+        st.shell.back = Some(crate::tray_app::Back { shown: shown.clone(), seen_in_pass: None });
+        for _ in 0..5 {
+            assert_eq!(pass(&mut st, false), None);
+        }
+        // On screen: the pass that finds it may still be one of those.
+        shown.set();
+        assert_eq!(pass(&mut st, false), None);
+        // Any later one is in the event loop: the window opens.
         OUT_OF_LOOP.set(false);
         assert_eq!(pass(&mut st, false), Some(()));
         assert_eq!(MADE.with_borrow(|m| m.clone()), [Win::Settings.viewport_id()]);
+        assert!(st.shell.back.is_none());
     }
 }

@@ -137,9 +137,14 @@ pub fn emulator_pick<'a>(cfg: &'a crate::config::EmulationConfig, emu: &str) -> 
     cfg.emulator_settings.get(emu).map_or("", |s| s.version.as_str())
 }
 
-/// Where an install of shadPS4's launcher keeps its versions.
+/// Where an install of shadPS4's launcher keeps its versions. Only an AppImage's runtime gives
+/// the program a `<file>.home`: a plain program uses the usual folder even with one beside it.
 pub fn data_dir(emu: &Emulator, home: &Path) -> PathBuf {
-    super::roots::base(emu, home).data.join(LAUNCHER_DIR)
+    let data = match emu.kind {
+        InstallKind::Binary { .. } => home.join(".local/share"),
+        _ => super::roots::base(emu, home).data,
+    };
+    data.join(LAUNCHER_DIR)
 }
 
 /// The launcher behind a shadPS4 install, read from its data folder (None: not a shadPS4

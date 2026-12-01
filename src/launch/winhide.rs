@@ -17,14 +17,18 @@
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
 //! `keep_out_of_sight(display, pid, on) -> anyhow::Result<usize>`: Lodestar's own window, before
 //! it first maps, is taken in minimised and out of the taskbar (`--tray`); off undoes it.
+//! `wait_until_shown(display, pid, limit) -> anyhow::Result<bool>`: blocks until a main window
+//! of `pid` is on screen (true) or `limit` has passed (false), woken by the X server's notices;
+//! Err without a display or such a window.
 
 use anyhow::Context as _;
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::properties::{WmHints, WmHintsState};
 use x11rb::protocol::xproto::{
-    AtomEnum, CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask, MapState,
-    PropMode, Window,
+    AtomEnum, CLIENT_MESSAGE_EVENT, ChangeWindowAttributesAux, ClientMessageData, ClientMessageEvent,
+    ConnectionExt as _, EventMask, MapState, PropMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -173,6 +177,52 @@ pub fn keep_out_of_sight(display: Option<&str>, pid: u32, on: bool) -> anyhow::R
     Ok(changed)
 }
 
+/// Wait until a main window of `pid` is on screen (viewable: mapped, in a mapped frame), for up to
+/// `limit`. Ok(true) once it is, Ok(false) if not by then. Woken by the X server's notices about
+/// those windows, never by a timer.
+pub fn wait_until_shown(display: Option<&str>, pid: u32, limit: Duration) -> anyhow::Result<bool> {
+    use std::os::fd::AsRawFd as _;
+    let env_display = std::env::var("DISPLAY").ok();
+    let name = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()).context("no X display")?;
+    let (conn, screen) = x11rb::connect(Some(name)).with_context(|| format!("X display {name}"))?;
+    let root = conn.setup().roots.get(screen).map(|s| s.root).context("no X screen")?;
+    let atoms = Atoms::new(&conn)?.reply()?;
+    let want = HashSet::from([pid]);
+    let mut windows = vec![];
+    for w in own_windows(&conn, root, &atoms)? {
+        if is_main_window_of(&conn, w, &atoms, &want, true)? {
+            windows.push(w);
+        }
+    }
+    anyhow::ensure!(!windows.is_empty(), "no window of process {pid}");
+    let notices =
+        ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::VISIBILITY_CHANGE);
+    for &w in &windows {
+        conn.change_window_attributes(w, &notices)?;
+    }
+    let until = Instant::now() + limit;
+    loop {
+        // Looked at after asking for the notices, so one mapped in between still counts.
+        for &w in &windows {
+            if conn.get_window_attributes(w)?.reply().is_ok_and(|a| a.map_state == MapState::VIEWABLE) {
+                return Ok(true);
+            }
+        }
+        if conn.poll_for_event()?.is_some() {
+            while conn.poll_for_event()?.is_some() {}
+            continue;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        let mut fd = libc::pollfd { fd: conn.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let ms = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: one valid pollfd for the connection's open socket, which outlives the call.
+        unsafe { libc::poll(&mut fd, 1, ms) };
+    }
+}
+
 /// Every top-level window, managed or not: the window manager's client list, the root's
 /// children (an unmapped window isn't in that list) and their children (a frame's client).
 fn own_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::Result<Vec<Window>> {
@@ -293,9 +343,8 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::os::fd::FromRawFd;
-    use std::time::{Duration, Instant};
     use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, CreateWindowAux, WindowClass};
+    use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
     use x11rb::rust_connection::RustConnection;
 
     /// A private Xvfb (no window manager) for one test; killed on drop.
@@ -372,6 +421,33 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn waits_until_the_window_is_shown_under_xvfb() {
+        let Some(x) = xvfb() else {
+            eprintln!("Xvfb not available; skipping");
+            return;
+        };
+        let (conn, screen) = x11rb::connect(Some(&x.display)).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+        let pid = 4_000_011;
+        let w = window_with_pid(&conn, root, pid, &atoms);
+        assert!(wait_until_shown(Some(&x.display), pid, Duration::ZERO).unwrap(), "shown already");
+        assert!(wait_until_shown(Some(&x.display), 4_000_012, Duration::ZERO).is_err(), "no such window");
+        conn.unmap_window(w).unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+        assert!(!wait_until_shown(Some(&x.display), pid, Duration::from_millis(200)).unwrap(), "not shown in time");
+        let display = x.display.clone();
+        let t = Instant::now();
+        let waiting = std::thread::spawn(move || wait_until_shown(Some(&display), pid, Duration::from_secs(10)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished(), "returned before the window was shown");
+        conn.map_window(w).unwrap();
+        conn.flush().unwrap();
+        assert!(waiting.join().unwrap().unwrap());
+        assert!(t.elapsed() < Duration::from_secs(5), "woken by the map, not the limit");
     }
 
     #[test]
