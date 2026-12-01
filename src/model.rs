@@ -1131,6 +1131,15 @@ impl Game {
         v
     }
 
+    /// The user's score in stars (1..=5): the star rating, else the 0–100 score from Edit Game
+    /// Details (1–20 → ★, 21–40 → ★★ … 81–100 → ★★★★★). None: not rated.
+    pub fn user_stars(&self) -> Option<u8> {
+        if let Some(r) = self.user_rating.filter(|&r| r > 0) {
+            return Some(r.min(5));
+        }
+        self.edits.user_score.map(|s| s.min(100).div_ceil(20).max(1))
+    }
+
     /// The user's completion status (None = not set).
     pub fn completion(&self) -> Option<CompletionStatus> {
         self.edits.completion
