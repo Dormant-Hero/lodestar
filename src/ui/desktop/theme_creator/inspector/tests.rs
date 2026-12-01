@@ -23,7 +23,6 @@ fn reached(e: &Element) -> Vec<String> {
 
 /// Every key the hand-written panel wrote for `kind` has a drawn row that can change it.
 fn reaches_what_the_hand_written_panel_did(kind: &str, e: &Element) {
-    assert!(DRAWN_FROM_ROWS.contains(&kind), "{kind} is drawn from its rows");
     let keys = reached(e);
     let missed: Vec<String> = arm_paths(kind).into_iter().filter(|k| !keys.contains(k)).collect();
     assert_eq!(missed, Vec::<String>::new(), "{kind}");
@@ -119,7 +118,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
             _ => vec![],
         };
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 600.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))),
             events,
             ..Default::default()
         };
@@ -166,4 +165,25 @@ fn the_lists_are_drawn_from_their_rows_and_reach_every_key_they_had() {
     reaches_what_the_hand_written_panel_did("textlist", &element("type = 'textlist'\nstyle = { font_size = 0.02 }"));
     let rows = element("type = 'rows'\nrows = ['recent']\ntitle_style = { font_size = 0.02 }");
     reaches_what_the_hand_written_panel_did("rows", &rows);
+}
+
+#[test]
+fn every_other_kind_is_drawn_from_its_rows_and_reaches_every_key_it_had() {
+    let image = element("type = 'image'\npath = '{art.cover}'\nmask = [0, 0, 0, 0.2]");
+    reaches_what_the_hand_written_panel_did("image", &image);
+    reaches_what_the_hand_written_panel_did("rect", &element("type = 'rect'\ncolor = '#202020'\nfill = '{game.x}'"));
+    reaches_what_the_hand_written_panel_did("rating", &element("type = 'rating'"));
+    reaches_what_the_hand_written_panel_did("badges", &element("type = 'badges'\nslots = ['favorite']"));
+    reaches_what_the_hand_written_panel_did("stack", &element("type = 'stack'\npadding = [0.01, 0.02, 0.01, 0.02]"));
+}
+
+#[test]
+fn a_box_a_scroll_box_and_a_slot_have_rows_of_their_own() {
+    let palette = Palette::default();
+    let place = Place { parent: Parent::Box, desktop: true, base: true };
+    for (kind, own) in [("box", "layout"), ("scroll", "layout"), ("slot", "slot")] {
+        let keys = draw(&element(&format!("type = '{kind}'")), &palette, place, false, true, vec![]).keys;
+        assert!(keys.iter().any(|k| k == own), "{kind}: {keys:?}");
+        assert!(keys.iter().any(|k| k == "dock"), "{kind}: placed by the box it sits in");
+    }
 }

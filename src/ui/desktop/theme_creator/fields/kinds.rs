@@ -19,6 +19,7 @@ pub struct Kind {
     /// The keys every element has that this kind uses; the rest do nothing on it.
     pub shared: &'static [&'static [&'static str]],
     /// The keys shown before "All settings" is opened.
+    #[cfg_attr(not(test), expect(dead_code, reason = "every row is drawn until \"All settings\" can be opened"))]
     pub main: Main,
 }
 
@@ -27,7 +28,10 @@ pub struct Kind {
 /// ones (`id` aside, which is behind "All settings"); for a kind no theme uses yet, every
 /// key of its own. When it shows is always there.
 pub enum Main {
-    Measured(&'static [&'static str]),
+    Measured(
+        #[cfg_attr(not(test), expect(dead_code, reason = "every row is drawn until \"All settings\" can be opened"))]
+        &'static [&'static str],
+    ),
     EveryOwnKey,
 }
 
@@ -47,6 +51,7 @@ impl Kind {
 }
 
 impl Kind {
+    #[cfg_attr(not(test), expect(dead_code, reason = "every row is drawn until \"All settings\" can be opened"))]
     pub fn is_main(&self, row: &Row) -> bool {
         row.group == Group::WhenItShows
             || match self.main {
@@ -59,6 +64,7 @@ impl Kind {
 
     /// The row is drawn before "All settings" is opened: the element sets it, or it is one of
     /// the kind's main keys and does something now. An element's id is always behind it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "every row is drawn until \"All settings\" can be opened"))]
     pub fn shows_by_default(&self, row: &Row, set: bool, verdict: &Verdict) -> bool {
         row.path != "id"
             && match verdict {

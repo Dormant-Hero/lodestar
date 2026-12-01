@@ -1,20 +1,18 @@
-//! The inspector: every setting of the selected element with a fitting control — place and
-//! size, colours (palette or own), fonts, text with values from the picker (and what they show
-//! now), pictures (a file brought into the theme, or the game's art), list settings, motion,
-//! when it shows, and the element as TOML for anything else.
+//! The inspector: the selected element's settings, drawn from the descriptor's rows (`fields`)
+//! group by group (what makes it what it is, its items, how it looks, where it sits, when it
+//! shows, how it moves), and the element as TOML for anything else. With nothing selected, the
+//! view's own settings.
 
 use super::super::Pal;
-use super::bindings::Use;
 use super::doc::Doc;
 use super::fields::{KINDS, Kind, Parent, Place, Widget};
-use super::files::Asset;
 use super::ops::{self, ElPath, Layer, Nest};
-use super::widgets::{self, color, heading, note, opt_color, pct, row};
-use super::{AssetFor, Banner, BindTarget, CreatorDlg, PickFor};
+use super::widgets::{self, heading, note, row};
+use super::{AssetFor, Banner, CreatorDlg, PickFor};
 use crate::app::AppState;
 use crate::theme::*;
 use controls::{Asked, Edit, Panel};
-use egui::{Id, RichText, Ui, vec2};
+use egui::{Id, RichText, Ui};
 use std::collections::HashMap;
 
 mod controls;
@@ -30,8 +28,6 @@ pub use layers::Memory;
 pub enum Slot {
     Path,
     Video,
-    StarFilled,
-    StarEmpty,
     /// The key at this path: the first picture of a list of them, or the whole value.
     Key(String),
 }
@@ -41,8 +37,6 @@ pub fn set_slot(e: &mut Element, s: Slot, rel: String) {
     match (s, e) {
         (Slot::Path, Element::Image { path, .. }) => path.set_first(rel),
         (Slot::Video, Element::Image { path, .. }) => path.set_video(Some(rel)),
-        (Slot::StarFilled, Element::Rating { filled_path, .. }) => *filled_path = Some(rel),
-        (Slot::StarEmpty, Element::Rating { unfilled_path, .. }) => *unfilled_path = Some(rel),
         (Slot::Key(key), e) => {
             let rows = super::fields::rows_for_kind(e.kind());
             let chain = super::fields::row_at(&rows, &key).is_some_and(|r| matches!(r.widget.drawn(), Widget::Chain));
@@ -76,133 +70,6 @@ impl RawPane {
     }
 }
 
-/// What the inspector's controls share.
-struct Ed<'a> {
-    pal: &'a Pal,
-    palette: &'a Palette,
-    bind: &'a mut Option<BindTarget>,
-    pick: &'a mut Option<(Id, String)>,
-    values: &'a HashMap<&'static str, String>,
-    files: Vec<(Asset, Slot, &'static str)>,
-    view: ViewKind,
-}
-
-impl Ed<'_> {
-    /// A text that may hold values: the field, "＋ Value" (the values picker), and what it shows
-    /// now under it.
-    fn text(&mut self, ui: &mut Ui, label: &str, s: &mut String, kinds: &[Use], multi: bool, id: Id) -> bool {
-        let mut changed = false;
-        if let Some((pid, v)) = self.pick.as_ref()
-            && *pid == id
-        {
-            s.push_str(v);
-            *self.pick = None;
-            changed = true;
-        }
-        ui.label(RichText::new(label).size(12.5).color(self.pal.dim));
-        ui.horizontal(|ui| {
-            let w = ui.available_width() - 84.0;
-            let edit = if multi {
-                egui::TextEdit::multiline(s).desired_rows(2).desired_width(w).id(id)
-            } else {
-                egui::TextEdit::singleline(s).desired_width(w).id(id)
-            };
-            changed |= ui.add(edit).changed();
-            if ui.button("＋ Value").on_hover_text("Insert a value like the game's name").clicked() {
-                *self.bind = Some(BindTarget { id, kinds: kinds.to_vec() });
-            }
-        });
-        if s.contains('{') {
-            let shown = resolve(self.values, s);
-            let shown = if shown.trim().is_empty() {
-                "(empty for this game)".to_string()
-            } else if kinds == [Use::Picture] {
-                // A picture: its file name, not the whole path.
-                let name = std::path::Path::new(shown.trim()).file_name().map(|n| n.to_string_lossy().into_owned());
-                format!("a picture ({})", name.unwrap_or_default())
-            } else {
-                shown
-            };
-            ui.label(
-                RichText::new(format!("Now: {}", shown.chars().take(120).collect::<String>()))
-                    .size(11.5)
-                    .color(self.pal.dim),
-            );
-        }
-        changed
-    }
-
-    /// `picture` for the first picture of a chain.
-    fn first_picture(&mut self, ui: &mut Ui, label: &str, chain: &mut Chain, slot: Slot, id: Id) -> bool {
-        let mut first = chain.split().0.to_string();
-        let changed = self.picture(ui, label, &mut first, slot, id);
-        if changed {
-            chain.set_first(first);
-        }
-        changed
-    }
-
-    /// A picture source: game / collection art, or a theme file (pick one: it is copied into
-    /// the theme folder).
-    fn picture(&mut self, ui: &mut Ui, label: &str, s: &mut String, slot: Slot, id: Id) -> bool {
-        let before = s.clone();
-        let games = self.view != ViewKind::Collections;
-        let mut options: Vec<(&str, &str)> = if games {
-            vec![
-                ("{art.cover}", "Cover"),
-                ("{art.hero}", "Background"),
-                ("{art.logo}", "Logo"),
-                ("{art.banner}", "Banner"),
-                ("{art.icon}", "Icon"),
-                ("{game.consoleart.mark}", "Its console's name badge"),
-                ("{game.consoleart.device}", "Its console's device"),
-            ]
-        } else {
-            vec![
-                ("{collection.hero}", "A recent game's background"),
-                ("{collection.cover}", "A recent game's cover"),
-                ("{collection.logo}", "A recent game's logo"),
-            ]
-        };
-        options.extend([
-            ("{collection.art.card}", "Console card"),
-            ("{collection.art.hero}", "Console background"),
-            ("{collection.art.mark}", "Console name badge"),
-            ("{collection.art.device}", "Console device"),
-        ]);
-        row(ui, label, self.pal, |ui| {
-            let cur = options.iter().find(|(k, _)| k == s).map(|(_, l)| l.to_string()).unwrap_or_else(|| {
-                if s.trim().is_empty() {
-                    "None".into()
-                } else if s.contains('{') {
-                    "Custom".into()
-                } else {
-                    "A file".into()
-                }
-            });
-            egui::ComboBox::from_id_salt(id.with("src")).selected_text(cur).width(150.0).show_ui(ui, |ui| {
-                for (k, l) in &options {
-                    if ui.selectable_label(s == k, *l).clicked() {
-                        *s = k.to_string();
-                    }
-                }
-                ui.separator();
-                if ui.selectable_label(false, "A file…").clicked() {
-                    self.files.push((Asset::Picture, slot.clone(), "Choose a picture"));
-                }
-                if ui.selectable_label(false, "None").clicked() {
-                    s.clear();
-                }
-            });
-            if ui.small_button("File…").on_hover_text("Pick a picture file (copied into the theme)").clicked() {
-                self.files.push((Asset::Picture, slot, "Choose a picture"));
-            }
-        });
-        self.text(ui, "", s, &[Use::Picture], false, id);
-        *s != before
-    }
-}
-
 /// `text` with its values as the preview shows them.
 pub fn resolve(values: &HashMap<&'static str, String>, text: &str) -> String {
     let mut out = String::new();
@@ -225,424 +92,8 @@ pub fn resolve(values: &HashMap<&'static str, String>, text: &str) -> String {
     out
 }
 
-/// A "when does it show" control for `visible_if` / `hidden_if`.
-fn condition(ui: &mut Ui, ed: &mut Ed, c: &mut Common, id: Id) -> bool {
-    let before = (c.visible_if.clone(), c.hidden_if.clone());
-    #[derive(PartialEq, Clone, Copy)]
-    enum Mode {
-        Always,
-        Has,
-        Lacks,
-        Custom,
-    }
-    let single = |s: &str| {
-        let t = s.trim();
-        (t.starts_with('{') && t.ends_with('}') && t.matches('{').count() == 1).then(|| t[1..t.len() - 1].to_string())
-    };
-    let mode = match (&c.visible_if, &c.hidden_if) {
-        (None, None) => Mode::Always,
-        (Some(v), None) if single(v).is_some() => Mode::Has,
-        (None, Some(h)) if single(h).is_some() => Mode::Lacks,
-        _ => Mode::Custom,
-    };
-    let mut m = mode;
-    row(ui, "Shows", ed.pal, |ui| {
-        widgets::choice(
-            ui,
-            id.with("mode"),
-            &mut m,
-            &[
-                (Mode::Always, "Always"),
-                (Mode::Has, "When a value is there"),
-                (Mode::Lacks, "When a value is missing"),
-                (Mode::Custom, "When… (a condition)"),
-            ],
-        );
-    });
-    if m != mode {
-        match m {
-            Mode::Always => {
-                c.visible_if = None;
-                c.hidden_if = None;
-            }
-            Mode::Has => {
-                c.visible_if =
-                    Some(c.visible_if.clone().or(c.hidden_if.clone()).unwrap_or_else(|| "{art.logo}".into()));
-                c.hidden_if = None;
-            }
-            Mode::Lacks => {
-                c.hidden_if = Some(c.hidden_if.clone().or(c.visible_if.clone()).unwrap_or_else(|| "{art.logo}".into()));
-                c.visible_if = None;
-            }
-            Mode::Custom => {
-                c.visible_if = Some(c.visible_if.clone().unwrap_or_else(|| "{game.achievementstotal} > 0".into()));
-            }
-        }
-    }
-    match m {
-        Mode::Always => {}
-        Mode::Has | Mode::Lacks => {
-            let field = if m == Mode::Has { &mut c.visible_if } else { &mut c.hidden_if };
-            let mut s = field.clone().unwrap_or_default();
-            if ed.text(ui, "Value", &mut s, &[], false, id.with("cond")) {
-                *field = (!s.trim().is_empty()).then_some(s);
-            }
-        }
-        Mode::Custom => {
-            let mut s = c.visible_if.clone().unwrap_or_default();
-            if ed.text(ui, "Shows when", &mut s, &[], false, id.with("vis")) {
-                c.visible_if = (!s.trim().is_empty()).then_some(s);
-            }
-            let mut h = c.hidden_if.clone().unwrap_or_default();
-            if ed.text(ui, "Hidden when", &mut h, &[], false, id.with("hid")) {
-                c.hidden_if = (!h.trim().is_empty()).then_some(h);
-            }
-            note(ui, "Like {game.year} > 2010, {game.platform} == PC, !{art.logo}; combine with && and ||.", ed.pal);
-        }
-    }
-    (c.visible_if.clone(), c.hidden_if.clone()) != before
-}
-
-fn place(ui: &mut Ui, ed: &mut Ed, c: &mut Common, nested: bool, id: Id) {
-    heading(ui, "Place", ed.pal);
-    if nested {
-        note(ui, "Inside a stack or a list item: the stack places it; size 0 = from its content.", ed.pal);
-    } else {
-        row(ui, "Position", ed.pal, |ui| {
-            pct(ui, &mut c.pos[0], -1.0..=2.0).on_hover_text("From the left");
-            pct(ui, &mut c.pos[1], -1.0..=2.0).on_hover_text("From the top");
-        });
-    }
-    row(ui, "Size", ed.pal, |ui| {
-        for (i, tip) in [(0, "Width (0 = automatic)"), (1, "Height (0 = automatic)")] {
-            pct(ui, &mut c.size[i], 0.0..=2.0).on_hover_text(tip);
-        }
-    });
-    if !nested {
-        row(ui, "Anchor", ed.pal, |ui| {
-            // 3 × 3 anchor picker: which point of the element sits at the position.
-            let (rect, _) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::hover());
-            for y in 0..3 {
-                for x in 0..3 {
-                    let o = [x as f32 * 0.5, y as f32 * 0.5];
-                    let ctr = rect.min + vec2(7.0 + x as f32 * 14.0, 7.0 + y as f32 * 14.0);
-                    let r = egui::Rect::from_center_size(ctr, vec2(11.0, 11.0));
-                    let resp = ui.interact(r, id.with(("anchor", x, y)), egui::Sense::click());
-                    let on = (c.origin[0] - o[0]).abs() < 0.01 && (c.origin[1] - o[1]).abs() < 0.01;
-                    ui.painter().rect_filled(
-                        r,
-                        2.0,
-                        if on {
-                            ed.pal.accent
-                        } else if resp.hovered() {
-                            ed.pal.hover
-                        } else {
-                            ed.pal.surface_alt
-                        },
-                    );
-                    if resp.clicked() && !on {
-                        // Keep the element where it is on screen.
-                        let w = c.size[0];
-                        let h = c.size[1];
-                        c.pos[0] = super::geom::tidy(c.pos[0] + (o[0] - c.origin[0]) * w);
-                        c.pos[1] = super::geom::tidy(c.pos[1] + (o[1] - c.origin[1]) * h);
-                        c.origin = o;
-                    }
-                }
-            }
-            note(ui, "the point that sits at the position", ed.pal);
-        });
-        row(ui, "Layer (z)", ed.pal, |ui| {
-            ui.add(egui::DragValue::new(&mut c.z).speed(0.1)).on_hover_text("Higher is drawn in front");
-        });
-    } else {
-        let was = c.margin.clone().unwrap_or_default();
-        let mut m = was.to_array();
-        row(ui, "Room around", ed.pal, |ui| {
-            for v in m.iter_mut() {
-                pct(ui, v, 0.0..=0.5);
-            }
-        });
-        if m != was.to_array() {
-            let [left, top, right, bottom] = m;
-            c.margin = (m != [0.0; 4]).then(|| Sides::new([left, top, right, bottom]));
-        }
-        row(ui, "Gives way", ed.pal, |ui| ui.checkbox(&mut c.shrink, "to what follows it"));
-    }
-    row(ui, "Opacity", ed.pal, |ui| ui.add(egui::Slider::new(&mut c.opacity.get(), 0.0..=1.0).fixed_decimals(2)));
-    row(ui, "Turn", ed.pal, |ui| {
-        ui.add(egui::DragValue::new(&mut c.rotation).speed(0.5).range(-360.0..=360.0).suffix("°"))
-    });
-}
-
-fn transitions(ui: &mut Ui, ed: &mut Ed, c: &mut Common, list: bool, id: Id) {
-    heading(ui, "Motion", ed.pal);
-    let mut t = c.transitions.as_deref().cloned().unwrap_or_default();
-    let before = t.clone();
-    let slots: Vec<(&str, &mut Option<Transition>)> = if list {
-        vec![
-            ("When an item gets the focus", &mut t.focus),
-            ("When it loses it", &mut t.unfocus),
-            ("When it appears", &mut t.appear),
-        ]
-    } else {
-        vec![("When it appears", &mut t.appear), ("When it goes", &mut t.disappear)]
-    };
-    for (i, (label, slot)) in slots.into_iter().enumerate() {
-        let mut on = slot.is_some();
-        if ui.checkbox(&mut on, label).changed() {
-            *slot = on.then(|| Transition {
-                scale: list.then_some(1.08),
-                opacity: (!list).then_some(0.0),
-                duration_ms: 220,
-                easing: Easing::CubicOut,
-                ..Default::default()
-            });
-        }
-        if let Some(tr) = slot {
-            ui.indent(id.with(("tr", i)), |ui| {
-                let mut sc = tr.scale.is_some();
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut sc, "Grow to").changed() {
-                        tr.scale = sc.then_some(1.08);
-                    }
-                    if let Some(s) = &mut tr.scale {
-                        ui.add(egui::DragValue::new(s).speed(0.01).range(0.2..=3.0).suffix("×"));
-                    }
-                });
-                let mut op = tr.opacity.is_some();
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut op, "Fade from / to").changed() {
-                        tr.opacity = op.then_some(0.0);
-                    }
-                    if let Some(o) = &mut tr.opacity {
-                        ui.add(egui::Slider::new(o, 0.0..=1.0).fixed_decimals(2));
-                    }
-                });
-                let mut mv = tr.translate.is_some();
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut mv, "Slide by").changed() {
-                        tr.translate = mv.then_some([0.0, 0.03]);
-                    }
-                    if let Some(m) = &mut tr.translate {
-                        widgets::pct2(ui, m, -1.0..=1.0);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut tr.duration_ms).speed(5).range(0..=5000).suffix(" ms"));
-                    ui.add(
-                        egui::DragValue::new(&mut tr.delay_ms).speed(5).range(0..=5000).prefix("after ").suffix(" ms"),
-                    );
-                    widgets::choice(
-                        ui,
-                        id.with(("ease", i)),
-                        &mut tr.easing,
-                        &[
-                            (Easing::Linear, "Steady"),
-                            (Easing::QuadOut, "Ease out"),
-                            (Easing::CubicOut, "Ease out (strong)"),
-                            (Easing::QuadInOut, "Ease in and out"),
-                            (Easing::QuadIn, "Ease in"),
-                        ],
-                    );
-                });
-            });
-        }
-    }
-    if t != before {
-        c.transitions = (t != Transitions::default()).then(|| Box::new(t));
-    }
-}
-
-/// The settings of one kind of element.
-fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
-    let pal = ed.pal;
-    match e {
-        Element::Image { common, path, fit, tint, tile, overlay, fallback_text, .. } => {
-            heading(ui, "Picture", pal);
-            ed.first_picture(ui, "Shows", path, Slot::Path, id.with("path"));
-            let mut fb = path.split().1.join("\n");
-            ui.label(RichText::new("If it's missing, try (one per line)").size(12.5).color(pal.dim));
-            if ui.add(egui::TextEdit::multiline(&mut fb).desired_rows(1).desired_width(f32::INFINITY)).changed() {
-                path.set_rest(fb.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect());
-            }
-            row(ui, "Fit", pal, |ui| {
-                widgets::choice(
-                    ui,
-                    id.with("fit"),
-                    fit,
-                    &[(Fit::Contain, "Whole picture"), (Fit::Cover, "Fill (crop)"), (Fit::Stretch, "Stretch")],
-                )
-            });
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.3));
-            row(ui, "Tint", pal, |ui| widgets::opt_brush(ui, tint, Color::WHITE, ed.palette, pal));
-            row(ui, "Repeat", pal, |ui| {
-                let mut on = tile.is_some();
-                if ui.checkbox(&mut on, "tile it").changed() {
-                    *tile = on.then(Tile::default);
-                }
-            });
-            row(ui, "Blur", pal, |ui| widgets::pct_ref(ui, &mut common.blur, 0.0..=0.1));
-            row(ui, "Brightness", pal, |ui| {
-                ui.add(egui::Slider::new(&mut common.brightness, -2.0..=2.0).fixed_decimals(2))
-            });
-            row(ui, "Colourfulness", pal, |ui| {
-                ui.add(egui::Slider::new(&mut common.saturation, 0.0..=2.0).fixed_decimals(2))
-            });
-            let mut fade_edges = common.mask.unwrap_or([0.0; 4]);
-            row(ui, "Fade edges", pal, |ui| {
-                for (v, tip) in fade_edges.iter_mut().zip(["left", "top", "right", "bottom"]) {
-                    pct(ui, v, 0.0..=1.0).on_hover_text(tip);
-                }
-            });
-            if fade_edges != common.mask.unwrap_or([0.0; 4]) {
-                common.mask = (fade_edges != [0.0; 4]).then_some(fade_edges);
-            }
-            row(ui, "Cross-fade", pal, |ui| {
-                let mut secs = common.fade_ms.map(|ms| ms as f32 / 1000.0);
-                if widgets::opt_num(ui, &mut secs, 0.3, false, 0.0..=3.0, pal) {
-                    common.fade_ms = secs.map(|s| (s * 1000.0).round() as u32);
-                }
-            });
-            row(ui, "Shade over it", pal, |ui| {
-                let bg = ed.palette.background;
-                widgets::opt_gradient(
-                    ui,
-                    overlay,
-                    Gradient::two(bg.with_alpha(0), bg.with_alpha(230), false),
-                    ed.palette,
-                    pal,
-                )
-            });
-            if path.0.iter().any(|p| p.contains("{art.") || p.contains("{collection.")) {
-                row(ui, "No art", pal, |ui| ui.checkbox(&mut common.placeholder, "draw a soft stand-in"));
-            }
-            let mut ft = fallback_text.clone().unwrap_or_default();
-            if ed.text(ui, "Text when there's no picture", &mut ft, &[Use::Text], false, id.with("ftext")) {
-                *fallback_text = (!ft.trim().is_empty()).then_some(ft);
-            }
-            heading(ui, "Video", pal);
-            row(ui, "Video", pal, |ui| {
-                let label = path.video().filter(|v| !v.is_empty()).unwrap_or("none").to_string();
-                ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate());
-                if ui.small_button("File…").on_hover_text("Pick a video file (copied into the theme)").clicked() {
-                    ed.files.push((Asset::Video, Slot::Video, "Choose a video"));
-                }
-                if path.video().is_some() && ui.small_button("✕").clicked() {
-                    path.set_video(None);
-                }
-            });
-            note(ui, "Plays in the box when ffmpeg is installed; the picture shows meanwhile.", pal);
-        }
-        Element::Rect { common, color: paint, border_color, border_width, fill, track, .. } => {
-            heading(ui, "Shape", pal);
-            if let Brush::Solid(c) = paint {
-                row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
-            }
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.5));
-            row(ui, "Border", pal, |ui| opt_color(ui, border_color, ed.palette.border, ed.palette, pal));
-            if border_color.is_some() {
-                row(ui, "Border width", pal, |ui| {
-                    let mut w = border_width.left.get();
-                    if pct(ui, &mut w, 0.0..=0.05).changed() {
-                        *border_width = Sides::all(w);
-                    }
-                });
-            }
-            row(ui, "Gradient", pal, |ui| widgets::two_colour_gradient(ui, paint, ed.palette, pal));
-            let mut bar = fill.clone().unwrap_or_default();
-            heading(ui, "Progress bar", pal);
-            if ed.text(ui, "Filled by (0 to 1)", &mut bar, &[Use::Share], false, id.with("fill")) {
-                *fill = (!bar.trim().is_empty()).then_some(bar);
-            }
-            if fill.is_some() {
-                row(ui, "Track", pal, |ui| opt_color(ui, track, ed.palette.surface_alt, ed.palette, pal));
-            }
-        }
-        Element::Rating { value, color: c, .. } => {
-            heading(ui, "Stars", pal);
-            ed.text(ui, "Value (0 to 1)", value, &[Use::Share], false, id.with("v"));
-            row(ui, "Colour", pal, |ui| color(ui, c, ed.palette, pal));
-            row(ui, "Star pictures", pal, |ui| {
-                if ui.small_button("Filled…").clicked() {
-                    ed.files.push((Asset::Picture, Slot::StarFilled, "Choose a filled star"));
-                }
-                if ui.small_button("Empty…").clicked() {
-                    ed.files.push((Asset::Picture, Slot::StarEmpty, "Choose an empty star"));
-                }
-            });
-        }
-        Element::Badges { slots, per_line, align, color: c, .. } => {
-            heading(ui, "Badges", pal);
-            for (k, l) in [("favorite", "Favourite"), ("completed", "Completed"), ("controller", "Controller support")]
-            {
-                let mut on = slots.iter().any(|s| s == k);
-                if ui.checkbox(&mut on, l).changed() {
-                    if on {
-                        slots.push(k.into());
-                    } else {
-                        slots.retain(|s| s != k);
-                    }
-                }
-            }
-            row(ui, "Per row", pal, |ui| ui.add(egui::DragValue::new(per_line).range(1..=10)));
-            row(ui, "Start at", pal, |ui| {
-                widgets::choice(ui, id.with("al"), align, &[(Align::Left, "Left"), (Align::Right, "Right")])
-            });
-            row(ui, "Tint", pal, |ui| opt_color(ui, c, Color::WHITE, ed.palette, pal));
-        }
-        Element::Stack { direction, gap, align, justify, background, common, .. } => {
-            heading(ui, "Stack", pal);
-            row(ui, "Flows", pal, |ui| {
-                widgets::choice(
-                    ui,
-                    id.with("dir"),
-                    direction,
-                    &[(Direction::Vertical, "Down"), (Direction::Horizontal, "Across")],
-                )
-            });
-            row(ui, "Gap", pal, |ui| widgets::pct_ref(ui, gap, 0.0..=0.2));
-            let aligns = [
-                (StackAlign::Start, "Start"),
-                (StackAlign::Center, "Centre"),
-                (StackAlign::End, "End"),
-                (StackAlign::Stretch, "Stretch"),
-            ];
-            row(ui, "Parts across", pal, |ui| widgets::choice(ui, id.with("al"), align, &aligns));
-            row(ui, "Parts along", pal, |ui| widgets::choice(ui, id.with("ju"), justify, &aligns[..3]));
-            row(ui, "Background", pal, |ui| {
-                widgets::opt_brush(ui, background, ed.palette.surface.with_alpha(200), ed.palette, pal)
-            });
-            row(ui, "Corners", pal, |ui| widgets::pct_corners(ui, &mut common.corner_radius, 0.0..=0.2));
-            row(ui, "Padding", pal, |ui| {
-                let mut p = common.padding.as_ref().map_or([0.0; 2], |s| [s.left.get(), s.top.get()]);
-                if widgets::pct2(ui, &mut p, 0.0..=0.2) {
-                    common.padding = Some(Sides::symmetric(p[0], p[1]));
-                }
-            });
-            note(ui, "Its parts are listed under it in the elements panel; empty ones take no room.", pal);
-        }
-        // `show` returns before the settings for a part it can't read, draws the kinds of
-        // `DRAWN_FROM_ROWS` from the descriptor, and the desktop-only kinds never reach a
-        // controller view (they load as unknown parts there).
-        Element::Unknown { .. }
-        | Element::Text { .. }
-        | Element::Carousel { .. }
-        | Element::Grid { .. }
-        | Element::TextList { .. }
-        | Element::Rows { .. }
-        | Element::DateTime { .. }
-        | Element::Rail { .. }
-        | Element::HelpBar { .. }
-        | Element::Box { .. }
-        | Element::Scroll { .. }
-        | Element::Slot { .. } => {}
-    }
-}
-
 pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
-    ui.spacing_mut().slider_width = 100.0;
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(p) = d.sel.clone() else {
@@ -671,7 +122,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let z_front = view.elements.iter().map(|e| e.common().z).fold(0.0f32, f32::max) + 1.0;
     let z_back = view.elements.iter().map(|e| e.common().z).fold(0.0f32, f32::min) - 1.0;
     let mut el = shown.clone();
-    let id = Id::unique(("ls_creator_insp", d.view, &p));
     let nested = !p.sub.is_empty();
     // Header.
     let (mut del, mut dup) = (false, false);
@@ -706,92 +156,30 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         ui.label(RichText::new(toml::to_string(raw).unwrap_or_default()).monospace().size(12.0).color(pal.dim));
         return;
     }
-    let mut requests: Vec<(Asset, Slot, &'static str)> = vec![];
-    let kind = KINDS.iter().find(|k| k.key == el.kind() && DRAWN_FROM_ROWS.contains(&k.key));
-    let mut asked = None;
-    if let Some(kind) = kind {
-        if !nested {
-            ui.horizontal(|ui| {
-                if ui.small_button("Bring to front").clicked() {
-                    el.common_mut().z = z_front;
-                }
-                if ui.small_button("Send to back").clicked() {
-                    el.common_mut().z = z_back;
-                }
-            });
-        }
-        if patched {
-            changed_for(ui, &d.layer, st, pal);
-        }
-        unread_keys(ui, &mut el, pal);
-        asked = settings(ui, d, kind, &p, &values, &fonts, &palette, pal);
-    } else {
-        let mut ed = Ed {
-            pal,
-            palette: &palette,
-            bind: &mut d.bind,
-            pick: &mut d.bind_pick,
-            values: &values,
-            files: vec![],
-            view: d.view,
-        };
-        row(ui, "Name", pal, |ui| {
-            let mut n = el.common().name.clone();
-            if widgets::line(ui, &mut n, "a name (used by variants and consoles)", 170.0).changed()
-                && d.layer == Layer::Base
-            {
-                el.common_mut().name = n.trim().to_string();
-            }
-        });
-        if !nested {
-            ui.horizontal(|ui| {
-                if ui.small_button("Bring to front").clicked() {
-                    el.common_mut().z = z_front;
-                }
-                if ui.small_button("Send to back").clicked() {
-                    el.common_mut().z = z_back;
-                }
-                ui.checkbox(&mut el.common_mut().visible, "Shown");
-            });
-        }
-        if patched {
-            changed_for(ui, &d.layer, st, pal);
-        }
-        unread_keys(ui, &mut el, pal);
-        kind_settings(ui, &mut ed, &mut el, id);
-        place(ui, &mut ed, el.common_mut(), nested, id.with("place"));
-        heading(ui, "When it shows", pal);
-        condition(ui, &mut ed, el.common_mut(), id.with("cond"));
-        let list = matches!(el, Element::Carousel { .. } | Element::Grid { .. } | Element::Rows { .. });
-        transitions(ui, &mut ed, el.common_mut(), list, id.with("motion"));
-        requests = std::mem::take(&mut ed.files);
+    let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) else { return };
+    if patched {
+        changed_for(ui, &d.layer, st, pal);
     }
-    if let Element::Stack { children, .. } = &mut el
-        && !nested
-    {
-        ui.horizontal(|ui| {
-            if ui.small_button("＋ Text part").clicked() {
-                children.push(Element::Text {
-                    common: Common::default(),
-                    text: "{game.name}".into(),
-                    style: TextStyle { font_size: Ref::new(0.03), color: Ref::new(palette.text), ..Default::default() },
-                    background: None,
-                    overflow: Overflow::Wrap,
-                    max_lines: None,
-                });
-            }
-        });
-    }
-    if nested {
-        ui.horizontal(|ui| {
+    unread_keys(ui, &mut el, pal);
+    let asked = settings(ui, d, kind, &p, &values, &fonts, &palette, pal);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if nested {
             if ui.small_button("▲ Earlier").clicked() {
                 d.sel = shift(d, &p, -1);
             }
             if ui.small_button("▼ Later").clicked() {
                 d.sel = shift(d, &p, 1);
             }
-        });
-    }
+        } else {
+            if ui.small_button("Bring to front").clicked() {
+                el.common_mut().z = z_front;
+            }
+            if ui.small_button("Send to back").clicked() {
+                el.common_mut().z = z_back;
+            }
+        }
+    });
     // Patch reset.
     if patched
         && !nested
@@ -812,7 +200,9 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         if let Some(doc) = d.doc.as_mut() {
             apply(doc, &d.layer, d.view, &p, asked.edits, &mut d.banner);
         }
-        requests.extend(asked.files);
+        for (kind, slot, title) in asked.files {
+            d.pick(&ctx, PickFor::Asset(kind, AssetFor::Element(d.view, p.clone(), slot)), title);
+        }
     }
     if el != shown
         && widgets::user_acted(&ctx)
@@ -821,15 +211,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         let newel = el.clone();
         super::edit_element(doc, &ctx, &d.layer.clone(), d.view, &p, &mut d.banner, move |e| *e = newel);
     }
-    for (kind, slot, title) in requests {
-        d.pick(&ctx, PickFor::Asset(kind, AssetFor::Element(d.view, p.clone(), slot)), title);
-    }
-    let _ = ElPath::top;
-    let _ = Nest::Children;
 }
-
-/// The kinds whose settings are drawn from the descriptor's rows.
-const DRAWN_FROM_ROWS: &[&str] = &["text", "datetime", "rail", "helpbar", "carousel", "grid", "textlist", "rows"];
 
 /// "● Changed for <layer>": the layer being edited changes this element.
 fn changed_for(ui: &mut Ui, layer: &Layer, st: &AppState, pal: &Pal) {

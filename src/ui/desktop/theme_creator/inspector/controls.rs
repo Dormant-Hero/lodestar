@@ -13,7 +13,7 @@ use super::super::{BindTarget, geom};
 use super::Slot;
 use super::units::{Base, Reading, Scale};
 use crate::theme::limits::Unit as Units;
-use crate::theme::{Brush, Chain, Color, Palette, PaletteValue, Ref, ViewKind};
+use crate::theme::{Brush, Chain, Color, Corners, Palette, PaletteValue, Ref, Sides, ViewKind};
 use egui::{Id, RichText, Ui, vec2};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -147,7 +147,9 @@ pub fn switched_on(row: &Row) -> Value {
         Widget::Shorthand(short, _) => switched_on(&Row { widget: **short, adds: None, ..*row }),
         Widget::Table(_) | Widget::Map(_) => Value::Table(toml::Table::new()),
         Widget::List(_) => Value::Array(vec![]),
-        Widget::Number { .. } | Widget::Sides4 | Widget::Corners4 => Value::Float(0.0),
+        Widget::Number { .. } => Value::Float(0.0),
+        Widget::Sides4 => Value::try_from(Sides::all(0.0)).unwrap_or(Value::Float(0.0)),
+        Widget::Corners4 => Value::try_from(Corners::all(0.0)).unwrap_or(Value::Float(0.0)),
         _ => Value::String(String::new()),
     }
 }

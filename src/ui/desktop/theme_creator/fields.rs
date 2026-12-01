@@ -6,7 +6,6 @@
 //! Rows are written once per shared block (`common`) and composed per element kind (`kinds`)
 //! and per theme section (`sections`). A row's `path` is relative to the table it describes;
 //! a nested table's rows (`Widget::Table`) are relative to that table.
-#![expect(dead_code, reason = "the settings panel is not drawn from these rows yet")]
 
 use super::editors;
 use crate::theme::limits::{ByUnit, Range, Unit as Units};
@@ -41,10 +40,12 @@ pub struct Row {
     /// A state ("when focused", "when hovered") may change it.
     pub overridable: bool,
     /// A theme may let players change it.
+    #[expect(dead_code, reason = "players can't change a theme's settings yet")]
     pub option_target: bool,
     /// It may name a `[palette]` entry (`"@accent"`, `"@gap"`) instead of holding a value.
     pub reference: bool,
     /// The first release that reads it.
+    #[expect(dead_code, reason = "saving doesn't yet say which Lodestar a theme needs")]
     pub since: &'static str,
     /// Where it does something.
     pub applies: Applies,
@@ -278,6 +279,7 @@ pub enum Widget {
     Children,
     /// A hand-made editor, registered by name in `editors`; until one is, the key is edited
     /// with `fallback`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no row asks for a hand-made editor yet"))]
     Editor {
         name: &'static str,
         fallback: &'static Widget,
@@ -426,7 +428,12 @@ pub enum Ghost {
     Model,
     /// The value drawn when the key is unset, which lives in code rather than in the model's
     /// defaults, and where.
-    Drawn { value: &'static str, source: &'static str },
+    Drawn {
+        value: &'static str,
+        /// Read by whoever moves that value, to change the row with it.
+        #[expect(dead_code, reason = "it is for the people who change the code, not the panel")]
+        source: &'static str,
+    },
     /// Unset means "none" or "automatic": the dim word.
     Absent(&'static str),
 }
@@ -591,6 +598,7 @@ pub fn rows_for_kind(kind: &str) -> Vec<&'static Row> {
 
 /// The theme's own sections that have rows of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(dead_code, reason = "the theme's own sections aren't drawn from rows yet")]
 pub enum Section {
     Theme,
     Palette,
@@ -601,6 +609,7 @@ pub enum Section {
 }
 
 /// The rows of one of the theme's own sections.
+#[cfg_attr(not(test), expect(dead_code, reason = "the theme's own sections aren't drawn from rows yet"))]
 pub fn rows_for_section(section: Section) -> &'static [Row] {
     match section {
         Section::Theme => sections::THEME,
