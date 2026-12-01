@@ -34,6 +34,19 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw(
     unfold: bool,
     events: Vec<Event>,
 ) -> Drawn {
+    draw_found(e, palette, place, top, unfold, events, None)
+}
+
+/// `draw`, while a search that found `found` is live.
+pub(in crate::ui::desktop::theme_creator::inspector) fn draw_found(
+    e: &Element,
+    palette: &Palette,
+    place: Place,
+    top: bool,
+    unfold: bool,
+    events: Vec<Event>,
+    found: Option<&[super::super::search::Found]>,
+) -> Drawn {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
     let (fonts, values) = (fonts(), HashMap::new());
@@ -64,7 +77,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw(
                 files: vec![],
                 select: None,
                 drawn: vec![],
-                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                shows: Shows { everything: true, groups: &HashMap::new(), found },
                 toggled: None,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);

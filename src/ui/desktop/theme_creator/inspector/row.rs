@@ -121,7 +121,10 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             .filter(|w| w.row.group == group)
             .filter(|w| w.keys.iter().any(|k| p.shows.wants(&k.key)))
             .collect();
-        if drawn.is_empty() {
+        let shows = p.shows;
+        let elsewhere: Vec<&Found> =
+            shows.found.map_or(vec![], |f| f.iter().filter(|f| f.dim.is_some() && f.group == group).collect());
+        if drawn.is_empty() && elsewhere.is_empty() {
             continue;
         }
         let keys = drawn.iter().flat_map(|w| &w.keys);
@@ -154,6 +157,24 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             one(ui, p, place, row, row.path, value, default, 0, verdict);
             extras(ui, p, kind, row.path, value);
         }
+        for f in elsewhere {
+            not_here(ui, p, f);
+        }
+    }
+}
+
+/// A key the search found that does nothing for this element: its label and key, dim, and
+/// why.
+fn not_here(ui: &mut Ui, p: &Panel, f: &Found) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(MARK);
+        label(ui, p, f.label, "", false, 0);
+        ui.add_space(GAP);
+        ui.add(egui::Label::new(RichText::new(&f.path).monospace().size(10.5).color(p.pal.dim)).truncate());
+    });
+    if let Some(why) = &f.dim {
+        under(ui, p, why);
     }
 }
 
@@ -259,6 +280,12 @@ fn one(
             });
         }
     });
+    if p.shows.found.is_some_and(|f| f.iter().any(|f| f.path == key && f.shows_key && f.dim.is_none())) {
+        ui.horizontal(|ui| {
+            ui.add_space(MARK + INDENT * depth as f32);
+            ui.label(RichText::new(key).monospace().size(10.5).color(p.pal.dim));
+        });
+    }
     if let Verdict::Greyed(why) = verdict {
         under(ui, p, why);
     }
@@ -321,7 +348,10 @@ fn label(ui: &mut Ui, p: &Panel, text: &str, help: &str, set: bool, depth: usize
     ui.allocate_ui_with_layout(vec2(width, 20.0), Layout::left_to_right(Align::Center), |ui| {
         ui.set_width(width);
         let color = if set { p.pal.text } else { p.pal.dim };
-        ui.add(egui::Label::new(RichText::new(text).size(LABEL_SIZE).color(color)).truncate()).on_hover_text(help);
+        let r = ui.add(egui::Label::new(RichText::new(text).size(LABEL_SIZE).color(color)).truncate());
+        if !help.is_empty() {
+            r.on_hover_text(help);
+        }
     });
 }
 

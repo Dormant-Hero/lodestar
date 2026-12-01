@@ -339,3 +339,40 @@ fn opening_and_closing_every_group_is_remembered_for_every_element() {
     run(&mut d, Command::OpenGroups);
     assert!(Group::ALL.iter().all(|g| d.insp.groups.get(g) == Some(&true)));
 }
+
+#[test]
+fn a_search_draws_only_what_it_found_and_the_foot_counts_it() {
+    let (_, doc) =
+        super::controls::tests::built_ins().into_iter().find(|(n, _)| n == "lodestar.toml").expect("Lodestar");
+    let shelf = doc.file.games.elements.iter().find(|e| e.common().name == "shelf").expect("the shelf").clone();
+    let kind = KINDS.iter().find(|k| k.key == "carousel").expect("a carousel");
+    let place = Place { parent: Parent::Screen, desktop: false, base: true };
+    let shown = shelf.to_table().expect("a table");
+    let defaults =
+        Element::from_table(Table::from_iter([("type".into(), "carousel".into())])).to_table().expect("a table");
+    let found = search::in_element(&search::Query::new("corner").expect("words"), kind, place, &shown, &defaults);
+    let here: Vec<&str> = found.iter().filter(|f| f.dim.is_none()).map(|f| f.path.as_str()).collect();
+    assert!(here.contains(&"corner_radius") && found.iter().any(|f| f.dim.is_some()), "{found:?}");
+    let drawn =
+        super::controls::tests::draw_found(&shelf, &doc.file.palette, place, true, false, vec![], Some(&found)).keys;
+    let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."));
+    for key in &drawn {
+        assert!(here.iter().any(|f| within(f, key)), "{key} was drawn but not found");
+    }
+    for f in here.iter().filter(|f| !f.contains('.')) {
+        assert!(drawn.iter().any(|k| k == f), "{f} was found but not drawn");
+    }
+    assert_eq!(showing(here.len(), 47), format!("Showing {} of 47 settings", here.len()));
+    assert_eq!(showing(1, 1), "Showing 1 of 1 setting");
+}
+
+#[test]
+fn the_theme_own_settings_the_search_finds_are_counted_once_per_state_and_text() {
+    let doc = Doc::new("t".into(), "/nonexistent/c0-shell".into(), "[desktop]\nwindow_radius = 12\n").expect("a theme");
+    let mut memory = Memory::default();
+    let n = memory.found_in_sections(&doc, "radius");
+    let Ok(toml::Value::Table(file)) = toml::Value::try_from(&doc.file) else { panic!("a table") };
+    assert_eq!(n, search::in_sections(&search::Query::new("radius").expect("words"), &file));
+    assert!(n > 0);
+    assert_eq!(memory.found_in_sections(&doc, "no such words anywhere"), 0);
+}

@@ -2,9 +2,8 @@
 //! or the value it holds as the panel shows it (`#69a2ff`, `@accent`, `{art.cover}`). Every
 //! word typed must be found, in any order and any case. Keys the element doesn't use are
 //! found too, with the reason, so nothing is out of reach.
-#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel has no search box yet"))]
 
-use super::super::fields::{self, KINDS, Kind, Place, Row, Verdict, Widget};
+use super::super::fields::{self, Group, KINDS, Kind, Place, Row, Verdict, Widget};
 use toml::{Table, Value};
 
 /// What was typed, as lower-case words.
@@ -57,6 +56,8 @@ pub struct Found {
     /// Its key path in the element (`item_text_style.color`).
     pub path: String,
     pub label: &'static str,
+    /// The group its row is drawn in.
+    pub group: Group,
     /// Why it does nothing here, when it doesn't: the row is drawn dim, with this.
     pub dim: Option<String>,
     /// Its label doesn't say why it was found: the panel shows its key under the label.
@@ -73,7 +74,7 @@ pub fn in_element(q: &Query, kind: &Kind, place: Place, set: &Table, defaults: &
             Verdict::Absent(why) => Some(why),
             Verdict::Applies | Verdict::Greyed(_) => None,
         };
-        let group = row.group.title(kind.label);
+        let group = (row.group, row.group.title(kind.label));
         walk(q, row, row.path.to_string(), group, set.get(row.path), &dim, &mut out);
     }
     let not_used = format!("{} doesn't use this", a_kind(kind));
@@ -86,7 +87,8 @@ pub fn in_element(q: &Query, kind: &Kind, place: Place, set: &Table, defaults: &
         }
     }
     for row in others {
-        walk(q, row, row.path.to_string(), row.group.title(""), set.get(row.path), &Some(not_used.clone()), &mut out);
+        let group = (row.group, row.group.title(""));
+        walk(q, row, row.path.to_string(), group, set.get(row.path), &Some(not_used.clone()), &mut out);
     }
     out
 }
@@ -96,14 +98,14 @@ fn walk(
     q: &Query,
     row: &Row,
     path: String,
-    group: &str,
+    group: (Group, &str),
     value: Option<&Value>,
     dim: &Option<String>,
     out: &mut Vec<Found>,
 ) {
     let text = value.filter(|v| !v.is_table()).map(shown);
-    if let Some(shows_key) = q.row(row, &path, group, text.as_deref()) {
-        out.push(Found { path: path.clone(), label: row.label, dim: dim.clone(), shows_key });
+    if let Some(shows_key) = q.row(row, &path, group.1, text.as_deref()) {
+        out.push(Found { path: path.clone(), label: row.label, group: group.0, dim: dim.clone(), shows_key });
     }
     if let Some(sub) = table_rows(&row.widget) {
         let inner = value.and_then(Value::as_table);

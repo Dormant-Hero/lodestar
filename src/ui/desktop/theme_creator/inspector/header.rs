@@ -7,7 +7,7 @@ use super::super::ops::ElPath;
 use super::Memory;
 use super::units::Reading;
 use crate::ui::widgets::{Icon, icon_button};
-use egui::{Align, Layout, RichText, Sense, Ui, vec2};
+use egui::{Align, Key, Layout, Modifiers, RichText, Sense, Ui, vec2};
 
 /// The gap above the name, and under the pixels line.
 const PAD: f32 = 8.0;
@@ -37,6 +37,8 @@ pub struct Head {
     pub crumb: Vec<(String, Option<ElPath>)>,
     /// How many of the element's settings the theme sets, of how many it has.
     pub count: Option<(usize, usize)>,
+    /// While searching: how many of the element's settings the search found, of how many.
+    pub found: Option<(usize, usize)>,
     /// "Editing the 4:3 shape — 3 settings changed here".
     pub layer: Option<String>,
     /// An element is selected: it can be copied, deleted and has the panel menu.
@@ -212,10 +214,25 @@ fn crumb_row(ui: &mut Ui, head: &Head, memory: &mut Memory, pal: &Pal, asked: &m
 
 /// The search box: always there, with ✕ once it holds text.
 fn search_box(ui: &mut Ui, memory: &mut Memory, pal: &Pal) {
+    let id = search_id();
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    // Escape here is the search's: the first clears it, the next gives up the focus. Left
+    // alone it would close the creator.
+    let focused = ui.memory(|m| m.has_focus(id));
+    if (focused || !memory.search.is_empty()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if memory.search.is_empty() {
+            ui.memory_mut(|m| m.surrender_focus(id));
+        } else {
+            memory.search.clear();
+        }
+    }
     let clear = 24.0;
     let field = egui::TextEdit::singleline(&mut memory.search)
-        .id(search_id())
+        .id(id)
         .hint_text("🔍  Find a setting")
+        .event_filter(egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, tab: false })
         .desired_width(ui.available_width() - clear - 4.0);
     ui.add(field);
     if !memory.search.is_empty()

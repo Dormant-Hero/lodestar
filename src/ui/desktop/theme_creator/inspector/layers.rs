@@ -170,6 +170,13 @@ pub struct Memory {
     pub everything: bool,
     /// What is typed in the search box; it stays while other elements are selected.
     pub search: String,
+    /// Where the settings were scrolled to in the last frame, and before the search began
+    /// (put back when it is cleared).
+    pub scroll: f32,
+    pub before_search: Option<f32>,
+    /// How many settings of the theme's own the search finds, and for which theme state and
+    /// text.
+    found_in_sections: Option<((u64, u64, String), usize)>,
     /// "Paste over this element" asked the system for its clipboard: the element it goes to,
     /// and the pass it asked in.
     pub paste: Option<(ElPath, u64)>,
@@ -188,6 +195,39 @@ struct Key {
 }
 
 impl Memory {
+    /// Where to scroll the settings to this frame: back to where they were before a search
+    /// that was just cleared.
+    pub fn scroll_back(&mut self, searching: bool) -> Option<f32> {
+        match (searching, self.before_search) {
+            (true, None) => {
+                self.before_search = Some(self.scroll);
+                None
+            }
+            (false, Some(y)) => {
+                self.before_search = None;
+                Some(y)
+            }
+            _ => None,
+        }
+    }
+
+    /// How many settings of the theme's own sections `text` finds in `doc`, worked out again
+    /// only when the theme or the text changed.
+    pub fn found_in_sections(&mut self, doc: &Doc, text: &str) -> usize {
+        let key = (doc.serial, doc.rev, text.to_string());
+        if let Some((k, n)) = &self.found_in_sections
+            && *k == key
+        {
+            return *n;
+        }
+        let n = match (super::search::Query::new(text), Value::try_from(&doc.file)) {
+            (Some(q), Ok(Value::Table(t))) => super::search::in_sections(&q, &t),
+            _ => 0,
+        };
+        self.found_in_sections = Some((key, n));
+        n
+    }
+
     /// The tables of the element at `path`, worked out again only when the theme, the
     /// selection, the layer or what the preview shows has changed since the last call.
     pub fn tables(

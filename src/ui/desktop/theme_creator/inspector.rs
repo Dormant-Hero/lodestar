@@ -100,16 +100,50 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     let ctx = ui.ctx().clone();
     let Some(head) = head(st, d) else { return };
     let asked = header::show(ui, &head, &mut d.insp, pal);
-    let rest = height - header::height(head.layer.is_some());
-    egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]).show(
-        ui,
-        |ui| {
-            ui.set_width(WIDE_WIDTH);
-            body(ui, st, d, pal);
-        },
-    );
+    let searching = search::Query::new(&d.insp.search).is_some();
+    let foot = if searching { FOOT } else { 0.0 };
+    let rest = height - header::height(head.layer.is_some()) - foot;
+    let mut area =
+        egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]);
+    if let Some(y) = d.insp.scroll_back(searching) {
+        area = area.vertical_scroll_offset(y);
+    }
+    let out = area.show(ui, |ui| {
+        ui.set_width(WIDE_WIDTH);
+        body(ui, st, d, pal);
+    });
+    d.insp.scroll = out.state.clamped_offset().y;
+    if searching {
+        let edge = out.inner_rect.left() - 4.0;
+        ui.painter().vline(edge, out.inner_rect.y_range(), egui::Stroke::new(2.0, pal.accent));
+        search_foot(ui, d, head.found, pal);
+    }
     header_asked(&ctx, d, asked);
     take_paste(&ctx, d);
+}
+
+/// The foot's height while searching.
+const FOOT: f32 = 26.0;
+
+/// "Showing 4 of 48 settings · Clear", under the settings while a search hides some.
+fn search_foot(ui: &mut Ui, d: &mut CreatorDlg, found: Option<(usize, usize)>, pal: &Pal) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FOOT), egui::Sense::hover());
+    let mut ui =
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    ui.spacing_mut().item_spacing.x = 4.0;
+    if let Some((n, all)) = found {
+        ui.label(RichText::new(format!("{} ·", showing(n, all))).size(12.0).color(pal.accent));
+    }
+    let clear = RichText::new("Clear").size(12.0).color(pal.accent).underline();
+    if ui.add(egui::Label::new(clear).sense(egui::Sense::click())).clicked() {
+        d.insp.search.clear();
+    }
+}
+
+/// "Showing 4 of 48 settings".
+fn showing(n: usize, all: usize) -> String {
+    let settings = if all == 1 { "setting" } else { "settings" };
+    format!("Showing {n} of {all} {settings}")
 }
 
 /// What the header says about the selection.
@@ -120,9 +154,9 @@ fn head(st: &AppState, d: &mut CreatorDlg) -> Option<header::Head> {
     let view = super::validate::view_name(d.view).to_string();
     let Some(p) = d.sel.clone() else {
         let crumb = vec![(view, None)];
-        let (name, kind, count, layer) = (String::new(), "", None, None);
+        let (name, kind, count, found, layer) = (String::new(), "", None, None, None);
         let (element, layer_changes) = (false, false);
-        return Some(header::Head { name, kind, crumb, count, layer, element, layer_changes, base, screen });
+        return Some(header::Head { name, kind, crumb, count, found, layer, element, layer_changes, base, screen });
     };
     let els = doc.file.view(d.view)?.elements.as_slice();
     let el = ops::get(els, &p)?;
@@ -138,12 +172,16 @@ fn head(st: &AppState, d: &mut CreatorDlg) -> Option<header::Head> {
     }
     let id = els.get(p.top).map(|e| e.common().id.clone()).unwrap_or_default();
     let patched = d.layer.set(&doc.file).is_some_and(|o| ops::tables(o, d.view).contains_key(&id));
-    let (mut count, mut layer) = (None, None);
+    let (mut count, mut found, mut layer) = (None, None, None);
     if let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) {
         let place = Place { parent: parent(&doc.file, d.view, &p), desktop: false, base };
         let shown = shown_stack(d);
         if let Some(t) = d.insp.tables(doc, d.view, &p, &d.layer, &shown) {
             count = Some(row::count(kind, place, &t.shown, &t.defaults));
+            if let (Some(q), Some((_, all))) = (search::Query::new(&d.insp.search), count) {
+                let hits = search::in_element(&q, kind, place, &t.shown, &t.defaults);
+                found = Some((hits.iter().filter(|f| f.dim.is_none()).count(), all));
+            }
             if !base {
                 let n = t.set_by(&layers::Source::of(&d.layer));
                 let settings = if n == 1 { "setting" } else { "settings" };
@@ -156,6 +194,7 @@ fn head(st: &AppState, d: &mut CreatorDlg) -> Option<header::Head> {
         kind: ops::kind_word(el),
         crumb,
         count,
+        found,
         layer,
         element: true,
         layer_changes: patched && p.sub.is_empty(),
@@ -401,6 +440,14 @@ fn settings(
     let tables = d.insp.tables(doc, d.view, p, &d.layer, &shown)?;
     let found = search::Query::new(&d.insp.search)
         .map(|q| search::in_element(&q, kind, place, &tables.shown, &tables.defaults));
+    let nothing = found.as_ref().is_some_and(|f| f.iter().all(|f| f.dim.is_some()));
+    if nothing {
+        ui.add_space(6.0);
+        note(ui, &format!("Nothing here matches “{}”.", d.insp.search.trim()), pal);
+        if ui.button("✕ Show all settings").clicked() {
+            d.insp.search.clear();
+        }
+    }
     let mut panel = Panel {
         pal,
         palette,
@@ -426,7 +473,30 @@ fn settings(
     if let Some((group, open)) = toggled {
         d.insp.groups.insert(group, open);
     }
+    if found.is_some() {
+        also_in_sections(ui, d, pal);
+    }
     Some(asked)
+}
+
+/// "Also 4 matches in the theme's own settings — show": the search goes on there.
+fn also_in_sections(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+    let Some(doc) = d.doc.as_ref() else { return };
+    let text = d.insp.search.clone();
+    let n = d.insp.found_in_sections(doc, &text);
+    if n == 0 {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let matches = if n == 1 { "match" } else { "matches" };
+        ui.label(RichText::new(format!("Also {n} {matches} in the theme's own settings —")).size(11.5).color(pal.dim));
+        let show = RichText::new("show").size(11.5).color(pal.accent).underline();
+        if ui.add(egui::Label::new(show).sense(egui::Sense::click())).clicked() {
+            d.sel = None;
+        }
+    });
 }
 
 /// What holds the element at `p`.
