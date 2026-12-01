@@ -26,6 +26,8 @@ struct MockItem {
     label: String,
     attrs: HashMap<String, String>,
     value: Vec<u8>,
+    /// When it was stored (the keyring's clock).
+    modified: u64,
 }
 
 #[derive(Default)]
@@ -52,6 +54,10 @@ struct Shared {
     hang_prompts: bool,
     /// Searching finds nothing while locked (as a closed KDE Wallet may).
     hide_when_locked: bool,
+    /// CreateItem makes a new item even when asked to replace one.
+    never_replace: bool,
+    /// The keyring's clock for `Modified`.
+    clock: u64,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -156,12 +162,15 @@ impl Collection {
             if s.create_fails {
                 return Err(zbus::fdo::Error::Failed("no".into()));
             }
+            let replace = replace && !s.never_replace;
             let same = s.items.iter().find(|(_, i)| i.attrs == attrs).map(|(n, _)| *n).filter(|_| replace);
             let n = same.unwrap_or_else(|| {
                 s.next += 1;
                 s.next
             });
-            s.items.insert(n, MockItem { collection: LOGIN, label, attrs, value: secret.2 });
+            s.clock += 1;
+            let modified = s.clock;
+            s.items.insert(n, MockItem { collection: LOGIN, label, attrs, value: secret.2, modified });
             (n, same.is_none())
         };
         let p = format!("{LOGIN}/{n}");
@@ -203,6 +212,11 @@ impl Item {
     #[zbus(property)]
     fn attributes(&self) -> HashMap<String, String> {
         self.0.lock().items.get(&self.1).map(|i| i.attrs.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn modified(&self) -> u64 {
+        self.0.lock().items.get(&self.1).map_or(0, |i| i.modified)
     }
 }
 
@@ -310,6 +324,7 @@ fn item_in(collection: &'static str, name: &str, value: &str) -> MockItem {
         label: label(name),
         attrs: HashMap::from([("application".into(), "lodestar".into()), ("name".into(), name.into())]),
         value: value.as_bytes().to_vec(),
+        modified: 0,
     }
 }
 
@@ -699,4 +714,26 @@ fn keys_in_a_collection_that_is_no_longer_the_default_are_found() {
     let s = mock.state.lock();
     let left: Vec<(&str, &str)> = s.items.values().map(|i| (i.collection, i.attrs["name"].as_str())).collect();
     assert_eq!(left, [(LOGIN, "romm-token")]);
+}
+
+/// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
+/// reading takes the newest, and storing a key leaves one copy of it.
+#[test]
+fn the_newest_copy_of_a_key_wins_and_storing_leaves_one() {
+    let mut shared = Shared { never_replace: true, ..Default::default() };
+    // The older copy comes first in the keyring's answers.
+    shared.items.insert(1, MockItem { modified: 1, ..item("steam-web-api-key", "TESTKEY-old") });
+    shared.items.insert(2, MockItem { modified: 5, ..item("steam-web-api-key", "TESTKEY-new") });
+    shared.next = 2;
+    shared.clock = 5;
+    let Some(mock) = Mock::start(shared) else { return };
+    let k = Keyring::open(service::connect(&mock.bus()).unwrap().unwrap(), "lodestar").unwrap();
+    assert_eq!(k.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-new")]));
+    assert_eq!(
+        k.put("steam-web-api-key", &label("steam-web-api-key"), "TESTKEY-newer").unwrap(),
+        service::Answer::Done
+    );
+    let copies: Vec<Vec<u8>> = mock.state.lock().items.values().map(|i| i.value.clone()).collect();
+    assert_eq!(copies, [b"TESTKEY-newer".to_vec()]);
+    assert_eq!(k.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newer")]));
 }

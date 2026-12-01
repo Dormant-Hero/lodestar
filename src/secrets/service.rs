@@ -191,17 +191,19 @@ impl Keyring {
 
     /// Every Lodestar secret in the keyring, by name. Needs its items unlocked.
     pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
-        let mut out = BTreeMap::new();
+        // A keyring that kept an older copy of a key (one that doesn't replace items, or one in
+        // another collection): the newest is the one Lodestar stored last.
+        let mut newest: BTreeMap<String, (u64, Proxy<'_>)> = BTreeMap::new();
         for item in self.items(None)? {
-            let p = proxy(&self.conn, &item, ITEM)?;
+            let p = proxy(&self.conn, item, ITEM)?;
             let attrs: HashMap<String, String> = p.get_property("Attributes")?;
             let Some(name) = attrs.get("name") else { continue };
-            if out.contains_key(name) {
-                continue;
+            let modified = p.get_property::<u64>("Modified").unwrap_or(0);
+            if newest.get(name).is_none_or(|(m, _)| modified > *m) {
+                newest.insert(name.clone(), (modified, p));
             }
-            out.insert(name.clone(), self.secret_of(&p)?);
         }
-        Ok(out)
+        newest.into_iter().map(|(name, (_, p))| Ok((name, self.secret_of(&p)?))).collect()
     }
 
     fn secret_of(&self, item: &Proxy<'_>) -> Result<String> {
@@ -229,7 +231,26 @@ impl Keyring {
         if self.secret_of(&proxy(&self.conn, &item, ITEM)?)? != value {
             bail!("the keyring gave back something else than it was given");
         }
+        self.drop_older_copies(name, &item);
         Ok(Answer::Done)
+    }
+
+    /// Remove the copies of `name` other than `kept`: a keyring that doesn't replace an item
+    /// when asked to, or one in a collection that is no longer the default. Nothing is asked
+    /// for this: a copy that needs a prompt stays, and reading takes the newest anyway.
+    fn drop_older_copies(&self, name: &str, kept: &OwnedObjectPath) {
+        let Ok(items) = self.items(Some(name)) else { return };
+        for item in items.iter().filter(|i| *i != kept) {
+            let removed =
+                proxy(&self.conn, item, ITEM).and_then(|p| Ok(p.call::<_, _, OwnedObjectPath>("Delete", &())?));
+            match removed {
+                Ok(prompt) if !is_none_path(&prompt) => {
+                    log::info!("keyring: an older copy of {name} stays (removing it would ask the user)")
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("keyring: removing an older copy of {name}: {e:#}"),
+            }
+        }
     }
 
     /// Remove `name` (every copy of it). Declined: the keyring asked the user, who said no.
