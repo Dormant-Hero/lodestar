@@ -63,6 +63,12 @@ impl DesktopUi {
             && self.facet_sel.iter().all(Vec::is_empty)
     }
 
+    /// The name of the collection shown, if one is.
+    pub(crate) fn collection_name(&self) -> Option<&str> {
+        let id = self.coll_sel?;
+        self.counts.colls.iter().find(|c| c.0 == id).map(|c| c.1.as_str())
+    }
+
     /// Sort actually applied to the view: "Recently played" is always newest first and "Most
     /// played" most first, whatever the configured sort. Returns (sort, reversed, locked).
     pub(crate) fn effective_sort(&self, d: &crate::config::DesktopConfig) -> (SortBy, bool, bool) {

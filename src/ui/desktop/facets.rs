@@ -52,8 +52,6 @@ pub(crate) enum FilterValue {
     Facet(Facet, String),
     Source(SrcKey),
     Tag(String),
-    /// One of the user's collections (by id).
-    Collection(u64),
 }
 
 /// Metadata fields the explorer can filter by (Playnite's Genre / Platform / Features /

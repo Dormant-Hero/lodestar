@@ -882,3 +882,23 @@ fn the_selection_comes_back_after_a_search_or_a_collapsed_group() {
     ui.refresh_view_for(&st.library);
     assert_eq!(ui.selected, Some(2), "back once the group is open");
 }
+
+/// A collection is where you are, not a filter: it has no removable chip, chips are only for
+/// filters added on top of it, and Clear all keeps you in the collection.
+#[test]
+fn a_collection_is_a_place_not_a_filter() {
+    let st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.coll_sel = Some(7);
+    assert!(ui.active_filters().is_empty(), "no chip for the collection");
+    ui.filter_by(FilterValue::Facet(Facet::Genre, "RPG".into()), true);
+    let chips: Vec<String> = ui.active_filters().into_iter().map(|(label, _)| label).collect();
+    assert_eq!(chips, ["Genre: RPG"]);
+    ui.clear_filters_on_top();
+    assert!(ui.active_filters().is_empty());
+    assert_eq!(ui.coll_sel, Some(7), "Clear all keeps the collection");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.view.len(), 10, "the whole collection again");
+}

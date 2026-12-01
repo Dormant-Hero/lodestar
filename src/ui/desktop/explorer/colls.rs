@@ -564,7 +564,7 @@ mod tests {
         ui.finish_dialog(&mut st, CollDlg { name: "Co-op".into(), ..d });
         let id = st.library.user[0].id;
         assert_eq!(st.library.user[0].games, [ids[0], ids[1]]);
-        // Shown like a Library entry; the filter chip names it.
+        // Shown like a Library entry (no filter chip: it is where you are).
         ui.push(Action::SelectCollection(Some(id)));
         ui.push(Action::AddToCollection(id, vec![ids[3]]));
         ui.apply_actions(&ctx, &mut st);
@@ -572,7 +572,8 @@ mod tests {
         ui.refresh_view_for(&st.library);
         assert_eq!(view_names(&ui, &st), ["A", "B", "D"]);
         ui.counts = super::super::super::Counts::compute(&st.library);
-        assert!(ui.active_filters().iter().any(|(l, _)| l == "Collection: Co-op"));
+        assert!(ui.active_filters().is_empty(), "a collection has no filter chip");
+        assert_eq!(ui.collection_name(), Some("Co-op"));
         // Remove with Undo.
         ui.push(Action::RemoveFromCollection(id, vec![ids[1]]));
         ui.apply_actions(&ctx, &mut st);

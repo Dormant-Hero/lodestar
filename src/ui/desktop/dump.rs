@@ -23,6 +23,7 @@ impl DesktopUi {
         let _ = writeln!(out, "group by: {}", d.group_by.label());
         let _ = writeln!(out, "show: {}", d.preset.label());
         let _ = writeln!(out, "library entry: {:?}", self.lib_sel);
+        let _ = writeln!(out, "collection: {}", self.collection_name().unwrap_or("none"));
         let chips: Vec<String> = self.active_filters().into_iter().map(|(label, _)| label).collect();
         let _ = writeln!(
             out,

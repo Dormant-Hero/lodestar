@@ -263,7 +263,6 @@ impl DesktopUi {
                     self.src_sel.push(s);
                 }
             }
-            FilterValue::Collection(id) => self.coll_sel = Some(id),
             FilterValue::Tag(t) => {
                 // The explorer's spelling (tags match case-insensitively).
                 let t = self
@@ -287,7 +286,6 @@ impl DesktopUi {
             }
             FilterValue::Source(s) => self.src_sel.retain(|x| x != s),
             FilterValue::Tag(t) => self.filter.tags.retain(|x| x != t),
-            FilterValue::Collection(_) => self.coll_sel = None,
         }
     }
 
@@ -334,14 +332,10 @@ impl DesktopUi {
         self.filter.tags.len() > 1 || Facet::ALL.iter().any(|f| f.multi_valued() && self.facet_sel[f.index()].len() > 1)
     }
 
-    /// The active source / tag / field filters, for the chips above the games.
+    /// The active source / tag / field filters, for the chips above the games. A collection
+    /// being shown is where you are, not a filter: it has no chip.
     pub(crate) fn active_filters(&self) -> Vec<(String, FilterValue)> {
         let mut out = vec![];
-        if let Some(id) = self.coll_sel
-            && let Some((_, name, _, _)) = self.counts.colls.iter().find(|c| c.0 == id)
-        {
-            out.push((format!("Collection: {name}"), FilterValue::Collection(id)));
-        }
         for &s in &self.src_sel {
             out.push((format!("Source: {}", s.label()), FilterValue::Source(s)));
         }
@@ -372,11 +366,11 @@ impl DesktopUi {
     /// Removable chips for the active filters above the games (nothing when there are none),
     /// so a filter set from a game page is visible even with the explorer hidden.
     pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
-        if self.no_extra_filters() {
+        let active = self.active_filters();
+        if active.is_empty() {
             return;
         }
         let pal = self.pal;
-        let active = self.active_filters();
         egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 2 }).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -395,15 +389,21 @@ impl DesktopUi {
                     .add(egui::Button::new(egui::RichText::new("Clear all").size(12.5).color(pal.dim)).frame(false))
                     .clicked()
                 {
-                    self.clear_extras();
+                    self.clear_filters_on_top();
                 }
             });
         });
     }
 
-    /// Clear source / tag / facet selections (a plain click picks exactly one thing).
+    /// Clear the collection and the source / tag / facet selections (a plain click picks
+    /// exactly one thing).
     fn clear_extras(&mut self) {
         self.coll_sel = None;
+        self.clear_filters_on_top();
+    }
+
+    /// Clear the source / tag / facet selections; the collection shown stays.
+    pub(super) fn clear_filters_on_top(&mut self) {
         self.src_sel.clear();
         self.filter.tags.clear();
         self.facet_sel.iter_mut().for_each(Vec::clear);

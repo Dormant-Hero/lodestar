@@ -79,6 +79,9 @@ impl DesktopUi {
         if self.filter.installed_only && self.lib_sel != LibSel::Installed {
             parts.push("Installed only".into());
         }
+        if let Some(name) = self.collection_name() {
+            parts.push(format!("Collection: {name}"));
+        }
         for (label, _) in self.active_filters() {
             parts.push(label);
         }
