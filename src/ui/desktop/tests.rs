@@ -1006,6 +1006,36 @@ fn the_show_menu_says_when_the_sidebar_overrides_it() {
     assert_eq!(ui.preset_text(QuickPreset::Favorites), "Show: Favourites", "the others still apply");
 }
 
+/// The sidebar's sources, tags and fields follow that rule too: Ctrl+click adds a value on
+/// top of the Library entry or collection, a plain click shows the value alone.
+#[test]
+fn sidebar_values_follow_the_library_entry_rule() {
+    let st = sort_lib();
+    let picks = [
+        FilterValue::Source(SrcKey::source(Source::Steam)),
+        FilterValue::Tag("Mine".into()),
+        FilterValue::Facet(Facet::Genre, "rpg".into()),
+        FilterValue::Facet(Facet::Platform, "pc".into()),
+    ];
+    for v in picks {
+        let mut ui = DesktopUi::new();
+        ui.counts = Counts::compute(&st.library);
+        ui.set_lib_sel(LibSel::Installed);
+        ui.pick_value(v.clone(), true);
+        assert_eq!(ui.lib_sel, LibSel::Installed, "{v:?}: Ctrl adds on top");
+        assert_eq!(ui.active_filters().len(), 1, "{v:?}: with its chip");
+        ui.pick_value(v.clone(), true);
+        assert!(ui.active_filters().is_empty(), "{v:?}: Ctrl+click again takes it off");
+        assert_eq!(ui.lib_sel, LibSel::Installed);
+        ui.coll_sel = Some(7);
+        ui.pick_value(v.clone(), true);
+        assert_eq!(ui.coll_sel, Some(7), "{v:?}: Ctrl adds on top of the collection");
+        ui.pick_value(v.clone(), false);
+        assert_eq!((ui.lib_sel, ui.coll_sel), (LibSel::All, None), "{v:?}: a plain click shows it alone");
+        assert_eq!(ui.active_filters().len(), 1, "{v:?}");
+    }
+}
+
 /// One rule for a Library entry and the filters picked with it, in the sidebar and on the game
 /// page alike: a plain click picks only the value (back to All games), Ctrl+click adds the
 /// value on top of the entry, which stays highlighted.

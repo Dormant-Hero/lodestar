@@ -153,12 +153,7 @@ impl DesktopUi {
             self.bulk_art_for(s.label(), ids);
         }
         if let Some((s, multi)) = clicked {
-            // A plain click picks exactly one thing; Ctrl adds to where you are.
-            if !multi {
-                self.clear_extras();
-                self.lib_sel = LibSel::All;
-            }
-            toggle(&mut self.src_sel, s, multi);
+            self.pick_value(FilterValue::Source(s), multi);
         }
     }
 
@@ -193,12 +188,7 @@ impl DesktopUi {
             self.bulk_art_for(&t, ids);
         }
         if let Some((t, multi)) = clicked {
-            // A plain click picks exactly one thing; Ctrl adds to where you are.
-            if !multi {
-                self.clear_extras();
-                self.lib_sel = LibSel::All;
-            }
-            toggle(&mut self.filter.tags, t, multi);
+            self.pick_value(FilterValue::Tag(t), multi);
         }
     }
 
@@ -228,12 +218,7 @@ impl DesktopUi {
             self.bulk_art_for(&label, ids);
         }
         if let Some((k, multi)) = clicked {
-            // A plain click picks exactly one thing; Ctrl adds to where you are.
-            if !multi {
-                self.clear_extras();
-                self.lib_sel = LibSel::All;
-            }
-            toggle(&mut self.facet_sel[fi], k, multi);
+            self.pick_value(FilterValue::Facet(f, k), multi);
         }
     }
 
@@ -242,12 +227,30 @@ impl DesktopUi {
         self.push(Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
     }
 
-    /// Filter by a value clicked on a game page: like a click in the explorer (Ctrl: add).
-    pub(crate) fn filter_by(&mut self, v: FilterValue, add: bool) {
+    /// A click on a sidebar value (a source, tag, platform or other field): a plain click picks
+    /// exactly it; Ctrl / Shift adds it to where you are (the Library entry or collection and
+    /// the values already picked), or takes it off again.
+    pub(crate) fn pick_value(&mut self, v: FilterValue, multi: bool) {
+        self.start_pick(multi);
+        match v {
+            FilterValue::Source(s) => toggle(&mut self.src_sel, s, multi),
+            FilterValue::Tag(t) => toggle(&mut self.filter.tags, t, multi),
+            FilterValue::Facet(f, k) => toggle(&mut self.facet_sel[f.index()], k.to_lowercase(), multi),
+        }
+    }
+
+    /// A value is picked: alone (not `add`), it leaves the collection, the Library entry (for
+    /// All games) and the other values; added, it goes on top of them.
+    fn start_pick(&mut self, add: bool) {
         if !add {
             self.clear_extras();
             self.lib_sel = LibSel::All;
         }
+    }
+
+    /// Filter by a value clicked on a game page: like a click in the explorer (Ctrl: add).
+    pub(crate) fn filter_by(&mut self, v: FilterValue, add: bool) {
+        self.start_pick(add);
         match v {
             FilterValue::Facet(f, d) => {
                 let k = d.to_lowercase();
@@ -537,12 +540,7 @@ impl DesktopUi {
             self.push(super::Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
         }
         if let Some(k) = clicked {
-            // A plain click picks exactly one thing; Ctrl adds to where you are.
-            if !multi {
-                self.clear_extras();
-                self.lib_sel = LibSel::All;
-            }
-            toggle(&mut self.facet_sel[fi], k, multi);
+            self.pick_value(FilterValue::Facet(f, k), multi);
         }
     }
 }
