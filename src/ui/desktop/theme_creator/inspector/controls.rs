@@ -11,6 +11,7 @@ use super::super::ops::Nest;
 use super::super::widgets::{self, edit_two_stops};
 use super::super::{BindTarget, geom};
 use super::Slot;
+use super::kept::Problem;
 use super::layers::{Flash, Marks, Source};
 use super::row::Shows;
 use super::units::{Base, Reading, Scale};
@@ -64,6 +65,8 @@ pub struct Panel<'a> {
     pub toggled: Option<(Group, bool)>,
     /// Where each value comes from, when the layers are known.
     pub marks: Option<Marks<'a>>,
+    /// What there is to say about the element's keys.
+    pub problems: &'a [Problem],
     /// A row lit for a moment, and a row to scroll to.
     pub flash: Option<&'a Flash>,
     pub reveal: Option<&'a str>,

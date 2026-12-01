@@ -70,6 +70,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
                 marks: None,
+                problems: &[],
                 flash: None,
                 reveal: None,
                 revealed: false,
@@ -153,6 +154,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
                 marks: None,
+                problems: &[],
                 flash: None,
                 reveal: None,
                 revealed: false,
@@ -418,7 +420,7 @@ fn the_shelf_and_the_title_show_what_they_set_and_their_main_settings_and_the_re
         let t = e.to_table().expect("a table");
         let d = Element::from_table(Table::from_iter([("type".into(), e.kind().into())])).to_table().expect("a table");
         let all = row::count(kind, place, &t, &d).1;
-        assert_eq!(row::hidden(kind, place, &t, &d), all - rows, "{name}: the line counts what waits");
+        assert_eq!(row::hidden(kind, place, &t, &d, &[]), all - rows, "{name}: the line counts what waits");
     }
 }
 

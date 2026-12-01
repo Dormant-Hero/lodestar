@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 mod controls;
 mod header;
+mod kept;
 mod layers;
 mod row;
 mod search;
@@ -101,7 +102,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     let Some(head) = head(st, d) else { return };
     let asked = header::show(ui, &head, &mut d.insp, pal);
     let searching = search::Query::new(&d.insp.search).is_some();
-    let foot = if searching { FOOT } else { 0.0 };
+    let trouble = marked_problems(d);
+    let foot = FOOT * (usize::from(searching) + usize::from(!trouble.is_empty())) as f32;
     let rest = height - header::height(head.layer.is_some()) - foot;
     let mut area =
         egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]);
@@ -117,6 +119,9 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
         let edge = out.inner_rect.left() - 4.0;
         ui.painter().vline(edge, out.inner_rect.y_range(), egui::Stroke::new(2.0, pal.accent));
         search_foot(ui, d, head.found, pal);
+    }
+    if let Some(first) = trouble.first() {
+        problem_foot(ui, d, trouble.len(), first, pal);
     }
     header_asked(&ctx, d, asked);
     take_paste(&ctx, d);
@@ -137,6 +142,28 @@ fn search_foot(ui: &mut Ui, d: &mut CreatorDlg, found: Option<(usize, usize)>, p
     let clear = RichText::new("Clear").size(12.0).color(pal.accent).underline();
     if ui.add(egui::Label::new(clear).sense(egui::Sense::click())).clicked() {
         d.insp.search.clear();
+    }
+}
+
+/// The selected element's problems worth a mark (values the file holds that couldn't be read,
+/// and the like).
+fn marked_problems(d: &CreatorDlg) -> Vec<String> {
+    let (Some(doc), Some(p)) = (d.doc.as_ref(), d.sel.as_ref()) else { return vec![] };
+    let Some(e) = doc.file.view(d.view).and_then(|v| ops::get(&v.elements, p)) else { return vec![] };
+    kept::problems(doc, d.view, p, e).into_iter().filter(kept::Problem::marked).map(|pr| pr.key).collect()
+}
+
+/// "⚠ 1 problem — Show": Show scrolls to the first.
+fn problem_foot(ui: &mut Ui, d: &mut CreatorDlg, n: usize, first: &str, pal: &Pal) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FOOT), egui::Sense::hover());
+    let mut ui =
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    ui.spacing_mut().item_spacing.x = 4.0;
+    let problems = if n == 1 { "problem" } else { "problems" };
+    ui.label(RichText::new(format!("⚠ {n} {problems} —")).size(12.0).color(pal.danger));
+    let show = RichText::new("Show").size(12.0).color(pal.danger).underline();
+    if ui.add(egui::Label::new(show).sense(egui::Sense::click())).clicked() {
+        d.insp.reveal = Some(first.to_string());
     }
 }
 
@@ -410,13 +437,14 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     }
     let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) else { return };
-    unread_keys(ui, &mut el, pal);
     let console = match &d.layer {
         Layer::Console(k) => Some(k.clone()),
         _ => shown_stack(d).console,
     };
     let console = console.map(|k| super::preview::console_label(&k, st));
-    let asked = settings(ui, d, kind, &p, &values, &fonts, &palette, console, pal);
+    let problems = d.doc.as_ref().map(|doc| kept::problems(doc, d.view, &p, &shown)).unwrap_or_default();
+    let look = Look { values: &values, fonts: &fonts, palette: &palette, console, problems: &problems };
+    let asked = settings(ui, d, kind, &p, look, pal);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if nested {
@@ -479,20 +507,20 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
 }
 
+/// What the settings of an element are drawn with besides the element itself.
+struct Look<'a> {
+    values: &'a HashMap<&'static str, String>,
+    fonts: &'a [String],
+    palette: &'a Palette,
+    /// The name of the console the preview shows.
+    console: Option<String>,
+    problems: &'a [kept::Problem],
+}
+
 /// The settings of the element at `p`, drawn from the rows of its `kind`, and what they asked
 /// for.
-#[allow(clippy::too_many_arguments)]
-fn settings(
-    ui: &mut Ui,
-    d: &mut CreatorDlg,
-    kind: &'static Kind,
-    p: &ElPath,
-    values: &HashMap<&'static str, String>,
-    fonts: &[String],
-    palette: &Palette,
-    console: Option<String>,
-    pal: &Pal,
-) -> Option<Asked> {
+fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, look: Look, pal: &Pal) -> Option<Asked> {
+    let Look { values, fonts, palette, console, problems } = look;
     let shown = shown_stack(d);
     let doc = d.doc.as_ref()?;
     let place = Place { parent: parent(&doc.file, d.view, p), desktop: false, base: d.layer == Layer::Base };
@@ -532,6 +560,7 @@ fn settings(
         },
         toggled: None,
         marks: Some(layers::Marks { tables: &tables, editing: layers::Source::of(&d.layer), console }),
+        problems,
         flash: d.insp.flash.as_ref(),
         reveal: d.insp.reveal.as_deref(),
         revealed: false,
@@ -543,7 +572,7 @@ fn settings(
     if let Some((group, open)) = toggled {
         d.insp.groups.insert(group, open);
     }
-    let hidden = row::hidden(kind, place, &tables.shown, &tables.defaults);
+    let hidden = row::hidden(kind, place, &tables.shown, &tables.defaults, problems);
     all_settings(ui, d, kind, hidden, pal);
     if found.is_some() {
         also_in_sections(ui, d, pal);
@@ -664,26 +693,6 @@ fn tidy(x: f64) -> String {
     super::geom::tidy(x as f32).to_string()
 }
 
-/// The keys of this element that couldn't be read: their value and why, kept as they are until
-/// changed here.
-fn unread_keys(ui: &mut Ui, el: &mut Element, pal: &Pal) {
-    let keys: Vec<(String, String, String)> =
-        el.common().unread.iter().map(|(k, u)| (k.clone(), u.raw.to_string(), u.reason.clone())).collect();
-    if keys.is_empty() {
-        return;
-    }
-    heading(ui, "Couldn't be read", pal);
-    for (key, raw, why) in keys {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{key} = {raw}")).monospace().size(12.0).color(pal.text));
-            if ui.small_button("Use the default").on_hover_text(&why).clicked() {
-                el.common_mut().unread.remove(&key);
-            }
-        });
-        note(ui, &format!("{why}. It is kept and saved as it is until you change it."), pal);
-    }
-}
-
 fn base_top_id(doc: &super::doc::Doc, view: ViewKind, top: usize) -> String {
     doc.file.view(view).and_then(|v| v.elements.get(top)).map(|e| e.common().id.clone()).unwrap_or_default()
 }
@@ -800,10 +809,6 @@ fn raw_pane(ui: &mut Ui, d: &mut CreatorDlg, shown: &Element, pal: &Pal) {
                     .desired_rows(10)
                     .desired_width(f32::INFINITY),
             );
-            let unknown: Vec<String> = shown.common().extra.keys().cloned().collect();
-            if !unknown.is_empty() {
-                note(ui, &format!("Kept but not used by Lodestar: {}", unknown.join(", ")), pal);
-            }
             if let Some(e) = &d.raw.error {
                 ui.label(RichText::new(e).size(12.0).color(pal.danger));
             }

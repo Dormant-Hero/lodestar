@@ -33,7 +33,9 @@ pub fn set_key(
 ) -> Result<Vec<String>, Refused> {
     let el = file.view(view).and_then(|v| get(&v.elements, p)).ok_or_else(no_such_setting)?;
     let rows = fields::rows_for_kind(el.kind());
-    let row = fields::row_at(&rows, key).ok_or_else(no_such_setting)?;
+    let Some(row) = fields::row_at(&rows, key) else {
+        return set_kept(file, layer, view, p, key, value).map(|()| vec![]);
+    };
     match row.applies {
         Applies::ReadOnly(why) => return Err(Refused(why.into())),
         Applies::BaseOnly if *layer != Layer::Base => {
@@ -55,6 +57,27 @@ pub fn set_key(
         Some(_) => key,
     };
     edit_in_layer(file, layer, view, p, |e| put_in(e, key, value)).map_err(|()| no_such_setting())
+}
+
+/// Change or take out `key`, a key of the element `p` that its kind has no setting for (kept
+/// in the file as it is). Only the theme itself keeps such keys.
+fn set_kept(
+    file: &mut ThemeFile,
+    layer: &Layer,
+    view: ViewKind,
+    p: &ElPath,
+    key: &str,
+    value: Option<Value>,
+) -> Result<(), Refused> {
+    let el = file.view(view).and_then(|v| get(&v.elements, p)).ok_or_else(no_such_setting)?;
+    let held = el.to_table().is_ok_and(|t| t.contains_key(key));
+    if key.contains('.') || key == "type" || !held {
+        return Err(no_such_setting());
+    }
+    if *layer != Layer::Base {
+        return Err(Refused("Only the theme itself keeps settings Lodestar doesn't use.".into()));
+    }
+    edit_in_layer(file, layer, view, p, |e| put_in(e, key, value)).map(|_| ()).map_err(|()| no_such_setting())
 }
 
 /// Put `value` at the key path `key` of `e` itself, or take the key out: through its table and

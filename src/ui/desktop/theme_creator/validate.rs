@@ -23,6 +23,9 @@ pub struct Finding {
     pub text: String,
     /// The element it is about (click to select it).
     pub at: Option<(ViewKind, ElPath)>,
+    /// The key it is about: in the element (`style.color`), or, with no element, in the
+    /// theme's own sections (`desktop.window_radius`).
+    pub key: Option<String>,
 }
 
 pub const VIEW_NAMES: [(ViewKind, &str); 4] = [
@@ -189,7 +192,155 @@ pub fn note_finding(note: &Note) -> Finding {
             format!("…and {count} more notes, not listed here: fix the ones above and check again.")
         }
     };
-    Finding { level: note_level(&note.kind), text, at: None }
+    Finding { level: note_level(&note.kind), text, at: None, key: None }
+}
+
+/// The view a note's or a section's name stands for.
+fn view_of(name: &str) -> Option<ViewKind> {
+    Some(match name {
+        "collections" => ViewKind::Collections,
+        "games" => ViewKind::Games,
+        "details" => ViewKind::Details,
+        "home" => ViewKind::Home,
+        _ => return None,
+    })
+}
+
+/// Where a note's key points: the element on a screen it is about, if any, and the key — in
+/// that element (`style.color`), or in the theme's own sections (`desktop.window_radius`). It
+/// reads both ways notes are written: `[games] info/title.style.color` (an element by its id,
+/// or `#2` by its place, inside its parents) and `games.elements[0].children[1].text`. A place
+/// that can't be told for sure (`#0` of an element with parts and items both) gives no element.
+pub fn note_place(file: &ThemeFile, key: &str) -> (Option<(ViewKind, ElPath)>, Option<String>) {
+    if key.is_empty() {
+        return (None, None);
+    }
+    if let Some(rest) = key.strip_prefix('[') {
+        let Some((section, rest)) = rest.split_once(']') else { return (None, None) };
+        let rest = rest.trim_start();
+        let parts: Vec<&str> = section.split('.').collect();
+        let view = match parts[..] {
+            [name] => view_of(name),
+            ["variants" | "aspects" | "overrides", _, name] => view_of(name),
+            _ => None,
+        };
+        if let (Some(view), Some((els, inner))) = (view, rest.split_once('.')) {
+            let at = by_ids(file, view, els).map(|p| (view, p));
+            return (at, Some(inner.to_string()));
+        }
+        let section = if parts.first() == Some(&"desktop") && parts.get(1) == Some(&"views") {
+            parts[..parts.len().min(3)].join(".")
+        } else if view.is_some() && parts.len() > 1 {
+            return (None, None);
+        } else if rest.is_empty() || parts.get(1) == Some(&"views") {
+            section.to_string()
+        } else {
+            format!("{section}.{rest}")
+        };
+        return (None, Some(section));
+    }
+    let mut parts = key.splitn(2, '.');
+    let (head, rest) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let Some(view) = view_of(head).filter(|_| rest.starts_with("elements[")) else {
+        return (None, Some(key.to_string()));
+    };
+    let mut rest = rest;
+    let mut at: Option<ElPath> = None;
+    let index = |s: &str, list: &str| -> Option<(usize, usize)> {
+        let s = s.strip_prefix(list)?.strip_prefix('[')?;
+        let close = s.find(']')?;
+        Some((s[..close].parse().ok()?, list.len() + close + 2))
+    };
+    while let Some((list, nest)) = [
+        ("elements", None),
+        ("children", Some(super::ops::Nest::Children)),
+        ("item_elements", Some(super::ops::Nest::Items)),
+    ]
+    .into_iter()
+    .find(|(l, _)| rest.starts_with(&format!("{l}[")))
+    {
+        let Some((i, used)) = index(rest, list) else { break };
+        at = match (at, nest) {
+            (None, None) => Some(ElPath::top(i)),
+            (Some(p), Some(n)) => Some(p.child(n, i)),
+            _ => return (None, Some(key.to_string())),
+        };
+        rest = rest[used..].trim_start_matches('.');
+    }
+    let els = file.view(view).map_or(&[][..], |v| v.elements.as_slice());
+    let at = at.filter(|p| super::ops::get(els, p).is_some()).map(|p| (view, p));
+    (at, (!rest.is_empty()).then(|| rest.to_string()))
+}
+
+/// The element named `els` (`info/title`, `#2/year`: ids, or `#` and a place, from the top) on
+/// the screen `view`.
+fn by_ids(file: &ThemeFile, view: ViewKind, els: &str) -> Option<ElPath> {
+    let list = &file.view(view)?.elements;
+    let mut names = els.split('/');
+    let pick = |list: &[Element], name: &str| match name.strip_prefix('#') {
+        Some(i) => i.parse::<usize>().ok().filter(|i| *i < list.len()),
+        None => list.iter().position(|e| e.common().id == name),
+    };
+    let mut path = ElPath::top(pick(list, names.next()?)?);
+    for name in names {
+        let e = super::ops::get(list, &path)?;
+        let (children, items) = (e.children(), &e.common().item_elements);
+        let in_children = pick(children, name);
+        let in_items = pick(items, name);
+        path = match (in_children, in_items) {
+            (Some(i), None) => path.child(super::ops::Nest::Children, i),
+            (None, Some(i)) => path.child(super::ops::Nest::Items, i),
+            _ => return None,
+        };
+    }
+    Some(path)
+}
+
+/// A note's line, with the element and key its key points to.
+fn placed(file: &ThemeFile, note: &Note) -> Finding {
+    let (at, key) = note_place(file, &note.key);
+    Finding { at, key, ..note_finding(note) }
+}
+
+/// The keys of the theme's own sections, in the file as read (`raw`), that no setting of the
+/// format has: kept and saved as they are, and named here. Elements, patches, palette and font
+/// names of the theme's own and the theme's own lists of things (sounds, console pictures, colour
+/// schemes, controls) are left to their own checks.
+fn unknown_section_keys(raw: &toml::Table, out: &mut Vec<String>) {
+    let rows = super::fields::rows_for_file();
+    for (section, v) in raw.iter().filter(|(k, _)| !matches!(k.as_str(), "palette" | "fonts")) {
+        let Some(row) = rows.iter().find(|r| r.path == section) else {
+            out.push(section.clone());
+            continue;
+        };
+        if let (Some(t), Some(sub)) = (v.as_table(), row.widget.table()) {
+            unknown_in(sub, t, section, out);
+        }
+    }
+}
+
+fn unknown_in(rows: &[super::fields::Row], t: &toml::Table, at: &str, out: &mut Vec<String>) {
+    use super::fields::Widget;
+    for (k, v) in t {
+        let path = format!("{at}.{k}");
+        let Some(row) = rows.iter().find(|r| r.path == k) else {
+            out.push(path);
+            continue;
+        };
+        match (row.widget.drawn(), v.as_table()) {
+            (Widget::Map(_), Some(parts)) if path == "desktop.views" => {
+                let known = |k: &str| DeskPart::ALL.iter().any(|p| p.key() == k);
+                out.extend(parts.keys().filter(|k| !known(k)).map(|k| format!("{path}.{k}")));
+            }
+            (Widget::Map(_) | Widget::Children, _) => {}
+            (w, Some(inner)) => {
+                if let Some(sub) = w.table() {
+                    unknown_in(sub, inner, &path, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What a key that names no entry it can take draws.
@@ -204,7 +355,7 @@ fn unfilled(wants: Wants) -> &'static str {
 /// found (the names its palette can't answer as it is now, so a name fixed or mistyped since
 /// it was opened is listed as it stands).
 pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
-    check_with(&doc.file, Some(doc.folder()), doc.opened.iter().chain(&doc.filled))
+    check_with(&doc.file, Some(doc.folder()), Some(&doc.raw), doc.opened.iter().chain(&doc.filled))
 }
 
 /// The lines of the page that come from notes and from the values it can't read: the first
@@ -229,10 +380,10 @@ impl Listed {
         self.lines[level as usize].push(line());
     }
 
-    fn note(&mut self, note: &Note) {
+    fn note(&mut self, file: &ThemeFile, note: &Note) {
         match note.kind {
             NoteKind::More { count } => self.more += count,
-            _ => self.add(note_level(&note.kind), || note_finding(note)),
+            _ => self.add(note_level(&note.kind), || placed(file, note)),
         }
     }
 
@@ -248,19 +399,22 @@ impl Listed {
 /// ask of the model.
 #[cfg(test)]
 pub fn check(file: &ThemeFile, folder: Option<&ThemeFolder>) -> Vec<Finding> {
-    check_with(file, folder, std::iter::empty())
+    check_with(file, folder, None, std::iter::empty())
 }
 
 /// Check the whole theme, and list `notes` (what opening and filling it found) with the
-/// model's own. `folder`: its folder's index (None: files aren't checked).
+/// model's own. `folder`: its folder's index (None: files aren't checked); `raw`: the file as
+/// read (None: its keys aren't checked).
 fn check_with<'a>(
     file: &ThemeFile,
     folder: Option<&ThemeFolder>,
+    raw: Option<&toml::Table>,
     notes: impl Iterator<Item = &'a Note>,
 ) -> Vec<Finding> {
     let mut listed = Listed::default();
     let mut out = vec![];
-    let mut add = |level, text: String, at: Option<(ViewKind, ElPath)>| out.push(Finding { level, text, at });
+    let mut add =
+        |level, text: String, at: Option<(ViewKind, ElPath)>| out.push(Finding { level, text, at, key: None });
     if file.theme.name.trim().is_empty() {
         add(Level::Problem, "The theme needs a name (Theme → Name).".into(), None);
     }
@@ -409,6 +563,7 @@ fn check_with<'a>(
                             u.reason
                         ),
                         at: at.clone(),
+                        key: Some(k.to_string()),
                     });
                 }
                 if let Element::Stack { children, .. } = e {
@@ -437,6 +592,7 @@ fn check_with<'a>(
                 level: Level::Warning,
                 text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
                 at: None,
+                key: note_place(file, place).1,
             });
         }
         let extra = &e.common().extra;
@@ -450,21 +606,36 @@ fn check_with<'a>(
         }
     });
     for (place, unread) in file.unread_sections() {
-        let place = if place.is_empty() { "The theme file".to_string() } else { place };
         for (k, u) in unread.iter() {
+            let key = note_place(file, &format!("{place} {k}")).1.filter(|_| !place.is_empty());
+            let place = if place.is_empty() { "The theme file" } else { place.as_str() };
             listed.add(Level::Warning, || Finding {
                 level: Level::Warning,
                 text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
                 at: None,
+                key,
             });
+        }
+    }
+    if let Some(raw) = raw {
+        let mut unknown = vec![];
+        unknown_section_keys(raw, &mut unknown);
+        for key in unknown {
+            let text = match key.rsplit_once('.') {
+                Some((section, k)) => {
+                    format!("[{section}] {k}: Lodestar has no such setting; it is kept in the file as it is.")
+                }
+                None => format!("[{key}]: Lodestar has no such section; it is kept in the file as it is."),
+            };
+            listed.add(Level::Note, || Finding { level: Level::Note, text, at: None, key: Some(key) });
         }
     }
     // Unread values are listed above, by section and element.
     for note in &file.read_notes() {
-        listed.note(note);
+        listed.note(file, note);
     }
     for note in notes {
-        listed.note(note);
+        listed.note(file, note);
     }
     for (set_name, sets) in
         [("variant", &file.variants), ("screen shape", &file.aspects), ("console look", &file.overrides)]
@@ -553,7 +724,101 @@ mod tests {
     use crate::theme::model::limits::NOTES;
 
     fn add(listed: &mut Listed, level: Level, text: String) {
-        listed.add(level, || Finding { level, text, at: None });
+        listed.add(level, || Finding { level, text, at: None, key: None });
+    }
+
+    const PLACES: &str = r##"
+[[games.elements]]
+type = "stack"
+id = "info"
+
+[[games.elements.children]]
+type = "text"
+id = "year"
+text = "{game.year}"
+
+[[games.elements.children]]
+type = "text"
+text = "{game.name}"
+
+[[games.elements.item_elements]]
+type = "text"
+text = "{item.name}"
+
+[[games.elements]]
+type = "carousel"
+id = "shelf"
+"##;
+
+    fn file(text: &str) -> ThemeFile {
+        ThemeFile::load(text).expect("a theme").0
+    }
+
+    #[test]
+    fn a_note_key_is_read_in_either_spelling_to_its_element_and_key() {
+        let f = file(PLACES);
+        let place = |key: &str| note_place(&f, key);
+        let at = |p: ElPath| Some((ViewKind::Games, p));
+        let key = |k: &str| Some(k.to_string());
+        let info = ElPath::top(0);
+        let year = info.child(super::super::ops::Nest::Children, 0);
+        assert_eq!(place("[games] shelf.visible_items"), (at(ElPath::top(1)), key("visible_items")));
+        assert_eq!(place("[games] info/year.style.color"), (at(year.clone()), key("style.color")));
+        assert_eq!(place("[games] #0/#0.text"), (None, key("text")), "#0 is a part's place and an item's both");
+        assert_eq!(place("[games] info/#1.text"), (at(info.child(super::super::ops::Nest::Children, 1)), key("text")));
+        assert_eq!(place("[variants.Big.games] shelf.item_size"), (at(ElPath::top(1)), key("item_size")));
+        assert_eq!(place("games.elements[0].children[0].text"), (at(year), key("text")));
+        assert_eq!(place("games.elements[1]"), (at(ElPath::top(1)), None));
+        assert_eq!(place("[desktop] window_radius"), (None, key("desktop.window_radius")));
+        assert_eq!(place("[desktop.controls.play] padding"), (None, key("desktop.controls.play.padding")));
+        assert_eq!(place("[desktop.views.tile]"), (None, key("desktop.views.tile")));
+        assert_eq!(place("[desktop.views.topbar] t.style.color"), (None, key("desktop.views.topbar")));
+        assert_eq!(place("[palette] zz-y"), (None, key("palette.zz-y")));
+        assert_eq!(place("[games] background"), (None, key("games.background")));
+        assert_eq!(place("theme.name"), (None, key("theme.name")));
+        assert_eq!(place("color_schemes.nan.palette.big"), (None, key("color_schemes.nan.palette.big")));
+        assert_eq!(place(""), (None, None), "the count of notes not listed is about the whole theme");
+    }
+
+    #[test]
+    fn the_check_page_says_which_element_and_key_each_note_is_about() {
+        let text = format!(
+            "{PLACES}visible_items = 999\nselected_border = \"@nope\"\nopacity = \"half\"\n\n\
+             [desktop]\nbogus = 1\nrows = {{ zz = 1 }}\n\n[desktop.frame.sidebar]\nfill = \"#000000\"\n\n\
+             [desktop.views.hologram]\n\n[theme]\nname = \"t\"\nbogus = 2\n"
+        );
+        let doc = super::super::doc::Doc::new("t".into(), "/nonexistent/c0-check".into(), &text).expect("a theme");
+        let found = check_doc(&doc);
+        let about = |key: &str| found.iter().find(|f| f.key.as_deref() == Some(key));
+        let shelf = Some((ViewKind::Games, ElPath::top(1)));
+        for key in ["visible_items", "selected_border", "opacity"] {
+            assert_eq!(about(key).map(|f| f.at.clone()), Some(shelf.clone()), "{key}: {found:#?}");
+        }
+        for key in
+            ["desktop.bogus", "desktop.rows.zz", "desktop.frame.sidebar", "desktop.views.hologram", "theme.bogus"]
+        {
+            assert!(about(key).is_some_and(|f| f.at.is_none()), "{key}: {found:#?}");
+        }
+    }
+
+    #[test]
+    fn no_built_in_has_a_section_key_lodestar_does_not_know() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
+        for f in std::fs::read_dir(dir).expect("the built-ins").flatten() {
+            let text = std::fs::read_to_string(f.path()).expect("a theme");
+            let raw = crate::theme::load::read_table(&text).expect("a table");
+            let mut unknown = vec![];
+            unknown_section_keys(&raw, &mut unknown);
+            assert_eq!(unknown, Vec::<String>::new(), "{:?}", f.path());
+        }
+    }
+
+    #[test]
+    fn the_notes_name_a_value_of_a_desktop_parts_text_that_couldnt_be_read() {
+        let text =
+            "[[desktop.views.topbar.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\nstyle = { color = 9 }\n";
+        let (_, notes) = ThemeFile::load(text).expect("a theme");
+        assert!(notes.iter().any(|n| n.key == "[desktop.views.topbar] t.style.color"), "{notes:#?}");
     }
 
     #[test]

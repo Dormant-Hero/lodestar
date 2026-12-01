@@ -189,6 +189,8 @@ pub enum Reset {
     EditIn(Source),
     /// It follows the palette entry `name`: keep what it shows and stop following.
     Unlink { name: String },
+    /// The file holds a value here that couldn't be read: drop it, and the default shows.
+    UseDefault,
 }
 
 /// The reset of a key whose value `sources` give while `editing` is being edited; `default`

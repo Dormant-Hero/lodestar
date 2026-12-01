@@ -9,6 +9,7 @@ use super::super::fields::{
 use super::super::geom;
 use super::super::widgets::{heading, note};
 use super::controls::{self, Panel};
+use super::kept::{self, Problem};
 use super::layers::{self, Mark, Reset, Source};
 use super::search::Found;
 use super::units::Scale;
@@ -116,8 +117,14 @@ pub fn count(kind: &Kind, place: Place, shown: &Table, defaults: &Table) -> (usi
 }
 
 /// How many of the settings of an element of `kind` at `place` wait behind "All settings".
-pub fn hidden(kind: &Kind, place: Place, shown: &Table, defaults: &Table) -> usize {
-    walk(&kind.rows(), place, shown, defaults).iter().filter(|w| !by_default(kind, w)).map(|w| w.keys.len()).sum()
+pub fn hidden(kind: &Kind, place: Place, shown: &Table, defaults: &Table, problems: &[Problem]) -> usize {
+    let walked = walk(&kind.rows(), place, shown, defaults);
+    walked.iter().filter(|w| !by_default(kind, w) && !troubled(w, problems)).map(|w| w.keys.len()).sum()
+}
+
+/// Something is to be said about one of the row's keys, or inside one.
+fn troubled(w: &Walked, problems: &[Problem]) -> bool {
+    problems.iter().any(|pr| w.keys.iter().any(|k| overlaps(&pr.key, &k.key)))
 }
 
 /// The row is drawn before "All settings" is opened.
@@ -135,7 +142,7 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         let drawn: Vec<_> = walked
             .iter()
             .filter(|w| w.row.group == group)
-            .filter(|w| every || by_default(kind, w))
+            .filter(|w| every || by_default(kind, w) || troubled(w, p.problems))
             .filter(|w| w.keys.iter().any(|k| p.shows.wants(&k.key)))
             .collect();
         let shows = p.shows;
@@ -177,6 +184,10 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         for f in elsewhere {
             not_here(ui, p, f);
         }
+    }
+    if p.shows.found.is_none() {
+        let paths: Vec<&str> = rows.iter().map(|r| r.path).collect();
+        kept::group(ui, p, &kept::kept(shown, &paths));
     }
 }
 
@@ -248,11 +259,16 @@ fn one(
     let open_id = p.id(key).with("open");
     let open = p.unfold
         || p.shows.opens(key)
+        || p.problems.iter().any(|pr| pr.key.strip_prefix(key).is_some_and(|r| r.starts_with('.')))
         || ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(set && (fold.is_some() || four));
     let sources = p.marks.as_ref().map(|m| m.tables.sources(key)).unwrap_or_default();
     let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
     let mark = layers::mark(&sources, &editing);
-    let reset = layers::reset(&sources, &editing, default);
+    let problem = p.problems.iter().find(|pr| pr.key == key).cloned();
+    let reset = match &problem {
+        Some(Problem { raw: Some(_), .. }) if editing == Source::Base => Reset::UseDefault,
+        _ => layers::reset(&sources, &editing, default),
+    };
     let top = ui.cursor().top();
     ui.add_enabled_ui(editable, |ui| {
         if !set || matches!(mark, Mark::Above(_)) {
@@ -262,7 +278,7 @@ fn one(
         ui.horizontal(|ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            gutter(ui, p, &mark);
+            gutter(ui, p, &mark, problem.as_ref().is_some_and(Problem::marked));
             let r = label(ui, p, row.label, "Click for help, the layer and more", set, depth, Sense::click());
             row_menu(p, &r, row, key, shown, &sources, &reset);
             if wide {
@@ -290,7 +306,10 @@ fn one(
                     controls::control(ui, p, row, key, shown);
                 }
             });
-            unit(ui, p, row.unit);
+            match problem.as_ref().filter(|pr| pr.marked()) {
+                Some(_) => warning_unit(ui, p),
+                None => unit(ui, p, row.unit),
+            }
             reset_glyph(ui, p, row, key, &sources, &reset);
         });
         if wide {
@@ -313,6 +332,9 @@ fn one(
     }
     if let Verdict::Greyed(why) = verdict {
         under(ui, p, why);
+    }
+    if let Some(pr) = &problem {
+        said(ui, p, key, pr, ghost.as_ref());
     }
     match &mark {
         Mark::Here => under(ui, p, &format!("set by {}", p.words(&editing))),
@@ -398,9 +420,15 @@ fn label(ui: &mut Ui, p: &Panel, text: &str, help: &str, set: bool, depth: usize
 
 /// The gutter left of the label: a filled dot where the layer being edited sets the value, a
 /// hollow one where a layer laid over it wins.
-fn gutter(ui: &mut Ui, p: &Panel, mark: &Mark) {
+fn gutter(ui: &mut Ui, p: &Panel, mark: &Mark, problem: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(MARK, 20.0), Sense::hover());
     let at = rect.center();
+    if problem {
+        let (top, left, right) = (at + vec2(0.0, -4.0), at + vec2(-4.0, 3.0), at + vec2(4.0, 3.0));
+        let stroke = egui::Stroke::new(1.3, p.pal.danger);
+        ui.painter().add(egui::Shape::closed_line(vec![top, right, left], stroke));
+        return;
+    }
     match mark {
         Mark::Here => {
             ui.painter().circle_filled(at, 3.0, p.pal.accent);
@@ -437,6 +465,7 @@ fn reset_words(p: &Panel, row: &Row, editing: &Source, reset: &Reset) -> Option<
         Reset::Unlink { name } => {
             ("Unlink".to_string(), format!("Keeps the colour it shows and stops following “{name}”"))
         }
+        Reset::UseDefault => ("Use the default".to_string(), "The file stops keeping the value".to_string()),
     })
 }
 
@@ -444,7 +473,7 @@ fn reset_words(p: &Panel, row: &Row, editing: &Source, reset: &Reset) -> Option<
 fn take_back(ui: &Ui, p: &mut Panel, key: &str, sources: &[(Source, Value)], reset: &Reset) {
     match reset {
         Reset::Nothing => {}
-        Reset::TakeOut { .. } | Reset::Default { .. } => p.reset = Some(key.to_string()),
+        Reset::TakeOut { .. } | Reset::Default { .. } | Reset::UseDefault => p.reset = Some(key.to_string()),
         Reset::EditIn(winner) => p.jump = Some((winner.clone(), key.to_string())),
         Reset::Unlink { .. } => {
             if let Some(v) = sources.last().and_then(|(_, v)| controls::unlinked(v, p.palette)) {
@@ -608,6 +637,36 @@ fn unit(ui: &mut Ui, p: &Panel, unit: Unit) {
         if let Some(why) = scale.why {
             r.on_hover_text(why);
         }
+    });
+}
+
+/// The unit's slot of a row with a problem: ⚠, more urgent than the unit.
+fn warning_unit(ui: &mut Ui, p: &Panel) {
+    ui.allocate_ui_with_layout(vec2(UNIT, 20.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_width(UNIT);
+        ui.label(RichText::new("⚠").size(12.0).color(p.pal.danger));
+    });
+}
+
+/// What there is to say about a row's key, under it: for a value that couldn't be read, what
+/// the file says, why, and what is drawn instead (`ghost`); else the Check page's line.
+fn said(ui: &mut Ui, p: &Panel, key: &str, pr: &Problem, ghost: Option<&Value>) {
+    let words = match &pr.raw {
+        Some(raw) => {
+            let used =
+                ghost.map_or("Its default".to_string(), |v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+            format!("The file says {key} = {raw} — {}. {used} is used, and the file keeps it as it is.", pr.words)
+        }
+        None => pr.words.clone(),
+    };
+    let color = if pr.marked() { p.pal.danger } else { p.pal.dim };
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(MARK + LABEL_WIDTH + GAP);
+        ui.vertical(|ui| {
+            ui.set_max_width(WIDE_WIDTH - MARK - LABEL_WIDTH - GAP);
+            ui.label(RichText::new(words).size(11.5).color(color));
+        });
     });
 }
 
