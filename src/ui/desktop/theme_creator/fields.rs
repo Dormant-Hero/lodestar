@@ -9,7 +9,7 @@
 #![expect(dead_code, reason = "the settings panel is not drawn from these rows yet")]
 
 use super::editors;
-use crate::theme::limits::{ByUnit, Range};
+use crate::theme::limits::{ByUnit, Range, Unit as Units};
 
 mod common;
 mod kinds;
@@ -305,6 +305,66 @@ impl Widget {
     }
 }
 
+impl Widget {
+    /// Which of the four values a side (`left`) or a corner (`top_left`) of a four-value key
+    /// is, in the order the file writes them.
+    pub fn side(&self, word: &str) -> Option<usize> {
+        let order: &[&str] = match self.drawn() {
+            Widget::Sides4 => &["left", "top", "right", "bottom"],
+            Widget::Corners4 => &["top_left", "top_right", "bottom_right", "bottom_left"],
+            _ => return None,
+        };
+        order.iter().position(|w| *w == word)
+    }
+
+    /// The long form of `short`, a value in the key's short form, losing nothing: one number
+    /// four times, a colour as a gradient of that one colour, a style's name as a style based
+    /// on it, a shadow's colour as a shadow of that colour. None when the key has no long form
+    /// or the value isn't its short form.
+    pub fn long_form(&self, short: &toml::Value) -> Option<toml::Value> {
+        use toml::Value;
+        let table = |key: &str, v: Value| Value::Table(toml::Table::from_iter([(key.to_string(), v)]));
+        match (self.drawn(), short) {
+            (Widget::Sides4 | Widget::Corners4, Value::Integer(_) | Value::Float(_) | Value::String(_)) => {
+                Some(Value::Array(vec![short.clone(); 4]))
+            }
+            (Widget::Brush, Value::String(_)) => {
+                let stop = |at: f64| Value::Array(vec![short.clone(), Value::Float(at)]);
+                Some(table("stops", Value::Array(vec![stop(0.0), stop(1.0)])))
+            }
+            (Widget::Shorthand(_, long), Value::Boolean(true))
+                if long.table().is_some_and(|rows| std::ptr::eq(rows, common::TILE)) =>
+            {
+                Some(Value::Table(toml::Table::new()))
+            }
+            (Widget::Shorthand(_, long), Value::String(_) | Value::Integer(_) | Value::Float(_)) => {
+                let rows = long.table()?;
+                let into = common::SHORT_FORM_KEYS.iter().find(|(r, _)| std::ptr::eq(*r, rows))?.1;
+                Some(table(into, short.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The row of the key at `path` (`item_text_style.font_size`, `padding.left`,
+/// `controls.play.fill`) among `rows`, through the tables they hold: a side or a corner of a
+/// four-value key is that key's row, and a map's entry name is passed over.
+pub fn row_at(rows: &[&'static Row], path: &str) -> Option<&'static Row> {
+    let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
+    let row = *rows.iter().find(|r| r.path == head)?;
+    let Some(rest) = rest else { return Some(row) };
+    let (inner, rest) = match row.widget.drawn() {
+        w if w.side(rest).is_some() => return Some(row),
+        Widget::Map(entry) => match rest.split_once('.') {
+            Some((_, rest)) => (entry.table()?, rest),
+            None => return Some(row),
+        },
+        w => (w.table()?, rest),
+    };
+    row_at(&inner.iter().collect::<Vec<_>>(), rest)
+}
+
 /// A row's measures, in points: its label column, a control beside the label, a control on
 /// a line of its own (the label above it), and the label's text size. A nested table's rows
 /// are indented, their label column narrower by `INDENT` per level.
@@ -345,6 +405,17 @@ pub enum Limit {
     /// The model doesn't hold it: the control stops at these ends.
     Widget(Range),
     None,
+}
+
+impl Limit {
+    /// The range the model holds the key to in a view sized in `unit`.
+    pub fn held(self, unit: Units) -> Option<Range> {
+        match self {
+            Limit::Model(range) => Some(range),
+            Limit::ModelByUnit(by) => Some(by.of(unit)),
+            Limit::Widget(_) | Limit::None => None,
+        }
+    }
 }
 
 /// What an unset key shows.

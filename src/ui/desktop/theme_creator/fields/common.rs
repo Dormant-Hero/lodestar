@@ -95,6 +95,10 @@ static NUMBERS: Widget = Widget::Number { range: Limit::None, step: 1.0 };
 /// A text style: the name of a style it is based on, or the whole table.
 pub static STYLE_FORMS: Widget = Widget::Shorthand(&Widget::Text, &Widget::Table(TEXT_STYLE));
 
+/// The key of a long form's table that takes the value of the short form.
+pub static SHORT_FORM_KEYS: &[(&[Row], &str)] =
+    &[(TEXT_STYLE, "based_on"), (SHADOW, "color"), (TEXT_SHADOW, "color"), (LIMITED_TRACK, "size")];
+
 /// A gradient: the long form of a colour key that takes one (`Widget::Brush`).
 pub static GRADIENT: &[Row] = &[
     Row::new(

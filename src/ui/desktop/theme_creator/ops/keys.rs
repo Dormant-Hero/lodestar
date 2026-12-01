@@ -1,0 +1,269 @@
+//! Setting one key by its key path (`item_text_style.font_size`), as the settings panel's
+//! rows do: through the table the file holds and back, so every key is set the same way
+//! however the model keeps it. A number is held to the range the model holds it to on load,
+//! and a key set inside a value written in its short form switches it to the long form first.
+#![cfg_attr(not(test), expect(dead_code, reason = "the settings panel doesn't set keys by path yet"))]
+
+use super::super::fields::{self, Applies, Row, Widget};
+use super::super::panel::view_mut;
+use super::super::validate::view_name;
+use super::{ElPath, Layer, edit_in_layer, get, get_mut, scope_list, tables_mut};
+use crate::theme::limits::Unit;
+use crate::theme::{Element, ThemeFile, ViewKind, ident};
+use toml::{Table, Value};
+
+/// Why a key wasn't set, in a sentence for the author.
+#[derive(Debug, PartialEq)]
+pub struct Refused(pub String);
+
+fn no_such_setting() -> Refused {
+    Refused("There is no such setting here.".into())
+}
+
+/// Set the key at `key` of the element `p` of view `view` for `layer` to `value`, written as
+/// the file writes it, or take it out (`None`). Taking out one side or corner of a four-value
+/// key takes the whole key out. Returns what the layer couldn't take away (see
+/// `edit_in_layer`).
+pub fn set_key(
+    file: &mut ThemeFile,
+    layer: &Layer,
+    view: ViewKind,
+    p: &ElPath,
+    key: &str,
+    value: Option<Value>,
+) -> Result<Vec<String>, Refused> {
+    let el = file.view(view).and_then(|v| get(&v.elements, p)).ok_or_else(no_such_setting)?;
+    let rows = fields::rows_for_kind(el.kind());
+    let row = fields::row_at(&rows, key).ok_or_else(no_such_setting)?;
+    match row.applies {
+        Applies::ReadOnly(why) => return Err(Refused(why.into())),
+        Applies::BaseOnly if *layer != Layer::Base => {
+            return Err(Refused("Only the theme itself names its elements.".into()));
+        }
+        _ => {}
+    }
+    // A layer's change is the difference from the theme's own element, and a value the theme
+    // itself couldn't read is written back over any change to it: the change would be lost.
+    if *layer != Layer::Base && el.unread_values().any(|(k, _)| overlaps(key, &k.to_string())) {
+        return Err(Refused("The theme itself can't read this setting; fix it there first.".into()));
+    }
+    let value = value.map(|v| held(row, v, Unit::Screen));
+    if key == "id" {
+        return set_id(file, view, p, value).map(|()| vec![]);
+    }
+    let key = match &value {
+        None => key.split_once('.').filter(|(head, side)| side_of(&rows, head, side)).map_or(key, |(head, _)| head),
+        Some(_) => key,
+    };
+    edit_in_layer(file, layer, view, p, |e| {
+        if let Ok(mut t) = e.to_table() {
+            put(&mut t, &rows, key, value);
+            *e = Element::from_table(t);
+        }
+    })
+    .map_err(|()| no_such_setting())
+}
+
+/// Take the key at `key` out of what `layer` sets for the element `p`: in the theme itself it
+/// goes back to its default, in a layer to what the theme itself has. Returns what the layer
+/// couldn't take away.
+pub fn reset_key(
+    file: &mut ThemeFile,
+    layer: &Layer,
+    view: ViewKind,
+    p: &ElPath,
+    key: &str,
+) -> Result<Vec<String>, Refused> {
+    let own = match layer {
+        Layer::Base => None,
+        _ => {
+            let el = file.view(view).and_then(|v| get(&v.elements, p)).ok_or_else(no_such_setting)?;
+            el.to_table().ok().and_then(|t| value_at(&t, key).cloned())
+        }
+    };
+    set_key(file, layer, view, p, key, own)
+}
+
+/// Set the key at `key` of the theme's own sections (`desktop.window_radius`,
+/// `palette.accent`, `desktop.controls.play.fill`), or take it out. The sections belong to
+/// the theme itself, so there is no layer.
+pub fn set_section_key(file: &mut ThemeFile, key: &str, value: Option<Value>) -> Result<(), Refused> {
+    let rows: Vec<&'static Row> = fields::rows_for_file().iter().collect();
+    let row = fields::row_at(&rows, key).ok_or_else(no_such_setting)?;
+    if let Applies::ReadOnly(why) = row.applies {
+        return Err(Refused(why.into()));
+    }
+    let unit = if key.starts_with("desktop.") { Unit::Points } else { Unit::Screen };
+    let value = value.map(|v| held(row, v, unit));
+    let Ok(Value::Table(mut t)) = Value::try_from(&*file) else { return Err(no_such_setting()) };
+    put(&mut t, &rows, key, value);
+    let (read, _) = ThemeFile::read_held(&t).map_err(|e| Refused(format!("That can't be read: {e:#}")))?;
+    *file = read;
+    Ok(())
+}
+
+/// How the notes of a theme name the key at `key` of the element `p` of view `view`
+/// (`[games] shelf.visible_items`), so the notes opening the theme left on it can be found.
+pub fn note_key(file: &ThemeFile, view: ViewKind, p: &ElPath, key: &str) -> String {
+    let own = |e: &Element, i: usize| match e.common().id.as_str() {
+        "" => format!("#{i}"),
+        id => id.to_string(),
+    };
+    let mut at = Vec::new();
+    if let Some(els) = file.view(view).map(|v| v.elements.as_slice()) {
+        let mut sub = ElPath::top(p.top);
+        if let Some(e) = get(els, &sub) {
+            at.push(own(e, p.top));
+        }
+        for (n, i) in &p.sub {
+            sub = sub.child(*n, *i);
+            if let Some(e) = get(els, &sub) {
+                at.push(own(e, *i));
+            }
+        }
+    }
+    let view = match view {
+        ViewKind::Collections => "collections",
+        ViewKind::Games => "games",
+        ViewKind::Details => "details",
+        ViewKind::Home => "home",
+    };
+    format!("[{view}] {}.{key}", at.join("/"))
+}
+
+/// One key path lies in the other, or they are the same.
+fn overlaps(a: &str, b: &str) -> bool {
+    let within = |inner: &str, outer: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('.'));
+    a == b || within(a, b) || within(b, a)
+}
+
+/// `side` names one side or corner of the four-value key `head`.
+fn side_of(rows: &[&Row], head: &str, side: &str) -> bool {
+    rows.iter().any(|r| r.path == head && r.widget.side(side).is_some())
+}
+
+/// `v` brought into the range the model holds the row's key to, in a view sized in `unit`.
+fn held(row: &Row, v: Value, unit: Unit) -> Value {
+    let Widget::Number { range, .. } = row.widget.drawn() else { return v };
+    let Some(range) = range.held(unit) else { return v };
+    match v {
+        Value::Integer(n) => Value::Integer(range.hold(n as f32).round() as i64),
+        Value::Float(x) => Value::Float(f64::from(range.hold(x as f32))),
+        v => v,
+    }
+}
+
+/// The value at a dotted key path of `t`.
+fn value_at<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
+    let mut keys = key.split('.');
+    let mut v = t.get(keys.next()?)?;
+    for k in keys {
+        v = v.as_table()?.get(k)?;
+    }
+    Some(v)
+}
+
+/// Put `value` at the dotted key path `key` of `t`, whose keys `rows` describe.
+fn put(t: &mut Table, rows: &[&'static Row], key: &str, value: Option<Value>) {
+    let Some((head, rest)) = key.split_once('.') else {
+        match value {
+            Some(v) => t.insert(key.to_string(), v),
+            None => t.remove(key),
+        };
+        return;
+    };
+    let Some(row) = rows.iter().find(|r| r.path == head) else { return };
+    if let Some(i) = row.widget.side(rest) {
+        let Some(v) = value else { return };
+        let mut four = match t.remove(head) {
+            Some(Value::Array(a)) if a.len() == 4 => a,
+            Some(one) => vec![one; 4],
+            None => vec![Value::Float(0.0); 4],
+        };
+        four[i] = v;
+        t.insert(head.to_string(), Value::Array(four));
+        return;
+    }
+    if !t.contains_key(head) {
+        if value.is_none() {
+            return;
+        }
+        t.insert(head.to_string(), Value::Table(Table::new()));
+    }
+    let Some(slot) = t.get_mut(head) else { return };
+    if !slot.is_table() {
+        match row.widget.long_form(slot) {
+            Some(long) => *slot = long,
+            None => return,
+        }
+    }
+    let Some(inner) = slot.as_table_mut() else { return };
+    match (row.widget.drawn(), rest.split_once('.')) {
+        (Widget::Map(_), None) => {
+            match value {
+                Some(v) => inner.insert(rest.to_string(), v),
+                None => inner.remove(rest),
+            };
+        }
+        (Widget::Map(entry), Some((name, rest))) => {
+            let Some(sub) = entry.table() else { return };
+            if let Some(entry) = inner.entry(name).or_insert_with(|| Value::Table(Table::new())).as_table_mut() {
+                put(entry, &sub.iter().collect::<Vec<_>>(), rest, value);
+            }
+        }
+        (w, _) => {
+            if let Some(sub) = w.table() {
+                put(inner, &sub.iter().collect::<Vec<_>>(), rest, value);
+            }
+        }
+    }
+}
+
+/// Give the element `p` the id `value`, and move the changes variants, screen shapes and
+/// console looks make to it (they find it by its id) to the new id.
+fn set_id(file: &mut ThemeFile, view: ViewKind, p: &ElPath, value: Option<Value>) -> Result<(), Refused> {
+    let new = match &value {
+        None => String::new(),
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(_) => return Err(Refused("An id is a word.".into())),
+    };
+    let els = &file.view(view).ok_or_else(no_such_setting)?.elements;
+    let old = get(els, p).ok_or_else(no_such_setting)?.common().id.clone();
+    if new == old {
+        return Ok(());
+    }
+    if !new.is_empty() && ident::scope_ids(scope_list(els, p)).contains(&new) {
+        return Err(Refused(format!(
+            "Two elements on the {} screen have the id “{new}”: give one of them another.",
+            view_name(view)
+        )));
+    }
+    let top = p.sub.is_empty();
+    let patched = top
+        && !old.is_empty()
+        && file
+            .variants
+            .values()
+            .chain(file.aspects.values())
+            .chain(file.overrides.values())
+            .any(|o| super::tables(o, view).contains_key(&old));
+    if new.is_empty() && patched {
+        return Err(Refused(
+            "Variants, screen shapes or console looks change this element by its id, so it needs one.".into(),
+        ));
+    }
+    let v = view_mut(file, view).ok_or_else(no_such_setting)?;
+    get_mut(&mut v.elements, p).ok_or_else(no_such_setting)?.common_mut().id = new.clone();
+    if patched {
+        for o in file.variants.values_mut().chain(file.aspects.values_mut()).chain(file.overrides.values_mut()) {
+            let tables = tables_mut(o, view);
+            if let Some(patch) = tables.remove(&old) {
+                tables.insert(new.clone(), patch);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
