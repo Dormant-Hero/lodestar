@@ -889,10 +889,7 @@ pub fn build(
     }
     let launch = launch_file(profile, e);
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    // Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
-    // knew its versions): the launcher starts the game, as typed.
-    let for_launcher = words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"));
-    let version = if for_launcher { None } else { launcher_version(reg, emu, o.game) };
+    let version = if for_launcher_itself(&words) { None } else { launcher_version(reg, emu, o.game) };
     let vars = Vars {
         rom: s(&launch),
         rom_dir: launch.parent().map(s).unwrap_or_default(),
@@ -1021,6 +1018,12 @@ pub fn build(
         }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env })
+}
+
+/// Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
+/// knew its versions): the launcher starts the game, as typed, not a version of its own.
+pub fn for_launcher_itself(words: &[String]) -> bool {
+    words.iter().any(|w| matches!(w.as_str(), "-d" | "-e" | "--emulator"))
 }
 
 /// The shadPS4 version a launcher install starts `game` with (None: not a launcher, or it has no

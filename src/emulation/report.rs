@@ -284,7 +284,10 @@ fn emulators_section(out: &mut String, reg: &Registry) {
             let _ = writeln!(out, "  {:<16} shadPS4's launcher; its versions ({}):", "", l.data_dir.display());
             // The version games start with: a pick in its Start options wins over the launcher's.
             let choice = super::shadps4::choice(e, &reg.config, None);
-            let chosen = choice.as_ref().and_then(|c| c.version).map(|v| v.path.clone());
+            // Custom arguments for the launcher itself (`-d`): it starts the games, as typed.
+            let typed = crate::launch::split_command(&e.args).unwrap_or_default();
+            let through_launcher = registry::for_launcher_itself(&typed);
+            let chosen = choice.as_ref().and_then(|c| c.version).map(|v| v.path.clone()).filter(|_| !through_launcher);
             for v in &l.versions {
                 let note = match () {
                     _ if !v.present => " (program not found)",
@@ -296,7 +299,14 @@ fn emulators_section(out: &mut String, reg: &Registry) {
             for name in choice.iter().flat_map(|c| &c.skipped) {
                 let _ = writeln!(out, "  {:<18} picked in its Start options but not found: {name}", "");
             }
-            if chosen.is_none() {
+            if through_launcher {
+                let _ = writeln!(
+                    out,
+                    "  {:<18} its custom arguments start games through the launcher: {}",
+                    "",
+                    e.args.trim()
+                );
+            } else if chosen.is_none() {
                 let _ = writeln!(out, "  {:<18} none it can start: games start through the launcher (-d)", "");
             }
         }
@@ -676,6 +686,12 @@ mod tests {
             "{:?}",
             lines(&reg)
         );
+        // Arguments typed for the launcher itself: it starts the games, no version is marked.
+        reg.emulators[0].args = "-d -g {rom}".into();
+        assert!(marked(&reg).is_empty(), "{:?}", lines(&reg));
+        let mut out = String::new();
+        emulators_section(&mut out, &reg);
+        assert!(out.contains("its custom arguments start games through the launcher: -d -g {rom}"), "{out}");
     }
 
     #[test]
