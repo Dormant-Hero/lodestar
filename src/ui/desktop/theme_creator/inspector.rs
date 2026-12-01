@@ -166,13 +166,13 @@ fn wheel(ctx: &egui::Context, over: egui::Rect) -> Option<f32> {
 const FOOT: f32 = 26.0;
 
 /// "Showing 4 of 48 settings · Clear", under the settings while a search hides some.
-fn search_foot(ui: &mut Ui, d: &mut CreatorDlg, found: Option<(usize, usize)>, pal: &Pal) {
+fn search_foot(ui: &mut Ui, d: &mut CreatorDlg, found: Option<(usize, usize, usize)>, pal: &Pal) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FOOT), egui::Sense::hover());
     let mut ui =
         ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     ui.spacing_mut().item_spacing.x = 4.0;
-    if let Some((n, all)) = found {
-        ui.label(RichText::new(format!("{} ·", showing(n, all))).size(12.0).color(pal.accent));
+    if let Some((n, all, unused)) = found {
+        ui.label(RichText::new(format!("{} ·", showing(n, all, unused))).size(12.0).color(pal.accent));
     }
     let clear = RichText::new("Clear").size(12.0).color(pal.accent).underline();
     if ui.add(egui::Label::new(clear).sense(egui::Sense::click())).clicked() {
@@ -202,10 +202,14 @@ fn problem_foot(ui: &mut Ui, d: &mut CreatorDlg, n: usize, first: &str, pal: &Pa
     }
 }
 
-/// "Showing 4 of 48 settings".
-fn showing(n: usize, all: usize) -> String {
+/// "Showing 4 of 48 settings", and how many found keys the element doesn't use, which are
+/// listed dim under the rest.
+fn showing(n: usize, all: usize, unused: usize) -> String {
     let settings = if all == 1 { "setting" } else { "settings" };
-    format!("Showing {n} of {all} {settings}")
+    match unused {
+        0 => format!("Showing {n} of {all} {settings}"),
+        _ => format!("Showing {n} of {all} {settings}, and {unused} it doesn't use"),
+    }
 }
 
 /// Every setting of the selected element's kind is shown, not only those shown before "All
@@ -251,7 +255,8 @@ fn head(st: &AppState, d: &mut CreatorDlg) -> Option<header::Head> {
             count = Some(row::count(kind, place, &t.shown, &t.defaults));
             if let (Some(q), Some((_, all))) = (search::Query::new(&d.insp.search), count) {
                 let hits = search::in_element(&q, kind, place, &t.shown, &t.defaults);
-                found = Some((hits.iter().filter(|f| f.dim.is_none()).count(), all));
+                let here = hits.iter().filter(|f| f.dim.is_none()).count();
+                found = Some((here, all, hits.len() - here));
             }
             if !base {
                 let n = t.set_by(&layers::Source::of(&d.layer));

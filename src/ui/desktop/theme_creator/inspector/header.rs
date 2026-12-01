@@ -37,8 +37,9 @@ pub struct Head {
     pub crumb: Vec<(String, Option<ElPath>)>,
     /// How many of the element's settings the theme sets, of how many it has.
     pub count: Option<(usize, usize)>,
-    /// While searching: how many of the element's settings the search found, of how many.
-    pub found: Option<(usize, usize)>,
+    /// While searching: how many of the element's settings the search found, of how many, and
+    /// how many keys it found that the element doesn't use.
+    pub found: Option<(usize, usize, usize)>,
     /// "Editing the 4:3 shape — 3 settings changed here".
     pub layer: Option<String>,
     /// An element is selected: it can be copied, deleted and has the panel menu.

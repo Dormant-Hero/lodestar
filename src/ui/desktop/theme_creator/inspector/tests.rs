@@ -380,8 +380,12 @@ fn a_search_draws_only_what_it_found_and_the_foot_counts_it() {
     for f in here.iter().filter(|f| !f.contains('.')) {
         assert!(drawn.iter().any(|k| k == f), "{f} was found but not drawn");
     }
-    assert_eq!(showing(here.len(), 47), format!("Showing {} of 47 settings", here.len()));
-    assert_eq!(showing(1, 1), "Showing 1 of 1 setting");
+    let unused = found.len() - here.len();
+    assert_eq!(
+        showing(here.len(), 47, unused),
+        format!("Showing {} of 47 settings, and {unused} it doesn't use", here.len())
+    );
+    assert_eq!(showing(1, 1, 0), "Showing 1 of 1 setting");
 }
 
 #[test]
