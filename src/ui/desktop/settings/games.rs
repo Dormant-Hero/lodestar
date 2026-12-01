@@ -1,16 +1,67 @@
 //! Settings → Games: the game options every game starts from, and what the computer was found to have.
 
 use super::*;
+use crate::model::{Game, LaunchSpec};
 
 /// A page drawn in pass `pass` and last drawn in `last` wasn't on screen the pass before.
 fn newly_shown(last: Option<u64>, pass: u64) -> bool {
     last.is_none_or(|l| pass > l.saturating_add(1))
 }
 
-/// Steam starts its games itself, with the launch options set in Steam (game_options/compose.rs:
-/// a Steam launch gets none of these).
+/// Steam and Heroic start their games themselves, with their own settings (game_options/compose.rs:
+/// a Steam or `heroic://` launch gets none of these).
 const STEAM_LINE: &str =
-    "These apply to games Lodestar starts itself, not to Steam games: Steam starts those with its own settings.";
+    "These apply to games Lodestar starts itself, not to games Steam or Heroic start with their own settings.";
+
+/// What starts a game with its own settings, so none of these options reach it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Starter {
+    Steam,
+    Heroic,
+}
+
+/// `g` is started by Steam or Heroic (its command not replaced in its Launch options).
+fn starter(g: &Game) -> Option<Starter> {
+    if g.launch_override.as_ref().and_then(|o| o.command.as_deref()).is_some_and(|c| !c.trim().is_empty()) {
+        return None;
+    }
+    match &g.launch {
+        Some(LaunchSpec::Steam { .. }) => Some(Starter::Steam),
+        Some(LaunchSpec::Url(u)) if u.to_ascii_lowercase().starts_with("steam://") => Some(Starter::Steam),
+        Some(LaunchSpec::Url(u)) if u.to_ascii_lowercase().starts_with("heroic://") => Some(Starter::Heroic),
+        _ => None,
+    }
+}
+
+/// The line under "Applies to" for library `s`. Values for games Steam starts reach them only
+/// through the line each game's Launch options give to paste into Steam (compose.rs
+/// `steam_string`); games Heroic starts get nothing unless their command was replaced.
+fn scope_hint(s: Source, games: &[Game]) -> String {
+    let name = s.display();
+    let games: Vec<&Game> = games.iter().filter(|g| g.source == s && !g.hidden).collect();
+    let count = |w: Starter| games.iter().filter(|g| starter(g) == Some(w)).count();
+    let (steam, heroic) = (count(Starter::Steam), count(Starter::Heroic));
+    if !games.is_empty() && steam == games.len() {
+        return format!(
+            "Only {name} games. Steam starts them with its own settings, so these only go into the line \
+             each game's Launch options give you to paste into Steam."
+        );
+    }
+    if !games.is_empty() && heroic == games.len() {
+        return format!(
+            "Only {name} games. Heroic starts them with its own settings, so these reach only those whose \
+             command you replaced in their Launch options."
+        );
+    }
+    let mut line = format!("Only {name} games. Default = the All games value; a game's own options still win.");
+    match (steam > 0, heroic > 0) {
+        (true, true) => line.push_str(" Games Steam or Heroic start use their own settings."),
+        (true, false) => line.push_str(" Games Steam starts use its own settings."),
+        (false, true) => line.push_str(" Games Heroic starts use its own settings."),
+        (false, false) => {}
+    }
+    line
+}
 
 /// Settings → Games: the global game options (every game follows these unless its own Launch
 /// options say otherwise).
@@ -85,11 +136,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     });
     ui.ctx().data_mut(|d| d.insert_temp(scope_id, scope));
     if let Some(s) = scope {
-        hint_text(
-            ui,
-            &format!("Only {} games. Default = the All games value; a game's own options still win.", s.display()),
-            pal,
-        );
+        hint_text(ui, &scope_hint(s, &st.library.games), pal);
     }
     let caps = st.game_opts.caps.clone();
     match scope {
@@ -154,7 +201,43 @@ fn detected_summary(c: &crate::game_options::Caps) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::newly_shown;
+    use super::*;
+    use crate::model::LaunchOverride;
+
+    #[test]
+    fn applies_to_says_what_steam_and_heroic_games_get() {
+        let g = |source: Source, launch: &str| {
+            let launch = match launch.strip_prefix("app:") {
+                Some(id) => LaunchSpec::Steam { appid: id.parse().unwrap() },
+                None if launch.contains("://") => LaunchSpec::Url(launch.into()),
+                None => LaunchSpec::Command { program: launch.into(), args: vec![], cwd: None, env: vec![] },
+            };
+            Game { source, launch: Some(launch), ..Game::blank("Game") }
+        };
+        let games = vec![
+            g(Source::Steam, "app:570"),
+            g(Source::Steam, "steam://rungameid/12345678901234"),
+            g(Source::Epic, "heroic://launch?appName=a&runner=legendary"),
+            g(Source::Gog, "heroic://launch?appName=1&runner=gog"),
+            g(Source::Gog, "/games/gog/start.sh"),
+            g(Source::Manual, "/games/run"),
+        ];
+        assert!(scope_hint(Source::Steam, &games).contains("paste into Steam"));
+        assert!(scope_hint(Source::Epic, &games).contains("Heroic starts them with its own settings"));
+        assert_eq!(
+            scope_hint(Source::Gog, &games),
+            "Only GOG games. Default = the All games value; a game's own options still win. Games Heroic starts \
+             use its own settings."
+        );
+        assert_eq!(
+            scope_hint(Source::Manual, &games),
+            "Only Manual games. Default = the All games value; a game's own options still win."
+        );
+        // A game whose command was replaced is started by Lodestar.
+        let mut own = games.clone();
+        own[2].launch_override = Some(LaunchOverride { command: Some("/games/epic/run".into()), ..Default::default() });
+        assert!(scope_hint(Source::Epic, &own).ends_with("still win."), "{}", scope_hint(Source::Epic, &own));
+    }
 
     #[test]
     fn games_page_reprobes_only_when_shown_again() {

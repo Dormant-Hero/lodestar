@@ -1348,6 +1348,31 @@ fn steam_url_gets_the_steam_note() {
     }
 }
 
+/// What Settings → Games says under "Applies to" for the Steam and Heroic libraries.
+#[test]
+fn steam_and_heroic_library_options_reach_only_what_settings_says() {
+    use crate::game_options::GameOptions;
+    let mut env = opt_env();
+    let mango = GameOptions { mangohud: on(), ..Default::default() };
+    env.by_source.insert("steam".into(), mango.clone());
+    env.by_source.insert("heroic".into(), mango);
+    // Steam: only into the line to paste into Steam.
+    let mut s = game(Some(LaunchSpec::Steam { appid: 570 }), None);
+    s.source = Source::Steam;
+    let r = rf(&s, &env);
+    assert!(r.env.is_empty() && r.program == "steam", "{r:?}");
+    assert!(r.steam_string.as_deref().is_some_and(|t| t.contains("mangohud")), "{:?}", r.steam_string);
+    // Heroic: nothing, unless the game's command was replaced.
+    let mut h = game(Some(LaunchSpec::Url("heroic://launch?appName=abc&runner=legendary".into())), None);
+    h.source = Source::Heroic;
+    let r = rf(&h, &env);
+    assert!(r.env.is_empty() && r.steam_string.is_none(), "{r:?}");
+    assert!(r.notes.iter().any(|n| n.contains("Heroic")), "{:?}", r.notes);
+    h.launch_override = Some(LaunchOverride { command: Some("/opt/game/run".into()), ..Default::default() });
+    let r = rf(&h, &env);
+    assert!(r.program == "mangohud" || r.env.iter().any(|(k, _)| k == "MANGOHUD"), "{r:?}");
+}
+
 #[test]
 fn url_launch_gets_a_note() {
     use crate::game_options::GameOptions;
