@@ -444,7 +444,8 @@ impl DesktopUi {
     }
 
     /// `sel_pos` for the selected game in the shown list. A selected game inside a collapsed
-    /// group moves to the next shown game; a selection outside the view to the first one.
+    /// group moves to the next shown game; a selection outside the view to the closest match of
+    /// the search, or else the first game.
     fn place_selection(&mut self, lib: &Library) {
         let items = &self.groups.items;
         let id_at = |p: usize| items.get(p).and_then(|&i| lib.games.get(i)).map(|g| g.id);
@@ -472,7 +473,7 @@ impl DesktopUi {
                     .map_or(0, |s| s.start);
                 at.min(items.len().saturating_sub(1))
             }
-            None => 0,
+            None => lib.best_match(&self.filter.search, items).unwrap_or(0),
         };
         if let Some(id) = id_at(pos) {
             self.sel_pos = Some(pos);

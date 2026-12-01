@@ -598,3 +598,108 @@ fn cloud_games_are_listed_by_service_under_sources() {
     assert_eq!(back.src_sel, [SrcKey("manual")]);
     assert_eq!(SrcKey::from_key("cloud-xbox").map(SrcKey::label), Some("Xbox Cloud Gaming"));
 }
+
+/// Twelve games whose name, play time, last played and added orders all differ; one hidden, one
+/// collection of ten.
+fn sort_lib() -> AppState {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let names =
+        ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet", "Kilo", "Lima"];
+    let games: Vec<Game> = names
+        .iter()
+        .zip(1..)
+        .map(|(name, id)| {
+            let mut g = fake_game(id, name, if id % 2 == 0 { Source::Steam } else { Source::Gog });
+            g.hidden = id == 12;
+            g.added = 100 - id;
+            g.playtime_secs = (id as u64 * 7 % 11) * 3600;
+            g.last_played = Some(1_700_000_000 + id * 5 % 13);
+            g.meta.genres = vec![if id % 3 == 0 { "RPG".into() } else { "Action".into() }];
+            g.tags = vec!["Mine".into(), format!("t{}", id % 2)];
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let coll = crate::library::UserCollection { id: 7, name: "Ten".into(), games: (1..=10).collect(), rule: None };
+    st.library.set_user_collections(vec![coll]);
+    st
+}
+
+/// Whatever narrows the games (Library entries, a collection, sources, fields, tags, the top
+/// bar's presets, the search), the games shown are in the chosen sort's order, in both
+/// directions, grouped or not. The locked presets keep their own sort.
+#[test]
+fn the_shown_order_follows_the_sort_with_any_filter() {
+    use crate::config::{GroupBy, QuickPreset, SortBy};
+    let mut st = sort_lib();
+    type Setup = fn(&mut DesktopUi, &mut AppState);
+    let setups: [(&str, Setup); 16] = [
+        ("nothing", |_, _| {}),
+        ("Installed", |u, _| u.set_lib_sel(LibSel::Installed)),
+        ("Favourites", |u, _| u.set_lib_sel(LibSel::Favorites)),
+        ("Not installed", |u, _| u.set_lib_sel(LibSel::NotInstalled)),
+        ("Hidden", |u, _| u.set_lib_sel(LibSel::Hidden)),
+        ("Recently played", |u, _| u.set_lib_sel(LibSel::Recent)),
+        ("a collection", |u, _| u.coll_sel = Some(7)),
+        ("a source", |u, _| u.src_sel = vec![SrcKey::source(Source::Gog)]),
+        ("a genre", |u, _| u.facet_sel[Facet::Genre.index()] = vec!["rpg".into()]),
+        ("tags, Match all", |u, _| {
+            u.match_all = true;
+            u.filter.tags = vec!["Mine".into(), "t1".into()];
+        }),
+        ("preset Installed", |_, s| s.config.desktop.preset = QuickPreset::Installed),
+        ("preset Favourites", |_, s| s.config.desktop.preset = QuickPreset::Favorites),
+        ("preset Recent", |_, s| s.config.desktop.preset = QuickPreset::Recent),
+        ("preset Most played", |_, s| s.config.desktop.preset = QuickPreset::MostPlayed),
+        ("search", |u, _| u.filter.search = "a".into()),
+        ("search and a source", |u, _| {
+            u.filter.search = "o".into();
+            u.src_sel = vec![SrcKey::source(Source::Steam)];
+        }),
+    ];
+    for (what, setup) in setups {
+        for group in [GroupBy::None, GroupBy::Genre] {
+            let mut ui = DesktopUi::new();
+            st.config.desktop.preset = QuickPreset::All;
+            st.config.desktop.group_by = group;
+            setup(&mut ui, &mut st);
+            for sort in SortBy::ALL {
+                for descending in [false, true] {
+                    st.config.desktop.sort = sort;
+                    st.config.desktop.sort_descending = descending;
+                    ui.sync_filter(&st);
+                    ui.refresh_view_for(&st.library);
+                    let (sort, descending, _) = ui.effective_sort(&st.config.desktop);
+                    let mut want = ui.view.clone();
+                    st.library.sort(&mut want, sort, descending);
+                    assert!(!want.is_empty(), "{what}: no games");
+                    assert_eq!(ui.view, want, "{what}, {sort:?}, reversed {descending}, grouped by {group:?}");
+                    if group == GroupBy::None {
+                        assert_eq!(ui.groups.items, want, "{what}: the shown list");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A search keeps the sort's order, and when the selected game isn't found the selection
+/// moves to the closest name (what Enter then opens), not to the first game.
+#[test]
+fn a_search_selects_its_closest_match() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    st.config.desktop.sort = SortBy::Playtime;
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    ui.filter.search = "e".into();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    let shown: Vec<&str> = ui.groups.items.iter().map(|&i| st.library.games[i].name.as_str()).collect();
+    assert_eq!(shown[0], "Charlie", "most played first: {shown:?}");
+    assert_eq!(ui.selected, Some(5), "Alpha has no e: Echo starts with it");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(5), "still found: kept");
+}

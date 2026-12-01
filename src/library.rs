@@ -311,10 +311,10 @@ impl Library {
         }
     }
 
-    /// Apply a filter + sort. With a search query, results are ranked by match quality instead.
+    /// Apply a filter + sort. A search query narrows the games like any other filter; the
+    /// order stays the chosen sort's (see [`Library::best_match`] for the closest name).
     pub fn filter(&self, f: &Filter) -> Vec<usize> {
         let q = f.search.trim();
-        let mut scored: Vec<(i32, usize)> = vec![];
         let mut v: Vec<usize> = vec![];
         for (i, g) in self.games.iter().enumerate() {
             if g.hidden && !f.show_hidden {
@@ -337,19 +337,30 @@ impl Library {
             {
                 continue;
             }
-            if q.is_empty() {
-                v.push(i);
-            } else if let Some(s) = search::score(q, g.display_name()) {
-                scored.push((s, i));
+            if !q.is_empty() && search::score(q, g.display_name()).is_none() {
+                continue;
+            }
+            v.push(i);
+        }
+        self.sort(&mut v, f.sort, f.descending);
+        v
+    }
+
+    /// The place in `among` (indices into `games`) of the game whose name matches `query` best;
+    /// the first one of equally good matches. None for an empty query or no match.
+    pub fn best_match(&self, query: &str, among: &[usize]) -> Option<usize> {
+        let q = query.trim();
+        if q.is_empty() {
+            return None;
+        }
+        let mut best: Option<(i32, usize)> = None;
+        for (pos, &i) in among.iter().enumerate() {
+            let Some(s) = self.games.get(i).and_then(|g| search::score(q, g.display_name())) else { continue };
+            if best.is_none_or(|(b, _)| s > b) {
+                best = Some((s, pos));
             }
         }
-        if q.is_empty() {
-            self.sort(&mut v, f.sort, f.descending);
-            v
-        } else {
-            scored.sort_by(|a, b| b.0.cmp(&a.0).then(self.games[a.1].sort_name.cmp(&self.games[b.1].sort_name)));
-            scored.into_iter().map(|(_, i)| i).collect()
-        }
+        best.map(|(_, pos)| pos)
     }
 }
 
@@ -633,7 +644,11 @@ mod tests {
     #[test]
     fn search_ranking_on_real_names() {
         let (_db, l) = lib(REAL);
-        let top = |q: &str| search(&l, q).first().copied().unwrap_or("<none>").to_string();
+        let top = |q: &str| {
+            let f = Filter { search: q.into(), ..Default::default() };
+            let found = l.filter(&f);
+            l.best_match(q, &found).map_or("<none>", |p| l.games[found[p]].display_name()).to_string()
+        };
         assert_eq!(top("doom"), "DOOM");
         assert_eq!(top("tomb"), "Tomb Raider");
         assert_eq!(top("witcher"), "The Witcher 3: Wild Hunt — Remastered");
@@ -648,9 +663,9 @@ mod tests {
         assert_eq!(top("baldurs"), "Baldur's Gate 3");
         assert_eq!(top("football 2027"), "Football Life 2027");
         assert_eq!(top("  Hogwarts  "), "Hogwarts Legacy");
+        // The games found stay in the sort's order (here by name).
         let tr = search(&l, "tomb raider");
-        assert_eq!(tr, vec!["Tomb Raider", "Rise of the Tomb Raider", "Shadow of the Tomb Raider"]);
-        // Prefix matches outrank word matches.
+        assert_eq!(tr, vec!["Rise of the Tomb Raider", "Shadow of the Tomb Raider", "Tomb Raider"]);
         let dead = search(&l, "dead");
         assert_eq!(dead.len(), 2, "{dead:?}");
         assert!(search(&l, "zzzz").is_empty());
@@ -874,6 +889,31 @@ mod tests {
         assert!(!l.collections().iter().any(|c| c.kind == CollectionKind::Source(Source::Steam)));
         let all = Collection { kind: CollectionKind::All, name: String::new() };
         assert_eq!(l.collection_games(&all).len(), 2);
+    }
+
+    /// A search narrows the games; it doesn't replace the chosen sort with its own ranking.
+    #[test]
+    fn search_keeps_the_chosen_sort() {
+        let (_db, mut l) = lib(&["Doom", "Doom Eternal", "Final Doom", "Quake"]);
+        for (n, hours) in [("Doom", 1), ("Doom Eternal", 30), ("Final Doom", 5), ("Quake", 50)] {
+            let id = l.games.iter().find(|g| g.name == n).unwrap().id;
+            l.update(id, |g| g.playtime_secs = hours * 3600);
+        }
+        let names = |f: &Filter| l.filter(f).into_iter().map(|i| l.games[i].name.as_str()).collect::<Vec<_>>();
+        let f = Filter { search: "doom".into(), sort: SortBy::Playtime, ..Default::default() };
+        assert_eq!(names(&f), ["Doom Eternal", "Final Doom", "Doom"]);
+        let f = Filter { descending: true, ..f };
+        assert_eq!(names(&f), ["Doom", "Final Doom", "Doom Eternal"]);
+        let f = Filter { sort: SortBy::Name, descending: false, ..f };
+        assert_eq!(names(&f), ["Doom", "Doom Eternal", "Final Doom"]);
+        let f = Filter { descending: true, ..f };
+        assert_eq!(names(&f), ["Final Doom", "Doom Eternal", "Doom"]);
+        // The closest name is still known, wherever the sort puts it.
+        let f = Filter { sort: SortBy::Playtime, descending: false, ..f };
+        let found = l.filter(&f);
+        assert_eq!(l.best_match("doom", &found).map(|p| l.games[found[p]].name.as_str()), Some("Doom"));
+        assert_eq!(l.best_match("  ", &found), None);
+        assert_eq!(l.best_match("zzzz", &found), None);
     }
 
     /// Console collections match games whose platform is only a name ("PlayStation 2"), also
