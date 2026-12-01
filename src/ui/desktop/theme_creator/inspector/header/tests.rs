@@ -27,11 +27,9 @@ fn draw(head: &Head, memory: &mut Memory, frames: Vec<Vec<Event>>) -> f32 {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 400.0));
         let input = RawInput { screen_rect: Some(screen), events, ..Default::default() };
         let _ = ctx.run_ui(input, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
             ui.set_width(WIDTH);
-            let top = ui.cursor().top();
             show(ui, head, memory, &pal);
-            height = ui.cursor().top() - top;
+            height = ui.min_rect().height();
         });
     }
     height

@@ -104,8 +104,10 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     let asked = header::show(ui, &head, &mut d.insp, pal);
     let searching = search::Query::new(&d.insp.search).is_some();
     let trouble = marked_problems(d);
-    let foot = FOOT * (usize::from(searching) + usize::from(!trouble.is_empty())) as f32;
-    let rest = height - header::height(head.layer.is_some()) - foot;
+    let feet = usize::from(searching) + usize::from(!trouble.is_empty());
+    let foot = (FOOT + ui.spacing().item_spacing.y) * feet as f32;
+    let gap = ui.spacing().item_spacing.y;
+    let rest = (height - header::height(head.layer.is_some()) - gap - foot).max(0.0);
     let mut area =
         egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]);
     if let Some(y) = d.insp.scroll_back(searching) {

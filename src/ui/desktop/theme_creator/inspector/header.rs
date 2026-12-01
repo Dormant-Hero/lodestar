@@ -75,6 +75,14 @@ pub struct Asked {
 /// Draw the header for `head`; the search text, the reading and the count's "show
 /// everything" live in `memory`.
 pub fn show(ui: &mut Ui, head: &Head, memory: &mut Memory, pal: &Pal) -> Asked {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        lines(ui, head, memory, pal)
+    })
+    .inner
+}
+
+fn lines(ui: &mut Ui, head: &Head, memory: &mut Memory, pal: &Pal) -> Asked {
     let mut asked = Asked::default();
     let width = ui.available_width();
     ui.add_space(PAD);
