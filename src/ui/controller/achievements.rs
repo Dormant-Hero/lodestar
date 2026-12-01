@@ -1,11 +1,14 @@
 //! Controller-mode list of every achievement of a game (the game menu's "Achievements"): icon,
 //! name, description, when it was unlocked or "Locked", and how rare it is. LB / RB (or ← / →)
 //! pick All / Unlocked / Locked, Y changes the order (unlock date, rarity, name), LT / RT page
-//! through a long list, A shows what a hidden achievement is (and hides it again), B goes back
-//! to where it was opened.
+//! through a long list (the keyboard's Home / End go to its ends), A shows what a hidden
+//! achievement is (and hides it again), B goes back to where it was opened.
 //!
-//! It reads what the game page already asked for (`ui::achievements::for_game`), so opening it
-//! never looks anything up on its own. Only the rows on screen are laid out and drawn.
+//! It reads the game's achievements as the game page does (`ui::achievements::for_game`), which
+//! asks only when no fresh answer is there or on its way. So opening it from the grid's game
+//! menu before the page has asked starts the game's usual first lookup, and the list says
+//! "Looking up achievements…" until the answer comes. Only the rows on screen are laid out and
+//! drawn.
 
 use super::look::Look;
 use crate::achievements::{Achievement, Progress, Service, State};
@@ -81,8 +84,9 @@ impl Order {
 }
 
 /// Indices into `list` of the achievements `filter` keeps, in `order`. Ties keep the game's own
-/// order. Names sort by what the list shows, so a hidden achievement still locked sorts as
-/// "Hidden achievement" and its place gives nothing away.
+/// order. Names sort by what the list shows, numbers by their value ("Level 9" before "Level
+/// 10"), so a hidden achievement still locked sorts as "Hidden achievement" and its place gives
+/// nothing away.
 pub fn rows(list: &[Achievement], filter: Filter, order: Order) -> Vec<usize> {
     let mut v: Vec<usize> = (0..list.len()).filter(|&i| filter.keeps(&list[i])).collect();
     match order {
@@ -93,7 +97,10 @@ pub fn rows(list: &[Achievement], filter: Filter, order: Order) -> Vec<usize> {
             let (ra, rb) = (list[a].rarity, list[b].rarity);
             ra.is_none().cmp(&rb.is_none()).then_with(|| ra.unwrap_or(0.0).total_cmp(&rb.unwrap_or(0.0)))
         }),
-        Order::Name => v.sort_by_cached_key(|&i| ach::shown_name(&list[i]).to_lowercase()),
+        Order::Name => {
+            let names: Vec<String> = list.iter().map(|a| ach::shown_name(a).to_lowercase()).collect();
+            v.sort_by(|&a, &b| crate::model::natural_cmp(&names[a], &names[b]));
+        }
     }
     v
 }
@@ -105,9 +112,11 @@ fn counts(list: &[Achievement]) -> [usize; 3] {
 }
 
 /// A row's first right-hand line: "Unlocked 12 Mar 2026" (just "Unlocked" when the service
-/// didn't say when), or "Locked".
-pub fn unlocked_line(a: &Achievement) -> String {
+/// didn't say when), or "Locked". Nothing while the player's progress isn't known (`synced`
+/// false): the header says so once instead of every row claiming "Locked".
+pub fn unlocked_line(a: &Achievement, synced: bool) -> String {
     match a.unlocked_at {
+        None if !synced => String::new(),
         None => "Locked".into(),
         Some(t) if t <= 0 => "Unlocked".into(),
         Some(t) => {
@@ -170,6 +179,8 @@ pub struct AchievementList {
     page: usize,
     /// Hidden achievements the player asked to see (ids), for as long as the list is open.
     revealed: HashSet<String>,
+    /// Keyboard Home / End held this frame (see [`AchievementList::hold_ends`]).
+    ends: (bool, bool),
 }
 
 impl AchievementList {
@@ -186,7 +197,14 @@ impl AchievementList {
             scroll_init: false,
             page: 6,
             revealed: HashSet::new(),
+            ends: (false, false),
         }
+    }
+
+    /// Keyboard Home / End are held this frame. They come as the same presses as LT / RT
+    /// (a page up / down); with them held, those go to the first / last row instead.
+    pub fn hold_ends(&mut self, (home, end): (bool, bool)) {
+        self.ends = (home, end);
     }
 
     /// The game's answer this frame: a new list replaces the old one, keeping the selected
@@ -212,6 +230,11 @@ impl AchievementList {
         self.progress.as_deref().map_or(&[], |p| p.list.as_slice())
     }
 
+    /// The player's progress is known (see [`Progress::synced`]).
+    fn synced(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.synced)
+    }
+
     fn selected(&self) -> Option<&Achievement> {
         self.rows.get(self.sel).and_then(|&i| self.list().get(i))
     }
@@ -235,7 +258,12 @@ impl AchievementList {
     /// gliding.
     fn rebuild(&mut self, snap: bool) {
         let keep = self.selected_id().map(str::to_string);
-        self.rows = rows(self.list(), self.filter, self.order);
+        // Progress not known: which ones are unlocked isn't either.
+        self.rows = if self.synced() || self.filter == Filter::All {
+            rows(self.list(), self.filter, self.order)
+        } else {
+            vec![]
+        };
         let list = self.list();
         self.sel = keep.and_then(|id| self.rows.iter().position(|&i| list[i].id == id)).unwrap_or(0);
         if snap {
@@ -266,6 +294,8 @@ impl AchievementList {
             Nav::Back | Nav::Menu | Nav::Guide => return false,
             Nav::Up => self.move_sel(-1),
             Nav::Down => self.move_sel(1),
+            Nav::JumpUp if self.ends.0 => self.sel = 0,
+            Nav::JumpDown if self.ends.1 => self.sel = self.rows.len().saturating_sub(1),
             Nav::JumpUp => self.move_sel(-(self.page.max(1) as isize)),
             Nav::JumpDown => self.move_sel(self.page.max(1) as isize),
             Nav::Left => self.set_filter(Filter::ALL[f.saturating_sub(1)]),
@@ -287,9 +317,15 @@ impl AchievementList {
         (self.sel, self.filter.index(), self.order as usize, self.revealed.len())
     }
 
-    /// The help bar's buttons: A only on a hidden achievement it can show.
+    /// The help bar's buttons: A only on a hidden achievement it can show. Paging last: a
+    /// narrow bar leaves it out first.
     fn hints(&self) -> Vec<Hint> {
-        let mut v = vec![Hint::new(Button::B, "Back"), Hint::new(Button::LB, "Filter"), Hint::new(Button::Y, "Sort")];
+        let mut v = vec![
+            Hint::new(Button::B, "Back"),
+            Hint::pair(Button::LB, Button::RB, "Filter"),
+            Hint::new(Button::Y, "Sort"),
+            Hint::pair(Button::LT, Button::RT, "Page"),
+        ];
         if let Some(a) = self.selected().filter(|a| can_reveal(a)) {
             v.insert(0, Hint::new(Button::A, if self.revealed.contains(&a.id) { "Hide" } else { "Reveal" }));
         }
@@ -340,9 +376,8 @@ impl AchievementList {
 
     /// What an empty filter says.
     fn empty_text(&self) -> String {
-        let synced = self.progress.as_ref().is_some_and(|p| p.synced);
         match self.filter {
-            Filter::Unlocked if !synced => "Your progress isn't known yet".into(),
+            Filter::Unlocked | Filter::Locked if !self.synced() => "Your progress isn't known yet".into(),
             Filter::Unlocked => "None unlocked yet".into(),
             Filter::Locked => "Every achievement is unlocked".into(),
             Filter::All => "No achievements for this game".into(),
@@ -446,8 +481,8 @@ impl AchievementList {
         for (i, f) in Filter::ALL.iter().enumerate() {
             let on = *f == self.filter;
             let c = if on { look.text } else { look.dim };
-            let label =
-                if self.progress.is_some() { format!("{}  {}", f.label(), counts[i]) } else { f.label().into() };
+            let counted = self.progress.is_some() && (self.synced() || *f == Filter::All);
+            let label = if counted { format!("{}  {}", f.label(), counts[i]) } else { f.label().into() };
             let g = p.layout_no_wrap(label, tab_font.clone(), c);
             let size = g.size();
             let r = Rect::from_min_size(pos2(x, ty), size);
@@ -534,7 +569,7 @@ impl AchievementList {
             let shown = (r.bottom().min(list.bottom()) - r.top().max(list.top())) / r.height();
             let mut rp = lp.clone();
             rp.multiply_opacity(shown.clamp(0.0, 1.0));
-            paint_row(&rp, r, look, images, a, (pr.service, self.revealed.contains(&a.id)), &m);
+            paint_row(&rp, r, look, images, a, (pr.service, self.revealed.contains(&a.id), pr.synced), &m);
             if let Some((pos, true)) = pointer
                 && r.contains(pos)
                 && list.contains(pos)
@@ -600,14 +635,15 @@ fn icon_path(a: &Achievement) -> Option<&str> {
 }
 
 /// One achievement in `r`: picture, name and description, and on the right when it was
-/// unlocked (or "Locked") over how rare it is. Locked ones are dimmer.
+/// unlocked (or "Locked", when the progress is known) over how rare it is. Locked ones are
+/// dimmer.
 fn paint_row(
     p: &egui::Painter,
     r: Rect,
     look: &Look,
     images: &mut ImageCache,
     a: &Achievement,
-    (service, revealed): (Service, bool),
+    (service, revealed, synced): (Service, bool, bool),
     m: &RowMetrics,
 ) {
     let locked = a.unlocked_at.is_none();
@@ -623,13 +659,17 @@ fn paint_row(
         }
     }
     let right_w = 0.2 * look.sw;
-    let when = p.layout_no_wrap(unlocked_line(a), look.medium(0.02), if locked { look.dim } else { look.text });
+    let when = unlocked_line(a, synced);
+    let when = (!when.is_empty()).then(|| p.layout_no_wrap(when, look.medium(0.02), look.dim));
     let detail = detail_line(a, service, revealed);
     let detail = (!detail.is_empty()).then(|| layout_line(p, &detail, look.font(0.017), look.dim, right_w));
     let rx = r.right() - m.pad;
-    let rh = when.size().y + detail.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let when_h = when.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
+    let rh = when_h + detail.as_ref().map_or(0.0, |g| g.size().y);
     let mut ry = r.center().y - rh / 2.0;
-    p.galley(pos2(rx - when.size().x, ry), when, look.dim);
+    if let Some(g) = when {
+        p.galley(pos2(rx - g.size().x, ry), g, look.dim);
+    }
     ry += rh - detail.as_ref().map_or(0.0, |g| g.size().y);
     if let Some(g) = detail {
         p.galley(pos2(rx - g.size().x, ry), g, look.dim);
@@ -782,14 +822,21 @@ mod tests {
         // Unlocked, it shows (and sorts by) its real name.
         l[5].unlocked_at = Some(1);
         assert_eq!(rows(&l, Filter::All, Order::Name)[0], 5);
+        // Numbers by their value.
+        let n: Vec<Achievement> = ["Level 10", "level 9", "Level 100", "Level 9b"]
+            .into_iter()
+            .map(|name| a(name, Some(1), None, false))
+            .collect();
+        assert_eq!(names(&n, &rows(&n, Filter::All, Order::Name)), ["level 9", "Level 9b", "Level 10", "Level 100"]);
     }
 
     #[test]
     fn right_hand_lines() {
-        assert_eq!(unlocked_line(&a("x", None, None, false)), "Locked");
-        assert_eq!(unlocked_line(&a("x", Some(0), None, false)), "Unlocked");
+        assert_eq!(unlocked_line(&a("x", None, None, false), true), "Locked");
+        assert_eq!(unlocked_line(&a("x", None, None, false), false), "", "progress not known");
+        assert_eq!(unlocked_line(&a("x", Some(0), None, false), true), "Unlocked");
         // 1 March 2024, 12:00 UTC.
-        assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false)), "Unlocked 1 Mar 2024");
+        assert_eq!(unlocked_line(&a("x", Some(1_709_294_400), None, false), true), "Unlocked 1 Mar 2024");
         let mut hc = a("x", Some(5), Some(0.4), false);
         hc.hardcore = true;
         assert_eq!(detail_line(&hc, Service::RetroAchievements, false), "Hardcore · Under 1% of players");
@@ -841,6 +888,38 @@ mod tests {
         l.nav(Nav::JumpDown);
         assert_eq!(l.sel, 2, "a page down stops at the end");
         assert!(!l.nav(Nav::Back), "B closes");
+    }
+
+    #[test]
+    fn home_and_end_go_to_the_first_and_last_row() {
+        let list: Vec<Achievement> = (1..=40).map(|i| a(&format!("A{i}"), None, None, false)).collect();
+        let mut l = open(list);
+        l.page = 6;
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 6, "RT: a page");
+        l.hold_ends((false, true));
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 39, "End: the last row");
+        l.hold_ends((true, false));
+        l.nav(Nav::JumpUp);
+        assert_eq!(l.sel, 0, "Home: the first row");
+        l.hold_ends((false, false));
+        l.nav(Nav::JumpDown);
+        assert_eq!(l.sel, 6);
+    }
+
+    #[test]
+    fn unknown_progress_claims_nothing_is_locked() {
+        let list: Vec<Achievement> = sample().into_iter().map(|x| Achievement { unlocked_at: None, ..x }).collect();
+        let mut l = open(list);
+        let p = Progress { synced: false, unlocked: 0, ..(**l.progress.as_ref().unwrap()).clone() };
+        l.update(Some(&State::Ready(Arc::new(p))));
+        assert_eq!(l.rows.len(), 5, "All lists every one");
+        for f in [Filter::Unlocked, Filter::Locked] {
+            l.set_filter(f);
+            assert!(l.rows.is_empty(), "{f:?}");
+            assert_eq!(l.empty_text(), "Your progress isn't known yet");
+        }
     }
 
     #[test]
@@ -898,6 +977,13 @@ mod tests {
         let blank = Achievement { secret: None, ..h.clone() };
         assert!(!can_reveal(&blank));
         assert_eq!(row_text(&blank, true).0, "Hidden achievement");
+    }
+
+    #[test]
+    fn the_help_bar_names_the_filter_and_page_buttons() {
+        let h = open(sample()).hints();
+        assert!(h.contains(&Hint::pair(Button::LB, Button::RB, "Filter")), "{h:?}");
+        assert_eq!(h.last(), Some(&Hint::pair(Button::LT, Button::RT, "Page")), "paging goes first on a narrow bar");
     }
 
     #[test]

@@ -1041,6 +1041,65 @@ fn stopping_lets_an_emulator_save_its_settings() {
     }
 }
 
+/// Starts `script` (with `$LOG` set to a file in `dir`) as game `id`, waits for `ready` lines
+/// in that log and in `wait_for`, stops it and returns how long the stop took and the log.
+fn stop_game_script(l: &mut Launcher, dir: &Path, id: GameId, script: &str, wait_for: &[&Path]) -> (Duration, String) {
+    let log = dir.join(format!("game-{id}.txt"));
+    let script = format!("LOG='{}'\n{script}", log.display());
+    l.launch_resolved(id, "Game", &sh(&script, ResolvedKind::Process)).unwrap();
+    let t0 = Instant::now();
+    for f in std::iter::once(log.as_path()).chain(wait_for.iter().copied()) {
+        while !std::fs::read_to_string(f).is_ok_and(|t| t.starts_with("ready")) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "{} didn't start", f.display());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    l.stop();
+    let (evs, took) = wait_exit(l, id, Duration::from_secs(10));
+    assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Failed { .. })), "{evs:?}");
+    (took, std::fs::read_to_string(&log).unwrap())
+}
+
+#[test]
+fn a_game_whose_helper_ignores_the_stop_is_still_asked_to_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    // The game saves when asked to quit; its helper ignores SIGTERM, so the game always runs
+    // something and is never a process that runs nothing itself.
+    let script = "trap '' TERM; sleep 30 & c=$!\n\
+                  trap 'echo asked >> \"$LOG\"; t=1' TERM\n\
+                  echo ready >> \"$LOG\"\n\
+                  while [ -z \"$t\" ] && kill -0 $c; do wait $c; done\n\
+                  echo saved >> \"$LOG\"; kill -KILL $c";
+    let (took, text) = stop_game_script(&mut l, dir.path(), 40, script, &[]);
+    assert_eq!(text, "ready\nasked\nsaved\n");
+    assert!(took < Duration::from_secs(5), "asked only by the kill at 6 s: {took:?}");
+}
+
+#[test]
+fn a_game_that_keeps_restarting_a_helper_is_still_asked_to_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    // The helper (the stub emulator) quits when asked and the game starts it again at once,
+    // like a browser engine's helper processes.
+    let helper_log = dir.path().join("helper.txt");
+    let helper = format!(
+        "env LODESTAR_TEST_EMULATOR_LOG='{}' '{}' --exact launch::tests::emulator_stub --test-threads=1 >/dev/null",
+        helper_log.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let script = format!(
+        "trap 'echo asked >> \"$LOG\"; t=1' TERM\n\
+         {helper} & c=$!\n\
+         echo ready >> \"$LOG\"\n\
+         while :; do wait $c; [ -n \"$t\" ] && break; {helper} & c=$!; done\n\
+         kill $c 2>/dev/null; echo saved >> \"$LOG\""
+    );
+    let (took, text) = stop_game_script(&mut l, dir.path(), 41, &script, &[&helper_log]);
+    assert_eq!(text, "ready\nasked\nsaved\n");
+    assert!(took < Duration::from_secs(5), "asked only by the kill at 6 s: {took:?}");
+}
+
 #[test]
 fn second_stop_kills_a_game_that_ignores_sigterm() {
     let dir = tempfile::tempdir().unwrap();
@@ -1287,6 +1346,31 @@ fn steam_url_gets_the_steam_note() {
         assert!(r.notes.iter().any(|n| n.contains("Steam client")), "{:?}", r.notes);
         assert!(r.steam_string.as_deref().is_some_and(|s| s.ends_with("%command%")), "{:?}", r.steam_string);
     }
+}
+
+/// What Settings → Games says under "Applies to" for the Steam and Heroic libraries.
+#[test]
+fn steam_and_heroic_library_options_reach_only_what_settings_says() {
+    use crate::game_options::GameOptions;
+    let mut env = opt_env();
+    let mango = GameOptions { mangohud: on(), ..Default::default() };
+    env.by_source.insert("steam".into(), mango.clone());
+    env.by_source.insert("heroic".into(), mango);
+    // Steam: only into the line to paste into Steam.
+    let mut s = game(Some(LaunchSpec::Steam { appid: 570 }), None);
+    s.source = Source::Steam;
+    let r = rf(&s, &env);
+    assert!(r.env.is_empty() && r.program == "steam", "{r:?}");
+    assert!(r.steam_string.as_deref().is_some_and(|t| t.contains("mangohud")), "{:?}", r.steam_string);
+    // Heroic: nothing, unless the game's command was replaced.
+    let mut h = game(Some(LaunchSpec::Url("heroic://launch?appName=abc&runner=legendary".into())), None);
+    h.source = Source::Heroic;
+    let r = rf(&h, &env);
+    assert!(r.env.is_empty() && r.steam_string.is_none(), "{r:?}");
+    assert!(r.notes.iter().any(|n| n.contains("Heroic")), "{:?}", r.notes);
+    h.launch_override = Some(LaunchOverride { command: Some("/opt/game/run".into()), ..Default::default() });
+    let r = rf(&h, &env);
+    assert!(r.program == "mangohud" || r.env.iter().any(|(k, _)| k == "MANGOHUD"), "{r:?}");
 }
 
 #[test]

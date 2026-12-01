@@ -169,18 +169,21 @@ fn action_label(a: &GameAction) -> String {
     }
 }
 
-/// The profiles "Choose when playing" offers for an emulator action: (emulator id, profile id,
-/// profile name) of its emulator (automatic = the one Play would use) for the game's console
-/// that can start this kind of game ([`super::registry::opens_kind`]: an installed PS Vita
-/// game only with Vita3K's "Installed game", a .vpk only with its Default).
-pub fn action_profiles(reg: &Registry, g: &Game, a: &GameAction) -> Vec<(String, String, String)> {
+/// (emulator id, profile id, profile name) of one profile "Choose when playing" offers.
+pub type ProfileLine = (String, String, String);
+
+/// The profiles "Choose when playing" offers for an emulator action starting `rom`: those of its
+/// emulator (automatic = the one Play would use) for the game's console that can start this
+/// kind of game ([`super::registry::opens_kind`]: an installed PS Vita game only with Vita3K's
+/// "Installed game", a .vpk only with its Default).
+pub fn action_profiles(reg: &Registry, g: &Game, a: &GameAction, rom: &Path) -> Vec<ProfileLine> {
     let Some(e) = g.emu.as_ref() else { return vec![] };
     let mut plain = a.clone();
     plain.choose_profile = false;
     let Ok((emu, _)) = super::registry::action_choice(reg, g, &plain) else { return vec![] };
     super::detect::profiles(&emu, &reg.config)
         .into_iter()
-        .filter(|p| p.supports(&e.platform) && super::registry::opens_kind(p, &e.platform, &e.rom))
+        .filter(|p| p.supports(&e.platform) && super::registry::opens_kind(p, &e.platform, rom))
         .map(|p| (emu.id.clone(), p.id, p.name))
         .collect()
 }
@@ -197,6 +200,7 @@ pub fn playable(g: &Game) -> Vec<Rom> {
 /// action is one line).
 pub fn entries(reg: Option<&Registry>, g: &Game) -> Vec<Entry> {
     let roms = playable(g);
+    let all = list(g);
     let plays: Vec<(usize, &GameAction)> = g.edits.actions.iter().enumerate().filter(|(_, a)| a.play).collect();
     let mut out = vec![];
     if plays.is_empty() {
@@ -214,31 +218,47 @@ pub fn entries(reg: Option<&Registry>, g: &Game) -> Vec<Entry> {
     for (i, a) in plays {
         let emulator = a.kind == ActionKind::Emulator && g.emu.is_some();
         let base = action_label(a);
-        let profs: Vec<Option<(String, String, String)>> = match reg {
-            Some(reg) if emulator && a.choose_profile => {
-                let v = action_profiles(reg, g, a);
-                if v.is_empty() { vec![None] } else { v.into_iter().map(Some).collect() }
-            }
-            _ => vec![None],
-        };
         let rom_opts: Vec<Option<&Rom>> =
             if emulator && a.choose_rom && roms.len() >= 2 { roms.iter().map(Some).collect() } else { vec![None] };
-        for p in &profs {
-            for r in &rom_opts {
-                let parts: Vec<&str> =
-                    p.iter().map(|p| p.2.as_str()).chain(r.iter().map(|r| r.name.as_str())).collect();
-                let label = if parts.is_empty() { base.clone() } else { format!("{base}: {}", parts.join(" · ")) };
-                out.push(Entry {
-                    label,
-                    choice: PlayChoice {
-                        action: Some(i),
-                        action_name: a.name.trim().to_string(),
-                        emulator: p.as_ref().map(|p| p.0.clone()),
-                        profile: p.as_ref().map(|p| p.1.clone()),
-                        rom: r.map(|r| r.key.clone()),
-                    },
-                });
+        // (profile, ROM) of each line. With "Choose when playing", each ROM line offers the
+        // profiles that start that ROM: its own, else the one the action is set to, else the default.
+        let mut lines: Vec<(Option<ProfileLine>, Option<&Rom>)> = vec![];
+        match reg {
+            Some(reg) if emulator && a.choose_profile => {
+                let pinned = a.rom.as_deref().and_then(|k| all.iter().find(|r| r.key.trim() == k.trim()));
+                let starts = |r: Option<&Rom>| r.or(pinned).or(all.first()).map(|r| r.path.clone()).unwrap_or_default();
+                let per_rom: Vec<Vec<ProfileLine>> =
+                    rom_opts.iter().map(|r| action_profiles(reg, g, a, &starts(*r))).collect();
+                let mut order: Vec<&ProfileLine> = vec![];
+                for p in per_rom.iter().flatten() {
+                    if !order.contains(&p) {
+                        order.push(p);
+                    }
+                }
+                for p in order {
+                    for (r, _) in rom_opts.iter().zip(&per_rom).filter(|(_, ps)| ps.contains(p)) {
+                        lines.push((Some(p.clone()), *r));
+                    }
+                }
+                for (r, _) in rom_opts.iter().zip(&per_rom).filter(|(_, ps)| ps.is_empty()) {
+                    lines.push((None, *r));
+                }
             }
+            _ => lines.extend(rom_opts.iter().map(|r| (None, *r))),
+        }
+        for (p, r) in &lines {
+            let parts: Vec<&str> = p.iter().map(|p| p.2.as_str()).chain(r.iter().map(|r| r.name.as_str())).collect();
+            let label = if parts.is_empty() { base.clone() } else { format!("{base}: {}", parts.join(" · ")) };
+            out.push(Entry {
+                label,
+                choice: PlayChoice {
+                    action: Some(i),
+                    action_name: a.name.trim().to_string(),
+                    emulator: p.as_ref().map(|p| p.0.clone()),
+                    profile: p.as_ref().map(|p| p.1.clone()),
+                    rom: r.map(|r| r.key.clone()),
+                },
+            });
         }
     }
     if out.len() < 2 { vec![] } else { out }

@@ -12,6 +12,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hint {
     pub button: Button,
+    /// A second button doing the same in the other direction, shown right after the first
+    /// ("LB RB Filter").
+    pub and: Option<Button>,
     pub label: String,
     /// The only way out of where the user is (B back to the in-game menu): shown even by a
     /// theme help bar that lists only some buttons and not this one.
@@ -20,7 +23,12 @@ pub struct Hint {
 
 impl Hint {
     pub fn new(button: Button, label: impl Into<String>) -> Hint {
-        Hint { button, label: label.into(), always: false }
+        Hint { button, and: None, label: label.into(), always: false }
+    }
+
+    /// Two buttons for one label (LB / RB, the one going back and the one going on).
+    pub fn pair(button: Button, and: Button, label: impl Into<String>) -> Hint {
+        Hint { and: Some(and), ..Hint::new(button, label) }
     }
 
     /// This hint must show whatever buttons a theme's help bars list (`always`).
@@ -217,6 +225,16 @@ fn glyph_w(prompts: Prompts, b: Button, glyph_h: f32) -> f32 {
     if prompts.face(b).round { glyph_h } else { glyph_h * 1.5 }
 }
 
+/// Space between the two glyphs of a pair.
+fn pair_gap(glyph_h: f32) -> f32 {
+    glyph_h * 0.2
+}
+
+/// Slot a hint's glyphs take: its button's, and its second one's after a small gap.
+fn glyphs_w(prompts: Prompts, h: &Hint, glyph_h: f32) -> f32 {
+    glyph_w(prompts, h.button, glyph_h) + h.and.map_or(0.0, |b| pair_gap(glyph_h) + glyph_w(prompts, b, glyph_h))
+}
+
 /// Width `paint_hints` needs for `hints` at `px`.
 pub fn hints_width(painter: &Painter, hints: &[Hint], prompts: Prompts, family: FontFamily, px: f32) -> f32 {
     hints_width_with(painter, hints, prompts, family, px, HintMetrics::standard(px))
@@ -239,7 +257,7 @@ pub fn hints_width_with(
         .iter()
         .map(|h| {
             let g = painter.layout_no_wrap(h.label.clone(), FontId::new(px, family.clone()), Color32::WHITE);
-            glyph_w(prompts, h.button, glyph_h) + gap + g.size().x
+            glyphs_w(prompts, h, glyph_h) + gap + g.size().x
         })
         .sum::<f32>()
         + spacing * (hints.len() - 1) as f32
@@ -284,7 +302,7 @@ pub fn paint_hints_shadow(
     let galleys: Vec<Arc<Galley>> =
         hints.iter().map(|h| painter.layout_no_wrap(h.label.clone(), FontId::new(px, family.clone()), text)).collect();
     let total: f32 =
-        hints.iter().zip(&galleys).map(|(h, g)| glyph_w(prompts, h.button, glyph_h) + gap + g.size().x).sum::<f32>()
+        hints.iter().zip(&galleys).map(|(h, g)| glyphs_w(prompts, h, glyph_h) + gap + g.size().x).sum::<f32>()
             + spacing * (hints.len().saturating_sub(1)) as f32;
     let mut x = match align {
         Align::Left => rect.left(),
@@ -293,18 +311,16 @@ pub fn paint_hints_shadow(
     };
     let cy = rect.center().y;
     for (h, g) in hints.iter().zip(galleys) {
-        let w = glyph_w(prompts, h.button, glyph_h);
-        let drawn = button_glyph(
-            painter,
-            pos2(x + w / 2.0, cy),
-            glyph_h,
-            h.button,
-            prompts,
-            icon_fill,
-            icon_text,
-            family.clone(),
-        );
-        x += drawn.max(w) + gap;
+        for (i, b) in std::iter::once(h.button).chain(h.and).enumerate() {
+            if i > 0 {
+                x += pair_gap(glyph_h);
+            }
+            let w = glyph_w(prompts, b, glyph_h);
+            let drawn =
+                button_glyph(painter, pos2(x + w / 2.0, cy), glyph_h, b, prompts, icon_fill, icon_text, family.clone());
+            x += drawn.max(w);
+        }
+        x += gap;
         let p = pos2(x, cy - g.size().y / 2.0);
         match shadow {
             Some(sh) => super::paint_galley(painter, p, &g, text, Some(sh), 0.0),
@@ -337,6 +353,16 @@ mod tests {
         assert_eq!(fit_hints(0, 10.0, 1.0, w), (0, 10.0));
         assert_eq!(button_named(" Start "), Some(Button::Start));
         assert_eq!(button_named("up/down"), None);
+    }
+
+    #[test]
+    fn a_pair_takes_both_glyphs() {
+        let ps = Prompts::new(ButtonStyle::PlayStation, false);
+        assert_eq!(ps.face(Button::LT).mark, Mark::Text("L2"));
+        assert_eq!(ButtonStyle::Nintendo.face(Button::RT).mark, Mark::Text("ZR"));
+        let one = glyphs_w(ps, &Hint::new(Button::LB, "Filter"), 10.0);
+        let two = glyphs_w(ps, &Hint::pair(Button::LB, Button::RB, "Filter"), 10.0);
+        assert_eq!((one, two), (15.0, 15.0 + pair_gap(10.0) + 15.0));
     }
 
     #[test]

@@ -32,9 +32,10 @@
 //! * Other Wayland compositors: nothing to do before; the first frame minimises it.
 //!
 //! CONTRACT: `platform(wayland, compositor) -> Platform` (pure); `hide(ctx, p)` / `show(ctx, p)`
-//! / `watch_shown(ctx, p) -> Shown` / `activate_pids` never block the caller (KWin / X11 / tool calls run on a short-lived
-//! thread), except `show` undoing `start_out_of_sight` on X11 (one quick X round trip, which
-//! must be done before the window maps). `out_of_sight()`: whether that is still to undo.
+//! / `watch_shown(ctx, p) -> Shown` / `activate_pids` never block the caller (KWin / X11 / tool
+//! calls run on a short-lived thread), except `show` undoing `start_out_of_sight` on X11 (one
+//! quick X round trip, which must be done before the window maps). `out_of_sight()`: whether
+//! that is still to undo.
 
 use crate::launch::winhide_wayland::{self, Compositor};
 use std::sync::Arc;

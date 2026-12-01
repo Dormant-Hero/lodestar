@@ -212,36 +212,7 @@ fn newest_runner(caps: &Caps, prefix: &str) -> Option<PathBuf> {
     } else {
         candidates
     };
-    pool.into_iter().max_by(|a, b| natural_cmp(&name(a), &name(b)).then_with(|| a.cmp(b))).cloned()
-}
-
-/// Compare strings with digit runs as numbers ("GE-Proton10-9" < "GE-Proton10-26").
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    fn chunks(s: &str) -> Vec<(bool, String)> {
-        let mut out: Vec<(bool, String)> = vec![];
-        for c in s.chars() {
-            let d = c.is_ascii_digit();
-            match out.last_mut() {
-                Some((ld, t)) if *ld == d => t.push(c),
-                _ => out.push((d, c.to_string())),
-            }
-        }
-        out
-    }
-    let (ca, cb) = (chunks(a), chunks(b));
-    for (x, y) in ca.iter().zip(cb.iter()) {
-        let o = match (x.0, y.0) {
-            (true, true) => {
-                let (xa, ya) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
-                xa.len().cmp(&ya.len()).then_with(|| xa.cmp(ya))
-            }
-            _ => x.1.cmp(&y.1),
-        };
-        if o != std::cmp::Ordering::Equal {
-            return o;
-        }
-    }
-    ca.len().cmp(&cb.len())
+    pool.into_iter().max_by(|a, b| crate::model::natural_cmp(&name(a), &name(b)).then_with(|| a.cmp(b))).cloned()
 }
 
 /// Apply the effective options to one launch (spec §2, §3).
