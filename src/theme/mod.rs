@@ -20,8 +20,9 @@ pub use model::*;
 
 use paths::ThemeFolder;
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A theme folder name from a theme's name: lower-case, `[a-z0-9-_]`, no leading dot; never empty.
 pub fn sanitize_key(name: &str) -> String {
@@ -119,11 +120,20 @@ pub struct ThemeManager {
     unreadable: Vec<folders::Unreadable>,
     /// The identity record was damaged and has been rebuilt (Add-ons says so once).
     pub identities_rebuilt: bool,
+    /// Keys of listed themes whose last load failed (a broken theme.toml), so the pickers
+    /// can show the theme drawn in their place. A later load that works takes one off.
+    failed: Mutex<HashSet<String>>,
 }
 
 impl ThemeManager {
     pub fn new(themes_dir: PathBuf) -> ThemeManager {
-        let mut m = ThemeManager { themes_dir, infos: vec![], unreadable: vec![], identities_rebuilt: false };
+        let mut m = ThemeManager {
+            themes_dir,
+            infos: vec![],
+            unreadable: vec![],
+            identities_rebuilt: false,
+            failed: Mutex::default(),
+        };
         m.refresh();
         m
     }
@@ -225,6 +235,21 @@ impl ThemeManager {
             .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)))
     }
 
+    /// Listed theme `key` couldn't be loaded the last time it was tried.
+    pub fn failed_to_load(&self, key: &str) -> bool {
+        self.failed.lock().is_ok_and(|f| f.contains(key))
+    }
+
+    fn note_load(&self, key: &str, ok: bool) {
+        if let Ok(mut f) = self.failed.lock() {
+            if ok {
+                f.remove(key);
+            } else {
+                f.insert(key.to_string());
+            }
+        }
+    }
+
     /// Load a theme by key. Never fails: unknown/broken themes fall back to the default built-in.
     pub fn load(&self, key: &str) -> Arc<Theme> {
         self.load_checked(key).0
@@ -260,11 +285,13 @@ impl ThemeManager {
                 Some(dir) => {
                     match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
                         Ok((file, notes)) => {
+                            self.note_load(&info.key, true);
                             log_notes(&info.key, &file, &notes);
                             let folder = ThemeFolder::open(dir.clone());
                             return (Arc::new(Theme::new(info.key.clone(), file, Some(folder))), None);
                         }
                         Err(e) => {
+                            self.note_load(&info.key, false);
                             log::warn!("loading theme {key}: {e:#}");
                             problem = Some(format!("Theme “{key}” couldn't be loaded"));
                         }

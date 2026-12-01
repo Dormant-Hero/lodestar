@@ -229,11 +229,42 @@ fn a_saved_choice_names_its_theme_by_the_lists_key() {
     // Controller mode's theme menu previews by swapping the loaded theme: still Meridian.
     st.controller_theme = st.themes.load("Shelf");
     assert_eq!(st.theme_key(Part::Controller), "Meridian");
-    // A choice that names no installed theme: the one loaded in its place, as the pickers show.
+    // A choice that names no installed theme: Lodestar, which is drawn in its place.
     st.config.desktop_theme = "Gone Theme".into();
     st.desktop_theme = st.themes.load("Gone Theme");
     assert_eq!(st.theme_key(Part::Desktop), "Lodestar");
     assert_eq!(st.config.desktop_theme, "Gone Theme", "nothing is written back");
+    // Also while controller mode previews another theme.
+    st.config.controller.theme = "Gone Theme".into();
+    st.controller_theme = st.themes.load("Shelf");
+    assert_eq!(st.theme_key(Part::Controller), "Lodestar");
+}
+
+/// A saved theme that is listed but fails to load shows Lodestar as chosen, as a missing one
+/// does, since Lodestar is drawn in its place. It is still the theme set: removing it switches
+/// away from it, and once it loads again it is chosen again.
+#[test]
+fn a_saved_theme_that_fails_to_load_shows_the_theme_drawn_instead() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let theme = st.themes.themes_dir().join("mine");
+    std::fs::create_dir_all(&theme).unwrap();
+    std::fs::write(theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n").unwrap();
+    st.themes.refresh();
+    std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+    st.config.desktop_theme = "MINE".into();
+    st.desktop_theme = st.themes.load("MINE");
+    assert_eq!(st.desktop_theme.key, "Lodestar");
+    assert_eq!(st.theme_key(Part::Desktop), "Lodestar");
+    assert!(st.uses_theme("mine"));
+    std::fs::write(theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n").unwrap();
+    st.reload_theme("mine");
+    assert_eq!((st.desktop_theme.key.as_str(), st.theme_key(Part::Desktop)), ("mine", "mine"));
+    std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+    st.desktop_theme = st.themes.load("mine");
+    assert_eq!(st.theme_key(Part::Desktop), "Lodestar");
+    st.leave_theme("mine");
+    assert_eq!(st.config.desktop_theme, "Lodestar");
 }
 
 /// A theme that goes is left first by each mode set to it, also under another spelling.

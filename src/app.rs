@@ -628,30 +628,40 @@ impl AppState {
         self.save_config();
     }
 
-    /// The key of the theme `part`'s mode is set to, as the theme list knows it: the saved
-    /// choice, also when it was saved under a theme's older name or in other case ("Playnite
-    /// Classic", "meridian"). While it names no installed theme, the theme loaded in its place.
-    /// Never the theme a live preview shows.
+    /// The key of the theme `part`'s mode shows, as the theme list knows it (the pickers mark
+    /// it chosen): the saved choice, also when it was saved under a theme's older name or in
+    /// other case ("Playnite Classic", "meridian"). While that names no installed theme, or
+    /// one that fails to load, Lodestar's own theme, which is drawn in its place. Never the
+    /// theme a live preview shows.
     pub fn theme_key(&self, part: Part) -> &str {
-        let (saved, loaded) = match part {
-            Part::Desktop => (&self.config.desktop_theme, &self.desktop_theme.key),
-            Part::Controller => (&self.config.controller.theme, &self.controller_theme.key),
+        match self.set_to(part) {
+            Some(key) if !self.themes.failed_to_load(key) => key,
+            _ => crate::theme::builtin::SOURCES[0].0,
+        }
+    }
+
+    /// The listed theme `part`'s mode is set to, also when it fails to load (None: the saved
+    /// choice names no installed theme). Removing, deleting and reloading a theme go by this.
+    fn set_to(&self, part: Part) -> Option<&str> {
+        let saved = match part {
+            Part::Desktop => &self.config.desktop_theme,
+            Part::Controller => &self.config.controller.theme,
         };
-        self.themes.find(saved).map_or(loaded, |i| &i.key)
+        self.themes.find(saved).map(|i| i.key.as_str())
     }
 
     /// Whether either mode is set to theme `key`.
     pub fn uses_theme(&self, key: &str) -> bool {
-        [Part::Desktop, Part::Controller].into_iter().any(|p| self.theme_key(p) == key)
+        [Part::Desktop, Part::Controller].into_iter().any(|p| self.set_to(p) == Some(key))
     }
 
     /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
     /// nothing is left pointing at a folder that is gone.
     pub fn leave_theme(&mut self, key: &str) {
-        if self.theme_key(Part::Desktop) == key {
+        if self.set_to(Part::Desktop) == Some(key) {
             self.set_desktop_theme("Lodestar");
         }
-        if self.theme_key(Part::Controller) == key {
+        if self.set_to(Part::Controller) == Some(key) {
             self.set_controller_theme("Lodestar");
         }
     }
@@ -659,10 +669,10 @@ impl AppState {
     /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
     /// loads it again, so the change shows at once.
     pub fn reload_theme(&mut self, key: &str) {
-        if self.theme_key(Part::Desktop) == key {
+        if self.set_to(Part::Desktop) == Some(key) {
             self.set_desktop_theme(key);
         }
-        if self.theme_key(Part::Controller) == key {
+        if self.set_to(Part::Controller) == Some(key) {
             self.set_controller_theme(key);
         }
     }
