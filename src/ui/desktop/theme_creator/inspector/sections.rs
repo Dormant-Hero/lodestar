@@ -37,7 +37,9 @@ fn open_at(path: &str) -> Option<Open> {
     let title = if row.path == path { row.label.to_string() } else { name.to_string() };
     match (row.widget, row.path == path) {
         (Widget::Table(rows), true) => Some(Open { rows, at: path.to_string(), title }),
-        (Widget::Map(entry), false) => Some(Open { rows: entry.table()?, at: path.to_string(), title }),
+        (Widget::Map(entry), false) if name != row.path => {
+            Some(Open { rows: entry.table()?, at: path.to_string(), title })
+        }
         (_, true) => Some(Open { rows: std::slice::from_ref(row), at: String::new(), title }),
         _ => None,
     }
@@ -107,12 +109,15 @@ fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
                 0 => continue,
                 n => format!("{n} found"),
             },
-            (_, Some(t)) => {
+            (_, t) => {
                 let base = table_at(defaults(), &open.at);
-                let set = open.rows.iter().filter(|r| t.get(r.path) != base.and_then(|b| b.get(r.path))).count();
+                let set = open
+                    .rows
+                    .iter()
+                    .filter(|r| t.and_then(|t| t.get(r.path)) != base.and_then(|b| b.get(r.path)))
+                    .count();
                 format!("{set} set")
             }
-            _ => String::new(),
         };
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(format!("▸ {}", row.label)).small()).on_hover_text(row.help).clicked() {
@@ -126,7 +131,10 @@ fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
 /// One section open: back to where it was opened from, then its rows.
 fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
     let Some(doc) = d.doc.as_ref() else { return };
-    let up = path.rsplit_once('.').map(|(up, _)| up.to_string()).filter(|up| open_at(up).is_some());
+    let mut up = path.rsplit_once('.').map(|(up, _)| up.to_string());
+    while let Some(u) = up.clone().filter(|u| open_at(u).is_none()) {
+        up = u.rsplit_once('.').map(|(up, _)| up.to_string());
+    }
     let back = up.as_deref().and_then(open_at).map_or("The theme's own settings".to_string(), |o| o.title);
     if ui.button(format!("◀ {back}")).clicked() {
         d.insp.section = up;

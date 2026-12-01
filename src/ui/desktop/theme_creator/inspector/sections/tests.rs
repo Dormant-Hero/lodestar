@@ -248,3 +248,12 @@ fn ten_thousand_palette_names_draw_two_hundred_rows() {
     assert_eq!(names, super::super::kept::SHOWN);
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
 }
+
+#[test]
+fn a_control_of_the_desktop_window_goes_back_to_the_window_and_a_section_left_alone_counts_none() {
+    assert!(open_at("desktop.controls").is_none(), "the list of controls is a row of the window");
+    assert_eq!(open_at("desktop.controls.button").map(|o| o.at), Some("desktop.controls.button".to_string()));
+    let doc = doc();
+    assert!(table_of(&ThemeFile::default()).get("desktop").is_none_or(Value::is_table));
+    assert!(drawn(&doc, "desktop").iter().any(|k| k == "window_radius"));
+}
