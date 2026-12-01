@@ -495,3 +495,34 @@ fn a_wheel_turn_over_the_settings_scrolls_them_all_at_once() {
     assert_eq!(turn(egui::pos2(200.0, 300.0)), (Some(-200.0), egui::Vec2::ZERO), "all of it, in this frame");
     assert_eq!(turn(egui::pos2(20.0, 300.0)).0, None, "a turn over the preview is the preview's");
 }
+
+#[test]
+fn show_scrolls_to_the_problem_before_the_next_click_can_land() {
+    let mut d = creator(LAYERED, Layer::Base);
+    let pal = Pal::from_palette(&Palette::default());
+    let ctx = egui::Context::default();
+    let frame = |d: &mut CreatorDlg, events: Vec<egui::Event>| {
+        let mut discards = false;
+        let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            problem_foot(ui, d, 1, "opacity", &pal);
+            discards |= ui.ctx().will_discard();
+        });
+        let show = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Show" => Some(t.pos + egui::vec2(6.0, 6.0)),
+            _ => None,
+        });
+        (show, discards)
+    };
+    let (show, _) = frame(&mut d, vec![]);
+    let at = show.expect("the foot's Show");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&mut d, vec![egui::Event::PointerMoved(at), button(true)]);
+    let (_, discards) = frame(&mut d, vec![button(false)]);
+    assert_eq!(d.insp.reveal.as_deref(), Some("opacity"));
+    assert!(discards, "the panel is laid out again at once, scrolled to the row");
+}

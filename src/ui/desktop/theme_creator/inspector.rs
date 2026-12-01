@@ -199,6 +199,7 @@ fn problem_foot(ui: &mut Ui, d: &mut CreatorDlg, n: usize, first: &str, pal: &Pa
     let show = RichText::new("Show").size(12.0).color(pal.danger).underline();
     if ui.add(egui::Label::new(show).sense(egui::Sense::click())).clicked() {
         d.insp.reveal = Some(first.to_string());
+        ui.ctx().request_discard("scroll to the problem before the next click");
     }
 }
 
