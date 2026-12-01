@@ -1311,3 +1311,22 @@ fn a_rom_folder_outside_home_is_given_to_steams_runtime() {
     };
     assert!(!env.iter().any(|(k, _)| k == "PRESSURE_VESSEL_FILESYSTEMS_RW"));
 }
+
+/// Settings names an emulator's own folders from what the last scan remembered, read when the
+/// emulators are looked for: a start without a scan still shows them.
+#[test]
+fn labels_of_remembered_folders_are_known_without_a_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let folder = home.join("Applications/rpcs3-labels-test.AppImage.home/.config/rpcs3/dev_hdd0/game");
+    let label = "RPCS3's installed games (rpcs3-labels-test.AppImage)";
+    let remembered = serde_json::json!({ "version": 1, "roots": [
+        { "path": folder, "id": "auto-labels-test", "auto": true, "games": 1, "in_emulator": true, "label": label }
+    ]});
+    write_file(&tmp.path().join("data/emulation/roots.json"), remembered.to_string());
+    let mut ctx = crate::scan::desktop::test_support::ctx(&home);
+    ctx.data_dir = tmp.path().join("data");
+    assert_eq!(root_label(&folder), None);
+    note_remembered_roots(&ctx);
+    assert_eq!(root_label(&folder).as_deref(), Some(label));
+}
