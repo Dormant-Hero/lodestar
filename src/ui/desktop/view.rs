@@ -6,9 +6,9 @@ use super::*;
 impl DesktopUi {
     pub(super) fn sync_filter(&mut self, st: &AppState) {
         let d = &st.config.desktop;
+        let installed_only = d.preset == QuickPreset::Installed && self.preset_overridden(d.preset).is_none();
         let f = &mut self.filter;
-        // "Not installed" in the sidebar wins over the Installed preset.
-        f.installed_only = d.preset == QuickPreset::Installed && !self.lib_sel.not_installed();
+        f.installed_only = installed_only;
         f.favorites_only = d.preset == QuickPreset::Favorites;
         if self.groups.by != d.group_by || self.groups.collapsed != d.collapsed_groups {
             self.groups.by = d.group_by;
@@ -61,6 +61,23 @@ impl DesktopUi {
             && self.src_sel.is_empty()
             && self.filter.tags.is_empty()
             && self.facet_sel.iter().all(Vec::is_empty)
+    }
+
+    /// Why the top bar's Show: preset `p` has no effect, if it hasn't: "Not installed" in the
+    /// sidebar wins over Show: Installed.
+    pub(crate) fn preset_overridden(&self, p: QuickPreset) -> Option<&'static str> {
+        (p == QuickPreset::Installed && self.lib_sel.not_installed()).then_some(
+            "The sidebar is showing games that aren't installed, and the sidebar wins. \
+             Pick another sidebar entry to show installed games.",
+        )
+    }
+
+    /// The Show: drop-down's text, saying so when the sidebar overrides the preset.
+    pub(crate) fn preset_text(&self, p: QuickPreset) -> String {
+        match self.preset_overridden(p) {
+            Some(_) => format!("Show: {} (overridden)", p.label()),
+            None => format!("Show: {}", p.label()),
+        }
     }
 
     /// The name of the collection shown, if one is.

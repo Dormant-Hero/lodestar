@@ -902,3 +902,22 @@ fn a_collection_is_a_place_not_a_filter() {
     ui.refresh_view_for(&st.library);
     assert_eq!(ui.view.len(), 10, "the whole collection again");
 }
+
+/// The sidebar's Not installed wins over the top bar's Show: Installed, and the Show: menu says
+/// so instead of claiming to show installed games.
+#[test]
+fn the_show_menu_says_when_the_sidebar_overrides_it() {
+    use crate::config::QuickPreset;
+    let mut st = sort_lib();
+    st.config.desktop.preset = QuickPreset::Installed;
+    let mut ui = DesktopUi::new();
+    ui.sync_filter(&st);
+    assert_eq!(ui.preset_text(QuickPreset::Installed), "Show: Installed");
+    assert!(ui.filter.installed_only);
+    ui.set_lib_sel(LibSel::NotInstalled);
+    ui.sync_filter(&st);
+    assert!(!ui.filter.installed_only, "the sidebar wins");
+    assert_eq!(ui.preset_text(QuickPreset::Installed), "Show: Installed (overridden)");
+    assert!(ui.preset_overridden(QuickPreset::Installed).is_some_and(|why| why.contains("sidebar")));
+    assert_eq!(ui.preset_text(QuickPreset::Favorites), "Show: Favourites", "the others still apply");
+}

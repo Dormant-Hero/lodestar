@@ -281,22 +281,25 @@ impl DesktopUi {
             // Right to left: the last one first.
             for p in QuickPreset::ALL.into_iter().rev() {
                 let mut on = cur_preset == p;
-                if chip(ui, p.label(), &mut on, &self.pal).on_hover_text(p.tip()).clicked() {
+                let overridden = self.preset_overridden(p).filter(|_| on);
+                let label = if overridden.is_some() { format!("{} (overridden)", p.label()) } else { p.label().into() };
+                if chip(ui, &label, &mut on, &self.pal).on_hover_text(overridden.unwrap_or(p.tip())).clicked() {
                     // Clicking the active preset again goes back to All.
                     want = if cur_preset == p { QuickPreset::All } else { p };
                 }
             }
         } else if fit.chips || cur_preset != QuickPreset::All {
+            let overridden = self.preset_overridden(cur_preset);
             let r = egui::ComboBox::from_id_salt("ls_preset")
-                .selected_text(format!("Show: {}", cur_preset.label()))
-                .width(150.0)
+                .selected_text(self.preset_text(cur_preset))
+                .width(if overridden.is_some() { 220.0 } else { 150.0 })
                 .show_ui(ui, |ui| {
                     for p in QuickPreset::ALL {
                         ui.selectable_value(&mut want, p, p.label()).on_hover_text(p.tip());
                     }
                 })
                 .response
-                .on_hover_text("Quick filter");
+                .on_hover_text(overridden.unwrap_or("Quick filter"));
             if self.debug_menu.as_deref() == Some("presetmenu") {
                 self.debug_menu = None;
                 egui::Popup::open_id(ui.ctx(), r.id.with("popup"));
