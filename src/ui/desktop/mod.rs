@@ -738,18 +738,27 @@ impl DesktopUi {
                 // Offer to clear only what is set, so clearing a search keeps the filters.
                 let search = !self.filter.search.trim().is_empty();
                 let filtered = self.filtered_besides_search(&st.config.desktop);
-                let hint = match (search, filtered) {
-                    (true, false) => "Try another search, or clear it.",
-                    (false, _) => "Try clearing the filters.",
-                    (true, true) => "Try clearing the search or the filters.",
+                // Only the collection you are in narrows the games: it has none to show.
+                let empty_place = !search && !filtered && self.coll_sel.is_some();
+                let (title, hint) = match (search, filtered) {
+                    _ if empty_place => {
+                        ("No games here yet", "Pick another place in the sidebar, or show all games.")
+                    }
+                    (true, false) => ("No games match", "Try another search, or clear it."),
+                    (false, _) => ("No games match", "Try clearing the filters."),
+                    (true, true) => ("No games match", "Try clearing the search or the filters."),
                 };
-                ui.label(egui::RichText::new("No games match").size(20.0).color(pal.text));
+                ui.label(egui::RichText::new(title).size(20.0).color(pal.text));
                 ui.label(egui::RichText::new(hint).color(pal.dim));
                 ui.add_space(10.0);
                 if search && ui.button("Clear search").clicked() {
                     self.filter.search.clear();
                 }
-                if (filtered || !search) && ui.button("Clear filters").clicked() {
+                if empty_place {
+                    if ui.button("Show all games").clicked() {
+                        self.set_lib_sel(LibSel::All);
+                    }
+                } else if (filtered || !search) && ui.button("Clear filters").clicked() {
                     self.clear_filters(&mut st.config.desktop);
                 }
             }

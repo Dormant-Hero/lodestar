@@ -55,12 +55,14 @@ impl DesktopUi {
         self.facet_sel.iter_mut().for_each(Vec::clear);
     }
 
-    /// No source / tag / facet narrowing on top of the Library entry.
+    /// No collection, and no source / tag / facet narrowing on top of the Library entry.
     pub(crate) fn no_extra_filters(&self) -> bool {
-        self.coll_sel.is_none()
-            && self.src_sel.is_empty()
-            && self.filter.tags.is_empty()
-            && self.facet_sel.iter().all(Vec::is_empty)
+        self.coll_sel.is_none() && self.no_filters_on_top()
+    }
+
+    /// No source / tag / facet narrowing (the ones with chips above the games).
+    pub(crate) fn no_filters_on_top(&self) -> bool {
+        self.src_sel.is_empty() && self.filter.tags.is_empty() && self.facet_sel.iter().all(Vec::is_empty)
     }
 
     /// Why the top bar's Show: preset `p` has no effect, if it hasn't: "Not installed" in the
@@ -86,21 +88,25 @@ impl DesktopUi {
         self.counts.colls.iter().find(|c| c.0 == id).map(|c| c.1.as_str())
     }
 
-    /// Anything narrows the games besides the search: the Show: preset, the sidebar.
+    /// Anything narrows the games besides the search: the Show: preset, the sidebar. A
+    /// collection shown doesn't count: it is where you are, not a filter.
     pub(crate) fn filtered_besides_search(&self, d: &crate::config::DesktopConfig) -> bool {
         d.preset != QuickPreset::All
             || d.installed_only
             || self.filter.favorites_only
             || self.lib_sel != LibSel::All
-            || !self.no_extra_filters()
+            || !self.no_filters_on_top()
     }
 
-    /// The empty view's Clear filters: the Show: preset and the sidebar, not the search.
+    /// The empty view's Clear filters: the Show: preset and the sidebar, not the search, and
+    /// not the collection you are in (like Clear all on the chips).
     pub(crate) fn clear_filters(&mut self, d: &mut crate::config::DesktopConfig) {
         self.filter.favorites_only = false;
         d.installed_only = false;
         d.preset = QuickPreset::All;
+        let coll = self.coll_sel;
         self.set_lib_sel(LibSel::All);
+        self.coll_sel = coll;
         self.mark_config_dirty();
     }
 

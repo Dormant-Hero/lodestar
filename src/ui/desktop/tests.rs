@@ -1047,4 +1047,13 @@ fn clearing_an_empty_search_keeps_the_filters() {
     assert_eq!((d.preset, d.installed_only, ui.lib_sel), (QuickPreset::All, false, LibSel::All));
     assert_eq!(ui.filter.search, "zzz", "Clear filters leaves the search to its own button");
     assert!(!ui.filtered_besides_search(&d), "nothing left but the search");
+    // In a collection, Clear filters keeps you there, like Clear all on the chips: it is
+    // where you are, not a filter.
+    ui.coll_sel = Some(7);
+    ui.src_sel = vec![SrcKey::source(Source::Gog)];
+    d.preset = QuickPreset::Installed;
+    assert!(ui.filtered_besides_search(&d));
+    ui.clear_filters(&mut d);
+    assert_eq!((ui.coll_sel, ui.src_sel.len(), d.preset), (Some(7), 0, QuickPreset::All));
+    assert!(!ui.filtered_besides_search(&d), "the collection alone isn't a filter to clear");
 }
