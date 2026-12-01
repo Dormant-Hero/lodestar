@@ -543,33 +543,77 @@ fn a_wheel_turn_past_the_end_stops_there_and_the_settings_stay_still() {
     assert_eq!(still, turned, "a further turn at the end moves nothing");
 }
 
-#[test]
-fn show_scrolls_to_the_problem_before_the_next_click_can_land() {
-    let mut d = creator(LAYERED, Layer::Base);
-    let pal = Pal::from_palette(&Palette::default());
-    let ctx = egui::Context::default();
-    let frame = |d: &mut CreatorDlg, events: Vec<egui::Event>| {
-        let mut discards = false;
-        let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
-            problem_foot(ui, d, 1, "opacity", &pal);
-            discards |= ui.ctx().will_discard();
-        });
-        let show = out.shapes.iter().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Show" => Some(t.pos + egui::vec2(6.0, 6.0)),
-            _ => None,
-        });
-        (show, discards)
-    };
-    let (show, _) = frame(&mut d, vec![]);
-    let at = show.expect("the foot's Show");
+const UNREADABLE: &str = r##"
+[[games.elements]]
+type = "text"
+id = "title"
+text = "{game.name}"
+opacity = "half"
+style = { font_size = 0.05, color = "#ff0000" }
+"##;
+
+/// A press and a release of the main button at `at`, a frame each.
+fn click_at(at: egui::Pos2) -> [Vec<egui::Event>; 2] {
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
     };
-    frame(&mut d, vec![egui::Event::PointerMoved(at), button(true)]);
-    let (_, discards) = frame(&mut d, vec![button(false)]);
-    assert_eq!(d.insp.reveal.as_deref(), Some("opacity"));
-    assert!(discards, "the panel is laid out again at once, scrolled to the row");
+    [vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]]
+}
+
+/// Where `text` was painted, a little inside it; with `beside`, the one on the same line as
+/// that label.
+fn painted(texts: &[(String, egui::Pos2)], text: &str, beside: Option<&str>) -> egui::Pos2 {
+    let line = beside.map(|label| texts.iter().find(|(t, _)| t == label).expect("the label").1.y);
+    let at = texts.iter().find(|(t, at)| t == text && line.is_none_or(|y| (at.y - y).abs() < 8.0));
+    at.expect("the text").1 + egui::vec2(4.0, 4.0)
+}
+
+/// The panel jumps to the unreadable opacity by `jump`; the frame after, the opacity field is
+/// clicked where it is drawn once the panel has settled, and 50 typed: the opacity the theme
+/// ends up with.
+fn typed_straight_after(jump: impl Fn(&mut CreatorDlg, &mut Frames, &[(String, egui::Pos2)])) -> toml::Value {
+    let jumped = |frames: &mut Frames| {
+        let mut d = creator(UNREADABLE, Layer::Base);
+        let first_frame = frames.frame(&mut d, vec![]);
+        jump(&mut d, frames, &first_frame);
+        frames.frame(&mut d, vec![]);
+        d
+    };
+    let mut settled = Frames::new();
+    let mut d = jumped(&mut settled);
+    let texts = (0..4).map(|_| settled.frame(&mut d, vec![])).last().expect("a frame");
+    let field = painted(&texts, "100", Some("Opacity"));
+    let mut frames = Frames::new();
+    let mut d = jumped(&mut frames);
+    for events in click_at(field) {
+        frames.frame(&mut d, events);
+    }
+    frames.frame(&mut d, vec![egui::Event::Text("50".into())]);
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frames.frame(&mut d, vec![enter]);
+    first(&d).to_table().expect("a table").get("opacity").cloned().unwrap_or(toml::Value::Boolean(false))
+}
+
+#[test]
+fn a_click_straight_after_show_lands_on_the_row_it_scrolled_to() {
+    let from_check_page = typed_straight_after(|d, _, _| {
+        d.sel = Some(ElPath::top(0));
+        d.insp.reveal = Some("opacity".into());
+    });
+    assert_eq!(from_check_page, toml::Value::Float(0.5), "the Check page's Show");
+    let from_foot = typed_straight_after(|d, frames, texts| {
+        for events in click_at(painted(texts, "Show", None)) {
+            frames.frame(d, events);
+        }
+    });
+    assert_eq!(from_foot, toml::Value::Float(0.5), "the panel foot's Show");
 }

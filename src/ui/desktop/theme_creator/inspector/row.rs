@@ -353,6 +353,7 @@ fn one(
     if p.reveal == Some(key) {
         let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         ui.scroll_to_rect(rect, Some(Align::Center));
+        ui.ctx().request_discard("lay the settings out where they were scrolled to before a click");
         p.revealed = true;
     }
     if editable {
