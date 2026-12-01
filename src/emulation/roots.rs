@@ -76,6 +76,21 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{suffix}", path.display()))
 }
 
+/// `<program><suffix>` (`.home`, `.config`) when it is the install's own folder: it is there
+/// and the AppImage runtime starts the program, moving HOME / XDG_CONFIG_HOME to it. A plain
+/// program next to a leftover `<name>.home` still uses the usual folders. An AppImage found in
+/// PATH, or picked under a name without .AppImage, is a plain program by kind, so its content
+/// decides; the file is read only when such a folder is beside it.
+pub(super) fn appimage_dir(kind: &InstallKind, suffix: &str) -> Option<PathBuf> {
+    let path = match kind {
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => path,
+        InstallKind::Flatpak { .. } => return None,
+    };
+    let dir = beside(path, suffix);
+    let appimage = || matches!(kind, InstallKind::AppImage { .. }) || super::detect::is_appimage_file(path);
+    (dir.is_dir() && appimage()).then_some(dir)
+}
+
 /// The HOME / XDG folders of an install.
 pub fn base(emu: &Emulator, home: &Path) -> Base {
     match &emu.kind {
@@ -91,24 +106,16 @@ pub fn base(emu: &Emulator, home: &Path) -> Base {
         }
         InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let exe_dir = path.parent().map(Path::to_path_buf);
-            // Only the AppImage runtime moves HOME / XDG_CONFIG_HOME to these folders: a plain
-            // program next to a leftover `<name>.home` still uses the usual ones. An AppImage found
-            // in PATH or picked under another name is a plain program by kind, so the file decides.
-            let side_home = beside(path, ".home");
-            let side_cfg = beside(path, ".config");
-            let (home_dir, cfg_dir) = (side_home.is_dir(), side_cfg.is_dir());
-            let appimage = (home_dir || cfg_dir)
-                && (matches!(emu.kind, InstallKind::AppImage { .. }) || super::detect::is_appimage_file(path));
-            let (h, mut how) = if appimage && home_dir {
-                (side_home, Where::AppImageHome)
-            } else {
-                (home.to_path_buf(), Where::Usual)
+            let (h, mut how) = match appimage_dir(&emu.kind, ".home") {
+                Some(side_home) => (side_home, Where::AppImageHome),
+                None => (home.to_path_buf(), Where::Usual),
             };
-            let config = if appimage && cfg_dir {
-                how = Where::AppImageHome;
-                side_cfg
-            } else {
-                h.join(".config")
+            let config = match appimage_dir(&emu.kind, ".config") {
+                Some(side_cfg) => {
+                    how = Where::AppImageHome;
+                    side_cfg
+                }
+                None => h.join(".config"),
             };
             let data = h.join(".local/share");
             Base { home: h, config, data, exe_dir, how }
@@ -196,23 +203,27 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
     }
 }
 
-/// Is `rom` in this install's own folders: an AppImage's `.home` / `.config` beside it, or the
-/// `portable` folder next to its program? A game installed into one copy of an emulator (RPCS3's
-/// dev_hdd0, Vita3K's ux0) starts only in that copy. Compares paths only, never the disk.
+/// Is `rom` in this install's own folders: an AppImage's `.home` / `.config` beside it (see
+/// [`appimage_dir`]), or the `portable` folder next to its program? A game installed into one
+/// copy of an emulator (RPCS3's dev_hdd0, Vita3K's ux0) starts only in that copy. Compares
+/// paths; only for a ROM in such a folder beside a program not named as an AppImage does it
+/// read the program's first bytes.
 pub fn holds(emu: &Emulator, rom: &Path) -> bool {
     let portable = |program: &Path| program.parent().is_some_and(|d| rom.starts_with(d.join("portable")));
+    let own = |program: &Path| {
+        [".home", ".config"].iter().any(|s| rom.starts_with(beside(program, s)))
+            && (matches!(emu.kind, InstallKind::AppImage { .. }) || super::detect::is_appimage_file(program))
+    };
     match &emu.kind {
-        InstallKind::AppImage { path } => {
-            [".home", ".config"].iter().any(|s| rom.starts_with(beside(path, s))) || portable(path)
-        }
-        InstallKind::Binary { path } => portable(path),
-        InstallKind::Flatpak { .. } | InstallKind::Steam { .. } => false,
+        InstallKind::AppImage { path } | InstallKind::Binary { path } => own(path) || portable(path),
+        InstallKind::Steam { path, .. } => own(path),
+        InstallKind::Flatpak { .. } => false,
     }
 }
 
-/// Does `<AppImage><suffix>` exist (an AppImage portable folder)?
+/// Is `<program><suffix>` the install's own folder (see [`appimage_dir`])?
 fn beside_dir(emu: &Emulator, suffix: &str) -> bool {
-    matches!(&emu.kind, InstallKind::AppImage { path } if beside(path, suffix).is_dir())
+    appimage_dir(&emu.kind, suffix).is_some()
 }
 
 #[cfg(test)]
