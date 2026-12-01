@@ -8,6 +8,13 @@ use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
 const BAR_H: f32 = 28.0;
 
+/// The search box's width for the room left in the bar: up to 280 px, and None (a search button
+/// that opens the box below it) when less than 90 px is left, so the box never spills over the
+/// view buttons on the left.
+fn search_width(room: f32) -> Option<f32> {
+    (room >= 90.0).then(|| room.min(280.0))
+}
+
 impl DesktopUi {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, st: &mut AppState) {
         ui.set_height(BAR_H);
@@ -51,7 +58,7 @@ impl DesktopUi {
                 self.sort_controls(ui, d, fit);
                 // Group by (every view; shown anyway while grouping).
                 if fit.group || d.group_by != GroupBy::None {
-                    self.group_by_combo(ui, d);
+                    self.group_by_combo(ui, d, fit);
                 }
                 if icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
                     self.push(Action::RandomGame);
@@ -227,7 +234,7 @@ impl DesktopUi {
         let combo = ui.add_enabled_ui(!locked, |ui| {
             egui::ComboBox::from_id_salt("ls_sort")
                 .selected_text(sort_text)
-                .width(if fit.sort_prefix { 170.0 } else { 140.0 })
+                .width(if fit.sort_prefix { 170.0 } else { 125.0 })
                 .height(600.0)
                 .show_ui(ui, |ui| {
                     // egui caps a popup's first (sizing) frame at 400 px: tighter rows keep
@@ -248,11 +255,11 @@ impl DesktopUi {
         }
     }
 
-    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig) {
+    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) {
         let before = d.group_by;
         let r = egui::ComboBox::from_id_salt("ls_group")
             .selected_text(format!("Group: {}", d.group_by.label()))
-            .width(160.0)
+            .width(if fit.sort_prefix { 160.0 } else { 125.0 })
             .height(600.0)
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -292,7 +299,12 @@ impl DesktopUi {
             let overridden = self.preset_overridden(cur_preset);
             let r = egui::ComboBox::from_id_salt("ls_preset")
                 .selected_text(self.preset_text(cur_preset))
-                .width(if overridden.is_some() { 220.0 } else { 150.0 })
+                .width(match (overridden.is_some(), fit.sort_prefix) {
+                    (true, true) => 220.0,
+                    (true, false) => 190.0,
+                    (false, true) => 150.0,
+                    (false, false) => 125.0,
+                })
                 .show_ui(ui, |ui| {
                     for p in QuickPreset::ALL {
                         ui.selectable_value(&mut want, p, p.label()).on_hover_text(p.tip());
@@ -317,8 +329,29 @@ impl DesktopUi {
     }
 
     fn search_box(&mut self, ui: &mut Ui) {
+        if let Some(width) = search_width(ui.available_width() - 12.0) {
+            self.search_field(ui, width);
+            return;
+        }
+        let q = self.filter.search.trim();
+        let tip = if q.is_empty() { "Search library (Ctrl+F)".to_string() } else { format!("Search: “{q}”") };
+        let btn = icon_button(ui, Icon::Search, !q.is_empty(), BAR_H, &tip);
+        if self.focus_search {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&btn));
+        }
+        egui::Popup::from_toggle_button_response(&btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                if btn.clicked() {
+                    self.focus_search = true;
+                }
+                self.search_field(ui, 260.0);
+            });
+    }
+
+    /// The search box itself, `width` wide.
+    fn search_field(&mut self, ui: &mut Ui, width: f32) {
         let pal = self.pal;
-        let width = (ui.available_width() - 12.0).clamp(110.0, 280.0);
         let fill = ui.visuals().text_edit_bg_color();
         let id = egui::Id::unique("ls_search");
         let focused = ui.memory(|m| m.has_focus(id));
@@ -338,7 +371,10 @@ impl DesktopUi {
                     let clear_w = if self.filter.search.is_empty() { 0.0 } else { 22.0 };
                     let te = egui::TextEdit::singleline(&mut self.filter.search)
                         .id(id)
-                        .hint_text(RichText::new("Search library  (Ctrl+F)").color(pal.dim))
+                        .hint_text(
+                            RichText::new(if width < 200.0 { "Search" } else { "Search library  (Ctrl+F)" })
+                                .color(pal.dim),
+                        )
                         .frame(egui::Frame::NONE)
                         .align(egui::Align2::LEFT_CENTER)
                         .desired_width(ui.available_width() - clear_w);
@@ -458,7 +494,16 @@ fn chip(ui: &mut Ui, label: &str, on: &mut bool, pal: &super::Pal) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::BarFit;
+    use super::{BarFit, search_width};
+
+    #[test]
+    fn the_search_box_never_spills_over_the_view_buttons() {
+        assert_eq!(search_width(400.0), Some(280.0));
+        assert_eq!(search_width(150.0), Some(150.0));
+        assert_eq!(search_width(95.0), Some(95.0));
+        assert_eq!(search_width(89.0), None, "too little room: a search button instead");
+        assert_eq!(search_width(-20.0), None);
+    }
 
     #[test]
     fn bar_items_drop_out_as_the_window_narrows() {
