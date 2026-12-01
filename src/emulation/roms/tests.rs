@@ -231,19 +231,35 @@ fn choose_when_playing_offers_only_the_profiles_that_start_the_game() {
         g.edits.actions = vec![GameAction { choose_profile: true, ..emu_action("Play") }];
         g
     };
-    let profiles =
-        |g: &Game| -> Vec<String> { action_profiles(&reg, g, &g.edits.actions[0]).into_iter().map(|p| p.1).collect() };
+    let profiles = |g: &Game| -> Vec<String> {
+        let rom = &g.emu.as_ref().unwrap().rom;
+        action_profiles(&reg, g, &g.edits.actions[0], rom).into_iter().map(|p| p.1).collect()
+    };
     // Installed into Vita3K: only "Installed game" starts it, so Play just starts it.
     let installed = t.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291");
     write_file(&installed.join("eboot.bin"), b"SCE");
     write_file(&installed.join("sce_sys/param.sfo"), b"PSF");
-    let g = game(installed);
+    let g = game(installed.clone());
     assert_eq!(profiles(&g), ["installed"]);
     assert!(entries(Some(&reg), &g).is_empty(), "nothing to choose between");
     // A .vpk: only Default opens it.
     let vpk = t.path().join("Vita/Amagami.vpk");
     write_file(&vpk, b"PK");
-    assert_eq!(profiles(&game(vpk)), ["default"]);
+    assert_eq!(profiles(&game(vpk.clone())), ["default"]);
+    // Both, choosing the profile and the ROM: each ROM line offers what starts that ROM.
+    let mut both = game(vpk);
+    both.edits.roms = vec![
+        GameRom { name: "Package".into(), path: String::new() },
+        GameRom { name: "Installed copy".into(), path: installed.to_string_lossy().into_owned() },
+    ];
+    both.edits.actions[0].choose_rom = true;
+    let labels = |g: &Game| entries(Some(&reg), g).into_iter().map(|e| e.label).collect::<Vec<_>>();
+    assert_eq!(labels(&both), ["Play: Default · Package", "Play: Installed game · Installed copy"]);
+    // Set to the installed copy, choosing only the profile: nothing left to choose.
+    both.edits.actions[0].choose_rom = false;
+    both.edits.actions[0].rom = Some(installed.to_string_lossy().into_owned());
+    assert_eq!(profiles(&both), ["default"], "the default ROM is the package");
+    assert!(entries(Some(&reg), &both).is_empty(), "{:?}", labels(&both));
 }
 
 #[test]
