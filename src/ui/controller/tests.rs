@@ -873,6 +873,19 @@ fn controller_theme_list_knows_a_choice_saved_in_other_case() {
     assert_eq!(current, ["Meridian"]);
 }
 
+/// Settings → Visuals → Theme options lists the options of the theme set, also when it was
+/// saved in other case.
+#[test]
+fn theme_options_are_there_for_a_theme_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+    st.config.controller.theme = "opts".into();
+    st.controller_theme = st.themes.load("opts");
+    let items = ControllerUi::theme_option_items(&st);
+    assert_eq!(items.first().map(|i| i.label.as_str()), Some("Show banners"));
+}
+
 #[test]
 fn hints_name_what_a_does_on_the_built_in_details_page() {
     let dir = tempfile::tempdir().unwrap();

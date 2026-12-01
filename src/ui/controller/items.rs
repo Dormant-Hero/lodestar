@@ -290,12 +290,13 @@ impl ControllerUi {
     /// The controller themes, and the theme in use even when it isn't one (`parts::offered`).
     pub(super) fn theme_items(st: &AppState) -> Vec<Item> {
         use crate::theme::parts::{Part, offered};
-        offered(st.themes.list(), Part::Controller, &st.controller_theme.key)
+        let in_use = st.theme_key(Part::Controller);
+        offered(st.themes.list(), Part::Controller, in_use)
             .into_iter()
             .map(|t| {
                 let tag = if t.dir.is_none() { "Built-in" } else { "" };
                 let mut it = Item::value(t.meta.name.clone(), tag, Act::SetTheme(t.key.clone()));
-                if t.key == st.controller_theme.key {
+                if t.key == in_use {
                     it.value = Some("Current".into());
                 }
                 it

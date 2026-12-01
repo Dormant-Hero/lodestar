@@ -6,17 +6,27 @@
 use super::Pal;
 use super::hint_text;
 use crate::app::AppState;
+use crate::theme::parts::Part;
 use crate::theme::playnite::options::{Kind, OptionsSpec, ThemeOption, number_text, parse_color};
 use crate::ui::theme_options as jobs;
 use egui::{RichText, Ui};
 
+/// The themes the section is for: the desktop theme and, when it is another one, the
+/// controller theme. By the keys the themes are listed under, so a choice saved in other case
+/// still finds its theme's options.
+fn sections(st: &AppState) -> Vec<(String, &'static str)> {
+    let desktop = st.theme_key(Part::Desktop);
+    let controller = st.theme_key(Part::Controller);
+    let mut keys = vec![(desktop.to_string(), "desktop theme")];
+    if controller != desktop {
+        keys.push((controller.to_string(), "controller theme"));
+    }
+    keys
+}
+
 /// The section for the desktop theme and, when it is another one, the controller theme.
 pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
-    let mut keys = vec![(st.config.desktop_theme.clone(), "desktop theme")];
-    if st.config.controller.theme != st.config.desktop_theme {
-        keys.push((st.config.controller.theme.clone(), "controller theme"));
-    }
-    for (key, role) in keys {
+    for (key, role) in sections(st) {
         let Some(spec) = jobs::spec_for(st, &key) else { continue };
         let name =
             st.themes.list().iter().find(|i| i.key == key).map(|i| i.meta.name.clone()).unwrap_or_else(|| key.clone());
@@ -141,5 +151,28 @@ fn row(ui: &mut Ui, key: &str, o: &ThemeOption, values: &std::collections::BTree
             }
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sections;
+    use crate::app::AppState;
+
+    /// One section per theme, by its listed key: Top Bar saved under its former name on the
+    /// desktop is the same theme as Top Bar in controller mode.
+    #[test]
+    fn a_theme_saved_under_two_names_has_one_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.desktop_theme = "Playnite Classic".into();
+        st.desktop_theme = st.themes.load("Playnite Classic");
+        st.config.controller.theme = "top bar".into();
+        st.controller_theme = st.themes.load("top bar");
+        assert_eq!(sections(&st), [("Top Bar".to_string(), "desktop theme")]);
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let keys: Vec<String> = sections(&st).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["Top Bar", "Meridian"]);
     }
 }

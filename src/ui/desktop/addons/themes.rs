@@ -220,12 +220,7 @@ impl Themes {
         // Never leave a removed theme in use, but switch only once the removal really runs:
         // switching while another job blocked it left the theme installed and no longer in use.
         if started {
-            if st.config.desktop_theme == key {
-                st.set_desktop_theme("Lodestar");
-            }
-            if st.config.controller.theme == key {
-                st.set_controller_theme("Lodestar");
-            }
+            st.leave_theme(&key);
         }
     }
 
@@ -281,12 +276,7 @@ impl Themes {
                         for rep in reports.iter().flatten() {
                             log::info!("theme {} ({}) installed as {}", rep.name, rep.what, rep.key);
                             // A re-install of a theme in use shows right away.
-                            if st.config.desktop_theme == rep.key {
-                                st.set_desktop_theme(&rep.key);
-                            }
-                            if st.config.controller.theme == rep.key {
-                                st.set_controller_theme(&rep.key);
-                            }
+                            st.reload_theme(&rep.key);
                         }
                         let cancelled = reports.iter().any(|r| r.as_ref().is_err_and(|e| e.ends_with("cancelled")));
                         // A failed re-import replaces its report: the download kept for it goes.
@@ -417,12 +407,16 @@ pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str)
     list.iter().filter(|t| t.parts.offered(page.part(), &t.key, in_use)).collect()
 }
 
-/// The theme the page's mode uses now.
+/// The theme the page's mode is set to (`AppState::theme_key`).
 pub(super) fn in_use(st: &AppState, page: Page) -> &str {
-    match page {
-        Page::Desktop => &st.desktop_theme.key,
-        Page::Controller => &st.controller_theme.key,
-    }
+    st.theme_key(page.part())
+}
+
+/// Whether the theme an install report is about is the one its mode uses now (the report's
+/// button says "In use").
+fn report_in_use(st: &AppState, rep: &Report) -> bool {
+    let part = if rep.controller { Part::Controller } else { Part::Desktop };
+    st.theme_key(part) == rep.key
 }
 
 /// Where the install report says a theme is listed: on the page of each part it has.
@@ -914,11 +908,7 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
                 let parts = st.themes.list().iter().find(|i| i.key == rep.key).map(Parts::of);
                 let parts = parts.unwrap_or(Parts { desktop: !rep.controller, controller: rep.controller });
                 hint_text(ui, listed_under(parts), pal);
-                let in_use = if rep.controller {
-                    st.config.controller.theme == rep.key
-                } else {
-                    st.config.desktop_theme == rep.key
-                };
+                let in_use = report_in_use(st, rep);
                 let label = match (in_use, rep.controller) {
                     (true, _) => "In use",
                     (false, false) => "Use this theme",
@@ -1088,7 +1078,7 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, builtin_blurb, covers_label, listed_under, shown_on, use_state};
+    use super::{Page, Report, builtin_blurb, covers_label, listed_under, report_in_use, shown_on, use_state};
     use crate::theme::catalog::installed;
     use crate::theme::parts::Parts;
     use crate::theme::{TempThemes, ThemeManager};
@@ -1140,6 +1130,20 @@ mod tests {
         assert_eq!(use_state(&st, card("Top Bar"), Page::Controller), (false, true), "in use on the desktop");
         assert_eq!(use_state(&st, card("Meridian"), Page::Controller), (true, false));
         assert_eq!(use_state(&st, card("Lodestar"), Page::Desktop), (false, false));
+    }
+
+    /// The install report's button says "In use" for the theme its mode is set to, also when
+    /// that was saved in other case.
+    #[test]
+    fn the_install_report_knows_a_theme_saved_in_other_case_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let rep = |key: &str, controller: bool| Report { key: key.into(), controller, ..Default::default() };
+        assert!(report_in_use(&st, &rep("Meridian", true)));
+        assert!(!report_in_use(&st, &rep("Meridian", false)), "not on the desktop");
+        assert!(report_in_use(&st, &rep("Lodestar", false)));
     }
 
     /// The install report names the page of each part the theme has.

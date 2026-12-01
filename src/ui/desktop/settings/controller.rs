@@ -416,8 +416,7 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
     if let Some(k) = set {
         st.set_controller_theme(&k);
     }
-    let key = st.config.controller.theme.clone();
-    if crate::ui::theme_options::spec_for(st, &key).is_some()
+    if crate::ui::theme_options::in_use(st, crate::theme::parts::Part::Controller).is_some()
         && ui
             .add(egui::Button::new(RichText::new("Theme options…").size(12.5)).frame(false))
             .on_hover_text("Choices this theme's author offers (Settings → Appearance)")

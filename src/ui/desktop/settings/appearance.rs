@@ -15,7 +15,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     };
     let (desktop_themes, controller_themes) = (entries(Part::Desktop), entries(Part::Controller));
     let shown = |part: Part| {
-        theme_in_use_info(st, part).map_or_else(|| theme_in_use(st, part).to_string(), |i| i.meta.name.clone())
+        theme_in_use_info(st, part).map_or_else(|| st.theme_key(part).to_string(), |i| i.meta.name.clone())
     };
     let mut set_desktop = None;
     let mut set_controller = None;
@@ -78,11 +78,11 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     if let Some((controller, s)) = set_scheme {
         if controller {
             st.config.controller.color_scheme = s;
-            let k = st.config.controller.theme.clone();
+            let k = st.theme_key(Part::Controller).to_string();
             st.set_controller_theme(&k);
         } else {
             st.config.desktop_color_scheme = s;
-            let k = st.config.desktop_theme.clone();
+            let k = st.theme_key(Part::Desktop).to_string();
             st.set_desktop_theme(&k);
         }
     }
@@ -162,18 +162,9 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch
 }
 
-/// The key of the theme `part`'s mode uses now, as it loaded. A choice saved under a theme's
-/// older name ("Playnite Classic") or in other case ("meridian") is the theme it loaded.
-pub(crate) fn theme_in_use(st: &AppState, part: Part) -> &str {
-    match part {
-        Part::Desktop => &st.desktop_theme.key,
-        Part::Controller => &st.controller_theme.key,
-    }
-}
-
 /// The theme `part`'s mode uses now, from the list (what a closed picker shows).
 pub(crate) fn theme_in_use_info(st: &AppState, part: Part) -> Option<&ThemeInfo> {
-    let key = theme_in_use(st, part);
+    let key = st.theme_key(part);
     st.themes.list().iter().find(|i| i.key == key)
 }
 
@@ -181,7 +172,7 @@ pub(crate) fn theme_in_use_info(st: &AppState, part: Part) -> Option<&ThemeInfo>
 /// themes made for that mode, and the one the mode uses now even when it isn't (a choice from
 /// before the pickers were split stays as it was, and stays chosen).
 pub(crate) fn theme_rows(st: &AppState, part: Part) -> Vec<(&ThemeInfo, bool)> {
-    let in_use = theme_in_use(st, part);
+    let in_use = st.theme_key(part);
     parts::offered(st.themes.list(), part, in_use).into_iter().map(|i| (i, i.key == in_use)).collect()
 }
 

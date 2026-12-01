@@ -231,7 +231,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
                             });
                         });
                         if d.start.confirm_delete.as_deref() == Some(u.key.as_str()) {
-                            let in_use = st.config.controller.theme == u.key || st.config.desktop_theme == u.key;
+                            let in_use = st.uses_theme(&u.key);
                             match confirm_delete(ui, pal, &u.meta.name, in_use) {
                                 Some(true) => delete = Some((u.key.clone(), u.meta.name.clone())),
                                 Some(false) => d.start.confirm_delete = None,
@@ -286,12 +286,7 @@ fn confirm_delete(ui: &mut Ui, pal: &Pal, name: &str, in_use: bool) -> Option<bo
 /// Delete one of the user's themes on a helper thread. A theme in use is swapped for Lodestar's
 /// own first, so nothing is left pointing at a folder that's gone.
 fn delete_theme(d: &mut CreatorDlg, ctx: &egui::Context, st: &mut AppState, key: String, name: String) {
-    if st.config.controller.theme == key {
-        st.set_controller_theme("Lodestar");
-    }
-    if st.config.desktop_theme == key {
-        st.set_desktop_theme("Lodestar");
-    }
+    st.leave_theme(&key);
     let themes_dir = st.themes.themes_dir().to_path_buf();
     d.spawn(ctx, "Deleting the theme…", move || {
         Done::Deleted(name, installed::remove(&themes_dir, &key).map_err(|e| format!("{e:#}")))

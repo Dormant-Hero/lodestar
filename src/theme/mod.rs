@@ -214,6 +214,17 @@ impl ThemeManager {
         &self.unreadable
     }
 
+    /// The installed theme a saved key names, found as `load_checked` finds it: the key
+    /// itself, a built-in's older name, the key in other case, or the theme's name.
+    pub fn find(&self, key: &str) -> Option<&ThemeInfo> {
+        let key = builtin::current_key(key.trim());
+        self.infos
+            .iter()
+            .find(|i| i.key == key)
+            .or_else(|| self.infos.iter().find(|i| i.key.eq_ignore_ascii_case(key)))
+            .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)))
+    }
+
     /// Load a theme by key. Never fails: unknown/broken themes fall back to the default built-in.
     pub fn load(&self, key: &str) -> Arc<Theme> {
         self.load_checked(key).0
@@ -237,12 +248,7 @@ impl ThemeManager {
     /// key is itself a valid id, and a theme folder can come from anyone.
     pub fn load_checked(&self, key: &str) -> (Arc<Theme>, Option<String>) {
         let key = builtin::current_key(key.trim());
-        let info = self
-            .infos
-            .iter()
-            .find(|i| i.key == key)
-            .or_else(|| self.infos.iter().find(|i| i.key.eq_ignore_ascii_case(key)))
-            .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)));
+        let info = self.find(key);
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };
         if let Some(info) = info {
             match &info.dir {

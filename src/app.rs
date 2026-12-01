@@ -15,6 +15,7 @@ use crate::metadata::MetadataFetcher;
 use crate::model::*;
 use crate::scan::{self, ScanContext, ScanReport};
 use crate::theme::fonts::FontRegistry;
+use crate::theme::parts::Part;
 use crate::theme::{Theme, ThemeManager};
 use crate::ui::{controller::ControllerUi, desktop::DesktopUi};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -625,6 +626,45 @@ impl AppState {
         }
         self.config.controller.theme = self.controller_theme.key.clone();
         self.save_config();
+    }
+
+    /// The key of the theme `part`'s mode is set to, as the theme list knows it: the saved
+    /// choice, also when it was saved under a theme's older name or in other case ("Playnite
+    /// Classic", "meridian"). While it names no installed theme, the theme loaded in its place.
+    /// Never the theme a live preview shows.
+    pub fn theme_key(&self, part: Part) -> &str {
+        let (saved, loaded) = match part {
+            Part::Desktop => (&self.config.desktop_theme, &self.desktop_theme.key),
+            Part::Controller => (&self.config.controller.theme, &self.controller_theme.key),
+        };
+        self.themes.find(saved).map_or(loaded, |i| &i.key)
+    }
+
+    /// Whether either mode is set to theme `key`.
+    pub fn uses_theme(&self, key: &str) -> bool {
+        [Part::Desktop, Part::Controller].into_iter().any(|p| self.theme_key(p) == key)
+    }
+
+    /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
+    /// nothing is left pointing at a folder that is gone.
+    pub fn leave_theme(&mut self, key: &str) {
+        if self.theme_key(Part::Desktop) == key {
+            self.set_desktop_theme("Lodestar");
+        }
+        if self.theme_key(Part::Controller) == key {
+            self.set_controller_theme("Lodestar");
+        }
+    }
+
+    /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
+    /// loads it again, so the change shows at once.
+    pub fn reload_theme(&mut self, key: &str) {
+        if self.theme_key(Part::Desktop) == key {
+            self.set_desktop_theme(key);
+        }
+        if self.theme_key(Part::Controller) == key {
+            self.set_controller_theme(key);
+        }
     }
 
     pub fn notify(&mut self, text: impl Into<String>) {

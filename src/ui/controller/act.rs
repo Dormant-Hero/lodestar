@@ -3,6 +3,7 @@
 use super::power::Power;
 use super::*;
 use crate::emulation::registry;
+use crate::theme::parts::Part;
 use crate::ui::game_name;
 
 /// A random number below `n` (xorshift seeded from the clock).
@@ -71,7 +72,7 @@ impl ControllerUi {
             Act::SchemeMenu => self.open_scheme_menu(st, now),
             Act::SetScheme(s) => {
                 st.config.controller.color_scheme = s;
-                let key = st.config.controller.theme.clone();
+                let key = st.theme_key(Part::Controller).to_string();
                 st.set_controller_theme(&key);
                 self.menus.pop();
                 self.refresh_quick(st);
@@ -315,7 +316,7 @@ impl ControllerUi {
             let p = st.prompts();
             format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
         });
-        m.select_act(&Act::SetTheme(st.controller_theme.key.clone()));
+        m.select_act(&Act::SetTheme(st.theme_key(Part::Controller).to_string()));
         self.menus.push(m);
     }
 
