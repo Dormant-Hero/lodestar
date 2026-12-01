@@ -6,8 +6,9 @@
 
 use super::{Action, DesktopUi, FilterValue, LibSel, Pal};
 use crate::app::AppState;
+use crate::config::QuickPreset;
 use crate::images::ImgSize;
-use crate::model::GameId;
+use crate::model::{Game, GameId};
 use crate::ui::widgets::{mix, name_tint, paint_cover, truncated, with_alpha};
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
@@ -252,7 +253,7 @@ impl DesktopUi {
 
     /// Apply a click on the page: close it, show the games a bar stands for, or select a game
     /// (making sure it is in the view).
-    fn stats_click(&mut self, st: &AppState, click: Click, in_filter: bool) {
+    fn stats_click(&mut self, st: &mut AppState, click: Click, in_filter: bool) {
         match click {
             Click::Close => self.stats = None,
             Click::Filter(v) => {
@@ -274,29 +275,55 @@ impl DesktopUi {
             }
             Click::Game(id) => {
                 self.stats = None;
-                let in_view = self.view.iter().any(|&i| st.library.games[i].id == id);
-                if !in_view {
-                    let g = st.library.get(id);
-                    let sel = if g.is_some_and(|g| g.hidden) {
-                        LibSel::Hidden
-                    } else if g.is_some_and(|g| !g.installed)
-                        && st.config.desktop.preset == crate::config::QuickPreset::Installed
-                    {
-                        // The top bar's Installed toggle would hide it.
-                        LibSel::NotInstalled
-                    } else {
-                        LibSel::All
-                    };
-                    // Never an entry the user took out of the sidebar: it would narrow the
-                    // games with nothing showing it.
-                    let shown = super::explorer::choice::shows_entry(&st.config.desktop.sidebar, sel);
-                    self.set_lib_sel(if shown { sel } else { LibSel::All });
-                    self.filter.search.clear();
+                if !self.view.iter().any(|&i| st.library.games[i].id == id) {
+                    self.bring_into_view(st, id);
                 }
                 self.push(Action::Select(id));
                 self.scroll_to_sel = true;
             }
         }
+    }
+
+    /// Show game `id`, which the view leaves out: under Hidden or Not installed while the
+    /// sidebar shows that entry, else under All games, with the Show: preset back on All when
+    /// it would still leave the game out. A hidden game has no place in the list while the
+    /// Hidden entry is taken out and Settings → Libraries keeps hidden games out of the
+    /// library: the list stays as it is (no setting changes) and the game page shows it.
+    fn bring_into_view(&mut self, st: &mut AppState, id: GameId) {
+        let Some(g) = st.library.get(id) else { return };
+        let d = &mut st.config.desktop;
+        let shows = |sel| super::explorer::choice::shows_entry(&d.sidebar, sel);
+        let uninstalled = !g.installed && d.preset == QuickPreset::Installed;
+        let sel = if g.hidden {
+            if shows(LibSel::Hidden) {
+                LibSel::Hidden
+            } else if d.show_hidden {
+                LibSel::All
+            } else {
+                return;
+            }
+        } else if uninstalled && shows(LibSel::NotInstalled) {
+            LibSel::NotInstalled
+        } else {
+            LibSel::All
+        };
+        self.set_lib_sel(sel);
+        self.filter.search.clear();
+        if !preset_keeps(d.preset, g, sel) {
+            self.set_preset(d, QuickPreset::All);
+        }
+    }
+}
+
+/// Does Show: preset `p` keep game `g` in the view under LIBRARY entry `sel`? Not installed
+/// wins over the Installed preset, as in `sync_filter`.
+fn preset_keeps(p: QuickPreset, g: &Game, sel: LibSel) -> bool {
+    match p {
+        QuickPreset::All => true,
+        QuickPreset::Installed => g.installed || sel.not_installed(),
+        QuickPreset::Favorites => g.favorite,
+        QuickPreset::Recent => g.last_played.is_some(),
+        QuickPreset::MostPlayed => g.playtime_secs > 0,
     }
 }
 
@@ -570,15 +597,15 @@ mod tests {
         // Current filter with Steam + GOG picked: a Steam bar narrows to Steam alone.
         ui.src_sel = vec![SrcKey::source(Source::Steam), SrcKey::source(Source::Gog)];
         ui.facet_sel[Facet::Completion.index()] = vec!["playing".into(), "beaten".into()];
-        ui.stats_click(&st, Click::Filter(FilterValue::Source(SrcKey::source(Source::Steam))), true);
-        ui.stats_click(&st, Click::Filter(FilterValue::Facet(Facet::Completion, "Beaten".into())), true);
+        ui.stats_click(&mut st, Click::Filter(FilterValue::Source(SrcKey::source(Source::Steam))), true);
+        ui.stats_click(&mut st, Click::Filter(FilterValue::Facet(Facet::Completion, "Beaten".into())), true);
         ui.apply_actions(&st.ctx().clone(), &mut st);
         assert_eq!(ui.src_sel, [SrcKey::source(Source::Steam)]);
         assert_eq!(ui.facet_sel[Facet::Completion.index()], ["beaten"]);
         // Whole library: the value alone, from every game (search and Library entry reset).
         ui.lib_sel = LibSel::Favorites;
         ui.filter.search = "g".into();
-        ui.stats_click(&st, Click::Filter(FilterValue::Source(SrcKey::source(Source::Gog))), false);
+        ui.stats_click(&mut st, Click::Filter(FilterValue::Source(SrcKey::source(Source::Gog))), false);
         ui.apply_actions(&st.ctx().clone(), &mut st);
         assert_eq!(ui.lib_sel, LibSel::All);
         assert!(ui.filter.search.is_empty() && !ui.no_extra_filters());
@@ -588,7 +615,7 @@ mod tests {
         ui.sync_filter(&st);
         ui.refresh_view_for(&st.library);
         ui.stats = Some(StatsPage::default());
-        ui.stats_click(&st, Click::Game(3), false);
+        ui.stats_click(&mut st, Click::Game(3), false);
         assert!(ui.stats.is_none());
         assert_eq!(ui.lib_sel, LibSel::NotInstalled);
         ui.sync_filter(&st);
@@ -596,32 +623,69 @@ mod tests {
         assert!(ui.view.iter().any(|&i| st.library.games[i].id == 3), "now in view");
     }
 
-    /// A game outside the view never lands on a LIBRARY entry the user took out of the
-    /// sidebar: All games instead, so nothing invisible narrows the games.
+    /// A game outside the view is brought into it, never under a LIBRARY entry the user took
+    /// out of the sidebar: All games instead, with the Installed preset lifted where it would
+    /// still leave the game out. A hidden game with no place in the list (Hidden taken out,
+    /// hidden games kept out of the library) leaves the list and the settings as they are;
+    /// it is still selected, so its game page shows it.
     #[test]
     fn a_game_click_skips_entries_taken_out_of_the_sidebar() {
+        use crate::config::QuickPreset;
+        /// Click game `id` from Favourites under the Installed preset: is it then in view?
+        fn click(ui: &mut DesktopUi, st: &mut AppState, id: GameId) -> bool {
+            st.config.desktop.preset = QuickPreset::Installed;
+            st.config.desktop.installed_only = true;
+            ui.set_lib_sel(LibSel::Favorites);
+            ui.sync_filter(st);
+            ui.refresh_view_for(&st.library);
+            ui.stats_click(st, Click::Game(id), false);
+            ui.apply_actions(&st.ctx().clone(), st);
+            assert_eq!(ui.selected, Some(id), "game {id} selected");
+            ui.sync_filter(st);
+            ui.refresh_view_for(&st.library);
+            ui.view.iter().any(|&i| st.library.games[i].id == id)
+        }
+        let hide = |mut g: Game| {
+            g.hidden = true;
+            g
+        };
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
-        let mut hidden = game(2, Source::Gog, true);
-        hidden.hidden = true;
-        st.library = Library::new(vec![game(1, Source::Steam, true), hidden, game(3, Source::Steam, false)]);
-        st.config.desktop.installed_only = true;
-        st.config.desktop.preset = crate::config::QuickPreset::Installed;
+        st.library = Library::new(vec![
+            game(1, Source::Steam, true),
+            hide(game(2, Source::Gog, true)),
+            game(3, Source::Steam, false),
+            hide(game(4, Source::Gog, false)),
+        ]);
         st.config.desktop.sidebar.set_entry("notinstalled", false);
         st.config.desktop.sidebar.set_entry("hidden", false);
         let mut ui = DesktopUi::new();
-        ui.sync_filter(&st);
-        ui.refresh_view_for(&st.library);
-        for id in [3, 2] {
-            ui.lib_sel = LibSel::Favorites;
-            ui.stats_click(&st, Click::Game(id), false);
-            assert_eq!(ui.lib_sel, LibSel::All, "game {id}");
-            ui.apply_actions(&st.ctx().clone(), &mut st);
-            assert_eq!(ui.selected, Some(id));
+        let preset = |st: &AppState| st.config.desktop.preset;
+
+        // Not installed is out: All games, and Show: All so the Installed preset lets it in.
+        assert!(click(&mut ui, &mut st, 3));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::All, QuickPreset::All));
+        // Hidden is out and hidden games stay out of the library: nothing changes.
+        for id in [2, 4] {
+            assert!(!click(&mut ui, &mut st, id), "game {id}");
+            assert_eq!((ui.lib_sel, preset(&st)), (LibSel::Favorites, QuickPreset::Installed), "game {id}");
+            assert!(!st.config.desktop.show_hidden);
         }
-        // With the entry shown, the click still goes there.
-        st.config.desktop.sidebar.set_entry("hidden", true);
-        ui.stats_click(&st, Click::Game(2), false);
-        assert_eq!(ui.lib_sel, LibSel::Hidden);
+        // With hidden games in the library, All games has them.
+        st.config.desktop.show_hidden = true;
+        assert!(click(&mut ui, &mut st, 2));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::All, QuickPreset::Installed));
+        assert!(click(&mut ui, &mut st, 4));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::All, QuickPreset::All));
+        st.config.desktop.show_hidden = false;
+
+        // With the entries shown, the click goes there.
+        st.config.desktop.sidebar = Default::default();
+        assert!(click(&mut ui, &mut st, 3));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::NotInstalled, QuickPreset::Installed));
+        assert!(click(&mut ui, &mut st, 2));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::Hidden, QuickPreset::Installed));
+        assert!(click(&mut ui, &mut st, 4));
+        assert_eq!((ui.lib_sel, preset(&st)), (LibSel::Hidden, QuickPreset::All));
     }
 }
