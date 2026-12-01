@@ -75,6 +75,17 @@ pub fn refresh(ctx: &crate::scan::ScanContext) {
     static STARTED: AtomicU64 = AtomicU64::new(0);
     static PUBLISHED: parking_lot::Mutex<u64> = parking_lot::Mutex::new(0);
     let ticket = STARTED.fetch_add(1, Ordering::SeqCst) + 1;
+    let (reg, suggested) = look(ctx);
+    let mut last = PUBLISHED.lock();
+    if ticket > *last {
+        *last = ticket;
+        *SUGGESTED.write() = suggested;
+        publish(reg);
+    }
+}
+
+/// What [`refresh`] publishes: the registry, and the emulator folders to suggest.
+fn look(ctx: &crate::scan::ScanContext) -> (Registry, Vec<PathBuf>) {
     detect::invalidate();
     rewarm_facts();
     note_remembered_roots(ctx);
@@ -86,12 +97,7 @@ pub fn refresh(ctx: &crate::scan::ScanContext) {
     }
     let suggested = detect::suggested_dirs(&ctx.emulation, &roots);
     let emulators = super::detect::detect(ctx);
-    let mut last = PUBLISHED.lock();
-    if ticket > *last {
-        *last = ticket;
-        *SUGGESTED.write() = suggested;
-        publish(Registry { emulators, config: ctx.emulation.clone(), home: ctx.home.clone() });
-    }
+    (Registry { emulators, config: ctx.emulation.clone(), home: ctx.home.clone() }, suggested)
 }
 
 /// Folders named "Emulators" on the drives to offer as emulator folders (`detect::suggested_dirs`),
