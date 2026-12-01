@@ -4,15 +4,21 @@ use crate::names::{fold_char, folded};
 
 /// Score `query` against `text`; `None` = no match. Higher is better.
 /// Prefers: exact > prefix > word-prefix > substring > in-order subsequence (with bonuses for
-/// matches at word starts and consecutive runs). Ignores case and accents ("okami" finds
-/// "Ōkami", "pokémon" finds "Pokemon").
+/// matches at word starts and consecutive runs). Ignores case, accents ("okami" finds "Ōkami",
+/// "pokémon" finds "Pokemon") and punctuation ("baldurs gate" finds "Baldur's Gate 3", and a
+/// stray comma at the end of the query changes nothing).
 pub fn score(query: &str, text: &str) -> Option<i32> {
-    let q: Vec<char> = folded(query).filter(|c| !c.is_whitespace()).collect();
-    if q.is_empty() {
-        return Some(0);
+    let mut q_str = plain(query);
+    let mut t_lower = plain(text);
+    if q_str.is_empty() {
+        // Only punctuation was typed: look for it as it is.
+        q_str = folded(query.trim()).collect();
+        t_lower = folded(text).collect();
+        if q_str.is_empty() {
+            return Some(0);
+        }
     }
-    let t_lower: String = folded(text).collect();
-    let q_str: String = folded(query.trim()).collect();
+    let q: Vec<char> = q_str.chars().filter(|c| !c.is_whitespace()).collect();
     if t_lower == q_str {
         return Some(10_000);
     }
@@ -77,6 +83,26 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
     if qi == q.len() { Some(s - t.len() as i32) } else { None }
 }
 
+/// `s` as search compares it: folded (see [`folded`]), with apostrophes, full stops and commas
+/// left out ("Baldur's" reads "baldurs", "40,000" reads "40000"), any other punctuation read as
+/// a space ("Half-Life" reads "half life") and runs of spaces as one.
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut gap = false;
+    for c in folded(s) {
+        if c.is_alphanumeric() {
+            if gap && !out.is_empty() {
+                out.push(' ');
+            }
+            gap = false;
+            out.push(c);
+        } else if !matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '`' | '.' | ',') {
+            gap = true;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::score;
@@ -111,5 +137,21 @@ mod tests {
         assert!(score("pokémon", "Pokemon Snap").is_some());
         assert!(score("ok", "O\u{304}kami").is_some(), "a separate accent mark");
         assert_eq!(score("élan vital", "Élan Vital"), Some(10_000), "still an exact match");
+    }
+
+    #[test]
+    fn punctuation_doesnt_matter() {
+        assert!(score("baldurs,", "Baldur's Gate 3").is_some(), "a stray comma at the end");
+        assert!(score("dead.", "Dead Island").is_some());
+        assert_eq!(score("baldurs gate 3", "Baldur's Gate 3"), Some(10_000));
+        assert_eq!(score("half life", "Half-Life"), Some(10_000));
+        assert_eq!(score("half-life", "Half-Life"), Some(10_000));
+        assert!(
+            score("40000", "Warhammer 40,000: Space Marine").unwrap() >= 4_000 - 40,
+            "read as a word, not an acronym"
+        );
+        assert!(score("metaphor refantazio", "Metaphor: ReFantazio").is_some());
+        assert!(score("?", "What?").is_some(), "only punctuation typed");
+        assert!(score("?", "DOOM").is_none());
     }
 }
