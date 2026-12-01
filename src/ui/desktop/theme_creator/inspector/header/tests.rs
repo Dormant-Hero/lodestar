@@ -35,6 +35,25 @@ fn draw(head: &Head, memory: &mut Memory, frames: Vec<Vec<Event>>) -> f32 {
     height
 }
 
+/// Draw the header once: where each text it paints sits.
+fn painted(head: &Head) -> Vec<(String, Rect)> {
+    let ctx = egui::Context::default();
+    let pal = Pal::from_palette(&crate::theme::Palette::default());
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 400.0));
+    let input = RawInput { screen_rect: Some(screen), ..Default::default() };
+    let out = ctx.run_ui(input, |ui| {
+        ui.set_width(WIDTH);
+        show(ui, head, &mut Memory::default(), &pal);
+    });
+    out.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_string(), Rect::from_min_size(t.pos, t.galley.size()))),
+            _ => None,
+        })
+        .collect()
+}
+
 fn click(at: Pos2) -> Vec<Event> {
     let button = |pressed| Event::PointerButton {
         pos: at,
@@ -57,6 +76,17 @@ fn the_header_is_as_high_for_every_element_and_one_line_higher_in_a_layer() {
     let layer = draw(&head(Some("Editing the 4:3 shape — 3 settings changed here")), &mut memory, vec![vec![]]);
     assert_eq!(layer, height(true));
     assert_eq!(layer - base, LAYER_ROW);
+}
+
+#[test]
+fn a_long_name_is_cut_short_before_the_kind_word() {
+    let mut long = head(None);
+    long.name = "fullscreen-stack-selected_facts_achievements".into();
+    let texts = painted(&long);
+    let at = |text: &str| texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r).expect(text);
+    assert!(at("Carousel").right() <= at("Duplicate").left(), "the kind word stays clear of Duplicate");
+    let name = texts.iter().find(|(t, _)| t.starts_with("fullscreen")).expect("the name").1;
+    assert!(name.right() <= at("Carousel").left(), "the name ends before the kind word");
 }
 
 #[test]

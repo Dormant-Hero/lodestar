@@ -121,9 +121,21 @@ fn name_row(ui: &mut Ui, head: &Head, pal: &Pal, asked: &mut Asked) {
             ("", kind) => RichText::new(kind).size(15.0).italics().color(pal.dim),
             (name, _) => RichText::new(name).size(15.0).strong().color(pal.text),
         };
-        ui.add(egui::Label::new(name).truncate());
-        if !head.name.is_empty() && !head.kind.is_empty() {
-            ui.label(RichText::new(head.kind).size(12.5).color(pal.dim));
+        let kind = (!head.name.is_empty() && !head.kind.is_empty()).then(|| {
+            egui::WidgetText::from(RichText::new(head.kind).size(12.5).color(pal.dim)).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Body,
+            )
+        });
+        let room = kind.as_ref().map_or(words, |k| words - k.size().x - ui.spacing().item_spacing.x);
+        ui.allocate_ui_with_layout(vec2(room, NAME_ROW), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_max_width(room);
+            ui.add(egui::Label::new(name).truncate());
+        });
+        if let Some(kind) = kind {
+            ui.label(kind);
         }
     });
     if !head.element {
