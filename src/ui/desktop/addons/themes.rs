@@ -425,6 +425,15 @@ pub(super) fn in_use(st: &AppState, page: Page) -> &str {
     }
 }
 
+/// Where the install report says a theme is listed: on the page of each part it has.
+fn listed_under(parts: Parts) -> &'static str {
+    match (parts.desktop, parts.controller) {
+        (true, true) => "It's listed under Desktop themes and Controller themes.",
+        (false, true) => "It's listed under Controller themes.",
+        _ => "It's listed under Desktop themes.",
+    }
+}
+
 /// What a theme covers, when that says more than the page it is on: "Desktop and controller",
 /// or the other mode for a theme listed because it is in use.
 fn covers_label(parts: Parts, page: Page) -> Option<&'static str> {
@@ -902,8 +911,9 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
                     }
                 }
                 ui.add_space(12.0);
-                let page = if rep.controller { "Controller themes" } else { "Desktop themes" };
-                hint_text(ui, &format!("It's listed under {page}."), pal);
+                let parts = st.themes.list().iter().find(|i| i.key == rep.key).map(Parts::of);
+                let parts = parts.unwrap_or(Parts { desktop: !rep.controller, controller: rep.controller });
+                hint_text(ui, listed_under(parts), pal);
                 let in_use = if rep.controller {
                     st.config.controller.theme == rep.key
                 } else {
@@ -1078,7 +1088,7 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, builtin_blurb, covers_label, shown_on, use_state};
+    use super::{Page, builtin_blurb, covers_label, listed_under, shown_on, use_state};
     use crate::theme::catalog::installed;
     use crate::theme::parts::Parts;
     use crate::theme::{TempThemes, ThemeManager};
@@ -1130,6 +1140,16 @@ mod tests {
         assert_eq!(use_state(&st, card("Top Bar"), Page::Controller), (false, true), "in use on the desktop");
         assert_eq!(use_state(&st, card("Meridian"), Page::Controller), (true, false));
         assert_eq!(use_state(&st, card("Lodestar"), Page::Desktop), (false, false));
+    }
+
+    /// The install report names the page of each part the theme has.
+    #[test]
+    fn the_install_report_says_where_the_theme_is_listed() {
+        let list = installed_themes();
+        let parts = |key: &str| list.iter().find(|t| t.key == key).unwrap().parts;
+        assert_eq!(listed_under(parts("mine")), "It's listed under Desktop themes and Controller themes.");
+        assert_eq!(listed_under(parts("aniki")), "It's listed under Controller themes.");
+        assert_eq!(listed_under(parts("harmony")), "It's listed under Desktop themes.");
     }
 
     /// The label says what a theme covers only where the page doesn't already say it.
