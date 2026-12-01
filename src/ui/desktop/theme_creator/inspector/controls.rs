@@ -5,12 +5,13 @@
 
 use super::super::super::Pal;
 use super::super::bindings::Use;
-use super::super::fields::{Ghost, Limit, Row, Unit, Widget};
+use super::super::fields::{Ghost, Group, Limit, Row, Unit, Widget};
 use super::super::files::Asset;
 use super::super::ops::Nest;
 use super::super::widgets::{self, edit_two_stops};
 use super::super::{BindTarget, geom};
 use super::Slot;
+use super::row::Shows;
 use super::units::{Base, Reading, Scale};
 use crate::theme::limits::Unit as Units;
 use crate::theme::{Brush, Chain, Color, Corners, Palette, PaletteValue, Ref, Sides, ViewKind};
@@ -56,6 +57,10 @@ pub struct Panel<'a> {
     pub select: Option<(Nest, usize)>,
     /// The keys drawn with a control that can change them, in order.
     pub drawn: Vec<String>,
+    /// Which settings are drawn: the groups open, and what a search found.
+    pub shows: Shows<'a>,
+    /// A group's heading was clicked: it is to be open (true) or closed.
+    pub toggled: Option<(Group, bool)>,
 }
 
 #[cfg(test)]
@@ -641,7 +646,7 @@ fn choice(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>, choi
     let shown =
         choices.iter().find(|(w, _)| *w == cur).map_or_else(|| format!("Custom: {cur}"), |(_, l)| l.to_string());
     let mut chosen = None;
-    egui::ComboBox::from_id_salt(id).selected_text(shown).width(172.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).selected_text(shown).width(172.0).truncate().show_ui(ui, |ui| {
         for (w, l) in choices {
             if ui.selectable_label(*w == cur, *l).clicked() {
                 chosen = Some(*w);

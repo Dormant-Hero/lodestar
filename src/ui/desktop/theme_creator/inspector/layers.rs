@@ -4,8 +4,10 @@
 //! when the scheme shown sets one. The last layer that sets a key is the one drawn.
 
 use super::super::doc::Doc;
+use super::super::fields::Group;
 use super::super::ops::{self, ElPath, Layer, Nest};
 use crate::theme::{Element, ThemeFile, ViewKind};
+use std::collections::HashMap;
 use std::sync::Arc;
 use toml::{Table, Value};
 
@@ -22,6 +24,18 @@ pub enum Source {
     /// A colour scheme, through the palette entry a key names.
     #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     Scheme(String),
+}
+
+impl Source {
+    /// The layer that edits go to, as a source of values.
+    pub fn of(layer: &Layer) -> Source {
+        match layer {
+            Layer::Base => Source::Base,
+            Layer::Variant(k) => Source::Variant(k.clone()),
+            Layer::Aspect(k) => Source::Aspect(k.clone()),
+            Layer::Console(k) => Source::Console(k.clone()),
+        }
+    }
 }
 
 /// What the preview lays on the view being edited: its variant, screen shape and console
@@ -43,7 +57,6 @@ pub struct Tables {
     /// The theme's own table of the element, then the table each patch the preview lays on it
     /// holds for it, and whether that table came inside a list of parts the patch replaces
     /// whole (so a key it holds at the value below changes nothing).
-    #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
     layers: Vec<(Source, Table, bool)>,
     /// The scheme shown, and the palette entries it sets.
     #[cfg_attr(not(test), expect(dead_code, reason = "no row is marked with the layer its value comes from yet"))]
@@ -87,6 +100,12 @@ impl Tables {
             layers,
             scheme,
         })
+    }
+
+    /// How many of the element's own keys `source` sets (its parts aside).
+    pub fn set_by(&self, source: &Source) -> usize {
+        let own = |k: &String| !matches!(k.as_str(), "children" | "item_elements");
+        self.layers.iter().filter(|(s, ..)| s == source).map(|(_, t, _)| t.keys().filter(|k| own(k)).count()).sum()
     }
 
     /// Every layer that sets the key at `path` (`style.font_size`), with the value it gives,
@@ -144,6 +163,16 @@ pub struct Memory {
     tables: Option<(Key, Arc<Tables>)>,
     /// How lengths read: in pixels or as shares.
     pub reading: super::units::Reading,
+    /// The groups the author opened or closed, by name: the same for every element. A group
+    /// not in here is open when the element sets anything in it.
+    pub groups: HashMap<Group, bool>,
+    /// The header's count was clicked: every group is open and every setting drawn.
+    pub everything: bool,
+    /// What is typed in the search box; it stays while other elements are selected.
+    pub search: String,
+    /// "Paste over this element" asked the system for its clipboard: the element it goes to,
+    /// and the pass it asked in.
+    pub paste: Option<(ElPath, u64)>,
 }
 
 /// A state of a theme and a selection: the document and its revision, the view, the element,

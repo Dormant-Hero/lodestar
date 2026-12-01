@@ -924,14 +924,7 @@ fn layout_page(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, bo
         ui.separator();
         ui.allocate_ui_with_layout(vec2(insp_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(insp_w);
-            egui::ScrollArea::both()
-                .id_salt("ls_creator_inspector")
-                .max_height(body_h)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_width(insp_w - 14.0);
-                    inspector::show(ui, st, d, pal);
-                });
+            inspector::show(ui, st, d, pal, body_h);
         });
     });
 }

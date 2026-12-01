@@ -41,7 +41,6 @@ impl Base {
 pub enum Reading {
     #[default]
     Pixels,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the reading can't be switched to shares yet"))]
     Shares,
 }
 

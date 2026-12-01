@@ -5,7 +5,7 @@
 
 use super::super::Pal;
 use super::doc::Doc;
-use super::fields::{KINDS, Kind, Parent, Place, Widget};
+use super::fields::{Group, KINDS, Kind, Parent, Place, WIDE_WIDTH, Widget};
 use super::ops::{self, ElPath, Layer, Nest};
 use super::widgets::{self, heading, note, row};
 use super::{AssetFor, Banner, CreatorDlg, PickFor};
@@ -13,9 +13,11 @@ use crate::app::AppState;
 use crate::theme::*;
 use controls::{Asked, Edit, Panel};
 use egui::{Id, RichText, Ui};
+use header::Command;
 use std::collections::HashMap;
 
 mod controls;
+mod header;
 mod layers;
 mod row;
 mod search;
@@ -92,12 +94,206 @@ pub fn resolve(values: &HashMap<&'static str, String>, text: &str) -> String {
     out
 }
 
-pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
+/// The settings panel, `height` high: the header pinned at the top, the settings under it
+/// in a scroll of their own.
+pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, height: f32) {
+    let ctx = ui.ctx().clone();
+    let Some(head) = head(st, d) else { return };
+    let asked = header::show(ui, &head, &mut d.insp, pal);
+    let rest = height - header::height(head.layer.is_some());
+    egui::ScrollArea::vertical().id_salt("ls_creator_inspector").max_height(rest).auto_shrink([false, false]).show(
+        ui,
+        |ui| {
+            ui.set_width(WIDE_WIDTH);
+            body(ui, st, d, pal);
+        },
+    );
+    header_asked(&ctx, d, asked);
+    take_paste(&ctx, d);
+}
+
+/// What the header says about the selection.
+fn head(st: &AppState, d: &mut CreatorDlg) -> Option<header::Head> {
+    let doc = d.doc.as_ref()?;
+    let screen = (units::SCREEN_HEIGHT * d.pv.shape.ratio(), units::SCREEN_HEIGHT);
+    let base = d.layer == Layer::Base;
+    let view = super::validate::view_name(d.view).to_string();
+    let Some(p) = d.sel.clone() else {
+        let crumb = vec![(view, None)];
+        let (name, kind, count, layer) = (String::new(), "", None, None);
+        let (element, layer_changes) = (false, false);
+        return Some(header::Head { name, kind, crumb, count, layer, element, layer_changes, base, screen });
+    };
+    let els = doc.file.view(d.view)?.elements.as_slice();
+    let el = ops::get(els, &p)?;
+    let word = |e: &Element| match e.common().name.as_str() {
+        "" => ops::kind_word(e).to_string(),
+        name => name.to_string(),
+    };
+    let mut at = ElPath::top(p.top);
+    let mut crumb = vec![(view, None), (word(ops::get(els, &at)?), Some(at.clone()))];
+    for (nest, i) in &p.sub {
+        at = at.child(*nest, *i);
+        crumb.push((word(ops::get(els, &at)?), Some(at.clone())));
+    }
+    let id = els.get(p.top).map(|e| e.common().id.clone()).unwrap_or_default();
+    let patched = d.layer.set(&doc.file).is_some_and(|o| ops::tables(o, d.view).contains_key(&id));
+    let (mut count, mut layer) = (None, None);
+    if let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) {
+        let place = Place { parent: parent(&doc.file, d.view, &p), desktop: false, base };
+        let shown = shown_stack(d);
+        if let Some(t) = d.insp.tables(doc, d.view, &p, &d.layer, &shown) {
+            count = Some(row::count(kind, place, &t.shown, &t.defaults));
+            if !base {
+                let n = t.set_by(&layers::Source::of(&d.layer));
+                let settings = if n == 1 { "setting" } else { "settings" };
+                layer = Some(format!("Editing {} — {n} {settings} changed here", layer_words(&d.layer, st)));
+            }
+        }
+    }
+    Some(header::Head {
+        name: el.common().name.clone(),
+        kind: ops::kind_word(el),
+        crumb,
+        count,
+        layer,
+        element: true,
+        layer_changes: patched && p.sub.is_empty(),
+        base,
+        screen,
+    })
+}
+
+/// The layer being edited, as the header names it: "the 4:3 shape".
+fn layer_words(layer: &Layer, st: &AppState) -> String {
+    match layer {
+        Layer::Base => "the whole theme".into(),
+        Layer::Variant(k) => format!("the variant “{k}”"),
+        Layer::Aspect(k) => format!("the {k} shape"),
+        Layer::Console(k) => format!("the {} look", super::preview::console_label(k, st)),
+    }
+}
+
+/// What the preview lays on the view being edited.
+fn shown_stack(d: &CreatorDlg) -> layers::Shown {
+    layers::Shown {
+        variant: d.pv.variant.clone(),
+        aspect: d.doc.as_ref().and_then(|doc| doc.file.aspect_key(d.pv.shape.ratio())).map(str::to_string),
+        console: None,
+        scheme: d.pv.scheme.clone(),
+    }
+}
+
+/// Do what the header was asked.
+fn header_asked(ctx: &egui::Context, d: &mut CreatorDlg, asked: header::Asked) {
+    if asked.duplicate {
+        super::panel::duplicate_selected(d);
+    }
+    if asked.delete {
+        super::panel::delete_selected(d);
+    }
+    if let Some(at) = asked.select {
+        d.sel = at;
+    }
+    let Some(command) = asked.command else { return };
+    let (Some(doc), Some(p)) = (d.doc.as_mut(), d.sel.clone()) else { return };
+    let (layer, view) = (d.layer.clone(), d.view);
+    match command {
+        Command::CopyToml => {
+            if let Some(text) = shown_toml(&doc.file, &layer, view, &p) {
+                ctx.copy_text(text);
+            }
+        }
+        Command::PasteOver => {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            d.insp.paste = Some((p, ctx.cumulative_pass_nr()));
+        }
+        Command::OpenGroups | Command::CloseGroups => {
+            let open = command == Command::OpenGroups;
+            d.insp.groups = Group::ALL.into_iter().map(|g| (g, open)).collect();
+            d.insp.everything = false;
+        }
+        Command::UndoLayer => {
+            let id = base_top_id(doc, view, p.top);
+            doc.change("Undo the changes for a layer", |f| {
+                ops::reset_in_layer(f, &layer, view, &id);
+            });
+        }
+        Command::BackToDefaults => {
+            doc.change("Back to the kind's defaults", |f| {
+                if let Some(e) = super::panel::view_mut(f, view).and_then(|v| ops::get_mut(&mut v.elements, &p)) {
+                    *e = back_to_defaults(e);
+                }
+            });
+        }
+    }
+}
+
+/// The element `p` as `layer` shows it, as TOML.
+fn shown_toml(file: &ThemeFile, layer: &Layer, view: ViewKind, p: &ElPath) -> Option<String> {
+    let top = ops::shown_in_layer(file, layer, view, file.view(view)?.elements.get(p.top)?);
+    ops::get(std::slice::from_ref(&top), &ElPath { top: 0, sub: p.sub.clone() }).map(element_toml)
+}
+
+/// An element of `e`'s kind with nothing set but what makes it this element: its name, its id
+/// and its parts.
+fn back_to_defaults(e: &Element) -> Element {
+    let Ok(t) = e.to_table() else { return e.clone() };
+    let kept = ["type", "name", "id", "children", "item_elements"];
+    Element::from_table(t.into_iter().filter(|(k, _)| kept.contains(&k.as_str())).collect())
+}
+
+/// The text the system's clipboard gave for "Paste over this element", put over the element
+/// it was asked for. The answer comes a frame or two later; one that doesn't come is
+/// forgotten after a few.
+fn take_paste(ctx: &egui::Context, d: &mut CreatorDlg) {
+    let Some((p, asked_at)) = d.insp.paste.clone() else { return };
+    let text = ctx.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Paste(t) => Some(t.clone()),
+            _ => None,
+        })
+    });
+    let Some(text) = text else {
+        if ctx.cumulative_pass_nr() > asked_at + 10 {
+            d.insp.paste = None;
+        }
+        return;
+    };
+    d.insp.paste = None;
+    if d.sel.as_ref() != Some(&p) {
+        return;
+    }
+    let Some(doc) = d.doc.as_mut() else { return };
+    if let Err(text) = paste_over(doc, &d.layer, d.view, &p, &text) {
+        d.banner = Some(Banner { text, error: true });
+    }
+}
+
+/// Put the element `text` describes over the element `p`, as one undo step.
+fn paste_over(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, text: &str) -> Result<(), String> {
+    let new = parse_element(text)?;
+    let mut lost = vec![];
+    doc.change("Paste over an element", |f| {
+        if let Ok(l) = ops::edit_in_layer(f, layer, view, p, |e| *e = new) {
+            lost = l;
+        }
+    });
+    if lost.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Only the theme itself can take away {} — switch “Changes go to” to “The whole theme” for that.",
+        lost.join(", ")
+    ))
+}
+
+/// The scroll under the header: the selected element's settings, or the view's own.
+fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
     let Some(p) = d.sel.clone() else {
-        heading(ui, "Nothing selected", pal);
         note(ui, "Click an element in the preview or in the list to change it. ＋ Add puts in new ones.", pal);
         ui.add_space(8.0);
         view_settings(ui, d, pal);
@@ -123,30 +319,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let z_back = view.elements.iter().map(|e| e.common().z).fold(0.0f32, f32::min) - 1.0;
     let mut el = shown.clone();
     let nested = !p.sub.is_empty();
-    // Header.
-    let (mut del, mut dup) = (false, false);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(ops::kind_word(&el)).size(15.0).strong().color(pal.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            del = crate::ui::widgets::icon_button(
-                ui,
-                crate::ui::widgets::Icon::Trash,
-                false,
-                22.0,
-                "Delete (Delete key)",
-            )
-            .clicked();
-            dup = ui.small_button("Duplicate").on_hover_text("Ctrl+D").clicked();
-        });
-    });
-    if del {
-        super::panel::delete_selected(d);
-        return;
-    }
-    if dup {
-        super::panel::duplicate_selected(d);
-        return;
-    }
     if let Element::Unknown { reason, raw, .. } = &el {
         note(
             ui,
@@ -157,9 +329,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         return;
     }
     let Some(kind) = KINDS.iter().find(|k| k.key == el.kind()) else { return };
-    if patched {
-        changed_for(ui, &d.layer, st, pal);
-    }
     unread_keys(ui, &mut el, pal);
     let asked = settings(ui, d, kind, &p, &values, &fonts, &palette, pal);
     ui.add_space(8.0);
@@ -213,17 +382,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
 }
 
-/// "● Changed for <layer>": the layer being edited changes this element.
-fn changed_for(ui: &mut Ui, layer: &Layer, st: &AppState, pal: &Pal) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format!("● Changed for {}", super::preview::layer_label(layer, st)))
-                .size(12.0)
-                .color(pal.accent),
-        );
-    });
-}
-
 /// The settings of the element at `p`, drawn from the rows of its `kind`, and what they asked
 /// for.
 #[allow(clippy::too_many_arguments)]
@@ -237,15 +395,12 @@ fn settings(
     palette: &Palette,
     pal: &Pal,
 ) -> Option<Asked> {
+    let shown = shown_stack(d);
     let doc = d.doc.as_ref()?;
-    let shown = layers::Shown {
-        variant: d.pv.variant.clone(),
-        aspect: doc.file.aspect_key(d.pv.shape.ratio()).map(str::to_string),
-        console: None,
-        scheme: d.pv.scheme.clone(),
-    };
     let place = Place { parent: parent(&doc.file, d.view, p), desktop: false, base: d.layer == Layer::Base };
     let tables = d.insp.tables(doc, d.view, p, &d.layer, &shown)?;
+    let found = search::Query::new(&d.insp.search)
+        .map(|q| search::in_element(&q, kind, place, &tables.shown, &tables.defaults));
     let mut panel = Panel {
         pal,
         palette,
@@ -263,9 +418,15 @@ fn settings(
         files: vec![],
         select: None,
         drawn: vec![],
+        shows: row::Shows { everything: d.insp.everything, groups: &d.insp.groups, found: found.as_deref() },
+        toggled: None,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
-    Some(panel.asked())
+    let (toggled, asked) = (panel.toggled, panel.asked());
+    if let Some((group, open)) = toggled {
+        d.insp.groups.insert(group, open);
+    }
+    Some(asked)
 }
 
 /// What holds the element at `p`.

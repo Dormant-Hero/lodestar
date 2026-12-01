@@ -3,7 +3,7 @@
 
 use super::super::super::doc::Doc;
 use super::super::super::fields::{self, KINDS, Parent, Place, Row};
-use super::super::row;
+use super::super::row::{self, Shows};
 use super::super::units::{Base, Reading};
 use super::*;
 use crate::theme::{Element, ThemeFile};
@@ -16,6 +16,8 @@ const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000
 pub(in crate::ui::desktop::theme_creator::inspector) struct Drawn {
     pub edits: Vec<Edit>,
     pub keys: Vec<String>,
+    /// How wide the rows came out.
+    pub width: f32,
 }
 
 fn fonts() -> Vec<String> {
@@ -39,7 +41,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw(
     let shown = e.to_table().expect("a table");
     let bare = Table::from_iter([("type".to_string(), Value::String(e.kind().to_string()))]);
     let defaults = Element::from_table(bare).to_table().expect("a table");
-    let mut out = Drawn { edits: vec![], keys: vec![] };
+    let mut out = Drawn { edits: vec![], keys: vec![], width: 0.0 };
     for events in [vec![], events] {
         let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
         let (mut bind, mut pick) = (None, None);
@@ -62,9 +64,11 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw(
                 files: vec![],
                 select: None,
                 drawn: vec![],
+                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                toggled: None,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
-            out = Drawn { edits: p.edits, keys: p.drawn };
+            out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
         });
     }
     out
@@ -81,7 +85,7 @@ fn click(at: Pos2) -> Vec<Event> {
 }
 
 /// Every element of a theme, with where it sits.
-fn elements(file: &ThemeFile) -> Vec<(Element, Place, bool)> {
+pub(in crate::ui::desktop::theme_creator::inspector) fn elements(file: &ThemeFile) -> Vec<(Element, Place, bool)> {
     fn walk(e: &Element, parent: Parent, out: &mut Vec<(Element, Place, bool)>) {
         let place = Place { parent, desktop: false, base: true };
         out.push((e.clone(), place, parent == Parent::Screen));
@@ -105,7 +109,7 @@ fn elements(file: &ThemeFile) -> Vec<(Element, Place, bool)> {
     out
 }
 
-fn built_ins() -> Vec<(String, Doc)> {
+pub(in crate::ui::desktop::theme_creator::inspector) fn built_ins() -> Vec<(String, Doc)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
     let mut files: Vec<_> = std::fs::read_dir(&dir).expect("the built-in themes").flatten().map(|f| f.path()).collect();
     files.sort();
@@ -338,6 +342,8 @@ fn a_click_on_a_control_asks_for_its_change_and_an_unknown_editor_draws_its_type
                 files: vec![],
                 select: None,
                 drawn: vec![],
+                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                toggled: None,
             };
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
             at = r.rect.left_center() + vec2(8.0, 0.0);

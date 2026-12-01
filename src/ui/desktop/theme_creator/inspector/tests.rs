@@ -4,6 +4,7 @@
 use super::super::fields::tests::arms::arm_paths;
 use super::super::fields::{Parent, Place};
 use super::controls::tests::draw;
+use super::row::Shows;
 use super::*;
 use toml::Table;
 
@@ -66,6 +67,8 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 files: vec![],
                 select: None,
                 drawn: vec![],
+                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                toggled: None,
             };
             row::element(ui, &mut p, kind, place, &shown_table, &shown_table);
         });
@@ -141,6 +144,8 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 files: vec![],
                 select: None,
                 drawn: vec![],
+                shows: Shows { everything: true, groups: &HashMap::new(), found: None },
+                toggled: None,
             };
             let r = ui.horizontal(|ui| controls::control(ui, &mut p, &row, "format", format.as_ref())).response;
             if step == 0 {
@@ -186,4 +191,151 @@ fn a_box_a_scroll_box_and_a_slot_have_rows_of_their_own() {
         assert!(keys.iter().any(|k| k == own), "{kind}: {keys:?}");
         assert!(keys.iter().any(|k| k == "dock"), "{kind}: placed by the box it sits in");
     }
+}
+
+const LAYERED: &str = r##"
+[[games.elements]]
+type = "text"
+id = "title"
+name = "Title"
+text = "{game.name}"
+pos = [0.1, 0.1]
+style = { font_size = 0.05 }
+
+[[games.elements]]
+type = "stack"
+id = "info"
+pos = [0.5, 0.5]
+
+[[games.elements.children]]
+type = "text"
+text = "{game.year}"
+
+[aspects."4:3".games.title]
+pos = [0.2, 0.1]
+"##;
+
+/// The creator with `text` open on the Games screen and its first element selected.
+fn creator(text: &str, layer: Layer) -> CreatorDlg {
+    let mut d = CreatorDlg::new();
+    d.doc = Some(Doc::new("t".into(), "/nonexistent/c0-shell".into(), text).expect("a theme"));
+    d.view = ViewKind::Games;
+    d.sel = Some(ElPath::top(0));
+    d.layer = layer;
+    d
+}
+
+fn run(d: &mut CreatorDlg, command: Command) {
+    let ctx = egui::Context::default();
+    header_asked(&ctx, d, header::Asked { command: Some(command), ..Default::default() });
+}
+
+fn first(d: &CreatorDlg) -> Element {
+    d.doc.as_ref().and_then(|doc| doc.file.games.elements.first().cloned()).expect("an element")
+}
+
+#[test]
+fn the_count_says_how_many_of_the_drawn_settings_the_element_sets() {
+    for (_, doc) in super::controls::tests::built_ins() {
+        for (e, place, top) in super::controls::tests::elements(&doc.file) {
+            let Some(kind) = KINDS.iter().find(|k| k.key == e.kind()) else { continue };
+            let shown = e.to_table().expect("a table");
+            let bare = Table::from_iter([("type".to_string(), toml::Value::String(e.kind().to_string()))]);
+            let defaults = Element::from_table(bare).to_table().expect("a table");
+            let walked: Vec<String> = draw(&e, &doc.file.palette, place, top, false, vec![])
+                .keys
+                .into_iter()
+                .filter(|k| !k.contains('.') || (k.starts_with("transitions.") && k.matches('.').count() == 1))
+                .collect();
+            let set = walked
+                .iter()
+                .filter(|k| {
+                    let at = |t: &Table| layers::value_at(t, k).cloned();
+                    at(&shown).is_some_and(|v| Some(v) != at(&defaults))
+                })
+                .count();
+            assert_eq!(row::count(kind, place, &shown, &defaults), (set, walked.len()), "{}", e.kind());
+        }
+    }
+}
+
+#[test]
+fn no_drawn_setting_is_wider_than_the_panel() {
+    for (name, doc) in super::controls::tests::built_ins() {
+        for (e, place, top) in super::controls::tests::elements(&doc.file) {
+            let width = draw(&e, &doc.file.palette, place, top, true, vec![]).width;
+            assert!(width <= WIDE_WIDTH + 0.5, "{name}: a {} drew {width} pt wide", e.kind());
+        }
+    }
+}
+
+#[test]
+fn the_toml_copied_is_the_element_as_the_layer_shows_it() {
+    let d = creator(LAYERED, Layer::Aspect("4:3".into()));
+    let doc = d.doc.as_ref().expect("a theme");
+    let copied = shown_toml(&doc.file, &d.layer, d.view, &ElPath::top(0)).expect("the element");
+    let shown = ops::shown_in_layer(&doc.file, &d.layer, d.view, &doc.file.games.elements[0]);
+    assert_eq!(copied, element_toml(&shown));
+    assert!(copied.contains("pos = [0.2, 0.1]"), "{copied}");
+}
+
+#[test]
+fn pasting_over_an_element_is_one_undo_step() {
+    let mut d = creator(LAYERED, Layer::Base);
+    let before = first(&d);
+    let doc = d.doc.as_mut().expect("a theme");
+    paste_over(
+        doc,
+        &Layer::Base,
+        ViewKind::Games,
+        &ElPath::top(0),
+        "type = \"rect\"\nid = \"title\"\ncolor = \"#ff0000\"",
+    )
+    .expect("pasted");
+    assert_eq!(first(&d).kind(), "rect");
+    let doc = d.doc.as_mut().expect("a theme");
+    assert_eq!(doc.undo_label(), Some("Paste over an element"));
+    assert!(doc.undo());
+    assert_eq!(first(&d), before);
+    let doc = d.doc.as_mut().expect("a theme");
+    assert!(paste_over(doc, &Layer::Base, ViewKind::Games, &ElPath::top(0), "not = [toml").is_err());
+    assert_eq!(doc.undo_label(), None, "nothing to undo after text that isn't an element");
+}
+
+#[test]
+fn back_to_the_kinds_defaults_keeps_the_name_id_and_parts_in_one_step() {
+    let mut d = creator(LAYERED, Layer::Base);
+    let before = d.doc.as_ref().expect("a theme").file.clone();
+    run(&mut d, Command::BackToDefaults);
+    let back = first(&d);
+    assert_eq!((back.common().name.as_str(), back.common().id.as_str()), ("Title", "title"));
+    assert_eq!(back.common().pos, Element::from_table(Table::from_iter([("type".into(), "text".into())])).common().pos);
+    d.sel = Some(ElPath::top(1));
+    run(&mut d, Command::BackToDefaults);
+    let stack = d.doc.as_ref().expect("a theme").file.games.elements[1].clone();
+    assert_eq!(stack.children().len(), 1, "a stack keeps its parts");
+    let doc = d.doc.as_mut().expect("a theme");
+    assert!(doc.undo() && doc.undo());
+    assert_eq!(doc.file, before, "two commands, two undo steps");
+}
+
+#[test]
+fn undo_everything_a_layer_sets_is_one_step_and_leaves_the_theme_itself() {
+    let mut d = creator(LAYERED, Layer::Aspect("4:3".into()));
+    let before = d.doc.as_ref().expect("a theme").file.clone();
+    run(&mut d, Command::UndoLayer);
+    let doc = d.doc.as_mut().expect("a theme");
+    assert!(doc.file.aspects.get("4:3").is_none_or(|o| !o.games.contains_key("title")));
+    assert_eq!(doc.file.games, before.games, "the theme's own element is as it was");
+    assert!(doc.undo());
+    assert_eq!(doc.file, before);
+}
+
+#[test]
+fn opening_and_closing_every_group_is_remembered_for_every_element() {
+    let mut d = creator(LAYERED, Layer::Base);
+    run(&mut d, Command::CloseGroups);
+    assert!(Group::ALL.iter().all(|g| d.insp.groups.get(g) == Some(&false)));
+    run(&mut d, Command::OpenGroups);
+    assert!(Group::ALL.iter().all(|g| d.insp.groups.get(g) == Some(&true)));
 }
