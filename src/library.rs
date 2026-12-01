@@ -248,7 +248,11 @@ impl Library {
             SortBy::Modified => sort_by_value(v, descending, |i| Some(Reverse(g[i].modified.unwrap_or(g[i].added)))),
             SortBy::ReleaseYear => sort_by_value(v, descending, |i| release_key(&g[i]).map(Reverse)),
             SortBy::InstallSize => sort_by_value(v, descending, |i| g[i].size_bytes.map(Reverse)),
-            SortBy::UserScore => sort_by_value(v, descending, |i| g[i].edits.user_score.map(Reverse)),
+            // The stars the filter and the themes show; among the same stars the 0–100 score.
+            SortBy::UserScore => sort_by_value(v, descending, |i| {
+                let stars = g[i].user_stars()?;
+                Some(Reverse((stars, g[i].edits.user_score.unwrap_or(stars * 20))))
+            }),
             SortBy::Achievements => sort_by_value(v, descending, |i| {
                 let (unlocked, total) = self.achievements.get(&g[i].id).copied().filter(|c| c.1 > 0)?;
                 Some(Reverse((Share(unlocked, total), unlocked)))
@@ -918,6 +922,28 @@ mod tests {
         l.sort(&mut v, SortBy::Source, false);
         let names: Vec<&str> = v.iter().map(|&i| l.games[i].source_name()).collect();
         assert_eq!(names, ["Battle.net", "Epic Games", "GOG", "Steam"]);
+    }
+
+    /// Sort by User score goes by the stars the User score filter shows: a star rating counts
+    /// like a score.
+    #[test]
+    fn user_score_counts_star_ratings() {
+        let (_db, mut l) = lib(&["Rated five", "Score 95", "Score 70", "Rated two", "Unrated"]);
+        for g in l.games.clone() {
+            l.update(g.id, |g| match g.name.as_str() {
+                "Rated five" => g.user_rating = Some(5),
+                "Rated two" => g.user_rating = Some(2),
+                "Unrated" => {}
+                n => g.edits.user_score = n[6..].parse().ok(),
+            });
+        }
+        let order = |desc: bool| {
+            let mut v: Vec<usize> = (0..l.games.len()).collect();
+            l.sort(&mut v, SortBy::UserScore, desc);
+            v.into_iter().map(|i| l.games[i].name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(order(false), ["Rated five", "Score 95", "Score 70", "Rated two", "Unrated"]);
+        assert_eq!(order(true), ["Rated two", "Score 70", "Score 95", "Rated five", "Unrated"]);
     }
 
     /// Numbers in names sort by their value ("Crystal Sky 44" before "Crystal Sky 120").
