@@ -238,13 +238,40 @@ fn search_keeps_the_sort() {
     ui.descending = true;
     ui.refresh_list(&lib);
     assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
-    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Doom"), "same query: the selection stays");
+    assert_eq!(ui.game_sel, 0, "reversed: the top of the list");
     // No sort picked: Recently played keeps its own order, newest first.
     let mut ui = ControllerUi::new();
     open(&mut ui, &lib, "recent");
     ui.search = "doom".into();
     ui.refresh_list(&lib);
     assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+}
+
+/// Changing or reversing the sort, or clearing a search, starts at the top of the list; a
+/// library update keeps the selected game.
+#[test]
+fn a_new_order_starts_at_the_top() {
+    use crate::config::SortBy;
+    let mut lib = lib_of(&[(1, "Alpha"), (2, "Bravo"), (3, "Charlie"), (4, "Delta")]);
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.game_sel = 2;
+    lib.update(1, |g| g.favorite = true);
+    ui.refresh_list(&lib);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Charlie"), "a library update keeps it");
+    ui.sort = Some(SortBy::Name);
+    ui.refresh_list(&lib);
+    assert_eq!(ui.game_sel, 0, "a new sort");
+    ui.game_sel = 2;
+    ui.descending = true;
+    ui.refresh_list(&lib);
+    assert_eq!(ui.game_sel, 0, "reversed");
+    ui.search = "a".into();
+    ui.refresh_list(&lib);
+    ui.game_sel = 1;
+    ui.search.clear();
+    ui.refresh_list(&lib);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Delta"), "a cleared search: the top");
 }
 
 /// A rescan that adds a game sorting first and reorders `library.games` keeps the same

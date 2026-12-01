@@ -246,11 +246,18 @@ impl ControllerUi {
         } else if self.descending {
             list.reverse();
         }
-        // A new search query starts on its closest match; otherwise keep the selected game.
+        // A new search query starts on its closest match; a new sort, a reversed one or a
+        // cleared search at the top of the list; anything else keeps the selected game.
         let new_query =
             same_coll && !key.search.is_empty() && self.list_key.as_ref().is_some_and(|k| k.search != key.search);
+        let reordered = same_coll
+            && self.list_key.as_ref().is_some_and(|k| {
+                k.sort != key.sort || k.descending != key.descending || (!k.search.is_empty() && key.search.is_empty())
+            });
         let sel = if new_query {
             lib.best_match(&key.search, &list).unwrap_or(0)
+        } else if reordered {
+            0
         } else {
             let want = prev_id.or_else(|| self.remembered.get(&key.coll).copied());
             let pos = want.and_then(|id| list.iter().position(|&i| lib.games[i].id == id));
