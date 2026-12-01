@@ -50,8 +50,10 @@ struct Shared {
     /// What the user answers when asked to set up a keyring.
     accept_create: bool,
     create_prompts: u32,
-    /// Prompts are never answered (the user is still looking at them).
+    /// Prompts are never answered (the user is still looking at them) …
     hang_prompts: bool,
+    /// … and this hears when one is shown.
+    shown: Option<crossbeam_channel::Sender<()>>,
     /// Searching finds nothing while locked (as a closed KDE Wallet may).
     hide_when_locked: bool,
     /// CreateItem makes a new item even when asked to replace one.
@@ -239,6 +241,9 @@ impl Prompt {
         let (accept, result) = {
             let mut s = self.0.lock();
             if s.hang_prompts {
+                if let Some(shown) = &s.shown {
+                    let _ = shown.send(());
+                }
                 return Ok(());
             }
             match self.1 {
@@ -270,7 +275,7 @@ impl Prompt {
 struct Mock {
     bus: PrivateBus,
     state: State,
-    _conn: zbus::blocking::Connection,
+    conn: zbus::blocking::Connection,
 }
 
 impl Mock {
@@ -295,7 +300,7 @@ impl Mock {
         for (n, collection) in existing {
             conn.object_server().at(format!("{collection}/{n}"), Item(state.clone(), n)).unwrap();
         }
-        Some(Mock { bus, state, _conn: conn })
+        Some(Mock { bus, state, conn })
     }
 
     fn bus(&self) -> Bus {
@@ -736,4 +741,42 @@ fn the_newest_copy_of_a_key_wins_and_storing_leaves_one() {
     let copies: Vec<Vec<u8>> = mock.state.lock().items.values().map(|i| i.value.clone()).collect();
     assert_eq!(copies, [b"TESTKEY-newer".to_vec()]);
     assert_eq!(k.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newer")]));
+}
+
+/// Quitting stopped waiting while the desktop still asked to unlock the keyring, and kept the
+/// newest key in the private file. The user's late "no" sends the secrets thread to that file
+/// with the older key: it must leave the file alone.
+#[test]
+fn a_late_answer_after_quitting_never_overwrites_the_kept_key() {
+    let (shown, prompt_shown) = crossbeam_channel::unbounded();
+    let Some(mock) = Mock::start(Shared { locked: true, hang_prompts: true, shown: Some(shown), ..Default::default() })
+    else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (woke, wakes) = crossbeam_channel::unbounded();
+    let k = Keeper::start(Start {
+        bus: Some(mock.bus()),
+        config_dir: dir.path().to_path_buf(),
+        application: "lodestar".into(),
+        from_config: BTreeMap::new(),
+        recorded: Default::default(),
+        wake: Box::new(move || {
+            let _ = woke.send(());
+        }),
+    });
+    assert!(next(&k).loaded);
+    k.sync(map(&[("steam-web-api-key", "TESTKEY-older")]));
+    prompt_shown.recv_timeout(Duration::from_secs(20)).expect("the unlock prompt");
+    let (finished, _) = k.finish(Duration::from_millis(100));
+    assert!(!finished);
+    keep_for_later(dir.path(), &map(&[("steam-web-api-key", "TESTKEY-newest")])).unwrap();
+    // The user says no now: the thread falls back to the file, and must not write there.
+    while wakes.try_recv().is_ok() {}
+    let prompt = format!("{ROOT}/prompt/{}", mock.state.lock().prompts);
+    let iface = mock.conn.object_server().interface::<_, Prompt>(prompt.as_str()).unwrap();
+    zbus::block_on(Prompt::completed(iface.signal_emitter(), true, Value::from(vec![path(LOGIN)]))).unwrap();
+    wakes.recv_timeout(Duration::from_secs(20)).expect("the thread's report after the answer");
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newest")]));
 }

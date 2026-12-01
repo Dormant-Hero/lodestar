@@ -26,6 +26,8 @@ use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Changed keys that no store can take (the keys file couldn't be read).
@@ -376,6 +378,8 @@ pub struct Keeper {
     reports: Receiver<Report>,
     /// Closed when the thread ends.
     done: Receiver<()>,
+    /// Set when quitting stops waiting: from then on the thread leaves the keys file alone.
+    handed_over: Arc<AtomicBool>,
 }
 
 impl Keeper {
@@ -384,24 +388,29 @@ impl Keeper {
         let (report_tx, reports) = unbounded();
         let (done_tx, done) = crossbeam_channel::bounded::<()>(0);
         let failed = report_tx.clone();
+        let handed_over = Arc::new(AtomicBool::new(false));
+        let file = file::KeysFile::in_dir(&start.config_dir).until(handed_over.clone());
         let spawned = std::thread::Builder::new().name("secrets".into()).spawn(move || {
             let _done = done_tx;
-            worker::run(start, &job_rx, &report_tx);
+            worker::run(start, file, &job_rx, &report_tx);
         });
         if let Err(e) = spawned {
             // Said like any other trouble, so nothing waits for a report that never comes.
             log::warn!("couldn't start the secrets thread: {e}");
             let _ = failed.send(Report { problems: vec![NOT_KEPT.into()], ..Default::default() });
         }
-        Keeper { jobs, reports, done }
+        Keeper { jobs, reports, done, handed_over }
     }
 
     /// Quitting: take no more jobs, and wait up to `timeout` for the ones handed over already.
-    /// Returns whether they finished, and the reports not taken yet.
+    /// Returns whether they finished, and the reports not taken yet. From then on the keys file
+    /// is the caller's: what the thread hadn't stored goes there (`keep_for_later`), and the
+    /// thread, if it is still busy, changes the file no more.
     pub fn finish(self, timeout: Duration) -> (bool, Vec<Report>) {
-        let Keeper { jobs, reports, done } = self;
+        let Keeper { jobs, reports, done, handed_over } = self;
         drop(jobs);
         let finished = !matches!(done.recv_timeout(timeout), Err(crossbeam_channel::RecvTimeoutError::Timeout));
+        handed_over.store(true, Ordering::SeqCst);
         (finished, reports.try_iter().collect())
     }
 

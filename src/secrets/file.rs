@@ -5,6 +5,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const FILE_NAME: &str = "secrets.toml";
 
@@ -18,11 +20,20 @@ struct Contents {
 
 pub struct KeysFile {
     pub path: PathBuf,
+    /// Set once this writer has handed the file over (the secrets thread, when quitting stops
+    /// waiting for it): a change it makes later would go over what the quitting app wrote.
+    handed_over: Arc<AtomicBool>,
 }
 
 impl KeysFile {
     pub fn in_dir(config_dir: &Path) -> KeysFile {
-        KeysFile { path: config_dir.join(FILE_NAME) }
+        KeysFile { path: config_dir.join(FILE_NAME), handed_over: Default::default() }
+    }
+
+    /// This writer changes nothing more once `handed_over` is set.
+    pub fn until(mut self, handed_over: Arc<AtomicBool>) -> KeysFile {
+        self.handed_over = handed_over;
+        self
     }
 
     pub fn exists(&self) -> bool {
@@ -75,24 +86,41 @@ impl KeysFile {
 
     /// Store `values` (replacing those names) and read them back.
     pub fn put_all(&self, values: &BTreeMap<String, String>) -> Result<()> {
-        let mut keys = self.read_all()?;
-        keys.extend(values.iter().map(|(n, v)| (n.clone(), v.clone())));
-        self.write_all(keys)?;
-        let back = self.read_all()?;
-        if values.iter().any(|(n, v)| back.get(n) != Some(v)) {
-            bail!("{} gave back something else than was written", self.path.display());
-        }
-        Ok(())
+        self.changing(|| {
+            let mut keys = self.read_all()?;
+            keys.extend(values.iter().map(|(n, v)| (n.clone(), v.clone())));
+            self.write_all(keys)?;
+            let back = self.read_all()?;
+            if values.iter().any(|(n, v)| back.get(n) != Some(v)) {
+                bail!("{} gave back something else than was written", self.path.display());
+            }
+            Ok(())
+        })
     }
 
     /// Remove `name`; the file goes with its last key (so a keyring isn't asked to take in a
     /// file of nothing at the next start).
     pub fn delete(&self, name: &str) -> Result<()> {
-        let mut keys = self.read_all()?;
-        if keys.remove(name).is_none() {
-            return Ok(());
+        self.changing(|| {
+            let mut keys = self.read_all()?;
+            if keys.remove(name).is_none() {
+                return Ok(());
+            }
+            if keys.is_empty() { self.remove() } else { self.write_all(keys) }
+        })
+    }
+
+    /// Run `change` (read, change, write) holding a lock on the file's folder, so two writers
+    /// (the secrets thread and the quitting app) never lose each other's keys.
+    fn changing(&self, change: impl FnOnce() -> Result<()>) -> Result<()> {
+        let dir = self.path.parent().ok_or_else(|| anyhow!("{} has no folder", self.path.display()))?;
+        crate::fsutil::create_private_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+        let lock = std::fs::File::open(dir).with_context(|| format!("opening {}", dir.display()))?;
+        lock.lock().with_context(|| format!("locking {}", dir.display()))?;
+        if self.handed_over.load(Ordering::SeqCst) {
+            bail!("Lodestar is closing, and the keys it hadn't stored yet are already kept");
         }
-        if keys.is_empty() { self.remove() } else { self.write_all(keys) }
+        change()
     }
 
     fn remove(&self) -> Result<()> {

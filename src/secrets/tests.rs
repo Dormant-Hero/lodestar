@@ -439,3 +439,41 @@ fn addon_keys_in_a_config_that_is_not_valid_toml_move_and_leave_no_copy() {
     }
     assert!(std::fs::read_to_string(&bak).unwrap().contains("ui_scale = = 2"));
 }
+
+/// Two writers at once (the secrets thread and the quitting app) never lose each other's keys.
+#[test]
+fn two_writers_never_lose_each_others_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let writers: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|who| {
+            let dir = dir.path().to_path_buf();
+            let start = start.clone();
+            std::thread::spawn(move || {
+                let f = KeysFile::in_dir(&dir);
+                start.wait();
+                for n in 0..100 {
+                    f.put(&format!("addon/{who}/key{n}"), "TESTKEY").unwrap();
+                }
+            })
+        })
+        .collect();
+    for w in writers {
+        w.join().unwrap();
+    }
+    assert_eq!(KeysFile::in_dir(dir.path()).read_all().unwrap().len(), 200);
+}
+
+/// A writer that has handed the file over changes it no more.
+#[test]
+fn a_handed_over_keys_file_takes_no_more_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let handed_over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let f = KeysFile::in_dir(dir.path()).until(handed_over.clone());
+    f.put("romm-token", "TESTKEY-rmm").unwrap();
+    handed_over.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(f.put("romm-token", "TESTKEY-late").is_err());
+    assert!(f.delete("romm-token").is_err());
+    assert_eq!(KeysFile::in_dir(dir.path()).read_all().unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+}

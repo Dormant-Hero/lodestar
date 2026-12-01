@@ -39,9 +39,9 @@ struct Worker {
     wake: Box<dyn Fn() + Send>,
 }
 
-pub(super) fn run(start: Start, jobs: &Receiver<Job>, reports: &Sender<Report>) {
+pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &Sender<Report>) {
     let mut w = Worker {
-        file: KeysFile::in_dir(&start.config_dir),
+        file,
         bus: start.bus,
         application: start.application,
         keyring: None,
