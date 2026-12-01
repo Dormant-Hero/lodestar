@@ -239,7 +239,7 @@ impl ControllerUi {
         // A search narrows the collection; the order stays the collection's or the chosen sort's.
         let mut list: Vec<usize> = self.colls_games[ci].clone();
         if !key.search.is_empty() {
-            list.retain(|&i| crate::search::score(&key.search, lib.games[i].display_name()).is_some());
+            crate::search::retain_matches(&key.search, &mut list, |i| lib.games[i].display_name());
         }
         if let Some(s) = self.sort {
             lib.sort(&mut list, s, self.descending);

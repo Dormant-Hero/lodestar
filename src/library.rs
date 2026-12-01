@@ -298,10 +298,10 @@ impl Library {
             {
                 continue;
             }
-            if !q.is_empty() && search::score(q, g.display_name()).is_none() {
-                continue;
-            }
             v.push(i);
+        }
+        if !q.is_empty() {
+            search::retain_matches(q, &mut v, |i| self.games[i].display_name());
         }
         self.sort(&mut v, f.sort, f.descending);
         v
@@ -659,6 +659,10 @@ mod tests {
         assert_eq!(tr, vec!["Rise of the Tomb Raider", "Shadow of the Tomb Raider", "Tomb Raider"]);
         let dead = search(&l, "dead");
         assert_eq!(dead.len(), 2, "{dead:?}");
+        // A plain word leaves out loose acronym matches when it finds closer ones.
+        let (_db, l2) = lib(&["Dead Rising 2", "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition"]);
+        assert_eq!(search(&l2, "dead"), ["Dead Rising 2"]);
+        assert_eq!(search(&l2, "dqxi"), ["DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition"]);
         assert!(search(&l, "zzzz").is_empty());
         assert!(search(&l, "e").len() > 20);
     }

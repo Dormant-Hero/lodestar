@@ -245,6 +245,14 @@ fn search_keeps_the_sort() {
     ui.search = "doom".into();
     ui.refresh_list(&lib);
     assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+    // A loose acronym match ("Dragon … Eternal … And … Doom") stays out while closer ones exist.
+    let lib = lib_of(&[(1, "Dead Rising 2"), (2, "Dragon Eternal and Doom")]);
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.search = "dead".into();
+    ui.refresh_list(&lib);
+    let found: Vec<&str> = ui.list.iter().map(|&i| lib.games[i].name.as_str()).collect();
+    assert_eq!(found, ["Dead Rising 2"]);
 }
 
 /// Changing or reversing the sort, or clearing a search, starts at the top of the list; a

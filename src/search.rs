@@ -2,6 +2,20 @@
 
 use crate::names::{fold_char, folded};
 
+/// Scores from here up are word or substring matches; below are the loose acronym ones.
+const CLOSE: i32 = 2_000;
+
+/// Narrow `games` (kept in their order) to those whose name, from `name`, matches `query`.
+/// Loose acronym matches only count when no game matches more closely: "dead" finds the Dead
+/// Rising games, not "DRAGON QUEST … Definitive Edition" as well, while "tlou" still finds
+/// The Last of Us.
+pub fn retain_matches<'a>(query: &str, games: &mut Vec<usize>, name: impl Fn(usize) -> &'a str) {
+    let scored: Vec<(usize, i32)> = games.iter().filter_map(|&i| score(query, name(i)).map(|s| (i, s))).collect();
+    let close = scored.iter().any(|&(_, s)| s >= CLOSE);
+    games.clear();
+    games.extend(scored.into_iter().filter(|&(_, s)| !close || s >= CLOSE).map(|(i, _)| i));
+}
+
 /// Score `query` against `text`; `None` = no match. Higher is better.
 /// Prefers: exact > prefix > word-prefix > substring > in-order subsequence (with bonuses for
 /// matches at word starts and consecutive runs). Ignores case, accents ("okami" finds "Ōkami",
@@ -30,7 +44,7 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
         return Some(6_000 - t_lower.len() as i32);
     }
     if t_lower.contains(&q_str) {
-        return Some(4_000 - t_lower.len() as i32);
+        return Some((4_000 - t_lower.len() as i32).max(CLOSE));
     }
     // Acronym / subsequence, ignoring spaces in the query. Word starts are taken from the original
     // text so camel-case humps count too ("osrs" → Old School RuneScape).
@@ -80,7 +94,7 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
             qi += 1;
         }
     }
-    if qi == q.len() { Some(s - t.len() as i32) } else { None }
+    if qi == q.len() { Some((s - t.len() as i32).min(CLOSE - 1)) } else { None }
 }
 
 /// `s` as search compares it: folded (see [`folded`]), with apostrophes, full stops and commas
@@ -137,6 +151,26 @@ mod tests {
         assert!(score("pokémon", "Pokemon Snap").is_some());
         assert!(score("ok", "O\u{304}kami").is_some(), "a separate accent mark");
         assert_eq!(score("élan vital", "Élan Vital"), Some(10_000), "still an exact match");
+    }
+
+    #[test]
+    fn loose_matches_only_without_closer_ones() {
+        let names = [
+            "Dead Rising 2",
+            "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition",
+            "FIFA 22",
+            "FINAL FANTASY VII REMAKE",
+            "The Last of Us",
+        ];
+        let found = |q: &str| {
+            let mut v: Vec<usize> = (0..names.len()).collect();
+            super::retain_matches(q, &mut v, |i| names[i]);
+            v.into_iter().map(|i| names[i]).collect::<Vec<_>>()
+        };
+        assert_eq!(found("dead"), ["Dead Rising 2"]);
+        assert_eq!(found("fifa"), ["FIFA 22"]);
+        assert_eq!(found("tlou"), ["The Last of Us"], "an acronym alone still finds its game");
+        assert_eq!(found("ffvii"), ["FINAL FANTASY VII REMAKE"]);
     }
 
     #[test]
