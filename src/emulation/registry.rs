@@ -403,24 +403,63 @@ fn wiiu_problem(dir: &Path) -> Option<String> {
 pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
     match e.platform.as_str() {
         "nintendo_wiiu" => wiiu_problem(&e.rom),
-        "sony_vita" if is_dir(&e.rom) => vita_problem(e),
+        "sony_vita" if is_dir(&e.rom) => vita_problem(e, vita_finds(current().as_deref().map(|r| &r.config))),
         _ => None,
     }
 }
 
+/// Whether a scan finds the games installed into Vita3K (its `ux0/app`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VitaFinds {
+    Yes,
+    /// Find ROM folders automatically is off.
+    AutoOff,
+    /// Vita3K's installed games folder is switched off in Settings → Emulation.
+    FolderOff,
+}
+
+/// [`VitaFinds`] under `cfg` (None: nothing published yet, the default settings). A switched-off
+/// folder is told by its name, without looking at the disk: the hint is drawn on the UI thread.
+fn vita_finds(cfg: Option<&EmulationConfig>) -> VitaFinds {
+    let Some(cfg) = cfg else { return VitaFinds::Yes };
+    if !cfg.auto_folders {
+        return VitaFinds::AutoOff;
+    }
+    let ux0_app = |p: &Path| {
+        let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_ascii_lowercase());
+        name(Some(p)).as_deref() == Some("app") && name(p.parent()).as_deref() == Some("ux0")
+    };
+    let taken_over = |p: &Path| cfg.rom_folders.values().any(|f| f.enabled && f.path == p);
+    if cfg.ignored_folders.iter().any(|p| ux0_app(p) && !taken_over(p)) {
+        return VitaFinds::FolderOff;
+    }
+    VitaFinds::Yes
+}
+
 /// Vita3K starts a game folder only when it has installed it: `-r <TITLE_ID>` runs
 /// `<pref path>/ux0/app/<TITLE_ID>`. Any other copy of the folder can't be started from where it is.
-fn vita_problem(e: &EmuRef) -> Option<String> {
+fn vita_problem(e: &EmuRef, finds: VitaFinds) -> Option<String> {
     let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_ascii_lowercase());
     let dir = name(Some(&e.rom));
     let installed = name(e.rom.parent()).as_deref() == Some("app")
         && name(e.rom.parent().and_then(Path::parent)).as_deref() == Some("ux0")
         && e.serial.as_ref().is_some_and(|s| dir.as_deref() == Some(s.to_ascii_lowercase().as_str()));
+    let then = match finds {
+        VitaFinds::Yes => "then rescan the library: Lodestar finds Vita3K's installed games by itself.",
+        VitaFinds::AutoOff => {
+            "then switch on Find ROM folders automatically in Settings → Emulation and rescan the library: \
+             Lodestar then finds Vita3K's installed games by itself."
+        }
+        VitaFinds::FolderOff => {
+            "then switch Vita3K's installed games back on under ROM folders in Settings → Emulation and rescan \
+             the library."
+        }
+    };
     (!installed).then(|| {
-        "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. Install the \
-         game in Vita3K first (from its .vpk, .zip or .pkg), then rescan the library: Lodestar finds Vita3K's \
-         installed games by itself."
-            .to_string()
+        format!(
+            "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. Install \
+             the game in Vita3K first (from its .vpk, .zip or .pkg), {then}"
+        )
     })
 }
 

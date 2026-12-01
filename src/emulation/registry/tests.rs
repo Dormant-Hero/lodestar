@@ -750,7 +750,8 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
     assert_eq!((program.as_str(), args), ("/usr/bin/Vita3K", sv(&["-F", "-r", "PCSG00291"])));
     // A copy outside Vita3K's ux0/app: Vita3K can't start it from there, so it says what to do.
     let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
-    let why = unplayable(&copy).unwrap();
+    assert!(unplayable(&copy).is_some());
+    let why = vita_problem(copy.emu.as_ref().unwrap(), VitaFinds::Yes).unwrap();
     assert!(why.contains("Install the game in Vita3K first"), "{why}");
     assert!(why.contains("Lodestar finds Vita3K's installed games by itself"), "{why}");
     assert!(!why.contains("ux0/app"), "no folder to add by hand any more: {why}");
@@ -758,6 +759,34 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
     // A .vpk still opens with Vita3K's default profile.
     let vpk = tmp.path().join("Games/Vita/Amagami.vpk");
     assert_eq!(chosen(&reg, "sony_vita", vpk.to_str().unwrap()), Some(("vita3k".into(), "default".into())));
+}
+
+/// The Vita3K hint promises that Lodestar finds installed games only when a scan does, and
+/// otherwise says which setting to switch on.
+#[test]
+fn the_vita3k_hint_says_how_installed_games_are_found() {
+    let mut cfg = EmulationConfig::default();
+    assert_eq!(vita_finds(None), VitaFinds::Yes);
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::Yes);
+    let ux0 = PathBuf::from("/home/u/.local/share/Vita3K/Vita3K/ux0/app");
+    cfg.ignored_folders = vec![PathBuf::from("/home/u/ROMs/psx"), ux0.clone()];
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::FolderOff);
+    // Taken over as the user's own ROM folder: still scanned.
+    cfg.rom_folders.insert("f1".into(), RomFolder { path: ux0.clone(), enabled: true, ..Default::default() });
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::Yes);
+    cfg.auto_folders = false;
+    assert_eq!(vita_finds(Some(&cfg)), VitaFinds::AutoOff);
+    let e = EmuRef {
+        platform: "sony_vita".into(),
+        rom: "/games/Vita/PCSG00291".into(),
+        serial: Some("PCSG00291".into()),
+        ..Default::default()
+    };
+    let off = vita_problem(&e, VitaFinds::AutoOff).unwrap();
+    assert!(off.contains("switch on Find ROM folders automatically in Settings → Emulation"), "{off}");
+    let folder = vita_problem(&e, VitaFinds::FolderOff).unwrap();
+    assert!(folder.contains("switch Vita3K's installed games back on under ROM folders"), "{folder}");
+    assert!(!folder.contains("by itself"), "{folder}");
 }
 
 /// Two copies of one emulator: a game installed into one of them (in an AppImage's own home
