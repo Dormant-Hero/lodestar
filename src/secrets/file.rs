@@ -1,7 +1,7 @@
 //! The keys file for desktops without a keyring: `secrets.toml` next to config.toml, readable
 //! and writable by the user's account only (mode 0600), never part of config.toml itself.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,8 @@ impl KeysFile {
     }
 
     /// Every value in the file (empty when there is no file). A file that others could read
-    /// (copied in by hand, say) is made private first.
+    /// (copied in by hand, say) is made private first. A file that isn't valid is reported by
+    /// the line it goes wrong on, never by what that line says: it may hold a key.
     pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(t) => t,
@@ -42,8 +43,23 @@ impl KeysFile {
         {
             let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
         }
-        let c: Contents = toml::from_str(&text).with_context(|| format!("reading {}", self.path.display()))?;
-        Ok(c.keys)
+        match toml::from_str::<Contents>(&text) {
+            Ok(c) => Ok(c.keys),
+            Err(e) => Err(anyhow!(self.invalid(&text, &e))),
+        }
+    }
+
+    /// "line 4 of …/secrets.toml isn't valid". The parser's own message quotes the line (a
+    /// duplicate key's line holds its value), so only its position is taken from it.
+    fn invalid(&self, text: &str, e: &toml::de::Error) -> String {
+        match e.span() {
+            Some(span) => {
+                let before = &text.as_bytes()[..span.start.min(text.len())];
+                let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+                format!("line {line} of {} isn't valid", self.path.display())
+            }
+            None => format!("{} isn't valid", self.path.display()),
+        }
     }
 
     fn write_all(&self, keys: BTreeMap<String, String>) -> Result<()> {

@@ -237,17 +237,23 @@ fn a_store_that_fails_says_so_without_the_value() {
     assert!(!problem.contains("TESTKEY-secret-value"), "{problem}");
 }
 
-/// What the secrets code logged during this test run (secrets.rs, secrets_app.rs).
+/// Values only the log tests use: a line with one of them anywhere is a leak.
+const NEVER_LOGGED: &str = "TESTKEY-never-logged";
+
+/// What the secrets code and the app (its notices) logged during this test run, and any line
+/// from elsewhere that carries a value the log tests use.
 fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
     static LINES: std::sync::OnceLock<parking_lot::Mutex<Vec<String>>> = std::sync::OnceLock::new();
     struct Capture;
     impl log::Log for Capture {
         fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-            m.target().starts_with("lodestar::secrets")
+            m.target().starts_with("lodestar")
         }
         fn log(&self, r: &log::Record<'_>) {
-            if self.enabled(r.metadata()) {
-                secrets_log().lock().push(r.args().to_string());
+            let line = r.args().to_string();
+            let t = r.target();
+            if t.starts_with("lodestar::secrets") || t.starts_with("lodestar::app") || line.contains(NEVER_LOGGED) {
+                secrets_log().lock().push(line);
             }
         }
         fn flush(&self) {}
@@ -263,7 +269,7 @@ fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
 #[test]
 fn keys_never_reach_the_log() {
     secrets_log();
-    const VALUE: &str = "TESTKEY-never-logged";
+    const VALUE: &str = NEVER_LOGGED;
     // A store that fails …
     let broken = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(broken.path().join("secrets.toml/x")).unwrap();
@@ -280,5 +286,36 @@ fn keys_never_reach_the_log() {
     let lines = secrets_log().lock().clone();
     assert!(lines.iter().any(|l| l.contains("reading the keys")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("moved 1 key(s)")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains(VALUE)), "{lines:?}");
+}
+
+/// A keys file edited by hand into something that isn't valid: the parser's message quotes the
+/// broken line, so only its number may reach a notice, the log or the command line.
+#[test]
+fn a_broken_keys_file_is_reported_by_its_line_only() {
+    secrets_log();
+    const VALUE: &str = "TESTKEY-never-logged-broken-file";
+    let unclosed = format!("[keys]\nromm-token = \"x\"\nsteam-web-api-key = \"{VALUE}\n");
+    // A key appended by hand that the file already has.
+    let twice = format!("[keys]\nsteam-web-api-key = \"{VALUE}\"\nsteam-web-api-key = \"{VALUE}\"\n");
+    for (text, line) in [(unclosed, 3), (twice, 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let f = KeysFile::in_dir(dir.path());
+        std::fs::write(&f.path, &text).unwrap();
+        let said = format!("{:#}", f.read_all().unwrap_err());
+        assert!(said.starts_with(&format!("line {line} of ")) && !said.contains(VALUE), "{said}");
+        // The same through the app: the notice, Settings' line and the log.
+        let mut st = crate::app::AppState::for_test(dir.path());
+        crate::test_support::write_file(&st.paths.config_dir.join("secrets.toml"), &text);
+        st.start_secrets(None, false);
+        assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+        let notices: Vec<&str> = st.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert!(notices.iter().any(|n| n.contains(&format!("line {line}"))), "{notices:?}");
+        assert!(notices.iter().all(|n| !n.contains(VALUE)), "{notices:?}");
+        let (place, _) = st.keys_place_text();
+        assert!(!place.contains(VALUE), "{place}");
+    }
+    let lines = secrets_log().lock().clone();
+    assert!(lines.iter().any(|l| l.contains("couldn't read its keys file")), "{lines:?}");
     assert!(lines.iter().all(|l| !l.contains(VALUE)), "{lines:?}");
 }

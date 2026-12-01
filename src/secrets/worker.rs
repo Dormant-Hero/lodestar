@@ -90,7 +90,7 @@ impl Worker {
                 self.send(Report::default());
                 return;
             }
-            Some(Store::File) => self.file.read_all(),
+            Some(Store::File) => self.file.read_all().map_err(|e| unreadable(&e)),
             Some(Store::Keyring(k)) => {
                 let locked = k.locked().unwrap_or(true);
                 let needed = || k.has_items().unwrap_or(true) || !self.to_move.is_empty() || self.file.exists();
@@ -118,18 +118,18 @@ impl Worker {
                     // Nothing of Lodestar's in it: no password asked for now (saving a key asks).
                     Ok(BTreeMap::new())
                 } else {
-                    k.read_all()
+                    k.read_all().map_err(|e| {
+                        log::warn!("keyring: reading: {e:#}");
+                        "Lodestar couldn't read your keys from your desktop's keyring".to_string()
+                    })
                 }
             }
         };
         let mut values = match values {
             Ok(v) => v,
-            Err(e) => {
-                log::warn!("reading the keys: {e:#}");
-                self.send(Report {
-                    problem: Some(format!("Lodestar couldn't read your keys ({e:#})")),
-                    ..Default::default()
-                });
+            Err(problem) => {
+                log::warn!("{problem}");
+                self.send(Report { problem: Some(problem), ..Default::default() });
                 return;
             }
         };
@@ -157,7 +157,7 @@ impl Worker {
                         problems.push(format!("{e:#}"));
                     }
                 }
-                Err(e) => problems.push(format!("{e:#}")),
+                Err(e) => problems.push(unreadable(&e)),
             }
         }
         let mut moved = vec![];
@@ -251,3 +251,11 @@ impl Worker {
 }
 
 const STAYED_LOCKED: &str = "Your keyring stayed locked, so Lodestar can't use the keys kept there";
+
+/// The keys file couldn't be read: where it went wrong (never what the file says there).
+fn unreadable(e: &anyhow::Error) -> String {
+    log::warn!("reading the keys file: {e:#}");
+    format!(
+        "Lodestar couldn't read its keys file: {e:#}. Until it is fixed, keys you change are used only until Lodestar closes"
+    )
+}
