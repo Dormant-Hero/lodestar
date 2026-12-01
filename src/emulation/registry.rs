@@ -303,6 +303,25 @@ fn vita_update_archive(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path
     ))
 }
 
+/// A PS Vita game folder with its update merged in (param.sfo "gp") outside Vita3K's ux0/app:
+/// Vita3K takes it, or an archive made of it, for an update, which it installs only over the
+/// game itself. Copied as it is into ux0/app, it is the installed game.
+fn vita_merged_folder(e: &EmuRef) -> Option<String> {
+    if e.platform != "sony_vita"
+        || e.category.as_deref() != Some("gp")
+        || crate::scan::emulation::walk::in_vita_app_dir(&e.rom)
+        || !is_dir(&e.rom)
+    {
+        return None;
+    }
+    let id = e.serial.as_deref().map(str::trim).filter(|id| !id.is_empty()).unwrap_or("its title id");
+    Some(format!(
+        "Vita3K only starts the PS Vita games it has installed, and this game folder isn't one of them. It holds \
+         the game with its update merged in, which Vita3K takes for an update and installs only over the game \
+         itself. Copy the folder as it is into Vita3K's ux0/app folder, named {id}, then rescan the library."
+    ))
+}
+
 /// Why `emu` can't start this ROM file as it is (None: nothing in the way): a PS Vita archive
 /// Vita3K takes for an update. Cheap (cached facts only).
 pub fn archive_problem(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Option<String> {
@@ -476,6 +495,9 @@ fn wiiu_problem(dir: &Path) -> Option<String> {
 }
 
 pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
+    if let Some(why) = vita_merged_folder(e) {
+        return Some(why);
+    }
     match e.platform.as_str() {
         "nintendo_wiiu" => wiiu_problem(&e.rom),
         "sony_vita" if is_dir(&e.rom) => vita_problem(e),

@@ -400,6 +400,9 @@ impl<'a> Walker<'a> {
             // A Vita app Vita3K has installed is the game, whatever its param.sfo says: an
             // installed game whose update is installed too carries the update's ("gp").
             let installed_app = vita && in_vita_app_dir(dir);
+            if vita {
+                probe.category = Some(cat.clone()).filter(|c| !c.is_empty());
+            }
             let patch_name = lower.ends_with("-update") || lower.ends_with("-patch") || lower.ends_with("_update");
             probe.role = match cat.as_str() {
                 _ if installed_app => None,

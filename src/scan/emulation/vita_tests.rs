@@ -130,6 +130,7 @@ fn an_installed_vita_game_with_its_update_is_one_game_started_by_its_title_id() 
     let e = g.emu.as_ref().unwrap();
     assert_eq!((e.platform.as_str(), e.serial.as_deref()), ("sony_vita", Some(ID)));
     assert_eq!(e.rom, m.app.join(ID), "started from the installed copy");
+    assert_eq!(crate::emulation::registry::unplayable_ref(e), None);
     let (program, args) = argv(g);
     assert_eq!(program, m.program.to_string_lossy());
     assert!(args.ends_with(&["-r".to_string(), ID.to_string()]), "{args:?}");
@@ -152,8 +153,9 @@ fn a_vita_game_folder_with_its_update_merged_in_is_a_game() {
     assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [TITLE]);
     let e = games[0].emu.as_ref().unwrap();
     assert_eq!((e.platform.as_str(), e.rom.as_path()), ("sony_vita", m.roms.join(ID).as_path()));
-    // Not installed in Vita3K yet: Play says to install it first.
-    assert!(crate::emulation::registry::unplayable_ref(e).is_some());
+    // Not installed in Vita3K yet, and Vita3K takes it for an update: Play says to copy it in.
+    let why = crate::emulation::registry::unplayable_ref(e).expect("says why");
+    assert!(why.contains(&format!("Copy the folder as it is into Vita3K's ux0/app folder, named {ID}")), "{why}");
     // The report's example for the folder is the game too.
     assert_eq!(examples(&m.roms), [(m.roms.join(ID), Some(ID.to_string()))]);
 }
