@@ -635,6 +635,13 @@ impl App {
         let timeout = self.started.elapsed() > Duration::from_secs(25);
         if settled || timeout {
             self.screenshot_requested = true;
+            if let Some(p) = crate::ui::view_dump::path() {
+                let text = match self.st.mode {
+                    Mode::Controller => self.controller.dump_view(&self.st),
+                    Mode::Desktop => self.desktop.dump_view(&self.st),
+                };
+                crate::ui::view_dump::write(&p, &text);
+            }
             if let Some(p) = &self.latency {
                 for line in p.summary() {
                     eprintln!("{line}");

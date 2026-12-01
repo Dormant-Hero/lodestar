@@ -9,6 +9,7 @@ pub mod desktop;
 pub(crate) mod launching;
 pub mod platform_icons;
 pub mod theme_options;
+pub(crate) mod view_dump;
 pub mod whats_new;
 pub mod widgets;
 

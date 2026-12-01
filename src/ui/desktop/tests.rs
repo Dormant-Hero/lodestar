@@ -710,3 +710,26 @@ fn a_search_selects_its_closest_match() {
     ui.refresh_view_for(&st.library);
     assert_eq!(ui.selected, Some(5), "still found: kept");
 }
+
+/// The view dump of screenshot runs (`LODESTAR_DUMP_VIEW`) lists the shown games in order under
+/// their group headers, with the sort's value and the selection marked.
+#[test]
+fn the_view_dump_lists_the_shown_order() {
+    use crate::config::{GroupBy, SortBy};
+    let mut st = sort_lib();
+    st.config.desktop.sort = SortBy::Playtime;
+    st.config.desktop.group_by = GroupBy::Source;
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(3);
+    ui.filter.search = "o".into();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    let text = ui.dump_view(&st);
+    assert!(text.contains("sort: Play time normal\n"), "{text}");
+    assert!(text.contains("search: \"o\"\n"), "{text}");
+    let lines: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("## ")).collect();
+    assert_eq!(lines[0], "## GOG (3)", "{text}");
+    assert!(lines[1].contains("Golf  | 5h 0m"), "{text}");
+    assert!(lines.iter().any(|l| l.starts_with("## Steam")), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("> ")).count(), 1, "the selection: {text}");
+}

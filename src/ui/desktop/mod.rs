@@ -16,6 +16,7 @@ mod credits;
 mod debug_input;
 mod details;
 mod dialogs;
+mod dump;
 mod edit;
 mod edit_emulation;
 mod emulation_import;
@@ -170,6 +171,8 @@ pub struct DesktopUi {
     /// When the last bulk artwork download's result started showing in the status bar.
     bulk_done_at: Option<Instant>,
     scroll_to_sel: bool,
+    /// The first game drawn in the games' scroll area last frame (its place in the shown list).
+    first_shown: Option<usize>,
     grid_cols: usize,
     /// Grid scroll area: content width × viewport height and scroll offset, as of last frame.
     grid_view_size: Option<egui::Vec2>,
@@ -262,6 +265,7 @@ impl Default for DesktopUi {
             multi_anchor: None,
             bulk_done_at: None,
             scroll_to_sel: false,
+            first_shown: None,
             grid_cols: 1,
             grid_view_size: None,
             grid_offset: 0.0,

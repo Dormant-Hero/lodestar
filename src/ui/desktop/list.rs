@@ -154,6 +154,7 @@ impl DesktopUi {
                 rows.push((start + r, r, top + b.header_h + r as f32 * b.row_h, span));
             }
         }
+        self.first_shown = rows.first().map(|r| r.0);
         rows
     }
 

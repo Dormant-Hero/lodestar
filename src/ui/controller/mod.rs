@@ -13,6 +13,7 @@ pub(crate) mod combo;
 mod credits;
 mod details;
 mod draw;
+mod dump;
 mod emu;
 mod home;
 mod ingame;
