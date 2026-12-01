@@ -181,6 +181,12 @@ fn appimage_home_and_config_folders_are_the_emulators_folders() {
     write_exe(&plain, APPIMAGE);
     let c = emu("cemu", "cemu", appimage(&plain));
     assert_eq!(user_dir(&c, &home).unwrap(), UserDir { path: home.join(".local/share/Cemu"), how: Where::Usual });
+    // A plain program beside a leftover .home folder: no AppImage runtime moves its HOME.
+    let prog = home.join("Apps/pcsx2-qt");
+    write_exe(&prog, "#!/bin/sh\n");
+    write_file(&PathBuf::from(format!("{}.home", prog.display())).join(".config/PCSX2/bios/usa.bin"), fake_ps2(b'A'));
+    let b = emu("pcsx2", "pcsx2", InstallKind::Binary { path: prog });
+    assert_eq!(user_dir(&b, &home).unwrap(), UserDir { path: home.join(".config/PCSX2"), how: Where::Usual });
 }
 
 #[test]
