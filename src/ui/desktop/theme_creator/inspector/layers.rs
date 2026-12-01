@@ -133,15 +133,20 @@ impl Tables {
     /// in the order they are laid: the last one is drawn. Empty when nothing sets it.
     pub fn sources(&self, path: &str) -> Vec<(Source, Value)> {
         let mut out: Vec<(Source, Value)> = Vec::new();
+        let default = value_at(&self.defaults, path);
         for (source, table, whole) in &self.layers {
             let Some(v) = value_at(table, path) else { continue };
+            // The theme's own table holds every key; one at its kind's default isn't set.
+            if *source == Source::Base && Some(v) == default {
+                continue;
+            }
             if *whole && out.last().is_some_and(|(_, below)| below == v) {
                 continue;
             }
             out.push((source.clone(), v.clone()));
         }
-        let named = match out.last() {
-            Some((_, Value::String(s))) => s.strip_prefix('@').map(|n| n.split('/').next().unwrap_or(n)),
+        let named = match out.last().map(|(_, v)| v).or(default) {
+            Some(Value::String(s)) => s.strip_prefix('@').map(|n| n.split('/').next().unwrap_or(n)),
             _ => None,
         };
         if let (Some(name), Some((scheme, palette))) = (named, &self.scheme)

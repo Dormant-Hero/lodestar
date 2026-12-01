@@ -185,3 +185,14 @@ fn a_console_look_the_preview_shows_wins_over_the_theme_with_a_hollow_dot() {
     assert_eq!(mark(&t.sources("style.font_size"), &look), Mark::Here, "editing that look, it is set here");
     assert_eq!(t.set_by(&look), 1, "and the look changes one setting");
 }
+
+#[test]
+fn a_key_the_theme_leaves_at_its_default_comes_from_no_layer_and_has_nothing_to_take_back() {
+    let doc = doc("[[games.elements]]\ntype = \"text\"\nid = \"t\"\ntext = \"x\"\n");
+    let t =
+        Tables::new(&doc.file, ViewKind::Games, &ElPath::top(0), &Layer::Base, &Shown::default()).expect("the text");
+    let size = t.sources("style.font_size");
+    assert_eq!(size, vec![], "the default isn't set by the theme");
+    assert_eq!(reset(&size, &Source::Base, t.defaults.get("style").and_then(|s| s.get("font_size"))), Reset::Nothing);
+    assert_eq!(t.sources("text"), [(Source::Base, text("x"))]);
+}
