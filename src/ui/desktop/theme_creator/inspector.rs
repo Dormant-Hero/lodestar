@@ -118,13 +118,14 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
     if let Some(y) = d.insp.scroll_back(searching) {
         area = area.vertical_scroll_offset(y);
     } else if let Some(dy) = wheel(&ctx, over) {
-        area = area.vertical_scroll_offset((d.insp.scroll - dy).max(0.0));
+        area = area.vertical_scroll_offset((d.insp.scroll - dy).clamp(0.0, d.insp.scroll_end));
     }
     let out = area.show(ui, |ui| {
         ui.set_width(WIDE_WIDTH);
         body(ui, st, d, pal);
     });
     d.insp.scroll = out.state.clamped_offset().y;
+    d.insp.scroll_end = (out.content_size.y - out.inner_rect.height()).max(0.0);
     if searching {
         let edge = out.inner_rect.left() - 4.0;
         ui.painter().vline(edge, out.inner_rect.y_range(), egui::Stroke::new(2.0, pal.accent));
@@ -138,8 +139,9 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, heigh
 }
 
 /// How far the mouse wheel turned over `over` this frame, in points (down is negative). The
-/// settings move by all of it at once rather than gliding, so a click straight after a turn
-/// lands on what the pointer is over; the turn isn't passed on to the scroll the panel is in.
+/// settings move by all of it at once rather than gliding, and stop at either end rather than
+/// springing back from past it, so a click straight after a turn lands on what the pointer is
+/// over; the turn isn't passed on to the scroll the panel is in.
 fn wheel(ctx: &egui::Context, over: egui::Rect) -> Option<f32> {
     if !ctx.pointer_hover_pos().is_some_and(|at| over.contains(at)) {
         return None;

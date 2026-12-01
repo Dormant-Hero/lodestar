@@ -259,6 +259,8 @@ pub struct Memory {
     /// (put back when it is cleared).
     pub scroll: f32,
     pub before_search: Option<f32>,
+    /// How far the settings could be scrolled in the last frame.
+    pub scroll_end: f32,
     /// How many settings of the theme's own the search finds, and for which theme state and
     /// text.
     found_in_sections: Option<((u64, u64, String), usize)>,

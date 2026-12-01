@@ -243,6 +243,50 @@ fn creator(text: &str, layer: Layer) -> CreatorDlg {
     d
 }
 
+/// The whole panel drawn frame after frame, as the creator draws it.
+struct Frames {
+    _root: tempfile::TempDir,
+    st: AppState,
+    ctx: egui::Context,
+    pal: Pal,
+}
+
+impl Frames {
+    fn new() -> Frames {
+        let root = tempfile::tempdir().expect("a folder");
+        let st = AppState::for_test(root.path());
+        Frames { _root: root, st, ctx: egui::Context::default(), pal: Pal::from_palette(&Palette::default()) }
+    }
+
+    /// One frame of the panel, 300 points high, given `events`: each text it painted and where.
+    fn frame(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let (st, pal) = (&mut self.st, &self.pal);
+        let out = self.ctx.run_ui(input, |ui| show(ui, st, d, pal, 300.0));
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn wheel_turn(at: egui::Pos2, dy: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
 fn run(d: &mut CreatorDlg, command: Command) {
     let ctx = egui::Context::default();
     header_asked(&ctx, d, header::Asked { command: Some(command), ..Default::default() });
@@ -476,16 +520,7 @@ fn a_wheel_turn_over_the_settings_scrolls_them_all_at_once() {
     let ctx = egui::Context::default();
     let panel = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(360.0, 700.0));
     let turn = |at: egui::Pos2| {
-        let events = vec![
-            egui::Event::PointerMoved(at),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
+        let events = wheel_turn(at, -200.0);
         let mut out = (None, egui::Vec2::ONE);
         let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             out = (wheel(ui.ctx(), panel), ui.input(|i| i.smooth_scroll_delta));
@@ -494,6 +529,18 @@ fn a_wheel_turn_over_the_settings_scrolls_them_all_at_once() {
     };
     assert_eq!(turn(egui::pos2(200.0, 300.0)), (Some(-200.0), egui::Vec2::ZERO), "all of it, in this frame");
     assert_eq!(turn(egui::pos2(20.0, 300.0)).0, None, "a turn over the preview is the preview's");
+}
+
+#[test]
+fn a_wheel_turn_past_the_end_stops_there_and_the_settings_stay_still() {
+    let mut d = creator(LAYERED, Layer::Base);
+    let mut frames = Frames::new();
+    frames.frame(&mut d, vec![]);
+    let turned = frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 250.0), -4000.0));
+    let after: Vec<_> = (0..8).map(|_| frames.frame(&mut d, vec![])).collect();
+    assert!(after.iter().all(|f| *f == turned), "the rows stay where the turn left them");
+    let still = frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 250.0), -200.0));
+    assert_eq!(still, turned, "a further turn at the end moves nothing");
 }
 
 #[test]
