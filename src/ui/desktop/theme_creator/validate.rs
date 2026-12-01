@@ -1013,7 +1013,7 @@ id = "shelf"
              [desktop]\nbogus = 1\nrows = {{ zz = 1 }}\n\n[desktop.frame.sidebar]\nfill = \"#000000\"\n\n\
              [desktop.views.hologram]\n\n[theme]\nname = \"t\"\nbogus = 2\n"
         );
-        let doc = super::super::doc::Doc::new("t".into(), "/nonexistent/c0-check".into(), &text).expect("a theme");
+        let doc = super::super::doc::Doc::new("t".into(), "/nonexistent/check".into(), &text).expect("a theme");
         let found = check_doc(&doc);
         let about = |key: &str| found.iter().find(|f| f.key.as_deref() == Some(key));
         let shelf = Some((ViewKind::Games, ElPath::top(1)));

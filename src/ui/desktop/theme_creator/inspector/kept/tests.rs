@@ -12,7 +12,7 @@ overflow = "clip"
 "##;
 
 fn doc() -> Doc {
-    Doc::new("t".into(), "/nonexistent/c0-kept".into(), THEME).expect("a theme")
+    Doc::new("t".into(), "/nonexistent/kept".into(), THEME).expect("a theme")
 }
 
 fn element(doc: &Doc) -> Element {

@@ -236,7 +236,7 @@ pos = [0.2, 0.1]
 /// The creator with `text` open on the Games screen and its first element selected.
 fn creator(text: &str, layer: Layer) -> CreatorDlg {
     let mut d = CreatorDlg::new();
-    d.doc = Some(Doc::new("t".into(), "/nonexistent/c0-shell".into(), text).expect("a theme"));
+    d.doc = Some(Doc::new("t".into(), "/nonexistent/shell".into(), text).expect("a theme"));
     d.view = ViewKind::Games;
     d.sel = Some(ElPath::top(0));
     d.layer = layer;
@@ -434,7 +434,7 @@ fn a_search_draws_only_what_it_found_and_the_foot_counts_it() {
 
 #[test]
 fn the_theme_own_settings_the_search_finds_are_counted_once_per_state_and_text() {
-    let doc = Doc::new("t".into(), "/nonexistent/c0-shell".into(), "[desktop]\nwindow_radius = 12\n").expect("a theme");
+    let doc = Doc::new("t".into(), "/nonexistent/shell".into(), "[desktop]\nwindow_radius = 12\n").expect("a theme");
     let mut memory = Memory::default();
     let n = memory.found_in_sections(&doc, "radius");
     let Ok(toml::Value::Table(file)) = toml::Value::try_from(&doc.file) else { panic!("a table") };

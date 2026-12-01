@@ -179,7 +179,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn built_ins() -> Vec<(Stri
         .map(|f| {
             let text = std::fs::read_to_string(&f).expect("a theme");
             let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            (name, Doc::new("t".into(), "/nonexistent/c0-net".into(), &text).expect("a theme"))
+            (name, Doc::new("t".into(), "/nonexistent/net".into(), &text).expect("a theme"))
         })
         .collect()
 }

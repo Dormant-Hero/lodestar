@@ -35,7 +35,7 @@ max_lines = 3
 "##;
 
 fn doc(text: &str) -> Doc {
-    Doc::new("t".into(), "/nonexistent/c0-layers".into(), text).expect("a theme")
+    Doc::new("t".into(), "/nonexistent/layers".into(), text).expect("a theme")
 }
 
 fn four_three(scheme: Option<&str>) -> Shown {

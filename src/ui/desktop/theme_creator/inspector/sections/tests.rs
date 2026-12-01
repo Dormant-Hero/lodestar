@@ -19,7 +19,7 @@ elements = []
 "##;
 
 fn doc() -> Doc {
-    Doc::new("t".into(), "/nonexistent/c0-sections".into(), THEME).expect("a theme")
+    Doc::new("t".into(), "/nonexistent/sections".into(), THEME).expect("a theme")
 }
 
 /// The keys the open section `path` draws with a control that can change them.
@@ -257,7 +257,7 @@ fn ten_thousand_palette_names_draw_two_hundred_rows() {
     for i in 0..10_000 {
         text.push_str(&format!("n{i} = \"#102030\"\n"));
     }
-    let doc = Doc::new("t".into(), "/nonexistent/c0-sections".into(), &text).expect("a theme");
+    let doc = Doc::new("t".into(), "/nonexistent/sections".into(), &text).expect("a theme");
     let started = std::time::Instant::now();
     let names = drawn(&doc, "palette").into_iter().filter(|k| k.starts_with('n')).count();
     assert_eq!(names, super::super::kept::SHOWN);

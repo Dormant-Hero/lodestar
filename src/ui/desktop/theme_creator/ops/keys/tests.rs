@@ -43,7 +43,7 @@ const PANEL: usize = 2;
 const SHAPE: &str = "4:3";
 
 fn doc(text: &str) -> Doc {
-    Doc::new("t".into(), "/nonexistent/c0-keys".into(), text).expect("a theme")
+    Doc::new("t".into(), "/nonexistent/keys".into(), text).expect("a theme")
 }
 
 fn lodestar() -> Doc {
