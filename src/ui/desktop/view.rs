@@ -86,6 +86,24 @@ impl DesktopUi {
         self.counts.colls.iter().find(|c| c.0 == id).map(|c| c.1.as_str())
     }
 
+    /// Anything narrows the games besides the search: the Show: preset, the sidebar.
+    pub(crate) fn filtered_besides_search(&self, d: &crate::config::DesktopConfig) -> bool {
+        d.preset != QuickPreset::All
+            || d.installed_only
+            || self.filter.favorites_only
+            || self.lib_sel != LibSel::All
+            || !self.no_extra_filters()
+    }
+
+    /// The empty view's Clear filters: the Show: preset and the sidebar, not the search.
+    pub(crate) fn clear_filters(&mut self, d: &mut crate::config::DesktopConfig) {
+        self.filter.favorites_only = false;
+        d.installed_only = false;
+        d.preset = QuickPreset::All;
+        self.set_lib_sel(LibSel::All);
+        self.mark_config_dirty();
+    }
+
     /// Is Library entry `sel` where you are? Installed, Favourites and the others stay so with
     /// filters Ctrl+clicked on top of them; All games only while nothing else is picked.
     pub(crate) fn lib_entry_shown(&self, sel: LibSel) -> bool {

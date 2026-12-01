@@ -731,16 +731,22 @@ impl DesktopUi {
                     }
                 }
             } else {
+                // Offer to clear only what is set, so clearing a search keeps the filters.
+                let search = !self.filter.search.trim().is_empty();
+                let filtered = self.filtered_besides_search(&st.config.desktop);
+                let hint = match (search, filtered) {
+                    (true, false) => "Try another search, or clear it.",
+                    (false, _) => "Try clearing the filters.",
+                    (true, true) => "Try clearing the search or the filters.",
+                };
                 ui.label(egui::RichText::new("No games match").size(20.0).color(pal.text));
-                ui.label(egui::RichText::new("Try clearing the search or filters.").color(pal.dim));
+                ui.label(egui::RichText::new(hint).color(pal.dim));
                 ui.add_space(10.0);
-                if ui.button("Clear filters").clicked() {
+                if search && ui.button("Clear search").clicked() {
                     self.filter.search.clear();
-                    self.filter.favorites_only = false;
-                    st.config.desktop.installed_only = false;
-                    st.config.desktop.preset = QuickPreset::All;
-                    self.set_lib_sel(LibSel::All);
-                    self.mark_config_dirty();
+                }
+                if (filtered || !search) && ui.button("Clear filters").clicked() {
+                    self.clear_filters(&mut st.config.desktop);
                 }
             }
         });

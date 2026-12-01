@@ -943,3 +943,25 @@ fn a_library_entry_follows_one_rule_with_other_filters() {
     ui.filter_by(FilterValue::Facet(Facet::Genre, "RPG".into()), false);
     assert_eq!(ui.lib_sel, LibSel::All, "Not installed is no exception");
 }
+
+/// "No games match" because of the search alone: clearing the search keeps the Show: preset and
+/// the sidebar entry; Clear filters is only offered when there is something to clear.
+#[test]
+fn clearing_an_empty_search_keeps_the_filters() {
+    use crate::config::QuickPreset;
+    let mut st = sort_lib();
+    st.config.desktop.preset = QuickPreset::Installed;
+    st.config.desktop.installed_only = true;
+    let mut ui = DesktopUi::new();
+    ui.set_lib_sel(LibSel::Favorites);
+    ui.filter.search = "zzz".into();
+    assert!(ui.filtered_besides_search(&st.config.desktop));
+    ui.filter.search.clear();
+    assert_eq!(st.config.desktop.preset, QuickPreset::Installed);
+    let mut d = st.config.desktop.clone();
+    ui.filter.search = "zzz".into();
+    ui.clear_filters(&mut d);
+    assert_eq!((d.preset, d.installed_only, ui.lib_sel), (QuickPreset::All, false, LibSel::All));
+    assert_eq!(ui.filter.search, "zzz", "Clear filters leaves the search to its own button");
+    assert!(!ui.filtered_besides_search(&d), "nothing left but the search");
+}
