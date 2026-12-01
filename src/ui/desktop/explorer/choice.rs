@@ -69,12 +69,9 @@ pub(crate) fn lib_rows(c: &Counts, choice: &SidebarChoice) -> Vec<(LibSel, &'sta
 
 impl DesktopUi {
     /// Drop the LIBRARY entry and the picks of sections `c` hides, so nothing the sidebar
-    /// no longer shows keeps narrowing the games. Called when the choice changes and once at
-    /// start (the remembered selection may be in a section hidden since).
+    /// no longer shows keeps narrowing the games. Called when the choice changes.
     pub(crate) fn forget_hidden_picks(&mut self, c: &SidebarChoice) {
-        if !shows_entry(c, self.lib_sel) {
-            self.lib_sel = LibSel::All;
-        }
+        self.forget_hidden_entry(c);
         if !c.shows_section("collections") {
             self.coll_sel = None;
         }
@@ -88,6 +85,16 @@ impl DesktopUi {
             if f.in_explorer() && !c.shows_section(f.key()) {
                 self.facet_sel[f.index()].clear();
             }
+        }
+    }
+
+    /// Back to All games when the LIBRARY entry is one `c` hides. At start this is all that
+    /// goes from the remembered selection: an entry has no chip above the games, so it would
+    /// narrow them invisibly, while a section's picks (perhaps set from a game page) show as
+    /// chips and can be taken off there.
+    pub(crate) fn forget_hidden_entry(&mut self, c: &SidebarChoice) {
+        if !shows_entry(c, self.lib_sel) {
+            self.lib_sel = LibSel::All;
         }
     }
 }
