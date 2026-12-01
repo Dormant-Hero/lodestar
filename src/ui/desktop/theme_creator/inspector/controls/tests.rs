@@ -61,11 +61,12 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn draw_shows(
     events: Vec<Event>,
     shows: Shows,
 ) -> Drawn {
-    frames(e, palette, place, top, unfold, vec![vec![], events], shows).0
+    frames(e, palette, place, top, unfold, vec![vec![], events], shows, &[]).0
 }
 
 /// Draw the rows of `e` once per entry of `frames`, each frame with its events: what the last
 /// frame asked for, and the texts it painted with where each starts.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
     e: &Element,
     palette: &Palette,
@@ -74,6 +75,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
     unfold: bool,
     frames: Vec<Vec<Event>>,
     shows: Shows,
+    problems: &[Problem],
 ) -> (Drawn, Vec<(String, Pos2)>) {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
@@ -109,7 +111,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 shows,
                 toggled: None,
                 marks: None,
-                problems: &[],
+                problems,
                 flash: None,
                 reveal: None,
                 revealed: false,
@@ -463,11 +465,11 @@ fn a_label_opens_one_menu_with_either_mouse_button() {
     let palette = Palette::default();
     let name = KINDS.iter().find(|k| k.key == "text").and_then(|k| k.rows().into_iter().find(|r| r.path == "name"));
     let name = name.expect("a text has a name");
-    let (_, texts) = frames(&text, &palette, place, true, false, vec![vec![]], shows);
+    let (_, texts) = frames(&text, &palette, place, true, false, vec![vec![]], shows, &[]);
     let (_, at) = texts.iter().find(|(t, _)| t == name.label).expect("the name's label");
     for button in [PointerButton::Primary, PointerButton::Secondary] {
         let clicked = vec![vec![], press(*at + vec2(4.0, 6.0), button), vec![]];
-        let (_, texts) = frames(&text, &palette, place, true, false, clicked, shows);
+        let (_, texts) = frames(&text, &palette, place, true, false, clicked, shows, &[]);
         let menus = texts.iter().filter(|(t, _)| t == name.help).count();
         assert_eq!(menus, 1, "{button:?}: the name's help drawn {menus} times");
     }

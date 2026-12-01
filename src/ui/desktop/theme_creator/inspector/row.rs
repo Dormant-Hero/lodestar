@@ -249,7 +249,9 @@ fn one(
 ) {
     let set = value.is_some_and(|v| Some(v) != default);
     let ghost = controls::ghost(row, default);
-    let shown = value.or(ghost.as_ref());
+    let problem = p.problems.iter().find(|pr| pr.key == key).cloned();
+    let unread = problem.as_ref().is_some_and(|pr| pr.raw.is_some());
+    let shown = if unread { ghost.as_ref() } else { value.or(ghost.as_ref()) };
     let editable = match verdict {
         Verdict::Greyed(_) => matches!(row.applies, Applies::While(..)),
         _ => true,
@@ -264,7 +266,6 @@ fn one(
     let sources = p.marks.as_ref().map(|m| m.tables.sources(key)).unwrap_or_default();
     let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
     let mark = layers::mark(&sources, &editing);
-    let problem = p.problems.iter().find(|pr| pr.key == key).cloned();
     let reset = match &problem {
         Some(Problem { raw: Some(_), .. }) if editing == Source::Base => Reset::UseDefault,
         _ => layers::reset(&sources, &editing, default),
@@ -334,7 +335,7 @@ fn one(
         under(ui, p, why);
     }
     if let Some(pr) = &problem {
-        said(ui, p, key, pr, ghost.as_ref());
+        said(ui, p, row, key, pr, ghost.as_ref());
     }
     match &mark {
         Mark::Here => under(ui, p, &format!("set by {}", p.words(&editing))),
@@ -652,12 +653,14 @@ fn warning_unit(ui: &mut Ui, p: &Panel) {
 
 /// What there is to say about a row's key, under it: for a value that couldn't be read, what
 /// the file says, why, and what is drawn instead (`ghost`); else the Check page's line.
-fn said(ui: &mut Ui, p: &Panel, key: &str, pr: &Problem, ghost: Option<&Value>) {
+fn said(ui: &mut Ui, p: &Panel, row: &Row, key: &str, pr: &Problem, ghost: Option<&Value>) {
     let words = match &pr.raw {
         Some(raw) => {
-            let used =
-                ghost.map_or("Its default".to_string(), |v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
-            format!("The file says {key} = {raw} — {}. {used} is used, and the file keeps it as it is.", pr.words)
+            let used = ghost.map_or("Its default".to_string(), |v| as_shown(p, row, v));
+            format!(
+                "The file says {key} = {raw}: {}. {used} is used until it is changed here; the file keeps it as it is.",
+                pr.words
+            )
         }
         None => pr.words.clone(),
     };
@@ -670,6 +673,18 @@ fn said(ui: &mut Ui, p: &Panel, key: &str, pr: &Problem, ghost: Option<&Value>) 
             ui.label(RichText::new(words).size(11.5).color(color));
         });
     });
+}
+
+/// A value as the row's control shows it: a number in the row's unit ("100 %", "54 px").
+fn as_shown(p: &Panel, row: &Row, v: &Value) -> String {
+    let number = match v {
+        Value::Float(x) => *x as f32,
+        Value::Integer(n) => *n as f32,
+        other => return other.as_str().map_or_else(|| other.to_string(), str::to_string),
+    };
+    let scale = Scale::of(row.unit, p.base, p.reading);
+    let shown = scale.shown(number);
+    if scale.unit.is_empty() { shown.to_string() } else { format!("{shown} {}", scale.unit) }
 }
 
 /// A key whose being unset means "none": the word, and ＋ to set it.

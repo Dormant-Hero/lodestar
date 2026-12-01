@@ -154,11 +154,49 @@ fn note_level(kind: &NoteKind) -> Level {
     }
 }
 
+/// The loader's reason for a value it couldn't read, in plain words: "invalid type: string
+/// \"half\", expected f32" is "“half” isn't a number", and "unknown field `zzkey`, expected
+/// one of …" is "Lodestar has no key “zzkey” here". A reason it doesn't recognise is kept.
+pub fn plain_reason(reason: &str) -> String {
+    let quoted = |r: &str| r.split_once('`').and_then(|(_, r)| r.split_once('`')).map(|(k, _)| k.to_string());
+    if let Some(k) = reason.strip_prefix("unknown field ").and_then(quoted) {
+        return format!("Lodestar has no key “{k}” here");
+    }
+    if let Some(w) = reason.strip_prefix("unknown variant ").and_then(quoted) {
+        return format!("“{w}” isn't one of the words it takes");
+    }
+    let Some((found, wanted)) = reason.strip_prefix("invalid type: ").and_then(|r| r.rsplit_once(", expected ")) else {
+        return reason.to_string();
+    };
+    let found = match found.split_once(' ') {
+        Some((_, v)) if v.starts_with('"') => format!("“{}”", v.trim_matches('"')),
+        Some((_, v)) => v.trim_matches('`').to_string(),
+        None => match found {
+            "sequence" => "a list".to_string(),
+            "map" => "a table".to_string(),
+            other => other.to_string(),
+        },
+    };
+    let wanted = match wanted.trim_start_matches("a ").trim_start_matches("an ") {
+        "f32" | "f64" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "number" | "integer" => {
+            "a number"
+        }
+        "boolean" => "true or false",
+        "string" => "text",
+        w if w.starts_with("sequence") || w.starts_with("array") || w.starts_with("tuple") => "a list",
+        w if w.starts_with("struct") || w == "map" => "a table",
+        _ => return reason.to_string(),
+    };
+    format!("{found} isn't {wanted}")
+}
+
 /// The Check page's line for one of the notes loading gives (`ThemeFile::load`).
 pub fn note_finding(note: &Note) -> Finding {
     let key = &note.key;
     let text = match &note.kind {
-        NoteKind::Unread { reason } => format!("{key} can't be read ({reason}); it is kept in the file as it is."),
+        NoteKind::Unread { reason } => {
+            format!("{key} can't be read ({}); it is kept in the file as it is.", plain_reason(reason))
+        }
         NoteKind::LaterVersion { drawn_as } => {
             format!("{key}: kept in the file, and drawn by a later version of Lodestar; this one draws {drawn_as}.")
         }
@@ -741,7 +779,7 @@ fn check_with<'a>(
                         text: format!(
                             "{} ({vname}): “{k}” can't be read ({}); it is kept in the file as it is.",
                             label(e),
-                            u.reason
+                            plain_reason(&u.reason)
                         ),
                         at: at.clone(),
                         key: Some(k.to_string()),
@@ -769,7 +807,10 @@ fn check_with<'a>(
         for (k, u) in e.unread_values() {
             listed.add(Level::Warning, || Finding {
                 level: Level::Warning,
-                text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
+                text: format!(
+                    "{place}: “{k}” can't be read ({}); it is kept in the file as it is.",
+                    plain_reason(&u.reason)
+                ),
                 at: None,
                 key: note_place(file, place).1,
             });
@@ -790,7 +831,10 @@ fn check_with<'a>(
             let place = if place.is_empty() { "The theme file" } else { place.as_str() };
             listed.add(Level::Warning, || Finding {
                 level: Level::Warning,
-                text: format!("{place}: “{k}” can't be read ({}); it is kept in the file as it is.", u.reason),
+                text: format!(
+                    "{place}: “{k}” can't be read ({}); it is kept in the file as it is.",
+                    plain_reason(&u.reason)
+                ),
                 at: None,
                 key,
             });

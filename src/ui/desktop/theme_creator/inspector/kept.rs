@@ -5,7 +5,7 @@
 
 use super::super::doc::Doc;
 use super::super::ops::ElPath;
-use super::super::validate::{Level, note_finding, note_place};
+use super::super::validate::{Level, note_finding, note_place, plain_reason};
 use super::controls::Panel;
 use crate::theme::model::notes::NoteKind;
 use crate::theme::{Element, ViewKind};
@@ -43,7 +43,7 @@ pub fn problems(doc: &Doc, view: ViewKind, p: &ElPath, e: &Element) -> Vec<Probl
             key: k.to_string(),
             level: Level::Warning,
             raw: Some(u.raw.to_string()),
-            words: short(&u.reason),
+            words: plain_reason(&u.reason),
         })
         .collect();
     let notes = doc.file.read_notes();
@@ -59,16 +59,6 @@ pub fn problems(doc: &Doc, view: ViewKind, p: &ElPath, e: &Element) -> Vec<Probl
         }
     }
     out
-}
-
-/// The loader's reason, in the panel's words: "unknown field `zzkey`, expected one of …" is
-/// "Lodestar has no key “zzkey” here".
-fn short(reason: &str) -> String {
-    let unknown = reason.strip_prefix("unknown field `").and_then(|r| r.split_once('`')).map(|(k, _)| k);
-    match unknown {
-        Some(k) => format!("Lodestar has no key “{k}” here"),
-        None => reason.to_string(),
-    }
 }
 
 /// The keys of the element's table `shown` that no row of its kind has (`rows`): kept and

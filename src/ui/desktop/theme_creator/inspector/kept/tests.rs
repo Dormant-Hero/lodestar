@@ -57,9 +57,22 @@ fn use_the_default_drops_the_kept_value_and_a_kept_key_is_changed_or_taken_out_i
 }
 
 #[test]
-fn a_key_a_table_hasnt_got_is_said_shortly() {
-    assert_eq!(short("unknown field `zzkey`, expected one of `a`, `b`"), "Lodestar has no key “zzkey” here");
-    assert_eq!(short("not a number"), "not a number");
+fn a_reason_the_loader_gives_is_said_in_plain_words() {
+    let doc = doc();
+    let problems = problems(&doc, ViewKind::Games, &ElPath::top(0), &element(&doc));
+    let opacity = problems.iter().find(|p| p.key == "opacity").expect("the opacity");
+    assert_eq!(opacity.words, "“half” isn't a number");
+    let said = [
+        ("unknown field `zzkey`, expected one of `a`, `b`", "Lodestar has no key “zzkey” here"),
+        ("invalid type: boolean `true`, expected a string", "true isn't text"),
+        ("invalid type: sequence, expected u32", "a list isn't a number"),
+        ("unknown variant `sideways`, expected one of `horizontal`", "“sideways” isn't one of the words it takes"),
+        ("invalid type: string \"x\", expected enum Wish", "invalid type: string \"x\", expected enum Wish"),
+        ("not a number", "not a number"),
+    ];
+    for (reason, words) in said {
+        assert_eq!(plain_reason(reason), words);
+    }
 }
 
 #[test]
@@ -81,4 +94,32 @@ fn twenty_thousand_kept_keys_draw_two_hundred_rows() {
     let drawn = super::super::controls::tests::draw(&e, &crate::theme::Palette::default(), place, true, false, vec![]);
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
     assert!(drawn.width <= 346.5, "kept rows keep to the panel: {}", drawn.width);
+}
+
+#[test]
+fn a_value_that_couldnt_be_read_shows_what_is_used_in_its_rows_unit() {
+    let doc = doc();
+    let e = element(&doc);
+    let problems = problems(&doc, ViewKind::Games, &ElPath::top(0), &e);
+    let place = super::super::super::fields::Place {
+        parent: super::super::super::fields::Parent::Screen,
+        desktop: false,
+        base: true,
+    };
+    let groups = std::collections::HashMap::new();
+    let shows = super::super::row::Shows { everything: true, all: true, groups: &groups, found: None };
+    let (_, texts) = super::super::controls::tests::frames(
+        &e,
+        &doc.file.palette,
+        place,
+        true,
+        false,
+        vec![vec![]],
+        shows,
+        &problems,
+    );
+    let said = texts.iter().find(|(t, _)| t.starts_with("The file says opacity")).expect("the opacity's line");
+    assert!(said.0.contains("“half” isn't a number. 100 % is used"), "{}", said.0);
+    let field = texts.iter().filter(|(t, _)| t == "100").count();
+    assert_eq!(field, 1, "the field shows what is used, not 0");
 }
