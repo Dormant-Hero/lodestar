@@ -303,6 +303,36 @@ impl Widget {
     }
 }
 
+/// A row's measures, in points: its label column, a control beside the label, a control on
+/// a line of its own (the label above it), and the label's text size. A nested table's rows
+/// are indented, their label column narrower by `INDENT` per level.
+pub const LABEL_WIDTH: f32 = 100.0;
+pub const INLINE_WIDTH: f32 = 180.0;
+pub const WIDE_WIDTH: f32 = 346.0;
+pub const INDENT: f32 = 14.0;
+pub const LABEL_SIZE: f32 = 12.5;
+
+/// How a control sits in its row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    /// Beside the label, this wide.
+    Inline(f32),
+    /// On a line of its own: text that may hold values, a picture, a condition.
+    Wide,
+}
+
+impl Widget {
+    pub fn form(&self) -> Form {
+        match self.drawn() {
+            Widget::Number { .. } => Form::Inline(72.0),
+            Widget::Points2 => Form::Inline(152.0),
+            Widget::Bool => Form::Inline(24.0),
+            Widget::Binding | Widget::Condition | Widget::Picture => Form::Wide,
+            _ => Form::Inline(INLINE_WIDTH),
+        }
+    }
+}
+
 /// The values a number may take.
 #[derive(Clone, Copy, Debug)]
 pub enum Limit {

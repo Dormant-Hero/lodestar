@@ -4,6 +4,7 @@ use crate::theme::notes::NoteKind;
 use crate::theme::*;
 
 mod arms;
+mod measure;
 mod model;
 
 #[test]

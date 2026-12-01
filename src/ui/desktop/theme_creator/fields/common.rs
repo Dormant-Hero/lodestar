@@ -61,8 +61,7 @@ static EASING: &[(&str, &str)] = &[
     ("bounce_out", "Bounce out"),
     ("bounce_in_out", "Bounce in and out"),
 ];
-static REPLAY: &[(&str, &str)] =
-    &[("never", "Only when it starts showing"), ("select", "Also when the selection moves")];
+static REPLAY: &[(&str, &str)] = &[("never", "Only when it starts showing"), ("select", "Also on each move")];
 static BOX_LAYOUT: &[(&str, &str)] = &[
     ("stack", "In a line"),
     ("wrap", "In lines that wrap"),

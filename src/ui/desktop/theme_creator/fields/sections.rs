@@ -74,7 +74,7 @@ pub static THEME: &[Row] = &[
     .unit(Unit::Factor),
     row(
         "controller_mode",
-        "In controller mode",
+        "For controllers",
         Group::Own,
         Widget::Bool,
         "Offered as a controller theme, not only a desktop one.",
@@ -211,7 +211,7 @@ static REGION: &[Row] = &[
         .ghost(Ghost::Absent("its usual")),
     points("width", "Width", "Its width.", "its usual"),
     points("height", "Height", "Its height.", "its usual"),
-    row("overlay", "Over the rest", Group::Place, Widget::Bool, "Drawn over the rest instead of beside it.")
+    row("overlay", "On top", Group::Place, Widget::Bool, "Drawn over the rest instead of beside it.")
         .ghost(Ghost::Absent("beside")),
 ];
 
@@ -221,7 +221,7 @@ static SEPARATORS: &[Row] = &[
 ];
 
 static INSET: &[Row] = &[
-    row("margin", "Room around", Group::Place, Widget::Sides4, "Room between the window's edge and its content.")
+    row("margin", "Margins", Group::Place, Widget::Sides4, "Room between the window's edge and its content.")
         .unit(LENGTH)
         .reference()
         .ghost(Ghost::Absent("none")),
@@ -333,7 +333,7 @@ pub static DESKTOP: &[Row] = &[
     share("panel_opacity", "Panel opacity", "How solid the panels over the background are."),
     row(
         "see_through_panels",
-        "See-through panels",
+        "See-through",
         Group::Look,
         Widget::Bool,
         "Panels without a fill of their own show the window background.",
