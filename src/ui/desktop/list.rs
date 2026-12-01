@@ -247,8 +247,7 @@ impl DesktopUi {
         let running = st.running_game();
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
-        let to_top = std::mem::take(&mut self.scroll_to_top);
+        let (to_top, scroll_to) = self.take_scroll();
         let stripe = self.fills.stripe;
         let b = Blocks::new(spans, items.len(), 1, ROW_H, GROUP_H, (0.0, 0.0));
         let content_h = b.total_h;
@@ -304,8 +303,9 @@ impl DesktopUi {
                 self.row_clicks(ui, st, &resp, g, pos, view);
             }
         });
+        self.note_offset(out.state.clamped_offset().y);
         if self.list_keep.update(out.state.clamped_offset().y, out.inner_rect.height()) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
     }
@@ -400,8 +400,7 @@ impl DesktopUi {
         let running = st.running_game();
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
-        let to_top = std::mem::take(&mut self.scroll_to_top);
+        let (to_top, scroll_to) = self.take_scroll();
         let b = Blocks::new(spans, items.len(), 1, COMPACT_ROW_H, COMPACT_GROUP_H, (6.0, 6.0));
         let content_h = b.total_h;
         let range = if to_top {
@@ -500,8 +499,9 @@ impl DesktopUi {
                 self.actions.extend(acts);
             }
         });
+        self.note_offset(out.state.clamped_offset().y);
         if self.compact_keep.update(out.state.clamped_offset().y, out.inner_rect.height()) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
     }

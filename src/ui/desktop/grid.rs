@@ -99,8 +99,7 @@ impl DesktopUi {
         // The library's achievement counts (empty when switched off): one lookup per cover.
         let counts = st.achievements.counts().clone();
         let sel_pos = self.sel_pos;
-        let to_top = std::mem::take(&mut self.scroll_to_top);
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel) && !to_top;
+        let (to_top, scroll_to) = self.take_scroll();
         // Rows of covers under group headers (one block without groups).
         let blocks_for =
             |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, GROUP_H, (lay.gap, 0.0));
@@ -145,7 +144,7 @@ impl DesktopUi {
             // when they are resized or toggled): the selected item moves to another row, so
             // bring it back into view next frame, with the settled layout.
             if lay.cols != self.grid_cols || self.grid_view_size.is_some_and(|s| (s.x - w).abs() > 0.5) {
-                self.scroll_to_sel = true;
+                self.keep_in_view();
                 ui.ctx().request_repaint();
             }
             self.grid_cols = lay.cols;
@@ -200,11 +199,12 @@ impl DesktopUi {
         self.grid_content_h = b.total_h;
         let new_size = vec2(w, out.inner_rect.height());
         if self.grid_view_size.is_some_and(|s| (s.y - new_size.y).abs() > 0.5) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
         self.grid_view_size = Some(new_size);
         self.grid_offset = out.state.clamped_offset().y;
+        self.note_offset(self.grid_offset);
         // The scroll area clamps to last frame's content height: when the content just grew
         // (a library update regrouped the games) the offset falls short, so ask again.
         // (A few frames at most: never a repaint loop when an offset can't be reached.)

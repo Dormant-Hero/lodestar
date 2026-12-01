@@ -843,6 +843,50 @@ fn a_new_sort_or_filter_starts_at_the_top() {
     assert!(ui.scroll_to_sel && !ui.scroll_to_top);
 }
 
+/// A sidebar pick that keeps the selected game shows the list from its top in every view,
+/// although the chip bar coming or going changes the list's height (which otherwise brings
+/// the selected game back into view).
+#[test]
+fn a_sidebar_pick_starts_at_the_top_when_the_chip_bar_comes_or_goes() {
+    use crate::config::DesktopView;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let games = (1..=120)
+        .map(|i| {
+            let mut g = fake_game(i, &format!("Game {i}"), if i % 2 == 0 { Source::Steam } else { Source::Gog });
+            g.hidden = false;
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let ctx = st.ctx().clone();
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        }
+    };
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        st.config.desktop.view = view;
+        let mut ui = DesktopUi::new();
+        frames(&mut ui, &mut st);
+        let p = ui.groups.items.iter().position(|&i| st.library.games[i].id == 118).unwrap();
+        ui.select_pos(&st, p);
+        frames(&mut ui, &mut st);
+        assert!(ui.first_shown.is_some_and(|p| p > 0), "{view:?}: Game 118 shown");
+        ui.src_sel = vec![SrcKey::source(Source::Steam)];
+        frames(&mut ui, &mut st);
+        assert_eq!(ui.first_shown, Some(0), "{view:?}: Steam picked, the chip bar came");
+        assert_eq!(ui.selected, Some(118), "{view:?}");
+        ui.src_sel.clear();
+        frames(&mut ui, &mut st);
+        assert_eq!(ui.first_shown, Some(0), "{view:?}: chip removed, the chip bar went");
+    }
+}
+
 /// A game the selection left by itself (not found by a search, its group collapsed) is
 /// selected again once it is shown, unless the user picked another game meanwhile.
 #[test]

@@ -178,6 +178,9 @@ pub struct DesktopUi {
     /// Scroll the games to the top next frame (the user changed the sort, a filter or the
     /// search); wins over `scroll_to_sel` in that frame.
     scroll_to_top: bool,
+    /// The games were sent to the top (`scroll_to_top`) with this game selected: until the
+    /// selection or the scroll moves, a layout change keeps them there (see `keep_in_view`).
+    held_at_top: Option<Option<GameId>>,
     /// The first game drawn in the games' scroll area last frame (its place in the shown list).
     first_shown: Option<usize>,
     grid_cols: usize,
@@ -274,6 +277,7 @@ impl Default for DesktopUi {
             bulk_done_at: None,
             scroll_to_sel: false,
             scroll_to_top: false,
+            held_at_top: None,
             first_shown: None,
             grid_cols: 1,
             grid_view_size: None,
