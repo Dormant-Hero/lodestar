@@ -842,3 +842,43 @@ fn a_new_sort_or_filter_starts_at_the_top() {
     ui.refresh_view_for(&st.library);
     assert!(ui.scroll_to_sel && !ui.scroll_to_top);
 }
+
+/// A game the selection left by itself (not found by a search, its group collapsed) is
+/// selected again once it is shown, unless the user picked another game meanwhile.
+#[test]
+fn the_selection_comes_back_after_a_search_or_a_collapsed_group() {
+    use crate::config::GroupBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(2); // Bravo
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.filter.search = "ec".into();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(5), "Echo while searching");
+    ui.filter.search = "e".into();
+    ui.refresh_view_for(&st.library);
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(2), "Bravo again");
+    // Picked another game during the search: that one stays.
+    ui.filter.search = "ec".into();
+    ui.refresh_view_for(&st.library);
+    ui.selected = Some(3);
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(3));
+    // Collapsing the selected game's group and opening it again.
+    st.config.desktop.group_by = GroupBy::Source;
+    ui.selected = Some(2);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.toggle_group(&mut st, "source:steam");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_ne!(ui.selected, Some(2), "moved out of the collapsed group");
+    ui.toggle_group(&mut st, "source:steam");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(2), "back once the group is open");
+}

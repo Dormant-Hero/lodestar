@@ -492,10 +492,21 @@ impl DesktopUi {
 
     /// `sel_pos` for the selected game in the shown list. A selected game inside a collapsed
     /// group moves to the next shown game; a selection outside the view to the closest match of
-    /// the search, or else the first game.
+    /// the search, or else the first game. A game moved away from that way comes back when it is
+    /// shown again (search cleared, group opened) and the user hasn't picked another meanwhile.
     fn place_selection(&mut self, lib: &Library) {
         let items = &self.groups.items;
         let id_at = |p: usize| items.get(p).and_then(|&i| lib.games.get(i)).map(|g| g.id);
+        if let Some((was, put)) = self.sel_moved {
+            if self.selected != Some(put) {
+                self.sel_moved = None;
+            } else if let Some(p) = items.iter().position(|&i| lib.games.get(i).is_some_and(|g| g.id == was)) {
+                self.sel_moved = None;
+                self.selected = Some(was);
+                self.sel_pos = Some(p);
+                return;
+            }
+        }
         let keep = self.sel_pos.filter(|&p| self.selected.is_some() && id_at(p) == self.selected);
         self.sel_pos = keep.or_else(|| {
             let id = self.selected?;
@@ -523,6 +534,10 @@ impl DesktopUi {
             None => lib.best_match(&self.filter.search, items).unwrap_or(0),
         };
         if let Some(id) = id_at(pos) {
+            if let Some(was) = self.selected.filter(|&was| was != id) {
+                // Moved twice in a row: it's still the first game that comes back.
+                self.sel_moved = Some((self.sel_moved.map_or(was, |(first, _)| first), id));
+            }
             self.sel_pos = Some(pos);
             self.selected = Some(id);
         }

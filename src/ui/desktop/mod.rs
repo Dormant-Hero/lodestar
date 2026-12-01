@@ -163,6 +163,10 @@ pub struct DesktopUi {
     pub(crate) random: Option<random::RandomPick>,
     pub(crate) selected: Option<GameId>,
     sel_pos: Option<usize>,
+    /// (the game, the one put in its place): the selection moved by itself because the game
+    /// left the shown list (a search, a collapsed group). It comes back once shown again,
+    /// unless the user picked another game meanwhile.
+    sel_moved: Option<(GameId, GameId)>,
     /// Multi-selection (Ctrl / Shift + click); empty or ≥ 2 games. `selected` stays the focused
     /// game shown in the details.
     pub(crate) multi: std::collections::HashSet<GameId>,
@@ -264,6 +268,7 @@ impl Default for DesktopUi {
             random: None,
             selected: None,
             sel_pos: None,
+            sel_moved: None,
             multi: Default::default(),
             multi_anchor: None,
             bulk_done_at: None,
