@@ -160,35 +160,58 @@ pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
     at.insert(last, toml::Value::String(value.to_string()));
 }
 
-/// config.toml `text` with the lines of the secrets `names` taken out (for `config.toml.bak`).
-/// Works on text that isn't valid TOML too, line by line under the `[section]` it is in; for
-/// valid TOML that still holds one (an inline table, say), the table is written out without it.
-pub fn strip_from_text(text: &str, names: &[String]) -> String {
-    let paths: Vec<Vec<&str>> = names.iter().filter_map(|n| toml_path(n)).collect();
+/// Config `text` line by line, each with the secret (of `names`) it sets, if any. Works on text
+/// that isn't valid TOML too: a line belongs to the `[section]` above it.
+fn secret_lines<'a>(text: &'a str, names: &'a [String]) -> Vec<(&'a str, Option<&'a String>)> {
+    let paths: Vec<(&String, Vec<&str>)> = names.iter().filter_map(|n| Some((n, toml_path(n)?))).collect();
     let mut section: Vec<String> = vec![];
-    let mut out = String::with_capacity(text.len());
+    let mut out = vec![];
     for line in text.split_inclusive('\n') {
         let t = line.trim();
+        let mut name = None;
         if let Some(h) = t.strip_prefix('[') {
             let h = h.trim_start_matches('[');
-            let h = h.split(']').next().unwrap_or("");
-            section = key_parts(h);
+            section = key_parts(h.split(']').next().unwrap_or(""));
         } else if let Some((k, _)) = t.split_once('=')
             && !t.starts_with('#')
         {
             let full: Vec<String> = section.iter().cloned().chain(key_parts(k)).collect();
-            if paths.iter().any(|p| p.len() == full.len() && p.iter().zip(&full).all(|(a, b)| a == b)) {
-                continue;
-            }
+            let at = |p: &Vec<&str>| p.len() == full.len() && p.iter().zip(&full).all(|(a, b)| a == b);
+            name = paths.iter().find(|(_, p)| at(p)).map(|(n, _)| *n);
         }
-        out.push_str(line);
+        out.push((line, name));
     }
+    out
+}
+
+/// config.toml `text` with the lines of the secrets `names` taken out (for `config.toml.bak`).
+/// Works on text that isn't valid TOML too (`secret_lines`); for valid TOML that still holds one
+/// (an inline table, say), the table is written out without it.
+pub fn strip_from_text(text: &str, names: &[String]) -> String {
+    let out: String = secret_lines(text, names).into_iter().filter(|(_, n)| n.is_none()).map(|(l, _)| l).collect();
     match toml::from_str::<toml::Table>(&out) {
         Ok(mut t) => {
             let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
             if removed > 0 { toml::to_string_pretty(&t).unwrap_or(out) } else { out }
         }
         Err(_) => out,
+    }
+}
+
+/// Secrets config.toml `text` holds that its settings didn't give (text that isn't valid TOML,
+/// read as defaults): found line by line, put in `c` and counted as not moved yet, so they move
+/// to the store like any others instead of being lost with the rest of the file.
+pub fn recover_from_text(c: &mut Config, text: &str) {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    for (line, name) in secret_lines(text, &names) {
+        let Some(k) = name.and_then(|n| KNOWN.iter().find(|k| k.name == n.as_str())) else { continue };
+        let Some((_, value)) = line.split_once('=') else { continue };
+        let Ok(t) = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())) else { continue };
+        let Some(v) = t.get("v").and_then(toml::Value::as_str).filter(|v| set(v)) else { continue };
+        if crate::config::secret((k.get)(c)).is_none() {
+            *(k.slot)(c) = Some(v.to_string());
+            c.secrets_in_file.add(k.name.to_string(), v.to_string());
+        }
     }
 }
 

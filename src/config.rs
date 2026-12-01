@@ -815,8 +815,10 @@ impl Config {
                 return c;
             }
         };
-        let (cfg, problems) = Config::parse_lenient(&text);
+        let (mut cfg, problems) = Config::parse_lenient(&text);
         if !problems.is_empty() {
+            // Keys the settings couldn't give (text that isn't valid TOML) still move.
+            crate::secrets::recover_from_text(&mut cfg, &text);
             let bak = path.with_extension("toml.bak");
             log::warn!(
                 "config {}: {}; kept the rest, original saved as {}",

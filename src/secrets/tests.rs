@@ -331,3 +331,25 @@ fn a_broken_keys_file_is_reported_by_its_line_only() {
     assert!(lines.iter().any(|l| l.contains("couldn't read its keys file")), "{lines:?}");
     assert!(lines.iter().all(|l| !l.contains(VALUE)), "{lines:?}");
 }
+
+/// A config.toml that isn't valid TOML at all: its settings fall back to the defaults (the .bak
+/// keeps them), but its keys are found line by line and move like any others.
+#[test]
+fn keys_in_a_config_that_is_not_valid_toml_still_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let text = "ui_scale = = 2\n[achievements]\nsteam_web_api_key = \"TESTKEY123\" # mine\n[metadata]\nsteamgriddb_key = 'TESTKEY-sgdb'\n";
+    std::fs::write(&path, text).unwrap();
+    let mut c = Config::load(&path);
+    let found = map(&[("steam-web-api-key", "TESTKEY123"), ("steamgriddb-key", "TESTKEY-sgdb")]);
+    assert_eq!(in_config(&c), found);
+    assert_eq!(c.secrets_in_file.values(), &found);
+    let bak = std::fs::read_to_string(dir.path().join("config.toml.bak")).unwrap();
+    assert!(!bak.contains("TESTKEY") && bak.contains("ui_scale = = 2"), "{bak}");
+    // Until the store has them, saving keeps them in config.toml; once it has, they go.
+    c.save(&path).unwrap();
+    assert_eq!(in_config(&Config::load(&path)), found);
+    c.secrets_in_file = Default::default();
+    c.save(&path).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("TESTKEY"));
+}
