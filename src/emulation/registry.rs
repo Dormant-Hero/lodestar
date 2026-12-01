@@ -270,12 +270,14 @@ fn vita3k_apps(reg: &Registry, emu: &Emulator) -> Option<PathBuf> {
 /// game ("gd"). Has this Vita3K installed the game of the archive `launch` already (its
 /// `ux0/app/<TITLE_ID>`)? Then Play starts that, as for a game found installed.
 fn vita3k_has_installed(reg: &Registry, emu: &Emulator, e: &EmuRef, launch: &Path) -> bool {
-    let id = e.serial.as_deref().map(str::trim).unwrap_or_default();
-    emu.def == "vita3k"
-        && matches!(ext_of(launch).as_str(), "vpk" | "zip")
-        && !id.is_empty()
-        && !id.contains(['/', '.'])
-        && vita3k_apps(reg, emu).is_some_and(|apps| is_dir(&apps.join(id)))
+    matches!(ext_of(launch).as_str(), "vpk" | "zip") && vita3k_installed(reg, emu, e.serial.as_deref()).is_some()
+}
+
+/// The game folder this Vita3K has installed for a title id (its `ux0/app/<TITLE_ID>`).
+pub fn vita3k_installed(reg: &Registry, emu: &Emulator, title_id: Option<&str>) -> Option<PathBuf> {
+    let id = title_id.map(str::trim).filter(|id| !id.is_empty() && !id.contains(['/', '.']))?;
+    let dir = vita3k_apps(reg, emu).filter(|_| emu.def == "vita3k")?.join(id);
+    is_dir(&dir).then_some(dir)
 }
 
 /// Vita3K takes a PS Vita archive whose param.sfo says "gp" (an update, or the game with its

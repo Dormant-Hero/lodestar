@@ -385,6 +385,12 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
             let rom = example_rom(d, &prof, p);
             (emu.clone(), prof.clone(), EmuRef { rom, ..Default::default() })
         });
+        // A copy of a PS Vita game folder this Vita3K has installed: the library lists it with
+        // the installed game, which Play starts.
+        let game = match registry::vita3k_installed(reg, &emu, game.serial.as_deref()) {
+            Some(dir) if game.rom.is_dir() => EmuRef { rom: dir, ..game },
+            _ => game,
+        };
         let e = EmuRef {
             platform: p.id.to_string(),
             folder: root.id.clone(),
@@ -662,8 +668,10 @@ mod tests {
         let mut out = String::new();
         emulator_lines(&mut out, &reg, vita.unwrap(), &dirs);
         assert!(!out.contains("-r ''"), "{out}");
-        assert!(out.contains(&format!("can't start {}", roms.join("PCSG00291").display())), "{out}");
-        assert!(out.lines().any(|l| l.contains("will run: /usr/bin/Vita3K") && l.ends_with("-r PCSG00291")), "{out}");
+        // The ROM folder's copy goes with the installed game, as in the library.
+        assert!(!out.contains("can't start"), "{out}");
+        let runs = out.lines().filter(|l| l.contains("will run: /usr/bin/Vita3K") && l.ends_with("-r PCSG00291"));
+        assert_eq!(runs.count(), 2, "{out}");
     }
 
     /// A PS Vita archive with its update merged in, which Vita3K takes for an update: the line
