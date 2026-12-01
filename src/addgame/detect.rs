@@ -57,6 +57,23 @@ pub(crate) fn sniff(path: &Path, bytes: &[u8]) -> Option<ProgramKind> {
     None
 }
 
+/// Is the file at `path` a program rather than a document? Its kind and whether it may run now:
+/// a Linux program or AppImage needs the executable bit, a Windows `.exe` / `.bat` / `.msi` runs
+/// through Proton and needs none. A script counts only with the bit (without it, it is a text
+/// file to open). None for documents, folders, `.desktop` files and missing files.
+pub(crate) fn program_at(path: &Path) -> Option<(ProgramKind, bool)> {
+    let bytes = head(path, 256).ok()?;
+    let exec = is_executable(path);
+    match sniff(path, &bytes)? {
+        k @ (ProgramKind::Linux | ProgramKind::AppImage) => Some((k, exec)),
+        ProgramKind::Script => exec.then_some((ProgramKind::Script, true)),
+        ProgramKind::Windows => {
+            matches!(ext_lower(path).as_str(), "exe" | "bat" | "msi").then_some((ProgramKind::Windows, true))
+        }
+        ProgramKind::Desktop | ProgramKind::Flatpak => None,
+    }
+}
+
 /// `detect_program` with an explicit scan context (tests point `home` at a fixture tree).
 pub fn detect_program_in(ctx: &ScanContext, path: &Path) -> anyhow::Result<ProgramInfo> {
     if path.is_dir() {

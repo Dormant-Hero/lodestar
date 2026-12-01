@@ -8,6 +8,7 @@ use super::*;
 use crate::config::Paths;
 use crate::scan::ScanContext;
 use crate::test_support::{chmod_exe, write_exe, write_file};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
 
 fn ctx(home: &Path) -> ScanContext {
@@ -207,6 +208,39 @@ fn detects_desktop_files_and_flatpaks() {
     let info = detect_program_in(&c, &f).unwrap();
     assert_eq!(info.kind, ProgramKind::Flatpak);
     assert_eq!(detect::is_flatpak_launch(info.launch.as_ref().unwrap()).as_deref(), Some("org.ppsspp.PPSSPP"));
+}
+
+#[test]
+fn tells_programs_from_documents() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let ai = d.join("Game.AppImage");
+    appimage(&ai);
+    let bin = d.join("game.x86_64");
+    elf(&bin, 64);
+    let sh = d.join("start.sh");
+    write_exe(&sh, b"#!/bin/sh\n");
+    let win = d.join("Game.exe");
+    exe(&win, 64);
+    assert_eq!(program_at(&ai), Some((ProgramKind::AppImage, true)));
+    assert_eq!(program_at(&bin), Some((ProgramKind::Linux, true)));
+    assert_eq!(program_at(&sh), Some((ProgramKind::Script, true)));
+    // Windows programs run through Proton: no executable bit needed.
+    assert_eq!(program_at(&win), Some((ProgramKind::Windows, true)));
+    // A fresh download without the executable bit is still a program, not allowed to run yet.
+    std::fs::set_permissions(&ai, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(program_at(&ai), Some((ProgramKind::AppImage, false)));
+    // A script without the bit is a text file to open.
+    std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(program_at(&sh), None);
+    // Documents, folders, a DLL (MZ, but not something to start) and missing files.
+    let pdf = d.join("Manual.pdf");
+    write_file(&pdf, b"%PDF-1.7\n");
+    let dll = d.join("engine.dll");
+    exe(&dll, 64);
+    for p in [pdf, dll, d.to_path_buf(), d.join("missing.AppImage")] {
+        assert_eq!(program_at(&p), None, "{}", p.display());
+    }
 }
 
 #[test]

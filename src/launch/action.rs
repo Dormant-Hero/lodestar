@@ -89,8 +89,41 @@ pub(super) fn expand_tilde(s: &str, host: &Host) -> String {
     }
 }
 
+/// The local file a link or "Open a file" target names: a `file://` URL (escapes decoded) or an
+/// absolute path (`~` expanded). None for anything else (`https://`, `heroic://` …).
+fn local_file(target: &str, host: &Host) -> Option<PathBuf> {
+    let t = target.trim();
+    let path = match t.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file://") => {
+            let rest = &t[7..];
+            crate::scan::desktop::common::percent_decode(rest.strip_prefix("localhost").unwrap_or(rest), false)
+        }
+        _ => expand_tilde(t, host),
+    };
+    Path::new(&path).is_absolute().then(|| PathBuf::from(path))
+}
+
+/// The program an "Open a file" target or file link points at, to run instead of handing it to
+/// xdg-open. None: a document, folder or web link, which opens with its usual app. An error for
+/// a program that isn't allowed to run yet (a download without the executable bit).
+pub(super) fn program_behind(target: &str, host: &Host) -> anyhow::Result<Option<String>> {
+    let Some(path) = local_file(target, host) else { return Ok(None) };
+    match crate::addgame::program_at(&path) {
+        Some((_, true)) => Ok(Some(path.to_string_lossy().into_owned())),
+        Some((_, false)) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            bail!(
+                "{name} isn't allowed to run yet: it isn't marked as a program. Allow it in the file's \
+                 Properties (Permissions) or with chmod u+x, then try again."
+            )
+        }
+        None => Ok(None),
+    }
+}
+
 /// A user-defined action: Command (program + shell-like args, the game's launch options applied
-/// around it), Url (system handler) or File (default application).
+/// around it), Url (system handler) or File (default application). A File or local Url target
+/// that is a program runs as a Command would.
 pub(super) fn resolve_user_action(
     game: &Game,
     a: &GameAction,
@@ -117,10 +150,18 @@ pub(super) fn resolve_user_action(
     if path.trim().is_empty() {
         bail!("{label} has nothing to run — set its program, URL or file");
     }
-    let mut r = match a.kind {
+    // "Open a file", or a link to a local file, that points at a program runs it as a Program
+    // action would: handed to xdg-open, desktops such as KDE refuse to start programs.
+    let behind = match a.kind {
+        ActionKind::File | ActionKind::Url => program_behind(&path, host).map_err(|e| anyhow!("{label}: {e}"))?,
+        _ => None,
+    };
+    let runs_behind = behind.is_some();
+    let kind = if runs_behind { ActionKind::Command } else { a.kind };
+    let mut r = match kind {
         ActionKind::Emulator => bail!("{label}: not an emulated game"),
         ActionKind::Command => {
-            let program = expand_tilde(&path, host);
+            let program = behind.unwrap_or_else(|| expand_tilde(&path, host));
             let args: Vec<String> = split_words(&a.args, host, true)
                 .with_context(|| format!("{label}: arguments"))?
                 .into_iter()
@@ -152,6 +193,9 @@ pub(super) fn resolve_user_action(
             r.notes.extend(win_notes);
             if ov.is_some_and(|o| o.command.as_deref().is_some_and(|c| !c.trim().is_empty())) {
                 r.notes.push(format!("{label} runs instead of the custom command (the launch options still apply)."));
+            }
+            if runs_behind {
+                r.notes.insert(0, format!("{label} points at a program: Lodestar runs it instead of opening it."));
             }
             r
         }
