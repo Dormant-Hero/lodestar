@@ -21,7 +21,8 @@ impl DesktopUi {
             if locked { " (locked)" } else { "" }
         );
         let _ = writeln!(out, "group by: {}", d.group_by.label());
-        let _ = writeln!(out, "show: {}", d.preset.label());
+        let overridden = if self.preset_overridden(d.preset).is_some() { " (overridden)" } else { "" };
+        let _ = writeln!(out, "show: {}{overridden}", d.preset.label());
         let _ = writeln!(out, "library entry: {:?}", self.lib_sel);
         let _ = writeln!(out, "collection: {}", self.collection_name().unwrap_or("none"));
         let chips: Vec<String> = self.active_filters().into_iter().map(|(label, _)| label).collect();

@@ -1001,6 +1001,7 @@ fn the_show_menu_says_when_the_sidebar_overrides_it() {
     ui.sync_filter(&st);
     assert!(!ui.filter.installed_only, "the sidebar wins");
     assert_eq!(ui.preset_text(QuickPreset::Installed), "Show: Installed (overridden)");
+    assert!(ui.dump_view(&st).contains("\nshow: Installed (overridden)\n"), "the view dump says so too");
     assert!(ui.preset_overridden(QuickPreset::Installed).is_some_and(|why| why.contains("sidebar")));
     assert_eq!(ui.preset_text(QuickPreset::Favorites), "Show: Favourites", "the others still apply");
 }
