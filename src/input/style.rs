@@ -11,7 +11,8 @@
 use egui::Color32;
 
 /// A button as hints name it, by physical position (Xbox names): A south, B east, X west,
-/// Y north, Start / Select the two middle buttons, LB / RB the shoulder buttons.
+/// Y north, Start / Select the two middle buttons, LB / RB the shoulder buttons, LT / RT the
+/// triggers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Button {
     A,
@@ -22,6 +23,8 @@ pub enum Button {
     Select,
     LB,
     RB,
+    LT,
+    RT,
 }
 
 /// Which controller's labels prompts show.
@@ -98,6 +101,8 @@ impl ButtonStyle {
             (ButtonStyle::Xbox, B::Select) => round(Mark::View, None, "View"),
             (ButtonStyle::Xbox, B::LB) => pill("LB"),
             (ButtonStyle::Xbox, B::RB) => pill("RB"),
+            (ButtonStyle::Xbox, B::LT) => pill("LT"),
+            (ButtonStyle::Xbox, B::RT) => pill("RT"),
             (ButtonStyle::PlayStation, B::A) => round(Mark::Cross, Some(PS_BLUE), "Cross"),
             (ButtonStyle::PlayStation, B::B) => round(Mark::Circle, Some(PS_RED), "Circle"),
             (ButtonStyle::PlayStation, B::X) => round(Mark::Square, Some(PS_PINK), "Square"),
@@ -106,6 +111,8 @@ impl ButtonStyle {
             (ButtonStyle::PlayStation, B::Select) => round(Mark::Create, None, "Create"),
             (ButtonStyle::PlayStation, B::LB) => pill("L1"),
             (ButtonStyle::PlayStation, B::RB) => pill("R1"),
+            (ButtonStyle::PlayStation, B::LT) => pill("L2"),
+            (ButtonStyle::PlayStation, B::RT) => pill("R2"),
             // Nintendo prints A on the east button and B on the south one (X north, Y west).
             (ButtonStyle::Nintendo, B::A) => round(Mark::Text("B"), None, "B"),
             (ButtonStyle::Nintendo, B::B) => round(Mark::Text("A"), None, "A"),
@@ -115,6 +122,8 @@ impl ButtonStyle {
             (ButtonStyle::Nintendo, B::Select) => round(Mark::Minus, None, "−"),
             (ButtonStyle::Nintendo, B::LB) => pill("L"),
             (ButtonStyle::Nintendo, B::RB) => pill("R"),
+            (ButtonStyle::Nintendo, B::LT) => pill("ZL"),
+            (ButtonStyle::Nintendo, B::RT) => pill("ZR"),
         }
     }
 

@@ -317,9 +317,15 @@ impl AchievementList {
         (self.sel, self.filter.index(), self.order as usize, self.revealed.len())
     }
 
-    /// The help bar's buttons: A only on a hidden achievement it can show.
+    /// The help bar's buttons: A only on a hidden achievement it can show. Paging last: a
+    /// narrow bar leaves it out first.
     fn hints(&self) -> Vec<Hint> {
-        let mut v = vec![Hint::new(Button::B, "Back"), Hint::new(Button::LB, "Filter"), Hint::new(Button::Y, "Sort")];
+        let mut v = vec![
+            Hint::new(Button::B, "Back"),
+            Hint::pair(Button::LB, Button::RB, "Filter"),
+            Hint::new(Button::Y, "Sort"),
+            Hint::pair(Button::LT, Button::RT, "Page"),
+        ];
         if let Some(a) = self.selected().filter(|a| can_reveal(a)) {
             v.insert(0, Hint::new(Button::A, if self.revealed.contains(&a.id) { "Hide" } else { "Reveal" }));
         }
@@ -971,6 +977,13 @@ mod tests {
         let blank = Achievement { secret: None, ..h.clone() };
         assert!(!can_reveal(&blank));
         assert_eq!(row_text(&blank, true).0, "Hidden achievement");
+    }
+
+    #[test]
+    fn the_help_bar_names_the_filter_and_page_buttons() {
+        let h = open(sample()).hints();
+        assert!(h.contains(&Hint::pair(Button::LB, Button::RB, "Filter")), "{h:?}");
+        assert_eq!(h.last(), Some(&Hint::pair(Button::LT, Button::RT, "Page")), "paging goes first on a narrow bar");
     }
 
     #[test]
