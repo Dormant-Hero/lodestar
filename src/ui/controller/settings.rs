@@ -132,7 +132,7 @@ impl ControllerUi {
                         .unwrap_or_else(|| "Theme's own".into());
                     v.push(Item::value("Theme colours", cur, Act::SchemeMenu));
                 }
-                if let Some(spec) = crate::ui::theme_options::spec_for(st, &c.theme) {
+                if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
                     if n > 0 {
                         v.push(Item::value("Theme options", format!("{n}"), Act::ThemeOptionsMenu));

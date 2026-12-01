@@ -898,6 +898,9 @@ fn theme_options_are_there_for_a_theme_saved_in_other_case() {
     st.controller_theme = st.themes.load("opts");
     let items = ControllerUi::theme_option_items(&st);
     assert_eq!(items.first().map(|i| i.label.as_str()), Some("Show banners"));
+    let visuals = ControllerUi::settings_items(&st, 1);
+    let entry = visuals.iter().find(|i| i.label == "Theme options").expect("Visuals has the Theme options entry");
+    assert_eq!(entry.act, Some(Act::ThemeOptionsMenu));
 }
 
 #[test]
