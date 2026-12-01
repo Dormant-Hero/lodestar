@@ -733,3 +733,27 @@ fn the_view_dump_lists_the_shown_order() {
     assert!(lines.iter().any(|l| l.starts_with("## Steam")), "{text}");
     assert_eq!(text.lines().filter(|l| l.starts_with("> ")).count(), 1, "the selection: {text}");
 }
+
+/// Reversing a sort reverses the groups too when they come in the sort's order (years under
+/// Release date, sources under Source); other groupings keep their own order.
+#[test]
+fn reversing_the_sort_reverses_groups_that_follow_it() {
+    use crate::config::{GroupBy, SortBy};
+    let mut st = sort_lib();
+    let headers = |ui: &DesktopUi| ui.groups.spans.iter().map(|s| s.label.clone()).collect::<Vec<_>>();
+    let mut ui = DesktopUi::new();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.sort = SortBy::Source;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["GOG", "Steam"]);
+    st.config.desktop.sort_descending = true;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["Steam", "GOG"]);
+    // Play time reversed says nothing about the sources' order.
+    st.config.desktop.sort = SortBy::Playtime;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["GOG", "Steam"]);
+}

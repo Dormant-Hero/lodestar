@@ -30,6 +30,8 @@ pub(crate) struct GroupCtx {
     pub month: i64,
     /// Mount points, longest first.
     pub mounts: Vec<String>,
+    /// The groups go in the reverse of their own order (see [`groups_follow_sort`]).
+    pub reversed: bool,
 }
 
 impl GroupCtx {
@@ -42,6 +44,7 @@ impl GroupCtx {
             week: today - ((wday as i64 + 6) % 7) * 86_400,
             month: today - (day as i64 - 1) * 86_400,
             mounts: if by == GroupBy::InstallDrive { read_mounts() } else { vec![] },
+            reversed: false,
         }
     }
 
@@ -91,8 +94,34 @@ const PLAYTIME: [(u64, &str, &str); 5] = [
 /// Group order: (no value: last, rank, lowercase label).
 type Order = (bool, i64, String);
 
+/// Do groups of `by` come in the order of `sort`, so that reversing the sort should reverse
+/// them too? Yes when they group by the sorted value (years under Release date), or by a name
+/// listed A to Z (genres, sources …) under Sort by Name.
+pub(crate) fn groups_follow_sort(by: GroupBy, sort: SortBy) -> bool {
+    match sort {
+        SortBy::Name => matches!(
+            by,
+            GroupBy::Source
+                | GroupBy::Platform
+                | GroupBy::Genre
+                | GroupBy::Developer
+                | GroupBy::Publisher
+                | GroupBy::Tag
+                | GroupBy::InstallDrive
+        ),
+        SortBy::Source => by == GroupBy::Source,
+        SortBy::ReleaseYear => by == GroupBy::ReleaseYear,
+        SortBy::Playtime => by == GroupBy::Playtime,
+        SortBy::LastPlayed => by == GroupBy::LastPlayed,
+        SortBy::Completion => by == GroupBy::Completion,
+        SortBy::InstallFolder => by == GroupBy::InstallDrive,
+        _ => false,
+    }
+}
+
 /// The groups of `view` (in view order inside each group) for `by`; empty for `GroupBy::None`.
-/// A game with several values (genres, tags, collections, companies) is in each of them.
+/// A game with several values (genres, tags, collections, companies) is in each of them. The
+/// group without a value ("No genre", "Never") stays last, also when `cx.reversed`.
 pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &GroupCtx) -> Vec<Group> {
     if by == GroupBy::None {
         return vec![];
@@ -166,16 +195,13 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
                 ),
                 None => add("", "Not set", true, 0),
             },
-            GroupBy::LastPlayed => {
-                let (key, label, rank) = match g.last_played {
-                    None => ("never", "Never", 4),
-                    Some(t) if t >= cx.today => ("today", "Today", 0),
-                    Some(t) if t >= cx.week => ("week", "This week", 1),
-                    Some(t) if t >= cx.month => ("month", "This month", 2),
-                    Some(_) => ("earlier", "Earlier", 3),
-                };
-                add(key, label, false, rank)
-            }
+            GroupBy::LastPlayed => match g.last_played {
+                None => add("never", "Never", true, 0),
+                Some(t) if t >= cx.today => add("today", "Today", false, 0),
+                Some(t) if t >= cx.week => add("week", "This week", false, 1),
+                Some(t) if t >= cx.month => add("month", "This month", false, 2),
+                Some(_) => add("earlier", "Earlier", false, 3),
+            },
             GroupBy::Playtime => match PLAYTIME.iter().position(|b| g.playtime_secs >= b.0) {
                 Some(r) => add(PLAYTIME[r].1, PLAYTIME[r].2, false, r as i64),
                 None => add("never", "Not played", true, 0),
@@ -226,6 +252,10 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
         }
     }
     groups.sort_by(|a, b| a.0.cmp(&b.0));
+    if cx.reversed {
+        let with_value = groups.iter().take_while(|g| !g.0.0).count();
+        groups[..with_value].reverse();
+    }
     groups.into_iter().map(|(_, g)| g).collect()
 }
 
@@ -437,7 +467,9 @@ impl DesktopUi {
             gs.items = self.view.clone();
             gs.spans.clear();
         } else {
-            let groups = group_games(lib, &self.view, gs.by, &GroupCtx::now(gs.by));
+            let mut cx = GroupCtx::now(gs.by);
+            cx.reversed = self.filter.descending && groups_follow_sort(gs.by, self.filter.sort);
+            let groups = group_games(lib, &self.view, gs.by, &cx);
             (gs.items, gs.spans) = flatten(groups, gs.by, &gs.collapsed);
         }
         self.place_selection(lib);
@@ -621,7 +653,7 @@ mod tests {
     fn last_played_and_playtime_buckets() {
         let mut games = vec![];
         let today = 1_800_000_000;
-        let cx = GroupCtx { today, week: today - 3 * 86_400, month: today - 10 * 86_400, mounts: vec![] };
+        let cx = GroupCtx { today, week: today - 3 * 86_400, month: today - 10 * 86_400, ..Default::default() };
         for (i, lp, pt) in [
             (1, Some(today + 60), 3600 * 150),
             (2, Some(today - 86_400), 3600 * 2),
@@ -638,6 +670,9 @@ mod tests {
         let view: Vec<usize> = (0..5).collect();
         let lp: Vec<String> = group_games(&l, &view, GroupBy::LastPlayed, &cx).into_iter().map(|g| g.label).collect();
         assert_eq!(lp, ["Today", "This week", "This month", "Earlier", "Never"]);
+        let back = GroupCtx { reversed: true, ..cx.clone() };
+        let lp: Vec<String> = group_games(&l, &view, GroupBy::LastPlayed, &back).into_iter().map(|g| g.label).collect();
+        assert_eq!(lp, ["Earlier", "This month", "This week", "Today", "Never"], "reversed: Never still last");
         let pt: Vec<String> = group_games(&l, &view, GroupBy::Playtime, &cx).into_iter().map(|g| g.label).collect();
         assert_eq!(pt, ["Over 100 hours", "1 to 5 hours", "Under 1 hour", "Not played"]);
     }
