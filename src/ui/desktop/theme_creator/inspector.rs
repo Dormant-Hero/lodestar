@@ -878,38 +878,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             ed.first_picture(ui, "Item picture", item_image, Slot::ItemImage, id.with("ii"));
             list_look(ui, ed, common, true, id);
         }
-        Element::Rail { style, row_height, current_color, selector_color, background, compact, entries, .. } => {
-            heading(ui, "Navigation rail", pal);
-            row(ui, "Labels", pal, |ui| ui.checkbox(compact, "only while it has the focus"));
-            row(ui, "Row height", pal, |ui| {
-                ui.add(egui::DragValue::new(row_height).speed(0.01).range(1.0..=6.0).suffix("× text"))
-            });
-            row(ui, "Open section", pal, |ui| opt_color(ui, current_color, ed.palette.accent, ed.palette, pal));
-            row(ui, "Selection", pal, |ui| {
-                widgets::opt_brush(ui, selector_color, ed.palette.accent.with_alpha(60), ed.palette, pal)
-            });
-            row(ui, "Panel", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
-            ui.label(RichText::new("Sections").size(12.5).color(pal.dim));
-            let mut keys: Vec<String> =
-                crate::theme::render::rail_entries(entries).iter().map(|e| e.key.clone()).collect();
-            let before = keys.clone();
-            for k in RailEntry::KEYS {
-                let mut on = keys.iter().any(|x| x == k);
-                let label = RailEntry { key: k.into(), label: String::new(), icon: None }.label().to_string();
-                if ui.checkbox(&mut on, label).changed() {
-                    if on {
-                        keys.push(k.into());
-                    } else {
-                        keys.retain(|x| x != k);
-                    }
-                }
-            }
-            if keys != before {
-                *entries = keys.into_iter().map(|key| RailEntry { key, label: String::new(), icon: None }).collect();
-            }
-            heading(ui, "Look", pal);
-            ed.style(ui, style, id.with("style"));
-        }
         Element::Rating { value, color: c, .. } => {
             heading(ui, "Stars", pal);
             ed.text(ui, "Value (0 to 1)", value, &[Use::Share], false, id.with("v"));
@@ -922,39 +890,6 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
                     ed.files.push((Asset::Picture, Slot::StarEmpty, "Choose an empty star"));
                 }
             });
-        }
-        Element::DateTime { value, style, clock, format, background, .. } => {
-            heading(ui, if *clock { "Clock" } else { "Date" }, pal);
-            row(ui, "Shows", pal, |ui| {
-                ui.radio_value(clock, true, "the time");
-                ui.radio_value(clock, false, "a date");
-            });
-            if !*clock {
-                ed.text(ui, "Date of", value, &[Use::Text], false, id.with("v"));
-            }
-            row(ui, "Format", pal, |ui| {
-                let opts: &[(&str, &str)] = if *clock {
-                    &[("%H:%M", "13:45"), ("%I:%M %p", "1:45 PM")]
-                } else {
-                    &[
-                        ("relative", "3 days ago"),
-                        ("%d %b %Y", "24 Nov 2026"),
-                        ("%Y-%m-%d", "2026-11-24"),
-                        ("%b %Y", "Nov 2026"),
-                    ]
-                };
-                let mut f = format.clone();
-                egui::ComboBox::from_id_salt(id.with("fmt"))
-                    .selected_text(opts.iter().find(|(k, _)| *k == f).map_or(f.as_str(), |(_, l)| *l))
-                    .show_ui(ui, |ui| {
-                        for (k, l) in opts {
-                            ui.selectable_value(&mut f, k.to_string(), *l);
-                        }
-                    });
-                *format = f;
-            });
-            row(ui, "Box behind", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
-            ed.style(ui, style, id.with("style"));
         }
         Element::Badges { slots, per_line, align, color: c, .. } => {
             heading(ui, "Badges", pal);
@@ -1006,30 +941,14 @@ fn kind_settings(ui: &mut Ui, ed: &mut Ed, e: &mut Element, id: Id) {
             });
             note(ui, "Its parts are listed under it in the elements panel; empty ones take no room.", pal);
         }
-        Element::HelpBar { style, icon_color, background, buttons, .. } => {
-            heading(ui, "Button hints", pal);
-            row(ui, "Button colour", pal, |ui| opt_color(ui, icon_color, ed.palette.text, ed.palette, pal));
-            row(ui, "Box behind", pal, |ui| widgets::opt_brush(ui, background, ed.palette.surface, ed.palette, pal));
-            ui.label(RichText::new("Only these buttons (none ticked: all)").size(12.5).color(pal.dim));
-            ui.horizontal_wrapped(|ui| {
-                for b in ["a", "b", "x", "y", "start", "select", "lb", "rb"] {
-                    let mut on = buttons.iter().any(|x| x == b);
-                    if ui.checkbox(&mut on, b.to_uppercase()).changed() {
-                        if on {
-                            buttons.push(b.into());
-                        } else {
-                            buttons.retain(|x| x != b);
-                        }
-                    }
-                }
-            });
-            ed.style(ui, style, id.with("style"));
-        }
         // `show` returns before the settings for a part it can't read, draws the kinds of
         // `DRAWN_FROM_ROWS` from the descriptor, and the desktop-only kinds never reach a
         // controller view (they load as unknown parts there).
         Element::Unknown { .. }
         | Element::Text { .. }
+        | Element::DateTime { .. }
+        | Element::Rail { .. }
+        | Element::HelpBar { .. }
         | Element::Box { .. }
         | Element::Scroll { .. }
         | Element::Slot { .. } => {}
@@ -1242,7 +1161,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
 }
 
 /// The kinds whose settings are drawn from the descriptor's rows.
-const DRAWN_FROM_ROWS: &[&str] = &["text"];
+const DRAWN_FROM_ROWS: &[&str] = &["text", "datetime", "rail", "helpbar"];
 
 /// "● Changed for <layer>": the layer being edited changes this element.
 fn changed_for(ui: &mut Ui, layer: &Layer, st: &AppState, pal: &Pal) {
