@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -33,6 +33,12 @@ struct Shared {
     items: std::collections::BTreeMap<u32, MockItem>,
     next: u32,
     prompts: u32,
+    /// CreateItem fails.
+    create_fails: bool,
+    /// GetSecret gives back another value than was stored.
+    readback_wrong: bool,
+    /// GetSecret never answers.
+    hang_secrets: bool,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -112,6 +118,9 @@ impl Collection {
             if s.locked {
                 return Err(locked_error());
             }
+            if s.create_fails {
+                return Err(zbus::fdo::Error::Failed("no".into()));
+            }
             let same = s.items.iter().find(|(_, i)| i.attrs == attrs).map(|(n, _)| *n).filter(|_| replace);
             let n = same.unwrap_or_else(|| {
                 s.next += 1;
@@ -137,13 +146,18 @@ struct Item(State, u32);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Item")]
 impl Item {
-    fn get_secret(&self, session: OwnedObjectPath) -> zbus::fdo::Result<Secret> {
+    async fn get_secret(&self, session: OwnedObjectPath) -> zbus::fdo::Result<Secret> {
+        let hang = self.0.lock().hang_secrets;
+        if hang {
+            std::future::pending::<()>().await;
+        }
         let s = self.0.lock();
         if s.locked {
             return Err(locked_error());
         }
         let i = s.items.get(&self.1).ok_or_else(|| zbus::fdo::Error::UnknownObject("gone".into()))?;
-        Ok((session, vec![], i.value.clone(), "text/plain".into()))
+        let value = if s.readback_wrong { b"OTHER".to_vec() } else { i.value.clone() };
+        Ok((session, vec![], value, "text/plain".into()))
     }
 
     fn delete(&self) -> OwnedObjectPath {
@@ -267,15 +281,16 @@ fn store_read_back_and_delete() {
     let conn = service::connect(&mock.bus()).unwrap().expect("the stand-in keyring is found");
     let k = Keyring::open(conn, "lodestar").unwrap();
     assert!(!k.locked().unwrap() && !k.has_items().unwrap());
-    k.put("steam-web-api-key", &label("steam-web-api-key"), "TESTKEY123").unwrap();
-    k.put("romm-password", &label("romm-password"), "TESTKEY-pass").unwrap();
+    let put = |name: &str, v: &str| assert_eq!(k.put(name, &label(name), v).unwrap(), service::Answer::Done);
+    put("steam-web-api-key", "TESTKEY123");
+    put("romm-password", "TESTKEY-pass");
     // Storing again replaces the item, never a second copy.
-    k.put("steam-web-api-key", &label("steam-web-api-key"), "TESTKEY456").unwrap();
+    put("steam-web-api-key", "TESTKEY456");
     assert_eq!(k.read_all().unwrap(), map(&[("romm-password", "TESTKEY-pass"), ("steam-web-api-key", "TESTKEY456")]));
     let stored = mock.stored();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored["steam-web-api-key"].0, "Lodestar: Steam Web API key");
-    k.delete("romm-password").unwrap();
+    assert_eq!(k.delete("romm-password").unwrap(), service::Answer::Done);
     assert_eq!(k.read_all().unwrap().keys().collect::<Vec<_>>(), ["steam-web-api-key"]);
     // Another application's items (a test home's) are someone else's.
     let other = Keyring::open(service::connect(&mock.bus()).unwrap().unwrap(), "lodestar-test:/x").unwrap();
@@ -312,18 +327,18 @@ fn keys_move_from_the_config_and_the_file_into_the_keyring() {
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)));
     assert_eq!(r.moved, ["steam-web-api-key"]);
-    assert!(r.problem.is_none(), "{:?}", r.problem);
-    assert_eq!(r.loaded.unwrap(), map(&[("steam-web-api-key", "TESTKEY123"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123"), ("thegamesdb-key", "TESTKEY-tgdb")]));
     assert_eq!(mock.stored().len(), 2);
     assert!(!f.exists(), "the keys file goes once the keyring has its keys");
     // Cleared in Settings: removed from the keyring.
     k.sync(map(&[("thegamesdb-key", "TESTKEY-tgdb")]));
-    assert!(next(&k).problem.is_none());
+    assert!(next(&k).problems.is_empty());
     assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["thegamesdb-key"]);
 }
 
 #[test]
-fn a_locked_keyring_is_unlocked_or_lodestar_carries_on_without_it() {
+fn a_locked_keyring_is_unlocked_or_keys_wait_in_the_private_file() {
     let mut shared = Shared { locked: true, accept_unlock: false, ..Default::default() };
     shared.next = 1;
     shared.items.insert(1, item("steam-web-api-key", "TESTKEY123"));
@@ -332,25 +347,30 @@ fn a_locked_keyring_is_unlocked_or_lodestar_carries_on_without_it() {
     let k = keeper(&mock, dir.path(), map(&[("romm-token", "TESTKEY-rmm")]));
     // Said at once (the app goes on), then the answer: declined.
     let r = next(&k);
-    assert!(r.locked && r.loaded.is_none() && r.problem.is_none());
+    assert!(r.waiting && !r.loaded);
     let r = next(&k);
-    assert!(r.locked && r.loaded.is_none() && r.moved.is_empty());
-    assert!(r.problem.unwrap().contains("stayed locked"));
-    assert_eq!(mock.state.lock().unlock_prompts, 1);
-    // A key changed meanwhile can't be stored: said so, nothing asked again.
-    k.sync(map(&[("romm-token", "TESTKEY-new")]));
-    let r = next(&k);
-    assert!(r.locked && r.problem.unwrap().contains("until Lodestar closes"));
-    assert_eq!(mock.state.lock().unlock_prompts, 1);
-    // Unlock (Settings) and the user says yes: the keys are read and the waiting one moves.
-    mock.state.lock().accept_unlock = true;
-    k.unlock();
-    let r = next(&k);
-    assert!(r.locked, "said while the prompt is up");
-    let r = next(&k);
-    assert!(!r.locked && r.problem.is_none(), "{:?}", r.problem);
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Locked }));
+    assert!(r.loaded && r.problems.is_empty() && r.notice.is_none(), "{r:?}");
+    // config.toml's key has a place all the same: the private file, until the keyring opens.
     assert_eq!(r.moved, ["romm-token"]);
-    assert_eq!(r.loaded.unwrap(), map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    // A key changed meanwhile goes there too, without asking again.
+    k.sync(map(&[("romm-token", "TESTKEY-new")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    assert_eq!(keys.read_all().unwrap(), map(&[("romm-token", "TESTKEY-new")]));
+    // Unlock (Settings) and the user says yes: the keyring is read and the file's keys move in.
+    mock.state.lock().accept_unlock = true;
+    k.use_keyring();
+    assert!(next(&k).waiting, "said while the prompt is up");
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-new"), ("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(mock.stored()["romm-token"].1, "TESTKEY-new");
+    assert!(!keys.exists(), "the file goes once the keyring has its keys");
 }
 
 #[test]
@@ -359,10 +379,12 @@ fn a_locked_keyring_without_lodestars_keys_asks_nothing_until_one_is_saved() {
     let dir = tempfile::tempdir().unwrap();
     let k = keeper(&mock, dir.path(), BTreeMap::new());
     let r = next(&k);
-    assert!(r.loaded.unwrap().is_empty() && !r.locked);
+    assert!(r.loaded && r.holds.unwrap().is_empty() && !r.waiting);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
     assert_eq!(mock.state.lock().unlock_prompts, 0);
     k.sync(map(&[("steamgriddb-key", "TESTKEY-sgdb")]));
-    assert!(next(&k).problem.is_none());
+    assert!(next(&k).waiting, "saving a key asks");
+    assert!(next(&k).problems.is_empty());
     assert_eq!(mock.state.lock().unlock_prompts, 1);
     assert_eq!(mock.stored()["steamgriddb-key"].1, "TESTKEY-sgdb");
 }
@@ -399,4 +421,79 @@ fn starting_with_an_old_config_moves_its_keys_and_rewrites_it_without_them() {
     st.start_secrets(Some(mock.bus()), false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
     assert_eq!(in_config(&st.config), wanted);
+}
+
+/// A keyring that refuses a key, or gives back another value than it was given: the key goes to
+/// the private file instead (never nowhere), and the keyring is set aside for the run.
+#[test]
+fn a_keyring_that_refuses_or_changes_a_key_leaves_it_in_the_private_file() {
+    for shared in
+        [Shared { create_fails: true, ..Default::default() }, Shared { readback_wrong: true, ..Default::default() }]
+    {
+        let Some(mock) = Mock::start(shared) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123")]));
+        let r = next(&k);
+        let keys = file::KeysFile::in_dir(dir.path());
+        assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
+        assert_eq!(r.moved, ["steam-web-api-key"]);
+        assert!(r.notice.is_some() && r.problems.is_empty(), "{r:?}");
+        assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    }
+}
+
+/// Neither the keyring nor the keys file takes a key from config.toml: it isn't counted as moved
+/// (so config.toml keeps it), the trouble is said once in plain words, and the key moves once
+/// the file can be written.
+#[test]
+fn a_key_nothing_takes_stays_in_config_toml() {
+    use std::os::unix::fs::PermissionsExt;
+    for shared in
+        [Shared { create_fails: true, ..Default::default() }, Shared { readback_wrong: true, ..Default::default() }]
+    {
+        let Some(mock) = Mock::start(shared) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("lodestar");
+        std::fs::create_dir(&settings).unwrap();
+        let mode = |m| std::fs::set_permissions(&settings, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let wanted = map(&[("steam-web-api-key", "TESTKEY-stays")]);
+        let k = keeper(&mock, &settings, wanted.clone());
+        let r = next(&k);
+        assert!(r.moved.is_empty(), "{r:?}");
+        let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+        assert!(problem.contains("your Steam Web API key") && problem.contains("stays in config.toml"), "{problem}");
+        assert!(!problem.contains("TESTKEY") && !problem.contains("Lodestar:") && !problem.contains("freedesktop"));
+        // Saving the settings tries again: the same words, so no second notice.
+        k.sync(wanted.clone());
+        let again = next(&k);
+        assert!(again.moved.is_empty() && again.problems == r.problems, "{again:?}");
+        mode(0o700);
+        k.sync(wanted.clone());
+        let r = next(&k);
+        assert_eq!(r.moved, ["steam-web-api-key"], "{r:?}");
+        assert!(r.problems.is_empty(), "{r:?}");
+    }
+}
+
+/// A keyring that stops answering holds the start up for one call's time limit, not for one per
+/// key, and the keys go to the private file meanwhile.
+#[test]
+fn a_keyring_that_does_not_answer_holds_up_the_start_only_once() {
+    let mut shared = Shared { hang_secrets: true, ..Default::default() };
+    shared.next = 2;
+    shared.items.insert(1, item("steam-web-api-key", "TESTKEY123"));
+    shared.items.insert(2, item("romm-token", "TESTKEY-rmm"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let t0 = Instant::now();
+    let k = keeper(&mock, dir.path(), map(&[("igdb-client-id", "TESTKEY-igdb"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    let r = next(&k);
+    let took = t0.elapsed();
+    assert!(took < service::CALL_TIMEOUT * 2, "{took:?}");
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
+    assert!(r.notice.is_some(), "{r:?}");
+    assert_eq!(r.moved.len(), 2, "{r:?}");
+    assert_eq!(keys.read_all().unwrap().len(), 2);
 }

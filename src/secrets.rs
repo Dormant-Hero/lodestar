@@ -7,12 +7,14 @@
 //! user works as before; they are never written to config.toml (`#[serde(skip_serializing)]`).
 //! A [`Keeper`] thread does every keyring call (an unlock waits for the user), and reports back:
 //!
-//! - At start it reads what is stored, moves the keys a keys file still holds to a keyring that
-//!   has appeared since, and moves the keys an older config.toml still holds. A key leaves
-//!   config.toml only once the store has it and gave it back (`Report::moved`); until then
-//!   `Config::save` writes it back where it was.
+//! - At start it reads what is stored, moves the keys a keys file still holds to a keyring it
+//!   can use now, and moves the keys an older config.toml still holds. A key leaves config.toml
+//!   only once the store has it and gave it back (`Report::moved`); until then `Config::save`
+//!   writes it back where it was.
 //! - After that the app hands it every secret the config has whenever the settings are saved
 //!   (`Keeper::sync`), and it stores what changed and removes what was cleared.
+//! - A keyring that can't be used now (left locked, not answering) never leaves a key without a
+//!   place: the keys file takes it until the keyring can (see worker.rs).
 
 mod file;
 mod service;
@@ -24,6 +26,9 @@ use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// Changed keys that no store can take (the keys file couldn't be read).
+pub const NOT_KEPT: &str = "Lodestar can't save keys right now, so keys you change are used only until Lodestar closes";
 
 /// One of Lodestar's own secrets: its name in the keyring and keys file, what the keyring shows
 /// for it, and where it sat in config.toml before (the config field has the same name).
@@ -73,6 +78,15 @@ fn split_addon_name(name: &str) -> Option<(&str, &str)> {
 /// A name this Lodestar keeps (a newer version's secrets are left alone).
 fn is_ours(name: &str) -> bool {
     KNOWN.iter().any(|k| k.name == name) || split_addon_name(name).is_some()
+}
+
+/// How a notice names secret `name`: "your Steam Web API key", "the foo add-on's token".
+pub fn said(name: &str) -> String {
+    match (KNOWN.iter().find(|k| k.name == name), split_addon_name(name)) {
+        (Some(k), _) => format!("your {}", k.label),
+        (None, Some((id, key))) => format!("the {id} add-on's {key}"),
+        _ => name.to_string(),
+    }
 }
 
 /// What the keyring shows for `name`.
@@ -231,38 +245,57 @@ pub enum Place {
     Keyring(Option<String>),
     /// The private keys file (the desktop has no keyring).
     File(PathBuf),
+    /// The private keys file for now: the desktop's keyring can't be used at the moment
+    /// (`why`). The keys move into it on a later start, or when Settings asks.
+    FileForNow { path: PathBuf, why: Fallback },
+}
+
+/// Why the desktop's keyring isn't used now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    /// The user said no to unlocking it.
+    Locked,
+    /// It didn't answer, or answered with an error.
+    Failed,
 }
 
 /// What the keeper says after a step. `Debug` shows the keys' names only.
 #[derive(Clone, Default)]
 pub struct Report {
-    /// None: there is a keyring but Lodestar can't use it (see `problem`).
+    /// Where keys go now (None only when the keeper couldn't start).
     pub place: Option<Place>,
-    /// The keyring is locked: the keys can't be read or saved until it is unlocked.
-    pub locked: bool,
-    /// A (re)load finished: what the store holds now.
-    pub loaded: Option<BTreeMap<String, String>>,
+    /// The desktop is asking the user to unlock the keyring; a later report has the answer.
+    pub waiting: bool,
+    /// A (re)load finished: `holds` is what was read.
+    pub loaded: bool,
+    /// What the store holds now (None: unknown).
+    pub holds: Option<BTreeMap<String, String>>,
     /// Secrets the store now holds that config.toml still had.
     pub moved: Vec<String>,
-    /// Plain words about what didn't work.
-    pub problem: Option<String>,
+    /// Plain words about what didn't work, for the user.
+    pub problems: Vec<String>,
+    /// Something to tell the user once (a keyring that stopped answering).
+    pub notice: Option<String>,
 }
 
 impl std::fmt::Debug for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Report")
             .field("place", &self.place)
-            .field("locked", &self.locked)
-            .field("loaded", &self.loaded.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
+            .field("waiting", &self.waiting)
+            .field("loaded", &self.loaded)
+            .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
-            .field("problem", &self.problem)
+            .field("problems", &self.problems)
+            .field("notice", &self.notice)
             .finish()
     }
 }
 
 enum Job {
     Sync(BTreeMap<String, String>),
-    Unlock,
+    /// Settings' button: unlock the keyring, or try it again.
+    UseKeyring,
 }
 
 /// How a keeper starts.
@@ -294,8 +327,7 @@ impl Keeper {
         if let Err(e) = spawned {
             // Said like any other trouble, so nothing waits for a report that never comes.
             log::warn!("couldn't start the secrets thread: {e}");
-            let problem = Some(format!("Lodestar couldn't read your keys ({e})"));
-            let _ = failed.send(Report { problem, ..Default::default() });
+            let _ = failed.send(Report { problems: vec![NOT_KEPT.into()], ..Default::default() });
         }
         Keeper { jobs, reports }
     }
@@ -306,9 +338,10 @@ impl Keeper {
         let _ = self.jobs.send(Job::Sync(wanted));
     }
 
-    /// Ask the desktop again to unlock the keyring, then read it.
-    pub fn unlock(&self) {
-        let _ = self.jobs.send(Job::Unlock);
+    /// Use the keyring again: unlock it (the desktop asks), or look for it again after it didn't
+    /// answer; then read it and move into it the keys kept in the file meanwhile.
+    pub fn use_keyring(&self) {
+        let _ = self.jobs.send(Job::UseKeyring);
     }
 
     /// Reports since the last call.

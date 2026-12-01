@@ -22,8 +22,14 @@ const COLLECTION: &str = "org.freedesktop.Secret.Collection";
 const ITEM: &str = "org.freedesktop.Secret.Item";
 const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// A keyring that doesn't answer at all must not hold up Lodestar for long. Prompts aren't
-/// bounded by this: waiting for the user's answer is a signal, not a method reply.
+/// bounded by this: waiting for the user's answer is a signal, not a method reply. The first call
+/// that runs out of time puts the keyring aside for the run (worker.rs), so a start waits for
+/// this once at most.
+#[cfg(not(test))]
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// The stand-in keyring answers at once; one that hangs on purpose holds a test up only briefly.
+#[cfg(test)]
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A secret as the API passes it: (session, parameters, value, content type).
 type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
@@ -175,8 +181,9 @@ impl Keyring {
         String::from_utf8(value).map_err(|_| anyhow!("a stored value isn't text"))
     }
 
-    /// Store `value` under `name` (replacing what was there) and read it back.
-    pub fn put(&self, name: &str, label: &str, value: &str) -> Result<()> {
+    /// Store `value` under `name` (replacing what was there) and read it back. Declined: the
+    /// keyring asked the user, who said no.
+    pub fn put(&self, name: &str, label: &str, value: &str) -> Result<Answer> {
         let attrs: HashMap<&str, &str> = HashMap::from([("application", self.application.as_str()), ("name", name)]);
         let props: HashMap<&str, Value<'_>> = HashMap::from([
             ("org.freedesktop.Secret.Item.Label", Value::from(label)),
@@ -188,24 +195,24 @@ impl Keyring {
         if is_none_path(&item) {
             match prompt_for(&self.conn, &prompt)? {
                 (Answer::Done, v) => item = OwnedObjectPath::try_from(v).context("the stored item's path")?,
-                (Answer::Declined, _) => bail!("the keyring didn't take it"),
+                (Answer::Declined, _) => return Ok(Answer::Declined),
             }
         }
         if self.secret_of(&proxy(&self.conn, &item, ITEM)?)? != value {
             bail!("the keyring gave back something else than it was given");
         }
-        Ok(())
+        Ok(Answer::Done)
     }
 
-    /// Remove `name` (every copy of it).
-    pub fn delete(&self, name: &str) -> Result<()> {
+    /// Remove `name` (every copy of it). Declined: the keyring asked the user, who said no.
+    pub fn delete(&self, name: &str) -> Result<Answer> {
         for item in self.items(Some(name))? {
             let prompt: OwnedObjectPath = proxy(&self.conn, &item, ITEM)?.call("Delete", &())?;
             if !is_none_path(&prompt) && prompt_for(&self.conn, &prompt)?.0 == Answer::Declined {
-                bail!("the keyring kept it");
+                return Ok(Answer::Declined);
             }
         }
-        Ok(())
+        Ok(Answer::Done)
     }
 }
 

@@ -79,16 +79,17 @@ impl KeysFile {
         Ok(())
     }
 
+    /// Remove `name`; the file goes with its last key (so a keyring isn't asked to take in a
+    /// file of nothing at the next start).
     pub fn delete(&self, name: &str) -> Result<()> {
         let mut keys = self.read_all()?;
-        if keys.remove(name).is_some() {
-            self.write_all(keys)?;
+        if keys.remove(name).is_none() {
+            return Ok(());
         }
-        Ok(())
+        if keys.is_empty() { self.remove() } else { self.write_all(keys) }
     }
 
-    /// Remove the file (its keys went to the keyring).
-    pub fn remove(&self) -> Result<()> {
+    fn remove(&self) -> Result<()> {
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(e).with_context(|| format!("removing {}", self.path.display()))

@@ -56,7 +56,7 @@ fn debug_output_never_shows_a_key() {
     assert!(!shown.contains("TESTKEY"), "{shown}");
     assert!(shown.contains("steam-web-api-key") && shown.contains("token"), "names only: {shown}");
     // What the secrets thread reports, too.
-    let report = Report { loaded: Some(in_config(&c)), ..Default::default() };
+    let report = Report { holds: Some(in_config(&c)), ..Default::default() };
     let shown = format!("{report:?}");
     assert!(!shown.contains("TESTKEY") && shown.contains("steam-web-api-key"), "{shown}");
 }
@@ -199,9 +199,9 @@ fn without_a_keyring_keys_move_to_the_private_file() {
     let k = file_keeper(dir.path(), from_config.clone());
     let r = next(&k);
     assert_eq!(r.place, Some(Place::File(dir.path().join("secrets.toml"))));
-    assert_eq!(r.loaded.as_ref(), Some(&from_config));
+    assert_eq!(r.holds.as_ref(), Some(&from_config));
     assert_eq!(r.moved, vec!["romm-token".to_string(), "steam-web-api-key".to_string()]);
-    assert!(r.problem.is_none() && !r.locked);
+    assert!(r.loaded && r.problems.is_empty() && !r.waiting);
     let f = KeysFile::in_dir(dir.path());
     assert_eq!(f.read_all().unwrap(), from_config);
     assert_eq!(mode(&f.path), 0o600);
@@ -216,9 +216,9 @@ fn saved_settings_store_changes_and_remove_cleared_keys() {
     // A newer Lodestar's secret: this one leaves it alone.
     f.put("some-later-key", "TESTKEY-later").unwrap();
     let k = file_keeper(dir.path(), BTreeMap::new());
-    assert_eq!(next(&k).loaded.unwrap().len(), 3);
+    assert_eq!(next(&k).holds.unwrap().len(), 3);
     k.sync(map(&[("steam-web-api-key", "TESTKEY456"), ("thegamesdb-key", "TESTKEY-tgdb")]));
-    assert!(next(&k).problem.is_none());
+    assert!(next(&k).problems.is_empty());
     assert_eq!(
         f.read_all().unwrap(),
         map(&[
@@ -236,7 +236,7 @@ fn a_store_that_fails_says_so_without_the_value() {
     std::fs::create_dir_all(dir.path().join("secrets.toml/x")).unwrap();
     let k = file_keeper(dir.path(), map(&[("steam-web-api-key", "TESTKEY-secret-value")]));
     let r = next(&k);
-    let problem = r.problem.unwrap_or_default();
+    let problem = r.problems.join("; ");
     assert!(!problem.is_empty() && r.moved.is_empty(), "{problem}");
     assert!(!problem.contains("TESTKEY-secret-value"), "{problem}");
 }
@@ -318,6 +318,14 @@ fn a_broken_keys_file_is_reported_by_its_line_only() {
         assert!(notices.iter().all(|n| !n.contains(VALUE)), "{notices:?}");
         let (place, _) = st.keys_place_text();
         assert!(!place.contains(VALUE), "{place}");
+        // A key typed meanwhile can't be kept: said, not lost without a word.
+        st.config.achievements.ra_api_key = Some("TESTKEY-typed".into());
+        st.save_config();
+        assert!(
+            st.toasts.iter().any(|t| t.text == NOT_KEPT),
+            "{:?}",
+            st.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
     }
     let lines = secrets_log().lock().clone();
     assert!(lines.iter().any(|l| l.contains("couldn't read its keys file")), "{lines:?}");

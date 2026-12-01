@@ -3,7 +3,8 @@
 //! for where the keys are.
 
 use crate::app::AppState;
-use crate::secrets::{self, Bus, Keeper, Place, Report};
+use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct SecretsState {
@@ -12,12 +13,14 @@ pub struct SecretsState {
     pub ready: bool,
     /// The store was read: saving the settings may store and remove keys from now on.
     loaded: bool,
-    /// Where the keys are (None: not known yet, or a keyring Lodestar can't use).
+    /// Where the keys go (None: not known yet).
     pub place: Option<Place>,
-    /// The keyring is locked (Settings offers Unlock once the user said no).
-    locked: bool,
-    /// The last problem reported (each is said once).
-    problem: Option<String>,
+    /// The desktop is asking the user to unlock the keyring.
+    waiting: bool,
+    /// The problems last reported (each is said once).
+    problems: Vec<String>,
+    /// What the store holds, as last reported.
+    held: BTreeMap<String, String>,
     /// The scan on start waits for the first report.
     scan_when_ready: bool,
 }
@@ -69,30 +72,40 @@ impl AppState {
     }
 
     fn secrets_report(&mut self, r: Report) {
-        // Said once (saving the settings again while it lasts says nothing new).
-        if let Some(p) = r.problem.as_ref().filter(|p| self.secrets.problem.as_ref() != Some(*p)) {
-            self.notify_error(p.clone());
+        // Each said once (saving the settings again while it lasts says nothing new).
+        let new: Vec<String> = r.problems.iter().filter(|p| !self.secrets.problems.contains(p)).cloned().collect();
+        for p in new {
+            self.notify_error(p);
+        }
+        if let Some(n) = &r.notice {
+            self.notify_long(n.clone());
         }
         let first = !self.secrets.ready;
         if first {
-            let locked = if r.locked { " (locked)" } else { "" };
+            let waiting = if r.waiting { " (asking to unlock it)" } else { "" };
             match &r.place {
                 Some(Place::Keyring(name)) => {
                     log::info!(
-                        "keys are kept in the desktop's keyring ({}){locked}",
+                        "keys are kept in the desktop's keyring ({}){waiting}",
                         name.as_deref().unwrap_or("Secret Service")
                     )
                 }
                 Some(Place::File(path)) => log::info!("keys are kept in {}", path.display()),
+                Some(Place::FileForNow { path, why }) => {
+                    log::info!("keys are kept in {} for now (the keyring: {why:?})", path.display())
+                }
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
         self.secrets.place = r.place;
-        self.secrets.locked = r.locked;
-        self.secrets.problem = r.problem;
+        self.secrets.waiting = r.waiting;
+        self.secrets.problems = r.problems;
         self.secrets.ready = true;
-        if let Some(values) = r.loaded {
-            secrets::fill_config(&mut self.config, &values);
+        if let Some(held) = r.holds {
+            self.secrets.held = held;
+        }
+        if r.loaded {
+            secrets::fill_config(&mut self.config, &self.secrets.held);
             let late = self.secrets.loaded || !first;
             self.secrets.loaded = true;
             // The parts that keep their own copy of the keys.
@@ -129,38 +142,68 @@ impl AppState {
     }
 
     /// Hand every secret the settings hold to the keeper (it stores what changed).
-    pub(crate) fn store_secrets(&self) {
-        if let (Some(k), true) = (&self.secrets.keeper, self.secrets.loaded) {
+    pub(crate) fn store_secrets(&mut self) {
+        let Some(k) = &self.secrets.keeper else { return };
+        if self.secrets.loaded {
             k.sync(secrets::in_config(&self.config));
+            return;
+        }
+        // Not read yet. While the desktop asks to unlock the keyring, a changed key goes in once
+        // it has the answer; when the keys couldn't be read at all, it can't be kept: said once.
+        let lost = self.secrets.ready && !self.secrets.waiting && !self.unsaved_keys().is_empty();
+        if lost && !self.secrets.problems.iter().any(|p| p == secrets::NOT_KEPT) {
+            self.notify_error(secrets::NOT_KEPT);
+            self.secrets.problems.push(secrets::NOT_KEPT.into());
         }
     }
 
-    /// Settings → "Unlock": ask the desktop again to unlock the keyring.
-    pub fn unlock_keyring(&mut self) {
+    /// Keys the settings hold that neither the store nor config.toml has.
+    fn unsaved_keys(&self) -> BTreeMap<String, String> {
+        let in_file = self.config.secrets_in_file.values();
+        secrets::in_config(&self.config)
+            .into_iter()
+            .filter(|(n, v)| in_file.get(n) != Some(v) && self.secrets.held.get(n) != Some(v))
+            .collect()
+    }
+
+    /// Settings' button under the keys' line: unlock the keyring, or try it again.
+    pub fn use_keyring(&mut self) {
         if let Some(k) = &self.secrets.keeper {
-            k.unlock();
+            k.use_keyring();
         }
     }
 
-    /// Settings' line about where the keys are, and whether to offer Unlock.
-    pub fn keys_place_text(&self) -> (String, bool) {
+    /// Settings' line about where the keys are, and the button to offer with it.
+    pub fn keys_place_text(&self) -> (String, Option<&'static str>) {
         let s = &self.secrets;
-        if s.locked {
-            let text = s.problem.clone().unwrap_or_else(|| "Waiting for your keyring to be unlocked…".into());
-            return (text, s.problem.is_some());
+        if s.waiting {
+            return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
-        let place = match &s.place {
-            Some(Place::Keyring(Some(name))) => format!("Kept in your desktop's keyring ({name})"),
-            Some(Place::Keyring(None)) => "Kept in your desktop's keyring".into(),
-            Some(Place::File(_)) => {
-                "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into()
-            }
-            None if s.keeper.is_none() || !s.ready => "Reading your keys…".into(),
-            None => "Keys are used only until Lodestar closes".into(),
+        let (place, button) = match &s.place {
+            Some(Place::Keyring(Some(name))) => (format!("Kept in your desktop's keyring ({name})"), None),
+            Some(Place::Keyring(None)) => ("Kept in your desktop's keyring".into(), None),
+            Some(Place::File(_)) => (
+                "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into(),
+                None,
+            ),
+            Some(Place::FileForNow { why: Fallback::Locked, .. }) => (
+                "Your keyring stayed locked: keys saved there can't be used until you unlock it, and new ones are \
+                 kept for now in a private file only your account can read"
+                    .into(),
+                Some("Unlock keyring"),
+            ),
+            Some(Place::FileForNow { why: Fallback::Failed, .. }) => (
+                "Your desktop's keyring didn't respond, so the keys are kept for now in a private file only your \
+                 account can read"
+                    .into(),
+                Some("Try the keyring again"),
+            ),
+            None if s.keeper.is_none() || !s.ready => ("Reading your keys…".into(), None),
+            None => ("Keys are used only until Lodestar closes".into(), None),
         };
-        match &s.problem {
-            Some(p) => (format!("{place}. {p}"), false),
-            None => (place, false),
+        match s.problems.as_slice() {
+            [] => (place, button),
+            ps => (format!("{place}. {}", ps.join(". ")), button),
         }
     }
 }
@@ -178,12 +221,13 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
     });
     // A locked keyring asks first; the user's answer may take a while.
     while let Some(r) = keeper.wait(std::time::Duration::from_secs(300)) {
-        if let Some(values) = r.loaded {
-            secrets::fill_config(&mut c, &values);
-            break;
-        }
-        if let Some(p) = r.problem {
+        for p in &r.problems {
             eprintln!("keys: {p}");
+        }
+        if r.loaded {
+            secrets::fill_config(&mut c, &r.holds.unwrap_or_default());
+        }
+        if !r.waiting {
             break;
         }
     }

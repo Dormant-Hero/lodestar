@@ -268,16 +268,19 @@ pub(crate) fn value_field(
     ch
 }
 
-/// Where the keys are kept (under the key fields in Settings), with Unlock when the desktop's
-/// keyring stayed locked.
+/// Where the keys are kept (under the key fields in Settings), with a button when the desktop's
+/// keyring can't be used now (unlock it, or try it again).
 pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
-    let (text, offer_unlock) = st.keys_place_text();
+    use crate::secrets::Place;
+    let (text, button) = st.keys_place_text();
     let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.dim)).wrap());
-    if let Some(crate::secrets::Place::File(path)) = &st.secrets.place {
+    if let Some(Place::File(path) | Place::FileForNow { path, .. }) = &st.secrets.place {
         r.on_hover_text(path.display().to_string());
     }
-    if offer_unlock && ui.small_button("Unlock keyring").clicked() {
-        st.unlock_keyring();
+    if let Some(label) = button
+        && ui.small_button(label).clicked()
+    {
+        st.use_keyring();
     }
 }
 
