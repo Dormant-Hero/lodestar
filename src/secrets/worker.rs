@@ -3,8 +3,10 @@
 //!
 //! Keys go to the desktop's keyring when there is one Lodestar can use, and to the private keys
 //! file when the desktop has none. When it has one that can't be used now (the user left it
-//! locked, or it doesn't answer), they go to the keys file too, for now: the next start, or
-//! Settings' button, moves them into the keyring. So a key always has somewhere to go.
+//! locked, it doesn't answer, or it was never set up), they go to the keys file too, for now:
+//! the next start, or Settings' button, moves them into the keyring. So a key always has
+//! somewhere to go, and nothing asks the user anything at start except to unlock a keyring
+//! that holds Lodestar's keys (or should take some).
 
 use super::file::KeysFile;
 use super::service::{self, Answer, Bus, Keyring};
@@ -68,7 +70,13 @@ impl Worker {
             Err(e) => log::info!("no session bus for a keyring ({e:#}); keys go to {}", self.file.path.display()),
             Ok(None) => {}
             Ok(Some(conn)) => match Keyring::open(conn, &self.application) {
-                Ok(k) => self.keyring = Some(k),
+                Ok(k) => {
+                    // Setting one up asks the user: only when they ask for it (Settings).
+                    if !k.is_set_up() {
+                        self.fallback = Some(Fallback::NotSetUp);
+                    }
+                    self.keyring = Some(k);
+                }
                 Err(e) => self.fallback = Some(failed("opening it", &e)),
             },
         }
@@ -100,17 +108,30 @@ impl Worker {
         (self.wake)();
     }
 
-    /// Settings' button: try the keyring again (unlocking it, or looking for it again after it
-    /// didn't answer), and move the keys kept in the file meanwhile into it.
+    /// Settings' button: try the keyring again (unlocking it, setting it up, or looking for it
+    /// again after it didn't answer), and move the keys kept in the file meanwhile into it.
     fn use_keyring(&mut self) {
         if self.keyring.is_none() {
             self.find_keyring();
+        } else if self.fallback == Some(Fallback::NotSetUp) {
+            self.set_up();
         } else {
             self.fallback = None;
         }
         // Asked for: a keyring that still doesn't answer is said again.
         self.said.set(None);
         self.load();
+    }
+
+    /// Set up a keyring that has no default collection yet (the desktop asks the user).
+    fn set_up(&mut self) {
+        self.send(Report { waiting: true, ..Default::default() });
+        let Some(k) = self.keyring.as_mut() else { return };
+        match k.set_up() {
+            Ok(Answer::Done) => self.fallback = None,
+            Ok(Answer::Declined) => {}
+            Err(e) => self.fallback = Some(failed("setting it up", &e)),
+        }
     }
 
     /// Read the store, then move into it what the keys file (when the keyring is used) and

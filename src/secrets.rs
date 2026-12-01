@@ -255,6 +255,8 @@ pub enum Place {
 pub enum Fallback {
     /// The user said no to unlocking it.
     Locked,
+    /// It has no default collection yet (never set up); Settings offers to set it up.
+    NotSetUp,
     /// It didn't answer, or answered with an error.
     Failed,
 }
@@ -294,7 +296,7 @@ impl std::fmt::Debug for Report {
 
 enum Job {
     Sync(BTreeMap<String, String>),
-    /// Settings' button: unlock the keyring, or try it again.
+    /// Settings' button: unlock the keyring, set it up, or try it again.
     UseKeyring,
 }
 
@@ -338,8 +340,8 @@ impl Keeper {
         let _ = self.jobs.send(Job::Sync(wanted));
     }
 
-    /// Use the keyring again: unlock it (the desktop asks), or look for it again after it didn't
-    /// answer; then read it and move into it the keys kept in the file meanwhile.
+    /// Use the keyring again: unlock it or set it up (the desktop asks), or look for it again
+    /// after it didn't answer; then read it and move into it the keys kept in the file meanwhile.
     pub fn use_keyring(&self) {
         let _ = self.jobs.send(Job::UseKeyring);
     }

@@ -54,7 +54,8 @@ pub enum Answer {
 pub struct Keyring {
     conn: Connection,
     session: OwnedObjectPath,
-    collection: OwnedObjectPath,
+    /// The default collection (None: the keyring has none yet, see `set_up`).
+    collection: Option<OwnedObjectPath>,
     /// The `application` attribute of Lodestar's items.
     application: String,
     /// "KDE Wallet", "GNOME Keyring" … (None: a keyring Lodestar doesn't know by name).
@@ -105,40 +106,56 @@ fn is_none_path(p: &OwnedObjectPath) -> bool {
 }
 
 impl Keyring {
-    /// Open a session and find the default collection (creating it when the keyring has none,
-    /// which asks the user). Unlocking is separate (`locked`, `unlock`).
+    /// Open a session and find the default collection. Nothing here asks the user anything:
+    /// unlocking (`locked`, `unlock`) and setting up a keyring that has no default collection yet
+    /// (`set_up`) are separate.
     pub fn open(conn: Connection, application: &str) -> Result<Keyring> {
         let service = proxy(&conn, SERVICE_PATH, SERVICE)?;
         let (_, session): (OwnedValue, OwnedObjectPath) =
             service.call("OpenSession", &("plain", Value::from(""))).context("opening a keyring session")?;
         let provider = provider_name(&conn);
-        let mut collection: OwnedObjectPath = service.call("ReadAlias", &("default",))?;
-        if is_none_path(&collection) {
-            let props: HashMap<&str, Value<'_>> =
-                HashMap::from([("org.freedesktop.Secret.Collection.Label", Value::from("Login"))]);
-            let (made, prompt): (OwnedObjectPath, OwnedObjectPath) =
-                service.call("CreateCollection", &(props, "default"))?;
-            collection = if is_none_path(&made) {
-                match prompt_for(&conn, &prompt)? {
-                    (Answer::Done, v) => OwnedObjectPath::try_from(v).context("the new keyring's path")?,
-                    (Answer::Declined, _) => bail!("the keyring wasn't set up"),
-                }
-            } else {
-                made
-            };
-        }
+        let collection: OwnedObjectPath = service.call("ReadAlias", &("default",))?;
+        let collection = (!is_none_path(&collection)).then_some(collection);
         Ok(Keyring { conn, session, collection, application: application.to_string(), provider })
     }
 
+    /// The keyring has a default collection to keep keys in.
+    pub fn is_set_up(&self) -> bool {
+        self.collection.is_some()
+    }
+
+    /// Make the default collection: the desktop asks the user to set up a keyring.
+    pub fn set_up(&mut self) -> Result<Answer> {
+        let service = proxy(&self.conn, SERVICE_PATH, SERVICE)?;
+        let props: HashMap<&str, Value<'_>> =
+            HashMap::from([("org.freedesktop.Secret.Collection.Label", Value::from("Default keyring"))]);
+        let (made, prompt): (OwnedObjectPath, OwnedObjectPath) =
+            service.call("CreateCollection", &(props, "default"))?;
+        let made = if is_none_path(&made) {
+            match prompt_for(&self.conn, &prompt)? {
+                (Answer::Done, v) => OwnedObjectPath::try_from(v).context("the new keyring's path")?,
+                (Answer::Declined, _) => return Ok(Answer::Declined),
+            }
+        } else {
+            made
+        };
+        self.collection = Some(made);
+        Ok(Answer::Done)
+    }
+
+    fn collection(&self) -> Result<&OwnedObjectPath> {
+        self.collection.as_ref().ok_or_else(|| anyhow!("the keyring has no default collection"))
+    }
+
     pub fn locked(&self) -> Result<bool> {
-        Ok(proxy(&self.conn, &self.collection, COLLECTION)?.get_property::<bool>("Locked")?)
+        Ok(proxy(&self.conn, self.collection()?, COLLECTION)?.get_property::<bool>("Locked")?)
     }
 
     /// Ask the desktop to unlock the collection (it shows its own password dialog).
     pub fn unlock(&self) -> Result<Answer> {
         let service = proxy(&self.conn, SERVICE_PATH, SERVICE)?;
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-            service.call("Unlock", &(vec![&self.collection],))?;
+            service.call("Unlock", &(vec![self.collection()?],))?;
         if is_none_path(&prompt) {
             return Ok(Answer::Done);
         }
@@ -152,7 +169,7 @@ impl Keyring {
             attrs.insert("name", n);
         }
         let found: Vec<OwnedObjectPath> =
-            proxy(&self.conn, &self.collection, COLLECTION)?.call("SearchItems", &(attrs,))?;
+            proxy(&self.conn, self.collection()?, COLLECTION)?.call("SearchItems", &(attrs,))?;
         Ok(found)
     }
 
@@ -191,7 +208,7 @@ impl Keyring {
         ]);
         let secret: Secret = (self.session.clone(), vec![], value.as_bytes().to_vec(), "text/plain".into());
         let (mut item, prompt): (OwnedObjectPath, OwnedObjectPath) =
-            proxy(&self.conn, &self.collection, COLLECTION)?.call("CreateItem", &(props, secret, true))?;
+            proxy(&self.conn, self.collection()?, COLLECTION)?.call("CreateItem", &(props, secret, true))?;
         if is_none_path(&item) {
             match prompt_for(&self.conn, &prompt)? {
                 (Answer::Done, v) => item = OwnedObjectPath::try_from(v).context("the stored item's path")?,

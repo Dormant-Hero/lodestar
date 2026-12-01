@@ -192,6 +192,12 @@ impl AppState {
                     .into(),
                 Some("Unlock keyring"),
             ),
+            Some(Place::FileForNow { why: Fallback::NotSetUp, .. }) => (
+                "Your desktop's keyring isn't set up, so the keys are kept in a private file only your account can \
+                 read"
+                    .into(),
+                Some("Set up keyring"),
+            ),
             Some(Place::FileForNow { why: Fallback::Failed, .. }) => (
                 "Your desktop's keyring didn't respond, so the keys are kept for now in a private file only your \
                  account can read"

@@ -39,6 +39,11 @@ struct Shared {
     readback_wrong: bool,
     /// GetSecret never answers.
     hang_secrets: bool,
+    /// There is no default collection until the user sets one up.
+    no_default: bool,
+    /// What the user answers when asked to set up a keyring.
+    accept_create: bool,
+    create_prompts: u32,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -63,7 +68,23 @@ impl Service {
     }
 
     fn read_alias(&self, name: String) -> OwnedObjectPath {
-        path(if name == "default" { LOGIN } else { "/" })
+        path(if name == "default" && !self.0.lock().no_default { LOGIN } else { "/" })
+    }
+
+    async fn create_collection(
+        &self,
+        _properties: HashMap<String, OwnedValue>,
+        _alias: String,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<(OwnedObjectPath, OwnedObjectPath)> {
+        let n = {
+            let mut s = self.0.lock();
+            s.prompts += 1;
+            s.prompts
+        };
+        let p = format!("{ROOT}/prompt/{n}");
+        server.at(p.as_str(), Prompt(self.0.clone(), Asks::SetUp)).await?;
+        Ok((path("/"), path(&p)))
     }
 
     async fn unlock(
@@ -80,7 +101,7 @@ impl Service {
             s.prompts
         };
         let p = format!("{ROOT}/prompt/{n}");
-        server.at(p.as_str(), Prompt(self.0.clone())).await?;
+        server.at(p.as_str(), Prompt(self.0.clone(), Asks::Unlock)).await?;
         Ok((vec![], path(&p)))
     }
 }
@@ -171,7 +192,14 @@ impl Item {
     }
 }
 
-struct Prompt(State);
+/// What a prompt asks the user.
+#[derive(Clone, Copy)]
+enum Asks {
+    Unlock,
+    SetUp,
+}
+
+struct Prompt(State, Asks);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Prompt")]
 impl Prompt {
@@ -180,15 +208,26 @@ impl Prompt {
         _window_id: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let accept = {
+        let (accept, result) = {
             let mut s = self.0.lock();
-            s.unlock_prompts += 1;
-            if s.accept_unlock {
-                s.locked = false;
+            match self.1 {
+                Asks::Unlock => {
+                    s.unlock_prompts += 1;
+                    if s.accept_unlock {
+                        s.locked = false;
+                    }
+                    (s.accept_unlock, Value::from(vec![path(LOGIN)]))
+                }
+                Asks::SetUp => {
+                    s.create_prompts += 1;
+                    if s.accept_create {
+                        s.no_default = false;
+                    }
+                    (s.accept_create, Value::ObjectPath(LOGIN.try_into().unwrap()))
+                }
             }
-            s.accept_unlock
         };
-        Self::completed(&emitter, !accept, Value::from(vec![path(LOGIN)])).await?;
+        Self::completed(&emitter, !accept, result).await?;
         Ok(())
     }
 
@@ -496,4 +535,36 @@ fn a_keyring_that_does_not_answer_holds_up_the_start_only_once() {
     assert!(r.notice.is_some(), "{r:?}");
     assert_eq!(r.moved.len(), 2, "{r:?}");
     assert_eq!(keys.read_all().unwrap().len(), 2);
+}
+
+/// A keyring that was never set up (no default collection): nothing is asked at start, with keys
+/// to move or without; keys go to the private file, and Settings' button sets one up (the
+/// desktop asks) and moves them in.
+#[test]
+fn a_keyring_never_set_up_is_left_alone_until_asked() {
+    let Some(mock) = Mock::start(Shared { no_default: true, accept_create: true, ..Default::default() }) else {
+        return;
+    };
+    let not_set_up = |dir: &Path| Some(Place::FileForNow { path: dir.join("secrets.toml"), why: Fallback::NotSetUp });
+    // No keys at all.
+    let empty = tempfile::tempdir().unwrap();
+    let r = next(&keeper(&mock, empty.path(), BTreeMap::new()));
+    assert_eq!(r.place, not_set_up(empty.path()));
+    assert!(r.loaded && !r.waiting && r.notice.is_none() && r.problems.is_empty(), "{r:?}");
+    // Keys to move out of config.toml: into the private file, still nothing asked.
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    let r = next(&k);
+    assert_eq!(r.place, not_set_up(dir.path()));
+    assert_eq!(r.moved, ["steam-web-api-key"]);
+    assert_eq!(mock.state.lock().create_prompts, 0);
+    // Settings' button: the desktop asks, the user says yes, the keys move in.
+    k.use_keyring();
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(mock.state.lock().create_prompts, 1);
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY123");
+    assert!(!dir.path().join("secrets.toml").exists());
 }
