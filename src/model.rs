@@ -1149,6 +1149,35 @@ pub fn sort_key(name: &str) -> String {
     stripped.trim_start_matches(|c: char| !c.is_alphanumeric()).to_string()
 }
 
+/// Compare strings with digit runs as numbers ("GE-Proton10-9" < "GE-Proton10-26").
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn chunks(s: &str) -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = vec![];
+        for c in s.chars() {
+            let d = c.is_ascii_digit();
+            match out.last_mut() {
+                Some((ld, t)) if *ld == d => t.push(c),
+                _ => out.push((d, c.to_string())),
+            }
+        }
+        out
+    }
+    let (ca, cb) = (chunks(a), chunks(b));
+    for (x, y) in ca.iter().zip(cb.iter()) {
+        let o = match (x.0, y.0) {
+            (true, true) => {
+                let (xa, ya) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
+                xa.len().cmp(&ya.len()).then_with(|| xa.cmp(ya))
+            }
+            _ => x.1.cmp(&y.1),
+        };
+        if o != std::cmp::Ordering::Equal {
+            return o;
+        }
+    }
+    ca.len().cmp(&cb.len())
+}
+
 /// Format seconds as "12h 30m" / "45m" / "Never played".
 pub fn format_playtime(secs: u64) -> String {
     if secs == 0 {
