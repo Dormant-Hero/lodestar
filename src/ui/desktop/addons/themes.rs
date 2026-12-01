@@ -405,8 +405,8 @@ fn swatch(ui: &mut Ui, t: &InstalledTheme) {
 fn split_for(page: Page, list: &[InstalledTheme]) -> (Vec<&InstalledTheme>, Vec<&InstalledTheme>) {
     match page {
         // Every theme colours the desktop; themes made for controller mode come second.
-        Page::Desktop => list.iter().partition(|t| t.builtin() || !t.controller),
-        Page::Controller => (list.iter().filter(|t| t.controller).collect(), vec![]),
+        Page::Desktop => list.iter().partition(|t| t.builtin() || !t.parts.controller),
+        Page::Controller => (list.iter().filter(|t| t.parts.controller).collect(), vec![]),
     }
 }
 
@@ -549,7 +549,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
         Page::Controller => st.config.controller.theme == th.key,
     };
     let also = match page {
-        Page::Desktop => th.controller && st.config.controller.theme == th.key,
+        Page::Desktop => th.parts.controller && st.config.controller.theme == th.key,
         Page::Controller => st.config.desktop_theme == th.key,
     };
     let busy = t.busy();
@@ -617,7 +617,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                         let d = dir.clone();
                         st.open_path(&d);
                     }
-                    if th.controller
+                    if th.parts.controller
                         && icon_button(ui, Icon::Pencil, false, 28.0, "Edit it in the theme creator").clicked()
                     {
                         t.open_creator = Some(Some(th.key.clone()));

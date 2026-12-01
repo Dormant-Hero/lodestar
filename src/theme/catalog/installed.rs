@@ -3,6 +3,7 @@
 
 use super::{Index, Record, read_record};
 use crate::theme::model::{Color, Palette, ThemeFile};
+use crate::theme::parts::Parts;
 use crate::theme::{ThemeInfo, builtin};
 use std::path::{Path, PathBuf};
 
@@ -27,8 +28,8 @@ pub struct InstalledTheme {
     pub author: String,
     pub version: String,
     pub description: String,
-    /// Has controller-mode views (can be the controller theme).
-    pub controller: bool,
+    /// Which modes it has a look for.
+    pub parts: Parts,
     pub dir: Option<PathBuf>,
     pub from: From,
     /// Background, surface, accent and text colours (for a small preview).
@@ -106,7 +107,7 @@ pub fn list(infos: &[ThemeInfo]) -> Vec<InstalledTheme> {
                 author: i.meta.author.clone(),
                 version: i.meta.version.clone(),
                 description: i.meta.description.clone(),
-                controller: i.meta.controller_mode,
+                parts: Parts::of(i),
                 dir: i.dir.clone(),
                 from,
                 swatch: swatch_of(&palette),
