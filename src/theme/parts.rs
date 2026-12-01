@@ -50,6 +50,15 @@ impl Parts {
     pub fn offered(self, part: Part, key: &str, in_use: &str) -> bool {
         self.has(part) || key == in_use
     }
+
+    /// What the theme covers, in a word or three ("Desktop and controller").
+    pub fn label(self) -> &'static str {
+        match (self.desktop, self.controller) {
+            (true, true) => "Desktop and controller",
+            (false, true) => "Controller",
+            _ => "Desktop",
+        }
+    }
 }
 
 /// The themes a picker for `part` lists: those with that part, and `in_use` (the theme the
@@ -125,6 +134,13 @@ mod tests {
         assert_eq!(parts_of(&list, "full"), CONTROLLER);
         assert_eq!(parts_of(&list, "mine"), BOTH);
         assert_eq!(parts_of(&list, "old"), DESKTOP);
+    }
+
+    #[test]
+    fn labels_say_what_a_theme_covers() {
+        assert_eq!(BOTH.label(), "Desktop and controller");
+        assert_eq!(DESKTOP.label(), "Desktop");
+        assert_eq!(CONTROLLER.label(), "Controller");
     }
 
     fn keys(list: Vec<&ThemeInfo>) -> Vec<&str> {

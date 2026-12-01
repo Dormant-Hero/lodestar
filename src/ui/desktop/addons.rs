@@ -415,8 +415,8 @@ fn tree(ui: &mut Ui, st: &AppState, d: &mut AddonsDlg, pal: &Pal) {
     let list = st.addons.list();
     let n_kind = |k: AddonKind| list.iter().filter(|a| a.manifest.kind == k).count();
     let n_builtin = super::libraries::builtin_libraries().count() + BUILTIN_METADATA.len();
-    let n_themes = d.themes.list.as_ref().map(|l| l.len());
-    let n_ctl = d.themes.list.as_ref().map(|l| l.iter().filter(|t| t.parts.controller).count());
+    let count = |page| d.themes.list.as_ref().map(|l| themes::shown_on(page, l, themes::in_use(st, page)).len());
+    let (n_themes, n_ctl) = (count(themes::Page::Desktop), count(themes::Page::Controller));
     let n_up = d.browse.updates.as_ref().map(|u| u.len()).filter(|n| *n > 0);
     let mut item = |ui: &mut Ui, s: Section, label: &str, count: Option<usize>, indent: bool| {
         let sel = d.section == s;
