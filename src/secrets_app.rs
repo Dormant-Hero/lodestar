@@ -5,6 +5,7 @@
 use crate::app::AppState;
 use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 /// How long quitting waits for the secrets thread to store what it was handed.
@@ -57,6 +58,8 @@ impl AppState {
         for (name, v) in split {
             self.config.secrets_in_file.add(name, v);
         }
+        // config.toml keeps its keys until they have moved, so the copy needs none of them.
+        scrub_backup(&self.paths.config_file(), &fields);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
             bus,
@@ -131,7 +134,6 @@ impl AppState {
                 Ok(()) => {
                     if !r.moved.is_empty() {
                         log::info!("moved {} key(s) out of {}", r.moved.len(), file.display());
-                        scrub_backup(&file, &r.moved);
                     }
                 }
                 Err(e) => self.notify_error(format!("Couldn't save settings: {e:#}")),
@@ -167,21 +169,15 @@ impl AppState {
     pub(crate) fn finish_secrets(&mut self) {
         let Some(k) = self.secrets.keeper.take() else { return };
         let (finished, reports) = k.finish(QUIT_WAIT);
-        let mut moved = vec![];
         let mut changed = false;
         for r in reports {
             if let Some(held) = r.holds {
                 self.secrets.held = held;
             }
             changed |= self.note_keys_kept(&r.moved, r.in_keyring);
-            moved.extend(r.moved);
         }
-        if changed {
-            let file = self.paths.config_file();
-            match self.config.save(&file) {
-                Ok(()) => scrub_backup(&file, &moved),
-                Err(e) => log::warn!("couldn't save settings: {e:#}"),
-            }
+        if changed && let Err(e) = self.config.save(&self.paths.config_file()) {
+            log::warn!("couldn't save settings: {e:#}");
         }
         let left = self.unsaved_keys();
         if left.is_empty() {
@@ -294,14 +290,26 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
     c
 }
 
-/// `config.toml.bak` (kept when a config had invalid settings) without the moved secrets.
-fn scrub_backup(config: &std::path::Path, moved: &[String]) {
+/// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
+/// (its own, and the add-on settings `addon_fields` that are secret), and private to the user.
+/// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
+/// readable by every account.
+fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
+    use std::os::unix::fs::PermissionsExt;
     let bak = config.with_extension("toml.bak");
     let Ok(text) = std::fs::read_to_string(&bak) else { return };
-    let kept = secrets::strip_from_text(&text, moved);
-    if kept != text
-        && let Err(e) = crate::fsutil::write_atomic_private(&bak, kept.as_bytes())
-    {
+    let names: Vec<String> = secrets::KNOWN
+        .iter()
+        .map(|k| k.name.to_string())
+        .chain(addon_fields.iter().map(|(id, key)| secrets::addon_name(id, key)))
+        .collect();
+    let kept = secrets::strip_from_text(&text, &names);
+    let done = if kept != text {
+        crate::fsutil::write_atomic_private(&bak, kept.as_bytes())
+    } else {
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600))
+    };
+    if let Err(e) = done {
         log::warn!("couldn't take the keys out of {}: {e}", bak.display());
     }
 }

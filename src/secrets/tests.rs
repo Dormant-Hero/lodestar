@@ -371,3 +371,71 @@ fn addon_settings_in_a_config_that_is_not_valid_toml_are_kept() {
     let moved = c.addons.split_secrets([("foo", "api_key")]);
     assert_eq!(moved, vec![("addon/foo/api_key".to_string(), "TESTKEY-addon".to_string())]);
 }
+
+/// An add-on in the test home whose setting `api_key` is secret.
+fn install_addon_with_a_key(st: &mut crate::app::AppState, id: &str) {
+    let dir = st.paths.data_dir.join("addons").join(id);
+    crate::test_support::write_file(
+        &dir.join("addon.toml"),
+        format!(
+            "id = \"{id}\"\nkind = \"metadata\"\nexec = \"main.sh\"\n\n[[settings]]\nkey = \"api_key\"\nkind = \"secret\"\n"
+        ),
+    );
+    crate::test_support::write_exe(&dir.join("main.sh"), "#!/bin/sh\n");
+    st.addons.refresh();
+}
+
+/// An older Lodestar's config.toml.bak (copied as it was, readable by everyone) loses every key
+/// at the next start, also when config.toml has none left to move, and also keys config.toml
+/// no longer has. A copy without keys is made private all the same.
+#[test]
+fn an_old_backup_loses_every_key_at_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
+    let old = format!("{OLD_CONFIG}\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\nregion = \"eu\"\n");
+    crate::test_support::write_file(&bak, &old);
+    std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    let text = std::fs::read_to_string(&bak).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+    assert!(text.contains("ra_username") && text.contains("region"), "{text}");
+    assert_eq!(mode(&bak), 0o600);
+    // Nothing to take out: made private all the same.
+    std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert_eq!(std::fs::read_to_string(&bak).unwrap(), text);
+    assert_eq!(mode(&bak), 0o600);
+}
+
+/// An add-on's key in a config.toml that isn't valid TOML moves like any other, and neither
+/// config.toml nor the backup copy of the broken file keeps it.
+#[test]
+fn addon_keys_in_a_config_that_is_not_valid_toml_move_and_leave_no_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\n[achievements]\nra_api_key = \"TESTKEY-ra\"\n",
+    );
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(keys, map(&[("addon/foo/api_key", "TESTKEY-addon"), ("retroachievements-api-key", "TESTKEY-ra")]));
+    let bak = file.with_extension("toml.bak");
+    for f in [&file, &bak] {
+        let text = std::fs::read_to_string(f).unwrap();
+        assert!(!text.contains("TESTKEY"), "{}: {text}", f.display());
+        assert_eq!(mode(f), 0o600);
+    }
+    assert!(std::fs::read_to_string(&bak).unwrap().contains("ui_scale = = 2"));
+}
