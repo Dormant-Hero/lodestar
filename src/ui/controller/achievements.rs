@@ -660,19 +660,18 @@ fn paint_row(
     }
     let right_w = 0.2 * look.sw;
     let when = unlocked_line(a, synced);
-    let when = (!when.is_empty()).then(|| p.layout_no_wrap(when, look.medium(0.02), look.dim));
+    let when_c = when_colour(look, locked);
+    let when = (!when.is_empty()).then(|| p.layout_no_wrap(when, look.medium(0.02), when_c));
     let detail = detail_line(a, service, revealed);
     let detail = (!detail.is_empty()).then(|| layout_line(p, &detail, look.font(0.017), look.dim, right_w));
     let rx = r.right() - m.pad;
-    let when_h = when.as_ref().map_or(0.0, |g| g.size().y + look.h(0.004));
-    let rh = when_h + detail.as_ref().map_or(0.0, |g| g.size().y);
-    let mut ry = r.center().y - rh / 2.0;
+    let (rh, detail_y) = stacked(when.as_ref().map(|g| g.size().y), detail.as_ref().map(|g| g.size().y), look.h(0.004));
+    let ry = r.center().y - rh / 2.0;
     if let Some(g) = when {
-        p.galley(pos2(rx - g.size().x, ry), g, look.dim);
+        p.galley(pos2(rx - g.size().x, ry), g, when_c);
     }
-    ry += rh - detail.as_ref().map_or(0.0, |g| g.size().y);
     if let Some(g) = detail {
-        p.galley(pos2(rx - g.size().x, ry), g, look.dim);
+        p.galley(pos2(rx - g.size().x, ry + detail_y), g, look.dim);
     }
 
     let tx = ir.right() + look.h(0.022);
@@ -689,6 +688,21 @@ fn paint_row(
         let c = if locked { fade(look.dim, 0.8) } else { look.dim };
         p.galley(pos2(tx, ty + name_h + look.h(0.004)), g, c);
     }
+}
+
+/// The "Unlocked <date>" / "Locked" line's colour: as bright as the text once unlocked, so
+/// unlocked rows stand out from locked ones.
+fn when_colour(look: &Look, locked: bool) -> Color32 {
+    if locked { look.dim } else { look.text }
+}
+
+/// Two lines stacked `gap` apart, either of them maybe missing (heights `first` and
+/// `second`): the height of the block and where the second line starts in it. The gap counts
+/// only when both are there, so a single line sits in the middle.
+fn stacked(first: Option<f32>, second: Option<f32>, gap: f32) -> (f32, f32) {
+    let gap = if first.is_some() && second.is_some() { gap } else { 0.0 };
+    let top = first.unwrap_or(0.0) + gap;
+    (top + second.unwrap_or(0.0), top)
 }
 
 /// `text` wrapped to `max_rows` lines of `w`, the last one ending in "…" when cut.
@@ -906,6 +920,24 @@ mod tests {
         l.hold_ends((false, false));
         l.nav(Nav::JumpDown);
         assert_eq!(l.sel, 6);
+    }
+
+    #[test]
+    fn a_single_right_hand_line_sits_in_the_middle() {
+        assert_eq!(stacked(Some(20.0), Some(10.0), 4.0), (34.0, 24.0), "both lines, with the gap");
+        assert_eq!(stacked(Some(20.0), None, 4.0), (20.0, 20.0), "no share line: no gap below");
+        assert_eq!(stacked(None, Some(10.0), 4.0), (10.0, 0.0), "progress not known: no gap above");
+        assert_eq!(stacked(None, None, 4.0).0, 0.0);
+    }
+
+    #[test]
+    fn the_unlocked_line_is_bright_and_the_locked_one_dim() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = crate::app::AppState::for_test(dir.path());
+        let look = Look::new(&st, Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0)));
+        assert_ne!(look.text, look.dim, "the theme tells them apart");
+        assert_eq!(when_colour(&look, false), look.text);
+        assert_eq!(when_colour(&look, true), look.dim);
     }
 
     #[test]

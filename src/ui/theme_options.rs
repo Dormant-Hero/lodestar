@@ -6,6 +6,7 @@
 //! the theme where it is in use once its rebuild is done.
 
 use crate::app::AppState;
+use crate::theme::parts::Part;
 use crate::theme::playnite::options::{self, OptionsSpec};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -55,6 +56,12 @@ pub fn spec_for(st: &AppState, key: &str) -> Option<Arc<OptionsSpec>> {
     // Only for folders Lodestar's importer made: the options rebuild re-imports from them.
     let dir = st.themes.list().iter().find(|i| i.key == key && i.imported)?.dir.clone()?;
     spec(&dir)
+}
+
+/// The options of the theme `part`'s mode uses, with its key (None: it has none to show).
+pub fn in_use(st: &AppState, part: Part) -> Option<(String, Arc<OptionsSpec>)> {
+    let key = st.theme_key(part);
+    spec_for(st, key).map(|spec| (key.to_string(), spec))
 }
 
 /// The values in effect for a theme: what the user just picked, else what the theme was built
@@ -134,18 +141,53 @@ pub fn poll(st: &mut AppState) {
             continue;
         }
         st.themes.refresh();
-        if st.config.desktop_theme == key {
-            st.set_desktop_theme(&key);
-        }
-        if st.config.controller.theme == key {
-            st.set_controller_theme(&key);
-        }
+        st.reload_theme(&key);
     }
+}
+
+/// An imported theme `key` with one option, as Lodestar's importer leaves it (its folder, its
+/// options file and the import record), in `st`'s themes folder.
+#[cfg(test)]
+pub(crate) fn imported_with_options(st: &mut AppState, key: &str) {
+    use crate::theme::playnite::options::{Kind, ThemeOption};
+    let dir = st.themes.themes_dir().join(key);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("theme.toml"), format!("[theme]\nname = \"{key}\"\norigin = \"playnite\"\n")).unwrap();
+    let option = ThemeOption {
+        key: "ShowBanners".into(),
+        label: "Show banners".into(),
+        section: String::new(),
+        kind: Kind::Switch { on: "True".into(), off: "False".into() },
+        default: "True".into(),
+        element: "sys:Boolean".into(),
+        effect: true,
+    };
+    let spec = OptionsSpec { options: vec![option], ..Default::default() };
+    std::fs::write(dir.join(options::FILE), toml::to_string(&spec).unwrap()).unwrap();
+    let package = format!("{key}_1");
+    std::fs::write(dir.join("playnite-import.toml"), format!("playnite_id = \"{package}\"\nmode = \"desktop\"\n"))
+        .unwrap();
+    crate::theme::identities::grant_import(st.themes.themes_dir(), key, &package, false);
+    st.themes.refresh();
+    assert!(st.themes.list().iter().any(|i| i.key == key && i.imported), "{key} is listed as imported");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The options shown are those of the theme set, also when it was saved in other case.
+    #[test]
+    fn a_theme_saved_in_other_case_has_its_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        imported_with_options(&mut st, "Opts");
+        st.config.controller.theme = "opts".into();
+        st.controller_theme = st.themes.load("opts");
+        let (key, spec) = in_use(&st, Part::Controller).expect("Opts has options");
+        assert_eq!((key.as_str(), spec.options.len()), ("Opts", 1));
+        assert!(in_use(&st, Part::Desktop).is_none(), "the desktop uses Lodestar");
+    }
 
     #[test]
     fn values_fall_back_to_the_built_ones() {

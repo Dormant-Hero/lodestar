@@ -12,6 +12,7 @@ use crate::app::AppState;
 use crate::images::ImgSize;
 use crate::theme::catalog::installed::From;
 use crate::theme::catalog::{self, Catalog, Check, Endpoints, Entry, Index, Kind, Update};
+use crate::theme::parts::Parts;
 use crate::ui::widgets::{Icon, hash_str, initials_tile, lazy_spinner, mix, paint_cover, with_alpha};
 use crossbeam_channel::{Receiver, Sender};
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
@@ -24,6 +25,18 @@ pub(crate) enum Filter {
     All,
     Desktop,
     Controller,
+}
+
+impl Filter {
+    /// Whether an installed theme with `parts` shows under this filter: one with both parts
+    /// under both, as in the theme lists and pickers.
+    fn takes(self, parts: Parts) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Desktop => parts.desktop,
+            Filter::Controller => parts.controller,
+        }
+    }
 }
 
 enum Msg {
@@ -516,12 +529,7 @@ fn installed_offline(ui: &mut Ui, b: &mut Browse, t: &Themes, pal: &Pal, max_h: 
                 From::Playnite { playnite_id, .. } if !playnite_id.is_empty() => Some(Index::Playnite),
                 _ => None,
             };
-            index.is_some()
-                && match b.filter {
-                    Filter::All => true,
-                    Filter::Desktop => !th.parts.controller,
-                    Filter::Controller => th.parts.controller,
-                }
+            index.is_some() && b.filter.takes(th.parts)
         })
         .collect();
     if list.is_empty() {
@@ -785,4 +793,22 @@ pub(super) fn updates_page(ui: &mut Ui, st: &mut AppState, b: &mut Browse, t: &m
          or a .zip on the Extensions page updates it in place and keeps its settings.",
         pal,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Filter, Parts};
+
+    /// Installed (offline): a theme with both parts is under Desktop and under Controller.
+    #[test]
+    fn installed_filters_go_by_the_themes_parts() {
+        let both = Parts { desktop: true, controller: true };
+        let desktop = Parts { desktop: true, controller: false };
+        let controller = Parts { desktop: false, controller: true };
+        for f in [Filter::All, Filter::Desktop, Filter::Controller] {
+            assert!(f.takes(both), "{f:?}");
+        }
+        assert!(Filter::Desktop.takes(desktop) && !Filter::Controller.takes(desktop));
+        assert!(Filter::Controller.takes(controller) && !Filter::Desktop.takes(controller));
+    }
 }

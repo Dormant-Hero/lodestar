@@ -5,6 +5,7 @@
 use super::power::{self, Power};
 use super::*;
 use crate::config::StartMode;
+use crate::theme::parts::Part;
 use menu::Setting;
 
 pub(super) const TABS: [&str; 5] = ["General", "Visuals", "Menus", "Input", "Audio"];
@@ -131,7 +132,7 @@ impl ControllerUi {
                         .unwrap_or_else(|| "Theme's own".into());
                     v.push(Item::value("Theme colours", cur, Act::SchemeMenu));
                 }
-                if let Some(spec) = crate::ui::theme_options::spec_for(st, &c.theme) {
+                if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
                     if n > 0 {
                         v.push(Item::value("Theme options", format!("{n}"), Act::ThemeOptionsMenu));
@@ -332,9 +333,8 @@ impl ControllerUi {
 
     /// Settings → Visuals → Theme options.
     pub(super) fn theme_option_items(st: &AppState) -> Vec<Item> {
-        let key = &st.config.controller.theme;
-        let Some(spec) = crate::ui::theme_options::spec_for(st, key) else { return vec![] };
-        let values = crate::ui::theme_options::values(key, &spec);
+        let Some((key, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) else { return vec![] };
+        let values = crate::ui::theme_options::values(&key, &spec);
         let mut v: Vec<Item> = Self::controller_options(&spec)
             .enumerate()
             .map(|(i, o)| Item::value(o.label.clone(), o.value_text(&values), Act::ThemeOption(i, 1)))
@@ -355,8 +355,7 @@ impl ControllerUi {
 
     /// A theme option a step on / back.
     pub(super) fn step_theme_option(&mut self, st: &mut AppState, i: usize, dir: i8) {
-        let key = st.config.controller.theme.clone();
-        if let Some(spec) = crate::ui::theme_options::spec_for(st, &key)
+        if let Some((key, spec)) = crate::ui::theme_options::in_use(st, Part::Controller)
             && let Some(o) = Self::controller_options(&spec).nth(i)
         {
             let v = o.stepped(&crate::ui::theme_options::values(&key, &spec), dir);

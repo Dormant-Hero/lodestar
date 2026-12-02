@@ -860,6 +860,49 @@ fn controller_theme_list_keeps_a_desktop_only_theme_in_use() {
     assert!(!ControllerUi::theme_items(&st).iter().any(|i| i.label == "Lodestar Ambient"));
 }
 
+/// A choice saved in other case is the theme in use: the menu calls it Current.
+#[test]
+fn controller_theme_list_knows_a_choice_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.theme = "meridian".into();
+    st.controller_theme = st.themes.load("meridian");
+    let items = ControllerUi::theme_items(&st);
+    let current: Vec<&str> =
+        items.iter().filter(|i| i.value.as_deref() == Some("Current")).map(|i| i.label.as_str()).collect();
+    assert_eq!(current, ["Meridian"]);
+}
+
+/// The theme menu opens on the theme set, also when it was saved in other case.
+#[test]
+fn the_theme_menu_opens_on_a_choice_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.theme = "meridian".into();
+    st.controller_theme = st.themes.load("meridian");
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    let m = ui.menus.last().expect("the theme menu is open");
+    assert_eq!(m.kind, MenuKind::Themes);
+    assert_eq!(m.selected_act(), Some(&Act::SetTheme("Meridian".into())));
+}
+
+/// Settings → Visuals → Theme options lists the options of the theme set, also when it was
+/// saved in other case.
+#[test]
+fn theme_options_are_there_for_a_theme_saved_in_other_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+    st.config.controller.theme = "opts".into();
+    st.controller_theme = st.themes.load("opts");
+    let items = ControllerUi::theme_option_items(&st);
+    assert_eq!(items.first().map(|i| i.label.as_str()), Some("Show banners"));
+    let visuals = ControllerUi::settings_items(&st, 1);
+    let entry = visuals.iter().find(|i| i.label == "Theme options").expect("Visuals has the Theme options entry");
+    assert_eq!(entry.act, Some(Act::ThemeOptionsMenu));
+}
+
 #[test]
 fn hints_name_what_a_does_on_the_built_in_details_page() {
     let dir = tempfile::tempdir().unwrap();

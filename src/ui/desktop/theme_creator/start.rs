@@ -231,8 +231,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
                             });
                         });
                         if d.start.confirm_delete.as_deref() == Some(u.key.as_str()) {
-                            let in_use = st.config.controller.theme == u.key || st.config.desktop_theme == u.key;
-                            match confirm_delete(ui, pal, &u.meta.name, in_use) {
+                            let body = delete_warning(st, &u.key);
+                            match confirm_delete(ui, pal, &u.meta.name, &body) {
                                 Some(true) => delete = Some((u.key.clone(), u.meta.name.clone())),
                                 Some(false) => d.start.confirm_delete = None,
                                 None => {}
@@ -256,9 +256,18 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
     });
 }
 
+/// What deleting theme `key` does, said under its "Delete …?" question.
+fn delete_warning(st: &AppState, key: &str) -> String {
+    let mut body = "Its folder is deleted from Lodestar's themes folder. This can't be undone.".to_string();
+    if st.uses_theme(key) {
+        body.push_str(" It's in use, so Lodestar switches back to its own theme.");
+    }
+    body
+}
+
 /// The inline "Delete …?" question under a theme in "Your themes": Some(true) when Delete was
 /// clicked, Some(false) for Cancel, None while it waits.
-fn confirm_delete(ui: &mut Ui, pal: &Pal, name: &str, in_use: bool) -> Option<bool> {
+fn confirm_delete(ui: &mut Ui, pal: &Pal, name: &str, body: &str) -> Option<bool> {
     let mut answer = None;
     egui::Frame::new()
         .fill(with_alpha(pal.danger, 18))
@@ -268,11 +277,7 @@ fn confirm_delete(ui: &mut Ui, pal: &Pal, name: &str, in_use: bool) -> Option<bo
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(format!("Delete “{name}”?")).strong().color(pal.text));
-            let mut body = "Its folder is deleted from Lodestar's themes folder. This can't be undone.".to_string();
-            if in_use {
-                body.push_str(" It's in use, so Lodestar switches back to its own theme.");
-            }
-            hint_text(ui, &body, pal);
+            hint_text(ui, body, pal);
             let f = button_row(ui, pal, Buttons::primary("Delete", true).danger().cancel("Cancel"), |_| {});
             if f.primary {
                 answer = Some(true);
@@ -286,12 +291,7 @@ fn confirm_delete(ui: &mut Ui, pal: &Pal, name: &str, in_use: bool) -> Option<bo
 /// Delete one of the user's themes on a helper thread. A theme in use is swapped for Lodestar's
 /// own first, so nothing is left pointing at a folder that's gone.
 fn delete_theme(d: &mut CreatorDlg, ctx: &egui::Context, st: &mut AppState, key: String, name: String) {
-    if st.config.controller.theme == key {
-        st.set_controller_theme("Lodestar");
-    }
-    if st.config.desktop_theme == key {
-        st.set_desktop_theme("Lodestar");
-    }
+    st.leave_theme(&key);
     let themes_dir = st.themes.themes_dir().to_path_buf();
     d.spawn(ctx, "Deleting the theme…", move || {
         Done::Deleted(name, installed::remove(&themes_dir, &key).map_err(|e| format!("{e:#}")))
@@ -311,4 +311,21 @@ pub(super) fn new_theme_name(template: &str, taken: &[&str]) -> String {
         _ => base.clone(),
     };
     (2..).map(|n| format!("{stem} {n}")).find(|c| !taken.contains(&c.as_str())).unwrap_or(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_warning;
+    use crate::app::AppState;
+
+    /// Deleting a theme saved in other case warns that it is in use.
+    #[test]
+    fn the_delete_warning_knows_a_theme_saved_in_other_case_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+        assert!(!delete_warning(&st, "Opts").contains("in use"));
+        st.config.controller.theme = "OPTS".into();
+        assert!(delete_warning(&st, "Opts").contains("It's in use"));
+    }
 }

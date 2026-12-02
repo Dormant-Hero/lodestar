@@ -1072,3 +1072,26 @@ fn folders_put_aside_are_recognised_by_whole_words() {
         assert!(!name_says_set_aside(kept), "{kept}");
     }
 }
+
+/// RetroArch as an AppImage found in PATH (a plain program by kind) with a home folder of its
+/// own: its cores come from there, as for one named .AppImage, not from the system's folders.
+#[test]
+fn retroarch_cores_of_an_appimage_not_named_as_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let roots = ProbeRoots::under(tmp.path(), &home);
+    let ra = home.join("bin/retroarch");
+    write_exe(&ra, b"\x7fELF\x02\x01\x01\0AI\x02\0\0\0\0\0rest");
+    let own = PathBuf::from(format!("{}.home", ra.display())).join(".config/retroarch/cores/mgba_libretro.so");
+    write_file(&own, b"\x7fELF");
+    write_file(&home.join("bin/cores/snes9x_libretro.so"), b"\x7fELF");
+    assert_eq!(retroarch_cores(&InstallKind::Binary { path: ra }, &roots), [own]);
+    // A plain program: the cores beside it.
+    let sh = home.join("bin/retroarch-sh");
+    write_exe(&sh, "#!/bin/sh\n");
+    let names: Vec<_> = retroarch_cores(&InstallKind::Binary { path: sh }, &roots)
+        .into_iter()
+        .map(|c| c.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["snes9x_libretro.so"]);
+}

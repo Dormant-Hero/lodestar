@@ -796,9 +796,11 @@ pub fn retroarch_cfg(kind: &InstallKind, home: &Path) -> PathBuf {
         InstallKind::Flatpak { app_id } => home.join(".var/app").join(app_id).join("config/retroarch/retroarch.cfg"),
         InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
             let mut cands: Vec<PathBuf> = vec![];
-            if matches!(kind, InstallKind::AppImage { .. }) {
-                cands.push(PathBuf::from(format!("{}.home", path.display())).join(".config/retroarch/retroarch.cfg"));
-                cands.push(PathBuf::from(format!("{}.config", path.display())).join("retroarch/retroarch.cfg"));
+            if let Some(h) = super::roots::appimage_dir(kind, ".home") {
+                cands.push(h.join(".config/retroarch/retroarch.cfg"));
+            }
+            if let Some(c) = super::roots::appimage_dir(kind, ".config") {
+                cands.push(c.join("retroarch/retroarch.cfg"));
             }
             if let Some(d) = path.parent()
                 && !matches!(d.to_str(), Some("/usr/bin" | "/bin" | "/usr/local/bin" | "/usr/games"))
@@ -843,21 +845,25 @@ fn retroarch_cores(kind: &InstallKind, roots: &ProbeRoots) -> Vec<PathBuf> {
             // The sandbox can't see /usr/lib/libretro: only its own cores.
             dirs.push(home.join(".var/app").join(app_id).join("config/retroarch/cores"));
         }
-        InstallKind::AppImage { path } => {
-            dirs.push(PathBuf::from(format!("{}.home", path.display())).join(".config/retroarch/cores"));
-            dirs.push(home.join(".config/retroarch/cores"));
-        }
         InstallKind::Steam { path, .. } => {
             // Steam: its DLC cores in <install>/cores only.
             dirs.push(path.parent().unwrap_or(Path::new("/")).join("cores"));
         }
-        InstallKind::Binary { path } => {
-            if let Some(d) = path.parent() {
-                dirs.push(d.join("cores"));
+        InstallKind::AppImage { path } | InstallKind::Binary { path } => {
+            // An AppImage's own home folder; one found in PATH or picked under another name is
+            // a plain program by kind, and counts as an AppImage when it has that folder.
+            let own_home = super::roots::appimage_dir(kind, ".home");
+            if matches!(kind, InstallKind::AppImage { .. }) || own_home.is_some() {
+                dirs.extend(own_home.map(|h| h.join(".config/retroarch/cores")));
+                dirs.push(home.join(".config/retroarch/cores"));
+            } else {
+                if let Some(d) = path.parent() {
+                    dirs.push(d.join("cores"));
+                }
+                dirs.push(home.join(".config/retroarch/cores"));
+                dirs.push(home.join("snap/retroarch/current/.config/retroarch/cores"));
+                dirs.extend(roots.core_dirs.iter().cloned());
             }
-            dirs.push(home.join(".config/retroarch/cores"));
-            dirs.push(home.join("snap/retroarch/current/.config/retroarch/cores"));
-            dirs.extend(roots.core_dirs.iter().cloned());
         }
     }
     let mut out: Vec<PathBuf> = vec![];

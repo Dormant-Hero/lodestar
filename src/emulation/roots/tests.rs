@@ -828,6 +828,58 @@ fn vita3k_files_follow_its_pref_path_unless_portable() {
     assert_eq!(vita3k_fs(&e, &home), Some(tmp.path().join("apps/portable/fs")));
 }
 
+/// An AppImage found in PATH, or picked under a name without .AppImage, is a plain program by
+/// kind. Every lookup still takes its own folders, the way `base` does: RetroArch's config,
+/// DuckStation's `.config`, and the games installed into it. A plain program beside such
+/// folders still uses the usual ones.
+#[test]
+fn an_appimage_not_named_as_one_keeps_its_own_folders_in_every_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    // RetroArch: retroarch.cfg in its .home, the BIOS folder relative to it.
+    let ra = home.join("bin/retroarch");
+    write_exe(&ra, APPIMAGE);
+    let ra_cfg = PathBuf::from(format!("{}.home", ra.display())).join(".config/retroarch/retroarch.cfg");
+    write_file(&ra_cfg, "system_directory = \":/sys\"\n");
+    let e = emu("retroarch", "retroarch", program(&ra));
+    assert_eq!(detect::retroarch_cfg(&e.kind, &home), ra_cfg);
+    let u = user_dir(&e, &home).unwrap();
+    assert_eq!((u.path.as_path(), u.how), (ra_cfg.parent().unwrap(), Where::AppImageHome));
+    assert_eq!(bios::bios_dir(&e, &home), Some(ra_cfg.parent().unwrap().join("sys")));
+    // DuckStation with <program>.config (its XDG_CONFIG_HOME).
+    let ds = home.join("Apps/duckstation");
+    write_exe(&ds, APPIMAGE);
+    let ds_cfg = PathBuf::from(format!("{}.config", ds.display()));
+    std::fs::create_dir_all(ds_cfg.join("duckstation")).unwrap();
+    let d = emu("duckstation", "duckstation", program(&ds));
+    assert_eq!(bios::bios_dir(&d, &home), Some(ds_cfg.join("duckstation/bios")));
+    // RPCS3: a game installed into its .home belongs to this copy.
+    let rp = home.join("bin/rpcs3");
+    write_exe(&rp, APPIMAGE);
+    let game = PathBuf::from(format!("{}.home", rp.display())).join(".config/rpcs3/dev_hdd0/game/NPUB30001");
+    std::fs::create_dir_all(&game).unwrap();
+    assert!(holds(&emu("rpcs3", "rpcs3", program(&rp)), &game));
+    // Plain programs beside the same kind of folders: no AppImage runtime, the usual folders.
+    let ra_sh = home.join("bin/retroarch-sh");
+    write_exe(&ra_sh, "#!/bin/sh\n");
+    write_file(
+        &PathBuf::from(format!("{}.home", ra_sh.display())).join(".config/retroarch/retroarch.cfg"),
+        "system_directory = \":/sys\"\n",
+    );
+    let plain = emu("retroarch", "retroarch", program(&ra_sh));
+    assert_eq!(detect::retroarch_cfg(&plain.kind, &home), home.join(".config/retroarch/retroarch.cfg"));
+    let ds_sh = home.join("Apps/duckstation-sh");
+    write_exe(&ds_sh, "#!/bin/sh\n");
+    std::fs::create_dir_all(PathBuf::from(format!("{}.config", ds_sh.display())).join("duckstation")).unwrap();
+    let d = emu("duckstation", "duckstation", program(&ds_sh));
+    assert_eq!(bios::bios_dir(&d, &home), Some(home.join(".local/share/duckstation/bios")));
+    let rp_sh = home.join("bin/rpcs3-sh");
+    write_exe(&rp_sh, "#!/bin/sh\n");
+    let game = PathBuf::from(format!("{}.home", rp_sh.display())).join(".config/rpcs3/dev_hdd0/game/NPUB30001");
+    std::fs::create_dir_all(&game).unwrap();
+    assert!(!holds(&emu("rpcs3", "rpcs3", program(&rp_sh)), &game));
+}
+
 /// Which copy of an emulator holds a game installed into it: one with folders of its own (an
 /// AppImage's `.home` or `.config`, a portable folder beside the program). The usual folders
 /// are no copy's in particular.

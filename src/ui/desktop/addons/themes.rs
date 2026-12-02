@@ -220,12 +220,7 @@ impl Themes {
         // Never leave a removed theme in use, but switch only once the removal really runs:
         // switching while another job blocked it left the theme installed and no longer in use.
         if started {
-            if st.config.desktop_theme == key {
-                st.set_desktop_theme("Lodestar");
-            }
-            if st.config.controller.theme == key {
-                st.set_controller_theme("Lodestar");
-            }
+            st.leave_theme(&key);
         }
     }
 
@@ -281,12 +276,7 @@ impl Themes {
                         for rep in reports.iter().flatten() {
                             log::info!("theme {} ({}) installed as {}", rep.name, rep.what, rep.key);
                             // A re-install of a theme in use shows right away.
-                            if st.config.desktop_theme == rep.key {
-                                st.set_desktop_theme(&rep.key);
-                            }
-                            if st.config.controller.theme == rep.key {
-                                st.set_controller_theme(&rep.key);
-                            }
+                            st.reload_theme(&rep.key);
                         }
                         let cancelled = reports.iter().any(|r| r.as_ref().is_err_and(|e| e.ends_with("cancelled")));
                         // A failed re-import replaces its report: the download kept for it goes.
@@ -327,7 +317,7 @@ pub(crate) fn poll_background(st: &mut AppState, t: &mut Themes) -> bool {
         }
         match r {
             Ok(rep) => {
-                let page = if rep.controller { "Controller themes" } else { "Desktop themes" };
+                let page = if rep.controller { Page::Controller } else { Page::Desktop }.title();
                 st.notify_long(format!("Theme “{}” is ready — use it in Add-ons → {page}", rep.name));
             }
             Err(e) => st.notify_error(format!("Theme install failed: {e}")),
@@ -409,6 +399,14 @@ impl Page {
             Page::Controller => Part::Controller,
         }
     }
+
+    /// The page's name in Add-ons.
+    fn title(self) -> &'static str {
+        match self {
+            Page::Desktop => "Desktop themes",
+            Page::Controller => "Controller themes",
+        }
+    }
 }
 
 /// The themes a page lists: those made for its mode, and the one the mode uses now even when
@@ -417,12 +415,23 @@ pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str)
     list.iter().filter(|t| t.parts.offered(page.part(), &t.key, in_use)).collect()
 }
 
-/// The theme the page's mode uses now.
+/// The theme the page's mode is set to (`AppState::theme_key`).
 pub(super) fn in_use(st: &AppState, page: Page) -> &str {
-    match page {
-        Page::Desktop => &st.desktop_theme.key,
-        Page::Controller => &st.controller_theme.key,
-    }
+    st.theme_key(page.part())
+}
+
+/// Whether the theme an install report is about is the one its mode uses now (the report's
+/// button says "In use").
+fn report_in_use(st: &AppState, rep: &Report) -> bool {
+    let part = if rep.controller { Part::Controller } else { Part::Desktop };
+    st.theme_key(part) == rep.key
+}
+
+/// Where the install report says a theme is listed: on the page of each part it has.
+fn listed_under(parts: Parts) -> String {
+    let pages: Vec<&str> =
+        [Page::Desktop, Page::Controller].into_iter().filter(|p| parts.has(p.part())).map(Page::title).collect();
+    format!("It's listed under {}.", pages.join(" and "))
 }
 
 /// What a theme covers, when that says more than the page it is on: "Desktop and controller",
@@ -556,15 +565,20 @@ fn import_row(ui: &mut Ui, t: &mut Themes, page: Page, pal: &Pal) {
         });
 }
 
-fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledTheme, page: Page, pal: &Pal) {
-    let in_use = match page {
-        Page::Desktop => st.config.desktop_theme == th.key,
-        Page::Controller => st.config.controller.theme == th.key,
-    };
+/// Whether a card's theme is the one its page's mode uses now, and whether the other mode
+/// uses it. By the keys the themes loaded under, so a choice saved under a theme's older name
+/// or in other case is still "In use".
+fn use_state(st: &AppState, th: &InstalledTheme, page: Page) -> (bool, bool) {
+    let here = in_use(st, page) == th.key;
     let also = match page {
-        Page::Desktop => th.parts.controller && st.config.controller.theme == th.key,
-        Page::Controller => st.config.desktop_theme == th.key,
+        Page::Desktop => th.parts.controller && in_use(st, Page::Controller) == th.key,
+        Page::Controller => in_use(st, Page::Desktop) == th.key,
     };
+    (here, also)
+}
+
+fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledTheme, page: Page, pal: &Pal) {
+    let (in_use, also) = use_state(st, th, page);
     let busy = t.busy();
     card_frame(pal, in_use).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -897,13 +911,10 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
                     }
                 }
                 ui.add_space(12.0);
-                let page = if rep.controller { "Controller themes" } else { "Desktop themes" };
-                hint_text(ui, &format!("It's listed under {page}."), pal);
-                let in_use = if rep.controller {
-                    st.config.controller.theme == rep.key
-                } else {
-                    st.config.desktop_theme == rep.key
-                };
+                let parts = st.themes.list().iter().find(|i| i.key == rep.key).map(Parts::of);
+                let parts = parts.unwrap_or(Parts { desktop: !rep.controller, controller: rep.controller });
+                hint_text(ui, &listed_under(parts), pal);
+                let in_use = report_in_use(st, rep);
                 let label = match (in_use, rep.controller) {
                     (true, _) => "In use",
                     (false, false) => "Use this theme",
@@ -1073,7 +1084,7 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, builtin_blurb, covers_label, shown_on};
+    use super::{Page, Report, builtin_blurb, covers_label, listed_under, report_in_use, shown_on, use_state};
     use crate::theme::catalog::installed;
     use crate::theme::parts::Parts;
     use crate::theme::{TempThemes, ThemeManager};
@@ -1110,6 +1121,47 @@ mod tests {
         assert!(keys(shown_on(Page::Controller, &list, "harmony")).contains(&"harmony"));
     }
 
+    /// A choice saved under Top Bar's former name, or in other case, is "In use" on its card.
+    #[test]
+    fn a_choice_saved_under_another_name_is_in_use_on_its_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        st.config.desktop_theme = "Playnite Classic".into();
+        st.desktop_theme = st.themes.load("Playnite Classic");
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let list = installed::list(st.themes.list());
+        let card = |key: &str| list.iter().find(|t| t.key == key).unwrap_or_else(|| panic!("{key} listed"));
+        assert_eq!(use_state(&st, card("Top Bar"), Page::Desktop), (true, false));
+        assert_eq!(use_state(&st, card("Top Bar"), Page::Controller), (false, true), "in use on the desktop");
+        assert_eq!(use_state(&st, card("Meridian"), Page::Controller), (true, false));
+        assert_eq!(use_state(&st, card("Lodestar"), Page::Desktop), (false, false));
+    }
+
+    /// The install report's button says "In use" for the theme its mode is set to, also when
+    /// that was saved in other case.
+    #[test]
+    fn the_install_report_knows_a_theme_saved_in_other_case_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        st.config.controller.theme = "meridian".into();
+        st.controller_theme = st.themes.load("meridian");
+        let rep = |key: &str, controller: bool| Report { key: key.into(), controller, ..Default::default() };
+        assert!(report_in_use(&st, &rep("Meridian", true)));
+        assert!(!report_in_use(&st, &rep("Meridian", false)), "not on the desktop");
+        assert!(report_in_use(&st, &rep("Lodestar", false)));
+    }
+
+    /// The install report names the page of each part the theme has.
+    #[test]
+    fn the_install_report_says_where_the_theme_is_listed() {
+        let list = installed_themes();
+        let parts = |key: &str| list.iter().find(|t| t.key == key).unwrap().parts;
+        assert_eq!(listed_under(parts("mine")), "It's listed under Desktop themes and Controller themes.");
+        assert_eq!(listed_under(parts("aniki")), "It's listed under Controller themes.");
+        assert_eq!(listed_under(parts("harmony")), "It's listed under Desktop themes.");
+    }
+
     /// The label says what a theme covers only where the page doesn't already say it.
     #[test]
     fn a_theme_says_what_it_covers_when_the_page_doesnt() {
@@ -1142,6 +1194,20 @@ mod tests {
         assert_eq!(st.config.controller.theme, "mine");
         assert_eq!(t.job.as_ref().map(|j| j.label.as_str()), Some("Installing…"));
         assert_eq!(t.banner.as_ref().map(|b| b.0.as_str()), Some(super::BUSY));
+    }
+
+    /// Remove switches a mode set to the theme under another spelling to Lodestar's own theme
+    /// before the folder goes.
+    #[test]
+    fn removing_a_theme_saved_in_other_case_leaves_it_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        crate::ui::theme_options::imported_with_options(&mut st, "Opts");
+        st.config.desktop_theme = "OPTS".into();
+        st.desktop_theme = st.themes.load("OPTS");
+        let mut t = super::Themes::default();
+        t.start_remove(&mut st, "Opts".into(), "Opts".into());
+        assert_eq!(st.config.desktop_theme, "Lodestar");
     }
 
     #[test]
