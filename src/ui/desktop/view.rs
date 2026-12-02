@@ -6,9 +6,9 @@ use super::*;
 impl DesktopUi {
     pub(super) fn sync_filter(&mut self, st: &AppState) {
         let d = &st.config.desktop;
+        let installed_only = d.preset == QuickPreset::Installed && self.preset_overridden(d.preset).is_none();
         let f = &mut self.filter;
-        // "Not installed" in the sidebar wins over the Installed preset.
-        f.installed_only = d.preset == QuickPreset::Installed && !self.lib_sel.not_installed();
+        f.installed_only = installed_only;
         f.favorites_only = d.preset == QuickPreset::Favorites;
         if self.groups.by != d.group_by || self.groups.collapsed != d.collapsed_groups {
             self.groups.by = d.group_by;
@@ -55,16 +55,69 @@ impl DesktopUi {
         self.facet_sel.iter_mut().for_each(Vec::clear);
     }
 
-    /// No source / tag / facet narrowing on top of the Library entry.
+    /// No collection, and no source / tag / facet narrowing on top of the Library entry.
     pub(crate) fn no_extra_filters(&self) -> bool {
-        self.coll_sel.is_none()
-            && self.src_sel.is_empty()
-            && self.filter.tags.is_empty()
-            && self.facet_sel.iter().all(Vec::is_empty)
+        self.coll_sel.is_none() && self.no_filters_on_top()
     }
 
-    /// Sort actually applied to the view: "Recently played" is always newest first, whatever
-    /// the configured sort. Returns (sort, reversed, locked).
+    /// No source / tag / facet narrowing (the ones with chips above the games).
+    pub(crate) fn no_filters_on_top(&self) -> bool {
+        self.src_sel.is_empty() && self.filter.tags.is_empty() && self.facet_sel.iter().all(Vec::is_empty)
+    }
+
+    /// Why the top bar's Show: preset `p` has no effect, if it hasn't: "Not installed" in the
+    /// sidebar wins over Show: Installed.
+    pub(crate) fn preset_overridden(&self, p: QuickPreset) -> Option<&'static str> {
+        (p == QuickPreset::Installed && self.lib_sel.not_installed()).then_some(
+            "The sidebar is showing games that aren't installed, and the sidebar wins. \
+             Pick another sidebar entry to show installed games.",
+        )
+    }
+
+    /// The Show: drop-down's text, saying so when the sidebar overrides the preset.
+    pub(crate) fn preset_text(&self, p: QuickPreset) -> String {
+        match self.preset_overridden(p) {
+            Some(_) => format!("Show: {} (overridden)", p.label()),
+            None => format!("Show: {}", p.label()),
+        }
+    }
+
+    /// The name of the collection shown, if one is.
+    pub(crate) fn collection_name(&self) -> Option<&str> {
+        let id = self.coll_sel?;
+        self.counts.colls.iter().find(|c| c.0 == id).map(|c| c.1.as_str())
+    }
+
+    /// Anything narrows the games besides the search: the Show: preset, the sidebar. A
+    /// collection shown doesn't count: it is where you are, not a filter.
+    pub(crate) fn filtered_besides_search(&self, d: &crate::config::DesktopConfig) -> bool {
+        d.preset != QuickPreset::All
+            || d.installed_only
+            || self.filter.favorites_only
+            || self.lib_sel != LibSel::All
+            || !self.no_filters_on_top()
+    }
+
+    /// The empty view's Clear filters: the Show: preset and the sidebar, not the search, and
+    /// not the collection you are in (like Clear all on the chips).
+    pub(crate) fn clear_filters(&mut self, d: &mut crate::config::DesktopConfig) {
+        self.filter.favorites_only = false;
+        d.installed_only = false;
+        d.preset = QuickPreset::All;
+        let coll = self.coll_sel;
+        self.set_lib_sel(LibSel::All);
+        self.coll_sel = coll;
+        self.mark_config_dirty();
+    }
+
+    /// Is Library entry `sel` where you are? Installed, Favourites and the others stay so with
+    /// filters Ctrl+clicked on top of them; All games only while nothing else is picked.
+    pub(crate) fn lib_entry_shown(&self, sel: LibSel) -> bool {
+        self.lib_sel == sel && self.coll_sel.is_none() && (sel != LibSel::All || self.no_extra_filters())
+    }
+
+    /// Sort actually applied to the view: "Recently played" is always newest first and "Most
+    /// played" most first, whatever the configured sort. Returns (sort, reversed, locked).
     pub(crate) fn effective_sort(&self, d: &crate::config::DesktopConfig) -> (SortBy, bool, bool) {
         if self.lib_sel == LibSel::Recent || d.preset == QuickPreset::Recent {
             (SortBy::LastPlayed, false, true)
@@ -75,7 +128,22 @@ impl DesktopUi {
         }
     }
 
+    /// Why the sort controls are locked (see `effective_sort`), and how to get them back.
+    pub(crate) fn sort_lock_tip(&self, d: &crate::config::DesktopConfig) -> &'static str {
+        if self.lib_sel == LibSel::Recent {
+            "Recently played is always sorted by last played, newest first. \
+             Pick another Library entry to choose the sort."
+        } else if d.preset == QuickPreset::Recent {
+            "Recent is always sorted by last played, newest first. Turn it off to choose the sort."
+        } else {
+            "Most played is always sorted by play time, most first. Turn it off to choose the sort."
+        }
+    }
+
     pub(super) fn refresh_view_for(&mut self, lib: &crate::library::Library) {
+        // Something asked last frame to show the selected game (a jump from Statistics, an
+        // added game): that wins over going to the top.
+        let asked_for_sel = self.scroll_to_sel;
         let extra = (self.match_all, self.lib_sel, self.src_sel.clone());
         let generation = lib.view_generation(self.filter.sort);
         let fresh = matches!(&self.view_key, Some((g, f, fs, p, x))
@@ -88,13 +156,16 @@ impl DesktopUi {
         let mut lib_filter = self.filter.clone();
         lib_filter.tags.clear();
         let mut indices: Vec<usize> = self.cache.get(lib, &lib_filter).to_vec();
-        indices.retain(|&i| self.extra_match(lib, &lib.games[i]));
-        random::preset_retain(self.preset, lib, &mut indices);
+        self.narrow(lib, &mut indices);
         self.view = indices;
         self.groups.stamp += 1;
         let same_filter = matches!(&self.view_key, Some((_, f, fs, p, x))
             if *f == self.filter && *fs == self.facet_sel && *p == self.preset && *x == extra);
-        if !same_filter {
+        // The same games in another order (only the sort changed): the multi-selection stays.
+        let same_games = same_filter
+            || matches!(&self.view_key, Some((_, f, fs, p, x))
+                if same_but_order(f, &self.filter) && *fs == self.facet_sel && *p == self.preset && *x == extra);
+        if !same_games {
             self.multi.clear();
         } else if !self.multi.is_empty() {
             let in_view: std::collections::HashSet<GameId> = self.view.iter().map(|&i| lib.games[i].id).collect();
@@ -103,17 +174,32 @@ impl DesktopUi {
                 self.multi.clear();
             }
         }
+        let had_view = self.view_key.is_some();
         self.view_key = Some((generation, self.filter.clone(), self.facet_sel.clone(), self.preset, extra));
         self.view_installed = self.view.iter().filter(|&&i| lib.games[i].installed).count();
         // `sel_pos` (a place in the shown, grouped list) is set by `regroup`.
         self.sel_pos = None;
         self.regroup(lib);
-        // Keep the selection on screen when the user changed what the list shows (filter, search,
-        // sidebar entry). A library update alone (metadata / art arriving, a rescan) must not move
-        // a list the user scrolled away from the selection.
+        // The user changed the sort, a filter, the search or the sidebar entry: show the list
+        // from its top (the selected game stays selected). A library update alone (metadata,
+        // art, a rescan) doesn't move the list; the first view shows the remembered selection.
         if !same_filter {
-            self.scroll_to_sel = true;
+            if had_view && !asked_for_sel {
+                self.scroll_to_top = true;
+                self.scroll_to_sel = false;
+            } else {
+                self.scroll_to_sel = true;
+            }
         }
+    }
+
+    /// What narrows the games on top of `Library::filter`, in order: the sidebar's entries,
+    /// fields and tags (`extra_match`), the Show: preset, then the search's loose matches,
+    /// which are decided on the games left (see `search::leave_out_loose`).
+    pub(super) fn narrow(&self, lib: &crate::library::Library, v: &mut Vec<usize>) {
+        v.retain(|&i| self.extra_match(lib, &lib.games[i]));
+        random::preset_retain(self.preset, lib, v);
+        crate::search::leave_out_loose(&self.filter.search, v, |i| lib.games[i].display_name());
     }
 
     pub(crate) fn select_pos(&mut self, st: &AppState, pos: usize) {
@@ -123,4 +209,9 @@ impl DesktopUi {
             self.scroll_to_sel = true;
         }
     }
+}
+
+/// `a` and `b` narrow the games alike (they may sort them differently).
+fn same_but_order(a: &Filter, b: &Filter) -> bool {
+    *a == Filter { sort: a.sort, descending: a.descending, ..b.clone() }
 }

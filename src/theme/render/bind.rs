@@ -244,8 +244,8 @@ impl<'a> Binder<'a> {
                 }
             }
             "game.letter" => {
-                if let Some(c) = g.and_then(|g| g.sort_name.chars().next()) {
-                    out.extend(c.to_uppercase());
+                if let Some(c) = g.and_then(|g| crate::names::first_letter(&g.sort_name)) {
+                    out.push(c);
                 }
             }
             _ => self.game_label_value(key, out),
@@ -1024,6 +1024,36 @@ mod tests {
         g.art.hero = None;
         let b = Binder::default().with_game(Some(&g));
         assert_eq!(b.image_crop("{art.hero}", &["{art.cover}".into()], Path::new("/c/cover.jpg")), Some(pl));
+    }
+
+    /// Classic's details rows: a label shows whenever its value does, also for a game never
+    /// played (its Last played value reads "Never").
+    #[test]
+    fn classic_labels_every_value_it_shows() {
+        use crate::theme::model::Element;
+        let (_, file) = crate::theme::builtin::all().into_iter().find(|(k, _)| *k == "Classic").unwrap();
+        let texts: Vec<(&str, &Element, &str)> = file
+            .games
+            .elements
+            .iter()
+            .filter_map(|e| match e {
+                Element::Text { common, text, .. } => Some((common.id.as_str(), e, text.as_str())),
+                _ => None,
+            })
+            .collect();
+        let never = Game { playtime_secs: 0, last_played: None, ..game() };
+        let b = Binder::default().with_game(Some(&never));
+        let mut pairs = 0;
+        for (id, label, _) in texts.iter().filter(|t| t.0.starts_with("meta_label_")) {
+            let value_id = id.replacen("meta_label_", "meta_", 1);
+            // Chips ("a | b") drop their empty parts; their label follows the parts' bindings.
+            let Some((_, _, value)) = texts.iter().find(|t| t.0 == value_id && !t.2.contains('|')) else { continue };
+            pairs += 1;
+            if !b.resolve(value, false).trim().is_empty() {
+                assert!(b.visible(label.common()), "{id} hidden while {value_id} shows {:?}", b.resolve(value, false));
+            }
+        }
+        assert!(pairs >= 7, "{pairs}");
     }
 
     #[test]

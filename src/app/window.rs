@@ -204,10 +204,11 @@ impl App {
         }
         log::info!("startup: {} games loaded in {:?}", st.library.games.len(), t0.elapsed());
         let scripted = opts.screenshot.is_some();
+        let controller = ControllerUi::new().with_saved_sort(&st.config.controller);
         App {
             st,
             desktop: DesktopUi::new(),
-            controller: ControllerUi::new(),
+            controller,
             opts,
             frames: 0,
             screenshot_requested: false,
@@ -635,6 +636,13 @@ impl App {
         let timeout = self.started.elapsed() > Duration::from_secs(25);
         if settled || timeout {
             self.screenshot_requested = true;
+            if let Some(p) = crate::ui::view_dump::path() {
+                let text = match self.st.mode {
+                    Mode::Controller => self.controller.dump_view(&self.st),
+                    Mode::Desktop => self.desktop.dump_view(&self.st),
+                };
+                crate::ui::view_dump::write(&p, &text);
+            }
             if let Some(p) = &self.latency {
                 for line in p.summary() {
                     eprintln!("{line}");

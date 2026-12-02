@@ -30,6 +30,8 @@ pub(crate) struct GroupCtx {
     pub month: i64,
     /// Mount points, longest first.
     pub mounts: Vec<String>,
+    /// The groups go in the reverse of their own order (see [`groups_follow_sort`]).
+    pub reversed: bool,
 }
 
 impl GroupCtx {
@@ -42,6 +44,7 @@ impl GroupCtx {
             week: today - ((wday as i64 + 6) % 7) * 86_400,
             month: today - (day as i64 - 1) * 86_400,
             mounts: if by == GroupBy::InstallDrive { read_mounts() } else { vec![] },
+            reversed: false,
         }
     }
 
@@ -79,20 +82,40 @@ pub(crate) fn drive_of<'a>(mounts: &'a [String], path: &str) -> &'a str {
         .map_or("/", |m| m.as_str())
 }
 
-/// Play time buckets (most first) and the never-played one.
-const PLAYTIME: [(u64, &str, &str); 5] = [
-    (100 * 3600, "100h", "Over 100 hours"),
-    (20 * 3600, "20h", "20 to 100 hours"),
-    (5 * 3600, "5h", "5 to 20 hours"),
-    (3600, "1h", "1 to 5 hours"),
-    (1, "0h", "Under 1 hour"),
-];
+/// Group keys of the sidebar's "Time played" ranges (`facets::PLAYTIME`, same order).
+const PLAYTIME_KEYS: [&str; 5] = ["never", "0h", "1h", "10h", "50h"];
 
 /// Group order: (no value: last, rank, lowercase label).
 type Order = (bool, i64, String);
 
+/// Do groups of `by` come in the order of `sort`, so that reversing the sort should reverse
+/// them too? Yes when they group by the sorted value (years under Release date), or by a name
+/// listed A to Z (genres, sources …) under Sort by Name.
+pub(crate) fn groups_follow_sort(by: GroupBy, sort: SortBy) -> bool {
+    match sort {
+        SortBy::Name => matches!(
+            by,
+            GroupBy::Source
+                | GroupBy::Platform
+                | GroupBy::Genre
+                | GroupBy::Developer
+                | GroupBy::Publisher
+                | GroupBy::Tag
+                | GroupBy::InstallDrive
+        ),
+        SortBy::Source => by == GroupBy::Source,
+        SortBy::ReleaseYear => by == GroupBy::ReleaseYear,
+        SortBy::Playtime => by == GroupBy::Playtime,
+        SortBy::LastPlayed => by == GroupBy::LastPlayed,
+        SortBy::Completion => by == GroupBy::Completion,
+        SortBy::InstallFolder => by == GroupBy::InstallDrive,
+        _ => false,
+    }
+}
+
 /// The groups of `view` (in view order inside each group) for `by`; empty for `GroupBy::None`.
-/// A game with several values (genres, tags, collections, companies) is in each of them.
+/// A game with several values (genres, tags, collections, companies) is in each of them. The
+/// group without a value ("No genre", "Never") stays last, also when `cx.reversed`.
 pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &GroupCtx) -> Vec<Group> {
     if by == GroupBy::None {
         return vec![];
@@ -166,20 +189,19 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
                 ),
                 None => add("", "Not set", true, 0),
             },
-            GroupBy::LastPlayed => {
-                let (key, label, rank) = match g.last_played {
-                    None => ("never", "Never", 4),
-                    Some(t) if t >= cx.today => ("today", "Today", 0),
-                    Some(t) if t >= cx.week => ("week", "This week", 1),
-                    Some(t) if t >= cx.month => ("month", "This month", 2),
-                    Some(_) => ("earlier", "Earlier", 3),
-                };
-                add(key, label, false, rank)
-            }
-            GroupBy::Playtime => match PLAYTIME.iter().position(|b| g.playtime_secs >= b.0) {
-                Some(r) => add(PLAYTIME[r].1, PLAYTIME[r].2, false, r as i64),
-                None => add("never", "Not played", true, 0),
+            GroupBy::LastPlayed => match g.last_played {
+                None => add("never", "Never", true, 0),
+                Some(t) if t >= cx.today => add("today", "Today", false, 0),
+                Some(t) if t >= cx.week => add("week", "This week", false, 1),
+                Some(t) if t >= cx.month => add("month", "This month", false, 2),
+                Some(_) => add("earlier", "Earlier", false, 3),
             },
+            // The sidebar's ranges, most first; Never last.
+            GroupBy::Playtime => {
+                let label = super::facets::playtime_bucket(g.playtime_secs);
+                let r = super::facets::PLAYTIME.iter().position(|b| *b == label).unwrap_or(0);
+                add(PLAYTIME_KEYS[r], label, r == 0, -(r as i64))
+            }
             GroupBy::InstallDrive => {
                 let path = g
                     .install_dir
@@ -226,7 +248,21 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
         }
     }
     groups.sort_by(|a, b| a.0.cmp(&b.0));
+    if cx.reversed {
+        let with_value = groups.iter().take_while(|g| !g.0.0).count();
+        groups[..with_value].reverse();
+    }
     groups.into_iter().map(|(_, g)| g).collect()
+}
+
+/// Add `key` to `list`, or take it out when it is there.
+fn toggle_key(list: &mut Vec<String>, key: &str) {
+    match list.iter().position(|k| k == key) {
+        Some(i) => {
+            list.remove(i);
+        }
+        None => list.push(key.to_string()),
+    }
 }
 
 /// A group as shown: its header and the run of `items` it covers (none while collapsed).
@@ -397,6 +433,9 @@ pub(crate) struct GroupState {
     /// Grouping and collapsed groups (copied from the config each frame).
     pub by: GroupBy,
     pub collapsed: Vec<String>,
+    /// While searching every group is open, so no match is hidden; these are the ones closed
+    /// during the search (not saved, forgotten when the search is cleared).
+    search_collapsed: Vec<String>,
     /// The position clicked this frame (a game shown twice is selected where it was clicked).
     pub clicked_pos: Option<usize>,
     day_checked: Option<Instant>,
@@ -421,8 +460,13 @@ impl DesktopUi {
             gs.day = GroupCtx::now(GroupBy::None).day();
         }
         let day = if gs.by == GroupBy::LastPlayed { gs.day } else { 0 };
+        let searching = !self.filter.search.trim().is_empty();
+        if !searching {
+            gs.search_collapsed.clear();
+        }
+        let collapsed = if searching { &gs.search_collapsed } else { &gs.collapsed };
         let fresh =
-            matches!(&gs.key, Some((s, b, c, d)) if *s == gs.stamp && *b == gs.by && *c == gs.collapsed && *d == day);
+            matches!(&gs.key, Some((s, b, c, d)) if *s == gs.stamp && *b == gs.by && c == collapsed && *d == day);
         if fresh {
             return;
         }
@@ -432,22 +476,37 @@ impl DesktopUi {
             self.scroll_to_sel = true;
         }
         let gs = &mut self.groups;
-        gs.key = Some((gs.stamp, gs.by, gs.collapsed.clone(), day));
+        let collapsed = if searching { gs.search_collapsed.clone() } else { gs.collapsed.clone() };
         if gs.by == GroupBy::None {
             gs.items = self.view.clone();
             gs.spans.clear();
         } else {
-            let groups = group_games(lib, &self.view, gs.by, &GroupCtx::now(gs.by));
-            (gs.items, gs.spans) = flatten(groups, gs.by, &gs.collapsed);
+            let mut cx = GroupCtx::now(gs.by);
+            cx.reversed = self.filter.descending && groups_follow_sort(gs.by, self.filter.sort);
+            let groups = group_games(lib, &self.view, gs.by, &cx);
+            (gs.items, gs.spans) = flatten(groups, gs.by, &collapsed);
         }
+        gs.key = Some((gs.stamp, gs.by, collapsed, day));
         self.place_selection(lib);
     }
 
     /// `sel_pos` for the selected game in the shown list. A selected game inside a collapsed
-    /// group moves to the next shown game; a selection outside the view to the first one.
+    /// group moves to the next shown game; a selection outside the view to the closest match of
+    /// the search, or else the first game. A game moved away from that way comes back when it is
+    /// shown again (search cleared, group opened) and the user hasn't picked another meanwhile.
     fn place_selection(&mut self, lib: &Library) {
         let items = &self.groups.items;
         let id_at = |p: usize| items.get(p).and_then(|&i| lib.games.get(i)).map(|g| g.id);
+        if let Some((was, put)) = self.sel_moved {
+            if self.selected != Some(put) {
+                self.sel_moved = None;
+            } else if let Some(p) = items.iter().position(|&i| lib.games.get(i).is_some_and(|g| g.id == was)) {
+                self.sel_moved = None;
+                self.selected = Some(was);
+                self.sel_pos = Some(p);
+                return;
+            }
+        }
         let keep = self.sel_pos.filter(|&p| self.selected.is_some() && id_at(p) == self.selected);
         self.sel_pos = keep.or_else(|| {
             let id = self.selected?;
@@ -472,9 +531,13 @@ impl DesktopUi {
                     .map_or(0, |s| s.start);
                 at.min(items.len().saturating_sub(1))
             }
-            None => 0,
+            None => lib.best_match(&self.filter.search, items).unwrap_or(0),
         };
         if let Some(id) = id_at(pos) {
+            if let Some(was) = self.selected.filter(|&was| was != id) {
+                // Moved twice in a row: it's still the first game that comes back.
+                self.sel_moved = Some((self.sel_moved.map_or(was, |(first, _)| first), id));
+            }
             self.sel_pos = Some(pos);
             self.selected = Some(id);
         }
@@ -488,15 +551,15 @@ impl DesktopUi {
         group_games(lib, &[i], by, cx).iter().any(|g| format!("{}:{}", by.key(), g.key) == s.key)
     }
 
-    /// Collapse / expand a group (remembered in the config).
+    /// Collapse / expand a group (remembered in the config; during a search only until it is
+    /// cleared).
     pub(crate) fn toggle_group(&mut self, st: &mut AppState, key: &str) {
-        let c = &mut st.config.desktop.collapsed_groups;
-        match c.iter().position(|k| k == key) {
-            Some(i) => {
-                c.remove(i);
-            }
-            None => c.push(key.to_string()),
+        if !self.filter.search.trim().is_empty() {
+            toggle_key(&mut self.groups.search_collapsed, key);
+            return;
         }
+        let c = &mut st.config.desktop.collapsed_groups;
+        toggle_key(c, key);
         self.groups.collapsed = c.clone();
         self.mark_config_dirty();
     }
@@ -620,7 +683,7 @@ mod tests {
     fn last_played_and_playtime_buckets() {
         let mut games = vec![];
         let today = 1_800_000_000;
-        let cx = GroupCtx { today, week: today - 3 * 86_400, month: today - 10 * 86_400, mounts: vec![] };
+        let cx = GroupCtx { today, week: today - 3 * 86_400, month: today - 10 * 86_400, ..Default::default() };
         for (i, lp, pt) in [
             (1, Some(today + 60), 3600 * 150),
             (2, Some(today - 86_400), 3600 * 2),
@@ -637,8 +700,11 @@ mod tests {
         let view: Vec<usize> = (0..5).collect();
         let lp: Vec<String> = group_games(&l, &view, GroupBy::LastPlayed, &cx).into_iter().map(|g| g.label).collect();
         assert_eq!(lp, ["Today", "This week", "This month", "Earlier", "Never"]);
+        let back = GroupCtx { reversed: true, ..cx.clone() };
+        let lp: Vec<String> = group_games(&l, &view, GroupBy::LastPlayed, &back).into_iter().map(|g| g.label).collect();
+        assert_eq!(lp, ["Earlier", "This month", "This week", "Today", "Never"], "reversed: Never still last");
         let pt: Vec<String> = group_games(&l, &view, GroupBy::Playtime, &cx).into_iter().map(|g| g.label).collect();
-        assert_eq!(pt, ["Over 100 hours", "1 to 5 hours", "Under 1 hour", "Not played"]);
+        assert_eq!(pt, ["50 h or more", "1–10 h", "Under 1 h", "Never"], "the sidebar's ranges");
     }
 
     #[test]

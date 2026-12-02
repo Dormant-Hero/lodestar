@@ -68,6 +68,12 @@ pub struct ControllerConfig {
     pub music_folder: Option<String>,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).
     pub theme_videos: bool,
+    /// The games lists' Sort by (None: each list's own order) and Reverse order, kept between
+    /// launches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<SortBy>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sort_descending: bool,
     /// Settings → Categories: which categories controller mode lists.
     #[serde(skip_serializing_if = "Categories::is_empty")]
     pub categories: Categories,
@@ -261,6 +267,8 @@ impl Default for ControllerConfig {
             volume: 70,
             music_folder: None,
             theme_videos: true,
+            sort: None,
+            sort_descending: false,
             categories: Categories::default(),
             steam_home: None,
             reduce_motion: None,

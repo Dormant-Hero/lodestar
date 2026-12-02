@@ -355,7 +355,8 @@ name = "meta_label_last_played"
 id = "meta_label_last_played"
 z = 3
 text = "Last played"
-visible_if = "{game.lastplayed}"
+# Its value always reads something ("Never" for a game not played yet).
+visible_if = "{game.id}"
 pos = [0.53, 0.6417]
 size = [0.115, 0.0]
 style = { font = "medium", font_size = 0.0185, color = "@text_dim", line_spacing = 1.3 }

@@ -1,5 +1,41 @@
 //! Keeping the selected game in view in the virtualised grid and lists.
 
+use super::DesktopUi;
+
+impl DesktopUi {
+    /// This frame's scroll requests for the games: (to the top, to the selected game). The top
+    /// wins.
+    pub(super) fn take_scroll(&mut self) -> (bool, bool) {
+        let to_top = std::mem::take(&mut self.scroll_to_top);
+        let relaid_out = std::mem::take(&mut self.relaid_out);
+        let to_sel = (std::mem::take(&mut self.scroll_to_sel) || relaid_out) && !to_top;
+        if to_top {
+            self.held_at_top = Some(self.selected);
+        } else if to_sel {
+            self.held_at_top = None;
+        }
+        (to_top, to_sel)
+    }
+
+    /// The games' scroll offset after drawing them: scrolling away lets go of the top.
+    pub(super) fn note_offset(&mut self, offset: f32) {
+        if offset > 0.5 {
+            self.held_at_top = None;
+        }
+    }
+
+    /// The layout moved the games (the view was resized, the chip bar came or went, the
+    /// columns changed): keep the selected game in view next frame, or the top while the list
+    /// was just sent there for a new sort, filter or search.
+    pub(super) fn keep_in_view(&mut self) {
+        if self.held_at_top.is_some_and(|sel| sel == self.selected) {
+            self.scroll_to_top = true;
+        } else {
+            self.relaid_out = true;
+        }
+    }
+}
+
 /// Keeps a virtualised list's selection in view by setting its scroll offset directly (see
 /// `grid_view`): remembers last frame's viewport height and offset.
 #[derive(Clone, Copy, Debug, Default)]

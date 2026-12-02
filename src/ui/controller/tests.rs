@@ -130,6 +130,10 @@ fn letter_jumps() {
     assert_eq!(jump_letter(&games, &list, 4, false), 3);
     assert_eq!(jump_letter(&games, &list, 2, false), 1);
     assert_eq!(jump_letter(&games, &list, 1, false), 0);
+    // An accented first letter belongs to its base letter.
+    let games = vec![g(1, "Elden Ring"), g(2, "Élan Vital"), g(3, "Ōkami")];
+    assert_eq!(letter_of(&games[1]), 'E');
+    assert_eq!(jump_letter(&games, &[1, 0, 2], 0, true), 2);
 }
 
 fn lib_of(games: &[(i64, &str)]) -> Library {
@@ -210,6 +214,72 @@ fn rescan_shrinking_library_under_open_list() {
     assert!(ui.colls.is_empty() && ui.list.is_empty());
     assert_eq!(ui.screen, Screen::Collections);
     assert!(jump_letter(&lib3.games, &ui.list, ui.game_sel, true) == 0);
+}
+
+/// A search narrows the open collection and keeps its order (the chosen sort, or the
+/// collection's own one); a new query starts at the top of the list.
+#[test]
+fn search_keeps_the_sort() {
+    use crate::config::SortBy;
+    let mut games = vec![g(1, "Doom"), g(2, "Doom Eternal"), g(3, "Final Doom"), g(4, "Quake")];
+    for (g, (hours, played)) in games.iter_mut().zip([(1, 40), (30, 10), (5, 30), (50, 20)]) {
+        g.playtime_secs = hours * 3600;
+        g.last_played = Some(1_700_000_000 + played);
+    }
+    let lib = Library::new(games);
+    let names = |ui: &ControllerUi| ui.list.iter().map(|&i| lib.games[i].name.as_str()).collect::<Vec<_>>();
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.sort = Some(SortBy::Playtime);
+    ui.search = "doom".into();
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom Eternal", "Final Doom", "Doom"]);
+    assert_eq!(ui.game_sel, 0, "the top of the list, not the closest name further down");
+    ui.descending = true;
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+    assert_eq!(ui.game_sel, 0, "reversed: the top of the list");
+    // No sort picked: Recently played keeps its own order, newest first.
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "recent");
+    ui.search = "doom".into();
+    ui.refresh_list(&lib);
+    assert_eq!(names(&ui), ["Doom", "Final Doom", "Doom Eternal"]);
+    // A loose acronym match ("Dragon … Eternal … And … Doom") stays out while closer ones exist.
+    let lib = lib_of(&[(1, "Dead Rising 2"), (2, "Dragon Eternal and Doom")]);
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.search = "dead".into();
+    ui.refresh_list(&lib);
+    let found: Vec<&str> = ui.list.iter().map(|&i| lib.games[i].name.as_str()).collect();
+    assert_eq!(found, ["Dead Rising 2"]);
+}
+
+/// Changing or reversing the sort, or clearing a search, starts at the top of the list; a
+/// library update keeps the selected game.
+#[test]
+fn a_new_order_starts_at_the_top() {
+    use crate::config::SortBy;
+    let mut lib = lib_of(&[(1, "Alpha"), (2, "Bravo"), (3, "Charlie"), (4, "Delta")]);
+    let mut ui = ControllerUi::new();
+    open(&mut ui, &lib, "all");
+    ui.game_sel = 2;
+    lib.update(1, |g| g.favorite = true);
+    ui.refresh_list(&lib);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Charlie"), "a library update keeps it");
+    ui.sort = Some(SortBy::Name);
+    ui.refresh_list(&lib);
+    assert_eq!(ui.game_sel, 0, "a new sort");
+    ui.game_sel = 2;
+    ui.descending = true;
+    ui.refresh_list(&lib);
+    assert_eq!(ui.game_sel, 0, "reversed");
+    ui.search = "a".into();
+    ui.refresh_list(&lib);
+    ui.game_sel = 1;
+    ui.search.clear();
+    ui.refresh_list(&lib);
+    assert_eq!(sel_name(&ui, &lib).as_deref(), Some("Delta"), "a cleared search: the top");
 }
 
 /// A rescan that adds a game sorting first and reorders `library.games` keeps the same
@@ -981,6 +1051,21 @@ fn shoulder_buttons_walk_a_themes_filter_tabs_in_order_and_wrap() {
     assert_consistent(&ui, &st.library);
 }
 
+/// LB / RB to another tab keep the search, as they keep the sort; B still clears it.
+#[test]
+fn shoulder_buttons_keep_the_search() {
+    let (_d, mut st, mut ui) = tabs_setup("");
+    ui.search = "a".into();
+    ui.refresh_list(&st.library);
+    assert_eq!(press(&mut ui, &mut st, Nav::PageDown), "recent");
+    assert_eq!(ui.search, "a");
+    let names: Vec<&str> = ui.list.iter().map(|&i| st.library.games[i].name.as_str()).collect();
+    assert_eq!(names, ["Alpha", "Bravo"], "Recently played, narrowed by the search");
+    press(&mut ui, &mut st, Nav::Back);
+    assert!(ui.search.is_empty(), "B clears it");
+    assert_eq!(ui.cur_key().as_deref(), Some("recent"), "and stays on the tab");
+}
+
 #[test]
 fn shoulder_buttons_skip_tabs_without_games_and_leave_other_collections_for_the_first_tab() {
     let (_d, mut st, mut ui) = tabs_setup("");
@@ -1133,4 +1218,36 @@ fn right_past_options_focuses_the_achievements_and_a_opens_them() {
         ui.handle_nav(&mut st, Nav::Right, screen, 0.0, (false, false));
     }
     assert_eq!(ui.details.as_ref().map(|d| d.focus), Some(3));
+}
+
+/// The controller's Sort by and Reverse order are saved and come back at the next launch.
+#[test]
+fn the_sort_is_remembered_between_launches() {
+    use crate::config::SortBy;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetSort(Some(SortBy::Playtime)), 0.0);
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    ui.menu_act(&mut st, Act::ToggleDescending, 0.0);
+    let saved = crate::config::Config::load(&st.paths.config_file());
+    assert_eq!((saved.controller.sort, saved.controller.sort_descending), (Some(SortBy::Playtime), true));
+
+    let next = ControllerUi::new().with_saved_sort(&saved.controller);
+    assert_eq!(next.sort_label(), "Play time, reversed");
+}
+
+/// The Sort by menu opens on the sort in use, so A pressed by reflex keeps it.
+#[test]
+fn the_sort_menu_opens_on_the_sort_in_use() {
+    use crate::config::SortBy;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.items[m.sel].label.as_str()), Some("Default"));
+    ui.menu_act(&mut st, Act::SetSort(Some(SortBy::LastPlayed)), 0.0);
+    ui.menu_act(&mut st, Act::SortMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.items[m.sel].label.as_str()), Some("Last played"));
 }

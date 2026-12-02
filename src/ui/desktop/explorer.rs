@@ -89,14 +89,13 @@ impl DesktopUi {
     /// Favourites, Recently played, Hidden; the ones the user didn't take out.
     fn library_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
-        let no_extra = self.no_extra_filters();
         let lib_rows = choice::lib_rows(&self.counts, &st.config.desktop.sidebar);
         let mut clicked_lib = None;
         let mut art_for: Option<(LibSel, &str)> = None;
         let mut hide = None;
         for (sel, label, n) in lib_rows {
             let foc = self.side_nav.is(|e| *e == Entry::Lib(sel));
-            let selected = self.lib_sel == sel && no_extra;
+            let selected = self.lib_entry_shown(sel);
             let r = if sel == LibSel::NotInSteamLibrary {
                 // A part of Not installed: indented under it.
                 ui.horizontal(|ui| {
@@ -173,11 +172,7 @@ impl DesktopUi {
             self.bulk_art_for(s.label(), ids);
         }
         if let Some((s, multi)) = clicked {
-            if !multi {
-                self.clear_extras();
-            }
-            toggle(&mut self.src_sel, s, multi);
-            self.lib_sel = LibSel::All;
+            self.pick_value(FilterValue::Source(s), multi);
         }
     }
 
@@ -212,11 +207,7 @@ impl DesktopUi {
             self.bulk_art_for(&t, ids);
         }
         if let Some((t, multi)) = clicked {
-            if !multi {
-                self.clear_extras();
-            }
-            toggle(&mut self.filter.tags, t, multi);
-            self.lib_sel = LibSel::All;
+            self.pick_value(FilterValue::Tag(t), multi);
         }
     }
 
@@ -246,11 +237,7 @@ impl DesktopUi {
             self.bulk_art_for(&label, ids);
         }
         if let Some((k, multi)) = clicked {
-            if !multi {
-                self.clear_extras();
-            }
-            toggle(&mut self.facet_sel[fi], k, multi);
-            self.lib_sel = LibSel::All;
+            self.pick_value(FilterValue::Facet(f, k), multi);
         }
     }
 
@@ -259,14 +246,30 @@ impl DesktopUi {
         self.push(Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
     }
 
-    /// Filter by a value clicked on a game page: like a click in the explorer (Ctrl: add).
-    pub(crate) fn filter_by(&mut self, v: FilterValue, add: bool) {
+    /// A click on a sidebar value (a source, tag, platform or other field): a plain click picks
+    /// exactly it; Ctrl / Shift adds it to where you are (the Library entry or collection and
+    /// the values already picked), or takes it off again.
+    pub(crate) fn pick_value(&mut self, v: FilterValue, multi: bool) {
+        self.start_pick(multi);
+        match v {
+            FilterValue::Source(s) => toggle(&mut self.src_sel, s, multi),
+            FilterValue::Tag(t) => toggle(&mut self.filter.tags, t, multi),
+            FilterValue::Facet(f, k) => toggle(&mut self.facet_sel[f.index()], k.to_lowercase(), multi),
+        }
+    }
+
+    /// A value is picked: alone (not `add`), it leaves the collection, the Library entry (for
+    /// All games) and the other values; added, it goes on top of them.
+    fn start_pick(&mut self, add: bool) {
         if !add {
             self.clear_extras();
-        }
-        if !(self.lib_sel == LibSel::Installed || self.lib_sel.not_installed()) {
             self.lib_sel = LibSel::All;
         }
+    }
+
+    /// Filter by a value clicked on a game page: like a click in the explorer (Ctrl: add).
+    pub(crate) fn filter_by(&mut self, v: FilterValue, add: bool) {
+        self.start_pick(add);
         match v {
             FilterValue::Facet(f, d) => {
                 let k = d.to_lowercase();
@@ -282,7 +285,6 @@ impl DesktopUi {
                     self.src_sel.push(s);
                 }
             }
-            FilterValue::Collection(id) => self.coll_sel = Some(id),
             FilterValue::Tag(t) => {
                 // The explorer's spelling (tags match case-insensitively).
                 let t = self
@@ -306,7 +308,6 @@ impl DesktopUi {
             }
             FilterValue::Source(s) => self.src_sel.retain(|x| x != s),
             FilterValue::Tag(t) => self.filter.tags.retain(|x| x != t),
-            FilterValue::Collection(_) => self.coll_sel = None,
         }
     }
 
@@ -344,7 +345,7 @@ impl DesktopUi {
         f.tags.clear();
         f.show_hidden |= with_hidden;
         let mut v = lib.filter(&f);
-        v.retain(|&i| self.extra_match(lib, &lib.games[i]));
+        self.narrow(lib, &mut v);
         v
     }
 
@@ -353,14 +354,10 @@ impl DesktopUi {
         self.filter.tags.len() > 1 || Facet::ALL.iter().any(|f| f.multi_valued() && self.facet_sel[f.index()].len() > 1)
     }
 
-    /// The active source / tag / field filters, for the chips above the games.
+    /// The active source / tag / field filters, for the chips above the games. A collection
+    /// being shown is where you are, not a filter: it has no chip.
     pub(crate) fn active_filters(&self) -> Vec<(String, FilterValue)> {
         let mut out = vec![];
-        if let Some(id) = self.coll_sel
-            && let Some((_, name, _, _)) = self.counts.colls.iter().find(|c| c.0 == id)
-        {
-            out.push((format!("Collection: {name}"), FilterValue::Collection(id)));
-        }
         for &s in &self.src_sel {
             out.push((format!("Source: {}", s.label()), FilterValue::Source(s)));
         }
@@ -391,11 +388,11 @@ impl DesktopUi {
     /// Removable chips for the active filters above the games (nothing when there are none),
     /// so a filter set from a game page is visible even with the explorer hidden.
     pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
-        if self.no_extra_filters() {
+        let active = self.active_filters();
+        if active.is_empty() {
             return;
         }
         let pal = self.pal;
-        let active = self.active_filters();
         egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 2 }).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -414,15 +411,21 @@ impl DesktopUi {
                     .add(egui::Button::new(egui::RichText::new("Clear all").size(12.5).color(pal.dim)).frame(false))
                     .clicked()
                 {
-                    self.clear_extras();
+                    self.clear_filters_on_top();
                 }
             });
         });
     }
 
-    /// Clear source / tag / facet selections (a plain click picks exactly one thing).
+    /// Clear the collection and the source / tag / facet selections (a plain click picks
+    /// exactly one thing).
     fn clear_extras(&mut self) {
         self.coll_sel = None;
+        self.clear_filters_on_top();
+    }
+
+    /// Clear the source / tag / facet selections; the collection shown stays.
+    pub(super) fn clear_filters_on_top(&mut self) {
         self.src_sel.clear();
         self.filter.tags.clear();
         self.facet_sel.iter_mut().for_each(Vec::clear);
@@ -585,11 +588,7 @@ impl DesktopUi {
             self.push(super::Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
         }
         if let Some(k) = clicked {
-            if !multi {
-                self.clear_extras();
-            }
-            toggle(&mut self.facet_sel[fi], k, multi);
-            self.lib_sel = LibSel::All;
+            self.pick_value(FilterValue::Facet(f, k), multi);
         }
     }
 }

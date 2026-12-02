@@ -131,7 +131,7 @@ impl Stats {
             .collect();
         // Most played first; ties by name so the list doesn't jump around.
         let name = |id: GameId| lib.get(id).map_or("", |g| g.sort_name.as_str());
-        top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| name(a.0).cmp(name(b.0))));
+        top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| crate::names::cmp_names(name(a.0), name(b.0))));
         top.truncate(TOP_N);
         s.top = top;
         s.sources = sources

@@ -54,6 +54,7 @@ impl DesktopUi {
         self.filter.search.trim().hash(&mut h);
         self.filter.installed_only.hash(&mut h);
         self.filter.show_hidden.hash(&mut h);
+        (self.preset as u8).hash(&mut h);
         h.finish()
     }
 
@@ -63,6 +64,7 @@ impl DesktopUi {
             && self.lib_sel == LibSel::All
             && self.filter.search.trim().is_empty()
             && !self.filter.installed_only
+            && self.preset == QuickPreset::All
     }
 
     /// "Steam · RPG · Installed", for the line under the title.
@@ -79,6 +81,16 @@ impl DesktopUi {
         }
         if self.filter.installed_only && self.lib_sel != LibSel::Installed {
             parts.push("Installed only".into());
+        }
+        // The top bar's Show: preset (Installed is "Installed only" above).
+        match self.preset {
+            QuickPreset::Favorites if self.lib_sel != LibSel::Favorites => parts.push("Favourites".into()),
+            QuickPreset::Recent if self.lib_sel != LibSel::Recent => parts.push("Recent".into()),
+            QuickPreset::MostPlayed => parts.push("Most played".into()),
+            _ => {}
+        }
+        if let Some(name) = self.collection_name() {
+            parts.push(format!("Collection: {name}"));
         }
         for (label, _) in self.active_filters() {
             parts.push(label);
@@ -727,5 +739,30 @@ mod tests {
             assert_eq!(st.config.desktop.preset, p);
             assert!(ui.filter.search.is_empty(), "{p:?}");
         }
+    }
+
+    /// "Current filter" counts what the games view shows, the top bar's Show: preset included.
+    #[test]
+    fn the_current_filter_follows_the_show_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut never = game(3, Source::Gog, true);
+        never.playtime_secs = 0;
+        st.library = Library::new(vec![game(1, Source::Steam, true), game(2, Source::Gog, false), never]);
+        st.config.desktop.preset = QuickPreset::MostPlayed;
+        let mut ui = DesktopUi::new();
+        ui.sync_filter(&st);
+        ui.refresh_view_for(&st.library);
+        ui.stats = Some(StatsPage { filtered: true, ..Default::default() });
+        assert!(!ui.nothing_filtered());
+        assert_eq!(ui.filter_summary(), "Most played");
+        let shown = ui.filtered_indices(&st.library, true);
+        assert_eq!(shown, ui.view, "the games the view shows");
+        assert_eq!(shown.len(), 2, "the never-played game is left out");
+        let before = ui.filter_fingerprint();
+        st.config.desktop.preset = QuickPreset::All;
+        ui.sync_filter(&st);
+        assert_ne!(ui.filter_fingerprint(), before, "a preset change counts again");
+        assert!(ui.nothing_filtered());
     }
 }

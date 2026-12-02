@@ -67,8 +67,8 @@ fn each_games_element(theme: &ThemeFile, f: &mut impl FnMut(&Element)) {
 
 /// First letter used for letter jumps ('#' for digits/symbols).
 pub(super) fn letter_of(g: &Game) -> char {
-    match g.sort_name.chars().next() {
-        Some(c) if c.is_alphabetic() => c.to_uppercase().next().unwrap_or(c),
+    match crate::names::first_letter(&g.sort_name) {
+        Some(c) if c.is_alphabetic() => c,
         _ => '#',
     }
 }
@@ -224,44 +224,52 @@ impl ControllerUi {
             self.list_key = None;
             return;
         };
+        // A game opened from a home row: the list keeps the row's order (the collection's
+        // own), so LB / RB on its page go to the next cover of the row, not to the next game of
+        // a sort the home page doesn't show.
+        let home_order = self.home.details_from_home;
+        let (sort, descending) = if home_order { (None, false) } else { (self.sort, self.descending) };
         let key = ListKey {
-            generation: lib.view_generation(self.sort.unwrap_or_default()),
+            generation: lib.view_generation(sort.unwrap_or_default()),
             coll: self.colls[ci].collection.key(),
-            sort: self.sort,
-            descending: self.descending,
+            sort,
+            descending,
             search: self.search.trim().to_string(),
+            home_order,
         };
         if self.list_key.as_ref() == Some(&key) {
             return;
         }
         let same_coll = self.list_key.as_ref().is_some_and(|k| k.coll == key.coll);
         let prev_id = if same_coll { self.sel_id() } else { None };
-        let base = &self.colls_games[ci];
-        let list: Vec<usize> = if key.search.is_empty() {
-            let mut v = base.clone();
-            if let Some(s) = self.sort {
-                lib.sort(&mut v, s, self.descending);
-            } else if self.descending {
-                v.reverse();
-            }
-            v
+        // A search narrows the collection; the order stays the collection's or the chosen sort's.
+        let mut list: Vec<usize> = self.colls_games[ci].clone();
+        if !key.search.is_empty() {
+            crate::search::retain_matches(&key.search, &mut list, |i| lib.games[i].display_name());
+            crate::search::leave_out_loose(&key.search, &mut list, |i| lib.games[i].display_name());
+        }
+        if let Some(s) = sort {
+            lib.sort(&mut list, s, descending);
+        } else if descending {
+            list.reverse();
+        }
+        // A new sort, a reversed one or a changed search starts at the top of the list, as in
+        // the desktop; anything else keeps the selected game.
+        let reordered = same_coll
+            && self.list_key.as_ref().is_some_and(|k| {
+                k.home_order == key.home_order
+                    && (k.sort != key.sort || k.descending != key.descending || k.search != key.search)
+            });
+        let sel = if reordered {
+            0
         } else {
-            let mut scored: Vec<(i32, usize)> = base
-                .iter()
-                .filter_map(|&i| crate::search::score(&key.search, lib.games[i].display_name()).map(|s| (s, i)))
-                .collect();
-            scored.sort_by(|a, b| b.0.cmp(&a.0).then(lib.games[a.1].sort_name.cmp(&lib.games[b.1].sort_name)));
-            scored.into_iter().map(|(_, i)| i).collect()
+            let want = prev_id.or_else(|| self.remembered.get(&key.coll).copied());
+            let pos = want.and_then(|id| list.iter().position(|&i| lib.games[i].id == id));
+            pos.unwrap_or(if same_coll { self.game_sel.min(list.len().saturating_sub(1)) } else { 0 })
         };
-        // A new search query starts on its best match; otherwise keep the selected game.
-        let new_query =
-            same_coll && !key.search.is_empty() && self.list_key.as_ref().is_some_and(|k| k.search != key.search);
-        let want = if new_query { None } else { prev_id.or_else(|| self.remembered.get(&key.coll).copied()) };
         self.list_ids = list.iter().map(|&i| lib.games[i].id).collect();
         self.list = list;
-        self.game_sel = want
-            .and_then(|id| self.list_ids.iter().position(|&g| g == id))
-            .unwrap_or(if same_coll && !new_query { self.game_sel.min(self.list.len().saturating_sub(1)) } else { 0 });
+        self.game_sel = sel;
         let new_id = hash_of((&key.coll, key.sort.map(SortBy::label), key.descending, &key.search));
         if new_id != self.list_id {
             self.list_id = new_id;

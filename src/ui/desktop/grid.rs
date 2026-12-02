@@ -99,7 +99,7 @@ impl DesktopUi {
         // The library's achievement counts (empty when switched off): one lookup per cover.
         let counts = st.achievements.counts().clone();
         let sel_pos = self.sel_pos;
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let (to_top, scroll_to) = self.take_scroll();
         // Rows of covers under group headers (one block without groups).
         let blocks_for =
             |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, GROUP_H, (lay.gap, 0.0));
@@ -113,6 +113,9 @@ impl DesktopUi {
         let mut wanted = None;
         let mut short = false;
         let mut area = egui::ScrollArea::vertical().id_salt("ls_grid").auto_shrink([false, false]);
+        if to_top {
+            area = area.vertical_scroll_offset(0.0);
+        }
         if scroll_to && let Some(p) = sel_pos {
             let lay = GridLayout::styled(content_w, cover_w, items.len(), show_names, look.gap);
             let b = blocks_for(&lay);
@@ -141,13 +144,14 @@ impl DesktopUi {
             // when they are resized or toggled): the selected item moves to another row, so
             // bring it back into view next frame, with the settled layout.
             if lay.cols != self.grid_cols || self.grid_view_size.is_some_and(|s| (s.x - w).abs() > 0.5) {
-                self.scroll_to_sel = true;
+                self.keep_in_view();
                 ui.ctx().request_repaint();
             }
             self.grid_cols = lay.cols;
             self.page_rows = ((vp.height() / lay.row_h).floor() as usize).max(1);
             let (content, _) = ui.allocate_exact_size(vec2(w, b.total_h), Sense::hover());
             let origin = content.min.to_vec2();
+            self.first_shown = None;
             for (bi, rows) in b.visible(vp.min.y, vp.max.y) {
                 let (span, start, len, top) = b.blocks[bi];
                 if let Some(si) = span
@@ -165,6 +169,7 @@ impl DesktopUi {
                         }
                         let pos = start + local;
                         let Some(&gi) = items.get(pos) else { break };
+                        self.first_shown.get_or_insert(pos);
                         let g = &st.library.games[gi];
                         let y = top + b.header_h + r as f32 * lay.row_h;
                         let rect = Rect::from_min_size(
@@ -194,11 +199,12 @@ impl DesktopUi {
         self.grid_content_h = b.total_h;
         let new_size = vec2(w, out.inner_rect.height());
         if self.grid_view_size.is_some_and(|s| (s.y - new_size.y).abs() > 0.5) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
         self.grid_view_size = Some(new_size);
         self.grid_offset = out.state.clamped_offset().y;
+        self.note_offset(self.grid_offset);
         // The scroll area clamps to last frame's content height: when the content just grew
         // (a library update regrouped the games) the offset falls short, so ask again.
         // (A few frames at most: never a repaint loop when an offset can't be reached.)

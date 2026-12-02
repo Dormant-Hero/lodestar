@@ -64,6 +64,8 @@ ENVIRONMENT
                             pictures are on screen, list slow frames and peak memory
   LODESTAR_INJECT_MS=N      screenshot runs: send injected inputs N ms apart (default: every
                             4th frame)
+  LODESTAR_DUMP_VIEW=FILE   screenshot runs: also write the shown games as text (order, sort
+                            values, filters, selection)
   LODESTAR_UI_TIMING=1      log desktop UI time per frame
   LODESTAR_FAKE_PAD=VID:NAME  act as if this gamepad were in use for button prompts, e.g.
                             054c:Wireless Controller (screenshot runs never look at real pads)

@@ -36,6 +36,7 @@ mod media;
 mod metadata;
 mod missing_app;
 mod model;
+mod names;
 mod procfs;
 mod romm;
 mod romm_app;

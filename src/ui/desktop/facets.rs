@@ -52,8 +52,6 @@ pub(crate) enum FilterValue {
     Facet(Facet, String),
     Source(SrcKey),
     Tag(String),
-    /// One of the user's collections (by id).
-    Collection(u64),
 }
 
 /// Metadata fields the explorer can filter by (Playnite's Genre / Platform / Features /
@@ -117,18 +115,9 @@ pub(crate) fn size_bucket(bytes: Option<u64>) -> Option<&'static str> {
     )
 }
 
-/// The user's score in stars (1..=5): the star rating, else the 0–100 score from Edit Game
-/// Details (1–20 → ★, 21–40 → ★★ … 81–100 → ★★★★★). None: not rated.
-pub(crate) fn user_stars(g: &Game) -> Option<u8> {
-    if let Some(r) = g.user_rating.filter(|&r| r > 0) {
-        return Some(r.min(5));
-    }
-    g.edits.user_score.map(|s| s.min(100).div_ceil(20).max(1))
-}
-
 /// The [`SCORES`] bucket of a game.
 pub(crate) fn score_bucket(g: &Game) -> &'static str {
-    match user_stars(g) {
+    match g.user_stars() {
         Some(n) => SCORES[5 - n as usize],
         None => SCORES[5],
     }

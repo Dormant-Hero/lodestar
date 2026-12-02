@@ -225,7 +225,10 @@ impl ControllerUi {
                 self.refresh_game_options(st, id);
             }
             Act::SortMenu => {
-                self.menus.push(Menu::new(MenuKind::Sort, "Sort by", self.sort_items(), now));
+                // Opens on the sort in use, so A by reflex doesn't pick another one.
+                let mut m = Menu::new(MenuKind::Sort, "Sort by", self.sort_items(), now);
+                m.select_act(&Act::SetSort(self.sort));
+                self.menus.push(m);
             }
             Act::LaunchersMenu => {
                 self.menus.push(Menu::new(MenuKind::Launchers, "Launchers", Self::launchers_items(st), now));
@@ -236,6 +239,7 @@ impl ControllerUi {
                 self.menus.push(m);
             }
             Act::ToggleCategory(key) => self.toggle_category(st, &key),
+            Act::AskHideCategory(key) => self.ask_hide_category(st, &key, now),
             Act::HideCategory(key) => self.hide_category(st, &key),
             Act::ToggleHideLaunchers
             | Act::ToggleCloseLaunchers
@@ -246,9 +250,10 @@ impl ControllerUi {
             | Act::CycleCloseWhilePlaying
             | Act::ToggleTrayIcon => self.step_launchers_setting(st, &act),
             Act::ToggleAutostart | Act::CycleAutostart | Act::ReplaceAutostart => self.step_autostart(st, &act),
-            Act::SetSort(s) => self.set_sort(s),
+            Act::SetSort(s) => self.set_sort(st, s),
             Act::ToggleDescending => {
                 self.descending = !self.descending;
+                self.save_sort(st);
                 let items = self.sort_items();
                 if let Some(m) = self.menus.last_mut() {
                     m.replace_items(items);
@@ -473,8 +478,9 @@ impl ControllerUi {
     }
 
     /// Sort by …: back to the menu that opened it, which shows the new sort.
-    fn set_sort(&mut self, s: Option<SortBy>) {
+    fn set_sort(&mut self, st: &mut AppState, s: Option<SortBy>) {
         self.sort = s;
+        self.save_sort(st);
         self.menus.pop();
         let label = self.sort_label();
         for m in &mut self.menus {
@@ -483,6 +489,16 @@ impl ControllerUi {
                     it.value = Some(label.clone());
                 }
             }
+        }
+    }
+
+    /// Keep the sort for the next launch.
+    fn save_sort(&self, st: &mut AppState) {
+        let c = &mut st.config.controller;
+        if (c.sort, c.sort_descending) != (self.sort, self.descending) {
+            c.sort = self.sort;
+            c.sort_descending = self.descending;
+            st.save_config();
         }
     }
 

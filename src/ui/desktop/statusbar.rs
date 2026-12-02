@@ -2,46 +2,73 @@
 
 use super::{Action, DesktopUi};
 use crate::app::AppState;
-use crate::ui::widgets::{Icon, lazy_spinner, paint_icon};
-use egui::{Align, Layout, RichText, Sense, Ui, vec2};
+use crate::ui::widgets::{Icon, lazy_spinner, paint_icon, truncated};
+use egui::{Align, Color32, FontId, Layout, RichText, Sense, Ui, vec2};
+
+/// A shortened collection name keeps at least this much (a letter or two and the "…").
+const MIN_NAME_W: f32 = 30.0;
+/// Room kept for the artwork download's progress: its bar, its text (cut to at least 120 px)
+/// and its button.
+const BULK_W: f32 = 300.0;
 
 impl DesktopUi {
+    /// "6 of 195 games in Weekend · 2 installed": the collection is named, as it has no chip
+    /// and the sidebar may be hidden.
+    pub(super) fn count_text(&self, n: usize) -> String {
+        let (head, name, tail) = self.count_parts(n);
+        format!("{head}{name}{tail}")
+    }
+
+    /// The count text around the collection's name, which is the only part that can be long:
+    /// ("6 of 195 games in ", "Weekend", " · 2 installed"), or an empty name outside one.
+    fn count_parts(&self, n: usize) -> (String, &str, String) {
+        let total = self.counts.all;
+        let games = if n == total || self.lib_sel == super::LibSel::Hidden {
+            format!("{n} game{}", if n == 1 { "" } else { "s" })
+        } else {
+            format!("{n} of {total} games")
+        };
+        let (head, name) = match self.collection_name() {
+            Some(c) => (format!("{games} in "), c),
+            None => (games, ""),
+        };
+        (head, name, format!(" · {} installed", self.view_installed))
+    }
+
+    /// The count text, its collection name shortened so that `keep` px stay free for the items
+    /// after it. The whole text shows on hover when the name is shortened.
+    fn count_label(&self, ui: &mut Ui, n: usize, keep: f32) {
+        let (head, name, tail) = self.count_parts(n);
+        let (font, color) = (FontId::proportional(12.0), self.pal.dim);
+        let p = ui.painter();
+        let head = p.layout_no_wrap(head, font.clone(), color);
+        let tail = p.layout_no_wrap(tail, font.clone(), color);
+        let room = ui.available_width() - keep - head.size().x - tail.size().x;
+        let name = truncated(p, name, font, color, room.max(MIN_NAME_W));
+        let size = vec2(head.size().x + name.size().x + tail.size().x, head.size().y);
+        let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+        let mut at = r.min;
+        let elided = name.elided;
+        for g in [head, name, tail] {
+            let w = g.size().x;
+            ui.painter().galley(at, g, color);
+            at.x += w;
+        }
+        if elided {
+            resp.on_hover_text(self.count_text(n));
+        }
+    }
+
     pub(super) fn status_bar(&mut self, ui: &mut Ui, st: &mut AppState, view: &[usize]) {
         let pal = self.pal;
         ui.set_height(20.0);
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let n = view.len();
-            let total = self.counts.all;
-            let text = if n == total || self.lib_sel == super::LibSel::Hidden {
-                format!("{n} game{} · {} installed", if n == 1 { "" } else { "s" }, self.view_installed)
-            } else {
-                format!("{n} of {total} games · {} installed", self.view_installed)
-            };
-            ui.label(RichText::new(text).size(12.0).color(pal.dim));
-            if self.multi.len() > 1 {
-                let r = ui.label(
-                    RichText::new(format!("· {} selected", self.multi.len())).size(12.0).strong().color(pal.text),
-                );
-                r.on_hover_text("Ctrl+click / Shift+click to change, Esc to clear");
-            }
-            if st.scan.running {
-                lazy_spinner(ui, 12.0, pal.accent);
-                ui.label(RichText::new("Scanning library…").size(12.0).color(pal.dim));
-            }
-            let pending = st.metadata.pending();
-            if pending > 0 {
-                lazy_spinner(ui, 12.0, pal.dim);
-                ui.label(RichText::new(format!("Fetching metadata ({pending})")).size(12.0).color(pal.dim));
-            }
-            if let Some(job) = self.dlg.theme_job.as_ref().and_then(|t| t.job.as_ref()) {
-                lazy_spinner(ui, 12.0, pal.dim);
-                ui.label(RichText::new(&job.label).size(12.0).color(pal.dim));
-            }
-            self.bulk_status(ui, st);
-
+            // The right-hand items first, so that the count text is shortened to the room they
+            // leave instead of running under them.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
+                // A game's name in them takes at most this much of the bar.
+                let cap = ui.available_width() * 0.4;
                 if let Some(id) = crate::ui::launching::running(st) {
                     let status = crate::ui::launching::status(st, id);
                     let (stop, stop_tip) = if status.is_some() {
@@ -58,12 +85,11 @@ impl DesktopUi {
                     }
                     if let Some(text) = status {
                         // Right to left: the text, then its spinner on the left.
-                        let r = ui.add(egui::Label::new(RichText::new(&text).size(12.0).color(pal.text)).truncate());
-                        r.on_hover_text(text);
+                        capped_label(ui, &text, pal.text, cap);
                         lazy_spinner(ui, 12.0, pal.accent);
                     } else {
                         let name = st.library.get(id).map(|g| g.display_name()).unwrap_or("game");
-                        ui.label(RichText::new(format!("Playing {name}")).size(12.0).strong().color(pal.text));
+                        capped_label(ui, &format!("Playing {name}"), pal.text, cap);
                         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.0, pal.accent);
                     }
@@ -79,7 +105,52 @@ impl DesktopUi {
                         resp.on_hover_text(pads.join("\n"));
                     }
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let gap = ui.spacing().item_spacing.x;
+                    let text_w = |ui: &Ui, text: &str| {
+                        ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal.dim).size().x
+                    };
+                    let selected = (self.multi.len() > 1).then(|| format!("· {} selected", self.multi.len()));
+                    let mut busy: Vec<(String, Color32)> = Vec::new();
+                    if st.scan.running {
+                        busy.push(("Scanning library…".into(), pal.accent));
+                    }
+                    let pending = st.metadata.pending();
+                    if pending > 0 {
+                        busy.push((format!("Fetching metadata ({pending})"), pal.dim));
+                    }
+                    if let Some(job) = self.dlg.theme_job.as_ref().and_then(|t| t.job.as_ref()) {
+                        busy.push((job.label.clone(), pal.dim));
+                    }
+                    let mut keep = selected.as_deref().map_or(0.0, |t| gap + text_w(ui, t));
+                    keep += busy.iter().map(|(t, _)| 12.0 + text_w(ui, t) + 2.0 * gap).sum::<f32>();
+                    if st.art_state.bulk.is_some() {
+                        keep += BULK_W;
+                    }
+                    self.count_label(ui, view.len(), keep);
+                    if let Some(text) = selected {
+                        let r = ui.label(RichText::new(text).size(12.0).strong().color(pal.text));
+                        r.on_hover_text("Ctrl+click / Shift+click to change, Esc to clear");
+                    }
+                    for (text, spinner) in busy {
+                        lazy_spinner(ui, 12.0, spinner);
+                        ui.label(RichText::new(text).size(12.0).color(pal.dim));
+                    }
+                    self.bulk_status(ui, st);
+                });
             });
         });
+    }
+}
+
+/// A label cut to `max_w` with "…", its whole text on hover when cut.
+fn capped_label(ui: &mut Ui, text: &str, color: Color32, max_w: f32) {
+    let g = truncated(ui.painter(), text, FontId::proportional(12.0), color, max_w);
+    let elided = g.elided;
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(r.min, g, color);
+    if elided {
+        resp.on_hover_text(text);
     }
 }

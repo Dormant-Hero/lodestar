@@ -13,6 +13,7 @@ pub(crate) mod combo;
 mod credits;
 mod details;
 mod draw;
+mod dump;
 mod emu;
 mod home;
 mod ingame;
@@ -65,6 +66,8 @@ struct ListKey {
     sort: Option<SortBy>,
     descending: bool,
     search: String,
+    /// Opened from a home row: in the row's order (see `refresh_list`).
+    home_order: bool,
 }
 
 struct ThemePreview {
@@ -149,6 +152,15 @@ const HIDE_CONFIRM_SECS: f64 = 3.0;
 /// Tag of the virtual "Hidden Games" collection. Real tags are user text, never a control
 /// character, so its key (`tag:\u{1}hidden`) can't collide with one.
 const HIDDEN_TAG: &str = "\u{1}hidden";
+
+impl ControllerUi {
+    /// The sort saved by the last session (`ControllerConfig::sort`).
+    pub(crate) fn with_saved_sort(mut self, c: &crate::config::ControllerConfig) -> Self {
+        self.sort = c.sort;
+        self.descending = c.sort_descending;
+        self
+    }
+}
 
 impl Default for ControllerUi {
     fn default() -> Self {
@@ -303,6 +315,10 @@ impl ControllerUi {
     // ------------------------------------------------------------------ navigation
 
     fn go(&mut self, screen: Screen, now: f64) {
+        if screen != Screen::Details {
+            // Back from a game opened on the home page: its list takes the chosen sort again.
+            self.home.details_from_home = false;
+        }
         if self.screen != screen {
             self.screen = screen;
             self.transition = now;
@@ -310,11 +326,16 @@ impl ControllerUi {
     }
 
     fn enter_collection(&mut self, lib: &Library, i: usize, now: f64) {
+        self.search.clear();
+        self.show_collection(lib, i, now);
+    }
+
+    /// Show category `i`'s games, with the search as it is.
+    fn show_collection(&mut self, lib: &Library, i: usize, now: f64) {
         if i >= self.colls.len() {
             return;
         }
         self.cur = Some(i);
-        self.search.clear();
         self.list_key = None;
         self.refresh_list(lib);
         self.renderer.reset_view(ViewKind::Games);
@@ -492,14 +513,15 @@ impl ControllerUi {
                 }
             }
             // A theme that draws filter tabs (All Games, Favourites …): LB / RB switch
-            // them, as in Playnite, instead of paging.
+            // them, as in Playnite, instead of paging. The tabs are views of one list: the
+            // search stays, like the sort.
             Nav::PageUp | Nav::PageDown if !lists::theme_tab_keys(&st.controller_theme.file).is_empty() => {
                 let next = self.tab_step(&st.controller_theme.file, nav == Nav::PageDown);
                 if let Some(i) = next.filter(|&i| Some(i) != self.cur) {
                     self.remember();
                     self.coll_sel = i;
                     self.coll_key = Some(self.colls[i].collection.key());
-                    self.enter_collection(&st.library, i, now);
+                    self.show_collection(&st.library, i, now);
                 }
             }
             Nav::JumpUp | Nav::JumpDown => self.jump_in_games(st, nav == Nav::JumpDown, now),

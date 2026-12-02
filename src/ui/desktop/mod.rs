@@ -16,6 +16,7 @@ mod credits;
 mod debug_input;
 mod details;
 mod dialogs;
+mod dump;
 mod edit;
 mod edit_emulation;
 mod emulation_import;
@@ -162,6 +163,10 @@ pub struct DesktopUi {
     pub(crate) random: Option<random::RandomPick>,
     pub(crate) selected: Option<GameId>,
     sel_pos: Option<usize>,
+    /// (the game, the one put in its place): the selection moved by itself because the game
+    /// left the shown list (a search, a collapsed group). It comes back once shown again,
+    /// unless the user picked another game meanwhile.
+    sel_moved: Option<(GameId, GameId)>,
     /// Multi-selection (Ctrl / Shift + click); empty or ≥ 2 games. `selected` stays the focused
     /// game shown in the details.
     pub(crate) multi: std::collections::HashSet<GameId>,
@@ -170,6 +175,18 @@ pub struct DesktopUi {
     /// When the last bulk artwork download's result started showing in the status bar.
     bulk_done_at: Option<Instant>,
     scroll_to_sel: bool,
+    /// Scroll the games to the top next frame (the user changed the sort, a filter or the
+    /// search); wins over `scroll_to_sel` in that frame.
+    scroll_to_top: bool,
+    /// The games were sent to the top (`scroll_to_top`) with this game selected: until the
+    /// selection or the scroll moves, a layout change keeps them there (see `keep_in_view`).
+    held_at_top: Option<Option<GameId>>,
+    /// A layout change (`keep_in_view`) asks to bring the selected game back into view next
+    /// frame. Unlike `scroll_to_sel` it is no request from the user, so it doesn't stop a new
+    /// sort, filter or search from going to the top.
+    relaid_out: bool,
+    /// The first game drawn in the games' scroll area last frame (its place in the shown list).
+    first_shown: Option<usize>,
     grid_cols: usize,
     /// Grid scroll area: content width × viewport height and scroll offset, as of last frame.
     grid_view_size: Option<egui::Vec2>,
@@ -258,10 +275,15 @@ impl Default for DesktopUi {
             random: None,
             selected: None,
             sel_pos: None,
+            sel_moved: None,
             multi: Default::default(),
             multi_anchor: None,
             bulk_done_at: None,
             scroll_to_sel: false,
+            scroll_to_top: false,
+            held_at_top: None,
+            relaid_out: false,
+            first_shown: None,
             grid_cols: 1,
             grid_view_size: None,
             grid_offset: 0.0,
@@ -380,7 +402,7 @@ impl DesktopUi {
         // Also during the first frames, while egui settles the side panels' sizes.
         if self.last_screen != Some(screen) || self.frame < 3 {
             self.last_screen = Some(screen);
-            self.scroll_to_sel = true;
+            self.keep_in_view();
         }
         self.frame += 1;
         // While a dialog has its own window, that window gets the pad (own_window.rs).
@@ -720,16 +742,31 @@ impl DesktopUi {
                     }
                 }
             } else {
-                ui.label(egui::RichText::new("No games match").size(20.0).color(pal.text));
-                ui.label(egui::RichText::new("Try clearing the search or filters.").color(pal.dim));
+                // Offer to clear only what is set, so clearing a search keeps the filters.
+                let search = !self.filter.search.trim().is_empty();
+                let filtered = self.filtered_besides_search(&st.config.desktop);
+                // Only the collection you are in narrows the games: it has none to show.
+                let empty_place = !search && !filtered && self.coll_sel.is_some();
+                let (title, hint) = match (search, filtered) {
+                    _ if empty_place => {
+                        ("No games here yet", "Pick another place in the sidebar, or show all games.")
+                    }
+                    (true, false) => ("No games match", "Try another search, or clear it."),
+                    (false, _) => ("No games match", "Try clearing the filters."),
+                    (true, true) => ("No games match", "Try clearing the search or the filters."),
+                };
+                ui.label(egui::RichText::new(title).size(20.0).color(pal.text));
+                ui.label(egui::RichText::new(hint).color(pal.dim));
                 ui.add_space(10.0);
-                if ui.button("Clear filters").clicked() {
+                if search && ui.button("Clear search").clicked() {
                     self.filter.search.clear();
-                    self.filter.favorites_only = false;
-                    st.config.desktop.installed_only = false;
-                    st.config.desktop.preset = QuickPreset::All;
-                    self.set_lib_sel(LibSel::All);
-                    self.mark_config_dirty();
+                }
+                if empty_place {
+                    if ui.button("Show all games").clicked() {
+                        self.set_lib_sel(LibSel::All);
+                    }
+                } else if (filtered || !search) && ui.button("Clear filters").clicked() {
+                    self.clear_filters(&mut st.config.desktop);
                 }
             }
         });

@@ -382,6 +382,13 @@ fn recently_played_reports_its_real_sort() {
     assert_eq!(ui.effective_sort(&d), (SortBy::Name, true, false));
     ui.lib_sel = LibSel::Recent;
     assert_eq!(ui.effective_sort(&d), (SortBy::LastPlayed, false, true));
+    // The lock's reason names what applies: the Library entry wins over a preset.
+    let most = crate::config::DesktopConfig { preset: crate::config::QuickPreset::MostPlayed, ..d };
+    assert_eq!(ui.effective_sort(&most), (SortBy::LastPlayed, false, true));
+    assert!(ui.sort_lock_tip(&most).starts_with("Recently played is always sorted by last played"));
+    ui.lib_sel = LibSel::All;
+    assert_eq!(ui.effective_sort(&most), (SortBy::Playtime, false, true));
+    assert!(ui.sort_lock_tip(&most).starts_with("Most played is always sorted by play time"));
 }
 
 #[test]
@@ -624,4 +631,701 @@ fn start_forgets_a_hidden_entry_but_keeps_chip_filters() {
     let mut ui = DesktopUi::new();
     ui.first_frame(&st);
     assert_eq!(ui.lib_sel, LibSel::Favorites);
+}
+
+/// Twelve games whose name, play time, last played and added orders all differ; one hidden, one
+/// collection of ten.
+fn sort_lib() -> AppState {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let names =
+        ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet", "Kilo", "Lima"];
+    let games: Vec<Game> = names
+        .iter()
+        .zip(1..)
+        .map(|(name, id)| {
+            let mut g = fake_game(id, name, if id % 2 == 0 { Source::Steam } else { Source::Gog });
+            g.hidden = id == 12;
+            g.added = 100 - id;
+            g.playtime_secs = (id as u64 * 7 % 11) * 3600;
+            g.last_played = Some(1_700_000_000 + id * 5 % 13);
+            g.meta.genres = vec![if id % 3 == 0 { "RPG".into() } else { "Action".into() }];
+            g.tags = vec!["Mine".into(), format!("t{}", id % 2)];
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let coll = crate::library::UserCollection { id: 7, name: "Ten".into(), games: (1..=10).collect(), rule: None };
+    st.library.set_user_collections(vec![coll]);
+    st
+}
+
+/// Whatever narrows the games (Library entries, a collection, sources, fields, tags, the top
+/// bar's presets, the search), the games shown are in the chosen sort's order, in both
+/// directions, grouped or not. The locked presets keep their own sort.
+#[test]
+fn the_shown_order_follows_the_sort_with_any_filter() {
+    use crate::config::{GroupBy, QuickPreset, SortBy};
+    let mut st = sort_lib();
+    type Setup = fn(&mut DesktopUi, &mut AppState);
+    let setups: [(&str, Setup); 16] = [
+        ("nothing", |_, _| {}),
+        ("Installed", |u, _| u.set_lib_sel(LibSel::Installed)),
+        ("Favourites", |u, _| u.set_lib_sel(LibSel::Favorites)),
+        ("Not installed", |u, _| u.set_lib_sel(LibSel::NotInstalled)),
+        ("Hidden", |u, _| u.set_lib_sel(LibSel::Hidden)),
+        ("Recently played", |u, _| u.set_lib_sel(LibSel::Recent)),
+        ("a collection", |u, _| u.coll_sel = Some(7)),
+        ("a source", |u, _| u.src_sel = vec![SrcKey::source(Source::Gog)]),
+        ("a genre", |u, _| u.facet_sel[Facet::Genre.index()] = vec!["rpg".into()]),
+        ("tags, Match all", |u, _| {
+            u.match_all = true;
+            u.filter.tags = vec!["Mine".into(), "t1".into()];
+        }),
+        ("preset Installed", |_, s| s.config.desktop.preset = QuickPreset::Installed),
+        ("preset Favourites", |_, s| s.config.desktop.preset = QuickPreset::Favorites),
+        ("preset Recent", |_, s| s.config.desktop.preset = QuickPreset::Recent),
+        ("preset Most played", |_, s| s.config.desktop.preset = QuickPreset::MostPlayed),
+        ("search", |u, _| u.filter.search = "a".into()),
+        ("search and a source", |u, _| {
+            u.filter.search = "o".into();
+            u.src_sel = vec![SrcKey::source(Source::Steam)];
+        }),
+    ];
+    for (what, setup) in setups {
+        for group in [GroupBy::None, GroupBy::Genre] {
+            let mut ui = DesktopUi::new();
+            st.config.desktop.preset = QuickPreset::All;
+            st.config.desktop.group_by = group;
+            setup(&mut ui, &mut st);
+            for sort in SortBy::ALL {
+                for descending in [false, true] {
+                    st.config.desktop.sort = sort;
+                    st.config.desktop.sort_descending = descending;
+                    ui.sync_filter(&st);
+                    ui.refresh_view_for(&st.library);
+                    let (sort, descending, _) = ui.effective_sort(&st.config.desktop);
+                    let mut want = ui.view.clone();
+                    st.library.sort(&mut want, sort, descending);
+                    assert!(!want.is_empty(), "{what}: no games");
+                    assert_eq!(ui.view, want, "{what}, {sort:?}, reversed {descending}, grouped by {group:?}");
+                    if group == GroupBy::None {
+                        assert_eq!(ui.groups.items, want, "{what}: the shown list");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A search keeps the sort's order, and when the selected game isn't found the selection
+/// moves to the closest name (what Enter then opens), not to the first game.
+#[test]
+fn a_search_selects_its_closest_match() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    st.config.desktop.sort = SortBy::Playtime;
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    ui.filter.search = "e".into();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    let shown: Vec<&str> = ui.groups.items.iter().map(|&i| st.library.games[i].name.as_str()).collect();
+    assert_eq!(shown[0], "Charlie", "most played first: {shown:?}");
+    assert_eq!(ui.selected, Some(5), "Alpha has no e: Echo starts with it");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(5), "still found: kept");
+}
+
+/// Whether a search leaves out its loose acronym matches is decided on the games shown: a
+/// closer match that the sidebar or the Show: preset hides doesn't take away the loose ones
+/// that are on screen.
+#[test]
+fn loose_matches_are_judged_on_the_games_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let names =
+        [(1, "Dead Rising 2", "Action"), (2, "DRAGON QUEST XI S: Echoes of an Elusive Age Definitive Edition", "RPG")];
+    let games = names
+        .iter()
+        .map(|&(id, name, genre)| {
+            let mut g = fake_game(id, name, Source::Steam);
+            g.meta.genres = vec![genre.into()];
+            g.playtime_secs = if id == 2 { 3600 } else { 0 };
+            g.last_played = (id == 2).then_some(1_700_000_000);
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let mut ui = DesktopUi::new();
+    let shown = |ui: &mut DesktopUi, st: &AppState| {
+        ui.sync_filter(st);
+        ui.refresh_view_for(&st.library);
+        let view: Vec<GameId> = ui.view.iter().map(|&i| st.library.games[i].id).collect();
+        let listed: Vec<GameId> =
+            ui.filtered_indices(&st.library, false).iter().map(|&i| st.library.games[i].id).collect();
+        assert_eq!(view, listed, "the view and what Statistics counts agree");
+        view
+    };
+    ui.filter.search = "dead".into();
+    assert_eq!(shown(&mut ui, &st), [1], "Dead Rising leaves the loose match out");
+    ui.facet_sel[Facet::Genre.index()] = vec!["rpg".into()];
+    assert_eq!(shown(&mut ui, &st), [2], "Dead Rising is hidden: DRAGON QUEST is what matches");
+    ui.facet_sel[Facet::Genre.index()].clear();
+    st.config.desktop.preset = crate::config::QuickPreset::MostPlayed;
+    assert_eq!(shown(&mut ui, &st), [2], "Most played hides the never-played Dead Rising");
+}
+
+/// The view dump of screenshot runs (`LODESTAR_DUMP_VIEW`) lists the shown games in order under
+/// their group headers, with the sort's value and the selection marked.
+#[test]
+fn the_view_dump_lists_the_shown_order() {
+    use crate::config::{GroupBy, SortBy};
+    let mut st = sort_lib();
+    st.config.desktop.sort = SortBy::Playtime;
+    st.config.desktop.group_by = GroupBy::Source;
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(3);
+    ui.filter.search = "o".into();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    let text = ui.dump_view(&st);
+    assert!(text.contains("sort: Play time normal\n"), "{text}");
+    assert!(text.contains("search: \"o\"\n"), "{text}");
+    let lines: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("## ")).collect();
+    assert_eq!(lines[0], "## GOG (3)", "{text}");
+    assert!(lines[1].contains("Golf  | 5h 0m"), "{text}");
+    assert!(lines.iter().any(|l| l.starts_with("## Steam")), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("> ")).count(), 1, "the selection: {text}");
+}
+
+/// Reversing a sort reverses the groups too when they come in the sort's order (years under
+/// Release date, sources under Source); other groupings keep their own order.
+#[test]
+fn reversing_the_sort_reverses_groups_that_follow_it() {
+    use crate::config::{GroupBy, SortBy};
+    let mut st = sort_lib();
+    let headers = |ui: &DesktopUi| ui.groups.spans.iter().map(|s| s.label.clone()).collect::<Vec<_>>();
+    let mut ui = DesktopUi::new();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.sort = SortBy::Source;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["GOG", "Steam"]);
+    st.config.desktop.sort_descending = true;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["Steam", "GOG"]);
+    // Play time reversed says nothing about the sources' order.
+    st.config.desktop.sort = SortBy::Playtime;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(headers(&ui), ["GOG", "Steam"]);
+}
+
+/// A search opens collapsed groups, so a match is never hidden in one; closing a group during
+/// the search lasts until the search is cleared and isn't saved.
+#[test]
+fn a_search_shows_matches_in_collapsed_groups() {
+    use crate::config::GroupBy;
+    let mut st = sort_lib();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.collapsed_groups = vec!["source:steam".into()];
+    let mut ui = DesktopUi::new();
+    let steam_shown = |ui: &DesktopUi| ui.groups.spans.iter().find(|s| s.label == "Steam").map(|s| s.len);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(steam_shown(&ui), Some(0), "collapsed");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(steam_shown(&ui).is_some_and(|n| n > 0), "open while searching");
+    ui.toggle_group(&mut st, "source:steam");
+    ui.refresh_view_for(&st.library);
+    assert_eq!(steam_shown(&ui), Some(0), "closed during the search");
+    assert_eq!(st.config.desktop.collapsed_groups, ["source:steam"], "the saved state is untouched");
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(steam_shown(&ui).is_some_and(|n| n > 0), "a new search opens it again");
+}
+
+/// Changing or reversing the sort keeps a multi-selection: the same games are shown.
+#[test]
+fn a_sort_change_keeps_the_multi_selection() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.multi = [1, 2, 3].into();
+    st.config.desktop.sort = SortBy::Playtime;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    st.config.desktop.sort_descending = true;
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.multi.len(), 3, "kept through a sort change and a reverse");
+    ui.filter.search = "o".into();
+    ui.refresh_view_for(&st.library);
+    assert!(ui.multi.is_empty(), "a new filter still clears it");
+}
+
+/// Changing the sort, a filter or the search shows the list from its top; the selected game
+/// stays selected but isn't scrolled to. The first view and a jump to a game do scroll to it,
+/// and a library update moves nothing.
+#[test]
+fn a_new_sort_or_filter_starts_at_the_top() {
+    use crate::config::SortBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(9);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert!(ui.scroll_to_sel && !ui.scroll_to_top, "the first view shows the remembered game");
+    ui.scroll_to_sel = false;
+    for change in ["sort", "reverse", "search", "source"] {
+        match change {
+            "sort" => st.config.desktop.sort = SortBy::Playtime,
+            "reverse" => st.config.desktop.sort_descending = true,
+            "search" => ui.filter.search = "i".into(),
+            _ => ui.src_sel = vec![SrcKey::source(Source::Gog)],
+        }
+        ui.sync_filter(&st);
+        ui.refresh_view_for(&st.library);
+        assert!(ui.scroll_to_top && !ui.scroll_to_sel, "{change}");
+        assert_eq!(ui.selected, Some(9), "{change}: India stays selected");
+        ui.scroll_to_top = false;
+    }
+    // A library update with the same filter moves nothing.
+    st.library.update(3, |g| g.favorite = true);
+    ui.refresh_view_for(&st.library);
+    assert!(!ui.scroll_to_top && !ui.scroll_to_sel);
+    // A jump to a game (Statistics) changes the filter and asks for the game: it wins.
+    ui.filter.search.clear();
+    ui.scroll_to_sel = true;
+    ui.refresh_view_for(&st.library);
+    assert!(ui.scroll_to_sel && !ui.scroll_to_top);
+}
+
+/// A sidebar pick that keeps the selected game shows the list from its top in every view,
+/// although the chip bar coming or going changes the list's height (which otherwise brings
+/// the selected game back into view).
+#[test]
+fn a_sidebar_pick_starts_at_the_top_when_the_chip_bar_comes_or_goes() {
+    use crate::config::DesktopView;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let games = (1..=120)
+        .map(|i| {
+            let mut g = fake_game(i, &format!("Game {i}"), if i % 2 == 0 { Source::Steam } else { Source::Gog });
+            g.hidden = false;
+            g
+        })
+        .collect();
+    st.library = Library::new(games);
+    let ctx = st.ctx().clone();
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        }
+    };
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        st.config.desktop.view = view;
+        let mut ui = DesktopUi::new();
+        frames(&mut ui, &mut st);
+        let p = ui.groups.items.iter().position(|&i| st.library.games[i].id == 118).unwrap();
+        ui.select_pos(&st, p);
+        frames(&mut ui, &mut st);
+        assert!(ui.first_shown.is_some_and(|p| p > 0), "{view:?}: Game 118 shown");
+        // A click in the sidebar changes the filter while that frame is drawn: the chip bar
+        // comes in the same frame, before the view is rebuilt for the new filter.
+        ui.src_sel = vec![SrcKey::source(Source::Steam)];
+        ui.keep_in_view();
+        frames(&mut ui, &mut st);
+        assert_eq!(ui.first_shown, Some(0), "{view:?}: Steam picked, the chip bar came");
+        assert_eq!(ui.selected, Some(118), "{view:?}");
+        ui.src_sel.clear();
+        ui.keep_in_view();
+        frames(&mut ui, &mut st);
+        assert_eq!(ui.first_shown, Some(0), "{view:?}: chip removed, the chip bar went");
+    }
+}
+
+/// A game the selection left by itself (not found by a search, its group collapsed) is
+/// selected again once it is shown, unless the user picked another game meanwhile.
+#[test]
+fn the_selection_comes_back_after_a_search_or_a_collapsed_group() {
+    use crate::config::GroupBy;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(2); // Bravo
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.filter.search = "ec".into();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(5), "Echo while searching");
+    ui.filter.search = "e".into();
+    ui.refresh_view_for(&st.library);
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(2), "Bravo again");
+    // Picked another game during the search: that one stays.
+    ui.filter.search = "ec".into();
+    ui.refresh_view_for(&st.library);
+    ui.selected = Some(3);
+    ui.filter.search.clear();
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(3));
+    // Collapsing the selected game's group and opening it again.
+    st.config.desktop.group_by = GroupBy::Source;
+    ui.selected = Some(2);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    ui.toggle_group(&mut st, "source:steam");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_ne!(ui.selected, Some(2), "moved out of the collapsed group");
+    ui.toggle_group(&mut st, "source:steam");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.selected, Some(2), "back once the group is open");
+}
+
+/// A collection is where you are, not a filter: it has no removable chip, chips are only for
+/// filters added on top of it, and Clear all keeps you in the collection.
+#[test]
+fn a_collection_is_a_place_not_a_filter() {
+    let st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.coll_sel = Some(7);
+    assert!(ui.active_filters().is_empty(), "no chip for the collection");
+    ui.filter_by(FilterValue::Facet(Facet::Genre, "RPG".into()), true);
+    let chips: Vec<String> = ui.active_filters().into_iter().map(|(label, _)| label).collect();
+    assert_eq!(chips, ["Genre: RPG"]);
+    ui.clear_filters_on_top();
+    assert!(ui.active_filters().is_empty());
+    assert_eq!(ui.coll_sel, Some(7), "Clear all keeps the collection");
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.view.len(), 10, "the whole collection again");
+}
+
+/// The sidebar's Not installed wins over the top bar's Show: Installed, and the Show: menu says
+/// so instead of claiming to show installed games.
+#[test]
+fn the_show_menu_says_when_the_sidebar_overrides_it() {
+    use crate::config::QuickPreset;
+    let mut st = sort_lib();
+    st.config.desktop.preset = QuickPreset::Installed;
+    let mut ui = DesktopUi::new();
+    ui.sync_filter(&st);
+    assert_eq!(ui.preset_text(QuickPreset::Installed), "Show: Installed");
+    assert!(ui.filter.installed_only);
+    ui.set_lib_sel(LibSel::NotInstalled);
+    ui.sync_filter(&st);
+    assert!(!ui.filter.installed_only, "the sidebar wins");
+    assert_eq!(ui.preset_text(QuickPreset::Installed), "Show: Installed (overridden)");
+    assert!(ui.dump_view(&st).contains("\nshow: Installed (overridden)\n"), "the view dump says so too");
+    assert!(ui.preset_overridden(QuickPreset::Installed).is_some_and(|why| why.contains("sidebar")));
+    assert_eq!(ui.preset_text(QuickPreset::Favorites), "Show: Favourites", "the others still apply");
+}
+
+/// The sidebar's sources, tags and fields follow that rule too: Ctrl+click adds a value on
+/// top of the Library entry or collection, a plain click shows the value alone.
+#[test]
+fn sidebar_values_follow_the_library_entry_rule() {
+    let st = sort_lib();
+    let picks = [
+        FilterValue::Source(SrcKey::source(Source::Steam)),
+        FilterValue::Tag("Mine".into()),
+        FilterValue::Facet(Facet::Genre, "rpg".into()),
+        FilterValue::Facet(Facet::Platform, "pc".into()),
+    ];
+    for v in picks {
+        let mut ui = DesktopUi::new();
+        ui.counts = Counts::compute(&st.library);
+        ui.set_lib_sel(LibSel::Installed);
+        ui.pick_value(v.clone(), true);
+        assert_eq!(ui.lib_sel, LibSel::Installed, "{v:?}: Ctrl adds on top");
+        assert_eq!(ui.active_filters().len(), 1, "{v:?}: with its chip");
+        ui.pick_value(v.clone(), true);
+        assert!(ui.active_filters().is_empty(), "{v:?}: Ctrl+click again takes it off");
+        assert_eq!(ui.lib_sel, LibSel::Installed);
+        ui.coll_sel = Some(7);
+        ui.pick_value(v.clone(), true);
+        assert_eq!(ui.coll_sel, Some(7), "{v:?}: Ctrl adds on top of the collection");
+        ui.pick_value(v.clone(), false);
+        assert_eq!((ui.lib_sel, ui.coll_sel), (LibSel::All, None), "{v:?}: a plain click shows it alone");
+        assert_eq!(ui.active_filters().len(), 1, "{v:?}");
+    }
+}
+
+/// One rule for a Library entry and the filters picked with it, in the sidebar and on the game
+/// page alike: a plain click picks only the value (back to All games), Ctrl+click adds the
+/// value on top of the entry, which stays highlighted.
+#[test]
+fn a_library_entry_follows_one_rule_with_other_filters() {
+    let st = sort_lib();
+    let steam = || FilterValue::Source(SrcKey::source(Source::Steam));
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.set_lib_sel(LibSel::Installed);
+    ui.filter_by(steam(), true);
+    assert_eq!(ui.lib_sel, LibSel::Installed, "Ctrl: added on top");
+    assert!(ui.lib_entry_shown(LibSel::Installed), "and the entry still shows it");
+    assert_eq!(ui.active_filters().len(), 1, "the added filter has its chip");
+    ui.filter_by(steam(), false);
+    assert_eq!(ui.lib_sel, LibSel::All, "a plain click picks the value alone");
+    assert!(!ui.lib_entry_shown(LibSel::All), "All games isn't highlighted under a source");
+    ui.set_lib_sel(LibSel::NotInstalled);
+    ui.filter_by(FilterValue::Facet(Facet::Genre, "RPG".into()), false);
+    assert_eq!(ui.lib_sel, LibSel::All, "Not installed is no exception");
+}
+
+/// "No games match" because of the search alone: clearing the search keeps the Show: preset and
+/// the sidebar entry; Clear filters is only offered when there is something to clear.
+#[test]
+fn clearing_an_empty_search_keeps_the_filters() {
+    use crate::config::QuickPreset;
+    let mut st = sort_lib();
+    st.config.desktop.preset = QuickPreset::Installed;
+    st.config.desktop.installed_only = true;
+    let mut ui = DesktopUi::new();
+    ui.set_lib_sel(LibSel::Favorites);
+    ui.filter.search = "zzz".into();
+    assert!(ui.filtered_besides_search(&st.config.desktop));
+    ui.filter.search.clear();
+    assert_eq!(st.config.desktop.preset, QuickPreset::Installed);
+    let mut d = st.config.desktop.clone();
+    ui.filter.search = "zzz".into();
+    ui.clear_filters(&mut d);
+    assert_eq!((d.preset, d.installed_only, ui.lib_sel), (QuickPreset::All, false, LibSel::All));
+    assert_eq!(ui.filter.search, "zzz", "Clear filters leaves the search to its own button");
+    assert!(!ui.filtered_besides_search(&d), "nothing left but the search");
+    // In a collection, Clear filters keeps you there, like Clear all on the chips: it is
+    // where you are, not a filter.
+    ui.coll_sel = Some(7);
+    ui.src_sel = vec![SrcKey::source(Source::Gog)];
+    d.preset = QuickPreset::Installed;
+    assert!(ui.filtered_besides_search(&d));
+    ui.clear_filters(&mut d);
+    assert_eq!((ui.coll_sel, ui.src_sel.len(), d.preset), (Some(7), 0, QuickPreset::All));
+    assert!(!ui.filtered_besides_search(&d), "the collection alone isn't a filter to clear");
+}
+
+/// The status bar names the collection you are in: it has no chip, and the sidebar that
+/// highlights it may be hidden.
+#[test]
+fn the_status_bar_names_the_collection() {
+    let st = sort_lib();
+    let mut ui = DesktopUi::new();
+    ui.counts = Counts::compute(&st.library);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.count_text(ui.view.len()), format!("11 games · {} installed", ui.view_installed));
+    ui.coll_sel = Some(7);
+    ui.sync_filter(&st);
+    ui.refresh_view_for(&st.library);
+    assert_eq!(ui.count_text(ui.view.len()), format!("10 of 11 games in Ten · {} installed", ui.view_installed));
+}
+
+/// Every text drawn in a frame's shapes, with where it was drawn.
+fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Rect, std::sync::Arc<egui::Galley>)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.visual_bounding_rect(), t.galley.clone())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+/// On a narrow bar, a long collection name is shortened so that the count text ends before
+/// "· 3 selected" instead of running under it.
+#[test]
+fn a_long_collection_name_is_shortened_in_the_status_bar() {
+    let mut st = sort_lib();
+    let long = "My very long weekend backlog of cosy games for the holidays";
+    let coll = crate::library::UserCollection { id: 7, name: long.into(), games: (1..=10).collect(), rule: None };
+    st.library.set_user_collections(vec![coll]);
+    st.config.desktop.view = crate::config::DesktopView::List;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.coll_sel = Some(7);
+    let mut frame = |ui: &mut DesktopUi| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 373.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes
+    };
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    ui.multi = [1, 2, 3].into();
+    frame(&mut ui);
+    let shown = texts(&frame(&mut ui));
+    let on_bar: Vec<_> = shown.iter().filter(|(r, _)| r.top() > 373.0 - 24.0).collect();
+    let count_at =
+        |text: fn(&str) -> bool| on_bar.iter().find(|(_, g)| text(g.text())).map(|(r, _)| *r).expect("on the bar");
+    let count = count_at(|t| t.starts_with("10 of 11 games")).union(count_at(|t| t.ends_with("installed")));
+    let selected = count_at(|t| t == "· 3 selected");
+    assert!(count.right() <= selected.left(), "{count:?} runs into {selected:?}");
+    assert!(selected.right() <= 520.0, "{selected:?} is on the bar");
+    assert!(!on_bar.iter().any(|(_, g)| g.text().contains(long) && !g.elided), "the name is shortened");
+}
+
+/// An empty collection is never a dead end: it says "No games here yet" and offers Show all
+/// games (not Clear filters, as nothing is filtered), which goes to All games.
+#[test]
+fn an_empty_collection_offers_all_games() {
+    let mut st = sort_lib();
+    let empty = crate::library::UserCollection { id: 8, name: "Empty".into(), games: vec![], rule: None };
+    st.library.set_user_collections(vec![empty]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.coll_sel = Some(8);
+    let mut frame = |ui: &mut DesktopUi, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+    };
+    for _ in 0..3 {
+        frame(&mut ui, vec![]);
+    }
+    let shown = frame(&mut ui, vec![]);
+    let drawn = |text: &str| shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r);
+    assert!(ui.view.is_empty());
+    assert!(drawn("No games here yet").is_some());
+    assert!(drawn("Clear filters").is_none(), "nothing to clear");
+    let button = drawn("Show all games").expect("Show all games is offered");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: button.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&mut ui, vec![egui::Event::PointerMoved(button.center())]);
+    frame(&mut ui, vec![press(true)]);
+    frame(&mut ui, vec![press(false)]);
+    frame(&mut ui, vec![]);
+    assert_eq!((ui.lib_sel, ui.coll_sel), (LibSel::All, None));
+    assert_eq!(ui.view.len(), 11, "every game but the hidden one");
+}
+
+/// Group by and Show: stay on a wide top bar and go into the More menu on a short one (600 px:
+/// a 900 px window at 150 %), so they never run over the view buttons.
+#[test]
+fn group_and_show_move_into_the_more_menu_on_a_short_bar() {
+    use crate::config::{GroupBy, QuickPreset};
+    let mut st = sort_lib();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.preset = QuickPreset::Installed;
+    let ctx = st.ctx().clone();
+    let mut texts_at = |width: f32| {
+        let mut ui = DesktopUi::new();
+        let mut shown = vec![];
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0))),
+                ..Default::default()
+            };
+            shown = texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes);
+        }
+        shown.into_iter().map(|(_, g)| g.text().to_owned()).collect::<Vec<_>>()
+    };
+    let wide = texts_at(1400.0);
+    assert!(wide.iter().any(|t| t == "Group: Source"), "on the bar: {wide:?}");
+    let short = texts_at(600.0);
+    assert!(!short.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "in the menu: {short:?}");
+}
+
+/// Esc in the search box clears the search. (Scripted screenshot runs need `focus:on` first
+/// to see this: under xvfb the window has no focus, so egui gives no widget the keyboard.)
+#[test]
+fn esc_in_the_search_box_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new((1..=20).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+    };
+    let key =
+        |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    ui.focus_search = true;
+    frame(&mut ui, &mut st, vec![]);
+    frame(&mut ui, &mut st, vec![egui::Event::Text("game 1".into())]);
+    assert_eq!(ui.filter.search, "game 1");
+    frame(&mut ui, &mut st, vec![key(egui::Key::Escape)]);
+    frame(&mut ui, &mut st, vec![]);
+    assert_eq!(ui.filter.search, "", "Esc cleared it");
+}
+
+/// On a bar too short for the search box (480 px, even with Group and Show in the More menu),
+/// the box opens in a popup below a search button. Enter hands the keyboard back to the games
+/// and closes the popup, so that it no longer covers them.
+#[test]
+fn the_search_popup_closes_on_enter() {
+    use crate::config::{GroupBy, QuickPreset};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new((1..=20).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.preset = QuickPreset::MostPlayed;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 560.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+    };
+    // Popups are areas in the foreground.
+    let popups =
+        || ctx.memory(|m| m.areas().visible_layer_ids()).iter().filter(|l| l.order == egui::Order::Foreground).count();
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    let before = popups();
+    ui.focus_search = true;
+    frame(&mut ui, &mut st, vec![]);
+    frame(&mut ui, &mut st, vec![egui::Event::Text("game".into())]);
+    assert_eq!(ui.filter.search, "game");
+    assert_eq!(popups(), before + 1, "the search box is in its popup");
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    frame(&mut ui, &mut st, vec![enter]);
+    frame(&mut ui, &mut st, vec![]);
+    assert_eq!(popups(), before, "Enter closed it");
+    assert_eq!(ui.filter.search, "game", "the search stays");
 }

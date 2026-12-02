@@ -40,6 +40,8 @@ enum Col {
     LastPlayed,
     /// "31 / 54" with a bar (only while the library shows achievement counts).
     Achievements,
+    /// The value of a sort no other column shows (Release date, Install size …).
+    Value,
     Installed,
 }
 
@@ -53,6 +55,7 @@ impl Col {
             Col::Playtime => "Play time",
             Col::LastPlayed => "Last played",
             Col::Achievements => "Achievements",
+            Col::Value => "",
             Col::Installed => "Installed",
         }
     }
@@ -71,10 +74,10 @@ impl Col {
 /// Visible columns and their x-ranges for a table width (pure; the name column takes the slack).
 /// When the table is narrow, the least important columns are dropped (Installed, then
 /// Achievements, Last played, Playtime, Platform, Source) instead of overflowing past the panel
-/// edge.
+/// edge; the column of the sort in use goes last, so the order shown stays explained.
 #[derive(Clone, Copy, Debug)]
 struct Columns {
-    cols: [(Col, f32, f32); 8],
+    cols: [(Col, f32, f32); 9],
     n: usize,
 }
 
@@ -89,9 +92,10 @@ const MIN_NAME_W: f32 = 200.0;
 /// Width of the Achievements column.
 const ACH_W: f32 = 104.0;
 
-/// `achievements`: the library shows achievement counts (the column is there).
-fn columns(w: f32, achievements: bool) -> Columns {
-    // In display order; the drop order is from the end of this list (Name is never dropped).
+/// `achievements`: the library shows achievement counts (the column is there). `sort`: the
+/// sort in use.
+fn columns(w: f32, achievements: bool, sort: SortBy) -> Columns {
+    // In display order.
     let mut all = vec![
         (Col::Icon, 40.0),
         (Col::Name, 0.0),
@@ -103,30 +107,99 @@ fn columns(w: f32, achievements: bool) -> Columns {
     if achievements {
         all.push((Col::Achievements, ACH_W));
     }
-    all.push((Col::Installed, 90.0));
-    // Installed goes first when room is short (an uninstalled game's row is dimmed anyway).
-    let drop_first = |n: usize| -> Vec<(Col, f32)> {
-        if n == all.len() {
-            all.clone()
-        } else {
-            all.iter().copied().filter(|c| c.0 != Col::Installed).take(n).collect()
-        }
-    };
-    let pad = 16.0;
-    let mut n = all.len();
-    let fixed = |n: usize| drop_first(n).iter().map(|c| c.1).sum::<f32>();
-    while n > 2 && w - fixed(n) - pad < MIN_NAME_W {
-        n -= 1;
+    if value_column(sort, achievements) {
+        let paths = matches!(sort, SortBy::InstallFolder | SortBy::RomPath);
+        all.push((Col::Value, if paths { 200.0 } else { 130.0 }));
     }
-    let name_w = (w - fixed(n) - pad).max(140.0);
-    let mut cols = [(Col::Icon, 0.0, 0.0); 8];
+    all.push((Col::Installed, 90.0));
+    // The drop order: Installed first (an uninstalled game's row is dimmed anyway), then from
+    // the end of the list, the sort's column last. Icon and Name always stay.
+    let mut drops: Vec<Col> = all.iter().map(|c| c.0).filter(|&c| c != Col::Icon && c != Col::Name).rev().collect();
+    drops.sort_by_key(|&c| (c != Col::Installed, col_sort(c, sort) == Some(sort)));
+    let pad = 16.0;
+    let (all, drops) = (&all, &drops);
+    let kept = |dropped: usize| all.iter().copied().filter(move |c| !drops[..dropped].contains(&c.0));
+    let fixed = |dropped: usize| kept(dropped).map(|c| c.1).sum::<f32>();
+    let mut dropped = 0;
+    while dropped < drops.len() && w - fixed(dropped) - pad < MIN_NAME_W {
+        dropped += 1;
+    }
+    let name_w = (w - fixed(dropped) - pad).max(140.0);
+    let mut cols = [(Col::Icon, 0.0, 0.0); 9];
     let mut x = 8.0;
-    for (i, &(c, cw)) in drop_first(n).iter().enumerate() {
+    let mut n = 0;
+    for (c, cw) in kept(dropped) {
         let cw = if c == Col::Name { name_w } else { cw };
-        cols[i] = (c, x, x + cw);
+        cols[n] = (c, x, x + cw);
         x += cw;
+        n += 1;
     }
     Columns { cols, n }
+}
+
+/// The sort has no column of its own (with `achievements`: the library shows achievement
+/// counts, so Achievements has one).
+fn value_column(sort: SortBy, achievements: bool) -> bool {
+    match sort {
+        SortBy::Name | SortBy::Source | SortBy::Playtime | SortBy::LastPlayed => false,
+        SortBy::Achievements => !achievements,
+        _ => true,
+    }
+}
+
+/// The sort a click on column `c` picks (`sort`: the one in use, which the Value column shows).
+fn col_sort(c: Col, sort: SortBy) -> Option<SortBy> {
+    if c == Col::Value { Some(sort) } else { c.sort() }
+}
+
+/// A header is drawn lit when its column is the sort in use, or under the pointer when a click
+/// on it sorts (not Platform or Installed, nor any while the sort is locked).
+fn header_lit(c: Col, sort: SortBy, locked: bool, hovered: bool) -> bool {
+    let Some(s) = col_sort(c, sort) else { return false };
+    s == sort || (hovered && !locked)
+}
+
+/// The Value column's header for `sort`.
+fn value_label(sort: SortBy) -> &'static str {
+    match sort {
+        SortBy::Added => "Added",
+        SortBy::Modified => "Modified",
+        SortBy::ReleaseYear => "Released",
+        _ => sort.label(),
+    }
+}
+
+/// The Value column's text: what `sort` orders `g` by, as people read it ("—" for nothing).
+fn value_text(lib: &crate::library::Library, g: &Game, sort: SortBy) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let none = || "—".to_string();
+    match sort {
+        SortBy::Added => format_last_played(Some(g.added)),
+        SortBy::Modified => format_last_played(Some(g.modified.unwrap_or(g.added))),
+        SortBy::ReleaseYear => match crate::library::release_key(g) {
+            Some((y, 0, _)) => y.to_string(),
+            Some((y, m, 0)) => format!("{} {y}", MONTHS[m as usize - 1]),
+            Some((y, m, d)) => format!("{d} {} {y}", MONTHS[m as usize - 1]),
+            None => none(),
+        },
+        SortBy::PlayCount if g.play_count > 0 => g.play_count.to_string(),
+        SortBy::InstallSize => g.size_bytes.map_or_else(none, super::details::format_size),
+        SortBy::UserScore => match g.user_stars() {
+            Some(1) => "1 star".into(),
+            Some(n) => format!("{n} stars"),
+            None => none(),
+        },
+        SortBy::Completion => g.completion().map_or_else(none, |c| c.label().to_string()),
+        SortBy::InstallFolder => g.install_dir.as_ref().map_or_else(none, |p| p.display().to_string()),
+        SortBy::RomPath => {
+            g.emu.as_ref().and_then(|e| e.rom.file_name()).map_or_else(none, |f| f.to_string_lossy().into_owned())
+        }
+        SortBy::Achievements => match lib.achievements.get(&g.id) {
+            Some(&(u, t)) if t > 0 => format!("{} / {t}", u.min(t)),
+            _ => none(),
+        },
+        _ => none(),
+    }
 }
 
 impl DesktopUi {
@@ -154,6 +227,7 @@ impl DesktopUi {
                 rows.push((start + r, r, top + b.header_h + r as f32 * b.row_h, span));
             }
         }
+        self.first_shown = rows.first().map(|r| r.0);
         rows
     }
 
@@ -164,7 +238,8 @@ impl DesktopUi {
         let full = ui.available_rect_before_wrap();
         // The library's achievement counts (the column shows while there are any to show).
         let counts = st.achievements.counts().clone();
-        let cols = columns(full.width(), !counts.is_empty());
+        let sort = self.effective_sort(&st.config.desktop).0;
+        let cols = columns(full.width(), !counts.is_empty(), sort);
         // Rows start right under the header (no item spacing between them).
         ui.spacing_mut().item_spacing.y = 0.0;
         self.list_header(ui, st, &cols, full.width());
@@ -172,11 +247,15 @@ impl DesktopUi {
         let running = st.running_game();
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let (to_top, scroll_to) = self.take_scroll();
         let stripe = self.fills.stripe;
         let b = Blocks::new(spans, items.len(), 1, ROW_H, GROUP_H, (0.0, 0.0));
         let content_h = b.total_h;
-        let range = sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0));
+        let range = if to_top {
+            Some((0.0, 0.0))
+        } else {
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0))
+        };
         let area = egui::ScrollArea::vertical().id_salt("ls_list").auto_shrink([false, false]);
         let out = self.list_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
@@ -215,7 +294,8 @@ impl DesktopUi {
                 for (c, x0, x1) in cols.iter() {
                     let cell = Rect::from_x_y_ranges(rect.left() + x0..=rect.left() + x1, rect.y_range());
                     let ach = if c == Col::Achievements { counts.get(&g.id).copied() } else { None };
-                    paint_cell(p, &mut st.images, g, c, cell, &pal, ach);
+                    let value = if c == Col::Value { value_text(&st.library, g, sort) } else { String::new() };
+                    paint_cell(p, &mut st.images, g, (c, &value), cell, &pal, ach);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, ROW_H)), 0.0, pal.accent);
@@ -223,8 +303,9 @@ impl DesktopUi {
                 self.row_clicks(ui, st, &resp, g, pos, view);
             }
         });
+        self.note_offset(out.state.clamped_offset().y);
         if self.list_keep.update(out.state.clamped_offset().y, out.inner_rect.height()) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
     }
@@ -237,6 +318,7 @@ impl DesktopUi {
         ui.painter().rect_filled(hrect, 0.0, self.fills.header);
         ui.painter().hline(hrect.x_range(), hrect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
         let (eff_sort, eff_rev, locked) = self.effective_sort(&st.config.desktop);
+        let locked_tip = self.sort_lock_tip(&st.config.desktop);
         let cfg = &mut st.config.desktop;
         let mut sort_changed = false;
         for (c, x0, x1) in cols.iter() {
@@ -247,11 +329,12 @@ impl DesktopUi {
             let resp = ui.interact(
                 r,
                 ui.scope_id().with(("ls_hdr", c as u8)),
-                if c.sort().is_some() && !locked { Sense::click() } else { Sense::hover() },
+                if col_sort(c, eff_sort).is_some() && !locked { Sense::click() } else { Sense::hover() },
             );
-            let active = c.sort() == Some(eff_sort);
-            let color = if active || resp.hovered() { pal.text } else { pal.dim };
-            let g = ui.painter().layout_no_wrap(c.label().to_owned(), egui::FontId::proportional(12.5), color);
+            let active = col_sort(c, eff_sort) == Some(eff_sort);
+            let color = if header_lit(c, eff_sort, locked, resp.hovered()) { pal.text } else { pal.dim };
+            let label = if c == Col::Value { value_label(eff_sort) } else { c.label() };
+            let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.5), color);
             let ty = r.center().y - g.size().y / 2.0;
             let gw = g.size().x;
             ui.painter().galley(pos2(r.left() + 6.0, ty), g, color);
@@ -259,10 +342,10 @@ impl DesktopUi {
                 let ir = Rect::from_min_size(pos2(r.left() + 10.0 + gw, r.center().y - 7.0), vec2(14.0, 14.0));
                 paint_icon(ui.painter(), ir, if eff_rev { Icon::SortDesc } else { Icon::SortAsc }, pal.selection);
             }
-            if locked && c.sort().is_some() {
-                resp.on_hover_text("Recently played is always sorted by last played, newest first");
+            if locked && col_sort(c, eff_sort).is_some() {
+                resp.on_hover_text(locked_tip);
             } else if resp.clicked()
-                && let Some(s) = c.sort()
+                && let Some(s) = col_sort(c, eff_sort)
             {
                 if cfg.sort == s {
                     cfg.sort_descending = !cfg.sort_descending;
@@ -317,10 +400,14 @@ impl DesktopUi {
         let running = st.running_game();
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
-        let scroll_to = std::mem::take(&mut self.scroll_to_sel);
+        let (to_top, scroll_to) = self.take_scroll();
         let b = Blocks::new(spans, items.len(), 1, COMPACT_ROW_H, COMPACT_GROUP_H, (6.0, 6.0));
         let content_h = b.total_h;
-        let range = sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0));
+        let range = if to_top {
+            Some((0.0, 0.0))
+        } else {
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0))
+        };
         let area = egui::ScrollArea::vertical().id_salt("ls_compact").auto_shrink([false, false]);
         let out = self.compact_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
@@ -412,8 +499,9 @@ impl DesktopUi {
                 self.actions.extend(acts);
             }
         });
+        self.note_offset(out.state.clamped_offset().y);
         if self.compact_keep.update(out.state.clamped_offset().y, out.inner_rect.height()) {
-            self.scroll_to_sel = true;
+            self.keep_in_view();
             ui.ctx().request_repaint();
         }
     }
@@ -447,7 +535,7 @@ fn paint_cell(
     p: &egui::Painter,
     images: &mut ImageCache,
     g: &Game,
-    c: Col,
+    (c, value): (Col, &str),
     cell: Rect,
     pal: &Pal,
     achievements: Option<(u32, u32)>,
@@ -511,6 +599,7 @@ fn paint_cell(
                 Col::Source => g.source_name().to_string(),
                 Col::Playtime => format_playtime(g.playtime_secs),
                 Col::LastPlayed => format_last_played(g.last_played),
+                Col::Value => value.to_string(),
                 _ => String::new(),
             };
             let color = if dimmed { mix(pal.dim, pal.bg, 0.2) } else { pal.dim };
@@ -523,10 +612,11 @@ fn paint_cell(
 #[cfg(test)]
 mod tests {
     use super::{Col, MIN_NAME_W, columns};
+    use crate::config::SortBy;
 
     #[test]
     fn columns_are_contiguous_and_name_flexes() {
-        let c = columns(1100.0, false);
+        let c = columns(1100.0, false, SortBy::Name);
         assert_eq!(c.n, 7, "all columns fit at 1100 px");
         let v: Vec<_> = c.iter().collect();
         for w in v.windows(2) {
@@ -539,18 +629,18 @@ mod tests {
     #[test]
     fn narrow_tables_drop_columns_instead_of_overflowing() {
         for w in [700.0, 560.0, 420.0, 330.0] {
-            let c = columns(w, false);
+            let c = columns(w, false, SortBy::Name);
             let last = c.iter().last().unwrap();
             assert!(last.2 <= w, "width {w}: columns end at {}", last.2);
             let name = c.iter().find(|c| c.0 == Col::Name).unwrap();
             assert!(name.2 - name.1 >= MIN_NAME_W - 0.5, "width {w}");
         }
         // Drop order: Installed goes first, Source last.
-        let c = columns(600.0, false);
+        let c = columns(600.0, false, SortBy::Name);
         assert!(c.iter().all(|c| c.0 != Col::Installed));
         assert!(c.iter().any(|c| c.0 == Col::Source));
         // Never fewer than icon + name, even when absurdly narrow.
-        let tiny = columns(100.0, false);
+        let tiny = columns(100.0, false, SortBy::Name);
         assert_eq!(tiny.n, 2);
         assert!(tiny.iter().any(|c| c.0 == Col::Name));
     }
@@ -558,7 +648,7 @@ mod tests {
     #[test]
     fn the_achievements_column_is_added_next_to_installed_and_dropped_after_it() {
         let names = |c: &super::Columns| c.iter().map(|c| c.0).collect::<Vec<_>>();
-        let wide = columns(1400.0, true);
+        let wide = columns(1400.0, true, SortBy::Name);
         assert_eq!(
             names(&wide),
             [
@@ -575,10 +665,84 @@ mod tests {
         // A little short: Installed goes, Achievements stays.
         let fixed: f32 = wide.iter().filter(|c| c.0 != Col::Name).map(|c| c.2 - c.1).sum();
         let w = fixed + 16.0 + super::MIN_NAME_W - 10.0;
-        let c = columns(w, true);
+        let c = columns(w, true, SortBy::Name);
         assert!(c.iter().any(|c| c.0 == Col::Achievements) && c.iter().all(|c| c.0 != Col::Installed), "{w}");
         // Switched off: the table is as before.
-        assert_eq!(names(&columns(1400.0, false)).len(), 7);
-        assert!(columns(1400.0, false).iter().all(|c| c.0 != Col::Achievements));
+        assert_eq!(names(&columns(1400.0, false, SortBy::Name)).len(), 7);
+        assert!(columns(1400.0, false, SortBy::Name).iter().all(|c| c.0 != Col::Achievements));
+    }
+
+    #[test]
+    fn a_sort_without_a_column_gets_one() {
+        let names = |c: &super::Columns| c.iter().map(|c| c.0).collect::<Vec<_>>();
+        let c = columns(1600.0, false, SortBy::InstallSize);
+        assert_eq!(
+            names(&c),
+            [
+                Col::Icon,
+                Col::Name,
+                Col::Source,
+                Col::Platform,
+                Col::Playtime,
+                Col::LastPlayed,
+                Col::Value,
+                Col::Installed
+            ]
+        );
+        assert_eq!(super::col_sort(Col::Value, SortBy::InstallSize), Some(SortBy::InstallSize));
+        assert_eq!(super::value_label(SortBy::ReleaseYear), "Released");
+        for s in [SortBy::Name, SortBy::Source, SortBy::Playtime, SortBy::LastPlayed] {
+            assert!(columns(1600.0, false, s).iter().all(|c| c.0 != Col::Value), "{s:?} has its own column");
+        }
+        assert!(columns(1600.0, true, SortBy::Achievements).iter().all(|c| c.0 != Col::Value));
+        assert!(columns(1600.0, false, SortBy::Achievements).iter().any(|c| c.0 == Col::Value));
+        // Narrow: kept to the last, like any sorted column.
+        let c = columns(40.0 + 130.0 + 16.0 + MIN_NAME_W + 1.0, false, SortBy::ReleaseYear);
+        assert_eq!(names(&c), [Col::Icon, Col::Name, Col::Value]);
+    }
+
+    #[test]
+    fn only_headers_that_sort_light_up_under_the_pointer() {
+        use super::header_lit;
+        assert!(!header_lit(Col::Platform, SortBy::Name, false, true));
+        assert!(!header_lit(Col::Installed, SortBy::Name, false, true));
+        assert!(header_lit(Col::Source, SortBy::Name, false, true));
+        assert!(!header_lit(Col::Source, SortBy::Name, true, true), "locked: a click does nothing");
+        assert!(header_lit(Col::Playtime, SortBy::Playtime, true, false), "the sort in use");
+        assert!(!header_lit(Col::Source, SortBy::Name, false, false));
+    }
+
+    #[test]
+    fn value_cells_read_like_the_sort() {
+        let mut g = crate::model::Game::blank("A");
+        let lib = crate::library::Library::new(vec![]);
+        let text = |g: &crate::model::Game, s| super::value_text(&lib, g, s);
+        assert_eq!(text(&g, SortBy::ReleaseYear), "—");
+        g.meta.release_year = Some(2015);
+        assert_eq!(text(&g, SortBy::ReleaseYear), "2015");
+        g.meta.release_date = Some("2015-07-07".into());
+        assert_eq!(text(&g, SortBy::ReleaseYear), "7 Jul 2015");
+        g.size_bytes = Some(3 * 1024 * 1024 * 1024);
+        assert_eq!(text(&g, SortBy::InstallSize), "3.0 GB");
+        assert_eq!(text(&g, SortBy::PlayCount), "—");
+        g.play_count = 4;
+        assert_eq!(text(&g, SortBy::PlayCount), "4");
+        g.user_rating = Some(4);
+        assert_eq!(text(&g, SortBy::UserScore), "4 stars");
+    }
+
+    #[test]
+    fn the_sorted_column_is_dropped_last() {
+        let has = |c: &super::Columns, col: Col| c.iter().any(|c| c.0 == col);
+        // Room for Name and one more column: under Last played it is Last played.
+        let w = 40.0 + 130.0 + 16.0 + MIN_NAME_W + 1.0;
+        let c = columns(w, true, SortBy::LastPlayed);
+        assert!(has(&c, Col::LastPlayed), "{c:?}");
+        assert_eq!(c.n, 3);
+        let c = columns(w + 40.0, true, SortBy::Achievements);
+        assert!(has(&c, Col::Achievements) && !has(&c, Col::LastPlayed), "{c:?}");
+        // Under Name the usual order: Source is the last to go.
+        let c = columns(40.0 + 110.0 + 16.0 + MIN_NAME_W + 1.0, true, SortBy::Name);
+        assert!(has(&c, Col::Source) && c.n == 3, "{c:?}");
     }
 }

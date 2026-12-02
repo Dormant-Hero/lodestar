@@ -45,7 +45,7 @@ pub(crate) fn targets(st: &AppState, from: GameId) -> Vec<(GameId, String)> {
         .filter(|t| is_target(g, t))
         .map(|t| (t.id, t.display_name().to_string(), t.sort_name.clone()))
         .collect();
-    v.sort_by(|a, b| a.2.cmp(&b.2));
+    v.sort_by(|a, b| crate::names::cmp_names(&a.2, &b.2));
     v.into_iter().map(|(id, n, _)| (id, n)).collect()
 }
 

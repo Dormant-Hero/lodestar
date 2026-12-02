@@ -22,7 +22,7 @@ impl ControllerUi {
         v.push(Item::value("Rescan library", if st.scan.running { "Scanning…" } else { "" }, Act::Rescan));
         // Not first: a quick A after opening the menu shouldn't hide what is under the focus.
         if let Some(c) = self.focused_category() {
-            v.push(Item::value("Hide category", card_name(&c), Act::HideCategory(c.key())));
+            v.push(Item::value("Hide category", card_name(&c), Act::AskHideCategory(c.key())));
         }
         if self.sorts_a_list() {
             v.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));

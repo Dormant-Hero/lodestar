@@ -112,7 +112,30 @@ impl ControllerUi {
         }
     }
 
-    /// The menu of a focused category → Hide category.
+    /// The menu of a focused category → Hide category: asks first, with Cancel focused, as the
+    /// item sits where a games list has Sort by.
+    pub(super) fn ask_hide_category(&mut self, st: &AppState, key: &str, now: f64) {
+        let Some(c) = st.library.categories().into_iter().find(|c| c.collection.key() == key) else { return };
+        if !c.hideable() {
+            return;
+        }
+        let name = card_name(&c.collection);
+        let mut m = Menu::new(
+            MenuKind::Confirm,
+            format!("Hide {name}?"),
+            vec![
+                Item::info("Hide category", "Settings → General → Categories shows it again."),
+                Item::action("Hide", Act::HideCategory(key.to_string())).danger(),
+                Item::action("Cancel", Act::CloseMenu),
+            ],
+            now,
+        )
+        .centred();
+        m.select_act(&Act::CloseMenu);
+        self.menus.push(m);
+    }
+
+    /// Confirmed Hide category.
     pub(super) fn hide_category(&mut self, st: &mut AppState, key: &str) {
         let Some(c) = st.library.categories().into_iter().find(|c| c.collection.key() == key) else { return };
         if !c.hideable() {
@@ -211,14 +234,19 @@ mod tests {
         ui.refresh_collections(&st.library);
         ui.coll_sel = keys(&ui).iter().position(|k| k == "gog").unwrap();
         let items = ui.quick_items(&st);
-        let hide = items.iter().find(|i| i.act == Some(Act::HideCategory("gog".into()))).expect("offered");
+        let hide = items.iter().find(|i| i.act == Some(Act::AskHideCategory("gog".into()))).expect("offered");
         assert_eq!(hide.value.as_deref(), Some("GOG"));
+        // It asks first, with Cancel focused: a quick A hides nothing.
+        ui.menu_act(&mut st, Act::AskHideCategory("gog".into()), 0.0);
+        let ask = ui.menus.last().expect("asked");
+        assert_eq!(ask.selected_act(), Some(&Act::CloseMenu));
+        assert_eq!(keys(&ui), ["all", "steam", "gog"]);
         ui.menu_act(&mut st, Act::HideCategory("gog".into()), 0.0);
         assert_eq!(keys(&ui), ["all", "steam"]);
         assert!(ui.coll_sel < ui.colls.len(), "the focus moved to a card that is still there");
         // All Games never offers it.
         ui.coll_sel = 0;
-        assert!(ui.quick_items(&st).iter().all(|i| !matches!(i.act, Some(Act::HideCategory(_)))));
+        assert!(ui.quick_items(&st).iter().all(|i| !matches!(i.act, Some(Act::AskHideCategory(_)))));
     }
 
     /// A key saved by an earlier library (a store that was removed since) changes nothing.

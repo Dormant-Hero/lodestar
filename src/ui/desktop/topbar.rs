@@ -8,6 +8,13 @@ use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
 const BAR_H: f32 = 28.0;
 
+/// The search box's width for the room left in the bar: up to 280 px, and None (a search button
+/// that opens the box below it) when less than 90 px is left, so the box never spills over the
+/// view buttons on the left.
+fn search_width(room: f32) -> Option<f32> {
+    (room >= 90.0).then(|| room.min(280.0))
+}
+
 impl DesktopUi {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, st: &mut AppState) {
         ui.set_height(BAR_H);
@@ -50,14 +57,22 @@ impl DesktopUi {
                 ui.add_space(4.0);
                 self.sort_controls(ui, d, fit);
                 // Group by (every view; shown anyway while grouping).
-                if fit.group || d.group_by != GroupBy::None {
-                    self.group_by_combo(ui, d);
+                let group_w = (fit.group || d.group_by != GroupBy::None).then(|| group_combo_width(fit));
+                let preset_w = self.preset_combo_width(d, fit);
+                if extras_fit(ui.available_width(), group_w, preset_w) {
+                    if group_w.is_some() {
+                        self.group_by_combo(ui, d, fit);
+                    }
+                    if icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
+                        self.push(Action::RandomGame);
+                    }
+                    ui.add_space(4.0);
+                    self.quick_presets(ui, d, fit);
+                } else {
+                    // A bar too short for them (a small window at a large UI scale): in a menu
+                    // rather than over the view buttons.
+                    self.more_menu(ui, d);
                 }
-                if icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
-                    self.push(Action::RandomGame);
-                }
-                ui.add_space(4.0);
-                self.quick_presets(ui, d, fit);
                 ui.add_space(4.0);
                 self.search_box(ui);
             });
@@ -205,11 +220,7 @@ impl DesktopUi {
         // newest first), so talk about reversing rather than ascending/descending.
         // "Recently played" always sorts newest first: show that, and lock the controls.
         let (eff_sort, eff_rev, locked) = self.effective_sort(d);
-        let locked_tip = if d.preset == QuickPreset::MostPlayed {
-            "Most played is always sorted by play time, most first"
-        } else {
-            "Recently played is always sorted by last played, newest first"
-        };
+        let locked_tip = self.sort_lock_tip(d);
         let (icon, tip) = if eff_rev {
             (Icon::SortDesc, "Reversed order — click for the normal order")
         } else {
@@ -222,12 +233,16 @@ impl DesktopUi {
             self.mark_config_dirty();
         }
         let before = d.sort;
-        let sort_text =
-            if fit.sort_prefix { format!("Sort: {}", eff_sort.label()) } else { eff_sort.label().to_string() };
+        // Locked: say so on the control itself, not only in its hover text.
+        let sort_text = match (fit.sort_prefix, locked) {
+            (true, false) => format!("Sort: {}", eff_sort.label()),
+            (false, false) => eff_sort.label().to_string(),
+            (_, true) => format!("{} (locked)", eff_sort.label()),
+        };
         let combo = ui.add_enabled_ui(!locked, |ui| {
             egui::ComboBox::from_id_salt("ls_sort")
                 .selected_text(sort_text)
-                .width(if fit.sort_prefix { 170.0 } else { 140.0 })
+                .width(if fit.sort_prefix { 170.0 } else { 125.0 })
                 .height(600.0)
                 .show_ui(ui, |ui| {
                     // egui caps a popup's first (sizing) frame at 400 px: tighter rows keep
@@ -248,11 +263,11 @@ impl DesktopUi {
         }
     }
 
-    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig) {
+    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) {
         let before = d.group_by;
         let r = egui::ComboBox::from_id_salt("ls_group")
             .selected_text(format!("Group: {}", d.group_by.label()))
-            .width(160.0)
+            .width(group_combo_width(fit))
             .height(600.0)
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -281,22 +296,25 @@ impl DesktopUi {
             // Right to left: the last one first.
             for p in QuickPreset::ALL.into_iter().rev() {
                 let mut on = cur_preset == p;
-                if chip(ui, p.label(), &mut on, &self.pal).on_hover_text(p.tip()).clicked() {
+                let overridden = self.preset_overridden(p).filter(|_| on);
+                let label = if overridden.is_some() { format!("{} (overridden)", p.label()) } else { p.label().into() };
+                if chip(ui, &label, &mut on, &self.pal).on_hover_text(overridden.unwrap_or(p.tip())).clicked() {
                     // Clicking the active preset again goes back to All.
                     want = if cur_preset == p { QuickPreset::All } else { p };
                 }
             }
-        } else if fit.chips || cur_preset != QuickPreset::All {
+        } else if let Some(width) = self.preset_combo_width(d, fit) {
+            let overridden = self.preset_overridden(cur_preset);
             let r = egui::ComboBox::from_id_salt("ls_preset")
-                .selected_text(format!("Show: {}", cur_preset.label()))
-                .width(150.0)
+                .selected_text(self.preset_text(cur_preset))
+                .width(width)
                 .show_ui(ui, |ui| {
                     for p in QuickPreset::ALL {
                         ui.selectable_value(&mut want, p, p.label()).on_hover_text(p.tip());
                     }
                 })
                 .response
-                .on_hover_text("Quick filter");
+                .on_hover_text(overridden.unwrap_or("Quick filter"));
             if self.debug_menu.as_deref() == Some("presetmenu") {
                 self.debug_menu = None;
                 egui::Popup::open_id(ui.ctx(), r.id.with("popup"));
@@ -307,6 +325,59 @@ impl DesktopUi {
         }
     }
 
+    /// The Show: drop-down's width, when it is the drop-down that shows (not the chips of a wide
+    /// bar, and not hidden on a short bar while no preset is on).
+    fn preset_combo_width(&self, d: &DesktopConfig, fit: BarFit) -> Option<f32> {
+        if fit.preset_chips || (!fit.chips && d.preset == QuickPreset::All) {
+            return None;
+        }
+        Some(match (self.preset_overridden(d.preset).is_some(), fit.sort_prefix) {
+            (true, true) => 220.0,
+            (true, false) => 190.0,
+            (false, true) => 150.0,
+            (false, false) => 125.0,
+        })
+    }
+
+    /// Group by, Show: and Random game in one menu, for a bar too short for them. Its button
+    /// is lit while grouping or a Show: choice is on.
+    fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig) {
+        let on = d.group_by != GroupBy::None || d.preset != QuickPreset::All;
+        let btn = icon_button(ui, Icon::More, on, BAR_H, "Group, Show and Random game");
+        let (group_before, preset_before) = (d.group_by, d.preset);
+        let mut preset = d.preset;
+        let show_text = self.preset_text(d.preset);
+        let mut random = false;
+        egui::Popup::menu(&btn).show(|ui| {
+            ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
+                // A short window: the list scrolls rather than run off the screen.
+                let max_h = ui.ctx().content_rect().height() - 40.0;
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for g in GroupBy::ALL {
+                        ui.selectable_value(&mut d.group_by, g, g.label());
+                    }
+                });
+            });
+            ui.menu_button(show_text, |ui| {
+                for p in QuickPreset::ALL {
+                    ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                }
+            });
+            random = ui.button("Random game (Ctrl+R)").clicked();
+        });
+        if d.group_by != group_before {
+            self.scroll_to_sel = true;
+            self.mark_config_dirty();
+        }
+        if preset != preset_before {
+            self.set_preset(d, preset);
+        }
+        if random {
+            self.push(Action::RandomGame);
+        }
+    }
+
     pub(super) fn set_preset(&mut self, d: &mut DesktopConfig, p: QuickPreset) {
         d.preset = p;
         d.installed_only = p == QuickPreset::Installed;
@@ -314,8 +385,37 @@ impl DesktopUi {
     }
 
     fn search_box(&mut self, ui: &mut Ui) {
+        if let Some(width) = search_width(ui.available_width() - 12.0) {
+            self.search_field(ui, width);
+            return;
+        }
+        let q = self.filter.search.trim();
+        let tip = if q.is_empty() { "Search library (Ctrl+F)".to_string() } else { format!("Search: “{q}”") };
+        let btn = icon_button(ui, Icon::Search, !q.is_empty(), BAR_H, &tip);
+        let popup = egui::Popup::default_response_id(&btn);
+        if self.focus_search {
+            egui::Popup::open_id(ui.ctx(), popup);
+        }
+        let done = egui::Popup::from_toggle_button_response(&btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                if btn.clicked() {
+                    self.focus_search = true;
+                }
+                self.search_field(ui, 260.0)
+            })
+            .is_some_and(|r| r.inner);
+        // Enter, Down or Esc gave the keyboard back to the games: the box gets out of their way.
+        if done {
+            egui::Popup::close_id(ui.ctx(), popup);
+        }
+    }
+
+    /// The search box itself, `width` wide. True when the box gave up the keyboard this frame
+    /// (Enter, Esc, Down or Page Down).
+    fn search_field(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let mut done = false;
         let pal = self.pal;
-        let width = (ui.available_width() - 12.0).clamp(110.0, 280.0);
         let fill = ui.visuals().text_edit_bg_color();
         let id = egui::Id::unique("ls_search");
         let focused = ui.memory(|m| m.has_focus(id));
@@ -335,7 +435,10 @@ impl DesktopUi {
                     let clear_w = if self.filter.search.is_empty() { 0.0 } else { 22.0 };
                     let te = egui::TextEdit::singleline(&mut self.filter.search)
                         .id(id)
-                        .hint_text(RichText::new("Search library  (Ctrl+F)").color(pal.dim))
+                        .hint_text(
+                            RichText::new(if width < 200.0 { "Search" } else { "Search library  (Ctrl+F)" })
+                                .color(pal.dim),
+                        )
                         .frame(egui::Frame::NONE)
                         .align(egui::Align2::LEFT_CENTER)
                         .desired_width(ui.available_width() - clear_w);
@@ -348,6 +451,7 @@ impl DesktopUi {
                     if esc && (resp.lost_focus() || resp.has_focus()) {
                         self.filter.search.clear();
                         resp.surrender_focus();
+                        done = true;
                     }
                     // Down / Page Down hand the keyboard back to the results (query kept);
                     // Enter already does that (single-line edits drop focus on Enter).
@@ -355,7 +459,9 @@ impl DesktopUi {
                         && ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::PageDown))
                     {
                         resp.surrender_focus();
+                        done = true;
                     }
+                    done |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if !self.filter.search.is_empty()
                         && icon_button(ui, Icon::Close, false, 18.0, "Clear search").clicked()
                     {
@@ -363,7 +469,23 @@ impl DesktopUi {
                     }
                 });
             });
+        done
     }
+}
+
+/// The Group by drop-down's width.
+fn group_combo_width(fit: BarFit) -> f32 {
+    if fit.sort_prefix { 160.0 } else { 125.0 }
+}
+
+/// Do Group by (`group_w`, when shown), Random game and Show: (`preset_w`, when shown) fit in
+/// `room` (logical px) beside the smallest search, the search button? Otherwise they go into
+/// the More menu, so nothing runs over the view buttons.
+fn extras_fit(room: f32, group_w: Option<f32>, preset_w: Option<f32>) -> bool {
+    // Item spacing 6 px, the 4 px gaps, the 28 px dice and search buttons.
+    let item = |w: f32| w + 6.0;
+    let needed = group_w.map_or(0.0, item) + item(BAR_H) + 4.0 + preset_w.map_or(0.0, item) + 4.0 + item(BAR_H);
+    room >= needed
 }
 
 /// Which optional top-bar items fit at a given bar width (logical px), so nothing overlaps at
@@ -455,7 +577,26 @@ fn chip(ui: &mut Ui, label: &str, on: &mut bool, pal: &super::Pal) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::BarFit;
+    use super::{BarFit, extras_fit, search_width};
+
+    #[test]
+    fn the_search_box_never_spills_over_the_view_buttons() {
+        assert_eq!(search_width(400.0), Some(280.0));
+        assert_eq!(search_width(150.0), Some(150.0));
+        assert_eq!(search_width(95.0), Some(95.0));
+        assert_eq!(search_width(89.0), None, "too little room: a search button instead");
+        assert_eq!(search_width(-20.0), None);
+    }
+
+    #[test]
+    fn group_show_and_random_fold_into_a_menu_on_a_short_bar() {
+        // 1280x800 at 150 %: room for all of them.
+        assert!(extras_fit(430.0, Some(125.0), Some(125.0)));
+        // 900x560 at 150 % (600 px), grouped and with a Show: choice: a menu instead.
+        assert!(!extras_fit(190.0, Some(125.0), Some(125.0)));
+        // Nothing but the dice and the search button.
+        assert!(extras_fit(80.0, None, None));
+    }
 
     #[test]
     fn bar_items_drop_out_as_the_window_narrows() {
