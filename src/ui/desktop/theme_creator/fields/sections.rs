@@ -14,6 +14,10 @@ const fn written_by_lodestar(row: Row, reason: &'static str) -> Row {
     row.applies(Applies::ReadOnly(reason))
 }
 
+/// What the rows of the desktop window's frame say under them.
+const FRAME_NOT_DRAWN: &str =
+    "Lodestar doesn't draw the window's frame yet: what is set here is kept in the theme and shows nowhere for now.";
+
 /// Points, in the desktop window.
 const fn points(path: &'static str, label: &'static str, help: &'static str, ghost: &'static str) -> Row {
     row(path, label, Group::Own, number(span(0.0, 400.0), 0.5), help).unit(LENGTH).ghost(Ghost::Absent(ghost))
@@ -225,12 +229,14 @@ static INSET: &[Row] = &[
         .unit(LENGTH)
         .reference()
         .ghost(Ghost::Absent("none")),
-    row("corner_radius", "Corners", Group::Look, Widget::Corners4, "The content's corners.")
-        .unit(LENGTH)
-        .reference()
-        .ghost(Ghost::Absent("square")),
+    window_corners("corner_radius", "Corners", Group::Look, "The content's corners: Desktop window ▸ Window corners."),
     colour("border_color", "Border", "A border around the content.", "none"),
 ];
+
+/// The corners of the window's content, set in from the window's edge.
+const fn window_corners(path: &'static str, label: &'static str, group: Group, help: &'static str) -> Row {
+    row(path, label, group, Widget::Corners4, help).unit(LENGTH).reference().ghost(Ghost::Absent("square"))
+}
 
 static FRAME: &[Row] = &[
     row("strip", "Strip", Group::Place, REGION_TABLE, "The strip of consoles.").ghost(Ghost::Absent("its usual")),
@@ -338,11 +344,20 @@ pub static DESKTOP: &[Row] = &[
         Widget::Bool,
         "Panels without a fill of their own show the window background.",
     ),
+    window_corners(
+        "frame.inset.corner_radius",
+        "Window corners",
+        Group::Own,
+        "Rounds the corners of the window's content, which Frame ▸ Inset sets in from the window's edge. The \
+         window's outer edge is drawn by your system.",
+    )
+    .applies(Applies::NotDrawn(FRAME_NOT_DRAWN)),
     points("control_radius", "Control corners", "Buttons, fields and boxes' corners, in points.", "5"),
     points(
         "window_radius",
         "Menu corners",
-        "The corners of menus, drop-down lists and tips: three quarters of this, in points.",
+        "The corners of menus, drop-down lists and tips: three quarters of this, in points. Not the window's: \
+         Window corners.",
         "8",
     ),
     points("cover_radius", "Cover corners", "Covers' corners in the grid and on game pages, in points.", "6"),
@@ -397,7 +412,8 @@ pub static DESKTOP: &[Row] = &[
         "The desktop window's text sizes; the game names under the grid's covers keep Lodestar's size.",
     )
     .ghost(Ghost::Absent("Lodestar's")),
-    row("frame", "Frame", Group::Place, Widget::Table(FRAME), "Where the window's regions are."),
+    row("frame", "Frame", Group::Place, Widget::Table(FRAME), "Where the window's regions are.")
+        .applies(Applies::NotDrawn(FRAME_NOT_DRAWN)),
     row(
         "controls",
         "Controls",

@@ -809,7 +809,7 @@ fn opens_at_the_foot(mut d: CreatorDlg, key: &str, label: &str, first: &str) {
     let row = texts.iter().filter(|(t, _)| t == label).map(|(_, at)| at.y);
     let opened = |y: f32| {
         texts.iter().any(|(t, at)| t.starts_with("▾ ") && (at.y - y).abs() < 4.0)
-            && texts.iter().any(|(t, at)| t == first && at.y > y + 10.0 && at.y < y + 60.0)
+            && texts.iter().any(|(t, at)| t == first && at.y > y + 10.0 && at.y < y + 90.0)
     };
     assert!(row.clone().any(opened), "{key}: “{first}” shows under “{label}” once opened\n{texts:?}");
 }

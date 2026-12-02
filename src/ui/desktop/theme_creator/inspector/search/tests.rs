@@ -66,7 +66,7 @@ fn the_theme_own_settings_are_counted_apart() {
     .expect("a table");
     let count = |text: &str| in_sections(&Query::new(text).expect("words"), &file);
     assert_eq!(count("@frost"), 3);
-    assert_eq!(count("window corners"), 1);
+    assert_eq!(count("window corners"), 3, "the window's, the frame's inset it is, and menus' that say they aren't");
     assert_eq!(count("night"), 1);
     assert_eq!(count("nothing has this word"), 0);
 }

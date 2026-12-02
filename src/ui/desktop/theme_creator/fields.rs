@@ -21,7 +21,9 @@ pub const FORMAT_3_RELEASE: &str = "0.18.2";
 /// One key of a theme file, as the settings panel shows it.
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
-    /// The key in its table (`font_size`); a nested table's keys are relative to it.
+    /// The key in its table (`font_size`); a nested table's keys are relative to it. A section
+    /// may also show a key that lives further in under a plainer name, by its dotted path
+    /// (`frame.inset.corner_radius`, the desktop window's corners).
     pub path: &'static str,
     /// One line on screen ("Text size").
     pub label: &'static str,
@@ -557,6 +559,9 @@ pub enum Applies {
     While(&'static str, Test),
     /// Lodestar writes it; the panel shows it with the reason and never changes it.
     ReadOnly(&'static str),
+    /// Lodestar keeps it in the theme but doesn't draw it yet: the panel changes it and says
+    /// so under it.
+    NotDrawn(&'static str),
 }
 
 /// What holds the element being edited.
@@ -605,7 +610,7 @@ impl Row {
             Applies::Placed if place.parent == Parent::Stack => absent("the stack it sits in places it"),
             Applies::DesktopView if !place.desktop => absent("takes effect in the desktop window's parts"),
             Applies::BaseOnly if !place.base => Verdict::Greyed("only the theme itself names its elements".to_string()),
-            Applies::ReadOnly(why) => Verdict::Greyed(why.to_string()),
+            Applies::ReadOnly(why) | Applies::NotDrawn(why) => Verdict::Greyed(why.to_string()),
             Applies::While(key, test) => {
                 let value = set.get(key).or_else(|| defaults.get(key));
                 if test.passes(value) {

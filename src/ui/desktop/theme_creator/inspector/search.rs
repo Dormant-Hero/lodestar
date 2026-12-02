@@ -135,7 +135,7 @@ pub fn in_section(q: &Query, rows: &[Row], t: &Table) -> Vec<Found> {
     let mut out = Vec::new();
     for row in rows {
         let group = (row.group, row.group.title(""));
-        walk(q, row, row.path.to_string(), group, t.get(row.path), &None, &mut out);
+        walk(q, row, row.path.to_string(), group, super::layers::value_at(t, row.path), &None, &mut out);
     }
     out
 }

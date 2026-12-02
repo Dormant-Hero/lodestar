@@ -817,7 +817,7 @@ fn every_section_has_one_row_per_key_and_no_more() {
     let have: Vec<String> = have.into_iter().chain(["theme.format".to_string()]).collect();
     assert_same("the theme file", &have, &want);
     assert_eq!(sections::THEME.len(), 20);
-    assert_eq!(sections::DESKTOP.len(), 36);
+    assert_eq!(sections::DESKTOP.len(), 37);
 
     // A change for a layer holds keys of the element it changes.
     let base_rows = rows_for_kind("rect");
@@ -911,5 +911,5 @@ fn every_key_that_was_only_in_the_file_has_a_row() {
     assert!(sections::PALETTE.iter().any(|r| r.path == "*"), "the palette's own names");
     n += 1;
     n += sections::DESKTOP.len();
-    assert_eq!(n, 99);
+    assert_eq!(n, 100);
 }

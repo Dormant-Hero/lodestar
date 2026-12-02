@@ -260,7 +260,7 @@ fn one(
     let unread = problem.as_ref().is_some_and(|pr| pr.raw.is_some());
     let shown = if unread { ghost.as_ref() } else { value.or(ghost.as_ref()) };
     let editable = match verdict {
-        Verdict::Greyed(_) => matches!(row.applies, Applies::While(..)),
+        Verdict::Greyed(_) => matches!(row.applies, Applies::While(..) | Applies::NotDrawn(_)),
         _ => true,
     };
     let fold = (depth < DEPTH).then(|| controls::folds(row, shown)).flatten();
@@ -805,7 +805,10 @@ pub fn section(ui: &mut Ui, p: &mut Panel, title: &str, rows: &[Row], shown: &Ta
                 ("*", _) => names(ui, p, row, rows, shown),
                 ("views", Widget::Map(_)) => parts(ui, p, row, shown.get(row.path)),
                 (_, Widget::Map(entry)) if entry.table().is_some() => entries(ui, p, row, shown.get(row.path)),
-                _ => one(ui, p, place, row, row.path, shown.get(row.path), defaults.get(row.path), 0, &verdict),
+                _ => {
+                    let (value, default) = (layers::value_at(shown, row.path), layers::value_at(defaults, row.path));
+                    one(ui, p, place, row, row.path, value, default, 0, &verdict);
+                }
             }
         }
     }

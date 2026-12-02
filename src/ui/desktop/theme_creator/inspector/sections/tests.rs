@@ -135,7 +135,7 @@ fn every_setting_of_the_theme_own_that_was_only_in_the_file_is_changed_through_t
     }
     assert!(drawn(&doc, "desktop.controls.button").contains(&"height".to_string()), "a control's look opens");
     assert!(desktop.contains(&"views.topbar".to_string()), "a desktop part is its TOML");
-    assert_eq!(n, 39);
+    assert_eq!(n, 40);
     let keys = ["theme.origin", "theme.controller_mode", "palette.glass"]
         .into_iter()
         .map(str::to_string)
@@ -323,4 +323,30 @@ fn the_list_counts_only_what_the_theme_sets_in_the_desktop_window() {
     let one = Doc::new("t".into(), "/nonexistent/sections".into(), "[desktop.controls.button]\nheight = 30\n")
         .expect("a theme");
     assert_eq!(count(&one), "1 set");
+}
+
+#[test]
+fn the_windows_corners_are_listed_with_the_windows_own_and_say_they_arent_drawn_yet() {
+    let doc = Doc::new("t".into(), "/nonexistent/sections".into(), "[desktop.frame.inset]\ncorner_radius = 12.0\n")
+        .expect("a theme");
+    let (keys, texts) = draw_section(&doc, "desktop");
+    let at = |label: &str| texts.iter().position(|t| t == label).unwrap_or_else(|| panic!("{label}: {texts:?}"));
+    assert!(at("Window corners") < at("Control corners") && at("Control corners") < at("Look"), "{texts:?}");
+    assert!(keys.contains(&"frame.inset.corner_radius".to_string()), "changed there: {keys:?}");
+    let said: Vec<usize> =
+        texts.iter().enumerate().filter(|(_, t)| t.contains("doesn't draw")).map(|(i, _)| i).collect();
+    assert!(said.iter().any(|&i| i > at("Window corners") && i < at("Control corners")), "{texts:?}");
+    assert!(said.iter().any(|&i| i > at("Frame")), "{texts:?}");
+
+    let open = open_at("desktop").expect("the desktop window");
+    let file = table_of(&doc.file);
+    let found = search::in_section(
+        &search::Query::new("window corners").expect("words"),
+        open.rows,
+        &file["desktop"].as_table().expect("a table").clone(),
+    );
+    assert_eq!(found.first().map(|f| f.path.as_str()), Some("frame.inset.corner_radius"));
+    let mut changed = doc.file.clone();
+    keys::set_section_key(&mut changed, "desktop.frame.inset.corner_radius", Some(Value::Float(16.0))).expect("set");
+    assert_eq!(layers::value_at(&table_of(&changed), "desktop.frame.inset.corner_radius"), Some(&Value::Float(16.0)));
 }
