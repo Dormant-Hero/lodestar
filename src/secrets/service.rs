@@ -2,8 +2,9 @@
 //! the session bus), which KDE Wallet (Plasma 6) and GNOME Keyring both provide.
 //!
 //! Lodestar stores its items in the default collection with the attributes
-//! `{application: "lodestar", name: <secret name>}`, and finds them in any collection. The session uses the "plain" algorithm: the
-//! value travels only over the local session bus, and the keyring stores it encrypted.
+//! `{application: "lodestar", name: <secret name>}`, and finds them in any collection. The
+//! session uses the "plain" algorithm: the value travels only over the local session bus, and
+//! the keyring stores it encrypted.
 //!
 //! Every call here blocks (an unlock waits for the user's answer), so only the secrets worker
 //! thread uses this.
