@@ -373,6 +373,31 @@ fn escaped_key_names_in_a_broken_config_count() {
     }
 }
 
+/// Arrays over several lines in a config.toml that isn't valid TOML: a line of one that starts
+/// with `[` is part of it, not a section, so the key after it still counts. One that never
+/// closes is read as one line.
+#[test]
+fn keys_after_arrays_over_several_lines_in_a_broken_config_count() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        (
+            "x = = 1\n[romm]\ntags = [\n  [1],\n]\npassword = \"TESTKEY-arr\"\n",
+            "x = = 1\n[romm]\ntags = [\n  [1],\n]\n",
+        ),
+        (
+            "x = = 1\nromm = {\n  tags = [\n    [1],\n  ],\n  password = \"TESTKEY-arr\",\n}\n",
+            "x = = 1\nromm = {\n  tags = [\n    [1],\n  ],\n}\n",
+        ),
+        ("x = = 1\n[romm]\ntags = [\n  1,\npassword = \"TESTKEY-arr\"\n", "x = = 1\n[romm]\ntags = [\n  1,\n"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-arr")]), "{text}");
+    }
+}
+
 /// The same shapes through a start: keys over several lines move into the keys file, and
 /// neither config.toml nor its copy keeps them.
 #[test]

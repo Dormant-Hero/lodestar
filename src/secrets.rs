@@ -163,7 +163,7 @@ pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
 }
 
 /// One entry of config text: a line, or a line and the lines its value runs on to (a
-/// multi-line string), with the full key it sets, if any ("achievements",
+/// multi-line string or array), with the full key it sets, if any ("achievements",
 /// "steam_web_api_key").
 struct KeyLine<'a> {
     /// The entry's text, line endings included.
@@ -177,7 +177,7 @@ struct KeyLine<'a> {
     value: std::ops::Range<usize>,
     /// Inline tables the value opens and leaves open (the first line of one over several lines).
     opens: usize,
-    /// A multi-line string opens here and never closes: the entry is read as one line, but
+    /// A multi-line string or array opens here and never closes: the entry is read as one line, but
     /// nothing after it can be told apart from its value.
     unclosed: bool,
 }
@@ -213,8 +213,8 @@ impl KeyLine<'_> {
 
 /// Config `text` entry by entry. Works on text that isn't valid TOML too: an entry belongs to
 /// the `[section]` above it, and to the inline table it is in when one runs over several lines
-/// (TOML 1.1). A multi-line string that is never closed is read as one line, and what follows
-/// it as entries of their own.
+/// (TOML 1.1). A multi-line string or an array over several lines that is never closed is read
+/// as one line, and what follows it as entries of their own.
 fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
     let mut unclosed = BTreeSet::new();
     loop {
@@ -242,6 +242,8 @@ struct Reader {
     section: Vec<String>,
     /// A multi-line string open at the end of the last line.
     quote: Option<Quote>,
+    /// Arrays open at the end of the last line (an array may run over several lines).
+    arrays: usize,
     /// The inline tables open here, by the full key each sets (None: one that can't be named).
     tables: Vec<Option<Vec<String>>>,
 }
@@ -255,9 +257,10 @@ impl Reader {
         }
     }
 
-    /// Follow `text`, a part of one line: its strings, comment and inline tables. `own` is the
-    /// key of the value `text` starts with, for a table it opens; `multi` lets a multi-line
-    /// string open. Returns where a `}` closes a table opened on an earlier line, if one does.
+    /// Follow `text`, a part of one line: its strings, comment, arrays and inline tables. `own`
+    /// is the key of the value `text` starts with, for a table it opens; `multi` lets a
+    /// multi-line string or array open (else what is open ends with the line). Returns where a
+    /// `}` closes a table opened on an earlier line, if one does.
     fn follow(&mut self, text: &str, mut own: Option<Vec<String>>, multi: bool) -> Option<usize> {
         let b = text.as_bytes();
         let (mut i, mut part, mut opened, mut closes) = (0, 0, 0, None);
@@ -307,7 +310,13 @@ impl Reader {
                         own = None;
                         part = i + 1;
                     }
-                    b',' | b'[' => {
+                    b'[' => {
+                        self.arrays += 1;
+                        own = None;
+                        part = i + 1;
+                    }
+                    b']' => self.arrays = self.arrays.saturating_sub(1),
+                    b',' => {
                         own = None;
                         part = i + 1;
                     }
@@ -320,6 +329,9 @@ impl Reader {
         if matches!(self.quote, Some(Quote::Basic | Quote::Literal)) {
             self.quote = None;
         }
+        if !multi {
+            self.arrays = 0;
+        }
         closes
     }
 }
@@ -330,8 +342,8 @@ fn quotes(b: &[u8], q: u8) -> usize {
     b.iter().take(5).take_while(|&&c| c == q).count()
 }
 
-/// [`key_lines`] in one go. `unclosed`: where entries start whose multi-line string never
-/// closes (read as one line). Err: where another such entry starts.
+/// [`key_lines`] in one go. `unclosed`: where entries start whose multi-line string or array
+/// never closes (read as one line). Err: where another such entry starts.
 fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<KeyLine<'a>>, usize> {
     struct Entry {
         start: usize,
@@ -349,10 +361,10 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
     for line in text.split_inclusive('\n') {
         let line_at = at;
         at += line.len();
-        if r.quote.is_some()
+        if (r.quote.is_some() || r.arrays > 0)
             && let Some(e) = entries.last_mut()
         {
-            // The multi-line string of the entry above runs on.
+            // The multi-line string or array of the entry above runs on.
             let closes = r.follow(line, None, true).map(|c| line_at + c);
             e.end = at;
             e.closes = e.closes.or(closes);
@@ -391,7 +403,7 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
         }
         entries.push(e);
     }
-    if r.quote.is_some()
+    if (r.quote.is_some() || r.arrays > 0)
         && let Some(e) = entries.last()
     {
         return Err(e.start);
