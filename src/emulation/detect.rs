@@ -605,6 +605,8 @@ fn list_dir(d: &Path) -> Vec<PathBuf> {
 struct AppFile {
     path: PathBuf,
     appimage: bool,
+    /// The id ending of a further install of the same emulator ("program", "appimage").
+    suffix: &'static str,
     how: String,
     /// No executable bit yet.
     blocked: bool,
@@ -666,6 +668,7 @@ fn tree_files(def: &EmulatorDef, trees: &[PathBuf], home: &Path) -> Vec<AppFile>
                 out.push(AppFile {
                     path: e.clone(),
                     appimage: ok.1,
+                    suffix: if ok.1 { "appimage" } else { "program" },
                     how: format!("{what} in {}", tilde(dir, home)),
                     blocked: !ok.0,
                 });
@@ -722,6 +725,7 @@ fn find_app_files(
                             out.push(AppFile {
                                 path: e.clone(),
                                 appimage: is_ai,
+                                suffix: if is_ai { "appimage" } else { "program" },
                                 how: format!("{what} in {}", tilde(dir, &roots.home)),
                                 blocked: !ok,
                             });
@@ -739,10 +743,16 @@ fn find_app_files(
                             if glob_match(fpat, &fname)
                                 && let Some(ok) = runnable_state(&f)
                             {
+                                // An AppImage kept in a folder of its own, named like the
+                                // program ("Vita3K/Vita3K"), keeps its own home folder.
+                                let is_ai = is_appimage_file(&f);
+                                let what = if is_ai { "AppImage" } else { "Program" };
                                 out.push(AppFile {
                                     path: f.clone(),
-                                    appimage: false,
-                                    how: format!("Program in {}", tilde(e, &roots.home)),
+                                    appimage: is_ai,
+                                    // Told by its folder alone before: its id stays.
+                                    suffix: "program",
+                                    how: format!("{what} in {}", tilde(e, &roots.home)),
                                     blocked: !ok,
                                 });
                             }
@@ -762,6 +772,7 @@ fn find_app_files(
         menu.push(AppFile {
             path: p.clone(),
             appimage: is_ai,
+            suffix: if is_ai { "appimage" } else { "program" },
             how: format!("{what} in {} (from its menu entry)", tilde(dir, &roots.home)),
             blocked: runnable_state(p) == Some(false),
         });
@@ -921,12 +932,9 @@ pub fn detect_auto(ctx: &crate::scan::ScanContext, roots: &ProbeRoots) -> Vec<Em
             found.push(Found { kind: InstallKind::Binary { path: p }, how, suffix: "program", blocked: false });
         }
         for f in app_files {
-            let (kind, suffix) = if f.appimage {
-                (InstallKind::AppImage { path: f.path }, "appimage")
-            } else {
-                (InstallKind::Binary { path: f.path }, "program")
-            };
-            found.push(Found { kind, how: f.how, suffix, blocked: f.blocked });
+            let kind =
+                if f.appimage { InstallKind::AppImage { path: f.path } } else { InstallKind::Binary { path: f.path } };
+            found.push(Found { kind, how: f.how, suffix: f.suffix, blocked: f.blocked });
         }
         for kind in def.steam.as_ref().map(|app| steam::installs(ctx, app)).unwrap_or_default() {
             let windows = matches!(kind, InstallKind::Steam { run: SteamRun::WindowsBuild, .. });

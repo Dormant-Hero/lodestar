@@ -118,6 +118,9 @@ pub struct Candidate {
     pub size: Option<u64>,
     pub probe: Probe,
     pub role: Option<Role>,
+    /// Other copies of the game, and its add-ons, listed with it (root, ROM): library entries
+    /// an older scan made for them hand over to this one.
+    pub copies: Vec<(usize, PathBuf)>,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -143,6 +146,14 @@ pub struct Walker<'a> {
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Is `dir` an app folder of a PS Vita file system (`…/ux0/app/<TITLE_ID>`)? Vita3K, like the
+/// Vita, keeps only installed apps there: patches go to `ux0/patch`, DLC to `ux0/addcont`.
+pub fn in_vita_app_dir(dir: &Path) -> bool {
+    let parent = dir.parent();
+    parent.is_some_and(|p| file_name(p).eq_ignore_ascii_case("app"))
+        && parent.and_then(Path::parent).is_some_and(|p| file_name(p).eq_ignore_ascii_case("ux0"))
 }
 
 fn hidden(name: &str) -> bool {
@@ -380,16 +391,26 @@ impl<'a> Walker<'a> {
             // <folder>/eboot.bin + sce_sys/param.sfo; updates are CATEGORY "gp" (often a
             // "-UPDATE" / "-patch" folder next to the game).
             let v = identify::sfo_file(&sfo);
-            platform = pick(if identify::sfo_is_vita(&v) { "sony_vita" } else { "sony_playstation4" })?;
+            let vita = identify::sfo_is_vita(&v);
+            platform = pick(if vita { "sony_vita" } else { "sony_playstation4" })?;
             probe.serial = v.get("TITLE_ID").cloned().filter(|s| !s.trim().is_empty());
             probe.title = v.get("TITLE").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
             let lower = file_name(dir).to_ascii_lowercase();
             let cat = v.get("CATEGORY").map(|c| c.trim().to_ascii_lowercase()).unwrap_or_default();
-            if cat == "gp" || lower.ends_with("-update") || lower.ends_with("-patch") || lower.ends_with("_update") {
-                probe.role = Some(Role::Update);
-            } else if cat == "ac" {
-                probe.role = Some(Role::Dlc);
+            // A Vita app Vita3K has installed is the game, whatever its param.sfo says: an
+            // installed game whose update is installed too carries the update's ("gp").
+            let installed_app = vita && in_vita_app_dir(dir);
+            if vita {
+                probe.category = Some(cat.clone()).filter(|c| !c.is_empty());
             }
+            let patch_name = lower.ends_with("-update") || lower.ends_with("-patch") || lower.ends_with("_update");
+            probe.role = match cat.as_str() {
+                _ if installed_app => None,
+                "gp" => Some(Role::Update),
+                _ if patch_name => Some(Role::Update),
+                "ac" => Some(Role::Dlc),
+                _ => None,
+            };
         } else if has_dir("PS3_GAME") && dir.join("PS3_GAME/PARAM.SFO").is_file()
             || file("PARAM.SFO").is_some() && has_dir("USRDIR")
         {
@@ -441,6 +462,7 @@ impl<'a> Walker<'a> {
             console_dir: console_dir.to_path_buf(),
             size: None,
             probe,
+            copies: vec![],
         })
     }
 
@@ -614,6 +636,7 @@ impl<'a> Walker<'a> {
             console_dir: console_dir.to_path_buf(),
             size: Some(size),
             probe: Probe::default(),
+            copies: vec![],
         }
     }
 }

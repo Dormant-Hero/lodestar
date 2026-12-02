@@ -632,6 +632,10 @@ pub struct EmuRef {
     /// No-Intro / Redump name from the hash database (the best libretro art key).
     pub dat_name: Option<String>,
     pub region: Option<String>,
+    /// The param.sfo CATEGORY of a PS Vita archive (.vpk / .zip): "gd" a game, "gp" an update or
+    /// the game with its update merged in, which Vita3K installs only over the game itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// Descriptive metadata (from scanners or online lookup).

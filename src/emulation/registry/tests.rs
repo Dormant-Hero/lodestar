@@ -743,19 +743,28 @@ fn vita3k_starts_installed_vita_folders_by_title_id() {
     };
     let installed = game(&tmp.path().join(".local/share/Vita3K/Vita3K/ux0/app/PCSG00291"));
     let e = installed.emu.as_ref().unwrap();
-    assert_eq!(unplayable(&installed), None);
+    assert_eq!(unplayable_with(Some(&reg), &installed), None);
     assert_eq!(chosen(&reg, "sony_vita", e.rom.to_str().unwrap()), Some(("vita3k".into(), "installed".into())));
     let spec = spec_with(&reg, &installed, e, None).unwrap();
     let LaunchSpec::Command { program, args, .. } = spec else { panic!() };
     assert_eq!((program.as_str(), args), ("/usr/bin/Vita3K", sv(&["-F", "-r", "PCSG00291"])));
-    // A copy outside Vita3K's ux0/app: Vita3K can't start it from there, so it says what to do.
-    let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
-    assert!(unplayable(&copy).is_some());
+    // A copy of a game Vita3K hasn't installed, outside its ux0/app: Vita3K can't start it from
+    // there, so it says what to do.
+    let mut copy = game(&tmp.path().join("Games/Vita/PCSG00292"));
+    copy.emu.as_mut().unwrap().serial = Some("PCSG00292".into());
+    assert!(unplayable_with(Some(&reg), &copy).is_some());
     let why = vita_problem(copy.emu.as_ref().unwrap(), VitaFinds::Yes).unwrap();
     assert!(why.contains("Install the game in Vita3K first"), "{why}");
     assert!(why.contains("Lodestar finds Vita3K's installed games by itself"), "{why}");
     assert!(!why.contains("ux0/app"), "no folder to add by hand any more: {why}");
     assert_eq!(spec_with(&reg, &copy, copy.emu.as_ref().unwrap(), None), None);
+    // A copy of the installed game starts the installed one.
+    let copy = game(&tmp.path().join("Games/Vita/PCSG00291"));
+    assert!(unplayable_with(None, &copy).is_some(), "not by its files alone");
+    assert_eq!(unplayable_with(Some(&reg), &copy), None);
+    let spec = spec_with(&reg, &copy, copy.emu.as_ref().unwrap(), None).unwrap();
+    let LaunchSpec::Command { args, .. } = spec else { panic!() };
+    assert_eq!(args, sv(&["-F", "-r", "PCSG00291"]));
     // A .vpk still opens with Vita3K's default profile.
     let vpk = tmp.path().join("Games/Vita/Amagami.vpk");
     assert_eq!(chosen(&reg, "sony_vita", vpk.to_str().unwrap()), Some(("vita3k".into(), "default".into())));
@@ -866,7 +875,7 @@ fn wiiu_folders_cemu_cannot_open_explain_instead_of_starting() {
     write_file(&bare.join("00000003.h3"), b"h");
     let mut g = Game::blank("BotW");
     g.emu = Some(EmuRef { platform: "nintendo_wiiu".into(), rom: bare.clone(), ..Default::default() });
-    let why = unplayable(&g).unwrap();
+    let why = unplayable_with(Some(&reg), &g).unwrap();
     assert!(why.contains("no title.tmd, no title.tik and none of the .app content files"), "{why}");
     assert!(why.contains("tmd.0") && why.contains(".wua"), "{why}");
     assert_eq!(spec_with(&reg, &g, g.emu.as_ref().unwrap(), None), None, "never starts a folder Cemu can't open");
@@ -878,7 +887,7 @@ fn wiiu_folders_cemu_cannot_open_explain_instead_of_starting() {
     }
     let mut ok = Game::blank("Good");
     ok.emu = Some(EmuRef { platform: "nintendo_wiiu".into(), rom: nus.clone(), ..Default::default() });
-    assert_eq!(unplayable(&ok), None);
+    assert_eq!(unplayable_with(Some(&reg), &ok), None);
     let spec = spec_with(&reg, &ok, ok.emu.as_ref().unwrap(), None).unwrap();
     let LaunchSpec::Command { args, .. } = spec else { panic!() };
     assert_eq!(args.last().unwrap(), nus.join("title.tmd").to_str().unwrap());

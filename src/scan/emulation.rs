@@ -24,6 +24,8 @@ pub(crate) mod walk;
 mod installed_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod vita_tests;
 
 use walk::Candidate;
 
@@ -76,15 +78,42 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
     out
 }
 
-/// The games a scan finds in `path` as a folder of `platform`'s games, updates and DLC left out:
-/// (what is launched, its serial), for `--emulation-report`'s examples. Hashes no ROM.
-pub fn games_in(path: &Path, platform: &str) -> Vec<(PathBuf, Option<String>)> {
+/// The first game a scan finds in `path` as a folder of `platform`'s games, updates and DLC left
+/// out (a game with its update merged in is a game): what is launched, its serial and category,
+/// for `--emulation-report`'s example. Hashes no ROM. A PS Vita archive's title id and category
+/// decide how Vita3K starts it, so its param.sfo is read, one archive after another only until a
+/// game is found: an archive Vita3K takes for an update ("gp") is the example only when the
+/// folder has nothing else, and only when the scan lists it (its name doesn't say it is an
+/// update, see [`merged_game`]).
+pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
     let folder = RomFolder { path: path.to_path_buf(), platform: platform.to_string(), ..Default::default() };
     let root = roots::configured("report", &folder);
     let (skip, extra) = (HashSet::new(), walk::ExtraExts::new());
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
-    w.out.into_iter().filter(|c| c.role.is_none()).map(|c| (c.rom, c.probe.serial)).collect()
+    let mut update = None;
+    for c in w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)) {
+        let archive = c.platform.id == "sony_vita" && !c.folder_game;
+        let probe = match c.probe.serial {
+            None if archive => identify::vita_archive_probe(&c.rom).unwrap_or(c.probe),
+            _ => c.probe,
+        };
+        let e = EmuRef {
+            platform: c.platform.id.to_string(),
+            rom: c.rom,
+            serial: probe.serial,
+            category: probe.category,
+            ..Default::default()
+        };
+        if archive && e.category.as_deref() == Some("gp") {
+            if !named_as_patch(&e.rom) {
+                update.get_or_insert(e);
+            }
+            continue;
+        }
+        return Some(e);
+    }
+    update
 }
 
 /// The ROM folders the last scans remembered (`<data_dir>/emulation/roots.json`): (id, path,
@@ -205,6 +234,7 @@ fn scan_roots(
         }
     }
     let cands = same_file_once(cands, roots);
+    let cands = installed_vita_copies(cands);
     let cands = attach_addons(cands);
     let cands = dedupe(cands);
     let media = roots::esde_media_dir(&ctx.home);
@@ -213,7 +243,11 @@ fn scan_roots(
     for c in cands {
         per_root[c.root] += 1;
         let root = &roots[c.root];
-        games.push(build(reg, root, c, media.as_deref()));
+        let absorbs: Vec<(Source, String)> =
+            c.copies.iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
+        let (mut g, region) = build(reg, root, c, media.as_deref());
+        g.absorbs = absorbs;
+        games.push((g, region));
     }
     // Two games with the same name on one console keep their region in the name.
     let mut count: HashMap<(String, String), usize> = HashMap::new();
@@ -260,14 +294,19 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
             }
         });
         match base {
+            // An older scan may have listed the add-on as a game of its own (a PS Vita update or
+            // DLC archive, before its param.sfo was read): that entry hands over to its game.
             Some(g) => {
                 g.files.push(a.rom.clone());
                 g.files.extend(a.files);
+                g.copies.push((a.root, a.rom));
+                g.copies.extend(a.copies);
             }
-            // A PS4 game with its update merged in (the usual way PS4 dumps are kept) carries the
-            // update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
-            None if merged_ps4_game(&a) => {
-                log::info!("emulation: {} is a PS4 game with its update merged in", a.rom.display());
+            // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
+            // and how a Vita game folder is copied out of a Vita with its update installed)
+            // carries the update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
+            None if merged_game(&a) => {
+                log::info!("emulation: {} is a {} game with its update merged in", a.rom.display(), a.platform.name);
                 let mut g = a;
                 g.role = None;
                 g.probe.role = None;
@@ -279,18 +318,84 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     games
 }
 
-/// A PS4 folder marked as an update ("gp") that is a whole game: its eboot.bin and game data
-/// (not a lone patch folder whose name says so: "CUSA00900-UPDATE", "CUSA03173 Update",
-/// "CUSA03173-UPDATE-1.09", "Game [Patch]"). The word anywhere in the name, not only as an
-/// "-update" ending; a name that also says "merged" is the merged game.
-fn merged_ps4_game(a: &Candidate) -> bool {
-    if a.platform.id != "sony_playstation4" || a.role != Some(Role::Update) || !a.folder_game {
+/// A PS4 or PS Vita folder marked as an update ("gp") that is a whole game: its eboot.bin and
+/// game data (not a lone patch folder whose name says so: "CUSA00900-UPDATE", "CUSA03173 Update",
+/// "CUSA03173-UPDATE-1.09", "Game [Patch]"; the walker never enters a Vita's `ux0/patch`, where
+/// patches are named by title id only). The word anywhere in the name, not only as an "-update"
+/// ending; a name that also says "merged" is the merged game. A PS Vita .vpk / .zip marked as an
+/// update counts too: with no game of its own it may well be the game.
+fn merged_game(a: &Candidate) -> bool {
+    let vita_archive = a.platform.id == "sony_vita" && a.probe.category.as_deref() == Some("gp");
+    if !matches!(a.platform.id, "sony_playstation4" | "sony_vita")
+        || a.role != Some(Role::Update)
+        || !(a.folder_game || vita_archive)
+    {
         return false;
     }
-    let name = a.rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    !named_as_patch(&a.rom)
+}
+
+/// Its name says it is an update or patch alone ("CUSA03173 Update", "Game [Patch]"), not a game
+/// with its update merged in ("Game (Update merged)").
+fn named_as_patch(rom: &Path) -> bool {
+    let name = rom.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    has(&["merged"]) || !has(&["update", "upd", "patch"])
+    !has(&["merged"]) && has(&["update", "upd", "patch"])
+}
+
+/// A PS Vita game Vita3K has installed (ux0/app/<TITLE_ID>) is listed once: its copies elsewhere
+/// with the same title id (its folder or .vpk / .zip in a ROM folder, a folder with its update
+/// merged in) are kept with it as other files, and the library entries an older scan made for
+/// them hand over to it. Play then starts the installed copy (`-r <TITLE_ID>`) instead of having
+/// Vita3K install an archive again each time, or saying a folder copy isn't installed. Two
+/// installed copies (two Vita3K installs, each with its own saves) stay two games.
+fn installed_vita_copies(cands: Vec<Candidate>) -> Vec<Candidate> {
+    let installed = |c: &Candidate| c.folder_game && c.role.is_none() && walk::in_vita_app_dir(&c.rom);
+    let title_id = |c: &Candidate| {
+        let id = c.probe.serial.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        (c.platform.id == "sony_vita").then(|| id.to_ascii_uppercase())
+    };
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    for (i, c) in cands.iter().enumerate() {
+        if installed(c)
+            && let Some(id) = title_id(c)
+        {
+            by_id.entry(id).or_insert(i);
+        }
+    }
+    if by_id.is_empty() {
+        return cands;
+    }
+    let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
+    // Index of each candidate in `out` (copies are folded away).
+    let mut at: Vec<Option<usize>> = vec![None; cands.len()];
+    let mut later: Vec<(usize, Candidate)> = vec![];
+    for (i, c) in cands.into_iter().enumerate() {
+        let copy_of = title_id(&c)
+            .filter(|_| !installed(&c) && (c.role.is_none() || merged_game(&c)))
+            .and_then(|id| by_id.get(&id).copied());
+        match copy_of {
+            Some(to) => later.push((to, c)),
+            None => {
+                at[i] = Some(out.len());
+                out.push(c);
+            }
+        }
+    }
+    for (to, c) in later {
+        let Some(j) = at[to] else {
+            out.push(c);
+            continue;
+        };
+        let g = &mut out[j];
+        log::info!("emulation: {} is a copy of {}, which Vita3K has installed", c.rom.display(), g.rom.display());
+        g.files.push(c.rom.clone());
+        g.files.extend(c.files);
+        g.copies.push((c.root, c.rom));
+        g.copies.extend(c.copies);
+    }
+    out
 }
 
 /// One ROM reached through two roots (a folder and a link to it, or a Flatpak's document-portal
@@ -345,16 +450,37 @@ fn crc_agrees(a: &Candidate, b: &Candidate) -> bool {
     }
 }
 
-/// The same ROM twice on one console (same CRC): one game, the other copy kept as an alternate.
+/// What tells two copies of one ROM file apart from other files.
+#[derive(PartialEq, Eq, Hash)]
+enum SameFile {
+    /// Its CRC, on one console.
+    Crc(&'static str, u32),
+    /// A PS Vita archive, which isn't hashed: its title id, category and size.
+    VitaArchive(String, Option<String>, u64),
+}
+
+fn same_file_key(c: &Candidate) -> Option<SameFile> {
+    if c.folder_game {
+        return None;
+    }
+    if let Some(crc) = c.probe.crc {
+        return Some(SameFile::Crc(c.platform.id, crc));
+    }
+    let id = c.probe.serial.clone().filter(|_| c.platform.id == "sony_vita" && c.probe.category.is_some())?;
+    Some(SameFile::VitaArchive(id, c.probe.category.clone(), c.size?))
+}
+
+/// The same ROM twice on one console (same CRC, or for a PS Vita archive the same title id,
+/// category and size): one game, the other copy kept as an alternate.
 fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
-    let mut by_crc: HashMap<(&'static str, u32), usize> = HashMap::new();
+    let mut seen: HashMap<SameFile, usize> = HashMap::new();
     for c in cands {
-        let Some(crc) = c.probe.crc.filter(|_| !c.folder_game) else {
+        let Some(key) = same_file_key(&c) else {
             out.push(c);
             continue;
         };
-        match by_crc.get(&(c.platform.id, crc)) {
+        match seen.get(&key) {
             Some(&i) => {
                 let better = |x: &Candidate| (x.nested, !names::has_region_tag(&x.name_src));
                 if better(&c) < better(&out[i]) {
@@ -365,7 +491,7 @@ fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
                 }
             }
             None => {
-                by_crc.insert((c.platform.id, crc), out.len());
+                seen.insert(key, out.len());
                 out.push(c);
             }
         }
@@ -375,6 +501,11 @@ fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
 
 fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned()
+}
+
+/// The library's id of the game started from `rom` in `root`.
+fn source_id(root: &roots::Root, rom: &Path) -> String {
+    format!("{}/{}", root.id, rel(&root.path, rom))
 }
 
 /// Box art next to the ROM (`<stem>.png`) or in ES-DE's downloaded media.
@@ -436,6 +567,9 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
                 {
                     t.clone()
                 }
+                // A ROM file named only by its serial or title id ("PCSG00291.vpk", "ULUS10041.pbp"):
+                // the title its own header gives.
+                (Some(t), false) if names::uninformative(&name_src) => t.clone(),
                 _ => from_file,
             };
             let region = names::region(&name_src).or_else(|| ident.region.clone());
@@ -454,6 +588,7 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
         crc: c.probe.crc.map(|v| format!("{v:08x}")),
         dat_name: ident.dat_name.clone(),
         region: region.clone(),
+        category: c.probe.category.clone(),
     };
     let chosen = registry::choose(reg, platform.id, &c.rom, None, None, root.folder.as_ref());
     let launch = chosen.as_ref().and_then(|(e, p)| {
@@ -461,9 +596,11 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
         emu.profile = p.id.clone();
         registry::build_spec(reg, e, p, &emu)
     });
-    // A Wii U folder Cemu can't open: listed, but Play explains instead of starting it.
-    let launch = if registry::unplayable_ref(&emu).is_some() { None } else { launch };
-    let mut g = ScannedGame::new(Source::Emulator, format!("{}/{}", root.id, rel(&root.path, &c.rom)), name);
+    // A Wii U folder Cemu can't open, a PS Vita folder Vita3K hasn't installed: listed, but Play
+    // explains instead of starting it.
+    let launch =
+        if registry::unplayable_for(reg, chosen.as_ref().map(|(x, _)| x), &emu).is_some() { None } else { launch };
+    let mut g = ScannedGame::new(Source::Emulator, source_id(root, &c.rom), name);
     g.installed = true;
     g.install_dir = if c.folder_game { Some(c.rom.clone()) } else { c.rom.parent().map(Path::to_path_buf) };
     g.size_bytes = if c.folder_game { None } else { c.size };
