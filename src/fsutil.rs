@@ -32,21 +32,64 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Make `path` readable by its owner only (0600) when it is a file of the user's own that others
 /// can read or write. Changing the mode needs no write access to the folder, so this works where
-/// nothing can be saved. A link is left alone (its target may be someone else's file), and so is
-/// a missing file.
+/// nothing can be saved. A link to such a file (dotfiles managers link settings files) makes the
+/// file it points to private; a link to anything else is left alone, and so is a missing file.
 pub fn make_private(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = match std::fs::symlink_metadata(path) {
+    let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    // SAFETY: getuid() takes nothing, touches no memory and can't fail.
-    let own = meta.uid() == unsafe { libc::getuid() };
-    if meta.is_file() && own && meta.mode() & 0o077 != 0 {
+    if meta.is_file() && meta.uid() == uid() && meta.mode() & 0o077 != 0 {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
+}
+
+fn uid() -> u32 {
+    // SAFETY: getuid() takes nothing, touches no memory and can't fail.
+    unsafe { libc::getuid() }
+}
+
+/// A settings file that may be a link, as dotfiles managers such as stow set them up.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Link {
+    /// Not a link, or nothing there yet.
+    None,
+    /// A link to a regular file of the user's own, in a folder they can write: written
+    /// through, so the link stays.
+    Own(PathBuf),
+    /// Any other link: to someone else's file, to something that isn't a regular file (or to
+    /// nothing), or into a folder the user can't write. Writing replaces the link with a file
+    /// of its own; the file it points to keeps what it holds.
+    Other(PathBuf),
+}
+
+/// What is at `path`, when it is a link.
+pub fn link_at(path: &Path) -> Link {
+    use std::os::unix::fs::MetadataExt;
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Link::None;
+    }
+    let Ok(target) = std::fs::canonicalize(path) else {
+        let to = std::fs::read_link(path).unwrap_or_default();
+        return Link::Other(path.parent().map(|dir| dir.join(&to)).unwrap_or(to));
+    };
+    let own_file = std::fs::metadata(&target).is_ok_and(|m| m.is_file() && m.uid() == uid());
+    if own_file && target.parent().is_some_and(dir_writable) { Link::Own(target) } else { Link::Other(target) }
+}
+
+/// [`write_atomic_private`] for a settings file that may be a link: a link to a file of the
+/// user's own is written through (the file it points to is replaced in its own folder, 0600)
+/// and stays a link; any other link is replaced like a file. Returns the file written.
+pub fn write_private_keeping_link(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let dest = match link_at(path) {
+        Link::Own(target) => target,
+        Link::None | Link::Other(_) => path.to_path_buf(),
+    };
+    write_atomic_private(&dest, bytes)?;
+    Ok(dest)
 }
 
 /// Whether this process may create and replace files in `dir`.
@@ -168,20 +211,74 @@ mod tests {
     }
 
     #[test]
-    fn a_users_own_file_is_made_private_and_a_link_is_left_alone() {
+    fn a_users_own_file_is_made_private_also_through_a_link() {
         use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
         std::fs::write(&file, "x").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        make_private(&file).unwrap();
+        assert_eq!(mode(&file), 0o600);
+        // A dotfiles manager's link: the file it points to is made private.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let link = dir.path().join("link.toml");
         std::os::unix::fs::symlink(&file, &link).unwrap();
         make_private(&link).unwrap();
-        assert_eq!(mode(&file), 0o664, "a link's target is left as it is");
-        make_private(&file).unwrap();
         assert_eq!(mode(&file), 0o600);
+        // A link to anything but a file is left alone.
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let to_folder = dir.path().join("folder.toml");
+        std::os::unix::fs::symlink(&folder, &to_folder).unwrap();
+        make_private(&to_folder).unwrap();
+        assert_eq!(mode(&folder), 0o755);
         make_private(&dir.path().join("missing")).unwrap();
+    }
+
+    #[test]
+    fn a_link_to_the_users_own_file_is_written_through() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let dots = dir.path().join("dotfiles");
+        let settings = dir.path().join("settings");
+        std::fs::create_dir_all(&dots).unwrap();
+        std::fs::create_dir_all(&settings).unwrap();
+        let target = dots.join("lodestar.toml");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = settings.join("config.toml");
+        std::os::unix::fs::symlink("../dotfiles/lodestar.toml", &link).unwrap();
+        assert_eq!(link_at(&link), Link::Own(target.canonicalize().unwrap()));
+        assert_eq!(write_private_keeping_link(&link, b"new").unwrap(), target.canonicalize().unwrap());
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(mode(&target), 0o600);
+        assert_eq!(entries(&dots), ["lodestar.toml"]);
+        // Not links.
+        assert_eq!(link_at(&target), Link::None);
+        assert_eq!(link_at(&settings.join("missing.toml")), Link::None);
+        // A link to a folder, and one to nothing, are someone else's business.
+        let to_folder = settings.join("folder.toml");
+        std::os::unix::fs::symlink(&dots, &to_folder).unwrap();
+        assert!(matches!(link_at(&to_folder), Link::Other(_)));
+        let dangling = settings.join("dangling.toml");
+        std::os::unix::fs::symlink(dots.join("gone.toml"), &dangling).unwrap();
+        assert_eq!(link_at(&dangling), Link::Other(dots.join("gone.toml")));
+        // A link into a folder the user can't write: written as a file of its own instead, and
+        // the file it points to is left as it was.
+        std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let other = link_at(&link);
+        let written = write_private_keeping_link(&link, b"newer");
+        std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(other, Link::Other(target.canonicalize().unwrap()));
+        assert_eq!(written.unwrap(), link);
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_file());
+        assert_eq!(std::fs::read(&link).unwrap(), b"newer");
+        assert_eq!(mode(&link), 0o600);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

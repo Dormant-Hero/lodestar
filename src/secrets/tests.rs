@@ -389,6 +389,66 @@ fn a_config_in_a_read_only_folder_is_made_private_at_start() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("TESTKEY-pass"), "nothing could move");
 }
 
+/// A dotfiles folder with config.toml and its copy (0644, keys in both), linked into the
+/// settings folder as stow does. The links stay, and the files they point to lose their keys
+/// and become private.
+#[test]
+fn a_linked_config_keeps_its_link_and_loses_its_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let dots = tmp.path().join("dotfiles").join("lodestar");
+    let (target, target_bak) = (dots.join("config.toml"), dots.join("config.toml.bak"));
+    crate::test_support::write_file(&target, OLD_CONFIG);
+    crate::test_support::write_file(&target_bak, format!("ui_scale = \"big\"\n{OLD_CONFIG}"));
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    std::fs::create_dir_all(&st.paths.config_dir).unwrap();
+    for (link, to) in [(&file, &target), (&bak, &target_bak)] {
+        std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(to, link).unwrap();
+    }
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    assert_eq!(KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap().len(), KNOWN.len());
+    for (link, to) in [(&file, &target), (&bak, &target_bak)] {
+        assert_eq!(std::fs::read_link(link).unwrap(), *to, "the link stays");
+        let text = std::fs::read_to_string(to).unwrap();
+        assert!(!text.contains("TESTKEY") && text.contains("ra_username"), "{text}");
+        assert_eq!(mode(to), 0o600);
+    }
+    assert!(!st.keys_place_text().0.contains("link"), "{}", st.keys_place_text().0);
+}
+
+/// A config.toml linked to a file Lodestar can't write through (its folder is read-only):
+/// Settings says so plainly, and Lodestar works on, saving a file of its own in its place.
+#[test]
+fn a_link_lodestar_cannot_keep_private_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let dots = tmp.path().join("dotfiles");
+    let target = dots.join("config.toml");
+    crate::test_support::write_file(&target, OLD_CONFIG);
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let file = st.paths.config_file();
+    std::fs::create_dir_all(&st.paths.config_dir).unwrap();
+    std::os::unix::fs::symlink(&target, &file).unwrap();
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    let moved = st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty());
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(moved);
+    let line = st.keys_place_text().0;
+    let said = format!("Your config.toml is a link to {}, which Lodestar can't make private", target.display());
+    assert!(line.contains(&said) && line.contains("remove them there by hand"), "{line}");
+    assert!(!line.contains("TESTKEY"), "{line}");
+    assert_eq!(KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap().len(), KNOWN.len());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(std::fs::symlink_metadata(&file).unwrap().is_file() && !text.contains("TESTKEY"), "{text}");
+    assert_eq!((mode(&file), mode(&target)), (0o600, 0o600), "the user's own file is made private all the same");
+}
+
 #[test]
 fn the_keys_file_is_private() {
     let dir = tempfile::tempdir().unwrap();

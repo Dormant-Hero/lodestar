@@ -841,7 +841,7 @@ impl Config {
             // Without the secrets: the copy stays when they have moved out of config.toml.
             let names: Vec<String> = crate::secrets::KNOWN.iter().map(|k| k.name.to_string()).collect();
             let kept = crate::secrets::strip_from_text(&text, &names);
-            if let Err(e) = crate::fsutil::write_atomic_private(&bak, kept.as_bytes()) {
+            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
         }
@@ -973,7 +973,8 @@ impl Config {
 
     /// Atomic save (write temp + fsync + rename), so a crash or full disk never leaves a
     /// truncated config behind. The file is private to the user (0600). Secrets aren't written,
-    /// except those not moved to the secrets store yet (`secrets_in_file`).
+    /// except those not moved to the secrets store yet (`secrets_in_file`). A config.toml that
+    /// is a link to a file of the user's own (dotfiles) is saved through the link.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         let now = crate::secrets::in_config(self);
         let unmoved: Vec<(&String, &String)> =
@@ -987,9 +988,9 @@ impl Config {
             }
             toml::to_string_pretty(&t)?
         };
-        crate::fsutil::write_atomic_private(path, text.as_bytes())?;
+        let written = crate::fsutil::write_private_keeping_link(path, text.as_bytes())?;
         // The rename itself reaches the disk only with the folder.
-        if let Some(dir) = path.parent()
+        if let Some(dir) = written.parent()
             && let Ok(d) = std::fs::File::open(dir)
         {
             let _ = d.sync_all();
