@@ -158,6 +158,18 @@ fn keys_are_stripped_from_any_shape_of_config_text() {
     // Add-on secrets by their names.
     let addon = "[addons.settings.foo]\ntoken = \"TESTKEY6\"\nregion = \"eu\"\n";
     assert_eq!(strip_from_text(addon, &["addon/foo/token".into()]), "[addons.settings.foo]\nregion = \"eu\"\n");
+    // An add-on id with dots is one quoted part, in a header or a dotted key.
+    let names = ["addon/com.example.meta/token".to_string()];
+    let quoted = "x = = 1\n[addons.settings.\"com.example.meta\"] # mine\ntoken = \"TESTKEY7\"\nregion = \"eu\"\n";
+    assert_eq!(
+        strip_from_text(quoted, &names),
+        "x = = 1\n[addons.settings.\"com.example.meta\"] # mine\nregion = \"eu\"\n"
+    );
+    let dotted = "x = = 1\n[addons]\nsettings.'com.example.meta'.token = \"TESTKEY8\"\n";
+    assert_eq!(strip_from_text(dotted, &names), "x = = 1\n[addons]\n");
+    // A dot or `=` inside quotes in some other key is part of its name.
+    let other = "x = = 1\n[romm]\n\"a.b=c\" = \"keep\"\n";
+    assert_eq!(strip_from_text(other, &["romm-token".into()]), other);
 }
 
 #[test]
@@ -415,29 +427,35 @@ fn an_old_backup_loses_every_key_at_start() {
 }
 
 /// An add-on's key in a config.toml that isn't valid TOML moves like any other, and neither
-/// config.toml nor the backup copy of the broken file keeps it.
+/// config.toml nor the backup copy of the broken file keeps it. An add-on id with dots in it is
+/// written as a quoted key (`[addons.settings."com.example.meta"]`) and is found the same way.
 #[test]
 fn addon_keys_in_a_config_that_is_not_valid_toml_move_and_leave_no_copy() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut st = crate::app::AppState::for_test(tmp.path());
-    install_addon_with_a_key(&mut st, "foo");
-    let file = st.paths.config_file();
-    crate::test_support::write_file(
-        &file,
-        "ui_scale = = 2\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\n[achievements]\nra_api_key = \"TESTKEY-ra\"\n",
-    );
-    st.config = Config::load(&file);
-    st.start_secrets(None, false);
-    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
-    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
-    assert_eq!(keys, map(&[("addon/foo/api_key", "TESTKEY-addon"), ("retroachievements-api-key", "TESTKEY-ra")]));
-    let bak = file.with_extension("toml.bak");
-    for f in [&file, &bak] {
-        let text = std::fs::read_to_string(f).unwrap();
-        assert!(!text.contains("TESTKEY"), "{}: {text}", f.display());
-        assert_eq!(mode(f), 0o600);
+    for (id, header) in [("foo", "foo"), ("com.example.meta", "\"com.example.meta\"")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        install_addon_with_a_key(&mut st, id);
+        let file = st.paths.config_file();
+        crate::test_support::write_file(
+            &file,
+            format!(
+                "ui_scale = = 2\n[addons.settings.{header}]\napi_key = \"TESTKEY-addon\"\n[achievements]\nra_api_key = \"TESTKEY-ra\"\n"
+            ),
+        );
+        st.config = Config::load(&file);
+        st.start_secrets(None, false);
+        assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+        let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+        let addon = addon_name(id, "api_key");
+        assert_eq!(keys, map(&[(addon.as_str(), "TESTKEY-addon"), ("retroachievements-api-key", "TESTKEY-ra")]));
+        let bak = file.with_extension("toml.bak");
+        for f in [&file, &bak] {
+            let text = std::fs::read_to_string(f).unwrap();
+            assert!(!text.contains("TESTKEY"), "{}: {text}", f.display());
+            assert_eq!(mode(f), 0o600);
+        }
+        assert!(std::fs::read_to_string(&bak).unwrap().contains("ui_scale = = 2"));
     }
-    assert!(std::fs::read_to_string(&bak).unwrap().contains("ui_scale = = 2"));
 }
 
 /// Two writers at once (the secrets thread and the quitting app) never lose each other's keys.

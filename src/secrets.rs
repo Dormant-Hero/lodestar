@@ -162,24 +162,32 @@ pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
     at.insert(last, toml::Value::String(value.to_string()));
 }
 
-/// Config `text` line by line, each with the full key it sets, if any ("achievements",
-/// "steam_web_api_key"). Works on text that isn't valid TOML too: a line belongs to the
+/// One line of config text, with the full key it sets, if any ("achievements",
+/// "steam_web_api_key"), and the text after that key's `=`.
+struct KeyLine<'a> {
+    line: &'a str,
+    key: Option<Vec<String>>,
+    value: &'a str,
+}
+
+/// Config `text` line by line. Works on text that isn't valid TOML too: a line belongs to the
 /// `[section]` above it.
-fn key_lines(text: &str) -> Vec<(&str, Option<Vec<String>>)> {
+fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
     let mut section: Vec<String> = vec![];
     let mut out = vec![];
     for line in text.split_inclusive('\n') {
         let t = line.trim();
         let mut key = None;
+        let mut value = "";
         if let Some(h) = t.strip_prefix('[') {
-            let h = h.trim_start_matches('[');
-            section = key_parts(h.split(']').next().unwrap_or(""));
-        } else if let Some((k, _)) = t.split_once('=')
-            && !t.starts_with('#')
+            section = key_parts(h.strip_prefix('[').unwrap_or(h), ']').0;
+        } else if !t.starts_with('#')
+            && let (k, Some(rest)) = key_parts(t, '=')
         {
-            key = Some(section.iter().cloned().chain(key_parts(k)).collect());
+            key = Some(section.iter().cloned().chain(k).collect());
+            value = rest;
         }
-        out.push((line, key));
+        out.push(KeyLine { line, key, value });
     }
     out
 }
@@ -189,7 +197,7 @@ fn secret_lines<'a>(text: &'a str, names: &'a [String]) -> Vec<(&'a str, Option<
     let paths: Vec<(&String, Vec<&str>)> = names.iter().filter_map(|n| Some((n, toml_path(n)?))).collect();
     key_lines(text)
         .into_iter()
-        .map(|(line, key)| {
+        .map(|KeyLine { line, key, .. }| {
             let at = |p: &Vec<&str>| {
                 key.as_ref().is_some_and(|k| p.len() == k.len() && p.iter().zip(k).all(|(a, b)| a == b))
             };
@@ -220,9 +228,9 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 /// is known only once the add-ons are (`AddonsConfig::split_secrets` at start), and until then
 /// saving writes them back like any add-on setting.
 pub fn recover_from_text(c: &mut Config, text: &str) {
-    for (line, key) in key_lines(text) {
+    for KeyLine { key, value, .. } in key_lines(text) {
         let Some(key) = key else { continue };
-        let Some(v) = line.split_once('=').and_then(|(_, value)| string_value(value)) else { continue };
+        let Some(v) = string_value(value) else { continue };
         if let Some(k) = KNOWN.iter().find(|k| k.path.iter().eq(key.iter())) {
             if crate::config::secret((k.get)(c)).is_none() {
                 *(k.slot)(c) = Some(v.clone());
@@ -244,9 +252,35 @@ fn string_value(value: &str) -> Option<String> {
     t.get("v").and_then(toml::Value::as_str).filter(|v| set(v)).map(str::to_string)
 }
 
-/// "a. \"b\" .c" → ["a", "b", "c"].
-fn key_parts(k: &str) -> Vec<String> {
-    k.split('.').map(|p| p.trim().trim_matches('"').trim_matches('\'').to_string()).collect()
+/// The parts of the TOML key at the start of `k`, up to `end` (`=` after a key, `]` after a
+/// table header), and the text after `end` if it was found: `a. "b.c" .d = 1` → ["a", "b.c",
+/// "d"] and " 1". Dots and `end` inside quotes are part of the name (an add-on id has dots).
+fn key_parts(k: &str, end: char) -> (Vec<String>, Option<&str>) {
+    let mut parts = vec![];
+    let mut part = String::new();
+    let mut quote = None;
+    let mut chars = k.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some('"'), '\\') => match chars.next() {
+                Some((_, e @ ('"' | '\\'))) => part.push(e),
+                Some((_, e)) => part.extend(['\\', e]),
+                None => part.push(c),
+            },
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => part.push(c),
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '.') => parts.push(std::mem::take(&mut part)),
+            (None, _) if c == end => {
+                parts.push(part);
+                return (parts, Some(&k[i + c.len_utf8()..]));
+            }
+            (None, _) if c.is_whitespace() => {}
+            (None, _) => part.push(c),
+        }
+    }
+    parts.push(part);
+    (parts, None)
 }
 
 /// Remove `name` from a config table; true when it was there.
