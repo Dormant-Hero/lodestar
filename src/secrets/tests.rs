@@ -305,6 +305,12 @@ fn a_key_that_cannot_be_read_is_left_out_of_the_copy_and_said() {
             "x = = 1\nachievements = {\n  show = true,\n}\n",
             "retroachievements-api-key",
         ),
+        // Two settings on a line of one, which can't be read.
+        (
+            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-broken\" x,\n}\n",
+            "x = = 1\nromm = {\n}\n",
+            "romm-password",
+        ),
         // The first line of one that can't be read, naming a key.
         (
             "x = = 1\nmetadata = { steamgriddb_key = \"TESTKEY-first\" x,\n  steam_store = true,\n}\n",
@@ -415,6 +421,139 @@ fn a_key_after_a_string_left_open_counts_when_another_string_follows() {
         recover_from_text(&mut c, &text);
         assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-open")]), "{text}");
     }
+}
+
+/// Several settings on one line of an inline table over several lines (TOML 1.1), in a
+/// config.toml that isn't valid TOML: every key on the line counts, also after a value that
+/// closes on it (an array, a string, a table) and on the line that closes the table. The copy
+/// keeps the other settings and none of the keys, and loading it finds the key.
+#[test]
+fn keys_beside_other_settings_on_a_line_of_a_broken_config_are_taken_out() {
+    let names: Vec<String> =
+        KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/com.example.meta/api_key".into()]).collect();
+    let cases = [
+        (
+            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-on\",\n}\n",
+            "x = = 1\nromm = {\n  url = \"u\",\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nromm = {\n  password = \"TESTKEY-on\", url = \"u\",\n}\n",
+            "x = = 1\nromm = {\n  url = \"u\",\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nmetadata = {\n  wikipedia = true, steamgriddb_key = \"TESTKEY-on\"\n}\n",
+            "x = = 1\nmetadata = {\n  wikipedia = true\n}\n",
+            ("steamgriddb-key", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nachievements = {\n  show = true, steam_web_api_key = \"TESTKEY-on\", # mine\n}\n",
+            "x = = 1\nachievements = {\n  show = true, # mine\n}\n",
+            ("steam-web-api-key", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\naddons.settings.\"com.example.meta\" = {\n  region = \"eu\", api_key = \"TESTKEY-on\",\n}\n",
+            "x = = 1\naddons.settings.\"com.example.meta\" = {\n  region = \"eu\",\n}\n",
+            ("", ""),
+        ),
+        // Tables side by side, one holding the key.
+        (
+            "x = = 1\naddons = { settings = {\n  bar = { region = \"eu\" }, \"com.example.meta\" = { api_key = \"TESTKEY-on\" },\n} }\n",
+            "x = = 1\naddons = { settings = {\n  bar = { region = \"eu\" }, \"com.example.meta\" = {},\n} }\n",
+            ("", ""),
+        ),
+        // After an array, a string and a table that close on the line.
+        (
+            "x = = 1\nromm = {\n  tags = [\"a\",\n    \"b\"], password = \"TESTKEY-on\",\n}\n",
+            "x = = 1\nromm = {\n  tags = [\"a\", \"b\"],\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nromm = {\n  note = \"\"\"\nx\"\"\", password = \"TESTKEY-on\",\n}\n",
+            "x = = 1\nromm = {\n  note = \"x\",\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nromm = {\n  sub = { a = 1,\n  b = 2 }, password = \"TESTKEY-on\",\n}\n",
+            "x = = 1\nromm = {\n  sub = { a = 1,\n  b = 2 },\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nromm = {\n  sub = {\n    a = 1,\n  }, password = \"TESTKEY-on\",\n}\n",
+            "x = = 1\nromm = {\n  sub = {\n    a = 1,\n  },\n}\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        // On the line that closes the table.
+        (
+            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-on\" }\n",
+            "x = = 1\nromm = {\n  url = \"u\" }\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+        (
+            "x = = 1\nromm = {\n  token = \"TESTKEY-on\", password = \"TESTKEY-on\" }\nshow = 1\n",
+            "x = = 1\nromm = {\n  }\nshow = 1\n",
+            ("romm-password", "TESTKEY-on"),
+        ),
+    ];
+    for (text, want, (name, value)) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        if name.is_empty() {
+            assert_eq!(c.addons.settings["com.example.meta"]["api_key"], "TESTKEY-on");
+        } else {
+            assert_eq!(in_config(&c).get(name).map(String::as_str), Some(value), "{text}");
+        }
+    }
+    // A table above that was never closed: the keys count under their section, so they move
+    // too (TOML would put them in that table, where they are no setting of Lodestar's).
+    for text in [
+        "x = = 1\nother = {\n  a = 1,\nromm.password = \"TESTKEY-on\"\n",
+        "x = = 1\nother = {\n  a = 1,\nromm.url = \"u\", romm.password = \"TESTKEY-on\"\n",
+    ] {
+        assert!(!strip_from_text(text, &names).contains("TESTKEY"), "{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-on")]), "{text}");
+    }
+}
+
+/// The same through a start: the keys move into the keys file, and neither config.toml nor
+/// its copy keeps them.
+#[test]
+fn keys_beside_other_settings_on_a_line_of_a_broken_config_move_and_leave_no_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\n\
+         romm = {\n  url = \"u\", password = \"TESTKEY-pass\",\n}\n\
+         achievements = {\n  show = true,\n  ra_username = \"p\", steam_web_api_key = \"TESTKEY-steam\" }\n\
+         addons = { settings = {\n  bar = { api_key = \"keep\" }, foo = { api_key = \"TESTKEY-addon\" },\n} }\n",
+    );
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(
+        keys,
+        map(&[
+            ("addon/foo/api_key", "TESTKEY-addon"),
+            ("romm-password", "TESTKEY-pass"),
+            ("steam-web-api-key", "TESTKEY-steam"),
+        ])
+    );
+    let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
+    assert!(!bak.contains("TESTKEY"), "{bak}");
+    assert!(bak.contains("ui_scale = = 2") && bak.contains("  url = \"u\",\n}"), "{bak}");
+    assert!(
+        bak.contains("ra_username = \"p\" }") && bak.contains("  bar = { api_key = \"keep\" }, foo = {},\n"),
+        "{bak}"
+    );
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
 }
 
 /// The same shapes through a start: keys over several lines move into the keys file, and
