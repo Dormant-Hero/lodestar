@@ -2,32 +2,75 @@
 
 ## 0.18.5 — 1 December 2026
 
+### PS Vita
+- **PS Vita games with their update applied are listed again.** A PS Vita game whose update is installed, or a copy
+  of it with the update merged in, carries the update's details, so Lodestar took it for an update without its game
+  and left it out, both in Vita3K's installed games and in a ROM folder. Such games are listed again and start in
+  Vita3K.
+- **One entry for a game that is in Vita3K and in a ROM folder.** A game Vita3K has installed that you also keep in a
+  ROM folder (as a folder, a .vpk or a .zip) is listed once, and Play starts the game Vita3K has installed. If an
+  earlier version listed the copy as a game of its own, its play time is added to the game's, and its favourite,
+  tags and collections are kept. This works even when Lodestar doesn't scan Vita3K's own folder.
+- **A .vpk or .zip of a game Vita3K has installed starts it straight away.** Vita3K installs an archive again every
+  time it is given one, so Lodestar now starts the installed game by its title id instead.
+- Update and DLC archives (.vpk or .zip) are listed with their game instead of as games of their own. An archive
+  named only by its title id ("PCSG00291.vpk", say) shows the title stored in the game.
+- Vita3K takes an archive or a game folder holding the game with its update merged in for an update, and installs
+  it only over the game itself. For such a copy Play now says what to do instead: copy the folder as it is, or
+  unpack the archive, into Vita3K's ux0/app folder (Play names the folder), or install the game in Vita3K first and
+  the update over it, then rescan the library.
+- For a PS Vita game folder Vita3K hasn't installed, Play says to install the game in Vita3K and rescan the
+  library, and how Lodestar then finds it: by itself, through the ux0/app folder you added to your ROM folders, or
+  once you switch on the setting it names.
+
 ### Controller mode
 - **Every achievement of a game.** Open the list from the game's menu (Achievements), or move right past Options on
   the game page and press A. LB and RB show all, unlocked or locked achievements, Y sorts them by unlock date, rarity
   or name, and LT and RT move a page at a time. Press A on a hidden Steam achievement to see what it is; it is hidden
   again when you close the list.
 
+### Sidebar
+- **Choose what the desktop sidebar shows.** Settings → Appearance has a new Sidebar block with a tick-box for each
+  Library entry (Installed, Favourites, Recently played and the others) and for each section below them
+  (Collections, Sources, Platforms, Tags, Genres and the rest). You can also right-click a section's header and
+  choose Hide this section, or right-click a Library entry and choose Hide from the sidebar. A section header's menu
+  also has Sidebar sections…, which opens the block. Only the sidebar changes: no game is hidden by it, and All
+  games is always there. Hiding a section or an entry also lets go of anything picked in it, so it no longer
+  narrows the list.
+
 ### Themes
 - **Each theme list shows the themes made for its mode.** The desktop theme pickers and Add-ons → Desktop themes now
   list only desktop themes, and the controller theme pickers and Add-ons → Controller themes only controller themes.
   Themes made for both, such as Lodestar and the themes you make in the theme creator, appear in both. The theme you
-  use stays chosen, even if it was made for the other mode, until you pick another.
+  use stays chosen, even if it was made for the other mode, until you pick another. While the theme lists can't be
+  fetched, Add-ons → Browse → Installed also lists a theme made for both modes under Desktop and under Controller.
+- A theme you chose that is saved under an older name of the theme, or with other capital letters, shows as chosen
+  and "In use" everywhere, and its Theme options and Remove in Add-ons work. A chosen theme that can't be loaded
+  shows Lodestar, which is drawn in its place, as chosen. Nothing in your settings is changed.
 
 ### Emulation
 - **"Choose when playing" offers only what can start the game.** When an emulator action asks which profile to use,
   it lists only the profiles that can start that game, and with a choice of ROMs each ROM gets the profiles that
   start it. A PS Vita game installed in Vita3K now just starts.
-- For a PS Vita game folder Vita3K hasn't installed, Play now says to install the game in Vita3K and rescan the
-  library: Lodestar finds Vita3K's installed games by itself. If finding them is switched off, it says which setting
-  to switch on.
 - An emulator's own games folder that you switch off in Settings → Emulation keeps its name there ("RPCS3's
   installed games", say), also after a restart.
 - An emulator installed as a plain program, shadPS4's Qt launcher included, now uses its usual folders even when a
   leftover "<name>.home" folder sits beside it. An AppImage still uses its own home folder, also when it is found in
-  PATH or picked under a name without .AppImage.
+  PATH, picked under a name without .AppImage or kept as "Vita3K" in a folder of the same name. RetroArch's settings
+  and cores and DuckStation's settings now come from that home folder too, and a game installed into it starts with
+  that copy of the emulator.
 - When Lodestar couldn't tell in time whether a shadPS4 AppImage is the Qt launcher (on a busy disk, say), it now
   looks again the next time it starts, instead of taking it for the emulator until the file changes.
+
+### Game actions
+- **"Open a file" runs a program.** An "Open a file" action that points at a program, such as a game's AppImage, a
+  Linux program or a script allowed to run, now runs it in its own folder with the game's launch options and game
+  options, instead of handing it to the desktop, which on KDE refused to start it. A Windows .exe, .bat or .msi
+  runs through Proton when a Wine prefix or Proton build is known for the game, and otherwise opens with the
+  desktop's usual app as before. The same goes for a Link / URI action, or a game's own link, that points at a file
+  on this computer. Documents and folders still open with their usual app.
+- Edit → Actions says when such an action runs a program, and for a program that isn't allowed to run yet it offers
+  Allow it to run.
 
 ### Fixes
 - **Closing a game from Lodestar lets it save.** Lodestar asked the game and everything that started it to quit at

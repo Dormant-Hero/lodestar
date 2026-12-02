@@ -82,9 +82,12 @@
   <releases>
     <release version="0.18.5" date="2026-12-01" type="stable">
       <description>
+        <p>PS Vita games with their update applied are listed again, a game both installed in Vita3K and kept in a
+          ROM folder is listed once, and a game Vita3K has installed starts without being installed again.</p>
         <p>Controller mode lists every achievement of a game, with filters, sorting and hidden ones shown on
-          request. Each theme list shows the themes made for its mode. Closing a game from Lodestar lets it save
-          first, and "Choose when playing" offers only the profiles that can start the game.</p>
+          request. You can choose what the desktop sidebar shows, an "Open a file" action that points at a program
+          runs it, and each theme list shows the themes made for its mode. Closing a game from Lodestar lets it
+          save first, and "Choose when playing" offers only the profiles that can start the game.</p>
       </description>
     </release>
     <release version="0.18.4" date="2026-11-30" type="stable">
