@@ -206,7 +206,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         marks: None,
         problems: &[],
         flash: d.insp.flash.as_ref(),
-        reveal: d.insp.reveal.as_deref(),
+        reveal: d.insp.reveal_now(ui.ctx()),
         revealed: false,
         reset: None,
         jump: None,

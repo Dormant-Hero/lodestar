@@ -642,7 +642,7 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
         marks: Some(layers::Marks { tables: &tables, editing: layers::Source::of(&d.layer), console }),
         problems,
         flash: d.insp.flash.as_ref(),
-        reveal: d.insp.reveal.as_deref(),
+        reveal: d.insp.reveal_now(ui.ctx()),
         revealed: false,
         reset: None,
         jump: None,

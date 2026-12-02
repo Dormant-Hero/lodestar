@@ -701,3 +701,22 @@ fn a_click_straight_after_show_lands_on_the_row_it_scrolled_to() {
     });
     assert_eq!(from_foot, toml::Value::Float(0.5), "the panel foot's Show");
 }
+
+#[test]
+fn the_settings_hold_still_under_a_press_and_jump_to_a_row_after_it() {
+    let mut frames = Frames::new();
+    let mut d = creator(UNREADABLE, Layer::Base);
+    let before = frames.frame(&mut d, vec![]);
+    let style = painted(&before, "▾ 7 of 10 set", None);
+    d.insp.reveal = Some("opacity".into());
+    let [press, release] = click_at(style);
+    let held = frames.frame(&mut d, press);
+    assert_eq!(painted(&held, "▾ 7 of 10 set", None), style, "nothing moves under the press");
+    frames.frame(&mut d, release);
+    let after = (0..2).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    let opacity = painted(&after, "Opacity", None);
+    assert!(opacity.y < 280.0, "then it shows the row, at {opacity:?}");
+    frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 200.0), 4000.0));
+    let top = frames.frame(&mut d, vec![]);
+    assert!(top.iter().any(|(t, _)| t == "▸ 7 of 10 set"), "the click closed the group drawn under it");
+}

@@ -327,6 +327,12 @@ struct Key {
 }
 
 impl Memory {
+    /// The row to scroll to in this frame: none while a mouse button is held, so the settings
+    /// never move under a press and a click lands on what was drawn under the pointer.
+    pub fn reveal_now(&self, ctx: &egui::Context) -> Option<&str> {
+        self.reveal.as_deref().filter(|_| !ctx.input(|i| i.pointer.any_down()))
+    }
+
     /// The theme file as a table, every key written, made again only when the theme changed.
     pub fn file_table(&mut self, doc: &Doc) -> Arc<Table> {
         let key = (doc.serial, doc.rev);
