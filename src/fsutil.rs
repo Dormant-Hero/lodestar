@@ -92,6 +92,13 @@ pub fn write_private_keeping_link(path: &Path, bytes: &[u8]) -> std::io::Result<
     Ok(dest)
 }
 
+/// `path` is a file with more than one name (hard links): replacing it under one name leaves
+/// what it held under the others.
+pub fn has_other_names(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.nlink() > 1)
+}
+
 /// Whether this process may create and replace files in `dir`.
 pub fn dir_writable(dir: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;

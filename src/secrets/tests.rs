@@ -562,6 +562,28 @@ fn a_link_lodestar_cannot_save_to_is_not_said_without_keys() {
     assert_eq!(std::fs::read_link(&file).unwrap(), target, "nothing saved, so the link stays");
 }
 
+/// A config.toml that is also saved under another name (a hard link from a dotfiles folder):
+/// saving gives config.toml a file of its own and the keys move, but the other name keeps the
+/// old file, so Settings says where the keys still are.
+#[test]
+fn a_config_with_a_second_name_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let other = tmp.path().join("dotfiles").join("lodestar.toml");
+    crate::test_support::write_file(&other, OLD_CONFIG);
+    let file = st.paths.config_file();
+    std::fs::create_dir_all(&st.paths.config_dir).unwrap();
+    std::fs::hard_link(&other, &file).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let line = st.keys_place_text().0;
+    assert!(line.contains("Your config.toml is also saved under another name (a hard link)"), "{line}");
+    assert!(line.contains("remove them there by hand") && !line.contains("TESTKEY"), "{line}");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
+    assert_eq!(mode(&other), 0o600, "the other name's file is private all the same");
+}
+
 #[test]
 fn the_keys_file_is_private() {
     let dir = tempfile::tempdir().unwrap();

@@ -341,10 +341,11 @@ fn scrub_backup(config: &Path, names: &[String]) {
     }
 }
 
-/// config.toml and its copy when they are links (dotfiles). A link to a file of the user's own
-/// is saved through, and its folder cleared of what a crash left there. When one that holds
-/// keys (`names`) is any other link, the keys stay in the file it leads to, since saving gives
-/// Lodestar a file of its own: said in plain words, so the user can remove them there.
+/// config.toml and its copy when they are links (dotfiles) or have another name (hard links).
+/// A link to a file of the user's own is saved through, and its folder cleared of what a crash
+/// left there. When one that holds keys (`names`) is any other link, or has another name, the
+/// keys stay in the file that link or name leads to, since saving gives Lodestar a file of its
+/// own: said in plain words, so the user can remove them there.
 fn settings_links(config: &Path, names: &[String]) -> Vec<String> {
     use crate::fsutil::Link;
     let mut said = vec![];
@@ -370,13 +371,22 @@ fn settings_links(config: &Path, names: &[String]) -> Vec<String> {
                      {name} of its own in place of the link",
                     target.display()
                 ));
+                continue;
             }
             Link::Other(target) => {
                 log::info!(
                     "{name} is a link to {}, which Lodestar can't save to: a save replaces the link",
                     target.display()
                 );
+                continue;
             }
+        }
+        if crate::fsutil::has_other_names(&file) && holds_keys() {
+            log::warn!("{name} has another name (a hard link); its keys stay under that name");
+            said.push(format!(
+                "Your {name} is also saved under another name (a hard link). Keys saved in it before stay in \
+                 the file under that other name, so remove them there by hand"
+            ));
         }
     }
     said
