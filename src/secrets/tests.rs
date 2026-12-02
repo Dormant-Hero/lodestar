@@ -1426,3 +1426,146 @@ fn keys_a_broken_config_lost_are_asked_for_in_settings() {
     st.config.addons.secrets.entry("foo".into()).or_default().insert("api_key".into(), "typed".into());
     assert_eq!(lost(&st), None);
 }
+
+/// A small random number source with a fixed start, so a failing case comes back.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// Where a planted secret goes, and its setting's name: Lodestar's own keys, add-ons' secret
+/// settings (`bar`'s isn't named like one), and anything named like a credential elsewhere.
+const PLANTED: &[(&str, &[&str])] = &[
+    ("metadata", &["steamgriddb_key", "igdb_client_id", "igdb_client_secret", "thegamesdb_key"]),
+    ("achievements", &["steam_web_api_key", "ra_api_key"]),
+    ("romm", &["token", "username", "password"]),
+    ("addons.settings.foo", &["api_key"]),
+    ("addons.settings.\"com.x\"", &["api_key"]),
+    ("addons.settings.bar", &["pin"]),
+    ("desktop", &["token", "api_token", "apiKey", "PASSWORD", "client_secret", "passwd", "credentials", "Auth"]),
+    ("auth", &["user", "steam"]),
+];
+
+/// The add-ons' secret settings among them.
+const PLANTED_ADDONS: &[(&str, &str)] = &[("foo", "api_key"), ("com.x", "api_key"), ("bar", "pin")];
+
+/// A random config.toml that isn't valid TOML, with `value` planted as a secret in a random
+/// shape among ordinary settings and broken lines, and random line ends.
+fn broken_config(r: &mut Rng, value: &str) -> String {
+    let (table, keys) = r.pick(PLANTED);
+    let key = r.pick(keys);
+    let key = match r.below(6) {
+        0 => format!("\"{key}\""),
+        1 => format!("'{key}'"),
+        // An escape for its first letter.
+        2 => format!("\"\\u{:04x}{}\"", key.as_bytes()[0], &key[1..]),
+        _ => key.to_string(),
+    };
+    let sep = r.pick(&[" = ", "=", "\t=\t", ": ", " ", " := ", " == ", " =\n"]);
+    let v = match r.below(11) {
+        0 => format!("'{value}'"),
+        1 => format!("\"\"\"{value}\"\"\""),
+        2 => format!("\"\"\"\n{value}\n\"\"\""),
+        3 => format!("'''\n{value}'''"),
+        4 => format!("\"{value}"),
+        5 => value.to_string(),
+        6 => format!("[ \"{value}\" ]"),
+        7 => format!("[\n  \"{value}\",\n]"),
+        8 => format!("\"\"\"\n{value}"),
+        _ => format!("\"{value}\""),
+    };
+    let comment = r.pick(&["", "", " # mine", " # a } ] {"]);
+    let set = format!("{key}{sep}{v}{comment}");
+    let planted = match r.below(7) {
+        0 => format!("{table}.{set}"),
+        1 => format!("{table} = {{ url = \"u\", {set} }}"),
+        2 => format!("{table} = {{\n  url = \"u\",\n  {set},\n}}"),
+        3 => format!("{table} = {{\n  url = \"u\", {set},\n}}"),
+        4 => format!("{table} = {{\n  url = \"u\"\n  , {set}\n}}"),
+        5 => format!("[{table}] {set}"),
+        _ => format!("[{table}]\nurl = \"u\"\n{set}"),
+    };
+    let ordinary: &[&str] = &[
+        "[desktop]\nui_scale = 1.25",
+        "[metadata]\nwikipedia = true",
+        "[romm]\nurl = \"http://r\"",
+        "last = \"The Secret of Monkey Island\"",
+        "tags = [\n  \"a\",\n  [1],\n]",
+        "note = \"\"\"\nline\n\"\"\"",
+        "[game_options.\"Keyforge: Tokens of Power\"]\nlaunch = \"x\"",
+        "keys_in_keyring = [\"romm-token\"]",
+    ];
+    let broken: &[&str] =
+        &["x = = 1", "[unclosed", "y = \"open", "}", "{", ",", "= 3", "z = \"\"\"never closed", "list = [1, 2"];
+    let mut parts = vec![planted, r.pick(broken).to_string()];
+    for _ in 0..r.below(5) {
+        parts.push(r.pick(ordinary).to_string());
+    }
+    for _ in 0..r.below(3) {
+        parts.push(r.pick(broken).to_string());
+    }
+    // Shuffled, so the secret sits anywhere.
+    for i in (1..parts.len()).rev() {
+        let j = r.below(i + 1);
+        parts.swap(i, j);
+    }
+    let end = r.pick(&["\n", "\r\n", "\r"]);
+    let bom = if r.below(8) == 0 { "\u{feff}" } else { "" };
+    let text = format!("{bom}{}{end}", parts.join("\n"));
+    let mut text = if end == "\n" { text } else { text.replace('\n', end) };
+    if toml::from_str::<toml::Table>(&text).is_ok() {
+        text.push_str("x = = 1\n");
+    }
+    text
+}
+
+/// Random broken config.toml files with a secret planted in random shapes: the value never
+/// stays in the copy, never reaches config.toml (once the keys that could be read have moved)
+/// and never reaches the log, and cleaning the copy again changes nothing.
+#[test]
+fn no_broken_config_ever_leaves_a_key_behind() {
+    secrets_log();
+    let names: Vec<String> = KNOWN
+        .iter()
+        .map(|k| k.name.to_string())
+        .chain(PLANTED_ADDONS.iter().map(|(id, key)| addon_name(id, key)))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let bak = dir.path().join("config.toml.bak");
+    let mut r = Rng(0x5eed_1e55_0fc0_ffee);
+    let mut seen = secrets_log().lock().len();
+    for n in 0..3000 {
+        let value = format!("{NEVER_LOGGED}-fuzz{n}");
+        let text = broken_config(&mut r, &value);
+        let s = strip_from_text(&text, &names);
+        assert!(!s.text.contains(&value), "case {n}:\n{text}\n--- copy:\n{}", s.text);
+        assert_eq!(strip_from_text(&s.text, &names).text, s.text, "case {n}: cleaned again:\n{text}");
+        // Through loading, as a start does: the copy, and config.toml once the keys moved.
+        std::fs::write(&path, &text).unwrap();
+        let mut c = Config::load(&path);
+        // The start cleans the copy again once the add-ons' secret settings are known.
+        let copy = strip_from_text(&std::fs::read_to_string(&bak).unwrap(), &names).text;
+        assert!(!copy.contains(&value), "case {n}:\n{text}\n--- config.toml.bak:\n{copy}");
+        c.addons.split_secrets(PLANTED_ADDONS.iter().copied());
+        c.secrets_in_file = Default::default();
+        c.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains(&value), "case {n}:\n{text}\n--- config.toml:\n{saved}");
+        let lines = secrets_log().lock();
+        let new = &lines[seen..];
+        assert!(new.iter().all(|l| !l.contains(&value)), "case {n}:\n{text}\n--- log: {new:?}");
+        seen = lines.len();
+    }
+}
