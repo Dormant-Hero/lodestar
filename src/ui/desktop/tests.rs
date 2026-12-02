@@ -1108,3 +1108,34 @@ fn the_status_bar_names_the_collection() {
     ui.refresh_view_for(&st.library);
     assert_eq!(ui.count_text(ui.view.len()), format!("10 of 11 games in Ten · {} installed", ui.view_installed));
 }
+
+/// Esc in the search box clears the search. (Scripted screenshot runs need `focus:on` first
+/// to see this: under xvfb the window has no focus, so egui gives no widget the keyboard.)
+#[test]
+fn esc_in_the_search_box_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new((1..=20).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+    };
+    let key =
+        |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    ui.focus_search = true;
+    frame(&mut ui, &mut st, vec![]);
+    frame(&mut ui, &mut st, vec![egui::Event::Text("game 1".into())]);
+    assert_eq!(ui.filter.search, "game 1");
+    frame(&mut ui, &mut st, vec![key(egui::Key::Escape)]);
+    frame(&mut ui, &mut st, vec![]);
+    assert_eq!(ui.filter.search, "", "Esc cleared it");
+}
