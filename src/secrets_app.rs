@@ -78,9 +78,9 @@ impl AppState {
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
         let scrubbed = scrub_backup(&config, &names);
         // The add-ons' keys a broken config.toml's copy left out are known by name only now.
-        if let (Some(left), Some(more)) = (&mut self.config.left_out, scrubbed) {
-            left.names.extend(more.names);
-            left.addons |= more.addons;
+        if let Some(more) = scrubbed {
+            let now = secrets::in_config(&self.config);
+            self.config.keys_lost.add(more, &now);
         }
         secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
@@ -152,7 +152,10 @@ impl AppState {
                 self.queue_metadata();
             }
         }
-        if self.note_keys_kept(&r.moved, r.in_keyring, r.cleared) {
+        // Lost keys the store had after all aren't asked for.
+        let found = r.loaded && self.forget_typed_lost_keys();
+        let kept = self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
+        if kept || found {
             let file = self.paths.config_file();
             match self.config.save(&file) {
                 Ok(()) => {
@@ -297,19 +300,50 @@ impl AppState {
 }
 
 impl AppState {
-    /// Settings' words for the keys a config.toml that wasn't valid TOML lost: left out of its
-    /// copy, not moved and not in the store, so only the user has them. Gone once typed again.
-    fn keys_lost_text(&self) -> Option<String> {
-        let left = self.config.left_out.as_ref().filter(|_| self.secrets.loaded)?;
+    /// The keys a config.toml that wasn't valid TOML lost that the settings still lack: neither
+    /// moved, nor in the store, nor typed again since.
+    fn keys_still_lost(&self) -> secrets::KeysLost {
+        let lost = &self.config.keys_lost;
         let now = secrets::in_config(&self.config);
+        let names: BTreeSet<String> = lost.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
+        // An add-on's key whose name couldn't be told: asked for while another add-on key is
+        // missing.
+        let in_addons = lost.in_addons
+            && crate::addons::secret_fields(self.addons.list())
+                .map(|(id, key)| secrets::addon_name(id, key))
+                .any(|n| !now.contains_key(&n) && !names.contains(&n));
+        secrets::KeysLost { names, in_addons }
+    }
+
+    /// Stop asking for the lost keys the settings have again (typed, or found in the store); true
+    /// when that changed the settings. Only once the store was read, which may hold them.
+    pub(crate) fn forget_typed_lost_keys(&mut self) -> bool {
+        if !self.secrets.loaded {
+            return false;
+        }
+        let still = self.keys_still_lost();
+        let changed = still != self.config.keys_lost;
+        self.config.keys_lost = still;
+        changed
+    }
+
+    /// Settings' "Don't ask again" under the lost keys' line.
+    pub(crate) fn stop_asking_for_lost_keys(&mut self) {
+        self.config.keys_lost = Default::default();
+        self.save_config();
+    }
+
+    /// Settings' words for the keys a config.toml that wasn't valid TOML lost, each with where
+    /// to type it again, until it is typed (or the user says not to ask).
+    pub(crate) fn keys_lost_text(&self) -> Option<String> {
+        if !self.secrets.loaded {
+            return None;
+        }
+        let still = self.keys_still_lost();
         let mut lost: Vec<String> =
-            left.names.iter().filter(|n| !now.contains_key(*n)).map(|n| secrets::said(n)).collect();
-        // An add-on's key whose name couldn't be told: said while another add-on key is missing.
-        let addon_missing = crate::addons::secret_fields(self.addons.list())
-            .map(|(id, key)| secrets::addon_name(id, key))
-            .any(|n| !now.contains_key(&n) && !left.names.contains(&n));
-        if left.addons && addon_missing {
-            lost.push("keys in your add-ons' settings".into());
+            still.names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
+        if still.in_addons {
+            lost.push("keys in your add-ons' settings (Add-ons window)".into());
         }
         let (list, them) = match lost.as_slice() {
             [] => return None,
@@ -318,6 +352,16 @@ impl AppState {
             [init @ .., last] => (format!("{} and {last}", init.join(", ")), "them"),
         };
         Some(format!("Lodestar couldn't read your config.toml, so it couldn't keep {list}: type {them} again"))
+    }
+}
+
+/// Where in Lodestar key `name` is typed.
+fn typed_where(name: &str) -> &'static str {
+    match secrets::KNOWN.iter().find(|k| k.name == name).map(|k| k.path[0]) {
+        Some("metadata") => "Settings, Metadata",
+        Some("achievements") => "Settings, Achievements",
+        Some("romm") => "Settings, Libraries, RomM",
+        _ => "Add-ons window",
     }
 }
 

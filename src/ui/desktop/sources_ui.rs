@@ -282,6 +282,9 @@ pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     {
         st.use_keyring();
     }
+    if st.keys_lost_text().is_some() && ui.small_button("Don't ask again").clicked() {
+        st.stop_asking_for_lost_keys();
+    }
 }
 
 /// A collapsible section header: "<name>  ·  <status>".

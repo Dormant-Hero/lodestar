@@ -22,6 +22,10 @@ const NOT_CREDENTIALS: &[(&str, &str)] = &[
     ("keys_in_keyring", "names of keys only"),
     // The names of keys the user cleared while a copy stayed in the keyring, never values.
     ("keys_cleared", "names of keys only"),
+    // The names of keys a broken config.toml lost, for Settings to ask for, never values.
+    ("keys_lost", "names of keys only"),
+    ("keys_lost.names", "names of keys only"),
+    ("keys_lost.in_addons", "whether one was an add-on's"),
 ];
 
 fn allowed(path: &str) -> bool {

@@ -700,6 +700,31 @@ pub struct LeftOut {
     pub like: BTreeSet<String>,
 }
 
+/// Keys a config.toml that wasn't valid TOML lost: left out of its copy, and not read, so only
+/// the user has them. Kept in config.toml by name (never a value) until each is typed again or
+/// the user tells Settings to stop asking.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct KeysLost {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub names: BTreeSet<String>,
+    /// A key in an add-on's settings whose name couldn't be told.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_addons: bool,
+}
+
+impl KeysLost {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && !self.in_addons
+    }
+
+    /// Add what a copy left out, less the keys the settings `hold` (read after all).
+    pub fn add(&mut self, left: LeftOut, hold: &BTreeMap<String, String>) {
+        self.names.extend(left.names.into_iter().filter(|n| !hold.contains_key(n)));
+        self.in_addons |= left.addons;
+    }
+}
+
 /// [`strip_from_text`] without the log.
 fn strip(text: &str, names: &[String]) -> Stripped {
     let Ok(table) = toml::from_str::<toml::Table>(text) else {

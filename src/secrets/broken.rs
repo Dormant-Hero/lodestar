@@ -35,7 +35,7 @@ const ENDS: &[(&str, &str)] = &[
 ];
 
 /// Settings named like credentials that hold only the names of keys (config.rs).
-const ONLY_NAMES: &[&str] = &["keys_in_keyring", "keys_cleared"];
+const ONLY_NAMES: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_lost"];
 
 /// What [`guard`] left out of the text.
 pub(super) struct Guarded<'a> {

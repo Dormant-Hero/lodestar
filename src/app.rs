@@ -598,6 +598,7 @@ impl AppState {
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
+        self.forget_typed_lost_keys();
         if let Err(e) = self.config.save(&self.paths.config_file()) {
             self.notify_error(format!("Couldn't save settings: {e:#}"));
         }

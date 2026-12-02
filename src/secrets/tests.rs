@@ -1291,6 +1291,7 @@ fn the_copy_of_a_broken_config_keeps_every_other_line_as_it_was() {
     let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
     let text = "# my settings\r\nui_scale = = 2\n\
                 keys_in_keyring = [\"romm-token\"]\n\
+                [keys_lost]\nnames = [\"romm-password\"]\n\
                 [desktop]\nnote = \"the secret door is behind the waterfall\"\n\
                 last = \"The Secret of Monkey Island\"\n\
                 [game_options.\"Keyforge: Tokens of Power\"]\nlaunch = \"x\"\n\
@@ -1299,6 +1300,7 @@ fn the_copy_of_a_broken_config_keeps_every_other_line_as_it_was() {
     let s = strip_from_text(text, &names);
     let want = "# my settings\r\nui_scale = = 2\n\
                 keys_in_keyring = [\"romm-token\"]\n\
+                [keys_lost]\nnames = [\"romm-password\"]\n\
                 [desktop]\nnote = \"the secret door is behind the waterfall\"\n\
                 last = \"The Secret of Monkey Island\"\n\
                 [game_options.\"Keyforge: Tokens of Power\"]\nlaunch = \"x\"\n\
@@ -1536,8 +1538,9 @@ fn keys_a_broken_config_lost_are_asked_for_in_settings() {
     assert_eq!(
         lost(&st).as_deref(),
         Some(
-            "Lodestar couldn't read your config.toml, so it couldn't keep the bar add-on's pin, your RomM password \
-             and keys in your add-ons' settings: type them again"
+            "Lodestar couldn't read your config.toml, so it couldn't keep the bar add-on's pin (Add-ons window), \
+             your RomM password (Settings, Libraries, RomM) and keys in your add-ons' settings (Add-ons window): \
+             type them again"
         )
     );
     st.config.romm.password = Some("typed".into());
@@ -1545,11 +1548,63 @@ fn keys_a_broken_config_lost_are_asked_for_in_settings() {
     assert_eq!(
         lost(&st).as_deref(),
         Some(
-            "Lodestar couldn't read your config.toml, so it couldn't keep keys in your add-ons' settings: type them again"
+            "Lodestar couldn't read your config.toml, so it couldn't keep keys in your add-ons' settings (Add-ons \
+             window): type them again"
         )
     );
     st.config.addons.secrets.entry("foo".into()).or_default().insert("api_key".into(), "typed".into());
     assert_eq!(lost(&st), None);
+}
+
+/// The keys a broken config.toml lost are asked for at every start, not only the first (which
+/// writes config.toml again, valid), until each is typed again or the user says not to ask.
+/// config.toml keeps their names, never a value.
+#[test]
+fn keys_a_broken_config_lost_are_asked_for_until_typed_or_dismissed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths.config_file());
+        st.start_secrets(None, false);
+        assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready
+            && st.config.secrets_in_file.values().is_empty()));
+        st
+    };
+    let lost = |st: &crate::app::AppState| st.keys_lost_text();
+    let st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\n[romm]\npassword: \"TESTKEY-lost\"\n[metadata]\nsteamgriddb_key: \"TESTKEY-lost\"\n\
+         [achievements]\nsteam_web_api_key = \"TESTKEY-moves\"\n",
+    );
+    let both = "Lodestar couldn't read your config.toml, so it couldn't keep your RomM password (Settings, \
+                Libraries, RomM) and your SteamGridDB API key (Settings, Metadata): type them again";
+    let st = start();
+    assert_eq!(lost(&st).as_deref(), Some(both));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("[keys_lost]") && !saved.contains("TESTKEY"), "{saved}");
+    drop(st);
+    // config.toml is valid now: the next start still asks.
+    let mut st2 = start();
+    assert_eq!(lost(&st2).as_deref(), Some(both));
+    // Typed and saved: asked no more, and its name leaves config.toml.
+    st2.config.romm.password = Some("typed".into());
+    st2.save_config();
+    let one = "Lodestar couldn't read your config.toml, so it couldn't keep your SteamGridDB API key (Settings, \
+               Metadata): type it again";
+    assert_eq!(lost(&st2).as_deref(), Some(one));
+    drop(st2);
+    let mut st3 = start();
+    assert_eq!(st3.config.keys_lost.names, ["steamgriddb-key".to_string()].into());
+    assert_eq!(lost(&st3).as_deref(), Some(one));
+    // "Don't ask again": gone, also at the next start.
+    st3.stop_asking_for_lost_keys();
+    assert_eq!(lost(&st3), None);
+    drop(st3);
+    let st4 = start();
+    assert_eq!(lost(&st4), None);
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("keys_lost"));
 }
 
 /// A small random number source with a fixed start, so a failing case comes back.
