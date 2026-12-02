@@ -2,7 +2,8 @@
 //! the session bus), which KDE Wallet (Plasma 6) and GNOME Keyring both provide.
 //!
 //! Lodestar stores its items in the default collection with the attributes
-//! `{application: "lodestar", name: <secret name>}`, and finds them in any collection. The
+//! `{application: "lodestar", name: <secret name>}`. It finds them in any collection (the user
+//! may have picked another default since), and moves those found elsewhere into the default. The
 //! session uses the "plain" algorithm: the value travels only over the local session bus, and
 //! the keyring stores it encrypted.
 //!
@@ -10,7 +11,7 @@
 //! thread uses this.
 
 use anyhow::{Context, Result, anyhow, bail};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::proxy::CacheProperties;
@@ -148,19 +149,22 @@ impl Keyring {
         self.collection.as_ref().ok_or_else(|| anyhow!("the keyring has no default collection"))
     }
 
-    /// The default collection (where keys are stored) is locked, or one of Lodestar's items in
-    /// another collection is.
+    /// The default collection (where keys are stored) is locked.
     pub fn locked(&self) -> Result<bool> {
-        let collection = proxy(&self.conn, self.collection()?, COLLECTION)?.get_property::<bool>("Locked")?;
-        Ok(collection || !self.search(None)?.1.is_empty())
+        Ok(proxy(&self.conn, self.collection()?, COLLECTION)?.get_property::<bool>("Locked")?)
     }
 
-    /// Ask the desktop to unlock the default collection and any other that holds Lodestar's
-    /// items (it shows its own password dialog).
-    pub fn unlock(&self) -> Result<Answer> {
+    /// Lodestar's items that are locked, in any collection.
+    pub fn locked_items(&self) -> Result<Vec<OwnedObjectPath>> {
+        Ok(self.search(None)?.1)
+    }
+
+    /// Ask the desktop to unlock the default collection and `items` (it shows its own password
+    /// dialog).
+    pub fn unlock(&self, items: Vec<OwnedObjectPath>) -> Result<Answer> {
         let service = proxy(&self.conn, SERVICE_PATH, SERVICE)?;
         let mut objects = vec![self.collection()?.clone()];
-        objects.extend(self.search(None)?.1);
+        objects.extend(items);
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service.call("Unlock", &(objects,))?;
         if is_none_path(&prompt) {
             return Ok(Answer::Done);
@@ -190,12 +194,12 @@ impl Keyring {
         Ok(!self.items(None)?.is_empty())
     }
 
-    /// Every Lodestar secret in the keyring, by name. Needs its items unlocked.
+    /// Every Lodestar secret in the keyring, by name. Items still locked are left out.
     pub fn read_all(&self) -> Result<BTreeMap<String, String>> {
         // A keyring that kept an older copy of a key (one that doesn't replace items, or one in
         // another collection): the newest is the one Lodestar stored last.
         let mut newest: BTreeMap<String, (u64, Proxy<'_>)> = BTreeMap::new();
-        for item in self.items(None)? {
+        for item in self.search(None)?.0 {
             let p = proxy(&self.conn, item, ITEM)?;
             let attrs: HashMap<String, String> = p.get_property("Attributes")?;
             let Some(name) = attrs.get("name") else { continue };
@@ -205,6 +209,17 @@ impl Keyring {
             }
         }
         newest.into_iter().map(|(name, (_, p))| Ok((name, self.secret_of(&p)?))).collect()
+    }
+
+    /// The names of Lodestar's unlocked items that are in another collection than the default.
+    pub fn elsewhere(&self) -> Result<BTreeSet<String>> {
+        let home: Vec<OwnedObjectPath> = proxy(&self.conn, self.collection()?, COLLECTION)?.get_property("Items")?;
+        let mut names = BTreeSet::new();
+        for item in self.search(None)?.0.into_iter().filter(|i| !home.contains(i)) {
+            let attrs: HashMap<String, String> = proxy(&self.conn, item, ITEM)?.get_property("Attributes")?;
+            names.extend(attrs.get("name").cloned());
+        }
+        Ok(names)
     }
 
     fn secret_of(&self, item: &Proxy<'_>) -> Result<String> {
@@ -254,9 +269,14 @@ impl Keyring {
         }
     }
 
-    /// Remove `name` (every copy of it). Declined: the keyring asked the user, who said no.
+    /// Remove `name` (every copy that isn't locked: one in a collection the user left locked
+    /// stays). Declined: the keyring asked the user, who said no.
     pub fn delete(&self, name: &str) -> Result<Answer> {
-        for item in self.items(Some(name))? {
+        let (items, locked) = self.search(Some(name))?;
+        if !locked.is_empty() {
+            log::info!("keyring: a copy of {name} in a locked collection stays");
+        }
+        for item in items {
             let prompt: OwnedObjectPath = proxy(&self.conn, &item, ITEM)?.call("Delete", &())?;
             if !is_none_path(&prompt) && prompt_for(&self.conn, &prompt)?.0 == Answer::Declined {
                 return Ok(Answer::Declined);

@@ -207,10 +207,12 @@ impl Worker {
 
     /// Lodestar's keys in the keyring. A locked keyring is unlocked first when there is
     /// something of Lodestar's to read or move; one without any is left alone (saving a key
-    /// asks).
+    /// asks). Lodestar's items locked in another collection are unlocked with it.
     fn read_keyring(&mut self) -> Result<BTreeMap<String, String>, Fallback> {
         let Some(k) = self.keyring() else { return Ok(BTreeMap::new()) };
-        if k.locked().map_err(|e| failed("asking whether it is locked", &e))? {
+        let locked = |e: anyhow::Error| failed("asking whether it is locked", &e);
+        let items = k.locked_items().map_err(locked)?;
+        if !items.is_empty() || k.locked().map_err(locked)? {
             // What config.toml remembers counts too: a locked keyring may hide its items.
             let needed = !self.recorded.is_empty()
                 || !self.to_move.is_empty()
@@ -220,29 +222,38 @@ impl Worker {
                 self.in_keyring = Some(BTreeSet::new());
                 return Ok(BTreeMap::new());
             }
-            self.unlock(k)?;
+            match self.unlock(k, items) {
+                Ok(()) => {}
+                // Only another collection stays locked: keys go to the default one all the same.
+                Err(Fallback::Locked) if !k.locked().map_err(locked)? => {
+                    log::info!("keyring: keys in a collection left locked stay there, unread")
+                }
+                Err(why) => return Err(why),
+            }
         }
         let values = k.read_all().map_err(|e| failed("reading it", &e))?;
+        move_to_default(k, &values);
         self.in_keyring = Some(values.keys().cloned().collect());
         Ok(values)
     }
 
     /// Ask the desktop to unlock the keyring (it shows its own password dialog). Said first, so
     /// the app carries on while the user answers.
-    fn unlock(&self, k: &Keyring) -> Result<(), Fallback> {
+    fn unlock(&self, k: &Keyring, items: Vec<zbus::zvariant::OwnedObjectPath>) -> Result<(), Fallback> {
         self.send(Report { waiting: true, ..Default::default() });
-        match k.unlock() {
+        match k.unlock(items) {
             Ok(Answer::Done) => Ok(()),
             Ok(Answer::Declined) => Err(Fallback::Locked),
             Err(e) => Err(failed("unlocking it", &e)),
         }
     }
 
-    /// The keyring is ready for a change: unlocked (asking when it is locked).
+    /// The keyring is ready for a change: its default collection unlocked (asking when it is
+    /// locked).
     fn unlocked(&self, k: &Keyring) -> Result<(), Fallback> {
         match k.locked() {
             Ok(false) => Ok(()),
-            Ok(true) => self.unlock(k),
+            Ok(true) => self.unlock(k, vec![]),
             Err(e) => Err(failed("asking whether it is locked", &e)),
         }
     }
@@ -354,6 +365,27 @@ impl Worker {
         self.values = Some(values.clone());
         // Each sync reports (also when all went well, which clears an earlier problem).
         self.send(Report { holds: Some(values), moved, problems, ..Default::default() });
+    }
+}
+
+/// Keys found in a collection that is no longer the default move into the default one (storing
+/// there removes the other copy), so a collection that locks at each login isn't asked about at
+/// every start. When that fails the copy where it is still counts: logged only.
+fn move_to_default(k: &Keyring, values: &BTreeMap<String, String>) {
+    let names = match k.elsewhere() {
+        Ok(names) => names,
+        Err(e) => {
+            log::warn!("keyring: looking for keys in other collections: {e:#}");
+            return;
+        }
+    };
+    for name in names {
+        let Some(v) = values.get(&name) else { continue };
+        match k.put(&name, &label(&name), v) {
+            Ok(Answer::Done) => log::info!("keyring: moved {name} into the default collection"),
+            Ok(Answer::Declined) => log::info!("keyring: {name} stays in another collection"),
+            Err(e) => log::warn!("keyring: moving {name} into the default collection: {e:#}"),
+        }
     }
 }
 

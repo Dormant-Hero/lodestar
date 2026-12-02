@@ -32,7 +32,10 @@ struct MockItem {
 
 #[derive(Default)]
 struct Shared {
+    /// The default collection is locked …
     locked: bool,
+    /// … and the old one.
+    old_locked: bool,
     /// What the user answers the unlock prompt.
     accept_unlock: bool,
     unlock_prompts: u32,
@@ -60,6 +63,17 @@ struct Shared {
     never_replace: bool,
     /// The keyring's clock for `Modified`.
     clock: u64,
+}
+
+impl Shared {
+    fn locked_at(&self, collection: &str) -> bool {
+        if collection == OLD { self.old_locked } else { self.locked }
+    }
+}
+
+/// The collection that object `p` (a collection or an item) is in.
+fn collection_of(p: &str) -> Option<&'static str> {
+    [LOGIN, OLD].into_iter().find(|c| p == *c || p.strip_prefix(c).is_some_and(|rest| rest.starts_with('/')))
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -108,32 +122,35 @@ impl Service {
         objects: Vec<OwnedObjectPath>,
         #[zbus(object_server)] server: &zbus::ObjectServer,
     ) -> zbus::fdo::Result<(Vec<OwnedObjectPath>, OwnedObjectPath)> {
-        let n = {
+        let (n, wanted) = {
             let mut s = self.0.lock();
-            if !s.locked {
+            let mut wanted: Vec<&'static str> = objects.iter().filter_map(|o| collection_of(o.as_str())).collect();
+            wanted.retain(|c| s.locked_at(c));
+            wanted.dedup();
+            if wanted.is_empty() {
                 return Ok((objects, path("/")));
             }
             s.prompts += 1;
-            s.prompts
+            (s.prompts, wanted)
         };
         let p = format!("{ROOT}/prompt/{n}");
-        server.at(p.as_str(), Prompt(self.0.clone(), Asks::Unlock)).await?;
+        server.at(p.as_str(), Prompt(self.0.clone(), Asks::Unlock(wanted))).await?;
         Ok((vec![], path(&p)))
     }
 
     /// Every collection's items, as (unlocked, locked).
     fn search_items(&self, attributes: HashMap<String, String>) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
         let s = self.0.lock();
-        if s.locked && s.hide_when_locked {
-            return (vec![], vec![]);
+        let (mut open, mut locked) = (vec![], vec![]);
+        for (n, i) in s.items.iter().filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v))) {
+            let found = path(&format!("{}/{n}", i.collection));
+            match (s.locked_at(i.collection), s.hide_when_locked) {
+                (false, _) => open.push(found),
+                (true, false) => locked.push(found),
+                (true, true) => {}
+            }
         }
-        let found: Vec<OwnedObjectPath> = s
-            .items
-            .iter()
-            .filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v)))
-            .map(|(n, i)| path(&format!("{}/{n}", i.collection)))
-            .collect();
-        if s.locked { (vec![], found) } else { (found, vec![]) }
+        (open, locked)
     }
 }
 
@@ -165,7 +182,13 @@ impl Collection {
                 return Err(zbus::fdo::Error::Failed("no".into()));
             }
             let replace = replace && !s.never_replace;
-            let same = s.items.iter().find(|(_, i)| i.attrs == attrs).map(|(n, _)| *n).filter(|_| replace);
+            // Replacing looks in this collection only.
+            let same = s
+                .items
+                .iter()
+                .find(|(_, i)| i.collection == LOGIN && i.attrs == attrs)
+                .map(|(n, _)| *n)
+                .filter(|_| replace);
             let n = same.unwrap_or_else(|| {
                 s.next += 1;
                 s.next
@@ -186,6 +209,12 @@ impl Collection {
     fn locked(&self) -> bool {
         self.0.lock().locked
     }
+
+    #[zbus(property)]
+    fn items(&self) -> Vec<OwnedObjectPath> {
+        let s = self.0.lock();
+        s.items.iter().filter(|(_, i)| i.collection == LOGIN).map(|(n, _)| path(&format!("{LOGIN}/{n}"))).collect()
+    }
 }
 
 struct Item(State, u32);
@@ -198,17 +227,21 @@ impl Item {
             std::future::pending::<()>().await;
         }
         let s = self.0.lock();
-        if s.locked {
+        let i = s.items.get(&self.1).ok_or_else(|| zbus::fdo::Error::UnknownObject("gone".into()))?;
+        if s.locked_at(i.collection) {
             return Err(locked_error());
         }
-        let i = s.items.get(&self.1).ok_or_else(|| zbus::fdo::Error::UnknownObject("gone".into()))?;
         let value = if s.readback_wrong { b"OTHER".to_vec() } else { i.value.clone() };
         Ok((session, vec![], value, "text/plain".into()))
     }
 
-    fn delete(&self) -> OwnedObjectPath {
-        self.0.lock().items.remove(&self.1);
-        path("/")
+    fn delete(&self) -> zbus::fdo::Result<OwnedObjectPath> {
+        let mut s = self.0.lock();
+        if s.items.get(&self.1).is_some_and(|i| s.locked_at(i.collection)) {
+            return Err(locked_error());
+        }
+        s.items.remove(&self.1);
+        Ok(path("/"))
     }
 
     #[zbus(property)]
@@ -223,9 +256,9 @@ impl Item {
 }
 
 /// What a prompt asks the user.
-#[derive(Clone, Copy)]
 enum Asks {
-    Unlock,
+    /// To unlock these collections.
+    Unlock(Vec<&'static str>),
     SetUp,
 }
 
@@ -246,13 +279,19 @@ impl Prompt {
                 }
                 return Ok(());
             }
-            match self.1 {
-                Asks::Unlock => {
+            match &self.1 {
+                Asks::Unlock(collections) => {
                     s.unlock_prompts += 1;
                     if s.accept_unlock {
-                        s.locked = false;
+                        for c in collections {
+                            if *c == OLD {
+                                s.old_locked = false;
+                            } else {
+                                s.locked = false;
+                            }
+                        }
                     }
-                    (s.accept_unlock, Value::from(vec![path(LOGIN)]))
+                    (s.accept_unlock, Value::from(collections.iter().map(|c| path(c)).collect::<Vec<_>>()))
                 }
                 Asks::SetUp => {
                     s.create_prompts += 1;
@@ -699,11 +738,21 @@ fn a_broken_keys_file_next_to_a_working_keyring_is_said_once() {
     assert_eq!(lines.len(), 1, "{lines:?}");
 }
 
-/// The user made another collection the default after Lodestar stored its keys: they are still
-/// found (and unlocked, read and removed) where they are, and new ones go to the new default.
+/// Lodestar's items as (collection, name, value).
+fn items_by_collection(mock: &Mock) -> Vec<(&'static str, String, String)> {
+    let s = mock.state.lock();
+    s.items
+        .values()
+        .map(|i| (i.collection, i.attrs["name"].clone(), String::from_utf8(i.value.clone()).unwrap()))
+        .collect()
+}
+
+/// The user made another collection the default after Lodestar stored its keys, and the old one
+/// is locked while the new default is open: the old one is unlocked once, and its keys move into
+/// the default, so the next start asks nothing.
 #[test]
-fn keys_in_a_collection_that_is_no_longer_the_default_are_found() {
-    let mut shared = Shared { locked: true, accept_unlock: true, hide_when_locked: false, ..Default::default() };
+fn keys_in_a_collection_that_is_no_longer_the_default_move_into_it() {
+    let mut shared = Shared { old_locked: true, accept_unlock: true, ..Default::default() };
     shared.next = 1;
     shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY123"));
     let Some(mock) = Mock::start(shared) else { return };
@@ -713,12 +762,52 @@ fn keys_in_a_collection_that_is_no_longer_the_default_are_found() {
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)));
     assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
-    // Cleared in Settings, another key typed: removed from the old one, stored in the new default.
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "steam-web-api-key".into(), "TESTKEY123".into())]);
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    drop(k);
+    // The next login: the old collection is locked again, and has nothing of Lodestar's.
+    mock.state.lock().old_locked = true;
+    let k = keeper(&mock, dir.path(), BTreeMap::new());
+    let r = next(&k);
+    assert!(r.loaded && !r.waiting, "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(mock.state.lock().unlock_prompts, 1, "nothing asked");
+    // Cleared in Settings, another key typed.
     k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
     assert!(next(&k).problems.is_empty());
-    let s = mock.state.lock();
-    let left: Vec<(&str, &str)> = s.items.values().map(|i| (i.collection, i.attrs["name"].as_str())).collect();
-    assert_eq!(left, [(LOGIN, "romm-token")]);
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "romm-token".into(), "TESTKEY-rmm".into())]);
+}
+
+/// The default collection is open and the user says no to unlocking the old one: keys still go
+/// to the default (not to the private file), and changing one asks nothing more.
+#[test]
+fn leaving_another_collection_locked_keeps_the_open_default_in_use() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.moved, ["romm-token"]);
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(!file::KeysFile::in_dir(dir.path()).exists());
+    k.sync(map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY-new")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 1, "nothing asked again");
+    let mut stored = items_by_collection(&mock);
+    stored.sort();
+    assert_eq!(
+        stored,
+        [
+            (LOGIN, "romm-token".into(), "TESTKEY-rmm".into()),
+            (LOGIN, "steam-web-api-key".into(), "TESTKEY-new".into()),
+            (OLD, "steam-web-api-key".into(), "TESTKEY-old".into()),
+        ]
+    );
 }
 
 /// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
