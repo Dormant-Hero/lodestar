@@ -182,16 +182,10 @@ impl Keyring {
         Ok(proxy(&self.conn, SERVICE_PATH, SERVICE)?.call("SearchItems", &(attrs,))?)
     }
 
-    /// Lodestar's items, locked or not.
-    fn items(&self, name: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
-        let (mut items, locked) = self.search(name)?;
-        items.extend(locked);
-        Ok(items)
-    }
-
     /// Lodestar has items in the keyring (locked or not).
     pub fn has_items(&self) -> Result<bool> {
-        Ok(!self.items(None)?.is_empty())
+        let (items, locked) = self.search(None)?;
+        Ok(!items.is_empty() || !locked.is_empty())
     }
 
     /// Every Lodestar secret in the keyring, by name. Items still locked are left out.
@@ -253,9 +247,13 @@ impl Keyring {
 
     /// Remove the copies of `name` other than `kept`: a keyring that doesn't replace an item
     /// when asked to, or one in a collection that is no longer the default. Nothing is asked
-    /// for this: a copy that needs a prompt stays, and reading takes the newest anyway.
+    /// for this: a copy that is locked or needs a prompt stays, and reading takes the newest
+    /// anyway.
     fn drop_older_copies(&self, name: &str, kept: &OwnedObjectPath) {
-        let Ok(items) = self.items(Some(name)) else { return };
+        let Ok((items, locked)) = self.search(Some(name)) else { return };
+        if !locked.is_empty() {
+            log::info!("keyring: an older copy of {name} stays (its collection is locked)");
+        }
         for item in items.iter().filter(|i| *i != kept) {
             let removed =
                 proxy(&self.conn, item, ITEM).and_then(|p| Ok(p.call::<_, _, OwnedObjectPath>("Delete", &())?));

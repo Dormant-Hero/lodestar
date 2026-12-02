@@ -782,6 +782,7 @@ fn keys_in_a_collection_that_is_no_longer_the_default_move_into_it() {
 /// to the default (not to the private file), and changing one asks nothing more.
 #[test]
 fn leaving_another_collection_locked_keeps_the_open_default_in_use() {
+    super::tests::secrets_log();
     let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
     shared.next = 1;
     shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
@@ -808,6 +809,10 @@ fn leaving_another_collection_locked_keeps_the_open_default_in_use() {
             (OLD, "steam-web-api-key".into(), "TESTKEY-old".into()),
         ]
     );
+    // The locked old copy is left alone, not tried and warned about.
+    let log = super::tests::secrets_log().lock();
+    assert!(log.iter().any(|l| l.contains("older copy of steam-web-api-key stays (its collection is locked)")));
+    assert!(!log.iter().any(|l| l.contains("removing an older copy of steam-web-api-key")), "{log:?}");
 }
 
 /// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
