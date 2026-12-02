@@ -1,9 +1,11 @@
 //! The theme being edited: its file, where it lives, undo / redo, and what is saved.
 
+use super::fields::{self, Row, Widget};
 use crate::theme::paths::ThemeFolder;
 use crate::theme::{Note, ThemeFile};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Undo steps kept.
 const MAX_UNDO: usize = 300;
@@ -15,6 +17,9 @@ struct Step {
 }
 
 pub(crate) struct Doc {
+    /// Which document this is, apart from every other opened while Lodestar runs: `rev`
+    /// starts at 1 for each, so the two together say which state of which theme is meant.
+    pub serial: u64,
     /// The theme's folder name (its key in the config).
     pub key: String,
     folder: Arc<ThemeFolder>,
@@ -31,6 +36,9 @@ pub(crate) struct Doc {
     pub rev: u64,
     /// The values opening the theme changed (held to their ranges), for the Check page.
     pub opened: Vec<Note>,
+    /// The file was written for an older Lodestar (its `[theme] format` is older than today's,
+    /// or it has none): saving writes it in today's format. Until it is first saved.
+    pub older: bool,
     /// What the last fill of `file` found (palette names its palette hasn't got, palette
     /// numbers held to a key's range), for the Check page: the theme as it is now.
     pub filled: Vec<Note>,
@@ -44,7 +52,11 @@ impl Doc {
         let folder = ThemeFolder::open(dir);
         let (undo, redo) = (vec![], vec![]);
         let last_tag = None;
-        Ok(Doc { key, folder, saved: file.clone(), file, raw, undo, redo, last_tag, rev: 1, opened, filled })
+        static OPENED: AtomicU64 = AtomicU64::new(1);
+        let serial = OPENED.fetch_add(1, Ordering::Relaxed);
+        let older = older(&raw);
+        let saved = file.clone();
+        Ok(Doc { serial, key, folder, saved, file, raw, undo, redo, last_tag, rev: 1, opened, filled, older })
     }
 
     pub fn open(key: &str, dir: PathBuf) -> anyhow::Result<Doc> {
@@ -77,6 +89,17 @@ impl Doc {
     /// Like `change`, but consecutive changes with the same `tag` merge into one undo step.
     pub fn change_merged(&mut self, tag: &str, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {
         self.change_tagged(Some(tag), label, f)
+    }
+
+    /// Change the key `note_key` (as notes name it) as part of `gesture`: a drag, one stretch
+    /// of typing in a field, one click. A gesture's changes to one key are one undo step. A
+    /// value of that key that opening the theme held to its range is forgotten, since what the
+    /// key holds now was set here.
+    pub fn change_key(&mut self, note_key: &str, gesture: u64, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {
+        let within =
+            |k: &str| k.strip_prefix(note_key).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']));
+        self.opened.retain(|n| !within(&n.key));
+        self.change_tagged(Some(&format!("{note_key}#{gesture}")), label, f)
     }
 
     fn change_tagged(&mut self, tag: Option<&str>, label: &str, f: impl FnOnce(&mut ThemeFile)) -> bool {
@@ -158,13 +181,84 @@ impl Doc {
         self.file != self.saved
     }
 
-    /// The text to save.
+    /// The text to save. Its `[theme] needs` names the newest Lodestar a key it uses came
+    /// with, when that is newer than the first one that read its format; one the author typed
+    /// that is newer still is kept.
     pub fn text(&self) -> anyhow::Result<String> {
-        self.file.to_theme_toml(Some(&self.raw))
+        let text = self.file.to_theme_toml(Some(&self.raw))?;
+        // Past the size a theme may be, saving refuses it anyway.
+        let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
+        match needs(fields::rows_for_file(), &written, &self.file.theme.needs) {
+            None => Ok(text),
+            Some(needs) => {
+                let mut file = self.file.clone();
+                file.theme.needs = needs;
+                file.to_theme_toml(Some(&self.raw))
+            }
+        }
     }
 
     /// The text was written: that is what's on disk now.
     pub fn mark_saved(&mut self, file: ThemeFile) {
         self.saved = file;
+        self.older = false;
     }
 }
+
+/// The theme file as read, `raw`, is of an older format than this Lodestar writes. A file with
+/// no `format` is: every format-3 file says so.
+fn older(raw: &toml::Table) -> bool {
+    let format = raw.get("theme").and_then(|t| t.get("format")).and_then(toml::Value::as_integer);
+    format.is_none_or(|f| f < i64::from(crate::theme::model::FORMAT))
+}
+
+/// The `needs` a theme written as `written` (its keys as `rows` describe them) is to be saved
+/// with, when it changes: the newest `since` of the keys it uses, if later than the release
+/// that first read its format and than `typed`, the one the author gave.
+fn needs(rows: &[Row], written: &toml::Table, typed: &str) -> Option<String> {
+    let newest = newest(rows, written)?;
+    (later(newest, fields::FORMAT_3_RELEASE) && later(newest, typed)).then(|| newest.to_string())
+}
+
+/// The newest `since` among the keys of `t` that `rows` describe, nested tables and elements
+/// included.
+fn newest(rows: &[Row], t: &toml::Table) -> Option<&'static str> {
+    let mut out: Option<&'static str> = None;
+    let mut take = |since: &'static str| {
+        if out.is_none_or(|o| later(since, o)) {
+            out = Some(since);
+        }
+    };
+    for (k, v) in t {
+        let Some(row) = rows.iter().find(|r| r.path == k).or_else(|| rows.iter().find(|r| r.path == "*")) else {
+            continue;
+        };
+        take(row.since);
+        let inner = match (row.widget, v) {
+            (Widget::Children, toml::Value::Array(els)) => {
+                for e in els.iter().filter_map(toml::Value::as_table) {
+                    let kind = e.get("type").and_then(toml::Value::as_str).unwrap_or("");
+                    let rows: Vec<Row> = fields::rows_for_kind(kind).into_iter().copied().collect();
+                    newest(&rows, e).into_iter().for_each(&mut take);
+                }
+                None
+            }
+            (Widget::Map(entry), toml::Value::Table(t)) => {
+                entry.table().map(|sub| t.values().filter_map(|e| newest(sub, e.as_table()?)).collect::<Vec<_>>())
+            }
+            (w, toml::Value::Table(t)) => w.table().map(|sub| newest(sub, t).into_iter().collect()),
+            _ => None,
+        };
+        inner.into_iter().flatten().for_each(&mut take);
+    }
+    out
+}
+
+/// Release `a` ("0.19.1") is later than `b` ("0.18"); anything is later than "".
+fn later(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u32> { v.split('.').map(|n| n.trim().parse().unwrap_or(0)).collect() };
+    parts(a) > parts(b)
+}
+
+#[cfg(test)]
+mod tests;

@@ -45,11 +45,18 @@ Ctrl+Shift+Z) go back as far as you like while the creator is open.
 * **Screen shape and size** — 16:9 (TV, monitor), 16:10 (Steam Deck), 4:3 and 21:9, at the
   pixel sizes people have; *Fit* draws it as sharp as the window allows.
 * **Showing** — which collection the Games screen shows, from your own library.
-* **Inspector** (right) — every setting of the selected element: place and size (in % of the
-  screen, with an anchor picker), colours (pick a palette colour to follow it, or type any
-  other), fonts, text with **＋ Value**, pictures (the game's art or a file — files are copied
-  into the theme), list settings, when it shows, motion, and **Advanced: this element as TOML**
-  for anything else. Settings Lodestar doesn't know are kept and shown there.
+* **Settings** (right) — the selected element's settings, every one of them, so nothing needs the
+  theme file. The header says how many the element sets (click it to show them all) and has
+  **Find a setting** (Ctrl+F), which finds a setting by its name, what it does, its key or the
+  value it holds. Lengths read in pixels of the preview's screen (*show shares instead* for the
+  shares the file holds). The settings the element uses come first; **All settings** shows the
+  rest. An unset setting is dim and shows what is in force. Click a setting's name for its help,
+  where its value comes from and how to take it back. Colours follow a palette colour or are
+  typed; texts have **＋ Value**; pictures are the game's art or a file (copied into the theme).
+  Values Lodestar can't read and keys it doesn't know are kept as they are and shown on their
+  rows. With nothing selected, the panel shows the theme's own settings: details, palette,
+  fonts, the desktop window and the rest. [The settings panel](themes/inspector.md) has the
+  details.
 
 ### Values
 
@@ -75,8 +82,8 @@ has a logo"), only when it's missing, or on a condition like `{game.year} > 2010
 * **PlayStation 2 only** — a look for one console or collection (another background, another
   colour). The preview shows that console.
 
-Elements changed there show ● in the elements list, and the inspector offers to undo those
-changes. A variant, shape or console can change any setting of an element, show or hide one;
+Elements changed there show ● in the elements list; the settings panel marks each setting a
+layer sets or wins on, takes it back, and offers to undo all of an element's changes. A variant, shape or console can change any setting of an element, show or hide one;
 an element only one variant needs is added hidden to the theme and shown in that variant (the
 creator does this for you when you add an element while a variant is chosen).
 
@@ -88,7 +95,7 @@ creator does this for you when you add an element while a variant is chosen).
   (optional): an id, the licence, tags and up to four preview pictures (“Snapshot” above the preview
   keeps the current screen as one).
 * **Colours** — the palette (controller-mode menus and the desktop use it too; a colour picked
-  from the palette in the inspector changes with it), and **colour schemes**: other sets of
+  from the palette in the settings panel changes with it), and **colour schemes**: other sets of
   colours players pick in Settings → Visuals → Theme colours (controller mode) or Settings →
   Appearance (desktop). *＋ Light version* gives a good start.
 * **Fonts** — the theme's fonts by name (regular, bold, title and your own names): the fonts
@@ -158,7 +165,7 @@ palette = { dark = false, background = "#eef0f4", text = "#1b1e24" }
 
 A scheme replaces the palette colours it names; every colour in the theme's screens that
 names one of them (`"@text"`, `"@accent/80"`, a colour picked from the palette in the
-inspector) follows it, at its own transparency. A colour written out stays as it is.
+settings panel) follows it, at its own transparency. A colour written out stays as it is.
 
 ## Coming from another frontend?
 

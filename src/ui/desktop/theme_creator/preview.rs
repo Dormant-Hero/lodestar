@@ -14,7 +14,7 @@ use crate::theme::render::{
     CollectionItem, FocusKind, Items, Prepared, RailScene, Renderer, RowScene, Scene, SceneExtra, ViewOpts,
     prepare_view_for, view_frame,
 };
-use crate::theme::{Element, Theme, ViewKind};
+use crate::theme::{Element, Theme, ThemeFile, ViewKind};
 use egui::{Color32, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -134,6 +134,14 @@ struct PrepKey {
     coll: Option<String>,
     variant: Option<String>,
     aspect: Option<String>,
+}
+
+/// The patches the preview lays on a view: its variant, screen shape (an `aspects` key) and
+/// console look (an `overrides` key).
+pub struct Shown {
+    pub variant: Option<String>,
+    pub aspect: Option<String>,
+    pub console: Option<String>,
 }
 
 pub struct Preview {
@@ -273,20 +281,28 @@ impl Preview {
         out
     }
 
-    /// The view as drawn: base, then the variant, the screen shape's layout and the console's
-    /// look the preview is set to (`layer` decides which ones when changes go to one of them).
-    fn prepared(&mut self, theme: &Theme, view: ViewKind, layer: &Layer, rev: u64) -> Option<Arc<Prepared>> {
-        let data = self.data.as_ref()?;
-        let ci = self.coll_index(view);
-        let coll = data.colls.get(ci).map(|c| &c.collection);
+    /// What the preview shows for `view` while `layer` is being edited. The settings panel's layer
+    /// marks read this too, so the two can never disagree.
+    pub fn shown_stack(&self, file: &ThemeFile, view: ViewKind, layer: &Layer) -> Shown {
         let variant = match layer {
             Layer::Variant(v) => Some(v.clone()),
             _ => self.variant.clone(),
         };
         let aspect = match layer {
             Layer::Aspect(a) => Some(a.clone()),
-            _ => theme.file.aspect_key(self.shape.ratio()).map(str::to_string),
+            _ => file.aspect_key(self.shape.ratio()).map(str::to_string),
         };
+        let console = self.data.as_ref().and_then(|d| d.colls.get(self.coll_index(view))).map(|c| c.collection.key());
+        Shown { variant, aspect, console }
+    }
+
+    /// The view as drawn: base, then the variant, the screen shape's layout and the console's
+    /// look the preview is set to (`layer` decides which ones when changes go to one of them).
+    fn prepared(&mut self, theme: &Theme, view: ViewKind, layer: &Layer, rev: u64) -> Option<Arc<Prepared>> {
+        let data = self.data.as_ref()?;
+        let ci = self.coll_index(view);
+        let coll = data.colls.get(ci).map(|c| &c.collection);
+        let Shown { variant, aspect, .. } = self.shown_stack(&theme.file, view, layer);
         let key = PrepKey { rev, view, coll: coll.map(|c| c.key()), variant: variant.clone(), aspect: aspect.clone() };
         if let Some((k, p)) = &self.prepared
             && *k == key

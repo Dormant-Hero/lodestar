@@ -5,8 +5,12 @@
 use crate::theme::*;
 use egui::Rect;
 
-/// Where an element sits: its index in the view, then (for elements inside a stack or a list's
-/// item template) the way down.
+pub mod keys;
+#[cfg(test)]
+mod tests;
+
+/// Where an element sits: its index in the view, then (for elements inside a stack, a box or a
+/// list's item template) the way down.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElPath {
     pub top: usize,
@@ -15,7 +19,7 @@ pub struct ElPath {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Nest {
-    /// A stack's `children`.
+    /// The `children` of a stack, a box or a scroll box.
     Children,
     /// A list's `item_elements` (drawn over every item).
     Items,
@@ -39,9 +43,13 @@ impl ElPath {
     }
 }
 
-fn nested(el: &Element, n: Nest) -> Option<&Vec<Element>> {
+/// The parts of `el` held under `n`: None when it holds none of that sort.
+pub fn nested(el: &Element, n: Nest) -> Option<&Vec<Element>> {
     match (n, el) {
-        (Nest::Children, Element::Stack { children, .. }) => Some(children),
+        (
+            Nest::Children,
+            Element::Stack { children, .. } | Element::Box { children, .. } | Element::Scroll { children, .. },
+        ) => Some(children),
         (Nest::Items, e) => Some(&e.common().item_elements),
         _ => None,
     }
@@ -49,7 +57,10 @@ fn nested(el: &Element, n: Nest) -> Option<&Vec<Element>> {
 
 fn nested_mut(el: &mut Element, n: Nest) -> Option<&mut Vec<Element>> {
     match (n, el) {
-        (Nest::Children, Element::Stack { children, .. }) => Some(children),
+        (
+            Nest::Children,
+            Element::Stack { children, .. } | Element::Box { children, .. } | Element::Scroll { children, .. },
+        ) => Some(children),
         (Nest::Items, e) => Some(&mut e.common_mut().item_elements),
         _ => None,
     }

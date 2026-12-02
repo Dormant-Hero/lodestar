@@ -21,6 +21,7 @@
 
 mod bindings;
 mod doc;
+mod fields;
 mod files;
 mod geom;
 mod inspector;
@@ -177,6 +178,9 @@ pub(crate) struct CreatorDlg {
     pub bind_pick: Option<(egui::Id, String)>,
     pub export: Option<pages::ExportDlg>,
     pub raw: inspector::RawPane,
+    /// What the settings panel remembers while the window is open: open groups, All settings per kind,
+    /// the search and what it hid, the pixel reading, the selection's tables.
+    pub insp: inspector::Memory,
     pub file_text: Option<(u64, String, Option<String>)>,
     pub consoles: pages::ConsolesPage,
     /// Testing hooks (`theme-creator:…`): open the values picker / export on the first frame.
@@ -216,6 +220,7 @@ impl CreatorDlg {
             bind_pick: None,
             export: None,
             raw: Default::default(),
+            insp: Default::default(),
             file_text: None,
             consoles: Default::default(),
             debug_bind: false,
@@ -262,7 +267,8 @@ impl CreatorDlg {
     /// theme is copied first ("My <name>"); options: a page name (layout, colours, consoles …),
     /// view=<collections|games|details|home>, select=<element name>, shape=<16:9|deck|4:3|21:9>,
     /// outlines, try, bindings (the values picker for the selected element), export (the export
-    /// window), layer=<variant:name|shape:16:10|console:key>, scheme=<name>.
+    /// window), layer=<variant:name|shape:16:10|console:key>, scheme=<name>; for the settings panel,
+    /// search=<text>, all (every setting of the selected element), section=<desktop, theme …>.
     pub fn debug(st: &mut AppState, spec: &str) -> CreatorDlg {
         let mut d = CreatorDlg::new();
         let mut parts = spec.split(':');
@@ -311,6 +317,12 @@ impl CreatorDlg {
                 "bindings" => d.debug_bind = true,
                 "export" => d.export = Some(pages::ExportDlg::default()),
                 "scheme" => d.pv.scheme = Some(v.to_string()),
+                "search" => d.insp.search = v.to_string(),
+                "all" => inspector::show_all(&mut d),
+                "section" => {
+                    d.sel = None;
+                    d.insp.section = Some(v.to_string());
+                }
                 "layer" => {
                     // layer=shape:16:10 has a colon in it: take the rest.
                     let whole = rest[i..].join(":");
@@ -572,6 +584,11 @@ impl CreatorDlg {
         if st.controller_theme.key == doc.key {
             let (t, _) = st.load_controller_theme(&doc.key);
             st.controller_theme = t;
+        }
+        if st.desktop_theme.key == doc.key {
+            let (t, _) = st.themes.load_with_scheme(&doc.key, st.config.desktop_color_scheme.as_deref());
+            st.desktop_theme = t;
+            st.style_generation += 1;
         }
     }
 
@@ -918,14 +935,7 @@ fn layout_page(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, bo
         ui.separator();
         ui.allocate_ui_with_layout(vec2(insp_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(insp_w);
-            egui::ScrollArea::both()
-                .id_salt("ls_creator_inspector")
-                .max_height(body_h)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_width(insp_w - 14.0);
-                    inspector::show(ui, st, d, pal);
-                });
+            inspector::show(ui, st, d, pal, body_h);
         });
     });
 }

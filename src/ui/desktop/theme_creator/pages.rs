@@ -1086,8 +1086,8 @@ fn check(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(mark).color(col));
             ui.add(egui::Label::new(RichText::new(&f.text).size(12.5).color(pal.text)).wrap());
-            if f.at.is_some() && ui.small_button("Show").clicked() {
-                go = f.at.clone();
+            if (f.at.is_some() || f.key.is_some()) && ui.small_button("Show").clicked() {
+                go = Some((f.at.clone(), f.key.clone()));
             }
         });
     }
@@ -1098,10 +1098,16 @@ fn check(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             ui.label(RichText::new(format!("· {g}")).size(12.5).color(pal.dim));
         }
     }
-    if let Some((k, p)) = go {
-        d.view = k;
-        d.sel = Some(p);
+    if let Some((at, key)) = go {
+        match at {
+            Some((k, p)) => {
+                d.view = k;
+                d.sel = Some(p);
+            }
+            None => d.sel = None,
+        }
         d.page = Page::Layout;
+        d.insp.reveal = key;
     }
 }
 
