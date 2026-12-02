@@ -81,8 +81,11 @@ pub(super) fn guard<'a>(text: &str, names: &'a [String], credentials: bool) -> G
                 region = None;
             } else {
                 context.push_str(&view(line).to_lowercase());
-                note(&mut g, &fields, &context, &hits(line, &fields, credentials));
+                let found = hits(line, &fields, credentials);
+                note(&mut g, &fields, &context, &found);
                 r.follow(line);
+                // A name with its value still to come takes the next line too.
+                r.pending |= found.iter().any(|h| h.alone);
                 if r.done() {
                     region = None;
                 }
@@ -101,7 +104,7 @@ pub(super) fn guard<'a>(text: &str, names: &'a [String], credentials: bool) -> G
         }
         note(&mut g, &fields, &context, &found);
         let names_table = header.is_some_and(|end| found.iter().any(|h| h.at < end));
-        let r = Region::after(line, names_table);
+        let r = Region::after(line, &found, names_table);
         region = (!r.done()).then_some(r);
     }
     g
@@ -148,9 +151,12 @@ fn view(line: &str) -> std::borrow::Cow<'_, str> {
 
 /// A word on a line that names a secret or a credential.
 struct Hit {
-    /// Where it is on the line (in the view it was found in).
+    /// Where it is on the line, or in its [`view`] when `in_view`.
     at: usize,
+    in_view: bool,
     what: What,
+    /// Nothing but its quotes, blanks or a comment after it: its value is on the next line.
+    alone: bool,
 }
 
 enum What {
@@ -166,7 +172,7 @@ enum What {
 fn hits(line: &str, fields: &[Field<'_>], credentials: bool) -> Vec<Hit> {
     let mut out = vec![];
     let unescaped = view(line);
-    for text in [line, &*unescaped] {
+    for (in_view, text) in [(false, line), (true, &*unescaped)] {
         let s = Scan::of(text, None);
         for (at, word) in words(text) {
             let what = if let Some(f) = fields.iter().find(|f| word.eq_ignore_ascii_case(&f.field)) {
@@ -190,7 +196,8 @@ fn hits(line: &str, fields: &[Field<'_>], credentials: bool) -> Vec<Hit> {
                     _ => true,
                 };
             if named {
-                out.push(Hit { at, what });
+                let next = after.trim_start_matches(['"', '\'', ' ', '\t', '\r', '\n']);
+                out.push(Hit { at, in_view, what, alone: next.is_empty() || next.starts_with('#') });
             }
         }
         if *unescaped == *line {
@@ -399,6 +406,13 @@ fn header_end(line: &str) -> Option<usize> {
         .then(|| line.len() - rest.len())
 }
 
+/// Where the name at `at` in `text` starts: before the blanks and the quote in front of it
+/// (`"password"`, `" password"`), not before what an earlier setting on the line left.
+fn name_start(text: &str, at: usize) -> usize {
+    let before = text[..at].trim_end_matches([' ', '\t']);
+    before.strip_suffix(['"', '\'']).unwrap_or(before).len()
+}
+
 /// The lines a left-out line takes with it.
 struct Region {
     quote: Option<Quote>,
@@ -414,15 +428,29 @@ struct Region {
 }
 
 impl Region {
-    /// What the left-out `line` leaves open; `table` when it is a header naming a credential.
-    fn after(line: &str, table: bool) -> Region {
-        let s = Scan::of(line, None);
+    /// What the left-out `line` leaves open, given the names `found` on it; `table` when it is a
+    /// header naming a credential. What is open where the line starts can't be told from the
+    /// line alone (`""", password = """` closes one string and opens another), so it is read
+    /// from the line's start and from each name's, and whatever either leaves open counts. A
+    /// string left open on the line is the line's own (a name in a URL is followed by its
+    /// closing quote).
+    fn after(line: &str, found: &[Hit], table: bool) -> Region {
+        let whole = Scan::of(line, None);
+        let unescaped = view(line);
+        let from_names: Vec<Scan> = found
+            .iter()
+            .map(|h| {
+                let text = if h.in_view { &*unescaped } else { line };
+                Scan::of(&text[name_start(text, h.at)..], None)
+            })
+            .collect();
+        let scans = || std::iter::once(&whole).chain(&from_names);
         Region {
-            quote: s.quote,
-            brackets: s.brackets.max(0),
-            braces: s.braces.max(0),
-            pending: s.pending && !table,
-            open_string: s.open_string && !table,
+            quote: from_names.iter().find_map(|s| s.quote).or(whole.quote),
+            brackets: scans().map(|s| s.brackets).max().unwrap_or(0).max(0),
+            braces: scans().map(|s| s.braces).max().unwrap_or(0).max(0),
+            pending: !table && (scans().any(|s| s.pending) || found.iter().any(|h| h.alone)),
+            open_string: !table && whole.open_string,
             table,
         }
     }

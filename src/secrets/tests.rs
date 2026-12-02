@@ -1344,6 +1344,62 @@ fn anything_named_like_a_credential_leaves_a_broken_configs_copy() {
     }
 }
 
+/// A key's value goes with its name's line whatever the line closes first (a multi-line
+/// string, a list or an inline table of the setting before it), and also when it is on the
+/// next line after a quoted name or a name after other settings.
+#[test]
+fn a_keys_value_leaves_a_broken_configs_copy_wherever_it_starts() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/foo/api_key".into()]).collect();
+    let cases = [
+        (
+            "x = = 1\nromm = {\n  note = \"\"\"abc\n\"\"\", password = \"\"\"\nTESTKEY\n\"\"\"\n}\n",
+            "x = = 1\nromm = {\n  note = \"\"\"abc\n}\n",
+        ),
+        (
+            "x = = 1\nromm = {\n  note = '''abc\n''', password = '''\nTESTKEY\n'''\n}\n",
+            "x = = 1\nromm = {\n  note = '''abc\n}\n",
+        ),
+        (
+            "x = = 1\nromm = {\n  tags = [\"\"\"a\n\"\"\", \"\"\"b\"\"\"], password = \"\"\"\nTESTKEY\"\"\"\n}\n",
+            "x = = 1\nromm = {\n  tags = [\"\"\"a\n}\n",
+        ),
+        (
+            "x = = 1\naddons.settings.foo = {\n  note = \"\"\"a\n\"\"\", api_key = \"\"\"\nTESTKEY\"\"\"\n}\n",
+            "x = = 1\naddons.settings.foo = {\n  note = \"\"\"a\n}\n",
+        ),
+        (
+            "x = = 1\nromm = {\n  a = [\n    1,\n  ], password = [\n    \"TESTKEY\",\n  ],\n}\n",
+            "x = = 1\nromm = {\n  a = [\n    1,\n}\n",
+        ),
+        (
+            "x = = 1\nromm = {\n  sub = {\n    a = 1 }, password = {\n    v = \"TESTKEY\" },\n}\n",
+            "x = = 1\nromm = {\n  sub = {\n}\n",
+        ),
+        // The value on the next line.
+        ("x = = 1\n[romm]\n\"password\"\n= \"TESTKEY\"\nshow = 1\n", "x = = 1\n[romm]\nshow = 1\n"),
+        ("x = = 1\n[romm]\n'password'\n\"TESTKEY\"\nshow = 1\n", "x = = 1\n[romm]\nshow = 1\n"),
+        ("x = = 1\n[romm]\n\"password\" # c\n= \"TESTKEY\"\nshow = 1\n", "x = = 1\n[romm]\nshow = 1\n"),
+        ("x = = 1\n[romm]\nurl = \"u\", password\n= \"TESTKEY\"\nshow = 1\n", "x = = 1\n[romm]\nshow = 1\n"),
+        ("x = = 1\nromm = { url = \"u\", \"password\"\n= \"TESTKEY\" }\nshow = 1\n", "x = = 1\nshow = 1\n"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(strip_from_text(text, &names).text, want, "from:\n{text}");
+    }
+    // Through a start: the key moves, and neither config.toml nor the copy keeps it.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    let (text, want) = cases[0];
+    crate::test_support::write_file(&file, text);
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert!(keys.get("romm-password").is_some_and(|v| v.contains("TESTKEY")), "{:?}", keys.keys());
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
+    assert_eq!(std::fs::read_to_string(file.with_extension("toml.bak")).unwrap(), want);
+}
+
 /// A config.toml that is valid TOML loses only its keys' lines, comments and all else kept;
 /// when that isn't all a line holds, the table is written out again without them.
 #[test]
