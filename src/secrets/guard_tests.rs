@@ -356,9 +356,15 @@ fn no_credential_ever_reaches_config_toml() {
         assert!(known.contains(f), "{f} looks like a credential but isn't kept by the secrets module (KNOWN)");
         assert!(!text.contains(&filled(f)), "{f} is written to config.toml");
     }
-    // And every one the module keeps is a real setting, filled and left out.
+    // And every one the module keeps is a real setting, filled and left out, also those not
+    // named like a credential (`romm.username`).
+    let paths: BTreeSet<String> = paths_in(&text).into_iter().collect();
     for k in &known {
         assert!(fields.contains(k), "KNOWN names {k}, which isn't a setting");
+        assert!(
+            !paths.contains(k) && !text.contains(&filled(k)),
+            "{k} is kept by the secrets module but written to config.toml"
+        );
     }
     for (p, why) in NOT_CREDENTIALS {
         assert!(fields.contains(*p), "NOT_CREDENTIALS lists {p} ({why}), which isn't a setting any more");
