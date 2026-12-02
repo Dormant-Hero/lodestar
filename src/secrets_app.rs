@@ -58,8 +58,14 @@ impl AppState {
         for (name, v) in split {
             self.config.secrets_in_file.add(name, v);
         }
+        // An older Lodestar left config.toml readable by everyone; made private also where the
+        // folder is read-only and nothing gets saved.
+        let config = self.paths.config_file();
+        if let Err(e) = crate::fsutil::make_private(&config) {
+            log::warn!("couldn't make {} private: {e}", config.display());
+        }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
-        scrub_backup(&self.paths.config_file(), &fields);
+        scrub_backup(&config, &fields);
         secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
@@ -308,11 +314,10 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 /// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
 /// readable by every account.
 fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
-    use std::os::unix::fs::PermissionsExt;
     let bak = config.with_extension("toml.bak");
     let Ok(bytes) = std::fs::read(&bak) else { return };
     // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
-    if let Err(e) = std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600)) {
+    if let Err(e) = crate::fsutil::make_private(&bak) {
         log::warn!("couldn't make {} private: {e}", bak.display());
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.

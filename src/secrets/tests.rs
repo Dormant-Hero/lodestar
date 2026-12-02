@@ -233,6 +233,31 @@ fn keys_in_inline_tables_of_a_broken_config_move_and_leave_no_copy() {
     assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
 }
 
+/// An older Lodestar's config.toml and .bak (0644, with keys), in a settings folder that is
+/// read-only: nothing can be saved there, but both files are made private at start.
+#[test]
+fn a_config_in_a_read_only_folder_is_made_private_at_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    crate::test_support::write_file(&file, "ui_scale = 2.0\n[romm]\npassword = \"TESTKEY-pass\"\n");
+    crate::test_support::write_file(&bak, "ui_scale = 2.0\n[romm]\npassword = \"TESTKEY-pass\"\n");
+    for f in [&file, &bak] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let dir = st.paths.config_dir.clone();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    let settled = st.poll_until(Duration::from_secs(20), |st| st.secrets.ready);
+    let modes = (mode(&file), mode(&bak));
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(settled);
+    assert_eq!(modes, (0o600, 0o600));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("TESTKEY-pass"), "nothing could move");
+}
+
 #[test]
 fn the_keys_file_is_private() {
     let dir = tempfile::tempdir().unwrap();

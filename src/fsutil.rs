@@ -30,6 +30,24 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
 }
 
+/// Make `path` readable by its owner only (0600) when it is a file of the user's own that others
+/// can read or write. Changing the mode needs no write access to the folder, so this works where
+/// nothing can be saved. A link is left alone (its target may be someone else's file), and so is
+/// a missing file.
+pub fn make_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let own = meta.uid() == unsafe { libc::getuid() };
+    if meta.is_file() && own && meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 /// `mode` goes through the umask like any new file's.
 fn write_atomic_mode(dest: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -138,6 +156,23 @@ mod tests {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         write_atomic_private(&dir.path().join("other.toml"), b"x").unwrap();
         assert_eq!(mode(dir.path()), 0o755);
+    }
+
+    #[test]
+    fn a_users_own_file_is_made_private_and_a_link_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let link = dir.path().join("link.toml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        make_private(&link).unwrap();
+        assert_eq!(mode(&file), 0o664, "a link's target is left as it is");
+        make_private(&file).unwrap();
+        assert_eq!(mode(&file), 0o600);
+        make_private(&dir.path().join("missing")).unwrap();
     }
 
     #[test]
