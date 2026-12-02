@@ -172,6 +172,67 @@ fn keys_are_stripped_from_any_shape_of_config_text() {
     assert_eq!(strip_from_text(other, &["romm-token".into()]), other);
 }
 
+/// A hand-written inline table in a config.toml that isn't valid TOML (check-4's probe): the
+/// copy keeps the line without its secret fields, and the rest of the text as it was.
+#[test]
+fn inline_tables_in_a_broken_config_lose_their_keys() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/foo/token".into()]).collect();
+    let broken = "ui_scale = = 2\n\
+                  romm = { url = \"u\", password = \"TESTKEY1\" } # mine\n\
+                  achievements = { show = true, steam_web_api_key = \"TESTKEY2\" }\n\
+                  metadata = {steamgriddb_key = \"TESTKEY3\"}\n\
+                  addons.settings.foo = { token = \"TESTKEY4\", region = \"eu\" }\n\
+                  romm = { token = \"TESTKEY6\"\n\
+                  [addons]\n\
+                  settings = { foo = { token = \"TESTKEY5\" }, bar = { token = \"keep\" } }\n\
+                  other = { a = 1 }\n";
+    let out = strip_from_text(broken, &names);
+    assert!(!out.contains("TESTKEY"), "{out}");
+    assert_eq!(
+        out,
+        "ui_scale = = 2\n\
+         romm = { url = \"u\" }\n\
+         achievements = { show = true }\n\
+         metadata = {}\n\
+         addons.settings.foo = { region = \"eu\" }\n\
+         [addons]\n\
+         settings = { bar = { token = \"keep\" }, foo = {} }\n\
+         other = { a = 1 }\n"
+    );
+}
+
+/// The same config through a start: the keys in its inline tables move into the keys file, and
+/// neither config.toml nor its copy keeps them.
+#[test]
+fn keys_in_inline_tables_of_a_broken_config_move_and_leave_no_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\nromm = { url = \"u\", password = \"TESTKEY-pass\" }\n\
+         achievements = { steam_web_api_key = \"TESTKEY-steam\" }\n\
+         addons.settings.foo = { api_key = \"TESTKEY-addon\" }\n",
+    );
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(
+        keys,
+        map(&[
+            ("addon/foo/api_key", "TESTKEY-addon"),
+            ("romm-password", "TESTKEY-pass"),
+            ("steam-web-api-key", "TESTKEY-steam")
+        ])
+    );
+    let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
+    assert!(!bak.contains("TESTKEY"), "{bak}");
+    assert!(bak.contains("ui_scale = = 2") && bak.contains("romm = { url = \"u\" }"), "{bak}");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
+}
+
 #[test]
 fn the_keys_file_is_private() {
     let dir = tempfile::tempdir().unwrap();

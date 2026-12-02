@@ -192,25 +192,78 @@ fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
     out
 }
 
-/// [`key_lines`] with the secret (of `names`) each line sets, if any.
-fn secret_lines<'a>(text: &'a str, names: &'a [String]) -> Vec<(&'a str, Option<&'a String>)> {
-    let paths: Vec<(&String, Vec<&str>)> = names.iter().filter_map(|n| Some((n, toml_path(n)?))).collect();
-    key_lines(text)
-        .into_iter()
-        .map(|KeyLine { line, key, .. }| {
-            let at = |p: &Vec<&str>| {
-                key.as_ref().is_some_and(|k| p.len() == k.len() && p.iter().zip(k).all(|(a, b)| a == b))
-            };
-            (line, paths.iter().find(|(_, p)| at(p)).map(|(n, _)| *n))
-        })
-        .collect()
+/// A line of config text without the secrets of `paths` it sets (None: drop the whole line).
+/// A line that sets one is dropped; a hand-written inline table (`romm = { url = "…", password =
+/// "…" }`) is written back without the secret fields. An inline table that isn't valid TOML and
+/// names a secret field is dropped, since its value can't be told apart from the rest.
+fn without_secrets<'a>(kl: &KeyLine<'a>, paths: &[Vec<&str>]) -> Option<std::borrow::Cow<'a, str>> {
+    let line = std::borrow::Cow::Borrowed(kl.line);
+    let Some(key) = &kl.key else { return Some(line) };
+    let starts = |p: &Vec<&str>| p.len() >= key.len() && p.iter().zip(key).all(|(a, b)| a == b);
+    let inside: Vec<&[&str]> = paths.iter().filter(|p| starts(p)).map(|p| &p[key.len()..]).collect();
+    if inside.iter().any(|rest| rest.is_empty()) {
+        return None;
+    }
+    if inside.is_empty() || !kl.value.trim_start().starts_with('{') {
+        return Some(line);
+    }
+    let Some(mut table) = inline_table(kl.value) else {
+        let named = inside.iter().any(|rest| rest.last().is_some_and(|field| kl.value.contains(field)));
+        return (!named).then_some(line);
+    };
+    let removed = inside.iter().filter(|rest| take_path(&mut table, rest)).count();
+    if removed == 0 {
+        return Some(line);
+    }
+    // The key as written, then the table without the secrets, then the line's own ending.
+    let body = kl.line.trim_end();
+    let head = &body[..body.len() - kl.value.len()];
+    let ending = &kl.line[body.len()..];
+    Some(format!("{head} {}{ending}", toml::Value::Table(table)).into())
 }
 
-/// config.toml `text` with the lines of the secrets `names` taken out (for `config.toml.bak`).
-/// Works on text that isn't valid TOML too (`secret_lines`); for valid TOML that still holds one
-/// (an inline table, say), the table is written out without it.
+/// The table an inline-table value (`{ a = 1, b = { c = "d" } }`) holds; None for any other value.
+fn inline_table(value: &str) -> Option<toml::Table> {
+    let mut t = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())).ok()?;
+    match t.remove("v")? {
+        toml::Value::Table(inner) => Some(inner),
+        _ => None,
+    }
+}
+
+/// The string values in `t` and the tables in it, with their keys below it.
+fn string_leaves(t: &toml::Table) -> Vec<(Vec<String>, String)> {
+    let mut out = vec![];
+    for (k, v) in t {
+        match v {
+            toml::Value::String(s) => out.push((vec![k.clone()], s.clone())),
+            toml::Value::Table(inner) => out.extend(string_leaves(inner).into_iter().map(|(mut p, s)| {
+                p.insert(0, k.clone());
+                (p, s)
+            })),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Remove the value at `path` (keys below `t`); true when it was there.
+fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
+    let Some((last, parents)) = path.split_last() else { return false };
+    let mut at = t;
+    for p in parents {
+        let Some(next) = at.get_mut(*p).and_then(toml::Value::as_table_mut) else { return false };
+        at = next;
+    }
+    at.remove(*last).is_some()
+}
+
+/// config.toml `text` with the secrets `names` taken out (for `config.toml.bak`). Works on text
+/// that isn't valid TOML too, line by line (`without_secrets`); for valid TOML that still holds
+/// one in another shape, the table is written out without it.
 pub fn strip_from_text(text: &str, names: &[String]) -> String {
-    let out: String = secret_lines(text, names).into_iter().filter(|(_, n)| n.is_none()).map(|(l, _)| l).collect();
+    let paths: Vec<Vec<&str>> = names.iter().filter_map(|n| toml_path(n)).collect();
+    let out: String = key_lines(text).iter().filter_map(|kl| without_secrets(kl, &paths)).collect();
     match toml::from_str::<toml::Table>(&out) {
         Ok(mut t) => {
             let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
@@ -222,7 +275,8 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 
 /// Secrets config.toml `text` holds that its settings didn't give (text that isn't valid TOML,
 /// read as defaults): found line by line, put in `c` and counted as not moved yet, so they move
-/// to the store like any others instead of being lost with the rest of the file.
+/// to the store like any others instead of being lost with the rest of the file. A
+/// hand-written inline table's fields count as lines of their own.
 ///
 /// Add-on settings are recovered the same way into `addons.settings`: which of them are secret
 /// is known only once the add-ons are (`AddonsConfig::split_secrets` at start), and until then
@@ -230,18 +284,32 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 pub fn recover_from_text(c: &mut Config, text: &str) {
     for KeyLine { key, value, .. } in key_lines(text) {
         let Some(key) = key else { continue };
-        let Some(v) = string_value(value) else { continue };
-        if let Some(k) = KNOWN.iter().find(|k| k.path.iter().eq(key.iter())) {
-            if crate::config::secret((k.get)(c)).is_none() {
-                *(k.slot)(c) = Some(v.clone());
-                c.secrets_in_file.add(k.name.to_string(), v);
-            }
-        } else if let [addons, settings, id, field] = key.as_slice()
-            && addons == "addons"
-            && settings == "settings"
-        {
-            c.addons.settings.entry(id.clone()).or_default().entry(field.clone()).or_insert(v);
+        let found: Vec<(Vec<String>, String)> = match inline_table(value) {
+            Some(t) => string_leaves(&t)
+                .into_iter()
+                .filter(|(_, v)| set(v))
+                .map(|(rest, v)| (key.iter().cloned().chain(rest).collect(), v))
+                .collect(),
+            None => string_value(value).map(|v| (key, v)).into_iter().collect(),
+        };
+        for (key, v) in found {
+            recover(c, &key, v);
         }
+    }
+}
+
+/// [`recover_from_text`] for one `key = "v"`.
+fn recover(c: &mut Config, key: &[String], v: String) {
+    if let Some(k) = KNOWN.iter().find(|k| k.path.iter().eq(key.iter())) {
+        if crate::config::secret((k.get)(c)).is_none() {
+            *(k.slot)(c) = Some(v.clone());
+            c.secrets_in_file.add(k.name.to_string(), v);
+        }
+    } else if let [addons, settings, id, field] = key
+        && addons == "addons"
+        && settings == "settings"
+    {
+        c.addons.settings.entry(id.clone()).or_default().entry(field.clone()).or_insert(v);
     }
 }
 
@@ -285,14 +353,7 @@ fn key_parts(k: &str, end: char) -> (Vec<String>, Option<&str>) {
 
 /// Remove `name` from a config table; true when it was there.
 fn take_from_table(t: &mut toml::Table, name: &str) -> bool {
-    let Some(path) = toml_path(name) else { return false };
-    let Some((last, parents)) = path.split_last() else { return false };
-    let mut at = t;
-    for p in parents {
-        let Some(next) = at.get_mut(*p).and_then(toml::Value::as_table_mut) else { return false };
-        at = next;
-    }
-    at.remove(*last).is_some()
+    toml_path(name).is_some_and(|path| take_path(t, &path))
 }
 
 /// Secrets config.toml still holds, by name, until the store has taken them over
