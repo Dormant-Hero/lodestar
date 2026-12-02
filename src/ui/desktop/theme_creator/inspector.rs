@@ -934,7 +934,22 @@ pub fn element_toml(e: &Element) -> String {
     let text = f.to_theme_toml(None).unwrap_or_default();
     let body = text.split_once("[[games.elements]]\n").map_or("", |(_, body)| own_part(body));
     // Nested parts keep their headers, relative to the element.
-    body.replace("[[games.elements.", "[[").trim_end().to_string()
+    headers(body, |line| line.strip_prefix("[[games.elements.").map(|rest| format!("[[{rest}"))).trim_end().to_string()
+}
+
+/// `text` with each header line (one that starts with `[` outside a string of several lines)
+/// changed by `edit`, where it gives a new line.
+fn headers(text: &str, edit: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut open = None;
+    for line in text.split_inclusive('\n') {
+        match edit(line).filter(|_| open.is_none() && line.starts_with('[')) {
+            Some(new) => out.push_str(&new),
+            None => out.push_str(line),
+        }
+        open = still_open(line.as_bytes(), open);
+    }
+    out
 }
 
 /// The element's own lines at the start of `body`. When the writer writes the blank theme's
@@ -1001,7 +1016,10 @@ pub fn parse_element(t: &str) -> Result<Element, String> {
     let wrapped = format!(
         "[theme]\nformat = {}\n\n[[games.elements]]\n{}",
         crate::theme::model::FORMAT,
-        t.replace("\n[[", "\n[[games.elements.").replace("[[games.elements.games.elements]]", "[[games.elements]]")
+        headers(t, |line| {
+            let nested = line.starts_with("[[") && !line.starts_with("[[games.elements");
+            nested.then(|| format!("[[games.elements.{}", &line[2..]))
+        })
     );
     let mut f = ThemeFile::parse(&wrapped).map_err(|e| format!("Not quite right: {e:#}"))?;
     if f.games.elements.len() != 1 {

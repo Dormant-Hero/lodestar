@@ -375,6 +375,25 @@ type = "rect"
 }
 
 #[test]
+fn a_line_of_a_string_that_starts_like_a_header_is_copied_and_pasted_as_it_is() {
+    let e = parse_element(
+        "type = \"stack\"\nnote = \"Hello\\n[[A]] to start\\n[[games.elements.B]]\"\n\n\
+         [[children]]\ntype = \"text\"\ntext = \"x\\n[[C]]\"\n",
+    )
+    .expect("a stack");
+    let text = element_toml(&e);
+    for line in ["[[A]] to start", "[[games.elements.B]]", "[[C]]", "[[children]]"] {
+        assert!(text.lines().any(|l| l.starts_with(line)), "{line} in\n{text}");
+    }
+    assert_eq!(parse_element(&text).map(|b| b.to_table().ok()), Ok(e.to_table().ok()));
+    let typed = "type = \"text\"\ntext = '''\n[[A]]\n'''\n";
+    assert_eq!(
+        parse_element(typed).map(|e| e.to_table().ok().and_then(|t| t.get("text").cloned())),
+        Ok(Some(toml::Value::String("[[A]]\n".into())))
+    );
+}
+
+#[test]
 fn an_element_of_many_header_lines_in_its_strings_is_copied_at_once() {
     let lines: String = (0..20_000).map(|i| format!("[x{i}]\n")).collect();
     let notes: String = (0..4).map(|n| format!("note{n} = \"\"\"\n{lines}\"\"\"\n")).collect();
