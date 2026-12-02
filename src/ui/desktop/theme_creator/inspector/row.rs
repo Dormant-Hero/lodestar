@@ -11,7 +11,7 @@ use super::super::widgets::{heading, note};
 use super::controls::{self, Panel};
 use super::kept::{self, Problem};
 use super::layers::{self, Mark, Reset, Source};
-use super::search::Found;
+use super::search::{Found, Under};
 use super::units::Scale;
 use crate::theme::{Common, Element, Overflow, Palette, Ref, TextStyle};
 use crate::ui::widgets::{Icon, icon_button};
@@ -343,10 +343,18 @@ fn one(
     });
     // The found row itself: Window corners and Frame ▸ Inset ▸ Corners are one key on two rows.
     let found = |f: &&Found| f.path == key && f.label == row.label && f.dim.is_none();
-    if p.shows.found.is_some_and(|f| f.iter().filter(found).any(|f| f.shows_key)) {
-        ui.horizontal(|ui| {
+    let why = p.shows.found.and_then(|f| f.iter().find(found)).map(|f| f.under);
+    if let Some(why @ (Under::Key | Under::Help)) = why {
+        ui.horizontal_top(|ui| {
             ui.add_space(MARK + INDENT * depth as f32);
-            ui.label(RichText::new(key).monospace().size(10.5).color(p.pal.dim));
+            ui.vertical(|ui| {
+                ui.set_max_width(WIDE_WIDTH - MARK - INDENT * depth as f32);
+                let text = match why {
+                    Under::Help => RichText::new(row.help).size(11.0),
+                    _ => RichText::new(key).monospace().size(10.5),
+                };
+                ui.label(text.color(p.pal.dim));
+            });
         });
     }
     if let Verdict::Greyed(why) = verdict {

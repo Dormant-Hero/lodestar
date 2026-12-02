@@ -981,14 +981,30 @@ fn a_found_key_line_shows_only_under_the_row_it_was_found_on() {
     d.sel = None;
     d.insp.section = Some("desktop".into());
     d.insp.search = "window corners".into();
-    let key = "frame.inset.corner_radius";
-    let below = |texts: &[(String, egui::Pos2)], label: &str| {
+    let nested = "The content's corners: Desktop window ▸ Window corners.";
+    let below = |texts: &[(String, egui::Pos2)], label: &str, what: &str| {
         let y = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("{label}\n{texts:?}")).1.y;
-        texts.iter().any(|(t, at)| t == key && at.y > y && at.y < y + 30.0)
+        texts.iter().any(|(t, at)| t == what && at.y > y && at.y < y + 30.0)
     };
     let top = (0..3).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
-    assert!(!below(&top, "Window corners"), "its label says why it was found\n{top:?}");
+    for what in ["frame.inset.corner_radius", nested] {
+        assert!(!below(&top, "Window corners", what), "its label says why it was found\n{top:?}");
+    }
     frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 200.0), -400.0));
     let foot = frames.frame(&mut d, vec![]);
-    assert!(below(&foot, "Corners"), "Frame ▸ Inset ▸ Corners says its key\n{foot:?}");
+    assert!(below(&foot, "Corners", nested), "Frame ▸ Inset ▸ Corners says why\n{foot:?}");
+}
+
+#[test]
+fn a_row_found_by_the_words_of_its_help_shows_its_help() {
+    let mut frames = Frames::new();
+    let mut d = creator("[[games.elements]]\ntype = \"carousel\"\nid = \"shelf\"\n", Layer::Base);
+    d.insp.search = "names under the covers".into();
+    let texts = (0..3).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    let help = fields::rows_for_kind("carousel").into_iter().find(|r| r.path == "item_text").expect("a row").help;
+    let label = texts.iter().find(|(t, _)| t == "Item text").unwrap_or_else(|| panic!("{texts:?}")).1.y;
+    let said = texts.iter().find(|(t, _)| t == help).unwrap_or_else(|| panic!("its help\n{texts:?}")).1.y;
+    let next = texts.iter().find(|(t, _)| t == "Caption").expect("the next row").1.y;
+    assert!(said > label && said < next, "under the row\n{texts:?}");
+    assert!(help.contains("on this controller screen"), "{help}");
 }

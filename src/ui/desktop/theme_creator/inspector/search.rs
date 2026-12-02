@@ -22,14 +22,28 @@ impl Query {
         self.0.iter().all(|w| sources.iter().any(|s| s.contains(w.as_str())))
     }
 
-    /// Whether `row`, at `path`, under the group heading `group`, holding `value`, is found;
-    /// `Some(true)` when its label alone doesn't say why (the panel then shows its key).
-    fn row(&self, row: &Row, path: &str, group: &str, value: Option<&str>) -> Option<bool> {
+    /// Whether `row`, at `path`, under the group heading `group`, holding `value`, is found,
+    /// and what the panel shows under it to say why.
+    fn row(&self, row: &Row, path: &str, group: &str, value: Option<&str>) -> Option<Under> {
         let mut sources = vec![row.label, path, row.help, group];
         sources.extend(choices(&row.widget));
         sources.extend(value);
-        self.finds(&sources).then(|| !self.finds(&[row.label]))
+        self.finds(&sources).then(|| match () {
+            () if self.finds(&[row.label]) => Under::Nothing,
+            () if self.finds(&[row.label, row.help]) => Under::Help,
+            () => Under::Key,
+        })
     }
+}
+
+/// What the panel shows under a row a search found, when its label alone doesn't say why.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under {
+    Nothing,
+    /// Its help, which has the words.
+    Help,
+    /// Its key.
+    Key,
 }
 
 /// The words a choice row shows.
@@ -60,8 +74,8 @@ pub struct Found {
     pub group: Group,
     /// Why it does nothing here, when it doesn't: the row is drawn dim, with this.
     pub dim: Option<String>,
-    /// Its label doesn't say why it was found: the panel shows its key under the label.
-    pub shows_key: bool,
+    /// What the panel shows under it, when its label doesn't say why it was found.
+    pub under: Under,
 }
 
 /// The rows of an element of `kind` at `place` that `q` finds, in the panel's order, then the
@@ -104,8 +118,8 @@ fn walk(
     out: &mut Vec<Found>,
 ) {
     let text = value.filter(|v| !v.is_table()).map(shown);
-    if let Some(shows_key) = q.row(row, &path, group.1, text.as_deref()) {
-        out.push(Found { path: path.clone(), label: row.label, group: group.0, dim: dim.clone(), shows_key });
+    if let Some(under) = q.row(row, &path, group.1, text.as_deref()) {
+        out.push(Found { path: path.clone(), label: row.label, group: group.0, dim: dim.clone(), under });
     }
     if let Some(sub) = table_rows(&row.widget) {
         let inner = value.and_then(Value::as_table);

@@ -18,7 +18,8 @@ the keys that take more than one form.
   settings it changes on this element.
 * **Find a setting** (Ctrl+F): finds a setting by its label, what its help says, its key in the file
   (`item_text_style.font_size`), its group, the words of its choices, or the value it holds (`#69a2ff`,
-  `@accent`). Settings this element doesn't use are listed dim, with the reason; the foot counts both, and a line
+  `@accent`). A setting found by the words of its help shows its help under it, and one found by its key shows
+  the key. Settings this element doesn't use are listed dim, with the reason; the foot counts both, and a line
   offers what the search finds in the theme's own settings. Escape clears the search, and a second Escape leaves
   it.
 * **pixels at 1920 × 1080 — show shares instead**: lengths read in pixels of the preview's screen shape
