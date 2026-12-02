@@ -57,6 +57,11 @@ impl AppState {
         let fields: Vec<(String, String)> =
             crate::addons::secret_fields(self.addons.list()).map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let split = self.config.addons.split_secrets(fields.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        let names: Vec<String> = secrets::KNOWN
+            .iter()
+            .map(|k| k.name.to_string())
+            .chain(fields.iter().map(|(id, key)| secrets::addon_name(id, key)))
+            .collect();
         for (name, v) in split {
             self.config.secrets_in_file.add(name, v);
         }
@@ -66,12 +71,12 @@ impl AppState {
         if let Err(e) = crate::fsutil::make_private(&config) {
             log::warn!("couldn't make {} private: {e}", config.display());
         }
-        self.secrets.links = settings_links(&config);
+        self.secrets.links = settings_links(&config, &names);
         for words in self.secrets.links.clone() {
             self.notify_long(words);
         }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
-        scrub_backup(&config, &fields);
+        scrub_backup(&config, &names);
         secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
@@ -316,10 +321,10 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 }
 
 /// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
-/// (its own, and the add-on settings `addon_fields` that are secret), and private to the user.
+/// (`names`: its own, and the add-on settings that are secret), and private to the user.
 /// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
 /// readable by every account.
-fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
+fn scrub_backup(config: &Path, names: &[String]) {
     let bak = config.with_extension("toml.bak");
     let Ok(bytes) = std::fs::read(&bak) else { return };
     // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
@@ -328,12 +333,7 @@ fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
     let text = String::from_utf8_lossy(&bytes);
-    let names: Vec<String> = secrets::KNOWN
-        .iter()
-        .map(|k| k.name.to_string())
-        .chain(addon_fields.iter().map(|(id, key)| secrets::addon_name(id, key)))
-        .collect();
-    let kept = secrets::strip_from_text(&text, &names);
+    let kept = secrets::strip_from_text(&text, names);
     if kept != text
         && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes())
     {
@@ -341,29 +341,41 @@ fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
     }
 }
 
-/// config.toml and its copy when they are links (dotfiles): a link to a file of the user's
-/// own is saved through, and its folder cleared of what a crash left there; any other is
-/// said, in plain words, since keys saved there before stay in the file it points to.
-fn settings_links(config: &Path) -> Vec<String> {
+/// config.toml and its copy when they are links (dotfiles). A link to a file of the user's own
+/// is saved through, and its folder cleared of what a crash left there. When one that holds
+/// keys (`names`) is any other link, the keys stay in the file it leads to, since saving gives
+/// Lodestar a file of its own: said in plain words, so the user can remove them there.
+fn settings_links(config: &Path, names: &[String]) -> Vec<String> {
+    use crate::fsutil::Link;
     let mut said = vec![];
     for file in [config.to_path_buf(), config.with_extension("toml.bak")] {
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let holds_keys = || std::fs::read(&file).is_ok_and(|b| secrets::holds_any(&String::from_utf8_lossy(&b), names));
         match crate::fsutil::link_at(&file) {
-            crate::fsutil::Link::None => {}
-            crate::fsutil::Link::Own(target) => {
+            Link::None => {}
+            Link::Own(target) => {
                 log::info!("{name} is a link to {}: saved through it", target.display());
                 if let (Some(dir), Some(target_name)) = (target.parent(), target.file_name()) {
                     crate::fsutil::remove_stale_temp_files(dir, &[&target_name.to_string_lossy()]);
                 }
             }
-            crate::fsutil::Link::Other(target) => {
-                log::warn!("{name} is a link to {}, which Lodestar can't make private", target.display());
+            Link::Other(target) if holds_keys() => {
+                log::warn!(
+                    "{name} is a link to {}, which Lodestar can't save to; its keys stay there",
+                    target.display()
+                );
                 said.push(format!(
-                    "Your {name} is a link to {}, which Lodestar can't make private. Any keys saved in that \
-                     file before are still in it, so remove them there by hand. Lodestar saves its own file in \
-                     place of the link",
+                    "Your {name} is a link to {}, which Lodestar can't save to. Keys saved in that file before \
+                     are still in it, so remove them there by hand. From its next save, Lodestar keeps a private \
+                     {name} of its own in place of the link",
                     target.display()
                 ));
+            }
+            Link::Other(target) => {
+                log::info!(
+                    "{name} is a link to {}, which Lodestar can't save to: a save replaces the link",
+                    target.display()
+                );
             }
         }
     }

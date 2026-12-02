@@ -508,8 +508,9 @@ fn a_linked_config_keeps_its_link_and_loses_its_keys() {
     assert!(!st.keys_place_text().0.contains("link"), "{}", st.keys_place_text().0);
 }
 
-/// A config.toml linked to a file Lodestar can't write through (its folder is read-only):
-/// Settings says so plainly, and Lodestar works on, saving a file of its own in its place.
+/// A config.toml linked to a file with keys that Lodestar can't write through (its folder is
+/// read-only): Settings says so plainly, and Lodestar works on, saving a file of its own in
+/// its place.
 #[test]
 fn a_link_lodestar_cannot_keep_private_is_said() {
     let tmp = tempfile::tempdir().unwrap();
@@ -528,13 +529,37 @@ fn a_link_lodestar_cannot_keep_private_is_said() {
     std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(moved);
     let line = st.keys_place_text().0;
-    let said = format!("Your config.toml is a link to {}, which Lodestar can't make private", target.display());
+    let said = format!("Your config.toml is a link to {}, which Lodestar can't save to", target.display());
     assert!(line.contains(&said) && line.contains("remove them there by hand"), "{line}");
+    assert!(line.contains("From its next save, Lodestar keeps a private config.toml of its own"), "{line}");
     assert!(!line.contains("TESTKEY"), "{line}");
     assert_eq!(KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap().len(), KNOWN.len());
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(std::fs::symlink_metadata(&file).unwrap().is_file() && !text.contains("TESTKEY"), "{text}");
     assert_eq!((mode(&file), mode(&target)), (0o600, 0o600), "the user's own file is made private all the same");
+}
+
+/// The same link to a file without keys: nothing to remove by hand, so nothing is said, and with
+/// nothing to save the link stays (it would be said again at every start otherwise).
+#[test]
+fn a_link_lodestar_cannot_save_to_is_not_said_without_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let dots = tmp.path().join("dotfiles");
+    let target = dots.join("config.toml");
+    crate::test_support::write_file(&target, "ui_scale = 2.0\n[romm]\nurl = \"u\"\n");
+    let file = st.paths.config_file();
+    std::fs::create_dir_all(&st.paths.config_dir).unwrap();
+    std::os::unix::fs::symlink(&target, &file).unwrap();
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    let ready = st.poll_until(Duration::from_secs(20), |st| st.secrets.ready);
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(ready);
+    let line = st.keys_place_text().0;
+    assert!(!line.contains("link"), "{line}");
+    assert_eq!(std::fs::read_link(&file).unwrap(), target, "nothing saved, so the link stays");
 }
 
 #[test]

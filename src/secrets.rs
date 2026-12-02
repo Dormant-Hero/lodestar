@@ -558,7 +558,21 @@ fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
 /// holds one in another shape, the table is written out without it. A secret whose value can't
 /// be read is left out with the whole entry it is in, and its name logged (never the value).
 pub fn strip_from_text(text: &str, names: &[String]) -> String {
+    let (out, unreadable) = strip(without_bom(text), names);
+    for name in unreadable {
+        log::warn!("left {name} out of the copy of config.toml: its value couldn't be read");
+    }
+    out
+}
+
+/// Config `text` holds any of the secrets `names`, in any shape [`strip_from_text`] takes out.
+pub fn holds_any(text: &str, names: &[String]) -> bool {
     let text = without_bom(text);
+    strip(text, names).0 != text
+}
+
+/// [`strip_from_text`] without the log: the text, and the secrets left out unread.
+fn strip<'a>(text: &'a str, names: &'a [String]) -> (String, BTreeSet<&'a str>) {
     let secrets: Vec<(&str, Vec<&str>)> = names.iter().filter_map(|n| Some((n.as_str(), toml_path(n)?))).collect();
     let mut unreadable = BTreeSet::new();
     let mut out = String::new();
@@ -570,16 +584,14 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
         }
         out.extend(kept);
     }
-    for name in unreadable {
-        log::warn!("left {name} out of the copy of config.toml: its value couldn't be read");
-    }
-    match toml::from_str::<toml::Table>(&out) {
+    let out = match toml::from_str::<toml::Table>(&out) {
         Ok(mut t) => {
             let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
             if removed > 0 { toml::to_string_pretty(&t).unwrap_or(out) } else { out }
         }
         Err(_) => out,
-    }
+    };
+    (out, unreadable)
 }
 
 /// Secrets config.toml `text` holds that its settings didn't give (text that isn't valid TOML,
