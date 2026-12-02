@@ -550,6 +550,27 @@ fn keys_beside_other_settings_on_a_line_of_a_broken_config_are_taken_out() {
     }
 }
 
+/// In an inline table over several lines, a line may start with the comma before its key
+/// (`, password = "…"`, valid TOML 1.1). In a broken config.toml that key is still found, so it
+/// moves and leaves the copy, and isn't read as a setting named `,password`.
+#[test]
+fn a_key_after_a_leading_comma_in_a_broken_config_moves() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    for (text, name) in [
+        ("x = = 1\nromm = {\n  url = \"u\"\n  , password = \"TESTKEY-cl\"\n}\n", "romm-password"),
+        ("x = = 1\nromm = {\n  url = \"u\" # c\n  # c2\n  ,password = \"TESTKEY-cl\" }\n", "romm-password"),
+        ("x = = 1\nmetadata = {\n  wikipedia = true\n  , steamgriddb_key = \"TESTKEY-cl\"\n}\n", "steamgriddb-key"),
+    ] {
+        assert!(!strip_from_text(text, &names).contains("TESTKEY"), "{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert_eq!(in_config(&c), map(&[(name, "TESTKEY-cl")]), "{text}");
+    }
+    let mut c = Config::default();
+    recover_from_text(&mut c, "x = = 1\naddons.settings.foo = {\n  region = \"eu\"\n  , api_key = \"TESTKEY-cl\"\n}\n");
+    assert_eq!(c.addons.settings["foo"], map(&[("api_key", "TESTKEY-cl"), ("region", "eu")]));
+}
+
 /// The same through a start: the keys move into the keys file, and neither config.toml nor
 /// its copy keeps them.
 #[test]

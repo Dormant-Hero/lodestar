@@ -542,8 +542,14 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
             e.marks.append(&mut r.marks);
             continue;
         }
-        let t = line.trim();
-        let lead = line.len() - line.trim_start().len();
+        let trimmed = line.trim();
+        // In an inline table over several lines, a line may start with the comma before its key.
+        let t = if r.tables.is_empty() {
+            trimmed
+        } else {
+            trimmed.trim_start_matches(|c: char| c == ',' || c.is_whitespace())
+        };
+        let lead = line.len() - line.trim_start().len() + trimmed.len() - t.len();
         let mut e = Entry {
             start: line_at,
             end: at,
