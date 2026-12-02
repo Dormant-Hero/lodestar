@@ -57,14 +57,22 @@ impl DesktopUi {
                 ui.add_space(4.0);
                 self.sort_controls(ui, d, fit);
                 // Group by (every view; shown anyway while grouping).
-                if fit.group || d.group_by != GroupBy::None {
-                    self.group_by_combo(ui, d, fit);
+                let group_w = (fit.group || d.group_by != GroupBy::None).then(|| group_combo_width(fit));
+                let preset_w = self.preset_combo_width(d, fit);
+                if extras_fit(ui.available_width(), group_w, preset_w) {
+                    if group_w.is_some() {
+                        self.group_by_combo(ui, d, fit);
+                    }
+                    if icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
+                        self.push(Action::RandomGame);
+                    }
+                    ui.add_space(4.0);
+                    self.quick_presets(ui, d, fit);
+                } else {
+                    // A bar too short for them (a small window at a large UI scale): in a menu
+                    // rather than over the view buttons.
+                    self.more_menu(ui, d);
                 }
-                if icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
-                    self.push(Action::RandomGame);
-                }
-                ui.add_space(4.0);
-                self.quick_presets(ui, d, fit);
                 ui.add_space(4.0);
                 self.search_box(ui);
             });
@@ -259,7 +267,7 @@ impl DesktopUi {
         let before = d.group_by;
         let r = egui::ComboBox::from_id_salt("ls_group")
             .selected_text(format!("Group: {}", d.group_by.label()))
-            .width(if fit.sort_prefix { 160.0 } else { 125.0 })
+            .width(group_combo_width(fit))
             .height(600.0)
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -295,16 +303,11 @@ impl DesktopUi {
                     want = if cur_preset == p { QuickPreset::All } else { p };
                 }
             }
-        } else if fit.chips || cur_preset != QuickPreset::All {
+        } else if let Some(width) = self.preset_combo_width(d, fit) {
             let overridden = self.preset_overridden(cur_preset);
             let r = egui::ComboBox::from_id_salt("ls_preset")
                 .selected_text(self.preset_text(cur_preset))
-                .width(match (overridden.is_some(), fit.sort_prefix) {
-                    (true, true) => 220.0,
-                    (true, false) => 190.0,
-                    (false, true) => 150.0,
-                    (false, false) => 125.0,
-                })
+                .width(width)
                 .show_ui(ui, |ui| {
                     for p in QuickPreset::ALL {
                         ui.selectable_value(&mut want, p, p.label()).on_hover_text(p.tip());
@@ -319,6 +322,59 @@ impl DesktopUi {
         }
         if want != cur_preset {
             self.set_preset(d, want);
+        }
+    }
+
+    /// The Show: drop-down's width, when it is the drop-down that shows (not the chips of a wide
+    /// bar, and not hidden on a short bar while no preset is on).
+    fn preset_combo_width(&self, d: &DesktopConfig, fit: BarFit) -> Option<f32> {
+        if fit.preset_chips || (!fit.chips && d.preset == QuickPreset::All) {
+            return None;
+        }
+        Some(match (self.preset_overridden(d.preset).is_some(), fit.sort_prefix) {
+            (true, true) => 220.0,
+            (true, false) => 190.0,
+            (false, true) => 150.0,
+            (false, false) => 125.0,
+        })
+    }
+
+    /// Group by, Show: and Random game in one menu, for a bar too short for them. Its button
+    /// is lit while grouping or a Show: choice is on.
+    fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig) {
+        let on = d.group_by != GroupBy::None || d.preset != QuickPreset::All;
+        let btn = icon_button(ui, Icon::More, on, BAR_H, "Group, Show and Random game");
+        let (group_before, preset_before) = (d.group_by, d.preset);
+        let mut preset = d.preset;
+        let show_text = self.preset_text(d.preset);
+        let mut random = false;
+        egui::Popup::menu(&btn).show(|ui| {
+            ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
+                // A short window: the list scrolls rather than run off the screen.
+                let max_h = ui.ctx().content_rect().height() - 40.0;
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for g in GroupBy::ALL {
+                        ui.selectable_value(&mut d.group_by, g, g.label());
+                    }
+                });
+            });
+            ui.menu_button(show_text, |ui| {
+                for p in QuickPreset::ALL {
+                    ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                }
+            });
+            random = ui.button("Random game (Ctrl+R)").clicked();
+        });
+        if d.group_by != group_before {
+            self.scroll_to_sel = true;
+            self.mark_config_dirty();
+        }
+        if preset != preset_before {
+            self.set_preset(d, preset);
+        }
+        if random {
+            self.push(Action::RandomGame);
         }
     }
 
@@ -417,6 +473,21 @@ impl DesktopUi {
     }
 }
 
+/// The Group by drop-down's width.
+fn group_combo_width(fit: BarFit) -> f32 {
+    if fit.sort_prefix { 160.0 } else { 125.0 }
+}
+
+/// Do Group by (`group_w`, when shown), Random game and Show: (`preset_w`, when shown) fit in
+/// `room` (logical px) beside the smallest search, the search button? Otherwise they go into
+/// the More menu, so nothing runs over the view buttons.
+fn extras_fit(room: f32, group_w: Option<f32>, preset_w: Option<f32>) -> bool {
+    // Item spacing 6 px, the 4 px gaps, the 28 px dice and search buttons.
+    let item = |w: f32| w + 6.0;
+    let needed = group_w.map_or(0.0, item) + item(BAR_H) + 4.0 + preset_w.map_or(0.0, item) + 4.0 + item(BAR_H);
+    room >= needed
+}
+
 /// Which optional top-bar items fit at a given bar width (logical px), so nothing overlaps at
 /// small windows or large UI scales. Pure; unit-tested.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -506,7 +577,7 @@ fn chip(ui: &mut Ui, label: &str, on: &mut bool, pal: &super::Pal) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{BarFit, search_width};
+    use super::{BarFit, extras_fit, search_width};
 
     #[test]
     fn the_search_box_never_spills_over_the_view_buttons() {
@@ -515,6 +586,16 @@ mod tests {
         assert_eq!(search_width(95.0), Some(95.0));
         assert_eq!(search_width(89.0), None, "too little room: a search button instead");
         assert_eq!(search_width(-20.0), None);
+    }
+
+    #[test]
+    fn group_show_and_random_fold_into_a_menu_on_a_short_bar() {
+        // 1280x800 at 150 %: room for all of them.
+        assert!(extras_fit(430.0, Some(125.0), Some(125.0)));
+        // 900x560 at 150 % (600 px), grouped and with a Show: choice: a menu instead.
+        assert!(!extras_fit(190.0, Some(125.0), Some(125.0)));
+        // Nothing but the dice and the search button.
+        assert!(extras_fit(80.0, None, None));
     }
 
     #[test]

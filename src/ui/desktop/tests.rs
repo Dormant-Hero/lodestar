@@ -1140,7 +1140,8 @@ fn esc_in_the_search_box_clears_it() {
     assert_eq!(ui.filter.search, "", "Esc cleared it");
 }
 
-/// On a bar too short for the search box, the box opens in a popup below a search button; Enter
+/// On a bar too short for the search box (480 px: even with Group and Show in the More menu),
+/// the box opens in a popup below a search button; Enter
 /// hands the keyboard back to the games and closes the popup, so it no longer covers them.
 #[test]
 fn the_search_popup_closes_on_enter() {
@@ -1154,7 +1155,7 @@ fn the_search_popup_closes_on_enter() {
     let mut ui = DesktopUi::new();
     let frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<egui::Event>| {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 560.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 560.0))),
             events,
             ..Default::default()
         };
