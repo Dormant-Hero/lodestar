@@ -2,6 +2,7 @@
 //! Tags / Genres / … / Developers / Publishers filters with counts (counts are cached per
 //! library generation, see `Counts`).
 //! Sections collapse; the selection and collapsed sections persist (DB kv `desktop.explorer`).
+//! The user can leave LIBRARY entries and whole sections out (`choice`).
 
 use super::{Action, DesktopUi, Facet, FilterValue, LibSel, Pal, SrcKey};
 use crate::app::AppState;
@@ -11,6 +12,7 @@ use egui::{Color32, Response, Sense, Ui, pos2, vec2};
 pub(super) mod nav;
 use nav::Entry;
 
+pub(super) mod choice;
 pub(super) mod colls;
 
 use crate::ui::platform_icons::{self, Shape};
@@ -23,24 +25,38 @@ impl DesktopUi {
         egui::ScrollArea::vertical().id_salt("ls_explorer_scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             colls::drag_ghost(ui.ctx(), st, &pal);
+            let shows = |st: &AppState, key: &str| st.config.desktop.sidebar.shows_section(key);
+            // Is a section shown whose rows Ctrl+click can pick several of (all but LIBRARY
+            // and COLLECTIONS)?
+            let mut multi_pick = false;
             if self.section(ui, "LIBRARY", "library", 0, &pal) {
                 self.library_rows(ui, st);
             }
-            self.collections_section(ui, st, &pal);
-            if !self.counts.sources.is_empty()
-                && self.section(ui, "SOURCES", "sources", self.counts.sources.len(), &pal)
-            {
-                self.source_rows(ui, st);
+            if shows(st, "collections") {
+                self.collections_section(ui, st, &pal);
             }
-            self.platforms_section(ui, st, &pal, multi_key(ui));
-            if self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
-                self.tag_rows(ui, st);
+            if shows(st, "sources") && !self.counts.sources.is_empty() {
+                multi_pick = true;
+                if self.section(ui, "SOURCES", "sources", self.counts.sources.len(), &pal) {
+                    self.source_rows(ui, st);
+                }
+            }
+            if shows(st, Facet::Platform.key()) {
+                multi_pick |= !self.counts.facets[Facet::Platform.index()].is_empty();
+                self.platforms_section(ui, st, &pal, multi_key(ui));
+            }
+            if shows(st, "tags") {
+                multi_pick = true;
+                if self.section(ui, "TAGS", "tags", self.counts.tags.len(), &pal) {
+                    self.tag_rows(ui, st);
+                }
             }
             for f in Facet::ALL {
                 // Platforms have their own section (with icons) above.
-                if !self.counts.shows(f) || f == Facet::Platform {
+                if !self.counts.shows(f) || f == Facet::Platform || !shows(st, f.key()) {
                     continue;
                 }
+                multi_pick = true;
                 let n = self.counts.facets[f.index()].len();
                 if self.section(ui, f.title(), f.key(), n, &pal) {
                     self.facet_rows(ui, st, f);
@@ -55,38 +71,29 @@ impl DesktopUi {
                     }
                 });
             }
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.label(
-                    egui::RichText::new("Ctrl+click to pick several")
-                        .size(11.0)
-                        .color(super::super::widgets::with_alpha(pal.dim, 150)),
-                );
-            });
+            if multi_pick {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        egui::RichText::new("Ctrl+click to pick several")
+                            .size(11.0)
+                            .color(super::super::widgets::with_alpha(pal.dim, 150)),
+                    );
+                });
+            }
             ui.add_space(4.0);
         });
     }
 
     /// LIBRARY: All games, Installed, Not installed (and under it, Not in your Steam library),
-    /// Favourites, Recently played, Hidden.
+    /// Favourites, Recently played, Hidden; the ones the user didn't take out.
     fn library_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
         let no_extra = self.no_extra_filters();
-        let c = &self.counts;
-        let mut lib_rows = vec![(LibSel::All, "All games", c.all), (LibSel::Installed, "Installed", c.installed)];
-        if c.not_installed > 0 {
-            lib_rows.push((LibSel::NotInstalled, "Not installed", c.not_installed));
-        }
-        if c.not_in_steam_library > 0 {
-            lib_rows.push((LibSel::NotInSteamLibrary, "Not in your Steam library", c.not_in_steam_library));
-        }
-        lib_rows.push((LibSel::Favorites, "Favourites", c.favorites));
-        lib_rows.push((LibSel::Recent, "Recently played", c.recent));
-        if c.hidden > 0 {
-            lib_rows.push((LibSel::Hidden, "Hidden", c.hidden));
-        }
+        let lib_rows = choice::lib_rows(&self.counts, &st.config.desktop.sidebar);
         let mut clicked_lib = None;
         let mut art_for: Option<(LibSel, &str)> = None;
+        let mut hide = None;
         for (sel, label, n) in lib_rows {
             let foc = self.side_nav.is(|e| *e == Entry::Lib(sel));
             let selected = self.lib_sel == sel && no_extra;
@@ -106,9 +113,21 @@ impl DesktopUi {
             if r.clicked() {
                 clicked_lib = Some(sel);
             }
-            if art_menu(&r, n) {
+            let hide_item = |ui: &mut Ui| {
+                if sel != LibSel::All {
+                    ui.separator();
+                    if ui.button("Hide from the sidebar").clicked() {
+                        hide = Some(sel);
+                    }
+                    back_hint(ui, &pal);
+                }
+            };
+            if row_menu(&r, n, hide_item) {
                 art_for = Some((sel, label));
             }
+        }
+        if let Some(sel) = hide {
+            self.push(Action::HideSidebarEntry(sel));
         }
         if let Some((sel, label)) = art_for {
             let recent =
@@ -409,13 +428,42 @@ impl DesktopUi {
         self.facet_sel.iter_mut().for_each(Vec::clear);
     }
 
-    /// Collapsible section header; returns whether the section is open. A collapsed section
-    /// with an active selection shows a dot so the filter is never invisible.
-    fn section(&mut self, ui: &mut Ui, title: &str, key: &str, n: usize, pal: &Pal) -> bool {
-        self.section_resp(ui, title, key, n, pal).0
+    /// Collapsible section header with its right-click menu; returns whether the section is
+    /// open. A collapsed section with an active selection shows a dot so the filter is never
+    /// invisible.
+    fn section(&mut self, ui: &mut Ui, title: &str, key: &'static str, n: usize, pal: &Pal) -> bool {
+        let (open, header) = self.section_resp(ui, title, key, n, pal);
+        self.header_menu(&header, key, |_| {});
+        open
     }
 
-    /// [`Self::section`], also returning the header (for a right-click menu or a drop).
+    /// A section header's right-click menu: `extra` first (Collections: New collection…), then
+    /// hiding the section (not LIBRARY: All games is always there) and the way to Settings →
+    /// Appearance → Sidebar, where hidden sections come back.
+    fn header_menu(&mut self, header: &Response, key: &'static str, extra: impl FnOnce(&mut Ui)) {
+        let pal = self.pal;
+        let mut act = None;
+        header.context_menu(|ui| {
+            ui.set_min_width(240.0);
+            extra(ui);
+            let hideable = key != crate::config::SidebarChoice::LIBRARY;
+            if hideable && ui.button("Hide this section").clicked() {
+                act = Some(Action::HideSidebarSection(key));
+            }
+            if ui.button("Sidebar sections…").clicked() {
+                act = Some(Action::SidebarSettings);
+            }
+            if hideable {
+                back_hint(ui, &pal);
+            }
+        });
+        if let Some(a) = act {
+            self.push(a);
+        }
+    }
+
+    /// [`Self::section`] without the menu, also returning the header (for a menu of its own or
+    /// a drop).
     fn section_resp(&mut self, ui: &mut Ui, title: &str, key: &str, n: usize, pal: &Pal) -> (bool, Response) {
         let open = !self.collapsed.iter().any(|k| k == key);
         let active = match key {
@@ -551,6 +599,11 @@ const PC_INDENT: f32 = 12.0;
 
 /// Right-click menu on an explorer row; true when "Download artwork…" was chosen.
 fn art_menu(r: &Response, n: usize) -> bool {
+    row_menu(r, n, |_| {})
+}
+
+/// [`art_menu`] with `extra` items after Download artwork.
+fn row_menu(r: &Response, n: usize, extra: impl FnOnce(&mut Ui)) -> bool {
     let mut chosen = false;
     r.context_menu(|ui| {
         ui.set_min_width(220.0);
@@ -558,8 +611,14 @@ fn art_menu(r: &Response, n: usize) -> bool {
         if ui.button(label).clicked() {
             chosen = true;
         }
+        extra(ui);
     });
     chosen
+}
+
+/// Under a menu's "Hide …": where hidden things come back.
+fn back_hint(ui: &mut Ui, pal: &Pal) {
+    ui.label(egui::RichText::new("Settings → Appearance → Sidebar shows it again").size(11.5).color(pal.dim));
 }
 
 /// Ids of the library's games matching `pred`, in library order.

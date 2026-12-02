@@ -236,6 +236,68 @@ pub struct DesktopConfig {
     /// ("main", "settings", "addons", "edit", …).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub windows: std::collections::BTreeMap<String, WindowGeom>,
+    /// What the sidebar leaves out (Settings → Appearance → Sidebar).
+    #[serde(skip_serializing_if = "SidebarChoice::is_empty")]
+    pub sidebar: SidebarChoice,
+}
+
+/// Settings → Appearance → Sidebar: the LIBRARY entries ("installed", "favorites" …) and the
+/// sections ("collections", "platform", "tags" …) the user took out of the sidebar. Only what
+/// was taken out is kept, so everything shows by default, including sections added later. An
+/// id this version doesn't know is kept and ignored. All games and the LIBRARY section always
+/// show, so every game that isn't hidden stays one click away. Hidden games are there too
+/// while Settings → Libraries shows them in the library; else they are under the Hidden
+/// entry, or, with that taken out, listed in Settings → Libraries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarChoice {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_entries: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_sections: Vec<String>,
+}
+
+impl SidebarChoice {
+    /// The All games entry, never taken out.
+    pub const ALL_GAMES: &str = "all";
+    /// The section holding All games, never hidden.
+    pub const LIBRARY: &str = "library";
+
+    pub fn is_empty(&self) -> bool {
+        self.hidden_entries.is_empty() && self.hidden_sections.is_empty()
+    }
+
+    /// Does the sidebar show LIBRARY entry `id`?
+    pub fn shows_entry(&self, id: &str) -> bool {
+        id == Self::ALL_GAMES || !self.hidden_entries.iter().any(|x| x == id)
+    }
+
+    /// Does the sidebar show section `id`?
+    pub fn shows_section(&self, id: &str) -> bool {
+        id == Self::LIBRARY || !self.hidden_sections.iter().any(|x| x == id)
+    }
+
+    pub fn set_entry(&mut self, id: &str, shown: bool) {
+        if id != Self::ALL_GAMES {
+            set_listed(&mut self.hidden_entries, id, !shown);
+        }
+    }
+
+    pub fn set_section(&mut self, id: &str, shown: bool) {
+        if id != Self::LIBRARY {
+            set_listed(&mut self.hidden_sections, id, !shown);
+        }
+    }
+}
+
+/// Put `id` in `list` once, or take it out.
+fn set_listed(list: &mut Vec<String>, id: &str, listed: bool) {
+    let present = list.iter().any(|x| x == id);
+    if listed && !present {
+        list.push(id.to_string());
+    } else if !listed {
+        list.retain(|x| x != id);
+    }
 }
 
 /// A window's size (logical px) and, where the session tells (X11), its position.
@@ -275,6 +337,7 @@ impl Default for DesktopConfig {
             show_page_logo: true,
             own_windows: true,
             windows: Default::default(),
+            sidebar: SidebarChoice::default(),
         }
     }
 }

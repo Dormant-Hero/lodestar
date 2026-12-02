@@ -346,6 +346,7 @@ impl DesktopUi {
                 "settings-games" => Action::Settings(settings::Tab::Games),
                 "settings-emulation" => Action::Settings(settings::Tab::Emulation),
                 "settings-appearance" => Action::Settings(settings::Tab::Appearance),
+                "settings-sidebar" => Action::SidebarSettings,
                 "settings-controller" => Action::Settings(settings::Tab::Controller),
                 "settings-metadata" => Action::Settings(settings::Tab::Metadata),
                 _ => Action::Settings(settings::Tab::General),

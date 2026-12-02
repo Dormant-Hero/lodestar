@@ -6,7 +6,7 @@
 
 use super::super::{Counts, DesktopUi, Facet, LibSel, SrcKey};
 use crate::app::AppState;
-use crate::config::DesktopView;
+use crate::config::{DesktopView, SidebarChoice};
 use egui::{Context, Key, Modifiers};
 
 /// One clickable explorer row.
@@ -47,23 +47,13 @@ impl SideNav {
     }
 }
 
-/// The explorer's clickable rows in drawing order: open sections only (headers, hints and
-/// collapsed sections are skipped).
-pub(crate) fn entries(c: &Counts, collapsed: &[String]) -> Vec<Entry> {
-    let open = |k: &str| !collapsed.iter().any(|c| c == k);
+/// The explorer's clickable rows in drawing order: open sections the user didn't hide only
+/// (headers, hints and collapsed sections are skipped).
+pub(crate) fn entries(c: &Counts, collapsed: &[String], choice: &SidebarChoice) -> Vec<Entry> {
+    let open = |k: &str| choice.shows_section(k) && !collapsed.iter().any(|c| c == k);
     let mut out = vec![];
     if open("library") {
-        out.extend([LibSel::All, LibSel::Installed].map(Entry::Lib));
-        if c.not_installed > 0 {
-            out.push(Entry::Lib(LibSel::NotInstalled));
-        }
-        if c.not_in_steam_library > 0 {
-            out.push(Entry::Lib(LibSel::NotInSteamLibrary));
-        }
-        out.extend([LibSel::Favorites, LibSel::Recent].map(Entry::Lib));
-        if c.hidden > 0 {
-            out.push(Entry::Lib(LibSel::Hidden));
-        }
+        out.extend(super::choice::lib_rows(c, choice).into_iter().map(|(sel, _, _)| Entry::Lib(sel)));
     }
     if open("collections") {
         out.extend(c.colls.iter().map(|x| Entry::Coll(x.0)));
@@ -145,12 +135,12 @@ impl DesktopUi {
             let cur = self.sel_pos.unwrap_or(0);
             let cur = cur - crate::ui::desktop::grouping::run_of(&self.groups.spans, n, cur).0;
             let enter = left_enters_sidebar(st.config.desktop.view, show, cur, cols, n)
-                && !entries(&self.counts, &self.collapsed).is_empty()
+                && !entries(&self.counts, &self.collapsed, &st.config.desktop.sidebar).is_empty()
                 && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
             if !enter {
                 return false;
             }
-            let list = entries(&self.counts, &self.collapsed);
+            let list = entries(&self.counts, &self.collapsed, &st.config.desktop.sidebar);
             // Start on the entry the explorer shows as selected (else the first one).
             let idx = list.iter().position(|e| self.entry_selected(e)).unwrap_or(0);
             self.side_nav.active = true;
@@ -192,7 +182,7 @@ impl DesktopUi {
             return true;
         }
         if let Some(m) = mv {
-            let list = entries(&self.counts, &self.collapsed);
+            let list = entries(&self.counts, &self.collapsed, &st.config.desktop.sidebar);
             let cur = locate(&list, self.side_nav.focus.as_ref(), self.side_nav.idx);
             let idx = step(list.len(), cur, m, PAGE);
             if let Some(e) = list.get(idx).cloned() {
@@ -279,7 +269,7 @@ mod tests {
             ("windows".into(), "Windows".into(), 4),
             ("sony playstation 2".into(), "Sony PlayStation 2".into(), 1),
         ];
-        let l = entries(&c, &[]);
+        let l = entries(&c, &[], &SidebarChoice::default());
         assert_eq!(l[4], Entry::Coll(7));
         assert_eq!(l[5], Entry::Coll(9));
         assert_eq!(l[6], Entry::Source(SrcKey::source(Source::Steam)));
@@ -288,7 +278,7 @@ mod tests {
         assert_eq!(l[10], Entry::Tag("Co-op".into()));
         assert_eq!(l[11], Entry::Facet(Facet::Genre.index(), "rpg".into()));
         assert_eq!(l.len(), 12);
-        let l = entries(&c, &["collections".into(), "platform".into()]);
+        let l = entries(&c, &["collections".into(), "platform".into()], &SidebarChoice::default());
         assert_eq!(l[4], Entry::Source(SrcKey::source(Source::Steam)));
         assert_eq!(l.len(), 8);
     }
@@ -296,7 +286,7 @@ mod tests {
     #[test]
     fn entries_follow_drawing_order_and_skip_collapsed() {
         let c = counts();
-        let all = entries(&c, &[]);
+        let all = entries(&c, &[], &SidebarChoice::default());
         assert_eq!(all[0], Entry::Lib(LibSel::All));
         assert_eq!(all[3], Entry::Lib(LibSel::Recent));
         assert_eq!(all[4], Entry::Source(SrcKey::source(Source::Steam)));
@@ -306,17 +296,40 @@ mod tests {
         // Year has no explorer section; no Hidden entry without hidden games.
         assert_eq!(all.len(), 8);
 
-        let some = entries(&c, &["sources".into(), "genre".into()]);
+        let some = entries(&c, &["sources".into(), "genre".into()], &SidebarChoice::default());
         assert_eq!(some.len(), 5);
         assert_eq!(some[4], Entry::Tag("Co-op".into()));
-        assert!(entries(&Counts::default(), &["library".into()]).is_empty());
+        assert!(entries(&Counts::default(), &["library".into()], &SidebarChoice::default()).is_empty());
+    }
+
+    /// Hidden sections and LIBRARY entries are skipped like collapsed ones; All games stays.
+    #[test]
+    fn entries_skip_what_the_user_hid() {
+        let mut c = counts();
+        c.hidden = 2;
+        let mut choice = SidebarChoice::default();
+        choice.set_section("sources", false);
+        choice.set_section("genre", false);
+        choice.set_entry("favorites", false);
+        choice.set_entry("hidden", false);
+        choice.set_entry("all", false);
+        let l = entries(&c, &[], &choice);
+        assert_eq!(
+            l,
+            [
+                Entry::Lib(LibSel::All),
+                Entry::Lib(LibSel::Installed),
+                Entry::Lib(LibSel::Recent),
+                Entry::Tag("Co-op".into())
+            ]
+        );
     }
 
     #[test]
     fn hidden_entry_only_with_hidden_games() {
         let mut c = counts();
         c.hidden = 2;
-        let l = entries(&c, &[]);
+        let l = entries(&c, &[], &SidebarChoice::default());
         assert_eq!(l[4], Entry::Lib(LibSel::Hidden));
         assert_eq!(l[5], Entry::Source(SrcKey::source(Source::Steam)));
     }
@@ -337,7 +350,7 @@ mod tests {
 
     #[test]
     fn locate_keeps_entry_or_falls_back() {
-        let l = entries(&counts(), &[]);
+        let l = entries(&counts(), &[], &SidebarChoice::default());
         let gog = Entry::Source(SrcKey::source(Source::Gog));
         assert_eq!(locate(&l, Some(&gog), 0), 5);
         let gone = Entry::Tag("nope".into());

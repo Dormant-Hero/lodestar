@@ -598,3 +598,30 @@ fn cloud_games_are_listed_by_service_under_sources() {
     assert_eq!(back.src_sel, [SrcKey("manual")]);
     assert_eq!(SrcKey::from_key("cloud-xbox").map(SrcKey::label), Some("Xbox Cloud Gaming"));
 }
+
+/// At start a remembered LIBRARY entry the user has taken out of the sidebar goes (it has no
+/// chip, so it would narrow the games invisibly), while a pick in a hidden section stays: it
+/// shows as a chip above the games and can be taken off there.
+#[test]
+fn start_forgets_a_hidden_entry_but_keeps_chip_filters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut before = DesktopUi::new();
+    before.lib_sel = LibSel::Favorites;
+    before.facet_sel[Facet::Genre.index()] = vec!["strategy".into()];
+    let json = serde_json::to_string(&before.explorer_state()).unwrap();
+    st.db.kv_set(KV_EXPLORER, &json).unwrap();
+    st.config.desktop.sidebar.set_entry("favorites", false);
+    st.config.desktop.sidebar.set_section("genre", false);
+
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.lib_sel, LibSel::All);
+    assert_eq!(ui.facet_sel[Facet::Genre.index()], ["strategy"]);
+
+    // Nothing hidden: the entry comes back as it was.
+    st.config.desktop.sidebar = Default::default();
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.lib_sel, LibSel::Favorites);
+}

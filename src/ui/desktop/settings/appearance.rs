@@ -151,6 +151,8 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     });
     hint_text(ui, "Ctrl + mouse wheel over the grid changes it too.", pal);
 
+    ch |= super::sidebar::block(ui, st, d, pal, desk);
+
     ui.add_space(10.0);
     heading(ui, "More themes", pal);
     hint_text(ui, "Browse themes made by the community and install one in a click.", pal);

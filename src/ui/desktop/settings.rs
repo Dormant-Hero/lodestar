@@ -17,6 +17,7 @@ mod controller;
 mod games;
 mod general;
 mod metadata;
+mod sidebar;
 mod theme_options;
 
 pub(crate) use achievements::AchPage;
@@ -87,6 +88,8 @@ pub(crate) struct SettingsDlg {
     pub(super) emu: super::emulation_ui::EmuPage,
     /// Achievements page state.
     pub(super) ach: achievements::AchPage,
+    /// Appearance: scroll to the Sidebar block once (opened from the sidebar's right-click menu).
+    pub(super) to_sidebar: bool,
 }
 
 impl SettingsDlg {
@@ -107,6 +110,7 @@ impl SettingsDlg {
             scan_changed: false,
             emu: Default::default(),
             ach: Default::default(),
+            to_sidebar: false,
         }
     }
 }

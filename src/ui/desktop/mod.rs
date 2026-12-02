@@ -422,6 +422,8 @@ impl DesktopUi {
         if let Some(es) = st.db.kv_get(KV_EXPLORER).and_then(|v| serde_json::from_str::<ExplorerState>(&v).ok()) {
             self.apply_explorer_state(&es);
         }
+        // The remembered LIBRARY entry may have been taken out of the sidebar since.
+        self.forget_hidden_entry(&st.config.desktop.sidebar);
         self.saved_explorer = Some(self.explorer_hash());
         self.scroll_to_sel = true;
     }
