@@ -885,6 +885,89 @@ fn clearing_a_key_unlocks_an_old_collection_to_remove_its_copy() {
     assert_eq!(mock.state.lock().unlock_prompts, 2);
 }
 
+/// A key cleared while its old copy stays locked away, then typed again: the new key is the
+/// user's, so it leaves the cleared list, and a later start that unlocks the old collection
+/// keeps it and removes only the old copy.
+#[test]
+fn a_key_typed_again_after_clearing_wins_over_the_old_copy() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths.config_file());
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 2));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    assert!(st.poll_until(wait, |st| !st.config.keys_cleared.is_empty()));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-newer".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()), "typing it again takes it off the list");
+    st.finish_secrets();
+    drop(st);
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 1));
+    assert_eq!(st.config.achievements.steam_web_api_key.as_deref(), Some("TESTKEY-newer"));
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "steam-web-api-key".into(), "TESTKEY-newer".into())]);
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+}
+
+/// The keyring is left locked at start (keys go to the keys file), and the user types a key
+/// and clears it. Lodestar never read the keyring this run, so the names config.toml recorded
+/// say a copy is there: it is noted as cleared, and a later start that unlocks the keyring
+/// never brings it back.
+#[test]
+fn a_key_cleared_while_the_keyring_was_left_locked_never_comes_back() {
+    let mut shared = Shared { locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(LOGIN, "steam-web-api-key", "TESTKEY-before"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    crate::test_support::write_file(
+        &tmp.path().join("config").join("config.toml"),
+        "keys_in_keyring = [\"steam-web-api-key\"]\n",
+    );
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths.config_file());
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    assert_eq!(st.config.achievements.steam_web_api_key, None);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-typed".into());
+    st.save_config();
+    let file = super::file::KeysFile::in_dir(&st.paths.config_dir);
+    assert!(st.poll_until(wait, |_| file.read_all().is_ok_and(|m| m.contains_key("steam-web-api-key"))));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    let cleared = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared == cleared), "the recorded copy is noted");
+    st.finish_secrets();
+    drop(st);
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()));
+    assert_eq!(st.config.achievements.steam_web_api_key, None, "the key from before came back");
+    assert!(items_by_collection(&mock).is_empty());
+}
+
 /// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
 /// reading takes the newest, and storing a key leaves one copy of it.
 #[test]
