@@ -214,7 +214,8 @@ impl KeyLine<'_> {
 /// Config `text` entry by entry. Works on text that isn't valid TOML too: an entry belongs to
 /// the `[section]` above it, and to the inline table it is in when one runs over several lines
 /// (TOML 1.1). A multi-line string or an array over several lines that is never closed is read
-/// as one line, and what follows it as entries of their own.
+/// as one line, and what follows it as entries of their own; so is a multi-line string that a
+/// later key's own opening quotes would close (`reopens`).
 fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
     let mut unclosed = BTreeSet::new();
     loop {
@@ -336,6 +337,19 @@ impl Reader {
     }
 }
 
+/// `line`, inside an open multi-line string, sets a key to a new string of the same kind
+/// (`other = """`): the string above was most likely never closed, and its `"""` here opens
+/// another. TOML would read the lines between as part of the first string, keys and all.
+fn reopens(line: &str, quote: Option<Quote>) -> bool {
+    let opener = match quote {
+        Some(Quote::MultiBasic) => "\"\"\"",
+        Some(Quote::MultiLiteral) => "'''",
+        _ => return false,
+    };
+    let (key, rest) = key_parts(line.trim(), '=');
+    rest.is_some_and(|r| r.trim_start().starts_with(opener)) && key.iter().all(|p| !p.is_empty())
+}
+
 /// How many `q` `b` starts with, up to five: a multi-line string may end in two of its own
 /// quotes before the closing three.
 fn quotes(b: &[u8], q: u8) -> usize {
@@ -343,7 +357,8 @@ fn quotes(b: &[u8], q: u8) -> usize {
 }
 
 /// [`key_lines`] in one go. `unclosed`: where entries start whose multi-line string or array
-/// never closes (read as one line). Err: where another such entry starts.
+/// never closes (read as one line). Err: where another such entry starts, or one whose string
+/// [`reopens`].
 fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<KeyLine<'a>>, usize> {
     struct Entry {
         start: usize,
@@ -365,6 +380,9 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
             && let Some(e) = entries.last_mut()
         {
             // The multi-line string or array of the entry above runs on.
+            if reopens(line, r.quote) {
+                return Err(e.start);
+            }
             let closes = r.follow(line, None, true).map(|c| line_at + c);
             e.end = at;
             e.closes = e.closes.or(closes);

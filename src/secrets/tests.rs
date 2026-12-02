@@ -398,6 +398,25 @@ fn keys_after_arrays_over_several_lines_in_a_broken_config_count() {
     }
 }
 
+/// A multi-line string left open in a broken config.toml, which a later key's own `"""` would
+/// close: the string is read as one line, so a key between them still counts. A `"""` alone on
+/// a line closes it as before (`keys_over_several_lines_in_a_broken_config_are_taken_out`
+/// keeps such a string as it is).
+#[test]
+fn a_key_after_a_string_left_open_counts_when_another_string_follows() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    for q in ["\"\"\"", "'''"] {
+        let text = format!(
+            "[desktop]\nnote = {q}hello\n[romm]\npassword = \"TESTKEY-open\"\n[x]\nother = {q}multi\nline{q}\n"
+        );
+        let want = format!("[desktop]\nnote = {q}hello\n[romm]\n[x]\nother = {q}multi\nline{q}\n");
+        assert_eq!(strip_from_text(&text, &names), want);
+        let mut c = Config::default();
+        recover_from_text(&mut c, &text);
+        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-open")]), "{text}");
+    }
+}
+
 /// The same shapes through a start: keys over several lines move into the keys file, and
 /// neither config.toml nor its copy keeps them.
 #[test]
