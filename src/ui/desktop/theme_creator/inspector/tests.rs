@@ -387,6 +387,16 @@ fn an_element_of_many_header_lines_in_its_strings_is_copied_at_once() {
 }
 
 #[test]
+fn the_advanced_pane_makes_its_toml_again_only_when_the_theme_or_selection_changed() {
+    let (one, two) = (element("type = \"text\"\ntext = \"one\""), element("type = \"text\"\ntext = \"two\""));
+    let at = |rev| (1, rev, ViewKind::Games, ElPath::top(0), Layer::Base);
+    let mut pane = RawPane::default();
+    assert_eq!(pane.toml(at(1), &one), element_toml(&one));
+    assert_eq!(pane.toml(at(1), &two), element_toml(&one), "the same state: what was made for it");
+    assert_eq!(pane.toml(at(2), &two), element_toml(&two));
+}
+
+#[test]
 fn the_toml_copied_is_the_element_as_the_layer_shows_it() {
     let d = creator(LAYERED, Layer::Aspect("4:3".into()));
     let doc = d.doc.as_ref().expect("a theme");

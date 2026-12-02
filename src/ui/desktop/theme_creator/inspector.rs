@@ -65,12 +65,29 @@ pub struct RawPane {
     /// (what it was made for, text, error).
     text: Option<(String, String)>,
     error: Option<String>,
+    /// The element as TOML, and the state of the theme and the selection it was made for.
+    made: Option<(Made, String)>,
 }
+
+/// A theme's document and revision, the view, the element and the layer being edited.
+type Made = (u64, u64, ViewKind, ElPath, Layer);
 
 impl RawPane {
     pub fn reset(&mut self) {
         self.text = None;
         self.error = None;
+    }
+
+    /// `shown` as TOML, made again only when the theme or the selection changed.
+    fn toml(&mut self, at: Made, shown: &Element) -> String {
+        match &self.made {
+            Some((made, text)) if *made == at => text.clone(),
+            _ => {
+                let text = element_toml(shown);
+                self.made = Some((at, text.clone()));
+                text
+            }
+        }
     }
 }
 
@@ -858,12 +875,14 @@ fn view_settings(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
 
 /// The element as TOML, to change anything else (applied with "Apply").
 fn raw_pane(ui: &mut Ui, d: &mut CreatorDlg, shown: &Element, pal: &Pal) {
+    let (Some(doc), Some(p)) = (d.doc.as_ref(), d.sel.clone()) else { return };
+    let at = (doc.serial, doc.rev, d.view, p, d.layer.clone());
     ui.add_space(8.0);
     let open = egui::CollapsingHeader::new(RichText::new("Advanced: this element as TOML").size(12.5))
         .id_salt("ls_creator_raw")
         .default_open(d.raw.open)
         .show(ui, |ui| {
-            let current = element_toml(shown);
+            let current = d.raw.toml(at, shown);
             if d.raw.text.as_ref().is_none_or(|(made, _)| *made != current) && d.raw.error.is_none() {
                 d.raw.text = Some((current.clone(), current.clone()));
             }
