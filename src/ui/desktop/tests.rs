@@ -633,6 +633,31 @@ fn start_forgets_a_hidden_entry_but_keeps_chip_filters() {
     assert_eq!(ui.lib_sel, LibSel::Favorites);
 }
 
+/// At start a collection that was open last time closes when COLLECTIONS is hidden: it has no
+/// chip, so only the status bar would say the games are narrowed to it.
+#[test]
+fn start_closes_a_collection_whose_section_is_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut before = DesktopUi::new();
+    before.coll_sel = Some(7);
+    before.facet_sel[Facet::Genre.index()] = vec!["strategy".into()];
+    let json = serde_json::to_string(&before.explorer_state()).unwrap();
+    st.db.kv_set(KV_EXPLORER, &json).unwrap();
+    st.config.desktop.sidebar.set_section("collections", false);
+
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.coll_sel, None);
+    assert_eq!(ui.facet_sel[Facet::Genre.index()], ["strategy"], "other picks stay");
+
+    // COLLECTIONS shows: the collection opens again.
+    st.config.desktop.sidebar = Default::default();
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.coll_sel, Some(7));
+}
+
 /// Twelve games whose name, play time, last played and added orders all differ; one hidden, one
 /// collection of ten.
 fn sort_lib() -> AppState {

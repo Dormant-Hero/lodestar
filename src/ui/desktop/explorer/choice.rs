@@ -79,9 +79,6 @@ impl DesktopUi {
     /// no longer shows keeps narrowing the games. Called when the choice changes.
     pub(crate) fn forget_hidden_picks(&mut self, c: &SidebarChoice) {
         self.forget_hidden_entry(c);
-        if !c.shows_section("collections") {
-            self.coll_sel = None;
-        }
         if !c.shows_section("sources") {
             self.src_sel.clear();
         }
@@ -95,13 +92,17 @@ impl DesktopUi {
         }
     }
 
-    /// Back to All games when the LIBRARY entry is one `c` hides. At start this is all that
-    /// goes from the remembered selection: an entry has no chip above the games, so it would
-    /// narrow them invisibly, while a section's picks (perhaps set from a game page) show as
-    /// chips and can be taken off there.
+    /// Back to All games when the LIBRARY entry is one `c` hides, and out of the open
+    /// collection when `c` hides COLLECTIONS. At start this is all that goes from the
+    /// remembered selection: neither has a chip above the games, so either would narrow them
+    /// invisibly, while the other sections' picks (perhaps set from a game page) show as chips
+    /// and can be taken off there.
     pub(crate) fn forget_hidden_entry(&mut self, c: &SidebarChoice) {
         if !shows_entry(c, self.lib_sel) {
             self.lib_sel = LibSel::All;
+        }
+        if !c.shows_section("collections") {
+            self.coll_sel = None;
         }
     }
 }
