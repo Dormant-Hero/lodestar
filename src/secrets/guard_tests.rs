@@ -441,7 +441,7 @@ fn no_addon_credential_ever_reaches_config_toml() {
     }
     let file = st.paths.config_file();
     st.config.save(&file).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(std::time::Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let text = std::fs::read_to_string(&file).unwrap();

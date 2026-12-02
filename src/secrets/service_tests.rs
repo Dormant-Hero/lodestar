@@ -522,7 +522,7 @@ fn starting_with_an_old_config_moves_its_keys_and_rewrites_it_without_them() {
     let file = st.paths.config_file();
     crate::test_support::write_file(&file, super::tests::OLD_CONFIG);
     crate::test_support::write_file(&file.with_extension("toml.bak"), super::tests::OLD_CONFIG);
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     let wanted = in_config(&st.config);
     st.start_secrets(Some(mock.bus()), false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
@@ -540,7 +540,7 @@ fn starting_with_an_old_config_moves_its_keys_and_rewrites_it_without_them() {
     assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
     // The next start reads them from the keyring.
     let mut st = crate::app::AppState::for_test(tmp.path());
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     assert!(in_config(&st.config).is_empty());
     st.start_secrets(Some(mock.bus()), false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
@@ -680,7 +680,7 @@ fn quitting_keeps_a_key_still_on_its_way() {
         s.accept_unlock = true;
     }
     let mut st = crate::app::AppState::for_test(tmp.path());
-    st.config = Config::load(&config);
+    st.config = Config::load_file(&config);
     st.start_secrets(Some(mock.bus()), false);
     let back = |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-quit");
     assert!(st.poll_until(Duration::from_secs(20), back));
@@ -710,7 +710,7 @@ fn the_names_in_the_keyring_are_remembered_for_a_keyring_that_hides_them() {
     // The next session: the keyring is locked and shows nothing; the list gets it unlocked.
     mock.state.lock().locked = true;
     let mut st = crate::app::AppState::for_test(tmp.path());
-    st.config = Config::load(&config);
+    st.config = Config::load_file(&config);
     st.start_secrets(Some(mock.bus()), false);
     let back =
         |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-hidden");
@@ -832,7 +832,7 @@ fn a_cleared_key_never_comes_back_from_a_locked_collection() {
     let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
     let start = |mock: &Mock| {
         let mut st = crate::app::AppState::for_test(tmp.path());
-        st.config = Config::load(&st.paths.config_file());
+        st.config = Config::load(&st.paths);
         st.start_secrets(Some(mock.bus()), false);
         assert!(st.poll_until(wait, settled));
         st
@@ -899,7 +899,7 @@ fn a_key_typed_again_after_clearing_wins_over_the_old_copy() {
     let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
     let start = |mock: &Mock| {
         let mut st = crate::app::AppState::for_test(tmp.path());
-        st.config = Config::load(&st.paths.config_file());
+        st.config = Config::load(&st.paths);
         st.start_secrets(Some(mock.bus()), false);
         assert!(st.poll_until(wait, settled));
         st
@@ -944,7 +944,7 @@ fn a_key_cleared_while_the_keyring_was_left_locked_never_comes_back() {
     let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
     let start = |mock: &Mock| {
         let mut st = crate::app::AppState::for_test(tmp.path());
-        st.config = Config::load(&st.paths.config_file());
+        st.config = Config::load(&st.paths);
         st.start_secrets(Some(mock.bus()), false);
         assert!(st.poll_until(wait, settled));
         st

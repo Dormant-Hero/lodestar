@@ -196,7 +196,7 @@ mod tests {
         // All Games can't be hidden: the last category always stays.
         ui.menu_act(&mut st, Act::ToggleCategory("all".into()), 0.0);
         assert_eq!(keys(&ui), ["all", "pc"]);
-        let saved = crate::config::Config::load(&st.paths.config_file());
+        let saved = crate::config::Config::load(&st.paths);
         assert_eq!(saved.controller.categories.hidden, ["steam", "gog"]);
         assert_eq!(saved.controller.categories.added, ["pc"]);
         // No game was hidden by any of it.

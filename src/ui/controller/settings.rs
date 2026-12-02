@@ -687,7 +687,7 @@ text = "{system.battery}"
         assert_eq!(value(&ui, "Only use the controller when Lodestar is the active window"), "Off");
         ui.menu_act(&mut st, Act::Setting(Setting::ForegroundOnly), 0.0);
         assert_eq!(value(&ui, "Only use the controller when Lodestar is the active window"), "On");
-        let saved = crate::config::Config::load(&st.paths.config_file());
+        let saved = crate::config::Config::load(&st.paths);
         assert!(!saved.controller.background_input);
         // LB / RB wrap around the tabs.
         ui.menu_nav(&mut st, Nav::PageDown, 0.0);

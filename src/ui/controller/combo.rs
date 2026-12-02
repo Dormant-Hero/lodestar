@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(ui.sys.menus.last().unwrap().selected_act(), Some(&Act::MenuButtonPick(MenuButton::Combo)));
         ui.sys_nav(&mut st, Nav::Accept, 1.4);
         assert!(ui.sys.menus.is_empty() && st.config.controller.menu_button_asked);
-        let saved = crate::config::Config::load(&st.paths.config_file()).controller;
+        let saved = crate::config::Config::load(&st.paths).controller;
         assert_eq!((saved.menu_button, saved.menu_combo), (MenuButton::Combo, take.combo));
     }
 

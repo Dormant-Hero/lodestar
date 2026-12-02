@@ -298,7 +298,7 @@ fn print_game_options_report() -> ! {
 
 /// `--emulation-report`: emulators found and how, ROM folders → consoles, BIOS (read-only).
 fn print_emulation_report() -> ! {
-    let cfg = Config::load(&Paths::detect().config_file());
+    let cfg = Config::load(&Paths::detect());
     print!("{}", emulation::report::report(&scan::ScanContext::from_config(&cfg)));
     std::process::exit(0);
 }

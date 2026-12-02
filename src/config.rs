@@ -816,7 +816,12 @@ impl Config {
     /// (hand edits, a config from a newer version) resets only that setting, not the whole file.
     /// When anything had to be dropped, the original file is copied to `config.toml.bak` first,
     /// because the next save would otherwise overwrite the user's settings for good.
-    pub fn load(path: &Path) -> Config {
+    pub fn load(paths: &Paths) -> Config {
+        Config::load_file(&paths.config_file())
+    }
+
+    /// [`Config::load`] from the settings file at `path`.
+    pub fn load_file(path: &Path) -> Config {
         let text = match std::fs::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => {
@@ -1388,23 +1393,23 @@ gs_sharpness = 5
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "start_mode = \"controller\"\n[desktop\nview = ").unwrap();
-        let c = Config::load(&path);
+        let c = Config::load_file(&path);
         assert_eq!(c, Config::default());
         let bak = dir.path().join("config.toml.bak");
         assert!(std::fs::read_to_string(&bak).unwrap().contains("[desktop"));
         c.save(&path).unwrap();
         assert!(!dir.path().join("config.toml.tmp").exists());
-        assert_eq!(Config::load(&path), c);
+        assert_eq!(Config::load_file(&path), c);
         // A valid file is never backed up.
         std::fs::remove_file(&bak).unwrap();
-        let _ = Config::load(&path);
+        let _ = Config::load_file(&path);
         assert!(!bak.exists());
         // Missing file: defaults, no backup; a first start has nothing from before to check,
         // and shows the welcome step.
         let mut first = Config::default();
         first.emulation.emulator_dirs_checked = true;
         first.welcome_pending = true;
-        assert_eq!(Config::load(&dir.path().join("nope.toml")), first);
+        assert_eq!(Config::load_file(&dir.path().join("nope.toml")), first);
         // Configs from before don't have the flags: they get the one-time check, never the step.
         let old = Config::parse_lenient("[emulation]\nauto_emulators = false\n").0;
         assert!(!old.emulation.emulator_dirs_checked && !old.welcome_pending);
@@ -1414,14 +1419,14 @@ gs_sharpness = 5
     fn welcome_flag_is_saved_only_while_pending() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let mut c = Config::load(&path);
+        let mut c = Config::load_file(&path);
         c.save(&path).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("welcome_pending = true"));
-        assert!(Config::load(&path).welcome_pending, "unanswered: shown again next start");
+        assert!(Config::load_file(&path).welcome_pending, "unanswered: shown again next start");
         c.welcome_pending = false;
         c.save(&path).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("welcome_pending"));
-        assert!(!Config::load(&path).welcome_pending);
+        assert!(!Config::load_file(&path).welcome_pending);
     }
 
     #[test]

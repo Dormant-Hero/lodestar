@@ -93,11 +93,11 @@ fn saving_writes_no_secret_once_moved_and_the_file_is_private() {
     let path = dir.path().join("config.toml");
     std::fs::write(&path, OLD_CONFIG).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let mut c = Config::load(&path);
+    let mut c = Config::load_file(&path);
     // Not moved yet: saving keeps every key where it was.
     c.save(&path).unwrap();
     assert_eq!(mode(&path), 0o600);
-    let again = Config::load(&path);
+    let again = Config::load_file(&path);
     assert_eq!(in_config(&again), in_config(&c));
     // A key changed before it moved: the old one isn't written back.
     c.metadata.thegamesdb_key = Some("TESTKEY-new".into());
@@ -110,7 +110,7 @@ fn saving_writes_no_secret_once_moved_and_the_file_is_private() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("TESTKEY"), "{text}");
     assert!(text.contains("ra_username = \"player\"") && text.contains("192.168.1.10"), "{text}");
-    let back = Config::load(&path);
+    let back = Config::load_file(&path);
     assert!(in_config(&back).is_empty());
     assert_eq!(back.achievements.ra_username, "player");
 }
@@ -131,7 +131,7 @@ fn the_backup_of_a_broken_config_has_no_keys() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, format!("ui_scale = \"big\"\n{OLD_CONFIG}")).unwrap();
-    let c = Config::load(&path);
+    let c = Config::load_file(&path);
     assert_eq!(c.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"), "the keys are still used");
     let bak = dir.path().join("config.toml.bak");
     let text = std::fs::read_to_string(&bak).unwrap();
@@ -154,7 +154,7 @@ fn keys_in_inline_tables_of_a_broken_config_move_and_leave_no_copy() {
          achievements = { steam_web_api_key = \"TESTKEY-steam\" }\n\
          addons.settings.foo = { api_key = \"TESTKEY-addon\" }\n",
     );
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
@@ -207,7 +207,7 @@ fn keys_beside_other_settings_on_a_line_of_a_broken_config_move_and_leave_no_cop
          achievements = {\n  show = true,\n  ra_username = \"p\", steam_web_api_key = \"TESTKEY-steam\" }\n\
          addons = { settings = {\n  bar = { api_key = \"keep\" }, foo = { api_key = \"TESTKEY-addon\" },\n} }\n",
     );
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
@@ -241,7 +241,7 @@ fn keys_over_several_lines_in_a_broken_config_move_and_leave_no_copy() {
          [achievements]\nsteam_web_api_key = \"\"\"\nTESTKEY-steam\"\"\"\n\
          [metadata]\nsteamgriddb_key = '''TESTKEY-sgdb'''\n",
     );
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
@@ -275,7 +275,7 @@ fn a_config_in_a_read_only_folder_is_made_private_at_start() {
     }
     let dir = st.paths.config_dir.clone();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     let settled = st.poll_until(Duration::from_secs(20), |st| st.secrets.ready);
     let modes = (mode(&file), mode(&bak));
@@ -303,7 +303,7 @@ fn a_linked_config_keeps_its_link_and_loses_its_keys() {
         std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o644)).unwrap();
         std::os::unix::fs::symlink(to, link).unwrap();
     }
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     assert_eq!(KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap().len(), KNOWN.len());
@@ -331,7 +331,7 @@ fn a_link_lodestar_cannot_keep_private_is_said() {
     std::fs::create_dir_all(&st.paths.config_dir).unwrap();
     std::os::unix::fs::symlink(&target, &file).unwrap();
     std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     let moved = st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty());
     std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -360,7 +360,7 @@ fn a_link_lodestar_cannot_save_to_is_not_said_without_keys() {
     std::fs::create_dir_all(&st.paths.config_dir).unwrap();
     std::os::unix::fs::symlink(&target, &file).unwrap();
     std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     let ready = st.poll_until(Duration::from_secs(20), |st| st.secrets.ready);
     std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -382,7 +382,7 @@ fn a_config_with_a_second_name_is_said() {
     let file = st.paths.config_file();
     std::fs::create_dir_all(&st.paths.config_dir).unwrap();
     std::fs::hard_link(&other, &file).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let line = st.keys_place_text().0;
@@ -518,7 +518,7 @@ fn keys_never_reach_the_log() {
     let mut st = crate::app::AppState::for_test(tmp.path());
     let file = st.paths.config_file();
     crate::test_support::write_file(&file, format!("[achievements]\nsteam_web_api_key = \"{VALUE}\"\n"));
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let lines = secrets_log().lock().clone();
@@ -574,7 +574,7 @@ fn keys_in_a_config_that_is_not_valid_toml_still_move() {
     let path = dir.path().join("config.toml");
     let text = "ui_scale = = 2\n[achievements]\nsteam_web_api_key = \"TESTKEY123\" # mine\n[metadata]\nsteamgriddb_key = 'TESTKEY-sgdb'\n";
     std::fs::write(&path, text).unwrap();
-    let mut c = Config::load(&path);
+    let mut c = Config::load_file(&path);
     let found = map(&[("steam-web-api-key", "TESTKEY123"), ("steamgriddb-key", "TESTKEY-sgdb")]);
     assert_eq!(in_config(&c), found);
     assert_eq!(c.secrets_in_file.values(), &found);
@@ -582,7 +582,7 @@ fn keys_in_a_config_that_is_not_valid_toml_still_move() {
     assert!(!bak.contains("TESTKEY") && bak.contains("ui_scale = = 2"), "{bak}");
     // Until the store has them, saving keeps them in config.toml; once it has, they go.
     c.save(&path).unwrap();
-    assert_eq!(in_config(&Config::load(&path)), found);
+    assert_eq!(in_config(&Config::load_file(&path)), found);
     c.secrets_in_file = Default::default();
     c.save(&path).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("TESTKEY"));
@@ -597,10 +597,10 @@ fn addon_settings_in_a_config_that_is_not_valid_toml_are_kept() {
     let path = dir.path().join("config.toml");
     let text = "ui_scale = = 2\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\nregion = 'eu'\n";
     std::fs::write(&path, text).unwrap();
-    let mut c = Config::load(&path);
+    let mut c = Config::load_file(&path);
     assert_eq!(c.addons.settings["foo"], map(&[("api_key", "TESTKEY-addon"), ("region", "eu")]));
     c.save(&path).unwrap();
-    assert_eq!(Config::load(&path).addons.settings["foo"]["api_key"], "TESTKEY-addon", "not lost on saving");
+    assert_eq!(Config::load_file(&path).addons.settings["foo"]["api_key"], "TESTKEY-addon", "not lost on saving");
     let moved = c.addons.split_secrets([("foo", "api_key")]);
     assert_eq!(moved, vec![("addon/foo/api_key".to_string(), "TESTKEY-addon".to_string())]);
 }
@@ -647,7 +647,7 @@ fn an_old_backup_loses_every_key_at_start() {
     let old = format!("{OLD_CONFIG}\n[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\nregion = \"eu\"\n");
     crate::test_support::write_file(&bak, &old);
     std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     let text = std::fs::read_to_string(&bak).unwrap();
     assert!(!text.contains("TESTKEY"), "{text}");
@@ -656,7 +656,7 @@ fn an_old_backup_loses_every_key_at_start() {
     // Nothing to take out: made private all the same.
     std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert_eq!(std::fs::read_to_string(&bak).unwrap(), text);
     assert_eq!(mode(&bak), 0o600);
@@ -676,7 +676,7 @@ fn an_old_backup_that_is_not_utf8_loses_its_keys_too() {
     old.extend_from_slice(OLD_CONFIG.as_bytes());
     std::fs::write(&bak, &old).unwrap();
     std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     let text = String::from_utf8_lossy(&std::fs::read(&bak).unwrap()).into_owned();
     assert!(!text.contains("TESTKEY"), "{text}");
@@ -700,7 +700,7 @@ fn addon_keys_in_a_config_that_is_not_valid_toml_move_and_leave_no_copy() {
                 "ui_scale = = 2\n[addons.settings.{header}]\napi_key = \"TESTKEY-addon\"\n[achievements]\nra_api_key = \"TESTKEY-ra\"\n"
             ),
         );
-        st.config = Config::load(&file);
+        st.config = Config::load_file(&file);
         st.start_secrets(None, false);
         assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
         let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
@@ -1401,7 +1401,7 @@ fn a_keys_value_leaves_a_broken_configs_copy_wherever_it_starts() {
     let file = st.paths.config_file();
     let (text, want) = cases[0];
     crate::test_support::write_file(&file, text);
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
     let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
@@ -1472,7 +1472,7 @@ fn keys_in_an_array_of_tables_leave_a_valid_configs_copy() {
     let mut st = crate::app::AppState::for_test(tmp.path());
     let file = st.paths.config_file();
     crate::test_support::write_file(&file, "[[romm]]\nurl = \"http://r\"\npassword = \"TESTKEY-aot\"\n");
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     assert_eq!(in_config(&st.config), map(&[("romm-password", "TESTKEY-aot")]));
     st.start_secrets(None, false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
@@ -1523,7 +1523,7 @@ fn keys_a_broken_config_lost_are_asked_for_in_settings() {
         "ui_scale = = 2\n[romm]\npassword: \"TESTKEY-lost\"\n[achievements]\nsteam_web_api_key = \"TESTKEY-moves\"\n\
          [addons.settings.foo]\napi_key = \"TESTKEY-lost\n[addons.settings.bar]\npin \"TESTKEY-lost\"\n",
     );
-    st.config = Config::load(&file);
+    st.config = Config::load_file(&file);
     st.start_secrets(None, false);
     assert!(
         st.poll_until(Duration::from_secs(20), |st| st.secrets.ready && st.config.secrets_in_file.values().is_empty())
@@ -1564,7 +1564,7 @@ fn keys_a_broken_config_lost_are_asked_for_until_typed_or_dismissed() {
     let tmp = tempfile::tempdir().unwrap();
     let start = || {
         let mut st = crate::app::AppState::for_test(tmp.path());
-        st.config = Config::load(&st.paths.config_file());
+        st.config = Config::load(&st.paths);
         st.start_secrets(None, false);
         assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready
             && st.config.secrets_in_file.values().is_empty()));
@@ -1734,7 +1734,7 @@ fn no_broken_config_ever_leaves_a_key_behind() {
         assert_eq!(strip_from_text(&s.text, &names).text, s.text, "case {n}: cleaned again:\n{text}");
         // Through loading, as a start does: the copy, and config.toml once the keys moved.
         std::fs::write(&path, &text).unwrap();
-        let mut c = Config::load(&path);
+        let mut c = Config::load_file(&path);
         // The start cleans the copy again once the add-ons' secret settings are known.
         let copy = strip_from_text(&std::fs::read_to_string(&bak).unwrap(), &names).text;
         assert!(!copy.contains(&value), "case {n}:\n{text}\n--- config.toml.bak:\n{copy}");
