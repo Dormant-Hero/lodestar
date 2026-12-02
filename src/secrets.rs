@@ -528,6 +528,7 @@ fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
 /// holds one in another shape, the table is written out without it. A secret whose value can't
 /// be read is left out with the whole entry it is in, and its name logged (never the value).
 pub fn strip_from_text(text: &str, names: &[String]) -> String {
+    let text = without_bom(text);
     let secrets: Vec<(&str, Vec<&str>)> = names.iter().filter_map(|n| Some((n.as_str(), toml_path(n)?))).collect();
     let mut unreadable = BTreeSet::new();
     let mut out = String::new();
@@ -560,7 +561,7 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 /// is known only once the add-ons are (`AddonsConfig::split_secrets` at start), and until then
 /// saving writes them back like any add-on setting.
 pub fn recover_from_text(c: &mut Config, text: &str) {
-    for kl in key_lines(text) {
+    for kl in key_lines(without_bom(text)) {
         let Some(key) = &kl.key else { continue };
         let found: Vec<(Vec<String>, String)> = match kl.read() {
             Some(toml::Value::Table(t)) => string_leaves(&t)
@@ -581,6 +582,12 @@ pub fn recover_from_text(c: &mut Config, text: &str) {
             recover(c, &key, v);
         }
     }
+}
+
+/// `text` without the byte order mark some editors put at the start of a UTF-8 file ("UTF-8
+/// with BOM"). TOML allows one, and the first line is read without it.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 /// [`recover_from_text`] for one `key = "v"`.

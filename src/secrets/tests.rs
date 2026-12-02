@@ -329,6 +329,31 @@ fn a_key_that_cannot_be_read_is_left_out_of_the_copy_and_said() {
     assert!(lines.iter().all(|l| !l.contains("TESTKEY-first")), "{lines:?}");
 }
 
+/// A config.toml saved as "UTF-8 with BOM" and broken further down: a section, a dotted key or
+/// an inline table on its first line still counts, so the key moves and the copy keeps none.
+#[test]
+fn a_broken_config_that_starts_with_a_byte_order_mark_loses_its_keys() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        ("\u{feff}[romm]\npassword = \"TESTKEY-bom\"\nx = = 1\n", "[romm]\nx = = 1\n"),
+        ("\u{feff}romm.password = \"TESTKEY-bom\"\nx = = 1\n", "x = = 1\n"),
+        (
+            "\u{feff}romm = {\n  url = \"u\",\n  password = \"TESTKEY-bom\",\n}\nx = = 1\n",
+            "romm = {\n  url = \"u\",\n}\nx = = 1\n",
+        ),
+    ];
+    for (text, want) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        let c = Config::load(&path);
+        assert_eq!(c.secrets_in_file.values(), &map(&[("romm-password", "TESTKEY-bom")]), "{text}");
+        let bak = std::fs::read_to_string(dir.path().join("config.toml.bak")).unwrap();
+        assert!(!bak.contains("TESTKEY") && bak.contains("x = = 1"), "{bak}");
+    }
+}
+
 /// The same shapes through a start: keys over several lines move into the keys file, and
 /// neither config.toml nor its copy keeps them.
 #[test]
