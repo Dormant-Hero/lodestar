@@ -8,6 +8,7 @@ use super::*;
 use crate::config::Paths;
 use crate::scan::ScanContext;
 use crate::test_support::{chmod_exe, write_exe, write_file};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
 
 fn ctx(home: &Path) -> ScanContext {
@@ -207,6 +208,125 @@ fn detects_desktop_files_and_flatpaks() {
     let info = detect_program_in(&c, &f).unwrap();
     assert_eq!(info.kind, ProgramKind::Flatpak);
     assert_eq!(detect::is_flatpak_launch(info.launch.as_ref().unwrap()).as_deref(), Some("org.ppsspp.PPSSPP"));
+}
+
+#[test]
+fn tells_programs_from_documents() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let ai = d.join("Game.AppImage");
+    appimage(&ai);
+    let bin = d.join("game.x86_64");
+    elf(&bin, 64);
+    let sh = d.join("start.sh");
+    write_exe(&sh, b"#!/bin/sh\n");
+    let win = d.join("Game.exe");
+    exe(&win, 64);
+    assert_eq!(program_at(&ai), Some((ProgramKind::AppImage, true)));
+    assert_eq!(program_at(&bin), Some((ProgramKind::Linux, true)));
+    assert_eq!(program_at(&sh), Some((ProgramKind::Script, true)));
+    // Windows programs run through Proton: no executable bit needed.
+    assert_eq!(program_at(&win), Some((ProgramKind::Windows, true)));
+    // A fresh download without the executable bit is still a program, not allowed to run yet.
+    std::fs::set_permissions(&ai, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(program_at(&ai), Some((ProgramKind::AppImage, false)));
+    // A script without the bit is a text file to open.
+    std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(program_at(&sh), None);
+    // Documents, folders, a DLL (MZ, but not something to start) and missing files.
+    let pdf = d.join("Manual.pdf");
+    write_file(&pdf, b"%PDF-1.7\n");
+    let dll = d.join("engine.dll");
+    exe(&dll, 64);
+    for p in [pdf, dll, d.to_path_buf(), d.join("missing.AppImage")] {
+        assert_eq!(program_at(&p), None, "{}", p.display());
+    }
+}
+
+/// An ELF file of type `e_type` with a program header table: a PT_INTERP naming the loader if
+/// `interp`, and a PT_DYNAMIC section holding DT_FLAGS_1 = `flags_1` when that isn't 0.
+fn elf_with(wide: bool, e_type: u16, interp: bool, flags_1: u64) -> Vec<u8> {
+    let (ehsize, phentsize, word) = if wide { (64, 56, 8) } else { (52, 32, 4) };
+    let put = |b: &mut Vec<u8>, at: usize, n: u64, len: usize| {
+        b[at..at + len].copy_from_slice(&n.to_le_bytes()[..len]);
+    };
+    let phnum = 1 + usize::from(interp);
+    let dynamic_at = ehsize + phentsize * phnum;
+    let mut dynamic = vec![0; 4 * word];
+    if flags_1 != 0 {
+        put(&mut dynamic, 0, 0x6fff_fffb, word);
+        put(&mut dynamic, word, flags_1, word);
+    }
+    let loader = b"/lib64/ld-linux-x86-64.so.2\0";
+    let interp_at = dynamic_at + dynamic.len();
+    let mut b = vec![0; interp_at];
+    b[..4].copy_from_slice(b"\x7fELF");
+    b[4] = if wide { 2 } else { 1 };
+    b[5] = 1;
+    b[6] = 1;
+    put(&mut b, 16, e_type.into(), 2);
+    put(&mut b, 18, 0x3e, 2);
+    let segment = |b: &mut Vec<u8>, at: usize, kind: u64, offset: usize, size: usize| {
+        put(b, at, kind, 4);
+        if wide {
+            put(b, at + 8, offset as u64, 8);
+            put(b, at + 32, size as u64, 8);
+        } else {
+            put(b, at + 4, offset as u64, 4);
+            put(b, at + 16, size as u64, 4);
+        }
+    };
+    if wide {
+        put(&mut b, 32, ehsize as u64, 8);
+        put(&mut b, 54, phentsize as u64, 2);
+        put(&mut b, 56, phnum as u64, 2);
+    } else {
+        put(&mut b, 28, ehsize as u64, 4);
+        put(&mut b, 42, phentsize as u64, 2);
+        put(&mut b, 44, phnum as u64, 2);
+    }
+    if interp {
+        segment(&mut b, ehsize, 3, interp_at, loader.len());
+    }
+    segment(&mut b, ehsize + phentsize * (phnum - 1), 2, dynamic_at, dynamic.len());
+    b[dynamic_at..interp_at].copy_from_slice(&dynamic);
+    if interp {
+        b.extend_from_slice(loader);
+    }
+    b
+}
+
+#[test]
+fn shared_libraries_are_documents_but_pie_programs_run() {
+    const DF_1_PIE: u64 = 0x0800_0000;
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    // Libraries keep the executable bit on many systems; the name doesn't decide it.
+    for (name, wide) in [("libgame.so", true), ("libgame.so.1", true), ("libsteam_api.so.1.2", false), ("engine", true)]
+    {
+        let p = d.join(name);
+        write_exe(&p, elf_with(wide, 3, false, 0));
+        assert_eq!(program_at(&p), None, "{name}");
+    }
+    let flagged = d.join("libnow.so");
+    write_exe(&flagged, elf_with(true, 3, false, 0x1)); // DF_1_NOW only
+    assert_eq!(program_at(&flagged), None);
+    // A PIE program names its loader; a static PIE one says so in its dynamic section.
+    for (name, bytes) in [
+        ("game.x86_64", elf_with(true, 3, true, 0)),
+        ("game32", elf_with(false, 3, true, 0)),
+        ("static-game", elf_with(true, 3, false, DF_1_PIE | 0x1)),
+        ("old-game", elf_with(true, 2, false, 0)),
+        ("odd.so", elf_with(true, 3, true, 0)),
+    ] {
+        let p = d.join(name);
+        write_exe(&p, bytes);
+        assert_eq!(program_at(&p), Some((ProgramKind::Linux, true)), "{name}");
+    }
+    // An AppImage stays a program whatever its runtime is built as.
+    let ai = d.join("Game.AppImage");
+    write_exe(&ai, elf_with(true, 3, false, 0));
+    assert_eq!(program_at(&ai), Some((ProgramKind::AppImage, true)));
 }
 
 #[test]

@@ -41,7 +41,7 @@ mod import;
 mod tests;
 
 pub use detect::{default_prefix, flatpak_apps, norm_name, proton_for_prefix, proton_versions, windows_launch};
-pub(crate) use detect::{find_umu, windows_launch_with};
+pub(crate) use detect::{find_umu, program_at, windows_launch_with};
 pub use import::prefix_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

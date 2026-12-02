@@ -1224,6 +1224,208 @@ fn launch_options_wrap_command_actions_and_unknown_variables_are_noted() {
     assert!(resolve_with(&g, &host(SteamCmd::Native)).unwrap_err().to_string().contains("nothing to run"));
 }
 
+/// A tiny AppImage (ELF with the "AI" type-2 marker), executable unless `exec` is false.
+fn fake_appimage(p: &Path, exec: bool) {
+    let mut b = b"\x7fELF\x02\x01\x01\0AI\x02\0\0\0\0\0\x02\0\x3e\0".to_vec();
+    b.resize(512, 0);
+    write_exe(p, &b);
+    if !exec {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
+fn file_action(path: &Path) -> GameAction {
+    GameAction { play: true, ..action(ActionKind::File, &path.to_string_lossy(), "") }
+}
+
+#[test]
+fn open_a_file_actions_run_programs_instead_of_opening_them() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    let ai = dir.join("Game.AppImage");
+    fake_appimage(&ai, true);
+    let elf = dir.join("game.x86_64");
+    write_exe(&elf, b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3e\0");
+    let sh = dir.join("start.sh");
+    write_exe(&sh, b"#!/bin/sh\n");
+    let h = host(SteamCmd::Native);
+    // Launch options wrap it as they wrap a Program action.
+    let mut g = game(Some(cmd("/opt/game/run", &[])), opts("gamemoderun %command% -fullscreen"));
+    for p in [&ai, &elf, &sh] {
+        g.edits.actions = vec![file_action(p)];
+        let r = resolve_with(&g, &h).unwrap();
+        let shown = p.to_string_lossy().into_owned();
+        assert_eq!((r.program.as_str(), r.args.clone()), ("gamemoderun", vec![shown, "-fullscreen".into()]));
+        assert_eq!(r.kind, ResolvedKind::Process);
+        assert_eq!(r.cwd.as_deref(), Some(dir.as_path()), "starts in its own folder");
+        assert!(r.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", r.notes);
+    }
+    // Documents and folders still open with their usual app, untouched by launch options.
+    let pdf = dir.join("Manual.pdf");
+    crate::test_support::write_file(&pdf, b"%PDF-1.7\n");
+    for p in [&pdf, &dir] {
+        g.edits.actions = vec![file_action(p)];
+        let r = resolve_with(&g, &h).unwrap();
+        assert_eq!((r.program.as_str(), r.args.clone()), ("xdg-open", vec![p.to_string_lossy().into_owned()]));
+        assert_eq!(r.kind, ResolvedKind::OpenUrl);
+    }
+    // A downloaded AppImage without the executable bit: says why, never hands it to xdg-open.
+    let fresh = dir.join("Fresh.AppImage");
+    fake_appimage(&fresh, false);
+    g.edits.actions = vec![file_action(&fresh)];
+    let e = resolve_with(&g, &h).unwrap_err().to_string();
+    assert!(e.contains("Fresh.AppImage isn't allowed to run yet"), "{e}");
+    assert!(e.contains("chmod u+x"), "{e}");
+}
+
+#[test]
+fn file_links_to_programs_run_them() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    let ai = dir.join("Game.AppImage");
+    fake_appimage(&ai, true);
+    let h = host(SteamCmd::Native);
+    let mut g = game(Some(cmd("/opt/game/run", &[])), None);
+    let url = format!("file://{}", ai.to_string_lossy().replace(' ', "%20"));
+    g.edits.actions = vec![GameAction { play: true, ..action(ActionKind::Url, &url, "") }];
+    let r = resolve_with(&g, &h).unwrap();
+    assert_eq!(r.program, ai.to_string_lossy());
+    assert_eq!(r.kind, ResolvedKind::Process);
+    assert_eq!(r.cwd.as_deref(), Some(dir.as_path()));
+    // Web links and other schemes are left to the desktop.
+    g.edits.actions[0].path = "https://example.com/Game.AppImage".into();
+    assert_eq!(resolve_with(&g, &h).unwrap().program, "xdg-open");
+}
+
+#[test]
+fn a_game_launched_through_a_file_link_to_a_program_runs_it() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    let ai = dir.join("Game.AppImage");
+    fake_appimage(&ai, true);
+    let url = format!("file://{}", ai.to_string_lossy().replace(' ', "%20"));
+    let g = game(Some(LaunchSpec::Url(url)), opts("MANGOHUD=1 %command% -windowed"));
+    let x = r(&g);
+    assert_eq!((x.program.as_str(), x.args.clone()), (&*ai.to_string_lossy(), sv(&["-windowed"])));
+    assert_eq!(x.env, ev(&[("MANGOHUD", "1")]));
+    assert_eq!(x.kind, ResolvedKind::Process);
+    assert_eq!(x.cwd.as_deref(), Some(dir.as_path()));
+    assert!(x.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", x.notes);
+    // Not allowed to run yet: says so instead of opening it.
+    fake_appimage(&ai, false);
+    let e = resolve_with(&g, &host(SteamCmd::Native)).unwrap_err().to_string();
+    assert!(e.contains("isn't allowed to run yet"), "{e}");
+}
+
+/// A Proton build in `home` and a Steam game whose compatdata prefix was last run with it.
+fn steam_game_with_proton(t: &Path) -> (Game, Host, PathBuf) {
+    let home = t.join("home");
+    let proton = home.join(".steam/root/compatibilitytools.d/GE-Proton10-1");
+    write_exe(&proton.join("proton"), b"#!/bin/sh\n");
+    let pfx = t.join("lib/steamapps/compatdata/620/pfx");
+    crate::test_support::write_file(
+        &pfx.join("config_info"),
+        format!("GE-Proton10-1\n{}/files/share/fonts/\n", proton.display()).as_bytes(),
+    );
+    let mut g = game(None, None);
+    g.source = Source::Steam;
+    g.source_id = "620".into();
+    g.install_dir = Some(t.join("lib/steamapps/common/Portal 2"));
+    let h = Host { home: Some(home), ..host(SteamCmd::Native) };
+    (g, h, pfx)
+}
+
+#[test]
+fn a_launch_link_to_a_windows_program_uses_the_games_prefix() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut g, h, pfx) = steam_game_with_proton(t.path());
+    // Not inside any prefix: only the game tells which one it runs in.
+    let exe = t.path().join("Downloads/Setup.exe");
+    crate::test_support::write_file(&exe, b"MZ\x90\0");
+    g.launch = Some(LaunchSpec::Url(format!("file://{}", exe.display())));
+    let r = resolve_with(&g, &h).unwrap();
+    assert!(r.program == "umu-run" || r.program.ends_with("GE-Proton10-1/proton"), "{}", r.program);
+    assert_eq!(r.args.last().map(String::as_str), Some(&*exe.to_string_lossy()));
+    assert!(r.env.contains(&("WINEPREFIX".into(), pfx.to_string_lossy().into_owned())), "{:?}", r.env);
+    assert!(r.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", r.notes);
+}
+
+#[test]
+fn a_windows_program_with_no_proton_known_is_still_opened() {
+    let t = tempfile::tempdir().unwrap();
+    // A hand-added game: no Wine prefix of its own, and the program isn't inside one.
+    let exe = t.path().join("Win Game/Game.exe");
+    crate::test_support::write_file(&exe, b"MZ\x90\0");
+    let link = format!("file://{}", exe.to_string_lossy().replace(' ', "%20"));
+    let h = host(SteamCmd::Native);
+    let mut g = game(Some(cmd("/opt/game/run", &[])), None);
+    let says_why = |r: &Resolved| r.notes.iter().any(|n| n.contains("no Wine prefix or Proton build is known"));
+    for a in [file_action(&exe), GameAction { play: true, ..action(ActionKind::Url, &link, "") }] {
+        g.edits.actions = vec![a.clone()];
+        let r = resolve_with(&g, &h).unwrap();
+        assert_eq!((r.program.as_str(), r.kind), ("xdg-open", ResolvedKind::OpenUrl));
+        assert!(says_why(&r), "{:?}", r.notes);
+        assert!(!r.notes.iter().any(|n| n.contains("runs it instead")), "{:?}", r.notes);
+        assert_eq!(target_program(&g, &a), None, "no hint that Lodestar runs it");
+    }
+    // The game's own launch as such a link.
+    g.edits.actions.clear();
+    g.launch = Some(LaunchSpec::Url(link));
+    let r = resolve_with(&g, &h).unwrap();
+    assert_eq!((r.program.as_str(), r.kind), ("xdg-open", ResolvedKind::OpenUrl));
+    assert!(says_why(&r), "{:?}", r.notes);
+}
+
+#[test]
+fn the_action_editor_is_told_which_files_are_programs() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("My Game");
+    fake_appimage(&dir.join("Game.AppImage"), true);
+    let fresh = dir.join("Fresh.AppImage");
+    fake_appimage(&fresh, false);
+    crate::test_support::write_file(&dir.join("Manual.pdf"), b"%PDF-1.7\n");
+    let mut g = game(None, None);
+    g.install_dir = Some(dir.clone());
+    let file = |p: &str| action(ActionKind::File, p, "");
+    assert_eq!(target_program(&g, &file("{InstallDir}/Game.AppImage")), Some(TargetProgram::Runs));
+    let link = format!("file://{}", dir.join("Game.AppImage").to_string_lossy().replace(' ', "%20"));
+    assert_eq!(target_program(&g, &action(ActionKind::Url, &link, "")), Some(TargetProgram::Runs));
+    // A program not allowed to run yet: the editor offers to allow it, then it runs.
+    let blocked = file("{InstallDir}/Fresh.AppImage");
+    assert_eq!(target_program(&g, &blocked), Some(TargetProgram::NotAllowed(fresh.clone())));
+    crate::emulation::detect::allow_to_run(&fresh).unwrap();
+    assert_eq!(target_program(&g, &blocked), Some(TargetProgram::Runs));
+    // Nothing to point out: a document, and Program actions.
+    assert_eq!(target_program(&g, &file("{InstallDir}/Manual.pdf")), None);
+    assert_eq!(target_program(&g, &action(ActionKind::Command, "{InstallDir}/Game.AppImage", "")), None);
+}
+
+#[test]
+fn open_a_file_on_a_windows_program_runs_it_with_proton() {
+    let t = tempfile::tempdir().unwrap();
+    let pfx = t.path().join("pfx");
+    let game_dir = pfx.join("drive_c/Game");
+    let exe = game_dir.join("Game.exe");
+    crate::test_support::write_file(&exe, b"MZ\x90\0");
+    let mut g = game(
+        Some(LaunchSpec::Command {
+            program: "umu-run".into(),
+            args: vec![exe.to_string_lossy().into_owned()],
+            cwd: None,
+            env: ev(&[("WINEPREFIX", &pfx.to_string_lossy()), ("PROTONPATH", "/protons/GE-Proton10")]),
+        }),
+        None,
+    );
+    g.edits.actions = vec![file_action(&exe)];
+    let r = resolve_with(&g, &host(SteamCmd::Native)).unwrap();
+    assert!(r.program == "umu-run" || r.program == "/protons/GE-Proton10/proton", "{}", r.program);
+    assert_eq!(r.args.last().map(String::as_str), Some(&*exe.to_string_lossy()));
+    assert!(r.env.contains(&("WINEPREFIX".into(), pfx.to_string_lossy().into_owned())), "{:?}", r.env);
+    assert!(r.notes.iter().any(|n| n.contains("GE-Proton10")), "{:?}", r.notes);
+    assert!(r.notes.iter().any(|n| n.contains("runs it instead of opening it")), "{:?}", r.notes);
+}
+
 #[test]
 fn prefix_and_proton_variables() {
     let mut g = game(

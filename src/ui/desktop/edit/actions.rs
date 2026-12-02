@@ -40,9 +40,10 @@ pub(super) fn actions_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
     let n = d.actions.len();
     let mut op: Option<(usize, i32)> = None;
     let mut pick: Option<(PickFor, PickKind)> = None;
+    let mut allow: Option<(usize, PathBuf)> = None;
     let cx = CardCtx { n, picking: d.picker.is_some(), emu: d.emu.clone(), id: d.id };
     for (i, a) in d.actions.iter_mut().enumerate() {
-        let preview = d.previews.get(i).and_then(|p| p.as_ref()).map(|(_, p)| p);
+        let preview = d.previews.get(i).and_then(|p| p.as_ref());
         let out = action_card(ui, st, &cx, i, a, preview, pal);
         if let Some(o) = out.op {
             op = Some((i, o));
@@ -50,7 +51,13 @@ pub(super) fn actions_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
         if out.pick.is_some() {
             pick = out.pick;
         }
+        if let Some(p) = out.allow {
+            allow = Some((i, p));
+        }
         ui.add_space(2.0);
+    }
+    if let Some((i, path)) = allow {
+        allow_to_run(st, d, i, &path);
     }
     match op {
         Some((i, 0)) => {
@@ -140,6 +147,26 @@ struct CardOut {
     op: Option<i32>,
     /// A file / folder picker for one of its fields.
     pick: Option<(PickFor, PickKind)>,
+    /// "Allow it to run" was clicked for this program.
+    allow: Option<PathBuf>,
+}
+
+/// "Allow it to run": mark the action's program executable (the user clicked), then look again.
+fn allow_to_run(st: &mut AppState, d: &mut EditDlg, i: usize, path: &std::path::Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if st.no_launch {
+        st.notify(format!("Skipped (screenshot run): allow {name} to run"));
+        return;
+    }
+    match crate::emulation::detect::allow_to_run(path) {
+        Ok(()) => {
+            st.notify(format!("{name} can run now"));
+            if let Some(p) = d.previews.get_mut(i) {
+                *p = None;
+            }
+        }
+        Err(e) => st.notify_error(format!("Couldn't allow {name} to run: {e}")),
+    }
 }
 
 /// One action: name, Play action, remove / move; type and tracking; program or URL, arguments,
@@ -150,7 +177,7 @@ fn action_card(
     cx: &CardCtx,
     i: usize,
     a: &mut GameAction,
-    preview: Option<&Result<String, String>>,
+    preview: Option<&ActionPreview>,
     pal: &Pal,
 ) -> CardOut {
     let mut out = CardOut::default();
@@ -191,18 +218,37 @@ fn action_card(
             } else {
                 path_row(ui, i, a, cx, pal, &mut out.pick);
             }
+            // "Open a file" on a program: say it runs (xdg-open would refuse or ask).
+            if preview.is_some_and(|p| p.program == Some(crate::launch::TargetProgram::Runs)) {
+                ui.horizontal(|ui| {
+                    ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                    hint_text(ui, "This is a program: Lodestar runs it.", pal);
+                });
+            }
             if a.kind == ActionKind::Command {
                 command_rows(ui, i, a, cx.picking, pal, &mut out.pick);
             }
             if let Some(p) = preview {
                 form_row(ui, "Will run", pal, |ui, _| {
-                    let (text, col) = match p {
+                    let (text, col) = match &p.will_run {
                         Ok(t) => (t.as_str(), mix(pal.text, pal.dim, 0.35)),
                         Err(e) => (e.as_str(), pal.danger),
                     };
                     ui.add(egui::Label::new(RichText::new(text).size(12.0).monospace().color(col)).truncate())
                         .on_hover_text(text);
                 });
+                if let Some(crate::launch::TargetProgram::NotAllowed(path)) = &p.program {
+                    ui.horizontal(|ui| {
+                        ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                        if ui
+                            .button("Allow it to run")
+                            .on_hover_text("Marks the file as a program, as chmod u+x does")
+                            .clicked()
+                        {
+                            out.allow = Some(path.clone());
+                        }
+                    });
+                }
             }
         });
     out

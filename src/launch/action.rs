@@ -89,8 +89,84 @@ pub(super) fn expand_tilde(s: &str, host: &Host) -> String {
     }
 }
 
+/// The local file a link or "Open a file" target names: a `file://` URL (escapes decoded) or an
+/// absolute path (`~` expanded). None for anything else (`https://`, `heroic://` …).
+fn local_file(target: &str, host: &Host) -> Option<PathBuf> {
+    let t = target.trim();
+    let path = match t.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file://") => {
+            let rest = &t[7..];
+            crate::scan::desktop::common::percent_decode(rest.strip_prefix("localhost").unwrap_or(rest), false)
+        }
+        _ => expand_tilde(t, host),
+    };
+    Path::new(&path).is_absolute().then(|| PathBuf::from(path))
+}
+
+/// The program an "Open a file" target or file link points at, to run instead of handing it to
+/// xdg-open. None: a document, folder or web link, which opens with its usual app. A Windows
+/// program counts only when it can run with Proton (a known prefix and Proton build); otherwise
+/// the desktop opens it as before, with a note. An error for a program that isn't allowed to
+/// run yet (a download without the executable bit).
+pub(super) fn program_behind(
+    target: &str,
+    vars: &ActionVars,
+    host: &Host,
+    notes: &mut Vec<String>,
+) -> anyhow::Result<Option<String>> {
+    let Some(path) = local_file(target, host) else { return Ok(None) };
+    match crate::addgame::program_at(&path) {
+        Some((crate::addgame::ProgramKind::Windows, _)) => {
+            let program = path.to_string_lossy().into_owned();
+            if windows_action_spec(&program, &[], None, vars, host, &mut vec![]).is_some() {
+                return Ok(Some(program));
+            }
+            notes.push(
+                "This is a Windows program, but no Wine prefix or Proton build is known for this game, \
+                 so it opens with the desktop's usual app for it."
+                    .into(),
+            );
+            Ok(None)
+        }
+        Some((_, true)) => Ok(Some(path.to_string_lossy().into_owned())),
+        Some((_, false)) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            bail!(
+                "{name} isn't allowed to run yet: it isn't marked as a program. Allow it in the file's \
+                 Properties (Permissions) or with chmod u+x, then try again."
+            )
+        }
+        None => Ok(None),
+    }
+}
+
+/// A program behind an "Open a file" or link action, as the action editor shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetProgram {
+    /// Lodestar runs it instead of opening it.
+    Runs,
+    /// It isn't allowed to run yet (no executable bit): the editor offers "Allow it to run".
+    NotAllowed(PathBuf),
+}
+
+/// Does this "Open a file" or link action point at a program (the action editor's hint and
+/// "Allow it to run")? Reads the file's first bytes: call it when the action changes.
+pub fn target_program(game: &Game, a: &GameAction) -> Option<TargetProgram> {
+    if !matches!(a.kind, ActionKind::File | ActionKind::Url) {
+        return None;
+    }
+    let vars = ActionVars::of(game);
+    let target = vars.expand(a.path.trim(), &mut vec![]);
+    match program_behind(&target, &vars, host(), &mut vec![]) {
+        Ok(program) => program.map(|_| TargetProgram::Runs),
+        // The only error: a program without the executable bit.
+        Err(_) => local_file(&target, host()).map(TargetProgram::NotAllowed),
+    }
+}
+
 /// A user-defined action: Command (program + shell-like args, the game's launch options applied
-/// around it), Url (system handler) or File (default application).
+/// around it), Url (system handler) or File (default application). A File or local Url target
+/// that is a program runs as a Command would.
 pub(super) fn resolve_user_action(
     game: &Game,
     a: &GameAction,
@@ -117,10 +193,21 @@ pub(super) fn resolve_user_action(
     if path.trim().is_empty() {
         bail!("{label} has nothing to run — set its program, URL or file");
     }
-    let mut r = match a.kind {
+    // "Open a file", or a link to a local file, that points at a program runs it as a Program
+    // action would: handed to xdg-open, desktops such as KDE refuse to start programs.
+    let mut behind_notes = vec![];
+    let behind = match a.kind {
+        ActionKind::File | ActionKind::Url => {
+            program_behind(&path, &vars, host, &mut behind_notes).map_err(|e| anyhow!("{label}: {e}"))?
+        }
+        _ => None,
+    };
+    let runs_behind = behind.is_some();
+    let kind = if runs_behind { ActionKind::Command } else { a.kind };
+    let mut r = match kind {
         ActionKind::Emulator => bail!("{label}: not an emulated game"),
         ActionKind::Command => {
-            let program = expand_tilde(&path, host);
+            let program = behind.unwrap_or_else(|| expand_tilde(&path, host));
             let args: Vec<String> = split_words(&a.args, host, true)
                 .with_context(|| format!("{label}: arguments"))?
                 .into_iter()
@@ -153,6 +240,9 @@ pub(super) fn resolve_user_action(
             if ov.is_some_and(|o| o.command.as_deref().is_some_and(|c| !c.trim().is_empty())) {
                 r.notes.push(format!("{label} runs instead of the custom command (the launch options still apply)."));
             }
+            if runs_behind {
+                r.notes.insert(0, format!("{label} points at a program: Lodestar runs it instead of opening it."));
+            }
             r
         }
         ActionKind::Url => {
@@ -172,6 +262,7 @@ pub(super) fn resolve_user_action(
             r
         }
     };
+    r.notes.extend(behind_notes);
     if !missing.is_empty() {
         r.notes.push(format!("Not known for this game, left empty: {}", missing.join(", ")));
     }

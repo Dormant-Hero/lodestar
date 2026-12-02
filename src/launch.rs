@@ -193,8 +193,9 @@ pub(crate) fn steam_url_spec(url: &str) -> LaunchSpec {
 }
 
 /// Resolve what launching `game` would run (its Play action when the user set one, else the
-/// source's launch, with the launch override and the game options applied). Cheap (string work
-/// only), safe to call every frame.
+/// source's launch, with the launch override and the game options applied). Mostly string
+/// work, but an "Open a file" or local link target is looked at on disk (its type and first
+/// bytes), so callers that show it keep the result rather than resolving every frame.
 pub fn resolve(game: &Game) -> anyhow::Result<Resolved> {
     resolve_full(game, host(), &crate::game_options::launch_env())
 }
@@ -278,7 +279,26 @@ fn resolve_game(
             {
                 bail!(why);
             }
-            resolve_parts(spec, ov, game.source_launch_options.as_deref(), host, Some(&t))
+            // A launch that is a link to a program runs it, as a Program launch would (xdg-open
+            // wouldn't), with the game's Wine prefix and Proton for a Windows program.
+            let mut link_notes = vec![];
+            let vars = ActionVars::of(game);
+            let linked = match spec {
+                Some(LaunchSpec::Url(url)) if !custom => {
+                    program_behind(url, &vars, host, &mut link_notes)?.map(|program| {
+                        link_notes
+                            .push(str_s("This link points at a program: Lodestar runs it instead of opening it."));
+                        let cwd = Path::new(&program).parent().map(Path::to_path_buf);
+                        windows_action_spec(&program, &[], None, &vars, host, &mut link_notes)
+                            .unwrap_or(LaunchSpec::Command { program, args: vec![], cwd, env: vec![] })
+                    })
+                }
+                _ => None,
+            };
+            let mut r =
+                resolve_parts(linked.as_ref().or(spec), ov, game.source_launch_options.as_deref(), host, Some(&t))?;
+            r.notes.splice(0..0, link_notes);
+            Ok(r)
         }
         Some(a) => resolve_user_action(game, a, ov, host, &t),
     }

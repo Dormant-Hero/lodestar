@@ -143,8 +143,8 @@ pub(crate) struct EditDlg {
     /// The values this dialog started with (to save only what changed outside `UserEdits`).
     initial: Initial,
     picker: Option<(PickFor, Pick)>,
-    /// Per action: the action it was computed for and its "Will run" line (or the problem).
-    previews: Vec<Option<(GameAction, Result<String, String>)>>,
+    /// Per action: its "Will run" line, made when the action changes.
+    previews: Vec<Option<ActionPreview>>,
     /// `emu` as the previews were made with.
     emu_seen: super::edit_emulation::EmuEdit,
     /// New game only: the library game with the same name (or program), for the footer; worked
@@ -156,6 +156,18 @@ pub(crate) struct EditDlg {
     lookup: lookup::LookupState,
     /// The lookup answer shown in the fields: stored on Save, dropped by Cancel.
     found: Option<crate::metadata::FetchResult>,
+}
+
+/// What an action will do, worked out when the action changes (resolving reads the disk).
+#[derive(Clone)]
+struct ActionPreview {
+    /// The action as it was when this was made.
+    action: GameAction,
+    /// The "Will run" line, or the problem.
+    will_run: Result<String, String>,
+    /// "Open a file" / a link that points at a program (which Lodestar runs, or which isn't
+    /// allowed to run yet).
+    program: Option<crate::launch::TargetProgram>,
 }
 
 /// Library values the dialog only writes back when the user changed them.
@@ -420,7 +432,7 @@ impl EditDlg {
                 self.previews[i] = None;
                 continue;
             }
-            if matches!(&self.previews[i], Some((done, _)) if done == a) {
+            if matches!(&self.previews[i], Some(p) if p.action == *a) {
                 continue;
             }
             let g = base.get_or_insert_with(|| {
@@ -433,8 +445,9 @@ impl EditDlg {
                 self.emu.apply_to(&mut g.edits);
                 g
             });
-            let r = crate::launch::preview_action(g, a).map(|r| r.display).map_err(|e| format!("{e:#}"));
-            self.previews[i] = Some((a.clone(), r));
+            let will_run = crate::launch::preview_action(g, a).map(|r| r.display).map_err(|e| format!("{e:#}"));
+            let program = crate::launch::target_program(g, a);
+            self.previews[i] = Some(ActionPreview { action: a.clone(), will_run, program });
         }
     }
 

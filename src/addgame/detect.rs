@@ -57,6 +57,91 @@ pub(crate) fn sniff(path: &Path, bytes: &[u8]) -> Option<ProgramKind> {
     None
 }
 
+/// Is the file at `path` a program rather than a document? Its kind and whether it may run now:
+/// a Linux program or AppImage needs the executable bit, a Windows `.exe` / `.bat` / `.msi` runs
+/// through Proton and needs none. A script counts only with the bit (without it, it is a text
+/// file to open). None for documents, folders, shared libraries, `.desktop` files and missing
+/// files.
+pub(crate) fn program_at(path: &Path) -> Option<(ProgramKind, bool)> {
+    let bytes = head(path, 256).ok()?;
+    let exec = is_executable(path);
+    match sniff(path, &bytes)? {
+        ProgramKind::Linux if is_shared_library(path, &bytes) => None,
+        k @ (ProgramKind::Linux | ProgramKind::AppImage) => Some((k, exec)),
+        ProgramKind::Script => exec.then_some((ProgramKind::Script, true)),
+        ProgramKind::Windows => {
+            matches!(ext_lower(path).as_str(), "exe" | "bat" | "msi").then_some((ProgramKind::Windows, true))
+        }
+        ProgramKind::Desktop | ProgramKind::Flatpak => None,
+    }
+}
+
+/// Is this ELF file a shared library (`libfoo.so.1`) rather than a program? Both PIE programs
+/// and libraries have the type ET_DYN, so it goes by the program headers: a program names its
+/// loader (PT_INTERP), and a static PIE program, which has none, sets DF_1_PIE in its dynamic
+/// section. Anything that can't be read that far counts as a program, as before.
+fn is_shared_library(path: &Path, header: &[u8]) -> bool {
+    const ET_DYN: u64 = 3;
+    const PT_DYNAMIC: u64 = 2;
+    const PT_INTERP: u64 = 3;
+    const DT_FLAGS_1: u64 = 0x6fff_fffb;
+    const DF_1_PIE: u64 = 0x0800_0000;
+
+    let wide = match header.get(4) {
+        Some(1) => false,
+        Some(2) => true,
+        _ => return false,
+    };
+    let big = header.get(5) == Some(&2);
+    let int = |b: &[u8], at: usize, len: usize| -> Option<u64> {
+        let b = b.get(at..at + len)?;
+        let fold = |n: u64, d: &u8| (n << 8) | u64::from(*d);
+        Some(if big { b.iter().fold(0, fold) } else { b.iter().rev().fold(0, fold) })
+    };
+    let word = if wide { 8 } else { 4 };
+    let read_at = |offset: u64, len: u64| -> Option<Vec<u8>> {
+        use std::os::unix::fs::FileExt;
+        if len > 1 << 20 {
+            return None;
+        }
+        let mut buf = vec![0; len as usize];
+        std::fs::File::open(path).ok()?.read_exact_at(&mut buf, offset).ok()?;
+        Some(buf)
+    };
+
+    let library = || -> Option<bool> {
+        if int(header, 16, 2)? != ET_DYN {
+            return Some(false);
+        }
+        let (phoff, phentsize, phnum) = if wide {
+            (int(header, 32, 8)?, int(header, 54, 2)?, int(header, 56, 2)?)
+        } else {
+            (int(header, 28, 4)?, int(header, 42, 2)?, int(header, 44, 2)?)
+        };
+        let table = read_at(phoff, phentsize * phnum)?;
+        let mut dynamic = None;
+        for ph in table.chunks_exact(usize::try_from(phentsize).ok()?.max(1)) {
+            match int(ph, 0, 4)? {
+                PT_INTERP => return Some(false),
+                PT_DYNAMIC if wide => dynamic = Some((int(ph, 8, 8)?, int(ph, 32, 8)?)),
+                PT_DYNAMIC => dynamic = Some((int(ph, 4, 4)?, int(ph, 16, 4)?)),
+                _ => {}
+            }
+        }
+        let Some((offset, size)) = dynamic else { return Some(true) };
+        let entries = read_at(offset, size)?;
+        for entry in entries.chunks_exact(2 * word) {
+            match int(entry, 0, word)? {
+                0 => break,
+                DT_FLAGS_1 if int(entry, word, word)? & DF_1_PIE != 0 => return Some(false),
+                _ => {}
+            }
+        }
+        Some(true)
+    };
+    library().unwrap_or(false)
+}
+
 /// `detect_program` with an explicit scan context (tests point `home` at a fixture tree).
 pub fn detect_program_in(ctx: &ScanContext, path: &Path) -> anyhow::Result<ProgramInfo> {
     if path.is_dir() {
