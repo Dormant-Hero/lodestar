@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const FILE_NAME: &str = "secrets.toml";
 
+/// The empty file writers of the keys file lock (`KeysFile::changing`).
+const LOCK_NAME: &str = ".secrets.lock";
+
 const HEADER: &str = "# Lodestar's keys and passwords. Only your account can read this file.\n";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -112,13 +115,12 @@ impl KeysFile {
         })
     }
 
-    /// Run `change` (read, change, write) holding a lock on the file's folder, so two writers
-    /// (the secrets thread and the quitting app) never lose each other's keys.
+    /// Run `change` (read, change, write) holding a lock, so two writers (the secrets thread and
+    /// the quitting app) never lose each other's keys.
     fn changing(&self, change: impl FnOnce() -> Result<()>) -> Result<()> {
         let dir = self.path.parent().ok_or_else(|| anyhow!("{} has no folder", self.path.display()))?;
         crate::fsutil::create_private_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let lock = std::fs::File::open(dir).with_context(|| format!("opening {}", dir.display()))?;
-        lock.lock().with_context(|| format!("locking {}", dir.display()))?;
+        let _lock = lock_in(dir);
         if self.handed_over.load(Ordering::SeqCst) {
             bail!("Lodestar is closing, and the keys it hadn't stored yet are already kept");
         }
@@ -135,6 +137,39 @@ impl KeysFile {
     }
 }
 
+/// Lock the keys file's own lock file in `dir`, held until the file is dropped. It is opened
+/// for writing: on an NFS home an exclusive lock needs that. Where locking doesn't work at all,
+/// writers go ahead without it (said once in the log), so a key still has somewhere to go.
+fn lock_in(dir: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(LOCK_NAME);
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|f| {
+            #[cfg(test)]
+            if tests::LOCK_FAILS.take() {
+                return Err(std::io::ErrorKind::Unsupported.into());
+            }
+            f.lock()?;
+            Ok(f)
+        });
+    match locked {
+        Ok(f) => Some(f),
+        Err(e) => {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                log::warn!("keys file: {} can't be locked ({e}), so writes go ahead without it", path.display());
+            }
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -144,6 +179,8 @@ pub(super) mod tests {
         /// The next write on this thread lands changed, as on a disk that doesn't keep what it
         /// was given.
         pub static CHANGE_NEXT_WRITE: Cell<bool> = const { Cell::new(false) };
+        /// The next lock on this thread fails, as where the file system can't lock.
+        pub static LOCK_FAILS: Cell<bool> = const { Cell::new(false) };
     }
 
     pub fn as_the_disk_keeps_it(mut keys: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -163,5 +200,22 @@ pub(super) mod tests {
         assert!(format!("{e:#}").contains("gave back something else"), "{e:#}");
         assert!(!format!("{e:#}").contains("TESTKEY"), "{e:#}");
         f.put("steam-web-api-key", "TESTKEY123").unwrap();
+    }
+
+    /// Writers lock a private file of their own, opened for writing; where that can't be
+    /// locked, the key is kept all the same.
+    #[test]
+    fn keys_are_kept_where_the_folder_cannot_be_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = KeysFile::in_dir(dir.path());
+        f.put("steam-web-api-key", "TESTKEY123").unwrap();
+        let lock = dir.path().join(LOCK_NAME);
+        assert_eq!(std::fs::metadata(&lock).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(&lock).unwrap(), b"");
+        LOCK_FAILS.set(true);
+        f.put("romm-token", "TESTKEY-rmm").unwrap();
+        assert!(!LOCK_FAILS.get(), "the lock was tried");
+        let keys = f.read_all().unwrap();
+        assert_eq!(keys.get("romm-token").map(String::as_str), Some("TESTKEY-rmm"));
     }
 }
