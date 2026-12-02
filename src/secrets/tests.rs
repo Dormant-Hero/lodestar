@@ -426,6 +426,28 @@ fn an_old_backup_loses_every_key_at_start() {
     assert_eq!(mode(&bak), 0o600);
 }
 
+/// An older Lodestar copied config.toml to the .bak byte for byte, so a hand edit in an editor
+/// that doesn't write UTF-8 can leave a copy that isn't: it loses its keys and is made private
+/// all the same.
+#[test]
+fn an_old_backup_that_is_not_utf8_loses_its_keys_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
+    let mut old = b"# caf\xe9\nui_scale = \"big\"\n".to_vec();
+    old.extend_from_slice(OLD_CONFIG.as_bytes());
+    std::fs::write(&bak, &old).unwrap();
+    std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    let text = String::from_utf8_lossy(&std::fs::read(&bak).unwrap()).into_owned();
+    assert!(!text.contains("TESTKEY"), "{text}");
+    assert!(text.contains("ui_scale = \"big\"") && text.contains("ra_username"), "{text}");
+    assert_eq!(mode(&bak), 0o600);
+}
+
 /// An add-on's key in a config.toml that isn't valid TOML moves like any other, and neither
 /// config.toml nor the backup copy of the broken file keeps it. An add-on id with dots in it is
 /// written as a quoted key (`[addons.settings."com.example.meta"]`) and is found the same way.

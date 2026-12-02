@@ -300,19 +300,22 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 fn scrub_backup(config: &Path, addon_fields: &[(String, String)]) {
     use std::os::unix::fs::PermissionsExt;
     let bak = config.with_extension("toml.bak");
-    let Ok(text) = std::fs::read_to_string(&bak) else { return };
+    let Ok(bytes) = std::fs::read(&bak) else { return };
+    // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
+    if let Err(e) = std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600)) {
+        log::warn!("couldn't make {} private: {e}", bak.display());
+    }
+    // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
+    let text = String::from_utf8_lossy(&bytes);
     let names: Vec<String> = secrets::KNOWN
         .iter()
         .map(|k| k.name.to_string())
         .chain(addon_fields.iter().map(|(id, key)| secrets::addon_name(id, key)))
         .collect();
     let kept = secrets::strip_from_text(&text, &names);
-    let done = if kept != text {
-        crate::fsutil::write_atomic_private(&bak, kept.as_bytes())
-    } else {
-        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600))
-    };
-    if let Err(e) = done {
+    if kept != text
+        && let Err(e) = crate::fsutil::write_atomic_private(&bak, kept.as_bytes())
+    {
         log::warn!("couldn't take the keys out of {}: {e}", bak.display());
     }
 }
