@@ -933,6 +933,12 @@ fn recover(c: &mut Config, key: &[String], v: String) -> bool {
         && addons == "addons"
         && settings == "settings"
     {
+        use crate::addons::manifest::{valid_id, valid_setting_key};
+        // Broken text can make a name no add-on could have (`api_key:` from `api_key := …`):
+        // kept, it would be an ordinary setting holding whatever was there.
+        if !valid_id(id) || !valid_setting_key(field) {
+            return false;
+        }
         c.addons.settings.entry(id.clone()).or_default().entry(field.clone()).or_insert(v);
         true
     } else {

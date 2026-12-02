@@ -18,7 +18,8 @@ pub fn valid_id(id: &str) -> bool {
         && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.'))
 }
 
-fn valid_setting_key(k: &str) -> bool {
+/// Setting keys: 1–64 of `[A-Za-z0-9-_]`.
+pub fn valid_setting_key(k: &str) -> bool {
     !k.is_empty() && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 

@@ -988,6 +988,22 @@ fn addon_settings_in_a_config_that_is_not_valid_toml_are_kept() {
     assert_eq!(moved, vec![("addon/foo/api_key".to_string(), "TESTKEY-addon".to_string())]);
 }
 
+/// Broken text can make a name no add-on can have (`api_key:` out of `api_key := "…"`, an id
+/// with `/`): it isn't read back as an add-on setting, which would keep the value in
+/// config.toml as an ordinary setting.
+#[test]
+fn a_broken_line_never_makes_an_addon_setting_no_addon_can_have() {
+    for text in [
+        "x = = 1\n[addons.settings.foo]\napi_key := \"TESTKEY-bad\"\n",
+        "x = = 1\n[addons.settings.foo]\n\"\\u0061pi_key\" := \"TESTKEY-bad\"\n",
+        "x = = 1\n[addons.settings.\"../x\"]\napi_key = \"TESTKEY-bad\"\n",
+    ] {
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert!(c.addons.settings.is_empty(), "{text}: {:?}", c.addons.settings);
+    }
+}
+
 /// An add-on in the test home whose setting `api_key` is secret.
 fn install_addon_with_a_key(st: &mut crate::app::AppState, id: &str) {
     let dir = st.paths.data_dir.join("addons").join(id);
