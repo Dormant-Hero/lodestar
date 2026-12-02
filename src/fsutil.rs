@@ -41,6 +41,7 @@ pub fn make_private(path: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
+    // SAFETY: getuid() takes nothing, touches no memory and can't fail.
     let own = meta.uid() == unsafe { libc::getuid() };
     if meta.is_file() && own && meta.mode() & 0o077 != 0 {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
