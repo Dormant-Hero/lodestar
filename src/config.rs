@@ -447,6 +447,10 @@ pub struct Config {
     /// them, so a key is never lost on the way.
     #[serde(skip)]
     pub secrets_in_file: crate::secrets::Unmoved,
+    /// When config.toml wasn't valid TOML: the keys its copy left out (secrets.rs), for
+    /// Settings to ask for the ones that couldn't move. Names only.
+    #[serde(skip)]
+    pub left_out: Option<crate::secrets::LeftOut>,
 }
 
 /// Achievements (achievements/mod.rs). Keys are kept like the other secrets (secrets.rs), never
@@ -800,6 +804,7 @@ impl Default for Config {
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
             secrets_in_file: Default::default(),
+            left_out: None,
         }
     }
 }
@@ -844,6 +849,7 @@ impl Config {
             if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.text.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
+            cfg.left_out = kept.left_out.filter(|l| !l.names.is_empty() || !l.like.is_empty() || l.addons);
         }
         cfg
     }

@@ -685,10 +685,11 @@ pub struct Stripped {
 }
 
 /// What the copy of a config.toml that isn't valid TOML left out: the secrets whose lines went
-/// (by name), and what the other lines were named like.
+/// (by name), whether any were an add-on's, and what the other lines were named like.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
     pub names: BTreeSet<String>,
+    pub addons: bool,
     pub like: BTreeSet<String>,
 }
 
@@ -698,6 +699,7 @@ fn strip(text: &str, names: &[String]) -> Stripped {
         let g = broken::guard(text, names, true);
         let left_out = LeftOut {
             names: g.names.iter().map(|n| n.to_string()).collect(),
+            addons: g.addons,
             like: g.like.iter().map(|n| n.to_string()).collect(),
         };
         return Stripped { text: g.text, left_out: Some(left_out) };

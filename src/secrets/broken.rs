@@ -44,6 +44,8 @@ pub(super) struct Guarded<'a> {
     pub names: BTreeSet<&'a str>,
     /// What the other lines left out were named like ("password"), or the secret's setting name.
     pub like: BTreeSet<&'a str>,
+    /// A line left out was in an add-on's settings.
+    pub addons: bool,
 }
 
 /// One of the secrets looked for: its setting's name and the table it sits in, lowercase.
@@ -68,7 +70,7 @@ pub(super) fn guard<'a>(text: &str, names: &'a [String], credentials: bool) -> G
             Some(Field { name, field: field.to_ascii_lowercase(), table: parents.last()?.to_lowercase() })
         })
         .collect();
-    let mut g = Guarded { text: String::new(), names: BTreeSet::new(), like: BTreeSet::new() };
+    let mut g = Guarded { text: String::new(), names: BTreeSet::new(), like: BTreeSet::new(), addons: false };
     // The lines since the last `[header]`: which table a key is in, near enough.
     let mut context = String::new();
     let mut region: Option<Region> = None;
@@ -250,6 +252,7 @@ fn names_one(fields: &[Field<'_>], context: &str, found: &[Hit]) -> bool {
 /// Note what a left-out line named: the secrets of `fields` whose table the `context` names,
 /// else what it was named like.
 fn note<'a>(g: &mut Guarded<'a>, fields: &[Field<'a>], context: &str, found: &[Hit]) {
+    g.addons |= context.contains("addons");
     for hit in found {
         match &hit.what {
             What::Field(field) => {

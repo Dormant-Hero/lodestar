@@ -1307,7 +1307,7 @@ fn the_copy_of_a_broken_config_keeps_every_other_line_as_it_was() {
     assert_eq!(s.text, want);
     let left = s.left_out.unwrap();
     assert_eq!(left.names, ["romm-password", "steamgriddb-key"].map(String::from).into());
-    assert!(left.like.is_empty());
+    assert!(left.like.is_empty() && !left.addons);
 }
 
 /// Anything named like a credential leaves a broken config.toml's copy too, whoever's it is:
@@ -1372,4 +1372,57 @@ fn the_copy_of_a_broken_config_is_said_by_name_only() {
                 settings named like a token";
     assert!(lines.iter().any(|l| l == said), "{lines:?}");
     assert!(lines.iter().all(|l| !l.contains("TESTKEY-never-logged-r6")), "{lines:?}");
+}
+
+/// Keys a config.toml that isn't valid TOML held but that couldn't be read are lost: Settings
+/// names them and asks for them again (never a value), until they are typed. Keys that moved
+/// aren't asked for.
+#[test]
+fn keys_a_broken_config_lost_are_asked_for_in_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    // An add-on whose secret setting isn't named like one.
+    let dir = st.paths.data_dir.join("addons").join("bar");
+    crate::test_support::write_file(
+        &dir.join("addon.toml"),
+        "id = \"bar\"\nkind = \"metadata\"\nexec = \"main.sh\"\n\n[[settings]]\nkey = \"pin\"\nkind = \"secret\"\n",
+    );
+    crate::test_support::write_exe(&dir.join("main.sh"), "#!/bin/sh\n");
+    st.addons.refresh();
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\n[romm]\npassword: \"TESTKEY-lost\"\n[achievements]\nsteam_web_api_key = \"TESTKEY-moves\"\n\
+         [addons.settings.foo]\napi_key = \"TESTKEY-lost\n[addons.settings.bar]\npin \"TESTKEY-lost\"\n",
+    );
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(
+        st.poll_until(Duration::from_secs(20), |st| st.secrets.ready && st.config.secrets_in_file.values().is_empty())
+    );
+    let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
+    assert_eq!(bak, "ui_scale = = 2\n[romm]\n[achievements]\n[addons.settings.foo]\n[addons.settings.bar]\n");
+    let lost = |st: &crate::app::AppState| {
+        let (text, _) = st.keys_place_text();
+        assert!(!text.contains("TESTKEY"), "{text}");
+        text.split_once(". ").map(|(_, said)| said.to_string())
+    };
+    assert_eq!(
+        lost(&st).as_deref(),
+        Some(
+            "Lodestar couldn't read your config.toml, so it couldn't keep the bar add-on's pin, your RomM password \
+             and keys in your add-ons' settings: type them again"
+        )
+    );
+    st.config.romm.password = Some("typed".into());
+    st.config.addons.secrets.entry("bar".into()).or_default().insert("pin".into(), "typed".into());
+    assert_eq!(
+        lost(&st).as_deref(),
+        Some(
+            "Lodestar couldn't read your config.toml, so it couldn't keep keys in your add-ons' settings: type them again"
+        )
+    );
+    st.config.addons.secrets.entry("foo".into()).or_default().insert("api_key".into(), "typed".into());
+    assert_eq!(lost(&st), None);
 }
