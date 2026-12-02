@@ -1109,6 +1109,55 @@ fn the_status_bar_names_the_collection() {
     assert_eq!(ui.count_text(ui.view.len()), format!("10 of 11 games in Ten · {} installed", ui.view_installed));
 }
 
+/// Every text drawn in a frame's shapes, with where it was drawn.
+fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Rect, std::sync::Arc<egui::Galley>)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.visual_bounding_rect(), t.galley.clone())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+/// On a narrow bar, a long collection name is shortened so that the count text ends before
+/// "· 3 selected" instead of running under it.
+#[test]
+fn a_long_collection_name_is_shortened_in_the_status_bar() {
+    let mut st = sort_lib();
+    let long = "My very long weekend backlog of cosy games for the holidays";
+    let coll = crate::library::UserCollection { id: 7, name: long.into(), games: (1..=10).collect(), rule: None };
+    st.library.set_user_collections(vec![coll]);
+    st.config.desktop.view = crate::config::DesktopView::List;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.coll_sel = Some(7);
+    let mut frame = |ui: &mut DesktopUi| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 373.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes
+    };
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    ui.multi = [1, 2, 3].into();
+    frame(&mut ui);
+    let shown = texts(&frame(&mut ui));
+    let on_bar: Vec<_> = shown.iter().filter(|(r, _)| r.top() > 373.0 - 24.0).collect();
+    let count_at =
+        |text: fn(&str) -> bool| on_bar.iter().find(|(_, g)| text(g.text())).map(|(r, _)| *r).expect("on the bar");
+    let count = count_at(|t| t.starts_with("10 of 11 games")).union(count_at(|t| t.ends_with("installed")));
+    let selected = count_at(|t| t == "· 3 selected");
+    assert!(count.right() <= selected.left(), "{count:?} runs into {selected:?}");
+    assert!(selected.right() <= 520.0, "{selected:?} is on the bar");
+    assert!(!on_bar.iter().any(|(_, g)| g.text().contains(long) && !g.elided), "the name is shortened");
+}
+
 /// Esc in the search box clears the search. (Scripted screenshot runs need `focus:on` first
 /// to see this: under xvfb the window has no focus, so egui gives no widget the keyboard.)
 #[test]
