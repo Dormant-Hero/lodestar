@@ -53,6 +53,18 @@ pub enum Answer {
     Declined,
 }
 
+/// What removing a key ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removed {
+    /// Every copy is gone.
+    All,
+    /// The keyring asked the user about removing the default collection's copy, who said no.
+    Declined,
+    /// The default collection's copy is gone, but another stays: the user left the collection
+    /// it is in locked, or said no to removing it.
+    CopyLeft,
+}
+
 pub struct Keyring {
     conn: Connection,
     session: OwnedObjectPath,
@@ -267,20 +279,49 @@ impl Keyring {
         }
     }
 
-    /// Remove `name` (every copy that isn't locked: one in a collection the user left locked
-    /// stays). Declined: the keyring asked the user, who said no.
-    pub fn delete(&self, name: &str) -> Result<Answer> {
+    /// Remove every copy of `name`. A copy in a collection that is locked (an older default
+    /// the user left locked) would come back into use once it is unlocked, so the desktop is
+    /// asked to unlock that collection for the removal.
+    pub fn delete(&self, name: &str) -> Result<Removed> {
         let (items, locked) = self.search(Some(name))?;
-        if !locked.is_empty() {
-            log::info!("keyring: a copy of {name} in a locked collection stays");
+        if self.delete_items(&items)? == Answer::Declined {
+            return Ok(Removed::Declined);
         }
+        if locked.is_empty() {
+            return Ok(Removed::All);
+        }
+        if self.unlock(locked)? == Answer::Declined {
+            return Ok(Removed::CopyLeft);
+        }
+        let (items, locked) = self.search(Some(name))?;
+        if self.delete_items(&items)? == Answer::Declined || !locked.is_empty() {
+            return Ok(Removed::CopyLeft);
+        }
+        Ok(Removed::All)
+    }
+
+    /// Remove `items`, asking the user when the keyring wants to.
+    fn delete_items(&self, items: &[OwnedObjectPath]) -> Result<Answer> {
         for item in items {
-            let prompt: OwnedObjectPath = proxy(&self.conn, &item, ITEM)?.call("Delete", &())?;
+            let prompt: OwnedObjectPath = proxy(&self.conn, item, ITEM)?.call("Delete", &())?;
             if !is_none_path(&prompt) && prompt_for(&self.conn, &prompt)?.0 == Answer::Declined {
                 return Ok(Answer::Declined);
             }
         }
         Ok(Answer::Done)
+    }
+
+    /// Remove the copies of `name` that can go without asking the user (a key the user cleared
+    /// while a copy was out of reach). True when no copy is left.
+    pub fn delete_quietly(&self, name: &str) -> Result<bool> {
+        for item in self.search(Some(name))?.0 {
+            let prompt: OwnedObjectPath = proxy(&self.conn, &item, ITEM)?.call("Delete", &())?;
+            if !is_none_path(&prompt) {
+                log::info!("keyring: a cleared copy of {name} stays (removing it would ask the user)");
+            }
+        }
+        let (items, locked) = self.search(Some(name))?;
+        Ok(items.is_empty() && locked.is_empty())
     }
 }
 

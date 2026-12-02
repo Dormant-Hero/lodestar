@@ -437,6 +437,11 @@ pub struct Config {
     /// (secrets.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub keys_in_keyring: std::collections::BTreeSet<String>,
+    /// The names of keys the user cleared while a copy stayed in the keyring (in a collection
+    /// left locked), never the keys themselves: such a copy is never used again, and is removed
+    /// once the keyring lets Lodestar (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_cleared: std::collections::BTreeSet<String>,
     /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
     /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
     /// them, so a key is never lost on the way.
@@ -793,6 +798,7 @@ impl Default for Config {
             skipped_update: None,
             welcome_pending: false,
             keys_in_keyring: Default::default(),
+            keys_cleared: Default::default(),
             secrets_in_file: Default::default(),
         }
     }

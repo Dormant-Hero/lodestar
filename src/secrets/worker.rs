@@ -9,7 +9,7 @@
 //! that holds Lodestar's keys (or should take some).
 
 use super::file::KeysFile;
-use super::service::{self, Answer, Bus, Keyring};
+use super::service::{self, Answer, Bus, Keyring, Removed};
 use super::{Fallback, Job, Place, Report, Start, is_ours, label, said};
 use crossbeam_channel::{Receiver, Sender};
 use std::cell::{Cell, RefCell};
@@ -31,6 +31,10 @@ struct Worker {
     to_move: BTreeMap<String, String>,
     /// The names config.toml says the keyring holds.
     recorded: BTreeSet<String>,
+    /// Keys the user cleared while a copy of them stayed in the keyring (in a collection left
+    /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
+    /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
+    cleared: BTreeSet<String>,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// The last trouble with the keys file that was logged (each said once).
@@ -50,6 +54,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         in_keyring: None,
         to_move: start.from_config,
         recorded: start.recorded,
+        cleared: start.cleared,
         said: Cell::new(None),
         file_trouble: RefCell::new(None),
         reports: reports.clone(),
@@ -107,6 +112,7 @@ impl Worker {
         if self.keyring().is_some() {
             r.in_keyring.clone_from(&self.in_keyring);
         }
+        r.cleared = Some(self.cleared.clone());
         // A keyring that stopped answering is said once (leaving it locked was the user's own
         // answer).
         if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
@@ -201,6 +207,8 @@ impl Worker {
             values.insert(name.clone(), v);
             moved.push(name);
         }
+        // A key kept again since it was cleared is the user's newer one.
+        self.cleared.retain(|n| !values.contains_key(n));
         self.values = Some(values.clone());
         self.send(Report { loaded: true, holds: Some(values), moved, problems, ..Default::default() });
     }
@@ -209,7 +217,8 @@ impl Worker {
     /// something of Lodestar's to read or move; one without any is left alone (saving a key
     /// asks). Lodestar's items locked in another collection are unlocked with it.
     fn read_keyring(&mut self) -> Result<BTreeMap<String, String>, Fallback> {
-        let Some(k) = self.keyring() else { return Ok(BTreeMap::new()) };
+        // The field itself (not `keyring()`), so `cleared` can change while it is borrowed.
+        let Some(k) = self.keyring.as_ref().filter(|_| self.fallback.is_none()) else { return Ok(BTreeMap::new()) };
         let locked = |e: anyhow::Error| failed("asking whether it is locked", &e);
         let items = k.locked_items().map_err(locked)?;
         if !items.is_empty() || k.locked().map_err(locked)? {
@@ -231,7 +240,8 @@ impl Worker {
                 Err(why) => return Err(why),
             }
         }
-        let values = k.read_all().map_err(|e| failed("reading it", &e))?;
+        let mut values = k.read_all().map_err(|e| failed("reading it", &e))?;
+        forget_cleared(k, &mut self.cleared, &mut values);
         move_to_default(k, &values);
         self.in_keyring = Some(values.keys().cloned().collect());
         Ok(values)
@@ -302,29 +312,43 @@ impl Worker {
         }
     }
 
-    /// Remove `name` wherever it is kept.
-    fn remove(&mut self, name: &str) -> Result<(), String> {
+    /// Remove `name` wherever it is kept. Err: the keys file still has it. Ok(Some): it is out
+    /// of use, but a copy stays in the keyring, and these words say so.
+    fn remove(&mut self, name: &str) -> Result<Option<String>, String> {
         if self.file.exists() {
             self.file.delete(name).map_err(|e| not_removed(name, &e))?;
         }
-        if self.in_keyring.as_ref().is_some_and(|n| n.contains(name)) {
-            let removed = match self.keyring() {
-                Some(k) => self.unlocked(k).and_then(|()| match k.delete(name) {
-                    Ok(Answer::Done) => Ok(()),
-                    Ok(Answer::Declined) => Err(Fallback::Locked),
-                    Err(e) => Err(failed(&format!("removing {name}"), &e)),
-                }),
-                None => Err(self.fallback.unwrap_or(Fallback::Failed)),
-            };
-            if let Err(why) = removed {
-                self.fallback = Some(why);
-                return Err(still_in_keyring(name));
-            }
-            if let Some(n) = &mut self.in_keyring {
-                n.remove(name);
-            }
+        let in_keyring = match &self.in_keyring {
+            Some(names) => names.contains(name),
+            None => self.recorded.contains(name),
+        };
+        if !in_keyring {
+            return Ok(None);
         }
-        Ok(())
+        let removed = match self.keyring() {
+            Some(k) => self.unlocked(k).and_then(|()| match k.delete(name) {
+                Ok(Removed::All) => Ok(true),
+                Ok(Removed::CopyLeft) => Ok(false),
+                Ok(Removed::Declined) => Err(Fallback::Locked),
+                Err(e) => Err(failed(&format!("removing {name}"), &e)),
+            }),
+            None => Err(self.fallback.unwrap_or(Fallback::Failed)),
+        };
+        match removed {
+            Ok(all) => {
+                // The default collection's copy is gone.
+                if let Some(n) = &mut self.in_keyring {
+                    n.remove(name);
+                }
+                if all {
+                    return Ok(None);
+                }
+            }
+            Err(why) => self.fallback = Some(why),
+        }
+        // Never read back into use; removed at a start that can reach it.
+        self.cleared.insert(name.to_string());
+        Ok(Some(still_in_keyring(name)))
     }
 
     /// Store what changed in `wanted` (every secret the config holds), remove what was cleared.
@@ -356,16 +380,38 @@ impl Worker {
         let cleared: Vec<String> = values.keys().filter(|n| is_ours(n) && !wanted.contains_key(*n)).cloned().collect();
         for name in cleared {
             match self.remove(&name) {
-                Ok(()) => {
+                Ok(said) => {
+                    problems.extend(said);
                     values.remove(&name);
                 }
                 Err(p) => problems.push(p),
             }
         }
+        self.cleared.retain(|n| !values.contains_key(n));
         self.values = Some(values.clone());
         // Each sync reports (also when all went well, which clears an earlier problem).
         self.send(Report { holds: Some(values), moved, problems, ..Default::default() });
     }
+}
+
+/// Keys the user cleared (`cleared`) that the keyring still had are left out of `values`, and
+/// removed where that needs no prompt. A name stays in `cleared` until no copy is left.
+fn forget_cleared(k: &Keyring, cleared: &mut BTreeSet<String>, values: &mut BTreeMap<String, String>) {
+    cleared.retain(|name| {
+        values.remove(name);
+        match k.delete_quietly(name) {
+            Ok(gone) => {
+                if gone {
+                    log::info!("keyring: removed a copy of {name}, which was cleared");
+                }
+                !gone
+            }
+            Err(e) => {
+                log::warn!("keyring: removing a cleared copy of {name}: {e:#}");
+                true
+            }
+        }
+    });
 }
 
 /// Keys found in a collection that is no longer the default move into the default one (storing
@@ -434,8 +480,8 @@ fn not_removed(name: &str, e: &anyhow::Error) -> String {
 
 fn still_in_keyring(name: &str) -> String {
     format!(
-        "Lodestar couldn't remove {} from your desktop's keyring, so it comes back on the next start. You can \
-         remove it with the keyring's own program",
+        "Lodestar couldn't remove {} from your desktop's keyring, so an old copy is still there. Lodestar won't \
+         use it again, and you can remove it with the keyring's own program",
         said(name)
     )
 }

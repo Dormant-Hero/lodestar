@@ -364,6 +364,9 @@ pub struct Report {
     /// Lodestar's names in the keyring, when keys go there and it was read
     /// (`Config::keys_in_keyring` keeps them).
     pub in_keyring: Option<BTreeSet<String>>,
+    /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`
+    /// keeps them).
+    pub cleared: Option<BTreeSet<String>>,
     /// Plain words about what didn't work, for the user.
     pub problems: Vec<String>,
     /// Something to tell the user once (a keyring that stopped answering).
@@ -379,6 +382,7 @@ impl std::fmt::Debug for Report {
             .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
             .field("in_keyring", &self.in_keyring)
+            .field("cleared", &self.cleared)
             .field("problems", &self.problems)
             .field("notice", &self.notice)
             .finish()
@@ -402,6 +406,8 @@ pub struct Start {
     pub from_config: BTreeMap<String, String>,
     /// The names config.toml says the keyring holds (`Config::keys_in_keyring`).
     pub recorded: BTreeSet<String>,
+    /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`).
+    pub cleared: BTreeSet<String>,
     /// Called after each report (the app's repaint).
     pub wake: Box<dyn Fn() + Send>,
 }

@@ -4,7 +4,7 @@
 
 use crate::app::AppState;
 use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -68,6 +68,7 @@ impl AppState {
             application: application(),
             from_config: self.config.secrets_in_file.values().clone(),
             recorded: self.config.keys_in_keyring.clone(),
+            cleared: self.config.keys_cleared.clone(),
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.secrets.scan_when_ready = scan;
@@ -129,7 +130,7 @@ impl AppState {
                 self.queue_metadata();
             }
         }
-        if self.note_keys_kept(&r.moved, r.in_keyring) {
+        if self.note_keys_kept(&r.moved, r.in_keyring, r.cleared) {
             let file = self.paths.config_file();
             match self.config.save(&file) {
                 Ok(()) => {
@@ -175,7 +176,7 @@ impl AppState {
             if let Some(held) = r.holds {
                 self.secrets.held = held;
             }
-            changed |= self.note_keys_kept(&r.moved, r.in_keyring);
+            changed |= self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
         }
         if changed && let Err(e) = self.config.save(&self.paths.config_file()) {
             log::warn!("couldn't save settings: {e:#}");
@@ -193,18 +194,26 @@ impl AppState {
         }
     }
 
-    /// Note in the settings what the keeper says it keeps: keys that left config.toml, and the
-    /// names in the keyring. True when the settings changed (to be saved).
-    fn note_keys_kept(&mut self, moved: &[String], in_keyring: Option<std::collections::BTreeSet<String>>) -> bool {
+    /// Note in the settings what the keeper says it keeps: keys that left config.toml, the names
+    /// in the keyring, and the cleared keys a copy of may still be there. True when the settings
+    /// changed (to be saved).
+    fn note_keys_kept(
+        &mut self,
+        moved: &[String],
+        in_keyring: Option<BTreeSet<String>>,
+        cleared: Option<BTreeSet<String>>,
+    ) -> bool {
         for name in moved {
             self.config.secrets_in_file.moved(name);
         }
-        let names = in_keyring.filter(|n| *n != self.config.keys_in_keyring);
-        let renamed = names.is_some();
-        if let Some(n) = names {
-            self.config.keys_in_keyring = n;
+        let mut changed = !moved.is_empty();
+        for (now, kept) in [(in_keyring, &mut self.config.keys_in_keyring), (cleared, &mut self.config.keys_cleared)] {
+            if let Some(n) = now.filter(|n| n != kept) {
+                *kept = n;
+                changed = true;
+            }
         }
-        !moved.is_empty() || renamed
+        changed
     }
 
     /// Keys the settings hold that neither the store nor config.toml has.
@@ -276,6 +285,7 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         application: application(),
         from_config: Default::default(),
         recorded: config.keys_in_keyring.clone(),
+        cleared: config.keys_cleared.clone(),
         wake: Box::new(|| {}),
     });
     // A locked keyring asks first; the user's answer may take a while.

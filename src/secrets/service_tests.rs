@@ -379,6 +379,7 @@ fn keeper(mock: &Mock, config_dir: &Path, from_config: BTreeMap<String, String>)
         application: "lodestar".into(),
         from_config,
         recorded: Default::default(),
+        cleared: Default::default(),
         wake: Box::new(|| {}),
     })
 }
@@ -411,7 +412,7 @@ fn store_read_back_and_delete() {
     let stored = mock.stored();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored["steam-web-api-key"].0, "Lodestar: Steam Web API key");
-    assert_eq!(k.delete("romm-password").unwrap(), service::Answer::Done);
+    assert_eq!(k.delete("romm-password").unwrap(), service::Removed::All);
     assert_eq!(k.read_all().unwrap().keys().collect::<Vec<_>>(), ["steam-web-api-key"]);
     // Another application's items (a test home's) are someone else's.
     let other = Keyring::open(service::connect(&mock.bus()).unwrap().unwrap(), "lodestar-test:/x").unwrap();
@@ -429,6 +430,7 @@ fn no_keyring_on_the_bus_means_the_private_file() {
         application: "lodestar".into(),
         from_config: map(&[("steam-web-api-key", "TESTKEY123")]),
         recorded: Default::default(),
+        cleared: Default::default(),
         wake: Box::new(|| {}),
     });
     let r = next(&k);
@@ -815,6 +817,74 @@ fn leaving_another_collection_locked_keeps_the_open_default_in_use() {
     assert!(!log.iter().any(|l| l.contains("removing an older copy of steam-web-api-key")), "{log:?}");
 }
 
+/// check-4's probe, through the app: the old collection stays locked at start, and the user
+/// types a Steam key and clears it. Removing it asks to unlock the old collection; they say no
+/// and are told a copy is still there. A later start where they say no again leaves it unused;
+/// one where they unlock it never brings the key back, and removes that copy.
+#[test]
+fn a_cleared_key_never_comes_back_from_a_locked_collection() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths.config_file());
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 2));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    let cleared = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared == cleared));
+    assert_eq!(mock.state.lock().unlock_prompts, 2, "asked to unlock the old collection for the removal");
+    let line = st.keys_place_text().0;
+    assert!(line.contains("your Steam Web API key") && line.contains("an old copy is still there"), "{line}");
+    assert_eq!(items_by_collection(&mock), [(OLD, "steam-web-api-key".into(), "TESTKEY-old".into())]);
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(text.contains("keys_cleared") && !text.contains("TESTKEY"), "{text}");
+    // Saying no again: the copy stays out of use.
+    let st = start(&mock);
+    assert_eq!(st.config.achievements.steam_web_api_key, None);
+    assert_eq!(st.config.keys_cleared, cleared);
+    // Unlocking it: the copy goes, and with it the note.
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()));
+    assert_eq!(st.config.achievements.steam_web_api_key, None, "a key the user cleared came back");
+    assert!(items_by_collection(&mock).is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 4);
+}
+
+/// Clearing a key whose older copy is in a locked collection: when the user unlocks it for the
+/// removal, every copy goes and nothing is left to say.
+#[test]
+fn clearing_a_key_unlocks_an_old_collection_to_remove_its_copy() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY-new")]));
+    assert!(next(&k).waiting);
+    assert_eq!(next(&k).moved, ["steam-web-api-key"]);
+    mock.state.lock().accept_unlock = true;
+    k.sync(BTreeMap::new());
+    let r = next(&k);
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.cleared, Some(Default::default()));
+    assert!(items_by_collection(&mock).is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 2);
+}
+
 /// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
 /// reading takes the newest, and storing a key leaves one copy of it.
 #[test]
@@ -855,6 +925,7 @@ fn a_late_answer_after_quitting_never_overwrites_the_kept_key() {
         application: "lodestar".into(),
         from_config: BTreeMap::new(),
         recorded: Default::default(),
+        cleared: Default::default(),
         wake: Box::new(move || {
             let _ = woke.send(());
         }),
