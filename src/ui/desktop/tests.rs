@@ -1257,9 +1257,9 @@ fn esc_in_the_search_box_clears_it() {
     assert_eq!(ui.filter.search, "", "Esc cleared it");
 }
 
-/// On a bar too short for the search box (480 px: even with Group and Show in the More menu),
-/// the box opens in a popup below a search button; Enter
-/// hands the keyboard back to the games and closes the popup, so it no longer covers them.
+/// On a bar too short for the search box (480 px, even with Group and Show in the More menu),
+/// the box opens in a popup below a search button. Enter hands the keyboard back to the games
+/// and closes the popup, so that it no longer covers them.
 #[test]
 fn the_search_popup_closes_on_enter() {
     use crate::config::{GroupBy, QuickPreset};
