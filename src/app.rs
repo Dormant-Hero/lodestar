@@ -609,22 +609,53 @@ impl AppState {
 
     pub fn set_desktop_theme(&mut self, key: &str) {
         let (theme, problem) = self.themes.load_with_scheme(key, self.config.desktop_color_scheme.as_deref());
-        self.desktop_theme = theme;
         if let Some(p) = problem {
             self.notify_error(p);
         }
-        self.config.desktop_theme = self.desktop_theme.key.clone();
-        self.style_generation += 1;
-        self.save_config();
+        self.show_theme(Part::Desktop, theme);
     }
 
     pub fn set_controller_theme(&mut self, key: &str) {
         let (theme, problem) = self.load_controller_theme(key);
-        self.controller_theme = theme;
         if let Some(p) = problem {
             self.notify_error(p);
         }
-        self.config.controller.theme = self.controller_theme.key.clone();
+        self.show_theme(Part::Controller, theme);
+    }
+
+    /// Switch `part`'s mode to listed theme `key`. When it can't be loaded the player is told
+    /// why, and the theme shown and the saved choice stay as they were (no other theme is
+    /// saved in its place). Whether it switched.
+    pub fn use_theme(&mut self, part: Part, key: &str) -> bool {
+        let scheme = match part {
+            Part::Desktop => self.config.desktop_color_scheme.as_deref(),
+            Part::Controller => self.config.controller.color_scheme.as_deref(),
+        };
+        match self.themes.try_load_with_scheme(key, scheme) {
+            Ok(theme) => {
+                self.show_theme(part, theme);
+                true
+            }
+            Err(problem) => {
+                self.notify_error(problem);
+                false
+            }
+        }
+    }
+
+    /// Show `theme` in `part`'s mode and save it as that mode's choice.
+    fn show_theme(&mut self, part: Part, theme: Arc<Theme>) {
+        match part {
+            Part::Desktop => {
+                self.config.desktop_theme = theme.key.clone();
+                self.desktop_theme = theme;
+                self.style_generation += 1;
+            }
+            Part::Controller => {
+                self.config.controller.theme = theme.key.clone();
+                self.controller_theme = theme;
+            }
+        }
         self.save_config();
     }
 

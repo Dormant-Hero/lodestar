@@ -415,6 +415,14 @@ pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str)
     list.iter().filter(|t| t.parts.offered(page.part(), &t.key, in_use)).collect()
 }
 
+/// Use theme `key` in `part`'s mode. "Theme changed" only when it did: a theme that can't be
+/// loaded says so, and the saved choice stays.
+fn use_theme(st: &mut AppState, part: Part, key: &str) {
+    if st.use_theme(part, key) {
+        st.notify("Theme changed");
+    }
+}
+
 /// The theme the page's mode is set to (`AppState::theme_key`).
 pub(super) fn in_use(st: &AppState, page: Page) -> &str {
     st.theme_key(page.part())
@@ -661,11 +669,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                     r.on_hover_text("Use it for the desktop window")
                 };
                 if r.clicked() {
-                    match page {
-                        Page::Desktop => st.set_desktop_theme(&th.key),
-                        Page::Controller => st.set_controller_theme(&th.key),
-                    }
-                    st.notify("Theme changed");
+                    use_theme(st, page.part(), &th.key);
                 }
             });
         });
@@ -944,12 +948,7 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
         }
     });
     if let Some((key, controller)) = use_it {
-        if controller {
-            st.set_controller_theme(&key);
-        } else {
-            st.set_desktop_theme(&key);
-        }
-        st.notify("Theme changed");
+        use_theme(st, if controller { Part::Controller } else { Part::Desktop }, &key);
         close = true;
     }
     if let (Some(opts), Some(Ok(prev))) = (rerun, reports.first())
@@ -1219,5 +1218,41 @@ mod tests {
         assert!(builtin_blurb("Lodestar Ambient", "x", Page::Desktop).contains("art blended behind"));
         assert!(builtin_blurb("Lodestar Ambient", "x", Page::Controller).starts_with("The Lodestar layout"));
         assert_eq!(builtin_blurb("Classic", "", Page::Controller), "Part of Lodestar");
+    }
+
+    /// Use on a theme that can't be loaded (its files are broken) says so, keeps the theme
+    /// shown and the saved choice, and never says "Theme changed"; also when that theme is the
+    /// saved choice, drawn as Lodestar meanwhile.
+    #[test]
+    fn use_on_a_theme_that_cant_be_loaded_keeps_the_saved_choice() {
+        use crate::theme::parts::Part;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        let theme = st.themes.themes_dir().join("mine");
+        crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+        st.themes.refresh();
+        std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+        let told = |st: &crate::app::AppState, text: &str| st.toasts.iter().any(|t| t.text.contains(text));
+
+        super::use_theme(&mut st, Part::Desktop, "Meridian");
+        assert!(told(&st, "Theme changed"));
+        st.toasts.clear();
+        super::use_theme(&mut st, Part::Desktop, "mine");
+        assert_eq!((st.config.desktop_theme.as_str(), st.desktop_theme.key.as_str()), ("Meridian", "Meridian"));
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
+
+        st.toasts.clear();
+        let controller = st.config.controller.theme.clone();
+        super::use_theme(&mut st, Part::Controller, "mine");
+        assert_eq!(st.config.controller.theme, controller, "controller mode keeps its theme too");
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
+
+        // Saved as the choice, drawn as Lodestar: Use leaves the choice as it is.
+        st.config.desktop_theme = "mine".into();
+        st.desktop_theme = st.themes.load("mine");
+        st.toasts.clear();
+        super::use_theme(&mut st, Part::Desktop, "mine");
+        assert_eq!((st.config.desktop_theme.as_str(), st.desktop_theme.key.as_str()), ("mine", "Lodestar"));
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
     }
 }
