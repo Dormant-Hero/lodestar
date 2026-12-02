@@ -1359,6 +1359,45 @@ fn a_valid_config_loses_only_its_keys() {
     assert_eq!(strip_from_text("[romm]\nurl = \"u\"\n", &names).text, "[romm]\nurl = \"u\"\n");
 }
 
+/// A config.toml that is valid TOML but writes a section as an array of tables (`[[romm]]`)
+/// can't be read as settings, so its keys are read line by line and move: the copy loses
+/// them too, from every table of the array.
+#[test]
+fn keys_in_an_array_of_tables_leave_a_valid_configs_copy() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/foo/api_key".into()]).collect();
+    let cases = [
+        ("[[romm]]\nurl = \"u\"\npassword = \"TESTKEY\"\n", "[[romm]]\nurl = \"u\"\n"),
+        (
+            "[desktop]\nui_scale = 1.0\n[[metadata]]\nsteamgriddb_key = \"TESTKEY\"\n[[metadata]]\nsteamgriddb_key = \"TESTKEY\"\n",
+            "[desktop]\nui_scale = 1.0\n[[metadata]]\n[[metadata]]\n",
+        ),
+        ("[[achievements]]\r\nsteam_web_api_key = \"TESTKEY\"\r\n", "[[achievements]]\r\n"),
+        ("[[addons.settings.foo]]\napi_key = \"TESTKEY\"\nregion = 1\n", "[[addons.settings.foo]]\nregion = 1\n"),
+    ];
+    for (text, want) in cases {
+        let s = strip_from_text(text, &names);
+        assert_eq!(s.text, want, "from:\n{text}");
+        assert!(s.left_out.is_none());
+    }
+    // Through a start: the key moves, and neither config.toml nor the copy keeps it.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    crate::test_support::write_file(&file, "[[romm]]\nurl = \"http://r\"\npassword = \"TESTKEY-aot\"\n");
+    st.config = Config::load(&file);
+    assert_eq!(in_config(&st.config), map(&[("romm-password", "TESTKEY-aot")]));
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(keys, map(&[("romm-password", "TESTKEY-aot")]));
+    let bak = file.with_extension("toml.bak");
+    for f in [&file, &bak] {
+        let text = std::fs::read_to_string(f).unwrap();
+        assert!(!text.contains("TESTKEY"), "{}: {text}", f.display());
+    }
+    assert_eq!(std::fs::read_to_string(&bak).unwrap(), "[[romm]]\nurl = \"http://r\"\n");
+}
+
 /// The log says what a broken config's copy left out by name, never with a value.
 #[test]
 fn the_copy_of_a_broken_config_is_said_by_name_only() {

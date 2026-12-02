@@ -640,15 +640,22 @@ fn string_leaves(t: &toml::Table) -> Vec<(Vec<String>, String)> {
     out
 }
 
-/// Remove the value at `path` (keys below `t`); true when it was there.
+/// Remove the value at `path` (keys below `t`), also from every table of an array of tables
+/// on the way (`[[romm]]`, which the line reader reads as `[romm]`); true when it was there.
 fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
-    let Some((last, parents)) = path.split_last() else { return false };
-    let mut at = t;
-    for p in parents {
-        let Some(next) = at.get_mut(*p).and_then(toml::Value::as_table_mut) else { return false };
-        at = next;
+    let Some((first, rest)) = path.split_first() else { return false };
+    if rest.is_empty() {
+        return t.remove(*first).is_some();
     }
-    at.remove(*last).is_some()
+    match t.get_mut(*first) {
+        Some(toml::Value::Table(inner)) => take_path(inner, rest),
+        // Every one of them, not only up to the first that had it.
+        Some(toml::Value::Array(items)) => items
+            .iter_mut()
+            .filter_map(toml::Value::as_table_mut)
+            .fold(false, |took, inner| take_path(inner, rest) | took),
+        _ => false,
+    }
 }
 
 /// config.toml `text` with the secrets `names` taken out, for `config.toml.bak`. Text that is
