@@ -639,7 +639,11 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
             found: found.as_deref(),
         },
         toggled: None,
-        marks: Some(layers::Marks { tables: &tables, editing: layers::Source::of(&d.layer), console }),
+        marks: Some(layers::Marks {
+            layered: layers::Layered::Element(&tables),
+            editing: layers::Source::of(&d.layer),
+            console,
+        }),
         problems,
         flash: d.insp.flash.as_ref(),
         reveal: d.insp.reveal_now(ui.ctx()),

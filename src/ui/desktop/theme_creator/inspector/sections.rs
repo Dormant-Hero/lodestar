@@ -207,7 +207,11 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         drawn: vec![],
         shows: row::Shows { everything: true, all: true, groups: &d.insp.groups, found: found.as_deref() },
         toggled: None,
-        marks: None,
+        marks: Some(layers::Marks {
+            layered: layers::Layered::Section { shown, defaults: base },
+            editing: layers::Source::Base,
+            console: None,
+        }),
         problems: &[],
         flash: d.insp.flash.as_ref(),
         reveal: d.insp.reveal_now(ui.ctx()),
@@ -228,6 +232,24 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
     }
     if let Some(doc) = d.doc.as_mut() {
         apply(doc, &open.at, asked.edits, &mut d.banner);
+        if let Some(key) = asked.reset {
+            take_back(doc, &open.at, &key, &mut d.banner);
+        }
+    }
+}
+
+/// Take the key `key` of the section at `at` out of the theme, so its default shows, as one
+/// undo step.
+fn take_back(doc: &mut Doc, at: &str, key: &str, banner: &mut Option<Banner>) {
+    let full = if at.is_empty() { key.to_string() } else { format!("{at}.{key}") };
+    let mut refused = None;
+    doc.change_key(&full, 0, "Take a setting back", |f| {
+        if let Err(r) = keys::set_section_key(f, &full, None) {
+            refused = Some(r.0);
+        }
+    });
+    if let Some(text) = refused {
+        *banner = Some(Banner { text, error: true });
     }
 }
 

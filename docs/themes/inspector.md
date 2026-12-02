@@ -75,6 +75,8 @@ the Check page's *Show* goes straight to the row.
 With nothing selected, the panel lists the theme's own sections: details, palette, fonts, the desktop window,
 sounds, music, colour schemes and console pictures, each saying how much it sets. Click one to open its rows;
 ◀ goes back. The theme's id, format and the Lodestar it was made with are shown but can't be changed here.
+A row the theme sets says "Set by the theme itself" in its menu, and its reset takes the value out of the file,
+so the default shows again.
 
 The desktop window's settings show on the desktop, once saved, when the theme is the desktop theme (Settings ▸
 Appearance ▸ Desktop theme); the preview shows controller screens only, and the section says which theme the

@@ -278,9 +278,18 @@ pub struct Memory {
     pub paste: Option<(ElPath, u64)>,
 }
 
+/// Where the values the rows show are laid from.
+pub enum Layered<'a> {
+    /// An element, through the layers the preview lays on it.
+    Element(&'a Tables),
+    /// One of the theme's own sections: they have no layers, so a key the theme holds at
+    /// other than its default is set by the theme itself.
+    Section { shown: &'a Table, defaults: &'a Table },
+}
+
 /// What the rows read to mark where their values come from.
 pub struct Marks<'a> {
-    pub tables: &'a Tables,
+    pub layered: Layered<'a>,
     /// The layer being edited.
     pub editing: Source,
     /// The name of the console the preview shows, for a console look's words.
@@ -290,6 +299,17 @@ pub struct Marks<'a> {
 impl Marks<'_> {
     pub fn words(&self, source: &Source) -> String {
         source.words(self.console.as_deref())
+    }
+
+    /// Every layer that sets the key at `path`, with the value it gives (`Tables::sources`).
+    pub fn sources(&self, path: &str) -> Vec<(Source, Value)> {
+        match &self.layered {
+            Layered::Element(tables) => tables.sources(path),
+            Layered::Section { shown, defaults } => value_at(shown, path)
+                .filter(|v| Some(*v) != value_at(defaults, path))
+                .map(|v| vec![(Source::Base, v.clone())])
+                .unwrap_or_default(),
+        }
     }
 }
 

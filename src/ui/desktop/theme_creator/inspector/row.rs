@@ -276,7 +276,7 @@ fn one(
         || p.problems.iter().any(|pr| within(&pr.key))
         || ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(set && (fold.is_some() || four));
     let mut opened = false;
-    let sources = p.marks.as_ref().map(|m| m.tables.sources(key)).unwrap_or_default();
+    let sources = p.marks.as_ref().map(|m| m.sources(key)).unwrap_or_default();
     let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
     let mark = layers::mark(&sources, &editing);
     let reset = match &problem {
@@ -365,7 +365,7 @@ fn one(
         let lit = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         ui.painter().rect_filled(lit, 3.0, crate::ui::widgets::with_alpha(p.pal.accent, 28));
     }
-    if p.reveal == Some(key) {
+    if p.reveal == Some(key) && !p.revealed {
         let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         ui.scroll_to_rect(rect, Some(Align::Center));
         ui.ctx().request_discard("lay the settings out where they were scrolled to before a click");
@@ -488,7 +488,7 @@ fn reset_words(p: &Panel, row: &Row, editing: &Source, reset: &Reset) -> Option<
         ),
         Reset::Default { to } => (
             "Back to the default".to_string(),
-            match to {
+            match to.as_ref().filter(|v| v.as_str() != Some("")) {
                 Some(v) => format!("Sets {} back to {}", row.label, value(v)),
                 None => format!("Takes {} out", row.label),
             },

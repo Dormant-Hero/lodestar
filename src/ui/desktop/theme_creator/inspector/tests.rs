@@ -886,3 +886,90 @@ fn every_group_opened_at_the_foot_of_the_settings_shows_its_rows() {
     }
     assert!(n >= KINDS.len() * 2, "{n} groups");
 }
+
+/// A theme that sets a row of each of its own sections.
+const SETS_ITS_OWN: &str = r##"
+[theme]
+name = "Probe"
+author = "Tester"
+
+[palette]
+accent = "#4c8dff"
+
+[fonts]
+regular = "fonts/probe.ttf"
+
+[desktop.frame.inset]
+corner_radius = 16.0
+
+[desktop.controls.button]
+height = 30.0
+
+[sounds]
+scroll = "probe.wav"
+
+[color_schemes.night]
+label = "Nightly"
+
+[collection_art.snes]
+card = "art/probe.png"
+"##;
+
+/// The theme's own section `section` open at its row `key` (labelled `label`), and the label
+/// clicked: the creator, its frames and what its menu shows.
+fn own_row_menu(section: &str, key: &str, label: &str) -> (CreatorDlg, Frames, Vec<(String, egui::Pos2)>) {
+    let mut frames = Frames::new();
+    let mut d = creator(SETS_ITS_OWN, Layer::Base);
+    d.sel = None;
+    d.insp.section = Some(section.to_string());
+    d.insp.reveal = Some(format!("{section}.{key}"));
+    let texts = (0..3).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    // The last: a section's heading may be its one row's label too.
+    let at = texts.iter().rfind(|(t, _)| t == label).unwrap_or_else(|| panic!("{section}: {label}\n{texts:?}")).1;
+    for events in click_at(at + egui::vec2(4.0, 4.0)) {
+        frames.frame(&mut d, events);
+    }
+    let menu = frames.frame(&mut d, vec![]);
+    (d, frames, menu)
+}
+
+#[test]
+fn a_setting_the_theme_sets_in_its_own_sections_says_so_and_goes_back_to_the_default() {
+    let set = [
+        ("theme", "author", "Author", "Tester"),
+        ("palette", "accent", "Accent", "#4c8dff"),
+        ("fonts", "regular", "Regular", "fonts/probe.ttf"),
+        ("desktop", "frame.inset.corner_radius", "Window corners", "corner_radius"),
+        ("desktop.controls.button", "height", "Height", "height"),
+        ("sounds", "sounds", "Sounds", "probe.wav"),
+        ("color_schemes.night", "label", "Name", "Nightly"),
+        ("collection_art.snes", "card", "Card", "art/probe.png"),
+    ];
+    for (section, key, label, written) in set {
+        let (mut d, mut frames, menu) = own_row_menu(section, key, label);
+        let says = |text: &str| menu.iter().any(|(t, _)| t == text);
+        assert!(says("Set by the theme itself."), "{section} {label}: who sets it\n{menu:?}");
+        let saved = || d.doc.as_ref().and_then(|doc| doc.file.to_theme_toml(None).ok()).expect("saves");
+        assert!(saved().contains(written), "{section} {label}");
+        for events in click_at(painted(&menu, "Back to the default", None)) {
+            frames.frame(&mut d, events);
+        }
+        let saved = d.doc.as_ref().and_then(|doc| doc.file.to_theme_toml(None).ok()).expect("saves");
+        assert!(!saved.contains(written), "{section} {label}: taken back\n{saved}");
+    }
+    let unset = [
+        ("theme", "version", "Version"),
+        ("palette", "danger", "Danger"),
+        ("fonts", "bold", "Bold"),
+        ("desktop", "background_image_below_bar", "Art below bar"),
+        ("desktop.controls.button", "marker", "Marker"),
+        ("music", "music", "Music"),
+        ("collection_art.snes", "device", "Device"),
+    ];
+    for (section, key, label) in unset {
+        let (_, _, menu) = own_row_menu(section, key, label);
+        let says = |text: &str| menu.iter().any(|(t, _)| t == text);
+        assert!(says("Nothing sets it: the default shows."), "{section} {label}\n{menu:?}");
+        assert!(!says("Back to the default"), "{section} {label}: nothing to take back");
+    }
+}
