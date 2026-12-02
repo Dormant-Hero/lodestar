@@ -920,19 +920,59 @@ pub fn element_toml(e: &Element) -> String {
 
 /// The element's own lines at the start of `body`. When the writer writes the blank theme's
 /// every section, its other sections follow the element; the first is a header line that
-/// isn't the element's and ends a text that reads as TOML (a line inside a string of several
-/// lines leaves the text before it unfinished).
+/// isn't the element's and isn't inside a string of several lines.
 fn own_part(body: &str) -> &str {
+    let mut open = None;
     let mut end = 0;
     for line in body.split_inclusive('\n') {
         let header =
             line.starts_with('[') && !line.starts_with("[[games.elements.") && !line.starts_with("[games.elements.");
-        if header && body[..end].parse::<toml::Table>().is_ok() {
+        if header && open.is_none() {
             return &body[..end];
         }
+        open = still_open(line.as_bytes(), open);
         end += line.len();
     }
     body
+}
+
+/// The quote (`"` or `'`) of the string of several lines left open at the end of the TOML
+/// line `b`, given the one open at its start.
+fn still_open(b: &[u8], mut open: Option<u8>) -> Option<u8> {
+    let three = |i: usize, q: u8| b[i..].starts_with(&[q; 3]);
+    let mut i = 0;
+    while i < b.len() {
+        match open {
+            Some(q) if three(i, q) => {
+                // Up to two more quotes end the string's own text.
+                i += 3 + b[i + 3..].iter().take_while(|&&c| c == q).take(2).count();
+                open = None;
+            }
+            Some(b'"') if b[i] == b'\\' => i += 2,
+            Some(_) => i += 1,
+            None => match b[i] {
+                b'#' => break,
+                q @ (b'"' | b'\'') if three(i, q) => (open, i) = (Some(q), i + 3),
+                q @ (b'"' | b'\'') => i += 1 + closing(&b[i + 1..], q),
+                _ => i += 1,
+            },
+        }
+    }
+    open
+}
+
+/// Where a string of one line that `quote` opened ends in `b`, its closing quote counted: a
+/// backslash takes the next byte with it in a `"` string.
+fn closing(b: &[u8], quote: u8) -> usize {
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            c if c == quote => return i + 1,
+            b'\\' if quote == b'"' => i += 2,
+            _ => i += 1,
+        }
+    }
+    b.len()
 }
 
 /// Parse what `element_toml` wrote (or the user typed).

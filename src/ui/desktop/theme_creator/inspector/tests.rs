@@ -345,6 +345,48 @@ fn every_element_of_the_built_ins_copied_as_toml_pastes_back_the_same() {
 }
 
 #[test]
+fn the_element_ends_at_the_first_header_outside_a_string() {
+    let after = "[palette]\naccent = \"#000000\"\n";
+    for own in [
+        r#"type = "text"
+text = """
+[theme]
+\"""
+[x]""""
+"#,
+        r#"type = "text"
+text = '''
+[theme]
+'''
+"#,
+        r#"type = "text"
+text = '"""'
+note = "\"'''" # """
+"#,
+        r#"type = "text"
+text = "€"
+
+[[games.elements.children]]
+type = "rect"
+"#,
+    ] {
+        assert_eq!(own_part(&format!("{own}{after}")), own);
+    }
+}
+
+#[test]
+fn an_element_of_many_header_lines_in_its_strings_is_copied_at_once() {
+    let lines: String = (0..20_000).map(|i| format!("[x{i}]\n")).collect();
+    let notes: String = (0..4).map(|n| format!("note{n} = \"\"\"\n{lines}\"\"\"\n")).collect();
+    let e = parse_element(&format!("type = \"text\"\ntext = \"y\"\n{notes}")).expect("a text");
+    let start = std::time::Instant::now();
+    let text = element_toml(&e);
+    assert!(text.len() > 250_000, "{} bytes", text.len());
+    assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+    assert_eq!(parse_element(&text), Ok(e));
+}
+
+#[test]
 fn the_toml_copied_is_the_element_as_the_layer_shows_it() {
     let d = creator(LAYERED, Layer::Aspect("4:3".into()));
     let doc = d.doc.as_ref().expect("a theme");
