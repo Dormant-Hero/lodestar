@@ -114,28 +114,35 @@ fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     let query = search::Query::new(&d.insp.search);
     for row in fields::rows_for_file().iter().filter(|r| LISTED.contains(&r.path)) {
         let Some(open) = open_at(row.path) else { continue };
-        let table = table_at(&file, &open.at);
-        let words = match (&query, table) {
-            (Some(q), Some(t)) => match search::in_section(q, open.rows, t).len() {
-                0 => continue,
-                n => format!("{n} found"),
-            },
-            (_, t) => {
-                let base = table_at(defaults(), &open.at);
-                let set = open
-                    .rows
-                    .iter()
-                    .filter(|r| t.and_then(|t| t.get(r.path)) != base.and_then(|b| b.get(r.path)))
-                    .count();
-                format!("{set} set")
-            }
-        };
+        let Some(words) = summary(&file, query.as_ref(), &open) else { continue };
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(format!("▸ {}", row.label)).small()).on_hover_text(row.help).clicked() {
                 d.insp.section = Some(row.path.to_string());
             }
             ui.label(RichText::new(words).size(11.0).color(pal.dim));
         });
+    }
+}
+
+/// How much of the section `open` the theme sets, or how much of it `query` finds: None when
+/// a search finds nothing there. A row is set as its own line says it is: the file holds a
+/// value for it, and not the one it would have anyway.
+fn summary(file: &Table, query: Option<&search::Query>, open: &Open) -> Option<String> {
+    let table = table_at(file, &open.at);
+    match (query, table) {
+        (Some(q), Some(t)) => match search::in_section(q, open.rows, t).len() {
+            0 => None,
+            n => Some(format!("{n} found")),
+        },
+        (_, t) => {
+            let base = table_at(defaults(), &open.at);
+            let set = open
+                .rows
+                .iter()
+                .filter(|r| t.and_then(|t| t.get(r.path)).is_some_and(|v| Some(v) != base.and_then(|b| b.get(r.path))))
+                .count();
+            Some(format!("{set} set"))
+        }
     }
 }
 

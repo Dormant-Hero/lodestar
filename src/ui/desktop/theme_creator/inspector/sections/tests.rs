@@ -300,3 +300,18 @@ fn an_empty_list_of_the_desktop_window_says_what_it_takes() {
         assert_eq!(after, Some("none: a TOML list, [ … ]"), "{label}");
     }
 }
+
+#[test]
+fn the_list_counts_only_what_the_theme_sets_in_the_desktop_window() {
+    let count = |doc: &Doc| {
+        let open = open_at("desktop").expect("the desktop window");
+        summary(&table_of(&doc.file), None, &open).expect("a count")
+    };
+    let built_ins = super::super::controls::tests::built_ins();
+    let built_in = |name: &str| &built_ins.iter().find(|(n, _)| n == name).expect("a built-in").1;
+    assert_eq!(count(built_in("lodestar.toml")), "0 set");
+    assert_eq!(count(built_in("lodestar-ambient.toml")), "3 set");
+    let one = Doc::new("t".into(), "/nonexistent/sections".into(), "[desktop.controls.button]\nheight = 30\n")
+        .expect("a theme");
+    assert_eq!(count(&one), "1 set");
+}
