@@ -341,7 +341,9 @@ fn one(
             });
         }
     });
-    if p.shows.found.is_some_and(|f| f.iter().any(|f| f.path == key && f.shows_key && f.dim.is_none())) {
+    // The found row itself: Window corners and Frame ▸ Inset ▸ Corners are one key on two rows.
+    let found = |f: &&Found| f.path == key && f.label == row.label && f.dim.is_none();
+    if p.shows.found.is_some_and(|f| f.iter().filter(found).any(|f| f.shows_key)) {
         ui.horizontal(|ui| {
             ui.add_space(MARK + INDENT * depth as f32);
             ui.label(RichText::new(key).monospace().size(10.5).color(p.pal.dim));

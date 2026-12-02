@@ -973,3 +973,22 @@ fn a_setting_the_theme_sets_in_its_own_sections_says_so_and_goes_back_to_the_def
         assert!(!says("Back to the default"), "{section} {label}: nothing to take back");
     }
 }
+
+#[test]
+fn a_found_key_line_shows_only_under_the_row_it_was_found_on() {
+    let mut frames = Frames::new();
+    let mut d = creator(SETS_ITS_OWN, Layer::Base);
+    d.sel = None;
+    d.insp.section = Some("desktop".into());
+    d.insp.search = "window corners".into();
+    let key = "frame.inset.corner_radius";
+    let below = |texts: &[(String, egui::Pos2)], label: &str| {
+        let y = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("{label}\n{texts:?}")).1.y;
+        texts.iter().any(|(t, at)| t == key && at.y > y && at.y < y + 30.0)
+    };
+    let top = (0..3).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    assert!(!below(&top, "Window corners"), "its label says why it was found\n{top:?}");
+    frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 200.0), -400.0));
+    let foot = frames.frame(&mut d, vec![]);
+    assert!(below(&foot, "Corners"), "Frame ▸ Inset ▸ Corners says its key\n{foot:?}");
+}
