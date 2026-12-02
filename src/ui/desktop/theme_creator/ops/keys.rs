@@ -8,7 +8,7 @@ use super::super::panel::view_mut;
 use super::super::validate::view_name;
 use super::{ElPath, Layer, edit_in_layer, get, get_mut, scope_list, tables_mut};
 use crate::theme::limits::Unit;
-use crate::theme::{Element, ThemeFile, ViewKind, ident};
+use crate::theme::{Element, FORMAT, ThemeFile, ViewKind, ident};
 use toml::{Table, Value};
 
 /// Why a key wasn't set, in a sentence for the author.
@@ -122,8 +122,14 @@ pub fn set_section_key(file: &mut ThemeFile, key: &str, value: Option<Value>) ->
     let unit = if key.starts_with("desktop.") { Unit::Points } else { Unit::Screen };
     let value = value.map(|v| held(row, v, unit));
     let Ok(Value::Table(mut t)) = Value::try_from(&*file) else { return Err(no_such_setting()) };
+    // `format` isn't serialised, and a table without it reads as an older file's: the
+    // upgrader would rewrite keys the author set.
+    if let Some(Value::Table(theme)) = t.get_mut("theme") {
+        theme.insert("format".into(), Value::Integer(file.theme.format.max(FORMAT).into()));
+    }
     put(&mut t, &rows, key, value);
-    let (read, _) = ThemeFile::read_held(&t).map_err(|e| Refused(format!("That can't be read: {e:#}")))?;
+    let (mut read, _) = ThemeFile::read_held(&t).map_err(|e| Refused(format!("That can't be read: {e:#}")))?;
+    read.theme.format = file.theme.format;
     *file = read;
     Ok(())
 }

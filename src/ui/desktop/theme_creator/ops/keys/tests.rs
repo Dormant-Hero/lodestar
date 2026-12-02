@@ -1,6 +1,7 @@
 use super::super::super::doc::Doc;
 use super::super::Nest;
 use super::*;
+use crate::theme::Color;
 
 const THEME: &str = r##"
 [palette]
@@ -228,4 +229,104 @@ fn a_section_key_is_set_alone_and_undone_to_the_same_bytes() {
     assert_eq!(doc.text().expect("text"), before);
     doc.change("Id", |f| out = set_section_key(f, "theme.id", Some(Value::String("x".into()))));
     assert!(out.is_err(), "Lodestar writes the theme's id");
+}
+
+/// A theme of the current format holding keys an older format spelt the same way, which the
+/// upgrader would rewrite if it ran.
+const CURRENT: &str = r##"
+[theme]
+format = 3
+name = "Current"
+version = "1.2"
+
+[[games.elements]]
+type = "textlist"
+id = "list"
+margin = 10
+item_padding = 4
+
+[[games.elements]]
+type = "badges"
+id = "badges"
+margin = 3
+badge_gap = 7
+
+[[games.elements]]
+type = "text"
+name = "Title"
+text = "{game.name}"
+
+[[games.elements]]
+type = "image"
+id = "art"
+path = "art.png"
+fade_ms = 100
+fade = 2.0
+
+[[games.elements]]
+type = "rect"
+id = "panel"
+radius = 9
+corner_radius = 2
+"##;
+
+/// `key` set to `value` through `set_section_key` and through the model's own field (`direct`)
+/// give the same saved text.
+fn section_edit_matches(text: &str, key: &str, value: Value, direct: impl FnOnce(&mut ThemeFile)) -> bool {
+    let mut through = doc(text);
+    let mut out = Ok(());
+    through.change_key(key, 1, "Edit", |f| out = set_section_key(f, key, Some(value)));
+    assert_eq!(out, Ok(()));
+    let mut field = doc(text);
+    field.change("Edit", direct);
+    through.text().expect("text") == field.text().expect("text")
+}
+
+#[test]
+fn a_section_key_leaves_the_rest_of_a_current_theme_as_it_was() {
+    let red = Color::parse("#ff0000").expect("a colour");
+    assert!(section_edit_matches(CURRENT, "palette.accent", Value::String("#ff0000".into()), |f| {
+        f.palette.accent = red
+    }));
+    assert!(section_edit_matches(CURRENT, "desktop.window_radius", float(12.0), |f| {
+        f.desktop.window_radius = Some(12.0)
+    }));
+}
+
+#[test]
+fn a_section_key_leaves_the_rest_of_every_built_in_as_it_was() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
+    let mut files: Vec<_> = std::fs::read_dir(dir).expect("the built-in themes").flatten().map(|f| f.path()).collect();
+    files.sort();
+    let mut wrong = vec![];
+    for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "toml")) {
+        let text = std::fs::read_to_string(f).expect("a theme");
+        if !section_edit_matches(&text, "desktop.window_radius", float(12.0), |f| f.desktop.window_radius = Some(12.0))
+        {
+            wrong.push(f.display().to_string());
+        }
+    }
+    assert_eq!(files.len(), 10);
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The imported themes live outside the repository (`LODESTAR_IMPORTS`), so this runs only
+/// when asked for.
+#[test]
+#[ignore = "needs the imported themes: LODESTAR_IMPORTS=<folder> cargo test --release -- --ignored"]
+fn a_section_key_leaves_the_rest_of_every_import_as_it_was() {
+    let dir = std::env::var("LODESTAR_IMPORTS").expect("LODESTAR_IMPORTS names the imported themes' folder");
+    let mut folders: Vec<_> =
+        std::fs::read_dir(dir).expect("a folder").flatten().map(|f| f.path()).filter(|f| f.is_dir()).collect();
+    folders.sort();
+    let mut wrong = vec![];
+    for f in &folders {
+        let text = std::fs::read_to_string(f.join("theme.toml")).expect("a theme");
+        if !section_edit_matches(&text, "desktop.window_radius", float(12.0), |f| f.desktop.window_radius = Some(12.0))
+        {
+            wrong.push(f.display().to_string());
+        }
+    }
+    assert_eq!(folders.len(), 84);
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
