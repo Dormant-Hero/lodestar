@@ -85,7 +85,8 @@ fn set_kept(
 pub fn put_in(e: &mut Element, key: &str, value: Option<Value>) {
     let rows = fields::rows_for_kind(e.kind());
     if let Ok(mut t) = e.to_table() {
-        put(&mut t, &rows, key, value);
+        // A value in the way is one the element couldn't read: its row says so.
+        let _ = put(&mut t, &rows, key, value);
         *e = Element::from_table(t);
     }
 }
@@ -127,11 +128,32 @@ pub fn set_section_key(file: &mut ThemeFile, key: &str, value: Option<Value>) ->
     if let Some(Value::Table(theme)) = t.get_mut("theme") {
         theme.insert("format".into(), Value::Integer(file.theme.format.max(FORMAT).into()));
     }
-    put(&mut t, &rows, key, value);
+    if let Err(at) = put(&mut t, &rows, key, value) {
+        // The row the panel draws the key on: a section's own row for it (Window corners)
+        // before the one in the tables it lies in.
+        let own = rows.iter().find_map(|r| {
+            let rest = key.strip_prefix(r.path)?.strip_prefix('.')?;
+            r.widget.table()?.iter().find(|s| s.path == rest)
+        });
+        return Err(in_the_way(own.unwrap_or(row).label, &at, value_at(&t, &at)));
+    }
     let (mut read, _) = ThemeFile::read_held(&t).map_err(|e| Refused(format!("That can't be read: {e:#}")))?;
     read.theme.format = file.theme.format;
     *file = read;
     Ok(())
+}
+
+/// Why the row labelled `label` can't be set: the value at `at` (`desktop.frame.inset`),
+/// `raw`, isn't a table, so nothing can be put in it.
+fn in_the_way(label: &str, at: &str, raw: Option<&Value>) -> Refused {
+    let (table, key) = at.rsplit_once('.').unwrap_or(("", at));
+    let place = if table.is_empty() { String::new() } else { format!(" in [{table}]") };
+    let raw = raw.map_or_else(String::new, |v| format!(" holds {v}, which"));
+    Refused(format!(
+        "{} can't be set: “{key}”{place}{raw} isn't a table, so nothing can go in it. Fix it or take it out on \
+         the Theme file page.",
+        label
+    ))
 }
 
 /// How the notes of a theme name the key at `key` of the element `p` of view `view`
@@ -195,18 +217,20 @@ fn value_at<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
     Some(v)
 }
 
-/// Put `value` at the dotted key path `key` of `t`, whose keys `rows` describe.
-fn put(t: &mut Table, rows: &[&'static Row], key: &str, value: Option<Value>) {
+/// Put `value` at the dotted key path `key` of `t`, whose keys `rows` describe. Fails with
+/// the path of the value in the way when one on the way to `key` isn't a table (a value the
+/// file holds that couldn't be read): nothing is put then.
+fn put(t: &mut Table, rows: &[&'static Row], key: &str, value: Option<Value>) -> Result<(), String> {
     let Some((head, rest)) = key.split_once('.') else {
         match value {
             Some(v) => t.insert(key.to_string(), v),
             None => t.remove(key),
         };
-        return;
+        return Ok(());
     };
-    let Some(row) = rows.iter().find(|r| r.path == head) else { return };
+    let Some(row) = rows.iter().find(|r| r.path == head) else { return Ok(()) };
     if let Some(i) = row.widget.side(rest) {
-        let Some(v) = value else { return };
+        let Some(v) = value else { return Ok(()) };
         let mut four = match t.remove(head) {
             Some(Value::Array(a)) if a.len() == 4 => a,
             Some(one) => vec![one; 4],
@@ -214,40 +238,48 @@ fn put(t: &mut Table, rows: &[&'static Row], key: &str, value: Option<Value>) {
         };
         four[i] = v;
         t.insert(head.to_string(), Value::Array(four));
-        return;
+        return Ok(());
     }
     if !t.contains_key(head) {
         if value.is_none() {
-            return;
+            return Ok(());
         }
         t.insert(head.to_string(), Value::Table(Table::new()));
     }
-    let Some(slot) = t.get_mut(head) else { return };
+    let Some(slot) = t.get_mut(head) else { return Ok(()) };
     if !slot.is_table() {
         match row.widget.long_form(slot) {
             Some(long) => *slot = long,
-            None => return,
+            // Nothing to take out of it, and nothing can be put in it.
+            None if value.is_none() => return Ok(()),
+            None => return Err(head.to_string()),
         }
     }
-    let Some(inner) = slot.as_table_mut() else { return };
+    let Some(inner) = slot.as_table_mut() else { return Ok(()) };
+    let within = |path: String| format!("{head}.{path}");
     match (row.widget, rest.split_once('.')) {
         (Widget::Map(_), None) => {
             match value {
                 Some(v) => inner.insert(rest.to_string(), v),
                 None => inner.remove(rest),
             };
+            Ok(())
         }
         (Widget::Map(entry), Some((name, rest))) => {
-            let Some(sub) = entry.table() else { return };
-            if let Some(entry) = inner.entry(name).or_insert_with(|| Value::Table(Table::new())).as_table_mut() {
-                put(entry, &sub.iter().collect::<Vec<_>>(), rest, value);
+            let Some(sub) = entry.table() else { return Ok(()) };
+            let slot = inner.entry(name).or_insert_with(|| Value::Table(Table::new()));
+            match slot.as_table_mut() {
+                Some(entry) => {
+                    put(entry, &sub.iter().collect::<Vec<_>>(), rest, value).map_err(|p| within(format!("{name}.{p}")))
+                }
+                None if value.is_none() => Ok(()),
+                None => Err(within(name.to_string())),
             }
         }
-        (w, _) => {
-            if let Some(sub) = w.table() {
-                put(inner, &sub.iter().collect::<Vec<_>>(), rest, value);
-            }
-        }
+        (w, _) => match w.table() {
+            Some(sub) => put(inner, &sub.iter().collect::<Vec<_>>(), rest, value).map_err(within),
+            None => Ok(()),
+        },
     }
 }
 

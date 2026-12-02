@@ -330,3 +330,22 @@ fn a_section_key_leaves_the_rest_of_every_import_as_it_was() {
     assert_eq!(folders.len(), 84);
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+#[test]
+fn a_setting_inside_a_value_that_isnt_a_table_says_why_it_cant_be_set_and_changes_nothing() {
+    let cases = [
+        ("[desktop]\nframe = 5\n", "“frame” in [desktop] holds 5"),
+        ("[desktop.frame]\ninset = \"x\"\n", "“inset” in [desktop.frame] holds \"x\""),
+    ];
+    for (text, why) in cases {
+        let doc = Doc::new("t".into(), "/nonexistent/keys".into(), text).expect("a theme");
+        let mut file = doc.file.clone();
+        let out = set_section_key(&mut file, "desktop.frame.inset.corner_radius", Some(Value::Float(16.0)));
+        let said = out.expect_err("refused").0;
+        assert!(said.starts_with("Window corners can't be set: ") && said.contains(why), "{said}");
+        assert!(said.contains("Theme file page"), "where to fix it: {said}");
+        assert_eq!(file, doc.file, "nothing changed");
+        let out = set_section_key(&mut file, "desktop.frame.inset.corner_radius", None);
+        assert!(out.is_ok() && file == doc.file, "nothing to take out: {text}");
+    }
+}
