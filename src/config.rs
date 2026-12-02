@@ -841,7 +841,7 @@ impl Config {
             // Without the secrets: the copy stays when they have moved out of config.toml.
             let names: Vec<String> = crate::secrets::KNOWN.iter().map(|k| k.name.to_string()).collect();
             let kept = crate::secrets::strip_from_text(&text, &names);
-            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes()) {
+            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.text.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
         }

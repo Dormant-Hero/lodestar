@@ -333,7 +333,7 @@ fn scrub_backup(config: &Path, names: &[String]) {
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
     let text = String::from_utf8_lossy(&bytes);
-    let kept = secrets::strip_from_text(&text, names);
+    let kept = secrets::strip_from_text(&text, names).text;
     if kept != text
         && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes())
     {

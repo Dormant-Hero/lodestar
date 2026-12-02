@@ -140,68 +140,6 @@ fn the_backup_of_a_broken_config_has_no_keys() {
     assert_eq!(mode(&bak), 0o600);
 }
 
-#[test]
-fn keys_are_stripped_from_any_shape_of_config_text() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    // Not valid TOML at all: line by line, under its section.
-    let broken = "[achievements]\nsteam_web_api_key = \"TESTKEY1\"\nshow = \nother = [\n[metadata]\n  steamgriddb_key=\"TESTKEY2\"\n# steamgriddb_key = \"comment\"\n";
-    let out = strip_from_text(broken, &names);
-    assert!(!out.contains("TESTKEY"), "{out}");
-    assert!(out.contains("show =") && out.contains("# steamgriddb_key"), "{out}");
-    // The same name in another section is someone else's.
-    let other = "[desktop]\ntoken = \"keep\"\n[romm]\ntoken = \"TESTKEY3\"\n";
-    assert_eq!(strip_from_text(other, &names), "[desktop]\ntoken = \"keep\"\n[romm]\n");
-    // Dotted keys and an inline table.
-    let dotted = "achievements.ra_api_key = \"TESTKEY4\"\nromm = { url = \"u\", password = \"TESTKEY5\" }\n";
-    let out = strip_from_text(dotted, &names);
-    assert!(!out.contains("TESTKEY") && out.contains("url"), "{out}");
-    // Add-on secrets by their names.
-    let addon = "[addons.settings.foo]\ntoken = \"TESTKEY6\"\nregion = \"eu\"\n";
-    assert_eq!(strip_from_text(addon, &["addon/foo/token".into()]), "[addons.settings.foo]\nregion = \"eu\"\n");
-    // An add-on id with dots is one quoted part, in a header or a dotted key.
-    let names = ["addon/com.example.meta/token".to_string()];
-    let quoted = "x = = 1\n[addons.settings.\"com.example.meta\"] # mine\ntoken = \"TESTKEY7\"\nregion = \"eu\"\n";
-    assert_eq!(
-        strip_from_text(quoted, &names),
-        "x = = 1\n[addons.settings.\"com.example.meta\"] # mine\nregion = \"eu\"\n"
-    );
-    let dotted = "x = = 1\n[addons]\nsettings.'com.example.meta'.token = \"TESTKEY8\"\n";
-    assert_eq!(strip_from_text(dotted, &names), "x = = 1\n[addons]\n");
-    // A dot or `=` inside quotes in some other key is part of its name.
-    let other = "x = = 1\n[romm]\n\"a.b=c\" = \"keep\"\n";
-    assert_eq!(strip_from_text(other, &["romm-token".into()]), other);
-}
-
-/// A hand-written inline table in a config.toml that isn't valid TOML (check-4's probe): the
-/// copy keeps the line without its secret fields, and the rest of the text as it was.
-#[test]
-fn inline_tables_in_a_broken_config_lose_their_keys() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/foo/token".into()]).collect();
-    let broken = "ui_scale = = 2\n\
-                  romm = { url = \"u\", password = \"TESTKEY1\" } # mine\n\
-                  achievements = { show = true, steam_web_api_key = \"TESTKEY2\" }\n\
-                  metadata = {steamgriddb_key = \"TESTKEY3\"}\n\
-                  addons.settings.foo = { token = \"TESTKEY4\", region = \"eu\" }\n\
-                  romm = { token = \"TESTKEY6\"\n\
-                  [addons]\n\
-                  settings = { foo = { token = \"TESTKEY5\" }, bar = { token = \"keep\" } }\n\
-                  other = { a = 1 }\n";
-    let out = strip_from_text(broken, &names);
-    assert!(!out.contains("TESTKEY"), "{out}");
-    assert_eq!(
-        out,
-        "ui_scale = = 2\n\
-         romm = { url = \"u\" }\n\
-         achievements = { show = true }\n\
-         metadata = {}\n\
-         addons.settings.foo = { region = \"eu\" }\n\
-         romm = {\n\
-         [addons]\n\
-         settings = { bar = { token = \"keep\" }, foo = {} }\n\
-         other = { a = 1 }\n"
-    );
-}
-
 /// The same config through a start: the keys in its inline tables move into the keys file, and
 /// neither config.toml nor its copy keeps them.
 #[test]
@@ -230,324 +168,8 @@ fn keys_in_inline_tables_of_a_broken_config_move_and_leave_no_copy() {
     );
     let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
     assert!(!bak.contains("TESTKEY"), "{bak}");
-    assert!(bak.contains("ui_scale = = 2") && bak.contains("romm = { url = \"u\" }"), "{bak}");
+    assert_eq!(bak, "ui_scale = = 2\n");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
-}
-
-/// Values over several lines in a config.toml that isn't valid TOML: an inline table over
-/// several lines (TOML 1.1) and multi-line strings. The copy keeps none of the keys, and the
-/// rest of the text as it was.
-#[test]
-fn keys_over_several_lines_in_a_broken_config_are_taken_out() {
-    let names: Vec<String> =
-        KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/com.example.meta/api_key".into()]).collect();
-    let cases = [
-        // An inline table over several lines.
-        (
-            "ui_scale = = 2\nromm = {\n  url = \"u\",\n  password = \"TESTKEY1\",\n}\nshow = 1\n",
-            "ui_scale = = 2\nromm = {\n  url = \"u\",\n}\nshow = 1\n",
-        ),
-        // Fields on its first line too, and the closing brace on the line of a key.
-        (
-            "ui_scale = = 2\nromm = { url = \"u\", token = \"TESTKEY2\",\n  password = \"TESTKEY3\" }\nx = 1\n",
-            "ui_scale = = 2\nromm = { url = \"u\",\n}\nx = 1\n",
-        ),
-        // Tables inside it, and an add-on id with dots.
-        (
-            "x = = 1\naddons = {\n  settings = {\n    \"com.example.meta\" = { api_key = \"TESTKEY4\", region = \"eu\" },\n  },\n}\n",
-            "x = = 1\naddons = {\n  settings = {\n    \"com.example.meta\" = { region = \"eu\" },\n  },\n}\n",
-        ),
-        // A multi-line basic string, and a literal one, under their sections.
-        ("x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY5\"\"\"\nurl = \"u\"\n", "x = = 1\n[romm]\nurl = \"u\"\n"),
-        (
-            "x = = 1\n[metadata]\nsteamgriddb_key = '''\nTESTKEY6\n'''\nsteam_store = true\n",
-            "x = = 1\n[metadata]\nsteam_store = true\n",
-        ),
-        // A multi-line string inside an inline table over several lines.
-        (
-            "x = = 1\nachievements = {\n  ra_api_key = \"\"\"TESTKEY7\n  \"\"\",\n  show = true,\n}\n",
-            "x = = 1\nachievements = {\n  show = true,\n}\n",
-        ),
-        // A table above that was never closed: the key still counts under its section.
-        ("x = = 1\nother = {\n  a = 1,\nromm.password = \"TESTKEY8\"\n", "x = = 1\nother = {\n  a = 1,\n"),
-        // A multi-line string that never closes, before a key: what follows is read as lines.
-        (
-            "x = = 1\n[romm]\nurl = \"\"\"\nu\n[achievements]\nsteam_web_api_key = \"TESTKEY9\"\nshow = true\n",
-            "x = = 1\n[romm]\nurl = \"\"\"\nu\n[achievements]\nshow = true\n",
-        ),
-        // Text in a string that only looks like a key is left as it is.
-        (
-            "x = = 1\n[romm]\nurl = \"\"\"\npassword = \"keep\"\n\"\"\"\n",
-            "x = = 1\n[romm]\nurl = \"\"\"\npassword = \"keep\"\n\"\"\"\n",
-        ),
-    ];
-    for (text, want) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-    }
-}
-
-/// A key whose value over several lines can't be read is left out of the copy with the whole
-/// entry it is in, and the log says which (never the value).
-#[test]
-fn a_key_that_cannot_be_read_is_left_out_of_the_copy_and_said() {
-    secrets_log();
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    let cases = [
-        // A multi-line string that never closes: nothing after it can be told from the key.
-        (
-            "x = = 1\n[romm]\nurl = \"u\"\npassword = \"\"\"\nTESTKEY-never-closed\n[desktop]\nshow = 1\n",
-            "x = = 1\n[romm]\nurl = \"u\"\n",
-            "romm-password",
-        ),
-        // A broken line in an inline table over several lines.
-        (
-            "x = = 1\nachievements = {\n  ra_api_key = \"TESTKEY-broken\" x,\n  show = true,\n}\n",
-            "x = = 1\nachievements = {\n  show = true,\n}\n",
-            "retroachievements-api-key",
-        ),
-        // Two settings on a line of one, which can't be read.
-        (
-            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-broken\" x,\n}\n",
-            "x = = 1\nromm = {\n}\n",
-            "romm-password",
-        ),
-        // The first line of one that can't be read, naming a key.
-        (
-            "x = = 1\nmetadata = { steamgriddb_key = \"TESTKEY-first\" x,\n  steam_store = true,\n}\n",
-            "x = = 1\n  steam_store = true,\n}\n",
-            "steamgriddb-key",
-        ),
-    ];
-    for (text, want, name) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        // Loading it says the key can't move.
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        assert!(in_config(&c).is_empty(), "{name}");
-        let lines = secrets_log().lock().clone();
-        let left_out = format!("left {name} out of the copy of config.toml: its value couldn't be read");
-        assert!(lines.contains(&left_out), "{lines:?}");
-        let lost = format!("couldn't read {name} in config.toml, so it can't move: type it again in Settings");
-        assert!(lines.contains(&lost), "{lines:?}");
-    }
-    let lines = secrets_log().lock().clone();
-    assert!(lines.iter().all(|l| !l.contains("TESTKEY-never-closed") && !l.contains("TESTKEY-broken")), "{lines:?}");
-    assert!(lines.iter().all(|l| !l.contains("TESTKEY-first")), "{lines:?}");
-}
-
-/// A secret's line with a slip where its `=` should be (`password: "…"`, `password "…"`) isn't
-/// TOML, so its value isn't read: the line is left out of the copy, and the log says which key
-/// to type again (never the value). Other settings' lines like it are kept.
-#[test]
-fn a_keys_line_without_its_equals_sign_is_left_out_of_the_copy_and_said() {
-    secrets_log();
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    let cases = [
-        ("[romm]\npassword: \"TESTKEY-slip\"\nurl: \"u\"\n", "[romm]\nurl: \"u\"\n", "romm-password"),
-        ("[romm]\nurl = \"u\"\npassword \"TESTKEY-slip\" # mine\n", "[romm]\nurl = \"u\"\n", "romm-password"),
-        ("x = = 1\nmetadata.steamgriddb_key:\"TESTKEY-slip\"\n", "x = = 1\n", "steamgriddb-key"),
-        (
-            "x = = 1\nachievements = {\n  ra_api_key: \"TESTKEY-slip\",\n  show = true,\n}\n",
-            "x = = 1\nachievements = {\n  show = true,\n}\n",
-            "retroachievements-api-key",
-        ),
-    ];
-    for (text, want, name) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        assert!(in_config(&c).is_empty(), "{name}");
-        let lines = secrets_log().lock().clone();
-        let left_out = format!("left {name} out of the copy of config.toml: its value couldn't be read");
-        assert!(lines.contains(&left_out), "{lines:?}");
-        let lost = format!("couldn't read {name} in config.toml, so it can't move: type it again in Settings");
-        assert!(lines.contains(&lost), "{lines:?}");
-    }
-    assert!(secrets_log().lock().iter().all(|l| !l.contains("TESTKEY-slip")));
-}
-
-/// A config.toml saved as "UTF-8 with BOM" and broken further down: a section, a dotted key or
-/// an inline table on its first line still counts, so the key moves and the copy keeps none.
-#[test]
-fn a_broken_config_that_starts_with_a_byte_order_mark_loses_its_keys() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    let cases = [
-        ("\u{feff}[romm]\npassword = \"TESTKEY-bom\"\nx = = 1\n", "[romm]\nx = = 1\n"),
-        ("\u{feff}romm.password = \"TESTKEY-bom\"\nx = = 1\n", "x = = 1\n"),
-        (
-            "\u{feff}romm = {\n  url = \"u\",\n  password = \"TESTKEY-bom\",\n}\nx = = 1\n",
-            "romm = {\n  url = \"u\",\n}\nx = = 1\n",
-        ),
-    ];
-    for (text, want) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, text).unwrap();
-        let c = Config::load(&path);
-        assert_eq!(c.secrets_in_file.values(), &map(&[("romm-password", "TESTKEY-bom")]), "{text}");
-        let bak = std::fs::read_to_string(dir.path().join("config.toml.bak")).unwrap();
-        assert!(!bak.contains("TESTKEY") && bak.contains("x = = 1"), "{bak}");
-    }
-}
-
-/// Key names written with escapes (`"pass\u0077ord"`, `["ro\u006dm"]`) in a config.toml that
-/// isn't valid TOML: the names are read as TOML reads them, so the key moves and the copy keeps
-/// none.
-#[test]
-fn escaped_key_names_in_a_broken_config_count() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    let cases = [
-        ("x = = 1\n[romm]\n\"pass\\u0077ord\" = \"TESTKEY-esc\"\nurl = \"u\"\n", "x = = 1\n[romm]\nurl = \"u\"\n"),
-        ("x = = 1\n[\"ro\\u006dm\"]\npassword = \"TESTKEY-esc\"\n", "x = = 1\n[\"ro\\u006dm\"]\n"),
-        ("x = = 1\nromm.\"pass\\U00000077ord\" = \"TESTKEY-esc\"\n", "x = = 1\n"),
-    ];
-    for (text, want) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-esc")]), "{text}");
-    }
-}
-
-/// Arrays over several lines in a config.toml that isn't valid TOML: a line of one that starts
-/// with `[` is part of it, not a section, so the key after it still counts. One that never
-/// closes is read as one line.
-#[test]
-fn keys_after_arrays_over_several_lines_in_a_broken_config_count() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    let cases = [
-        (
-            "x = = 1\n[romm]\ntags = [\n  [1],\n]\npassword = \"TESTKEY-arr\"\n",
-            "x = = 1\n[romm]\ntags = [\n  [1],\n]\n",
-        ),
-        (
-            "x = = 1\nromm = {\n  tags = [\n    [1],\n  ],\n  password = \"TESTKEY-arr\",\n}\n",
-            "x = = 1\nromm = {\n  tags = [\n    [1],\n  ],\n}\n",
-        ),
-        ("x = = 1\n[romm]\ntags = [\n  1,\npassword = \"TESTKEY-arr\"\n", "x = = 1\n[romm]\ntags = [\n  1,\n"),
-    ];
-    for (text, want) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-arr")]), "{text}");
-    }
-}
-
-/// A multi-line string left open in a broken config.toml, which a later key's own `"""` would
-/// close: the string is read as one line, so a key between them still counts. A `"""` alone on
-/// a line closes it as before (`keys_over_several_lines_in_a_broken_config_are_taken_out`
-/// keeps such a string as it is).
-#[test]
-fn a_key_after_a_string_left_open_counts_when_another_string_follows() {
-    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    for q in ["\"\"\"", "'''"] {
-        let text = format!(
-            "[desktop]\nnote = {q}hello\n[romm]\npassword = \"TESTKEY-open\"\n[x]\nother = {q}multi\nline{q}\n"
-        );
-        let want = format!("[desktop]\nnote = {q}hello\n[romm]\n[x]\nother = {q}multi\nline{q}\n");
-        assert_eq!(strip_from_text(&text, &names), want);
-        let mut c = Config::default();
-        recover_from_text(&mut c, &text);
-        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-open")]), "{text}");
-    }
-}
-
-/// Several settings on one line of an inline table over several lines (TOML 1.1), in a
-/// config.toml that isn't valid TOML: every key on the line counts, also after a value that
-/// closes on it (an array, a string, a table) and on the line that closes the table. The copy
-/// keeps the other settings and none of the keys, and loading it finds the key.
-#[test]
-fn keys_beside_other_settings_on_a_line_of_a_broken_config_are_taken_out() {
-    let names: Vec<String> =
-        KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/com.example.meta/api_key".into()]).collect();
-    let cases = [
-        (
-            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-on\",\n}\n",
-            "x = = 1\nromm = {\n  url = \"u\",\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nromm = {\n  password = \"TESTKEY-on\", url = \"u\",\n}\n",
-            "x = = 1\nromm = {\n  url = \"u\",\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nmetadata = {\n  wikipedia = true, steamgriddb_key = \"TESTKEY-on\"\n}\n",
-            "x = = 1\nmetadata = {\n  wikipedia = true\n}\n",
-            ("steamgriddb-key", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nachievements = {\n  show = true, steam_web_api_key = \"TESTKEY-on\", # mine\n}\n",
-            "x = = 1\nachievements = {\n  show = true, # mine\n}\n",
-            ("steam-web-api-key", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\naddons.settings.\"com.example.meta\" = {\n  region = \"eu\", api_key = \"TESTKEY-on\",\n}\n",
-            "x = = 1\naddons.settings.\"com.example.meta\" = {\n  region = \"eu\",\n}\n",
-            ("", ""),
-        ),
-        // Tables side by side, one holding the key.
-        (
-            "x = = 1\naddons = { settings = {\n  bar = { region = \"eu\" }, \"com.example.meta\" = { api_key = \"TESTKEY-on\" },\n} }\n",
-            "x = = 1\naddons = { settings = {\n  bar = { region = \"eu\" }, \"com.example.meta\" = {},\n} }\n",
-            ("", ""),
-        ),
-        // After an array, a string and a table that close on the line.
-        (
-            "x = = 1\nromm = {\n  tags = [\"a\",\n    \"b\"], password = \"TESTKEY-on\",\n}\n",
-            "x = = 1\nromm = {\n  tags = [\"a\", \"b\"],\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nromm = {\n  note = \"\"\"\nx\"\"\", password = \"TESTKEY-on\",\n}\n",
-            "x = = 1\nromm = {\n  note = \"x\",\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nromm = {\n  sub = { a = 1,\n  b = 2 }, password = \"TESTKEY-on\",\n}\n",
-            "x = = 1\nromm = {\n  sub = { a = 1,\n  b = 2 },\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nromm = {\n  sub = {\n    a = 1,\n  }, password = \"TESTKEY-on\",\n}\n",
-            "x = = 1\nromm = {\n  sub = {\n    a = 1,\n  },\n}\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        // On the line that closes the table.
-        (
-            "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-on\" }\n",
-            "x = = 1\nromm = {\n  url = \"u\" }\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-        (
-            "x = = 1\nromm = {\n  token = \"TESTKEY-on\", password = \"TESTKEY-on\" }\nshow = 1\n",
-            "x = = 1\nromm = {\n  }\nshow = 1\n",
-            ("romm-password", "TESTKEY-on"),
-        ),
-    ];
-    for (text, want, (name, value)) in cases {
-        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        if name.is_empty() {
-            assert_eq!(c.addons.settings["com.example.meta"]["api_key"], "TESTKEY-on");
-        } else {
-            assert_eq!(in_config(&c).get(name).map(String::as_str), Some(value), "{text}");
-        }
-    }
-    // A table above that was never closed: the keys count under their section, so they move
-    // too (TOML would put them in that table, where they are no setting of Lodestar's).
-    for text in [
-        "x = = 1\nother = {\n  a = 1,\nromm.password = \"TESTKEY-on\"\n",
-        "x = = 1\nother = {\n  a = 1,\nromm.url = \"u\", romm.password = \"TESTKEY-on\"\n",
-    ] {
-        assert!(!strip_from_text(text, &names).contains("TESTKEY"), "{text}");
-        let mut c = Config::default();
-        recover_from_text(&mut c, text);
-        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-on")]), "{text}");
-    }
 }
 
 /// In an inline table over several lines, a line may start with the comma before its key
@@ -561,7 +183,7 @@ fn a_key_after_a_leading_comma_in_a_broken_config_moves() {
         ("x = = 1\nromm = {\n  url = \"u\" # c\n  # c2\n  ,password = \"TESTKEY-cl\" }\n", "romm-password"),
         ("x = = 1\nmetadata = {\n  wikipedia = true\n  , steamgriddb_key = \"TESTKEY-cl\"\n}\n", "steamgriddb-key"),
     ] {
-        assert!(!strip_from_text(text, &names).contains("TESTKEY"), "{text}");
+        assert!(!strip_from_text(text, &names).text.contains("TESTKEY"), "{text}");
         let mut c = Config::default();
         recover_from_text(&mut c, text);
         assert_eq!(in_config(&c), map(&[(name, "TESTKEY-cl")]), "{text}");
@@ -570,7 +192,6 @@ fn a_key_after_a_leading_comma_in_a_broken_config_moves() {
     recover_from_text(&mut c, "x = = 1\naddons.settings.foo = {\n  region = \"eu\"\n  , api_key = \"TESTKEY-cl\"\n}\n");
     assert_eq!(c.addons.settings["foo"], map(&[("api_key", "TESTKEY-cl"), ("region", "eu")]));
 }
-
 /// The same through a start: the keys move into the keys file, and neither config.toml nor
 /// its copy keeps them.
 #[test]
@@ -600,11 +221,7 @@ fn keys_beside_other_settings_on_a_line_of_a_broken_config_move_and_leave_no_cop
     );
     let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
     assert!(!bak.contains("TESTKEY"), "{bak}");
-    assert!(bak.contains("ui_scale = = 2") && bak.contains("  url = \"u\",\n}"), "{bak}");
-    assert!(
-        bak.contains("ra_username = \"p\" }") && bak.contains("  bar = { api_key = \"keep\" }, foo = {},\n"),
-        "{bak}"
-    );
+    assert_eq!(bak, "ui_scale = = 2\nromm = {\n}\nachievements = {\n  show = true,\naddons = { settings = {\n} }\n");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
 }
 
@@ -1003,7 +620,6 @@ fn a_broken_line_never_makes_an_addon_setting_no_addon_can_have() {
         assert!(c.addons.settings.is_empty(), "{text}: {:?}", c.addons.settings);
     }
 }
-
 /// An add-on in the test home whose setting `api_key` is secret.
 fn install_addon_with_a_key(st: &mut crate::app::AppState, id: &str) {
     let dir = st.paths.data_dir.join("addons").join(id);
@@ -1153,4 +769,607 @@ fn copies_a_crash_left_behind_go_at_start() {
     for f in left {
         assert!(!dir.join(f).exists(), "{f}");
     }
+}
+
+/// Every shape of a broken config.toml (one that isn't valid TOML) the checks of the keys' move
+/// tried, with the keys that can still be read and move: values over several lines, settings
+/// side by side, commas first, slips for `=`, escapes, byte order marks, line ends of every
+/// kind, tables that can't be named.
+const BROKEN_SHAPES: &[(&str, &str, &[&str])] = &[
+    ("dotted", "x = = 1\nromm.password = \"TESTKEY-d\"\n", &["romm-password"]),
+    ("dotted-quoted", "x = = 1\n\"romm\".'password' = \"TESTKEY-dq\"\n", &["romm-password"]),
+    ("dotted-spaces", "x = = 1\nromm . password=\"TESTKEY-ds\"\n", &["romm-password"]),
+    (
+        "dotted-under-section",
+        "x = = 1\n[achievements]\nshow = true\n[romm]\nurl.x = 1\n[metadata]\nwikipedia = true\n\"steamgriddb_key\" = 'TESTKEY-dus'\n",
+        &["steamgriddb-key"],
+    ),
+    ("comment-after", "x = = 1\n[romm]\npassword = \"TESTKEY-c\" # note\n", &["romm-password"]),
+    ("comment-after-ml", "x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY-cml\"\"\" # note\n", &["romm-password"]),
+    (
+        "comment-after-ml-table",
+        "x = = 1\nromm = { # c\n  # c2 { [\n  password = \"TESTKEY-cmt\", # c3 }\n}\n",
+        &["romm-password"],
+    ),
+    ("crlf", "x = = 1\r\n[romm]\r\npassword = \"TESTKEY-crlf\"\r\n", &["romm-password"]),
+    (
+        "crlf-table",
+        "x = = 1\r\nromm = {\r\n  url = \"u\",\r\n  password = \"TESTKEY-crlft\",\r\n}\r\n",
+        &["romm-password"],
+    ),
+    (
+        "crlf-mlstring",
+        "x = = 1\r\n[romm]\r\npassword = \"\"\"\r\nTESTKEY-crlfs\"\"\"\r\nurl = \"u\"\r\n",
+        &["romm-password"],
+    ),
+    ("crlf-mlliteral", "x = = 1\r\n[romm]\r\npassword = '''\r\nTESTKEY-crlfl\r\n'''\r\n", &["romm-password"]),
+    ("bom-header-first", "\u{feff}[romm]\npassword = \"TESTKEY-bom\"\nx = = 1\n", &["romm-password"]),
+    ("bom-dotted-first", "\u{feff}romm.password = \"TESTKEY-bomd\"\nx = = 1\n", &["romm-password"]),
+    ("bom-table-first", "\u{feff}romm = {\n  password = \"TESTKEY-bomt\",\n}\nx = = 1\n", &["romm-password"]),
+    ("repeated-key", "[romm]\npassword = \"TESTKEY-r1\"\npassword = \"TESTKEY-r2\"\n", &["romm-password"]),
+    (
+        "repeated-table",
+        "[romm]\nurl = \"u\"\n[metadata]\nwikipedia = true\n[romm]\npassword = \"TESTKEY-rt\"\n",
+        &["romm-password"],
+    ),
+    ("header-spaces-comment", "x = = 1\n[ romm ] # c [x]\npassword = \"TESTKEY-hs\"\n", &["romm-password"]),
+    ("header-quoted", "x = = 1\n[\"romm\"]\npassword = \"TESTKEY-hq\"\n", &["romm-password"]),
+    ("header-addon", "x = = 1\n[ addons . settings . \"com.x\" ]\napi_key = \"TESTKEY-ha\"\n", &[]),
+    ("unicode-escaped-key", "x = = 1\n[romm]\n\"pass\\u0077ord\" = \"TESTKEY-ue\"\n", &["romm-password"]),
+    ("unicode-escaped-header", "x = = 1\n[\"ro\\u006dm\"]\npassword = \"TESTKEY-ueh\"\n", &["romm-password"]),
+    ("tabs-no-spaces", "x = = 1\n\t[romm]\n\tpassword=\"TESTKEY-tab\"\n", &["romm-password"]),
+    ("brace-in-string", "x = = 1\nromm = {\n  url = \"}{\",\n  password = \"TESTKEY-bs\",\n}\n", &["romm-password"]),
+    ("hash-in-string", "x = = 1\nromm = {\n  url = \"#\",\n  password = \"TESTKEY-hash\",\n}\n", &["romm-password"]),
+    (
+        "array-in-table",
+        "x = = 1\nromm = {\n  tags = [\n    \"a\",\n  ],\n  password = \"TESTKEY-at\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "nested-array-in-table",
+        "x = = 1\nromm = {\n  tags = [\n    [1],\n  ],\n  password = \"TESTKEY-nat\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "nested-array-in-section",
+        "x = = 1\n[romm]\ntags = [\n  [1],\n]\npassword = \"TESTKEY-nas\"\n",
+        &["romm-password"],
+    ),
+    ("ml-string-escaped-quotes", "x = = 1\n[romm]\npassword = \"\"\"TEST\\\"\"\"KEY-esc\n\"\"\"\n", &["romm-password"]),
+    (
+        "ml-string-five-quotes",
+        "x = = 1\n[romm]\npassword = \"\"\"TESTKEY-five\"\"\"\"\"\nurl = \"u\"\n",
+        &["romm-password"],
+    ),
+    (
+        "ml-backslash-continuation",
+        "x = = 1\n[romm]\npassword = \"\"\"\\\n   TESTKEY-cont\\\n   \"\"\"\n",
+        &["romm-password"],
+    ),
+    ("literal-with-dquotes", "x = = 1\n[romm]\nurl = '\"\"\"'\npassword = \"TESTKEY-ld\"\n", &["romm-password"]),
+    (
+        "ml-literal-with-dquotes",
+        "x = = 1\n[romm]\nurl = '''\"\"\"'''\npassword = \"TESTKEY-mld\"\n",
+        &["romm-password"],
+    ),
+    (
+        "mispaired-ml",
+        "[desktop]\nnote = \"\"\"hello\n[romm]\npassword = \"TESTKEY-mp\"\n[x]\nother = \"\"\"multi\nline\"\"\"\n",
+        &["romm-password"],
+    ),
+    ("table-then-key-same-line", "x = = 1\nromm = { url = \"u\" }; password = \"TESTKEY-semi\"\n", &[]),
+    (
+        "table-close-then-key",
+        "x = = 1\nromm = {\n  url = \"u\"\n}\n[romm]\npassword = \"TESTKEY-tck\"\n",
+        &["romm-password"],
+    ),
+    (
+        "addon-dotted-quoted-ml",
+        "x = = 1\naddons.settings.\"com.x\" = {\n  api_key = \"\"\"\nTESTKEY-adm\n\"\"\",\n}\n",
+        &[],
+    ),
+    ("nested-dotted-in-table", "x = = 1\nromm = {\n  a.b = 1,\n  password = \"TESTKEY-ndt\",\n}\n", &["romm-password"]),
+    (
+        "dotted-into-table",
+        "x = = 1\nachievements = {\n  show = true }\nromm = { password.x = 1,\n password = \"TESTKEY-dit\" }\n",
+        &["romm-password"],
+    ),
+    (
+        "multiple-tables-one-line-open",
+        "x = = 1\nmetadata = { wikipedia = true }, romm = {\n  password = \"TESTKEY-mto\",\n}\n",
+        &["romm-password"],
+    ),
+    ("value-on-next-line-of-key", "x = = 1\n[romm]\npassword =\n\"TESTKEY-nl\"\n", &[]),
+    ("integer-not-string", "x = = 1\n[romm]\npassword = [\n\"TESTKEY-arr\"\n]\n", &[]),
+    (
+        "secret-after-unclosed-ml-in-other-section",
+        "[desktop]\nnote = '''\nabc\n[romm]\npassword = \"TESTKEY-ucl\"\n",
+        &["romm-password"],
+    ),
+    (
+        "table-header-in-ml-table-string",
+        "x = = 1\nromm = {\n  url = \"\"\"\n[x]\n\"\"\",\n  password = \"TESTKEY-thm\",\n}\n",
+        &["romm-password"],
+    ),
+    ("only-key-garbage-after", "[romm]\npassword = \"TESTKEY-g\" ,\n", &["romm-password"]),
+    ("deep-open-table", "x = = 1\naddons = { settings = { \"com.x\" = {\n  api_key = \"TESTKEY-deep\",\n} } }\n", &[]),
+    ("ml-secret-unclosed", "x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY-u1\n", &[]),
+    ("ml-secret-unclosed-literal", "x = = 1\n[romm]\npassword = '''\nTESTKEY-u1l\n", &[]),
+    ("ml-secret-unclosed-sameline", "x = = 1\n[romm]\npassword = \"\"\"TESTKEY-u2\nTESTKEY-u2b\n", &[]),
+    ("ml-secret-unclosed-then-section", "[romm]\npassword = \"\"\"\nTESTKEY-u3\n[desktop]\nx = = 1\n", &[]),
+    ("ml-secret-then-reopen", "x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY-ro\nurl = \"\"\"x\"\"\"\n", &[]),
+    ("ml-secret-then-reopen-literal", "x = = 1\n[romm]\npassword = '''\nTESTKEY-rol\nurl = '''x'''\n", &[]),
+    (
+        "ml-secret-closed-then-ml",
+        "x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY-ok\n\"\"\"\nurl = \"\"\"x\"\"\"\n",
+        &["romm-password"],
+    ),
+    ("addon-ml-secret-unclosed", "x = = 1\n[addons.settings.\"com.x\"]\napi_key = \"\"\"\nTESTKEY-aml\n", &[]),
+    (
+        "two-keys-one-line-ml-table",
+        "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-2k\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "two-keys-secret-first-ml-table",
+        "x = = 1\nromm = {\n  password = \"TESTKEY-2kf\", url = \"u\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "array-close-then-secret-ml-table",
+        "x = = 1\nromm = {\n  tags = [\"a\",\n    \"b\"], password = \"TESTKEY-acs\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "mlstring-close-then-secret-ml-table",
+        "x = = 1\nromm = {\n  note = \"\"\"\nx\"\"\", password = \"TESTKEY-mcs\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "table-close-then-secret-ml-table",
+        "x = = 1\nromm = {\n  sub = { a = 1,\n  b = 2 }, password = \"TESTKEY-tcs\",\n}\n",
+        &["romm-password"],
+    ),
+    ("array-unclosed-stray-close", "x = = 1\nlist = [1, 2\n[romm]\npassword = \"TESTKEY-as\"\nother = 3]\n", &[]),
+    ("array-unclosed-in-table-line", "meta = { a = [1, 2 }\n[romm]\npassword = \"TESTKEY-aut\"\n", &["romm-password"]),
+    (
+        "array-comment-bracket",
+        "x = = 1\n[romm]\ntags = [ \"a\", # ]\n \"b\" ]\npassword = \"TESTKEY-acb\"\n",
+        &["romm-password"],
+    ),
+    (
+        "reopen-false-positive",
+        "[desktop]\nnote = \"\"\"\nfoo = \"\"\"\n[romm]\npassword = \"TESTKEY-rf\"\n[x]\ndesc = \"\"\"\nabc\n\"\"\"\ny = = 1\n",
+        &["romm-password"],
+    ),
+    (
+        "bom-crlf-reopen",
+        "\u{feff}[desktop]\r\nnote = \"\"\"hello\r\n[romm]\r\npassword = \"TESTKEY-bcr\"\r\n[x]\r\nother = \"\"\"multi\r\nline\"\"\"\r\n",
+        &["romm-password"],
+    ),
+    ("bom-twice", "\u{feff}\u{feff}[romm]\npassword = \"TESTKEY-b2\"\nx = = 1\n", &[]),
+    ("bom-crlf-dotted", "\u{feff}romm.password = \"TESTKEY-bcd\"\r\nx = = 1\r\n", &["romm-password"]),
+    ("escaped-key-x", "x = = 1\n[romm]\n\"pass\\x77ord\" = \"TESTKEY-ex\"\n", &["romm-password"]),
+    ("escaped-key-in-ml-table", "x = = 1\nromm = {\n  \"pass\\u0077ord\" = \"TESTKEY-emt\",\n}\n", &["romm-password"]),
+    ("escaped-header-addon", "x = = 1\n[addons.settings.\"com\\u002ex\"]\napi_key = \"TESTKEY-eha\"\n", &[]),
+    ("literal-quoted-key", "x = = 1\n[romm]\n'password' = \"TESTKEY-lqk\"\n", &["romm-password"]),
+    ("array-of-tables-header", "x = = 1\n[[romm]]\npassword = \"TESTKEY-aot\"\n", &["romm-password"]),
+    ("whitespace-before-eq-ml", "x = = 1\n[romm]\npassword\t=\t\"\"\"\nTESTKEY-wml\"\"\"\n", &["romm-password"]),
+    ("secret-ml-with-reopen-inside", "x = = 1\n[romm]\npassword = \"\"\"TESTKEY-ri\nurl = \"\"\"\n", &[]),
+    ("comment-line-with-eq-in-ml", "x = = 1\n[romm]\n# a = \"\"\"\npassword = \"TESTKEY-cl\"\n", &["romm-password"]),
+    ("steam-top-level-ml-unclosed", "steam_web_api_key = \"\"\"\nTESTKEY-sw\nx = = 1\n", &[]),
+    ("metadata-ml-unclosed", "x = = 1\n[metadata]\nsteamgriddb_key = '''\nTESTKEY-sg\n", &[]),
+    ("mk-romm", "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-mk1\",\n}\n", &["romm-password"]),
+    (
+        "mk-romm-no-trailing-comma",
+        "x = = 1\nromm = {\n  url = \"u\",\n  username = \"user\", password = \"TESTKEY-mk2\"\n}\n",
+        &["romm-password", "romm-username"],
+    ),
+    (
+        "mk-metadata",
+        "x = = 1\nmetadata = {\n  wikipedia = true, steamgriddb_key = \"TESTKEY-mk3\",\n}\n",
+        &["steamgriddb-key"],
+    ),
+    (
+        "mk-achievements",
+        "x = = 1\nachievements = {\n  show = true, steam_web_api_key = \"TESTKEY-mk4\",\n}\n",
+        &["steam-web-api-key"],
+    ),
+    ("mk-addon", "x = = 1\naddons.settings.\"com.x\" = {\n  region = \"eu\", api_key = \"TESTKEY-mk5\",\n}\n", &[]),
+    (
+        "mk-nested",
+        "x = = 1\naddons = {\n  settings = { \"com.y\" = { a = 1 }, \"com.x\" = { api_key = \"TESTKEY-mk6\" } },\n}\n",
+        &[],
+    ),
+    ("mk-oneline-fine", "x = = 1\nromm = { url = \"u\", password = \"TESTKEY-mk7\" }\n", &["romm-password"]),
+    ("typo-colon", "[romm]\npassword: \"TESTKEY-t1\"\n", &[]),
+    ("typo-no-eq", "[romm]\npassword \"TESTKEY-t2\"\n", &[]),
+    ("typo-double-eq", "[romm]\npassword == \"TESTKEY-t3\"\n", &[]),
+    ("typo-unquoted", "[romm]\npassword = TESTKEY-t4\n", &[]),
+    ("typo-unclosed-quote", "[romm]\npassword = \"TESTKEY-t5\nurl = \"u\"\n", &[]),
+    ("typo-unclosed-header", "[romm\npassword = \"TESTKEY-t6\"\n", &["romm-password"]),
+    ("typo-section-typo", "[rom]\npassword = \"TESTKEY-t7\"\nx = = 1\n", &[]),
+    (
+        "mk-in-table-comment-between",
+        "x = = 1\nromm = {\n  url = \"u\", # c\n  token = \"t\", password = \"TESTKEY-t8\",\n}\n",
+        &["romm-password", "romm-token"],
+    ),
+    ("mk-closing-line", "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-t9\" }\n", &["romm-password"]),
+    ("run-crlf", "x = = 1\r\nromm = {\r\n  url = \"u\", password = \"TESTKEY-rc\",\r\n}\r\n", &["romm-password"]),
+    (
+        "run-comment-after",
+        "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-rca\", # note }\n}\n",
+        &["romm-password"],
+    ),
+    ("run-bom", "\u{feff}romm = {\n  url = \"u\", password = \"TESTKEY-rb\",\n}\nx = = 1\n", &["romm-password"]),
+    ("run-literal", "x = = 1\nromm = {\n  url = 'u', password = 'TESTKEY-rl',\n}\n", &["romm-password"]),
+    ("run-quoted-key", "x = = 1\nromm = {\n  url = \"u\", \"password\" = \"TESTKEY-rq\",\n}\n", &["romm-password"]),
+    (
+        "run-escaped-key",
+        "x = = 1\nromm = {\n  url = \"u\", \"pass\\u0077ord\" = \"TESTKEY-re\",\n}\n",
+        &["romm-password"],
+    ),
+    ("run-repeated", "x = = 1\nromm = {\n  password = \"TESTKEY-rr1\", password = \"TESTKEY-rr2\",\n}\n", &[]),
+    (
+        "run-ml-secret",
+        "x = = 1\nromm = {\n  url = \"u\", password = \"\"\"\nTESTKEY-rml\"\"\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-ml-secret-literal-tail",
+        "x = = 1\nromm = {\n  url = \"u\", password = '''\nTESTKEY-rmlt\n''', token = \"t\",\n}\n",
+        &["romm-password", "romm-token"],
+    ),
+    (
+        "run-after-ml-note",
+        "x = = 1\nromm = {\n  url = \"u\", note = \"\"\"\na, b = c\"\"\", password = \"TESTKEY-ran\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-array-comment-brace",
+        "x = = 1\nromm = {\n  url = \"u\", tags = [ # c }\n  \"a\" ], password = \"TESTKEY-rac\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-escape-value",
+        "x = = 1\nromm = {\n  url = \"u\\x41\", password = \"TESTKEY-rev\\e\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-datetime",
+        "x = = 1\nromm = {\n  when = 1979-05-27T07:32:00Z, password = \"TESTKEY-rdt\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-inline-array-of-tables",
+        "x = = 1\nromm = {\n  url = \"u\", extra = [{ a = 1 }, { b = 2 }], password = \"TESTKEY-raot\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-deep-addon",
+        "x = = 1\naddons = {\n  a = 1, settings = { \"com.x\" = { region = \"eu\", api_key = \"TESTKEY-rda\" } },\n}\n",
+        &[],
+    ),
+    (
+        "run-deep-addon-open",
+        "x = = 1\naddons = {\n  a = 1, settings = { \"com.x\" = {\n    api_key = \"TESTKEY-rdo\",\n  } },\n}\n",
+        &[],
+    ),
+    (
+        "run-close-then-dotted",
+        "x = = 1\nromm = {\n  url = \"u\" }, metadata.steamgriddb_key = \"TESTKEY-rctd\"\n",
+        &["steamgriddb-key"],
+    ),
+    (
+        "run-close-then-table",
+        "x = = 1\nromm = {\n  url = \"u\"\n}, achievements = { steam_web_api_key = \"TESTKEY-rctt\" }\n",
+        &["steam-web-api-key"],
+    ),
+    (
+        "run-open-secret-first",
+        "x = = 1\nromm = {\n  password = \"TESTKEY-ros\", sub = {\n    a = 1,\n  },\n}\n",
+        &["romm-password"],
+    ),
+    ("run-tabs", "x = = 1\nromm = {\n\turl\t=\t\"u\",\tpassword\t=\t\"TESTKEY-rt\",\n}\n", &["romm-password"]),
+    (
+        "run-unicode-value",
+        "x = = 1\nromm = {\n  url = \"\u{00e9}\u{4e2d}\", password = \"TESTKEY-ru\u{00e9}\",\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "run-three-secrets",
+        "x = = 1\nromm = {\n  token = \"TESTKEY-r3a\", username = \"TESTKEY-r3b\", password = \"TESTKEY-r3c\" }\n",
+        &["romm-password", "romm-token", "romm-username"],
+    ),
+    (
+        "run-under-section-table",
+        "x = = 1\n[romm]\nextra = {\n  a = 1, b = 2,\n}\npassword = \"TESTKEY-rust\"\n",
+        &["romm-password"],
+    ),
+    ("run-section-two-settings", "x = = 1\n[romm]\nurl = \"u\", password = \"TESTKEY-rsts\"\n", &["romm-password"]),
+    ("typo-missing-comma-run", "x = = 1\nromm = {\n  url = \"u\" password = \"TESTKEY-tmc\",\n}\n", &[]),
+    ("typo-section-no-comma", "[romm]\nurl = \"u\" password = \"TESTKEY-tsnc\"\n", &[]),
+    ("typo-slip-in-run", "x = = 1\nromm = {\n  url = \"u\", password: \"TESTKEY-tsr\",\n}\n", &[]),
+    ("typo-quoted-slip", "[romm]\n\"password\": \"TESTKEY-tqs\"\n", &[]),
+    ("typo-colon-eq", "[romm]\npassword := \"TESTKEY-tce\"\n", &[]),
+    ("header-and-key-one-line", "[romm] password = \"TESTKEY-hk\"\n", &[]),
+    ("cr-only-lines", "[romm]\rpassword = \"TESTKEY-cr\"\rurl = \"u\"\r", &[]),
+    (
+        "blind-table-two-keys",
+        "x = = 1\n[romm]\nopts = { a = 1 }, {\n  url = \"u\", password = \"TESTKEY-btk\",\n}\n",
+        &[],
+    ),
+    ("blind-table-one-key", "x = = 1\n[romm]\nopts = { a = 1 }, {\n  password = \"TESTKEY-bto\",\n}\n", &[]),
+    ("blind-array-unclosed-two", "x = = 1\n[romm]\nlist = [{\n  url = \"u\", password = \"TESTKEY-bau\",\n", &[]),
+    (
+        "dotted-section-key",
+        "x = = 1\n[metadata]\nwikipedia = true\n[romm]\nsub.x = 1\n\"password\" = \"TESTKEY-dsk\" # c\n",
+        &["romm-password"],
+    ),
+    (
+        "key-repeated-sections",
+        "[romm]\npassword = \"TESTKEY-krs1\"\n[metadata]\nsteamgriddb_key = \"TESTKEY-krs2\"\n[romm]\npassword = \"TESTKEY-krs3\"\n",
+        &["romm-password", "steamgriddb-key"],
+    ),
+    ("split-dotted-and-section", "romm.url = \"u\"\n[romm]\npassword = \"TESTKEY-sds\"\n", &["romm-password"]),
+    ("crlf-slip", "x = = 1\r\n[romm]\r\npassword: \"TESTKEY-cs\"\r\n", &[]),
+    ("nul-byte", "x = = 1\n[romm]\npassword = \"TESTKEY-nul\"\0\n", &[]),
+    ("invalid-utf8-elsewhere-sim", "x = = 1\n[romm]\npassword = \"TESTKEY-iu\"\n", &["romm-password"]),
+    ("indent-header-tab", "x = = 1\n\t [ romm ]\t\npassword=\"TESTKEY-iht\"\n", &["romm-password"]),
+    (
+        "run-close-led-comma",
+        "x = = 1\nromm = {\n  url = \"u\"\n  , password = \"TESTKEY-rclc\"\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "line-led-comma-two",
+        "x = = 1\nromm = {\n  url = \"u\"\n  , token = \"t\", password = \"TESTKEY-llc2\"\n}\n",
+        &["romm-password", "romm-token"],
+    ),
+    ("cl-romm", "x = = 1\nromm = {\n  url = \"u\"\n  , password = \"TESTKEY-cl1\"\n}\n", &["romm-password"]),
+    ("cl-romm-nospace", "x = = 1\nromm = {\n  url = \"u\"\n  ,password = \"TESTKEY-cl2\" }\n", &["romm-password"]),
+    (
+        "cl-metadata",
+        "x = = 1\nmetadata = {\n  wikipedia = true\n  , steamgriddb_key = \"TESTKEY-cl3\"\n}\n",
+        &["steamgriddb-key"],
+    ),
+    ("cl-addon", "x = = 1\naddons.settings.\"com.x\" = {\n  region = \"eu\"\n  , api_key = \"TESTKEY-cl4\"\n}\n", &[]),
+    (
+        "cl-comment-between",
+        "x = = 1\nromm = {\n  url = \"u\" # c\n  # c2\n  , password = \"TESTKEY-cl5\"\n}\n",
+        &["romm-password"],
+    ),
+    (
+        "cl-comma-own-line",
+        "x = = 1\nromm = {\n  url = \"u\"\n  ,\n  password = \"TESTKEY-cl6\"\n}\n",
+        &["romm-password"],
+    ),
+    ("cl-secret-first", "x = = 1\nromm = {\n  password = \"TESTKEY-cl7\"\n  , url = \"u\"\n}\n", &["romm-password"]),
+    (
+        "broken-lines",
+        "[achievements]\nsteam_web_api_key = \"TESTKEY1\"\nshow = \nother = [\n[metadata]\n  steamgriddb_key=\"TESTKEY2\"\n# steamgriddb_key = \"comment\"\n",
+        &["steam-web-api-key", "steamgriddb-key"],
+    ),
+    (
+        "quoted-addon-header",
+        "x = = 1\n[addons.settings.\"com.x\"] # mine\napi_key = \"TESTKEY7\"\nregion = \"eu\"\n",
+        &[],
+    ),
+    ("quoted-addon-dotted", "x = = 1\n[addons]\nsettings.'com.x'.api_key = \"TESTKEY8\"\n", &[]),
+    (
+        "inline-tables",
+        "ui_scale = = 2\nromm = { url = \"u\", password = \"TESTKEY1\" } # mine\nachievements = { show = true, steam_web_api_key = \"TESTKEY2\" }\nmetadata = {steamgriddb_key = \"TESTKEY3\"}\naddons.settings.\"com.x\" = { api_key = \"TESTKEY4\", region = \"eu\" }\nromm = { token = \"TESTKEY6\"\n[addons]\nsettings = { \"com.x\" = { api_key = \"TESTKEY5\" }, bar = { token = \"keep\" } }\nother = { a = 1 }\n",
+        &["romm-password", "romm-token", "steam-web-api-key", "steamgriddb-key"],
+    ),
+    (
+        "ml-table",
+        "ui_scale = = 2\nromm = {\n  url = \"u\",\n  password = \"TESTKEY1\",\n}\nshow = 1\n",
+        &["romm-password"],
+    ),
+    (
+        "ml-table-first-line",
+        "ui_scale = = 2\nromm = { url = \"u\", token = \"TESTKEY2\",\n  password = \"TESTKEY3\" }\nx = 1\n",
+        &["romm-password", "romm-token"],
+    ),
+    (
+        "ml-table-nested-addon",
+        "x = = 1\naddons = {\n  settings = {\n    \"com.x\" = { api_key = \"TESTKEY4\", region = \"eu\" },\n  },\n}\n",
+        &[],
+    ),
+    ("ml-basic-section", "x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY5\"\"\"\nurl = \"u\"\n", &["romm-password"]),
+    (
+        "ml-literal-section",
+        "x = = 1\n[metadata]\nsteamgriddb_key = '''\nTESTKEY6\n'''\nsteam_store = true\n",
+        &["steamgriddb-key"],
+    ),
+    (
+        "ml-string-in-ml-table",
+        "x = = 1\nachievements = {\n  ra_api_key = \"\"\"TESTKEY7\n  \"\"\",\n  show = true,\n}\n",
+        &["retroachievements-api-key"],
+    ),
+    ("table-never-closed-above", "x = = 1\nother = {\n  a = 1,\nromm.password = \"TESTKEY8\"\n", &["romm-password"]),
+    (
+        "table-never-closed-two-keys",
+        "x = = 1\nother = {\n  a = 1,\nromm.url = \"u\", romm.password = \"TESTKEY-on\"\n",
+        &["romm-password"],
+    ),
+    (
+        "ml-never-closed-before-key",
+        "x = = 1\n[romm]\nurl = \"\"\"\nu\n[achievements]\nsteam_web_api_key = \"TESTKEY9\"\nshow = true\n",
+        &["steam-web-api-key"],
+    ),
+    (
+        "ml-never-closed-after-key",
+        "x = = 1\n[romm]\nurl = \"u\"\npassword = \"\"\"\nTESTKEY-never-closed\n[desktop]\nshow = 1\n",
+        &[],
+    ),
+    (
+        "broken-line-in-ml-table",
+        "x = = 1\nachievements = {\n  ra_api_key = \"TESTKEY-broken\" x,\n  show = true,\n}\n",
+        &[],
+    ),
+    ("broken-run-in-ml-table", "x = = 1\nromm = {\n  url = \"u\", password = \"TESTKEY-broken\" x,\n}\n", &[]),
+    (
+        "broken-first-line-of-table",
+        "x = = 1\nmetadata = { steamgriddb_key = \"TESTKEY-first\" x,\n  steam_store = true,\n}\n",
+        &[],
+    ),
+    ("slip-colon-section", "[romm]\npassword: \"TESTKEY-slip\"\nurl: \"u\"\n", &[]),
+    ("slip-space-comment", "[romm]\nurl = \"u\"\npassword \"TESTKEY-slip\" # mine\n", &[]),
+    ("slip-dotted-colon", "x = = 1\nmetadata.steamgriddb_key:\"TESTKEY-slip\"\n", &[]),
+    ("slip-in-ml-table", "x = = 1\nachievements = {\n  ra_api_key: \"TESTKEY-slip\",\n  show = true,\n}\n", &[]),
+    ("escaped-key-u", "x = = 1\n[romm]\n\"pass\\u0077ord\" = \"TESTKEY-esc\"\nurl = \"u\"\n", &["romm-password"]),
+    ("escaped-key-dotted-U", "x = = 1\nromm.\"pass\\U00000077ord\" = \"TESTKEY-esc\"\n", &["romm-password"]),
+    ("array-never-closed", "x = = 1\n[romm]\ntags = [\n  1,\npassword = \"TESTKEY-arr\"\n", &["romm-password"]),
+    (
+        "string-left-open-basic",
+        "[desktop]\nnote = \"\"\"hello\n[romm]\npassword = \"TESTKEY-open\"\n[x]\nother = \"\"\"multi\nline\"\"\"\n",
+        &["romm-password"],
+    ),
+    (
+        "string-left-open-literal",
+        "[desktop]\nnote = '''hello\n[romm]\npassword = \"TESTKEY-open\"\n[x]\nother = '''multi\nline'''\n",
+        &["romm-password"],
+    ),
+    (
+        "run-closing-line-two-secrets",
+        "x = = 1\nromm = {\n  token = \"TESTKEY-on\", password = \"TESTKEY-on\" }\nshow = 1\n",
+        &["romm-password", "romm-token"],
+    ),
+    (
+        "run-tables-side-by-side",
+        "x = = 1\naddons = { settings = {\n  bar = { region = \"eu\" }, \"com.x\" = { api_key = \"TESTKEY-on\" },\n} }\n",
+        &[],
+    ),
+    (
+        "run-after-table-over-lines",
+        "x = = 1\nromm = {\n  sub = {\n    a = 1,\n  }, password = \"TESTKEY-on\",\n}\n",
+        &["romm-password"],
+    ),
+];
+
+/// `out` is `text` with whole lines left out: every line it keeps is as it was, in order.
+fn only_lines_left_out(text: &str, out: &str) -> bool {
+    let mut kept = broken::lines(out).into_iter();
+    let mut next = kept.next();
+    for line in broken::lines(text.strip_prefix('\u{feff}').unwrap_or(text)) {
+        if next == Some(line) {
+            next = kept.next();
+        }
+    }
+    next.is_none()
+}
+
+/// The copy of any of them keeps no key and every other line as it was, says what it left
+/// out, and loading the text still finds the keys that can be read.
+#[test]
+fn every_broken_shape_leaves_no_key_in_the_copy() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/com.x/api_key".into()]).collect();
+    for (label, text, moves) in BROKEN_SHAPES {
+        assert!(toml::from_str::<toml::Table>(text).is_err(), "{label} is valid TOML");
+        let s = strip_from_text(text, &names);
+        assert!(!s.text.contains("TESTKEY") && !s.text.contains("KEY-esc"), "{label}:\n{}", s.text);
+        assert!(only_lines_left_out(text, &s.text), "{label}:\n{}", s.text);
+        let left = s.left_out.unwrap_or_else(|| panic!("{label}: not read as broken"));
+        assert!(!left.names.is_empty() || !left.like.is_empty(), "{label}: nothing said");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert_eq!(in_config(&c).into_keys().collect::<Vec<_>>(), *moves, "{label}");
+        // An add-on's key comes back under its own name only, so the start splits it off.
+        for (id, settings) in &c.addons.settings {
+            for (key, v) in settings.iter().filter(|(_, v)| v.contains("TESTKEY")) {
+                assert_eq!((id.as_str(), key.as_str()), ("com.x", "api_key"), "{label}: {v}");
+            }
+        }
+    }
+}
+
+/// A broken config.toml as people write them: the copy leaves out the keys' lines and nothing
+/// else, also lines that only look like keys in a value (a game's name, a sentence).
+#[test]
+fn the_copy_of_a_broken_config_keeps_every_other_line_as_it_was() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let text = "# my settings\r\nui_scale = = 2\n\
+                keys_in_keyring = [\"romm-token\"]\n\
+                [desktop]\nnote = \"the secret door is behind the waterfall\"\n\
+                last = \"The Secret of Monkey Island\"\n\
+                [game_options.\"Keyforge: Tokens of Power\"]\nlaunch = \"x\"\n\
+                [metadata]\nwikipedia = true\nsteamgriddb_key = \"TESTKEY-sgdb\" # mine\n\
+                [romm]\nurl = \"http://r\"\npassword = \"TESTKEY-pass\"\nshow = true\n";
+    let s = strip_from_text(text, &names);
+    let want = "# my settings\r\nui_scale = = 2\n\
+                keys_in_keyring = [\"romm-token\"]\n\
+                [desktop]\nnote = \"the secret door is behind the waterfall\"\n\
+                last = \"The Secret of Monkey Island\"\n\
+                [game_options.\"Keyforge: Tokens of Power\"]\nlaunch = \"x\"\n\
+                [metadata]\nwikipedia = true\n\
+                [romm]\nurl = \"http://r\"\nshow = true\n";
+    assert_eq!(s.text, want);
+    let left = s.left_out.unwrap();
+    assert_eq!(left.names, ["romm-password", "steamgriddb-key"].map(String::from).into());
+    assert!(left.like.is_empty());
+}
+
+/// Anything named like a credential leaves a broken config.toml's copy too, whoever's it is:
+/// as a key anywhere on a line, in a comment that still holds one, as a table with all it
+/// holds, and with the lines its value runs on to.
+#[test]
+fn anything_named_like_a_credential_leaves_a_broken_configs_copy() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        // Another section's token, a camel-case key, a URL holding a token, a comment holding a key.
+        ("x = = 1\n[desktop]\ntoken = \"TESTKEY\"\nshow = 1\n", "x = = 1\n[desktop]\nshow = 1\n"),
+        ("x = = 1\napiKey: \"TESTKEY\"\nclientSecret = 'TESTKEY'\na = 1\n", "x = = 1\na = 1\n"),
+        ("x = = 1\nurl = \"http://h/?token=TESTKEY\"\na = 1\n", "x = = 1\na = 1\n"),
+        ("x = = 1\n# password = \"TESTKEY\"\n# a password note\na = 1\n", "x = = 1\n# a password note\na = 1\n"),
+        // A table named like one, up to the next header.
+        (
+            "x = = 1\n[auth]\nuser = \"TESTKEY\"\nlist = [\n[1],\n]\nsteam = \"TESTKEY\"\n[next]\na = 1\n",
+            "x = = 1\n[next]\na = 1\n",
+        ),
+        ("x = = 1\ncredentials = {\n  user = \"TESTKEY\",\n}\na = 1\n", "x = = 1\na = 1\n"),
+        // A value on the next line, a list, a multi-line string, one never closed.
+        ("x = = 1\napi_token =\n\n\"TESTKEY\"\na = 1\n", "x = = 1\na = 1\n"),
+        ("x = = 1\ntokens = [\n  \"TESTKEY\",\n]\na = 1\n", "x = = 1\na = 1\n"),
+        ("x = = 1\npasswd = \"\"\"\nTESTKEY\n\"\"\"\na = 1\n", "x = = 1\na = 1\n"),
+        ("x = = 1\nsecret = '''\nTESTKEY\n[next]\na = 1\n", "x = = 1\n"),
+        // An inline table left open ends at the next header, as TOML would read it.
+        ("x = = 1\nromm = { token = \"TESTKEY\"\n[desktop]\na = 1\n", "x = = 1\n[desktop]\na = 1\n"),
+        // Names only: the lists of keys config.toml keeps.
+        ("x = = 1\nkeys_cleared = [\"romm-token\"]\n", "x = = 1\nkeys_cleared = [\"romm-token\"]\n"),
+    ];
+    for (text, want) in cases {
+        let s = strip_from_text(text, &names);
+        assert_eq!(s.text, want, "from:\n{text}");
+    }
+}
+
+/// A config.toml that is valid TOML loses only its keys' lines, comments and all else kept;
+/// when that isn't all a line holds, the table is written out again without them.
+#[test]
+fn a_valid_config_loses_only_its_keys() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let text = "# mine\n[romm]\nurl = \"u\" # home\npassword = \"TESTKEY\"\n[desktop]\ntoken = \"keep\"\n";
+    let s = strip_from_text(text, &names);
+    assert_eq!(s.text, "# mine\n[romm]\nurl = \"u\" # home\n[desktop]\ntoken = \"keep\"\n");
+    assert!(s.left_out.is_none());
+    let text = "romm = { url = \"u\", password = \"TESTKEY\" }\n[desktop]\ntoken = \"keep\"\n";
+    let s = strip_from_text(text, &names);
+    assert!(!s.text.contains("TESTKEY") && s.text.contains("url = \"u\"") && s.text.contains("token = \"keep\""));
+    assert_eq!(strip_from_text("[romm]\nurl = \"u\"\n", &names).text, "[romm]\nurl = \"u\"\n");
+}
+
+/// The log says what a broken config's copy left out by name, never with a value.
+#[test]
+fn the_copy_of_a_broken_config_is_said_by_name_only() {
+    secrets_log();
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let text =
+        "x = = 1\n[romm]\npassword: \"TESTKEY-never-logged-r6\"\n[desktop]\napi_token = \"TESTKEY-never-logged-r6\"\n";
+    strip_from_text(text, &names);
+    let lines = secrets_log().lock().clone();
+    let said = "config.toml isn't valid TOML, so its copy leaves out every line naming a key: romm-password, \
+                settings named like a token";
+    assert!(lines.iter().any(|l| l == said), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("TESTKEY-never-logged-r6")), "{lines:?}");
 }

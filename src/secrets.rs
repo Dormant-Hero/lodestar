@@ -16,6 +16,7 @@
 //! - A keyring that can't be used now (left locked, not answering) never leaves a key without a
 //!   place: the keys file takes it until the keyring can (see worker.rs).
 
+mod broken;
 mod file;
 mod service;
 mod worker;
@@ -177,9 +178,6 @@ struct KeyLine<'a> {
     value: std::ops::Range<usize>,
     /// Inline tables the value opens and leaves open (the first line of one over several lines).
     opens: usize,
-    /// A multi-line string or array opens here and never closes: the entry is read as one line, but
-    /// nothing after it can be told apart from its value.
-    unclosed: bool,
     /// When the entry sets more than one setting at its own level (`url = "u", password = "…",`
     /// in an inline table over several lines, or a key after a `}` that closes one): its runs of
     /// settings, each read as a table of its own. Empty otherwise.
@@ -240,10 +238,6 @@ impl Run {
 impl KeyLine<'_> {
     fn value(&self) -> &str {
         &self.text[self.value.clone()]
-    }
-
-    fn in_table(&self) -> bool {
-        self.alt_key.is_some()
     }
 
     /// The entry sets the setting at `path`, or holds an inline table that names it.
@@ -610,7 +604,6 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
             KeyLine {
                 text: whole,
                 value: e.value.min(end) - e.start..end - e.start,
-                unclosed: (e.key.is_some() || !runs.is_empty()) && unclosed.contains(&e.start),
                 opens: e.after.saturating_sub(e.depth),
                 key: e.key,
                 alt_key: e.alt_key,
@@ -618,152 +611,6 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
             }
         })
         .collect())
-}
-
-/// One entry of config text without the secrets it sets (None: drop it all). `secrets` are
-/// the secrets' names and paths. An entry that sets one is dropped; a hand-written inline
-/// table (`romm = { url = "…", password = "…" }`) is written back without the secret fields.
-/// An entry whose secret can't be read is dropped too, and its secret's name added to
-/// `unreadable`: the value can't be told apart from the rest.
-fn without_secrets<'a>(
-    kl: &KeyLine<'a>,
-    secrets: &[(&'a str, Vec<&str>)],
-    unreadable: &mut BTreeSet<&'a str>,
-) -> Option<std::borrow::Cow<'a, str>> {
-    use std::borrow::Cow;
-    if !kl.runs.is_empty() {
-        return runs_without_secrets(kl, secrets, unreadable);
-    }
-    let below = |key: &[String]| -> Vec<(&'a str, Vec<&str>)> {
-        secrets
-            .iter()
-            .filter(|(_, p)| p.len() >= key.len() && p.iter().zip(key).all(|(a, b)| a == b))
-            .map(|(name, p)| (*name, p[key.len()..].to_vec()))
-            .collect()
-    };
-    // A `}` after the value closes a table opened above: kept when the rest goes.
-    let closing = || {
-        let rest = kl.text[kl.value.end..].trim_start();
-        rest.starts_with('}').then_some(Cow::Borrowed(rest))
-    };
-    let set_here: Vec<&str> = [&kl.key, &kl.alt_key]
-        .into_iter()
-        .flatten()
-        .flat_map(|k| below(k))
-        .filter(|(_, rest)| rest.is_empty())
-        .map(|(name, _)| name)
-        .collect();
-    if !set_here.is_empty() {
-        if kl.read().is_none() {
-            unreadable.extend(set_here);
-        }
-        return closing();
-    }
-    let keep = Some(Cow::Borrowed(kl.text));
-    let Some(key) = &kl.key else { return keep };
-    let inside = below(key);
-    if inside.is_empty() || !kl.value().trim_start().starts_with('{') {
-        return keep;
-    }
-    let Some(toml::Value::Table(mut table)) = kl.read() else {
-        let named: Vec<&str> = secrets.iter().filter(|(_, path)| kl.names(path)).map(|(name, _)| *name).collect();
-        if named.is_empty() {
-            return keep;
-        }
-        unreadable.extend(named);
-        return closing();
-    };
-    let removed = inside.iter().filter(|(_, rest)| take_path(&mut table, rest)).count();
-    if removed == 0 {
-        return keep;
-    }
-    let shown = toml::Value::Table(table).to_string();
-    let value = match kl.opens {
-        0 if kl.in_table() => format!("{shown},"),
-        0 => shown,
-        // The first line of a table over several lines: what is left of it, still open.
-        1 => match shown.strip_suffix('}').map(str::trim_end) {
-            Some(open) if open.ends_with('{') => open.to_string(),
-            Some(open) => format!("{open},"),
-            None => return closing(),
-        },
-        // Tables inside it left open too: can't be written back as they were.
-        _ => return closing(),
-    };
-    let head = &kl.text[..kl.value.start];
-    let tail = &kl.text[kl.value.end..];
-    Some(Cow::Owned(format!("{head} {value}{tail}")))
-}
-
-/// [`without_secrets`] for an entry that sets more than one setting at its own level: each
-/// [`Run`] that sets a secret, or a table holding one, is read as a table and written back
-/// without it. A run whose secret can't be read is left out (its commas kept), and the secret's
-/// name added to `unreadable`.
-fn runs_without_secrets<'a>(
-    kl: &KeyLine<'a>,
-    secrets: &[(&'a str, Vec<&str>)],
-    unreadable: &mut BTreeSet<&'a str>,
-) -> Option<std::borrow::Cow<'a, str>> {
-    let mut out = String::new();
-    let mut at = 0;
-    for run in &kl.runs {
-        let text = &kl.text[run.span.clone()];
-        out.push_str(&kl.text[at..run.span.start]);
-        at = run.span.end;
-        let inside: Vec<_> = run.inside(secrets).into_iter().filter(|(_, rest)| run.sets(rest)).collect();
-        if inside.is_empty() || run.table.is_none() {
-            out.push_str(text);
-            continue;
-        }
-        let body = text.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
-        let lead = &text[..text.len() - body.len()];
-        let trail = &body[body.trim_end().len()..];
-        // The secrets left out unread.
-        let unread: Vec<&str> = match run.read(kl.text) {
-            Some(mut t) => {
-                let taken: Vec<&str> =
-                    inside.iter().filter(|(_, rest)| take_path(&mut t, rest)).map(|(name, _)| *name).collect();
-                if taken.is_empty() {
-                    out.push_str(text);
-                    continue;
-                }
-                if run.opens == 0 {
-                    let shown = toml::Value::Table(t).to_string();
-                    let shown = shown.trim().strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or("").trim();
-                    let comma = if body.trim_end().ends_with(',') { "," } else { "" };
-                    if !shown.is_empty() {
-                        out.push_str(&format!("{lead}{shown}{comma}{trail}"));
-                        continue;
-                    }
-                    vec![]
-                } else {
-                    // A table it opens is left open: it can't be written back as it was.
-                    taken
-                }
-            }
-            None => {
-                let named: Vec<&str> =
-                    inside.iter().filter(|(_, rest)| run.names(kl.text, rest)).map(|(name, _)| *name).collect();
-                if named.is_empty() {
-                    out.push_str(text);
-                    continue;
-                }
-                named
-            }
-        };
-        unreadable.extend(unread);
-        // Left out: the comma before it still parts what is around it.
-        if lead.contains(',') {
-            out.push_str(lead.trim_end());
-        } else {
-            out.push_str(lead);
-        }
-    }
-    out.push_str(&kl.text[at..]);
-    if out == kl.text {
-        return Some(std::borrow::Cow::Borrowed(kl.text));
-    }
-    (!out.trim().is_empty()).then_some(std::borrow::Cow::Owned(out))
 }
 
 /// A value as written after a key's `=`, read as TOML: a string, an inline table (also over
@@ -804,45 +651,69 @@ fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
     at.remove(*last).is_some()
 }
 
-/// config.toml `text` with the secrets `names` taken out (for `config.toml.bak`). Works on text
-/// that isn't valid TOML too, entry by entry (`without_secrets`); for valid TOML that still
-/// holds one in another shape, the table is written out without it. A secret whose value can't
-/// be read is left out with the whole entry it is in, and its name logged (never the value).
-pub fn strip_from_text(text: &str, names: &[String]) -> String {
-    let (out, unreadable) = strip(without_bom(text), names);
-    for name in unreadable {
-        log::warn!("left {name} out of the copy of config.toml: its value couldn't be read");
+/// config.toml `text` with the secrets `names` taken out, for `config.toml.bak`. Text that is
+/// valid TOML loses just those settings (its lines, or the table written out again). From text
+/// that isn't, every line naming a key, token or password is left out ([`broken::guard`]), and
+/// the log says what they were named (never a value).
+pub fn strip_from_text(text: &str, names: &[String]) -> Stripped {
+    let stripped = strip(without_bom(text), names);
+    if let Some(left) = &stripped.left_out
+        && !(left.names.is_empty() && left.like.is_empty())
+    {
+        let named = left.names.iter().cloned();
+        let like = left.like.iter().map(|l| format!("settings named like a {l}"));
+        log::warn!(
+            "config.toml isn't valid TOML, so its copy leaves out every line naming a key: {}",
+            named.chain(like).collect::<Vec<_>>().join(", ")
+        );
     }
-    out
+    stripped
 }
 
-/// Config `text` holds any of the secrets `names`, in any shape [`strip_from_text`] takes out.
+/// Config `text` holds any of the secrets `names` (or, when it isn't valid TOML, anything named
+/// like a credential): [`strip_from_text`] would change it.
 pub fn holds_any(text: &str, names: &[String]) -> bool {
     let text = without_bom(text);
-    strip(text, names).0 != text
+    strip(text, names).text != text
 }
 
-/// [`strip_from_text`] without the log: the text, and the secrets left out unread.
-fn strip<'a>(text: &'a str, names: &'a [String]) -> (String, BTreeSet<&'a str>) {
-    let secrets: Vec<(&str, Vec<&str>)> = names.iter().filter_map(|n| Some((n.as_str(), toml_path(n)?))).collect();
-    let mut unreadable = BTreeSet::new();
-    let mut out = String::new();
-    for kl in key_lines(text) {
-        let kept = without_secrets(&kl, &secrets, &mut unreadable);
-        if kl.unclosed && kept.as_deref() != Some(kl.text) {
-            // Nothing after an open string can be told apart from the secret's value.
-            break;
-        }
-        out.extend(kept);
-    }
-    let out = match toml::from_str::<toml::Table>(&out) {
-        Ok(mut t) => {
-            let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
-            if removed > 0 { toml::to_string_pretty(&t).unwrap_or(out) } else { out }
-        }
-        Err(_) => out,
+/// What [`strip_from_text`] made of config text.
+pub struct Stripped {
+    pub text: String,
+    /// When the text isn't valid TOML: what was left out.
+    pub left_out: Option<LeftOut>,
+}
+
+/// What the copy of a config.toml that isn't valid TOML left out: the secrets whose lines went
+/// (by name), and what the other lines were named like.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub names: BTreeSet<String>,
+    pub like: BTreeSet<String>,
+}
+
+/// [`strip_from_text`] without the log.
+fn strip(text: &str, names: &[String]) -> Stripped {
+    let Ok(table) = toml::from_str::<toml::Table>(text) else {
+        let g = broken::guard(text, names, true);
+        let left_out = LeftOut {
+            names: g.names.iter().map(|n| n.to_string()).collect(),
+            like: g.like.iter().map(|n| n.to_string()).collect(),
+        };
+        return Stripped { text: g.text, left_out: Some(left_out) };
     };
-    (out, unreadable)
+    let mut want = table.clone();
+    // Every one taken out (`any` would stop at the first).
+    if names.iter().filter(|n| take_from_table(&mut want, n)).count() == 0 {
+        return Stripped { text: text.to_string(), left_out: None };
+    }
+    // Their lines left out, when that is all that changes; else the table without them.
+    let lines = broken::guard(text, names, false).text;
+    let text = match toml::from_str::<toml::Table>(&lines) {
+        Ok(t) if t == want => lines,
+        _ => toml::to_string_pretty(&want).unwrap_or_default(),
+    };
+    Stripped { text, left_out: None }
 }
 
 /// Secrets config.toml `text` holds that its settings didn't give (text that isn't valid TOML,
