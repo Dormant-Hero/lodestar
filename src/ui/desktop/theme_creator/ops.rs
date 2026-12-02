@@ -43,7 +43,8 @@ impl ElPath {
     }
 }
 
-fn nested(el: &Element, n: Nest) -> Option<&Vec<Element>> {
+/// The parts of `el` held under `n`: None when it holds none of that sort.
+pub fn nested(el: &Element, n: Nest) -> Option<&Vec<Element>> {
     match (n, el) {
         (
             Nest::Children,

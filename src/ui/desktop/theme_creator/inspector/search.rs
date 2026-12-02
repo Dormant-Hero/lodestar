@@ -3,7 +3,10 @@
 //! word typed must be found, in any order and any case. Keys the element doesn't use are
 //! found too, with the reason, so nothing is out of reach.
 
-use super::super::fields::{self, Group, KINDS, Kind, Place, Row, Verdict, Widget};
+use super::super::fields::{self, Group, KINDS, Kind, Parent, Place, Row, Verdict, Widget};
+use super::super::ops::{self, ElPath, Nest};
+use crate::theme::Element;
+use std::collections::HashMap;
 use toml::{Table, Value};
 
 /// What was typed, as lower-case words.
@@ -82,15 +85,7 @@ pub struct Found {
 /// keys of other kinds it doesn't use. `set` is the element's table, `defaults` its kind's.
 pub fn in_element(q: &Query, kind: &Kind, place: Place, set: &Table, defaults: &Table) -> Vec<Found> {
     let rows = kind.rows();
-    let mut out = Vec::new();
-    for row in &rows {
-        let dim = match row.verdict(place, &rows, set, defaults) {
-            Verdict::Absent(why) => Some(why),
-            Verdict::Applies | Verdict::Greyed(_) => None,
-        };
-        let group = (row.group, row.group.title(kind.label));
-        walk(q, row, row.path.to_string(), group, set.get(row.path), &dim, &mut out);
-    }
+    let mut out = own(q, kind, &rows, place, set, defaults);
     let not_used = format!("{} doesn't use this", a_kind(kind));
     let mut others: Vec<&'static Row> = Vec::new();
     for other in KINDS {
@@ -105,6 +100,65 @@ pub fn in_element(q: &Query, kind: &Kind, place: Place, set: &Table, defaults: &
         walk(q, row, row.path.to_string(), group, set.get(row.path), &Some(not_used.clone()), &mut out);
     }
     out
+}
+
+/// The rows of `kind` (`rows`) that `q` finds, those that do nothing at `place` dim.
+fn own(q: &Query, kind: &Kind, rows: &[&'static Row], place: Place, set: &Table, defaults: &Table) -> Vec<Found> {
+    let mut out = Vec::new();
+    for row in rows {
+        let dim = match row.verdict(place, rows, set, defaults) {
+            Verdict::Absent(why) => Some(why),
+            Verdict::Applies | Verdict::Greyed(_) => None,
+        };
+        let group = (row.group, row.group.title(kind.label));
+        walk(q, row, row.path.to_string(), group, set.get(row.path), &dim, &mut out);
+    }
+    out
+}
+
+/// The elements of a screen (`els`), parts inside others too, whose settings `q` finds, in
+/// the order the list of elements shows them, with how many it finds in each (settings that
+/// do nothing where the element sits aside).
+pub fn in_elements(q: &Query, els: &[Element]) -> Vec<(ElPath, usize)> {
+    let mut defaults = HashMap::new();
+    let mut out = Vec::new();
+    for (i, e) in els.iter().enumerate() {
+        in_parts(q, e, ElPath::top(i), Parent::Screen, &mut defaults, &mut out);
+    }
+    out
+}
+
+/// The element `e` at `p`, held by `parent`, and the parts it holds (`in_elements`). A bare
+/// element of each kind is made once, in `defaults`.
+fn in_parts(
+    q: &Query,
+    e: &Element,
+    p: ElPath,
+    parent: Parent,
+    defaults: &mut HashMap<&'static str, Table>,
+    out: &mut Vec<(ElPath, usize)>,
+) {
+    if let (Some(kind), Ok(set)) = (KINDS.iter().find(|k| k.key == e.kind()), e.to_table()) {
+        let bare = defaults.entry(kind.key).or_insert_with(|| {
+            let t = Table::from_iter([("type".to_string(), Value::String(kind.key.to_string()))]);
+            Element::from_table(t).to_table().unwrap_or_default()
+        });
+        let place = Place { parent, desktop: false, base: true };
+        let n = own(q, kind, &kind.rows(), place, &set, bare).iter().filter(|f| f.dim.is_none()).count();
+        if n > 0 {
+            out.push((p.clone(), n));
+        }
+    }
+    for nest in [Nest::Children, Nest::Items] {
+        let parent = match (nest, e) {
+            (Nest::Items, _) => Parent::Item,
+            (_, Element::Stack { .. }) => Parent::Stack,
+            _ => Parent::Box,
+        };
+        for (i, part) in ops::nested(e, nest).into_iter().flatten().enumerate() {
+            in_parts(q, part, p.child(nest, i), parent, defaults, out);
+        }
+    }
 }
 
 /// `row` and the rows of the table it holds.

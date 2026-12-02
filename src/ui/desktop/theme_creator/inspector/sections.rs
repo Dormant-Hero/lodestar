@@ -4,12 +4,12 @@
 
 use super::super::super::Pal;
 use super::super::doc::Doc;
-use super::super::fields::{self, Row, Widget};
-use super::super::ops::keys;
+use super::super::fields::{self, INDENT, Row, Widget};
+use super::super::ops::{self, keys};
 use super::super::widgets::{heading, note};
 use super::super::{Banner, CreatorDlg};
 use super::controls::{Edit, Panel};
-use super::{layers, row, search, units};
+use super::{kept, layers, row, search, units};
 use crate::theme::{FontScale, ThemeFile};
 use egui::{Id, RichText, Ui};
 use std::collections::HashMap;
@@ -106,12 +106,16 @@ pub fn show(ui: &mut Ui, d: &mut CreatorDlg, desktop_theme: Option<&str>, pal: &
     }
 }
 
-/// A line per section, saying how much of it the theme sets, or how much a search finds.
+/// A line per section, saying how much of it the theme sets, or how much a search finds;
+/// while searching, the elements of the screen it finds settings of come first.
 fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+    let query = search::Query::new(&d.insp.search);
+    if query.is_some() {
+        on_this_screen(ui, d, pal);
+    }
     let Some(doc) = d.doc.as_ref() else { return };
     heading(ui, "The theme's own settings", pal);
     let file = d.insp.file_table(doc);
-    let query = search::Query::new(&d.insp.search);
     for row in fields::rows_for_file().iter().filter(|r| LISTED.contains(&r.path)) {
         let Some(open) = open_at(row.path) else { continue };
         let Some(words) = summary(&file, query.as_ref(), &open) else { continue };
@@ -121,6 +125,39 @@ fn list(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             }
             ui.label(RichText::new(words).size(11.0).color(pal.dim));
         });
+    }
+}
+
+/// The elements of the screen shown whose settings the search finds, a line each, which
+/// selects the element with the search kept.
+fn on_this_screen(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+    let Some(doc) = d.doc.as_ref() else { return };
+    let found = d.insp.found_in_elements(doc, d.view, &d.insp.search.clone());
+    let Some(els) = doc.file.view(d.view).map(|v| v.elements.as_slice()).filter(|_| !found.is_empty()) else {
+        return;
+    };
+    heading(ui, "Elements on this screen", pal);
+    if found.len() > kept::SHOWN {
+        note(ui, &format!("The first {} of {}; select an element to search it.", kept::SHOWN, found.len()), pal);
+    }
+    let mut select = None;
+    for (p, n) in found.iter().take(kept::SHOWN) {
+        let Some(e) = ops::get(els, p) else { continue };
+        let name = match e.common().name.trim() {
+            "" => ops::summary(e),
+            name => name.to_string(),
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(INDENT * p.sub.len() as f32);
+            if ui.add(egui::Button::new(format!("▸ {name}")).small()).clicked() {
+                select = Some(p.clone());
+            }
+            let words = format!("{} · {n} found", ops::kind_word(e));
+            ui.label(RichText::new(words).size(11.0).color(pal.dim));
+        });
+    }
+    if select.is_some() {
+        d.sel = select;
     }
 }
 

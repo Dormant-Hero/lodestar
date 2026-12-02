@@ -1008,3 +1008,29 @@ fn a_row_found_by_the_words_of_its_help_shows_its_help() {
     assert!(said > label && said < next, "under the row\n{texts:?}");
     assert!(help.contains("on this controller screen"), "{help}");
 }
+
+#[test]
+fn a_search_of_the_whole_theme_lists_the_elements_it_finds_settings_of() {
+    let mut frames = Frames::new();
+    let text = "[[games.elements]]\ntype = \"carousel\"\nid = \"shelf\"\nname = \"Shelf\"\n\n[[games.elements]]\n\
+                type = \"stack\"\nid = \"panel\"\n\n[[games.elements.children]]\ntype = \"grid\"\nid = \"tiles\"\n\
+                name = \"Tiles\"\n";
+    let mut d = creator(text, Layer::Base);
+    d.sel = None;
+    d.insp.search = "names under the covers".into();
+    (0..3).for_each(|_| _ = frames.frame(&mut d, vec![]));
+    frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 200.0), -150.0));
+    let texts = frames.seen(&mut d, vec![]);
+    let heading = texts.iter().find(|(t, _)| t == "Elements on this screen").unwrap_or_else(|| panic!("{texts:?}"));
+    let shelf = painted(&texts, "▸ Shelf", None);
+    let tiles = painted(&texts, "▸ Tiles", None);
+    assert!(heading.1.y < shelf.y && shelf.y < tiles.y, "in the list's order\n{texts:?}");
+    assert!(!texts.iter().any(|(t, _)| t.contains("Stack ·")), "a stack has no such setting\n{texts:?}");
+    for events in click_at(tiles) {
+        frames.frame(&mut d, events);
+    }
+    assert_eq!(d.sel, Some(ElPath::top(1).child(Nest::Children, 0)), "the grid inside the stack");
+    assert_eq!(d.insp.search, "names under the covers", "the search is kept");
+    let texts = (0..2).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    assert!(texts.iter().any(|(t, _)| t.starts_with("Showing 2 of ")), "what it found there\n{texts:?}");
+}

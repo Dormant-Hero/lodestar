@@ -75,7 +75,8 @@ the Check page's *Show* goes straight to the row.
 
 With nothing selected, the panel lists the theme's own sections: details, palette, fonts, the desktop window,
 sounds, music, colour schemes and console pictures, each saying how much it sets. Click one to open its rows;
-◀ goes back. The theme's id, format and the Lodestar it was made with are shown but can't be changed here.
+◀ goes back. A search here lists first the elements of the screen shown whose settings it finds; click one to
+select it with the search kept. The theme's id, format and the Lodestar it was made with are shown but can't be changed here.
 A row the theme sets says "Set by the theme itself" in its menu, and its reset takes the value out of the file,
 so the default shows again.
 

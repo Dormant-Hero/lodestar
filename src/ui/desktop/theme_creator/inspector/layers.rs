@@ -239,6 +239,9 @@ pub fn value_at<'a>(t: &'a Table, path: &str) -> Option<&'a Value> {
     Some(v)
 }
 
+/// The elements a search finds settings of, and how many in each.
+pub type FoundElements = Arc<Vec<(ElPath, usize)>>;
+
 /// What the settings panel keeps while the creator is open.
 #[derive(Default)]
 pub struct Memory {
@@ -264,6 +267,9 @@ pub struct Memory {
     /// How many settings of the theme's own the search finds, and for which theme state and
     /// text.
     found_in_sections: Option<((u64, u64, String), usize)>,
+    /// The elements of the screen shown whose settings the search finds, and how many in
+    /// each, for which theme state, screen and text.
+    found_in_elements: Option<((u64, u64, ViewKind, String), FoundElements)>,
     /// A row to scroll to once (a jump to the layer that sets it).
     pub reveal: Option<String>,
     /// A row lit for a moment, with words under it (a value held to its range).
@@ -400,6 +406,24 @@ impl Memory {
         };
         self.found_in_sections = Some((key, n));
         n
+    }
+
+    /// The elements of the screen `view` whose settings `text` finds (`search::in_elements`),
+    /// worked out again only when the theme, the screen or the text changed.
+    pub fn found_in_elements(&mut self, doc: &Doc, view: ViewKind, text: &str) -> FoundElements {
+        let key = (doc.serial, doc.rev, view, text.to_string());
+        if let Some((k, found)) = &self.found_in_elements
+            && *k == key
+        {
+            return found.clone();
+        }
+        let found = match (super::search::Query::new(text), doc.file.view(view)) {
+            (Some(q), Some(v)) => super::search::in_elements(&q, &v.elements),
+            _ => Vec::new(),
+        };
+        let found = Arc::new(found);
+        self.found_in_elements = Some((key, found.clone()));
+        found
     }
 
     /// The tables of the element at `path`, worked out again only when the theme, the
