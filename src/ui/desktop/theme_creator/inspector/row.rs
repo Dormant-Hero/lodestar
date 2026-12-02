@@ -692,6 +692,10 @@ fn as_shown(p: &Panel, row: &Row, v: &Value) -> String {
 /// A key whose being unset means "none": the word, and ＋ to set it.
 fn switch_on(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str) {
     if let Ghost::Absent(word) = row.ghost {
+        let word = match (row.widget, word.parse::<f32>()) {
+            (Widget::Number { .. }, Ok(n)) => Scale::of(row.unit, p.base, p.reading).shown(n).to_string(),
+            _ => word.to_string(),
+        };
         ui.label(RichText::new(word).size(12.0).color(p.pal.dim));
     }
     let id = p.id(key);

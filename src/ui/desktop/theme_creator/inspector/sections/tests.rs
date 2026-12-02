@@ -293,6 +293,15 @@ fn unset_text_sizes_show_the_sizes_the_window_uses() {
 }
 
 #[test]
+fn an_unset_share_shows_what_it_stands_for_in_its_unit() {
+    let (_, texts) = draw_section(&doc(), "desktop");
+    let after: Vec<&str> =
+        texts.iter().skip_while(|t| *t != "Page art fade").skip(1).take(3).map(String::as_str).collect();
+    assert_eq!(after.first(), Some(&"65"), "{after:?}");
+    assert!(after.contains(&"%"), "{after:?}");
+}
+
+#[test]
 fn an_empty_list_of_the_desktop_window_says_what_it_takes() {
     let (_, texts) = draw_section(&doc(), "desktop");
     for label in ["Art fades", "Over the art"] {
