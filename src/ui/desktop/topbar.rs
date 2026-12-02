@@ -336,21 +336,29 @@ impl DesktopUi {
         let q = self.filter.search.trim();
         let tip = if q.is_empty() { "Search library (Ctrl+F)".to_string() } else { format!("Search: “{q}”") };
         let btn = icon_button(ui, Icon::Search, !q.is_empty(), BAR_H, &tip);
+        let popup = egui::Popup::default_response_id(&btn);
         if self.focus_search {
-            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&btn));
+            egui::Popup::open_id(ui.ctx(), popup);
         }
-        egui::Popup::from_toggle_button_response(&btn)
+        let done = egui::Popup::from_toggle_button_response(&btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 if btn.clicked() {
                     self.focus_search = true;
                 }
-                self.search_field(ui, 260.0);
-            });
+                self.search_field(ui, 260.0)
+            })
+            .is_some_and(|r| r.inner);
+        // Enter, Down or Esc gave the keyboard back to the games: the box gets out of their way.
+        if done {
+            egui::Popup::close_id(ui.ctx(), popup);
+        }
     }
 
-    /// The search box itself, `width` wide.
-    fn search_field(&mut self, ui: &mut Ui, width: f32) {
+    /// The search box itself, `width` wide. True when the box gave up the keyboard this frame
+    /// (Enter, Esc, Down or Page Down).
+    fn search_field(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let mut done = false;
         let pal = self.pal;
         let fill = ui.visuals().text_edit_bg_color();
         let id = egui::Id::unique("ls_search");
@@ -387,6 +395,7 @@ impl DesktopUi {
                     if esc && (resp.lost_focus() || resp.has_focus()) {
                         self.filter.search.clear();
                         resp.surrender_focus();
+                        done = true;
                     }
                     // Down / Page Down hand the keyboard back to the results (query kept);
                     // Enter already does that (single-line edits drop focus on Enter).
@@ -394,7 +403,9 @@ impl DesktopUi {
                         && ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::PageDown))
                     {
                         resp.surrender_focus();
+                        done = true;
                     }
+                    done |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if !self.filter.search.is_empty()
                         && icon_button(ui, Icon::Close, false, 18.0, "Clear search").clicked()
                     {
@@ -402,6 +413,7 @@ impl DesktopUi {
                     }
                 });
             });
+        done
     }
 }
 

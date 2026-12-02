@@ -1139,3 +1139,48 @@ fn esc_in_the_search_box_clears_it() {
     frame(&mut ui, &mut st, vec![]);
     assert_eq!(ui.filter.search, "", "Esc cleared it");
 }
+
+/// On a bar too short for the search box, the box opens in a popup below a search button; Enter
+/// hands the keyboard back to the games and closes the popup, so it no longer covers them.
+#[test]
+fn the_search_popup_closes_on_enter() {
+    use crate::config::{GroupBy, QuickPreset};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new((1..=20).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.preset = QuickPreset::MostPlayed;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 560.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+    };
+    // Popups are areas in the foreground.
+    let popups =
+        || ctx.memory(|m| m.areas().visible_layer_ids()).iter().filter(|l| l.order == egui::Order::Foreground).count();
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    let before = popups();
+    ui.focus_search = true;
+    frame(&mut ui, &mut st, vec![]);
+    frame(&mut ui, &mut st, vec![egui::Event::Text("game".into())]);
+    assert_eq!(ui.filter.search, "game");
+    assert_eq!(popups(), before + 1, "the search box is in its popup");
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    frame(&mut ui, &mut st, vec![enter]);
+    frame(&mut ui, &mut st, vec![]);
+    assert_eq!(popups(), before, "Enter closed it");
+    assert_eq!(ui.filter.search, "game", "the search stays");
+}
