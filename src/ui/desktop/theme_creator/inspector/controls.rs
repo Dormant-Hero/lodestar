@@ -465,12 +465,15 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
 /// whole path, by its file's name, not the folders it is in.
 fn now_line(now: &str, kinds: Use) -> String {
     let name = |path: &str| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+    let whole_path = |s: &str| {
+        s.strip_prefix('/').is_some_and(|rest| {
+            rest.contains('/') && rest.split('/').all(|part| !part.is_empty() && part.trim() == part)
+        })
+    };
     let now = match (now.trim(), kinds) {
         ("", _) => "(empty for this game)".to_string(),
         (path, Use::Picture) => format!("a picture ({})", name(path).unwrap_or_default()),
-        (path, _) if path.starts_with('/') && path[1..].contains('/') => {
-            name(path).map_or_else(|| path.to_string(), |n| format!("…/{n}"))
-        }
+        (path, _) if whole_path(path) => name(path).map_or_else(|| path.to_string(), |n| format!("…/{n}")),
         _ => now.to_string(),
     };
     format!("Now: {now}").chars().take(120).collect()

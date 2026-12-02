@@ -547,4 +547,5 @@ fn a_picture_shows_now_by_its_files_name() {
     assert_eq!(now_line(path, Use::Text), "Now: …/library_600x900.jpg");
     assert_eq!(now_line("/home/someone/Games/Old School/run.sh", Use::Text), "Now: …/run.sh");
     assert_eq!(now_line("/ 2 == 2", Use::Flag), "Now: / 2 == 2");
+    assert_eq!(now_line("/r/games/ news", Use::Text), "Now: /r/games/ news");
 }
