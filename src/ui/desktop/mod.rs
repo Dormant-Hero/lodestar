@@ -181,6 +181,10 @@ pub struct DesktopUi {
     /// The games were sent to the top (`scroll_to_top`) with this game selected: until the
     /// selection or the scroll moves, a layout change keeps them there (see `keep_in_view`).
     held_at_top: Option<Option<GameId>>,
+    /// A layout change (`keep_in_view`) asks to bring the selected game back into view next
+    /// frame. Unlike `scroll_to_sel` it is no request from the user, so it doesn't stop a new
+    /// sort, filter or search from going to the top.
+    relaid_out: bool,
     /// The first game drawn in the games' scroll area last frame (its place in the shown list).
     first_shown: Option<usize>,
     grid_cols: usize,
@@ -278,6 +282,7 @@ impl Default for DesktopUi {
             scroll_to_sel: false,
             scroll_to_top: false,
             held_at_top: None,
+            relaid_out: false,
             first_shown: None,
             grid_cols: 1,
             grid_view_size: None,
@@ -397,7 +402,7 @@ impl DesktopUi {
         // Also during the first frames, while egui settles the side panels' sizes.
         if self.last_screen != Some(screen) || self.frame < 3 {
             self.last_screen = Some(screen);
-            self.scroll_to_sel = true;
+            self.keep_in_view();
         }
         self.frame += 1;
         // While a dialog has its own window, that window gets the pad (own_window.rs).

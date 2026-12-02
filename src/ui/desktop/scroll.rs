@@ -7,7 +7,8 @@ impl DesktopUi {
     /// wins.
     pub(super) fn take_scroll(&mut self) -> (bool, bool) {
         let to_top = std::mem::take(&mut self.scroll_to_top);
-        let to_sel = std::mem::take(&mut self.scroll_to_sel) && !to_top;
+        let relaid_out = std::mem::take(&mut self.relaid_out);
+        let to_sel = (std::mem::take(&mut self.scroll_to_sel) || relaid_out) && !to_top;
         if to_top {
             self.held_at_top = Some(self.selected);
         } else if to_sel {
@@ -30,7 +31,7 @@ impl DesktopUi {
         if self.held_at_top.is_some_and(|sel| sel == self.selected) {
             self.scroll_to_top = true;
         } else {
-            self.scroll_to_sel = true;
+            self.relaid_out = true;
         }
     }
 }

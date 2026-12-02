@@ -916,11 +916,15 @@ fn a_sidebar_pick_starts_at_the_top_when_the_chip_bar_comes_or_goes() {
         ui.select_pos(&st, p);
         frames(&mut ui, &mut st);
         assert!(ui.first_shown.is_some_and(|p| p > 0), "{view:?}: Game 118 shown");
+        // A click in the sidebar changes the filter while that frame is drawn: the chip bar
+        // comes in the same frame, before the view is rebuilt for the new filter.
         ui.src_sel = vec![SrcKey::source(Source::Steam)];
+        ui.keep_in_view();
         frames(&mut ui, &mut st);
         assert_eq!(ui.first_shown, Some(0), "{view:?}: Steam picked, the chip bar came");
         assert_eq!(ui.selected, Some(118), "{view:?}");
         ui.src_sel.clear();
+        ui.keep_in_view();
         frames(&mut ui, &mut st);
         assert_eq!(ui.first_shown, Some(0), "{view:?}: chip removed, the chip bar went");
     }
