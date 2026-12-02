@@ -1333,8 +1333,16 @@ fn anything_named_like_a_credential_leaves_a_broken_configs_copy() {
         ("x = = 1\ntokens = [\n  \"TESTKEY\",\n]\na = 1\n", "x = = 1\na = 1\n"),
         ("x = = 1\npasswd = \"\"\"\nTESTKEY\n\"\"\"\na = 1\n", "x = = 1\na = 1\n"),
         ("x = = 1\nsecret = '''\nTESTKEY\n[next]\na = 1\n", "x = = 1\n"),
-        // An inline table left open ends at the next header, as TOML would read it.
-        ("x = = 1\nromm = { token = \"TESTKEY\"\n[desktop]\na = 1\n", "x = = 1\n[desktop]\na = 1\n"),
+        // An inline table left open runs over headers (it may run over lines), up to its end.
+        ("x = = 1\nromm = { token = \"TESTKEY\"\n[desktop]\na = 1\n", "x = = 1\n"),
+        (
+            "x = = 1\nromm = { url = \"u\",\n  password = {\n[desktop]\n  v = \"TESTKEY\" }\na = 1\n",
+            "x = = 1\nromm = { url = \"u\",\na = 1\n",
+        ),
+        // A header named like a credential in it takes all it holds.
+        ("x = = 1\nsecret = {\n[auth]\n}\nuser = \"TESTKEY\"\n[next]\na = 1\n", "x = = 1\n[next]\na = 1\n"),
+        // A string left open ends at a header, which can't be the rest of it.
+        ("x = = 1\ntoken = \"TESTKEY\n[desktop]\na = 1\n", "x = = 1\n[desktop]\na = 1\n"),
         // Names only: the lists of keys config.toml keeps.
         ("x = = 1\nkeys_cleared = [\"romm-token\"]\n", "x = = 1\nkeys_cleared = [\"romm-token\"]\n"),
     ];

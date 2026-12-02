@@ -84,8 +84,10 @@ pub(super) fn guard<'a>(text: &str, names: &'a [String], credentials: bool) -> G
                 let found = hits(line, &fields, credentials);
                 note(&mut g, &fields, &context, &found);
                 r.follow(line);
-                // A name with its value still to come takes the next line too.
+                // A name with its value still to come takes the next line too, and a header
+                // named like a credential all it holds.
                 r.pending |= found.iter().any(|h| h.alone);
+                r.table |= header.is_some_and(|end| found.iter().any(|h| h.at < end));
                 if r.done() {
                     region = None;
                 }
@@ -464,11 +466,12 @@ impl Region {
     }
 
     /// The next line, `header` when it is one, is no part of it: a header ends a table's
-    /// region, an inline table left open and a string left open, as TOML would end them there
-    /// (not inside a list or multi-line string, nor where the value is still to come, where a
-    /// line that looks like a header may be a list).
+    /// region and a string left open (a string can't run over a line, and a header is never
+    /// the rest of one), but not a list, an inline table (which may run over lines too) or a
+    /// multi-line string, nor a value still to come, where a line that looks like a header
+    /// may be a list.
     fn ends_at(&self, header: bool) -> bool {
-        header && self.quote.is_none() && self.brackets <= 0 && !self.pending
+        header && self.quote.is_none() && self.brackets <= 0 && self.braces <= 0 && !self.pending
     }
 
     /// Take `line` in.
