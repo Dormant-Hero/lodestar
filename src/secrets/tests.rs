@@ -354,6 +354,25 @@ fn a_broken_config_that_starts_with_a_byte_order_mark_loses_its_keys() {
     }
 }
 
+/// Key names written with escapes (`"pass\u0077ord"`, `["ro\u006dm"]`) in a config.toml that
+/// isn't valid TOML: the names are read as TOML reads them, so the key moves and the copy keeps
+/// none.
+#[test]
+fn escaped_key_names_in_a_broken_config_count() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        ("x = = 1\n[romm]\n\"pass\\u0077ord\" = \"TESTKEY-esc\"\nurl = \"u\"\n", "x = = 1\n[romm]\nurl = \"u\"\n"),
+        ("x = = 1\n[\"ro\\u006dm\"]\npassword = \"TESTKEY-esc\"\n", "x = = 1\n[\"ro\\u006dm\"]\n"),
+        ("x = = 1\nromm.\"pass\\U00000077ord\" = \"TESTKEY-esc\"\n", "x = = 1\n"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert_eq!(in_config(&c), map(&[("romm-password", "TESTKEY-esc")]), "{text}");
+    }
+}
+
 /// The same shapes through a start: keys over several lines move into the keys file, and
 /// neither config.toml nor its copy keeps them.
 #[test]

@@ -615,10 +615,12 @@ fn key_parts(k: &str, end: char) -> (Vec<String>, Option<&str>) {
     let mut chars = k.char_indices();
     while let Some((i, c)) = chars.next() {
         match (quote, c) {
-            (Some('"'), '\\') => match chars.next() {
-                Some((_, e @ ('"' | '\\'))) => part.push(e),
-                Some((_, e)) => part.extend(['\\', e]),
-                None => part.push(c),
+            (Some('"'), '\\') => match unescape(&k[i + 1..]) {
+                Some((e, len)) => {
+                    part.push(e);
+                    chars.nth(len - 1);
+                }
+                None => part.extend(std::iter::once(c).chain(chars.next().map(|(_, e)| e))),
             },
             (Some(q), _) if c == q => quote = None,
             (Some(_), _) => part.push(c),
@@ -634,6 +636,29 @@ fn key_parts(k: &str, end: char) -> (Vec<String>, Option<&str>) {
     }
     parts.push(part);
     (parts, None)
+}
+
+/// The character an escape in a basic string stands for (`after` follows the `\`), and how
+/// many characters of `after` it takes: `\"`, `\n`, `\u0077`.
+fn unescape(after: &str) -> Option<(char, usize)> {
+    let hex = |n: usize| {
+        let digits = after.get(1..1 + n).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        Some((char::from_u32(u32::from_str_radix(digits, 16).ok()?)?, 1 + n))
+    };
+    let plain = match after.chars().next()? {
+        'u' => return hex(4),
+        'U' => return hex(8),
+        'x' => return hex(2),
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'e' => '\u{1b}',
+        e @ ('"' | '\\') => e,
+        _ => return None,
+    };
+    Some((plain, 1))
 }
 
 /// Remove `name` from a config table; true when it was there.
