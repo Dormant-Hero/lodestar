@@ -332,6 +332,19 @@ fn no_drawn_setting_is_wider_than_the_panel() {
 }
 
 #[test]
+fn every_element_of_the_built_ins_copied_as_toml_pastes_back_the_same() {
+    for (name, doc) in super::controls::tests::built_ins() {
+        for (e, _, _) in super::controls::tests::elements(&doc.file) {
+            let text = element_toml(&e);
+            let back = parse_element(&text).map(|b| b.to_table().expect("a table"));
+            assert_eq!(back, Ok(e.to_table().expect("a table")), "{name}: {}\n{text}", e.kind());
+        }
+    }
+    let lines = parse_element("type = \"text\"\ntext = \"\"\"\nOne\n[theme]\nTwo\"\"\"").expect("a text");
+    assert_eq!(parse_element(&element_toml(&lines)), Ok(lines));
+}
+
+#[test]
 fn the_toml_copied_is_the_element_as_the_layer_shows_it() {
     let d = creator(LAYERED, Layer::Aspect("4:3".into()));
     let doc = d.doc.as_ref().expect("a theme");

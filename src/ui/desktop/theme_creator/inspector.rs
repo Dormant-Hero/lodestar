@@ -913,9 +913,26 @@ pub fn element_toml(e: &Element) -> String {
     let mut f = ThemeFile::default();
     f.games.elements.push(e.clone());
     let text = f.to_theme_toml(None).unwrap_or_default();
-    let body = text.split("[[games.elements]]\n").nth(1).unwrap_or("");
+    let body = text.split_once("[[games.elements]]\n").map_or("", |(_, body)| own_part(body));
     // Nested parts keep their headers, relative to the element.
     body.replace("[[games.elements.", "[[").trim_end().to_string()
+}
+
+/// The element's own lines at the start of `body`. When the writer writes the blank theme's
+/// every section, its other sections follow the element; the first is a header line that
+/// isn't the element's and ends a text that reads as TOML (a line inside a string of several
+/// lines leaves the text before it unfinished).
+fn own_part(body: &str) -> &str {
+    let mut end = 0;
+    for line in body.split_inclusive('\n') {
+        let header =
+            line.starts_with('[') && !line.starts_with("[[games.elements.") && !line.starts_with("[games.elements.");
+        if header && body[..end].parse::<toml::Table>().is_ok() {
+            return &body[..end];
+        }
+        end += line.len();
+    }
+    body
 }
 
 /// Parse what `element_toml` wrote (or the user typed).
