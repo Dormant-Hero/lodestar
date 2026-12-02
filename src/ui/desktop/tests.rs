@@ -1158,6 +1158,47 @@ fn a_long_collection_name_is_shortened_in_the_status_bar() {
     assert!(!on_bar.iter().any(|(_, g)| g.text().contains(long) && !g.elided), "the name is shortened");
 }
 
+/// An empty collection is never a dead end: it says "No games here yet" and offers Show all
+/// games (not Clear filters, as nothing is filtered), which goes to All games.
+#[test]
+fn an_empty_collection_offers_all_games() {
+    let mut st = sort_lib();
+    let empty = crate::library::UserCollection { id: 8, name: "Empty".into(), games: vec![], rule: None };
+    st.library.set_user_collections(vec![empty]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.coll_sel = Some(8);
+    let mut frame = |ui: &mut DesktopUi, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+    };
+    for _ in 0..3 {
+        frame(&mut ui, vec![]);
+    }
+    let shown = frame(&mut ui, vec![]);
+    let drawn = |text: &str| shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r);
+    assert!(ui.view.is_empty());
+    assert!(drawn("No games here yet").is_some());
+    assert!(drawn("Clear filters").is_none(), "nothing to clear");
+    let button = drawn("Show all games").expect("Show all games is offered");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: button.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&mut ui, vec![egui::Event::PointerMoved(button.center())]);
+    frame(&mut ui, vec![press(true)]);
+    frame(&mut ui, vec![press(false)]);
+    frame(&mut ui, vec![]);
+    assert_eq!((ui.lib_sel, ui.coll_sel), (LibSel::All, None));
+    assert_eq!(ui.view.len(), 11, "every game but the hidden one");
+}
+
 /// Esc in the search box clears the search. (Scripted screenshot runs need `focus:on` first
 /// to see this: under xvfb the window has no focus, so egui gives no widget the keyboard.)
 #[test]
