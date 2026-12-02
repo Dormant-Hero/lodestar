@@ -1199,6 +1199,33 @@ fn an_empty_collection_offers_all_games() {
     assert_eq!(ui.view.len(), 11, "every game but the hidden one");
 }
 
+/// Group by and Show: stay on a wide top bar and go into the More menu on a short one (600 px:
+/// a 900 px window at 150 %), so they never run over the view buttons.
+#[test]
+fn group_and_show_move_into_the_more_menu_on_a_short_bar() {
+    use crate::config::{GroupBy, QuickPreset};
+    let mut st = sort_lib();
+    st.config.desktop.group_by = GroupBy::Source;
+    st.config.desktop.preset = QuickPreset::Installed;
+    let ctx = st.ctx().clone();
+    let mut texts_at = |width: f32| {
+        let mut ui = DesktopUi::new();
+        let mut shown = vec![];
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0))),
+                ..Default::default()
+            };
+            shown = texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes);
+        }
+        shown.into_iter().map(|(_, g)| g.text().to_owned()).collect::<Vec<_>>()
+    };
+    let wide = texts_at(1400.0);
+    assert!(wide.iter().any(|t| t == "Group: Source"), "on the bar: {wide:?}");
+    let short = texts_at(600.0);
+    assert!(!short.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "in the menu: {short:?}");
+}
+
 /// Esc in the search box clears the search. (Scripted screenshot runs need `focus:on` first
 /// to see this: under xvfb the window has no focus, so egui gives no widget the keyboard.)
 #[test]
