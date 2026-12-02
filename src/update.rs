@@ -399,7 +399,7 @@ impl Install {
         if !is_appimage_file(&path) {
             return Install::Other;
         }
-        let writable = path.parent().is_some_and(dir_writable);
+        let writable = path.parent().is_some_and(crate::fsutil::dir_writable);
         Install::AppImage { path, writable }
     }
 
@@ -418,13 +418,6 @@ impl Install {
             Install::Other => None,
         }
     }
-}
-
-fn dir_writable(dir: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
-    // SAFETY: access() on a NUL-terminated path we own.
-    unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
 /// An ELF file with the AppImage type 2 magic (`AI\x02` at offset 8).
