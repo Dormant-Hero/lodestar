@@ -413,6 +413,15 @@ impl Reader {
     }
 }
 
+/// The key a line without `=` names when it starts like a setting, as a slip of the hand
+/// (`password: "…"`, `password "…"`): what it would set if the `=` were there. Bare keys only.
+fn slipped_key(t: &str) -> Option<Vec<String>> {
+    let end = t.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))?;
+    let (key, after) = t.split_at(end);
+    let value = after.strip_prefix(':').or_else(|| after.starts_with([' ', '\t']).then_some(after))?;
+    (!key.is_empty() && !value.trim().is_empty()).then(|| key.split('.').map(str::to_string).collect())
+}
+
 /// `line`, inside an open multi-line string, sets a key to a new string of the same kind
 /// (`other = """`): the string above was most likely never closed, and its `"""` here opens
 /// another. TOML would read the lines between as part of the first string, keys and all.
@@ -566,6 +575,14 @@ fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<Key
             e.value = line_at + lead + t.len() - rest.len();
             r.marks.push(Mark::Set { depth: e.depth, key: e.key.clone(), parts: k.len() });
             e.closes = r.follow(rest, e.value, e.key.clone(), multi).map(|c| e.value + c);
+        } else if let Some(k) = slipped_key(t)
+            && !t.starts_with('#')
+        {
+            // Read as the key it names, with no value to read: a secret's line is left out.
+            e.key = r.prefix().map(|p| p.into_iter().chain(k.iter().cloned()).collect());
+            e.alt_key = (!r.tables.is_empty()).then(|| r.section.iter().cloned().chain(k).collect());
+            e.value = line_at + lead + t.len();
+            r.follow(line, line_at, None, false);
         } else {
             r.follow(line, line_at, None, false);
         }

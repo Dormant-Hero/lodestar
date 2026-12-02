@@ -335,6 +335,37 @@ fn a_key_that_cannot_be_read_is_left_out_of_the_copy_and_said() {
     assert!(lines.iter().all(|l| !l.contains("TESTKEY-first")), "{lines:?}");
 }
 
+/// A secret's line with a slip where its `=` should be (`password: "…"`, `password "…"`) isn't
+/// TOML, so its value isn't read: the line is left out of the copy, and the log says which key
+/// to type again (never the value). Other settings' lines like it are kept.
+#[test]
+fn a_keys_line_without_its_equals_sign_is_left_out_of_the_copy_and_said() {
+    secrets_log();
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        ("[romm]\npassword: \"TESTKEY-slip\"\nurl: \"u\"\n", "[romm]\nurl: \"u\"\n", "romm-password"),
+        ("[romm]\nurl = \"u\"\npassword \"TESTKEY-slip\" # mine\n", "[romm]\nurl = \"u\"\n", "romm-password"),
+        ("x = = 1\nmetadata.steamgriddb_key:\"TESTKEY-slip\"\n", "x = = 1\n", "steamgriddb-key"),
+        (
+            "x = = 1\nachievements = {\n  ra_api_key: \"TESTKEY-slip\",\n  show = true,\n}\n",
+            "x = = 1\nachievements = {\n  show = true,\n}\n",
+            "retroachievements-api-key",
+        ),
+    ];
+    for (text, want, name) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert!(in_config(&c).is_empty(), "{name}");
+        let lines = secrets_log().lock().clone();
+        let left_out = format!("left {name} out of the copy of config.toml: its value couldn't be read");
+        assert!(lines.contains(&left_out), "{lines:?}");
+        let lost = format!("couldn't read {name} in config.toml, so it can't move: type it again in Settings");
+        assert!(lines.contains(&lost), "{lines:?}");
+    }
+    assert!(secrets_log().lock().iter().all(|l| !l.contains("TESTKEY-slip")));
+}
+
 /// A config.toml saved as "UTF-8 with BOM" and broken further down: a section, a dotted key or
 /// an inline table on its first line still counts, so the key moves and the copy keeps none.
 #[test]
