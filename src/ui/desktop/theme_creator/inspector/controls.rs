@@ -711,11 +711,14 @@ fn brush(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
 }
 
 /// One of a list of words. A value of the theme's own that isn't one of them (a custom date
-/// format) is shown as it is and kept until another word is picked.
+/// format) is shown as it is and kept until another word is picked; none is "Not set".
 fn choice(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>, choices: &[(&str, &str)]) {
     let cur = v.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
-    let shown =
-        choices.iter().find(|(w, _)| *w == cur).map_or_else(|| format!("Custom: {cur}"), |(_, l)| l.to_string());
+    let shown = match choices.iter().find(|(w, _)| *w == cur) {
+        Some((_, l)) => l.to_string(),
+        None if v.is_none() => "Not set".to_string(),
+        None => format!("Custom: {cur}"),
+    };
     let mut chosen = None;
     egui::ComboBox::from_id_salt(id).selected_text(shown).width(172.0).truncate().show_ui(ui, |ui| {
         for (w, l) in choices {

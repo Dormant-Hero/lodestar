@@ -352,3 +352,12 @@ fn the_windows_corners_are_listed_with_the_windows_own_and_say_they_arent_drawn_
     keys::set_section_key(&mut changed, "desktop.frame.inset.corner_radius", Some(Value::Float(16.0))).expect("set");
     assert_eq!(layers::value_at(&table_of(&changed), "desktop.frame.inset.corner_radius"), Some(&Value::Float(16.0)));
 }
+
+#[test]
+fn an_unset_choice_says_it_is_not_set() {
+    let (_, texts) = draw_section(&doc(), "desktop");
+    let at = texts.iter().position(|t| t == "Window picture").expect("the window picture");
+    let fit = texts[at..].iter().skip_while(|t| *t != "Fit").nth(1).map(String::as_str);
+    assert_eq!(fit, Some("Not set"), "{:?}", &texts[at..]);
+    assert!(!texts.iter().any(|t| t.trim_end() == "Custom:"), "{texts:?}");
+}
