@@ -17,8 +17,8 @@
   named only by its title id ("PCSG00291.vpk", say) shows the title stored in the game.
 - Vita3K takes an archive or a game folder holding the game with its update merged in for an update, and installs
   it only over the game itself. For such a copy Play now says what to do instead: copy the folder as it is, or
-  unpack the archive, into Vita3K's ux0/app folder (Play names the folder), or install the game in Vita3K first and
-  the update over it, then rescan the library.
+  unpack the archive, into Vita3K's ux0/app folder (Play names the folder), then rescan the library. For an archive
+  that holds only the update, it says to install the game in Vita3K first and the update over it.
 - For a PS Vita game folder Vita3K hasn't installed, Play says to install the game in Vita3K and rescan the
   library, and how Lodestar then finds it: by itself, through the ux0/app folder you added to your ROM folders, or
   once you switch on the setting it names.
@@ -64,11 +64,11 @@
 
 ### Game actions
 - **"Open a file" runs a program.** An "Open a file" action that points at a program, such as a game's AppImage, a
-  Linux program or a script allowed to run, now runs it in its own folder with the game's launch options and game
-  options, instead of handing it to the desktop, which on KDE refused to start it. A Windows .exe, .bat or .msi
-  runs through Proton when a Wine prefix or Proton build is known for the game, and otherwise opens with the
-  desktop's usual app as before. The same goes for a Link / URI action, or a game's own link, that points at a file
-  on this computer. Documents and folders still open with their usual app.
+  Linux program or a script, once it is allowed to run, now runs it in its own folder with the game's launch options
+  and game options, instead of handing it to the desktop, which on KDE refused to start it. A Windows .exe, .bat or
+  .msi runs through Proton when the game's Wine prefix and a Proton build for it are known, and otherwise opens
+  with the desktop's usual app as before. The same goes for a Link / URI action, or a game's own link, that points
+  at a file on this computer. Documents and folders still open with their usual app.
 - Edit → Actions says when such an action runs a program, and for a program that isn't allowed to run yet it offers
   Allow it to run.
 
