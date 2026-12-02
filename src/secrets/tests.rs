@@ -1400,6 +1400,28 @@ fn a_keys_value_leaves_a_broken_configs_copy_wherever_it_starts() {
     assert_eq!(std::fs::read_to_string(file.with_extension("toml.bak")).unwrap(), want);
 }
 
+/// A name with blanks inside its quotes, or a character that shows as nothing inside it, is
+/// still the name it reads as.
+#[test]
+fn a_name_with_blanks_or_hidden_characters_leaves_a_broken_configs_copy() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/foo/api_key".into()]).collect();
+    for text in [
+        "x = = 1\n[romm]\n\"password \" = \"TESTKEY\"\nshow = 1\n",
+        "x = = 1\n[romm]\n\" password\" = \"TESTKEY\"\nshow = 1\n",
+        "x = = 1\n[romm]\n\"password\t\" = \"TESTKEY\"\nshow = 1\n",
+        "x = = 1\n[romm]\n'password ': \"TESTKEY\"\nshow = 1\n",
+        "x = = 1\n[romm]\npass\u{200b}word = \"TESTKEY\"\nshow = 1\n",
+        "x = = 1\n[romm]\n\u{feff}pass\u{ad}word = \"TESTKEY\"\nshow = 1\n",
+    ] {
+        assert_eq!(strip_from_text(text, &names).text, "x = = 1\n[romm]\nshow = 1\n", "from:\n{text}");
+    }
+    let text = "x = = 1\n[addons.settings.foo]\n\"api_key \" = \"TESTKEY\"\nshow = 1\n";
+    assert_eq!(strip_from_text(text, &names).text, "x = = 1\n[addons.settings.foo]\nshow = 1\n");
+    // A sentence in a string keeps its line, blanks and all.
+    let text = "x = = 1\nlast = \"Keyforge: Tokens of Power\"\nnote = \"a secret \"\n";
+    assert_eq!(strip_from_text(text, &names).text, text);
+}
+
 /// A config.toml that is valid TOML loses only its keys' lines, comments and all else kept;
 /// when that isn't all a line holds, the table is written out again without them.
 #[test]

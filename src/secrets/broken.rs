@@ -127,14 +127,21 @@ pub(super) fn lines(text: &str) -> Vec<&str> {
     out
 }
 
-/// `line` with the escapes that can spell a name (`\u0077`, `\U00000077`, `\x77`) read.
+/// Characters that show as nothing, which can split a name in two (`pass\u{200b}word`).
+const INVISIBLE: &[char] = &['\u{ad}', '\u{180e}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
+
+/// `line` as it reads: with the escapes that can spell a name (`\u0077`, `\U00000077`, `\x77`)
+/// read, and without the characters that show as nothing.
 fn view(line: &str) -> std::borrow::Cow<'_, str> {
-    if !line.contains('\\') {
+    if !line.contains('\\') && !line.contains(INVISIBLE) {
         return line.into();
     }
     let mut out = String::new();
     let mut chars = line.char_indices();
     while let Some((i, c)) = chars.next() {
+        if INVISIBLE.contains(&c) {
+            continue;
+        }
         let after = &line[i + c.len_utf8()..];
         if c == '\\'
             && after.starts_with(['u', 'U', 'x'])
@@ -183,12 +190,13 @@ fn hits(line: &str, fields: &[Field<'_>], credentials: bool) -> Vec<Hit> {
                 continue;
             };
             let after = &text[at + word.len()..];
-            let quoted = after.trim_start_matches(['"', '\'']);
-            let rest = quoted.trim_start_matches([' ', '\t']);
+            // Its closing quote and blanks, in any order (`"password " = …`).
+            let rest = after.trim_start_matches(['"', '\'', ' ', '\t']);
+            let closed = after[..after.len() - rest.len()].contains(['"', '\'']);
             let string = s.strings.iter().find(|r| r.contains(&at));
             // In a string, a `:` after a word is a sentence's ("Keyforge: Tokens of Power"),
             // unless the string ends there (`"password": "…"`).
-            let before_eq = rest.starts_with('=') || (rest.starts_with(':') && (string.is_none() || quoted != after));
+            let before_eq = rest.starts_with('=') || (rest.starts_with(':') && (string.is_none() || closed));
             let named = before_eq
                 || match (s.comment, string) {
                     (Some(c), _) if at >= c => false,
