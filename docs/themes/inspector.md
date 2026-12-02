@@ -76,10 +76,10 @@ With nothing selected, the panel lists the theme's own sections: details, palett
 sounds, music, colour schemes and console pictures, each saying how much it sets. Click one to open its rows;
 ◀ goes back. The theme's id, format and the Lodestar it was made with are shown but can't be changed here.
 
-The desktop window's settings show on the desktop when the theme is the desktop theme (Settings ▸ Appearance ▸
-Desktop theme); the preview shows controller screens only, and the section says which theme the desktop uses
-when it is another. Each part of the desktop window drawn from elements (`[desktop.views.*]`) is edited as its
-TOML for now. *Window corners*, listed with the window's other corners, is the frame's inset corners
+The desktop window's settings show on the desktop, once saved, when the theme is the desktop theme (Settings ▸
+Appearance ▸ Desktop theme); the preview shows controller screens only, and the section says which theme the
+desktop uses when it is another. Each part of the desktop window drawn from elements (`[desktop.views.*]`) is
+edited as its TOML for now. *Window corners*, listed with the window's other corners, is the frame's inset corners
 (`frame.inset.corner_radius`); Lodestar doesn't draw the window's frame yet, so it and the *Frame* rows say so
 under them, and what they set is kept in the theme.
 

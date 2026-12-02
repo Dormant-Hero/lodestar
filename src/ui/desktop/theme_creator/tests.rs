@@ -1580,3 +1580,24 @@ fn an_edit_beside_a_number_the_theme_cant_draw_leaves_the_file_as_it_was() {
     // The normal writer wrote it: it reads back as the model it was written from.
     assert_eq!(crate::theme::ThemeFile::parse(&text).unwrap(), d.file);
 }
+
+#[test]
+fn a_saved_change_shows_on_the_desktop_when_the_theme_is_in_use_there() {
+    let dir = themes_dir();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let theme = st.paths.themes_dir().join("mine");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"[theme]\nname = \"Mine\"\n");
+    st.themes.refresh();
+    st.set_desktop_theme("mine");
+    assert_eq!(st.desktop_theme.key, "mine");
+    let mut dlg = super::CreatorDlg::new();
+    dlg.doc = Some(Doc::open("mine", theme.clone()).unwrap());
+    crate::test_support::write_file(
+        &theme.join("theme.toml"),
+        b"[theme]\nname = \"Mine\"\n[desktop]\ncontrol_radius = 9.0\n",
+    );
+    let style = st.style_generation;
+    dlg.reload_in_use(&mut st);
+    assert_eq!(st.desktop_theme.file.desktop.control_radius, Some(9.0));
+    assert!(st.style_generation > style, "the window's look is made again");
+}

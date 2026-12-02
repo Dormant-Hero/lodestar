@@ -585,6 +585,11 @@ impl CreatorDlg {
             let (t, _) = st.load_controller_theme(&doc.key);
             st.controller_theme = t;
         }
+        if st.desktop_theme.key == doc.key {
+            let (t, _) = st.themes.load_with_scheme(&doc.key, st.config.desktop_color_scheme.as_deref());
+            st.desktop_theme = t;
+            st.style_generation += 1;
+        }
     }
 
     /// Save a moment after the last change (helper thread), or now (`force`).

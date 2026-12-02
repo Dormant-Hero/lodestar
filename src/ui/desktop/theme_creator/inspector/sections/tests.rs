@@ -274,13 +274,15 @@ fn a_control_of_the_desktop_window_goes_back_to_the_window_and_a_section_left_al
 }
 
 #[test]
-fn the_desktop_windows_settings_say_when_another_theme_is_on_the_desktop() {
+fn the_desktop_windows_settings_say_where_they_show() {
     for at in ["desktop", "desktop.controls.button", "desktop.rows"] {
-        let words = not_shown(at, "Lodestar Ambient").expect("said");
+        let words = shown_where(at, Some("Lodestar Ambient")).expect("said");
         assert!(words.contains("“Lodestar Ambient”") && words.contains("Settings ▸ Appearance"), "{words}");
+        let words = shown_where(at, None).expect("said");
+        assert!(words.contains("the desktop window behind this one") && words.contains("saved"), "{words}");
     }
-    assert_eq!(not_shown("palette", "Lodestar Ambient"), None);
-    assert_eq!(not_shown("desktop_extra", "Lodestar Ambient"), None);
+    assert_eq!(shown_where("palette", Some("Lodestar Ambient")), None);
+    assert_eq!(shown_where("desktop_extra", None), None);
 }
 
 #[test]

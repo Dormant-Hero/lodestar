@@ -97,7 +97,7 @@ pub fn show(ui: &mut Ui, d: &mut CreatorDlg, desktop_theme: Option<&str>, pal: &
     }
     match d.insp.section.clone().and_then(|path| Some((open_at(&path)?, path))) {
         Some((open, path)) => {
-            if let Some(words) = desktop_theme.and_then(|name| not_shown(&open.at, name)) {
+            if let Some(words) = shown_where(&open.at, desktop_theme) {
                 note(ui, &words, pal);
             }
             section(ui, d, &path, open, pal)
@@ -146,15 +146,19 @@ fn summary(file: &Table, query: Option<&search::Query>, open: &Open) -> Option<S
     }
 }
 
-/// What to say over the section at `at` when `name` is the desktop theme instead: the
-/// desktop window's settings show only on the desktop theme's window.
-fn not_shown(at: &str, name: &str) -> Option<String> {
-    (at == "desktop" || at.starts_with("desktop.")).then(|| {
-        format!(
+/// What to say over the section at `at` about where its changes show: the preview draws
+/// controller screens only, so the desktop window's settings show on the window itself, when
+/// it uses this theme rather than `elsewhere`, the desktop theme.
+fn shown_where(at: &str, elsewhere: Option<&str>) -> Option<String> {
+    (at == "desktop" || at.starts_with("desktop.")).then(|| match elsewhere {
+        Some(name) => format!(
             "These settings are for the desktop window, which uses “{name}” now, not this theme, and the preview \
              shows controller screens only. To see them, choose this theme in Settings ▸ Appearance ▸ Desktop \
              theme."
-        )
+        ),
+        None => "These settings are for the desktop window behind this one, which uses this theme: it shows each \
+                 change once it is saved. The preview shows controller screens only."
+            .to_string(),
     })
 }
 
