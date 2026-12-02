@@ -221,11 +221,24 @@ const fn item_image() -> Row {
 }
 
 const fn item_text(label: &'static str) -> Row {
-    Row::new("item_text", label, Group::Items, Widget::Binding, "Drawn when an item has no picture, like {game.name}.")
+    Row::new(
+        "item_text",
+        label,
+        Group::Items,
+        Widget::Binding,
+        "Drawn on an item that has no picture, like {game.name}, on this controller screen. The game names under \
+         or over the covers in the desktop window's grid are Desktop window ▸ Game names.",
+    )
 }
 
 const fn item_text_style() -> Row {
-    Row::new("item_text_style", "Item text style", Group::Items, STYLE_FORMS, "How the items' text looks.")
+    Row::new(
+        "item_text_style",
+        "Item text style",
+        Group::Items,
+        STYLE_FORMS,
+        "How the items' text looks: the names on covers without a picture, on this controller screen.",
+    )
 }
 
 const fn item_size(help: &'static str) -> Row {

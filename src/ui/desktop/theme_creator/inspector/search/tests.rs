@@ -70,3 +70,23 @@ fn the_theme_own_settings_are_counted_apart() {
     assert_eq!(count("night"), 1);
     assert_eq!(count("nothing has this word"), 0);
 }
+
+#[test]
+fn the_game_names_under_the_covers_lead_to_the_row_of_each_screen_and_say_which() {
+    let q = Query::new("names under the covers").expect("words");
+    let file: Vec<&Row> = fields::rows_for_file().iter().collect();
+    let desktop = fields::row_at(&file, "desktop").and_then(|r| r.widget.table()).expect("the desktop window");
+    assert_eq!(
+        paths(&in_section(&q, desktop, &Table::new())),
+        ["cover_title", "font_scale"],
+        "and why their size stays"
+    );
+    let row = fields::row_at(&file, "desktop.cover_title").expect("a row");
+    assert!(row.help.contains("desktop window") && row.help.contains("controller screens"), "{}", row.help);
+    for kind in ["carousel", "grid", "rows"] {
+        let found = find(kind, "", "names under the covers");
+        assert!(paths(&found).contains(&"item_text"), "{kind}: {:?}", paths(&found));
+        let help = fields::rows_for_kind(kind).into_iter().find(|r| r.path == "item_text").expect("a row").help;
+        assert!(help.contains("controller screen") && help.contains("Desktop window ▸ Game names"), "{help}");
+    }
+}

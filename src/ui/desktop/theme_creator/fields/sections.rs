@@ -347,10 +347,22 @@ pub static DESKTOP: &[Row] = &[
     ),
     points("cover_radius", "Cover corners", "Covers' corners in the grid and on game pages, in points.", "6"),
     points("cover_gap", "Cover gap", "Room between grid covers, in points.", "a tenth of a cover"),
-    row("cover_title", "Game names", Group::Own, Widget::Choice(COVER_TITLE), "Where game names go in the grid.")
-        .ghost(Ghost::Absent("under the cover")),
-    fill("tile_fill", "Tile colour", "A tile behind each grid cover and its name.", "none"),
-    fill("caption_fill", "Name strip", "A strip behind the name under a grid cover.", "none"),
+    row(
+        "cover_title",
+        "Game names",
+        Group::Own,
+        Widget::Choice(COVER_TITLE),
+        "Where the desktop window's grid puts game names: under or over the covers, or none. They keep \
+         Lodestar's size. On the controller screens, a strip's Item text and Caption draw names.",
+    )
+    .ghost(Ghost::Absent("under the cover")),
+    fill("tile_fill", "Tile colour", "A tile behind each cover and its name in the desktop window's grid.", "none"),
+    fill(
+        "caption_fill",
+        "Name strip",
+        "A strip behind the name under each cover in the desktop window's grid.",
+        "none",
+    ),
     fill("list_fill", "List colour", "The game list, when the window shows through.", "Lodestar's"),
     fill("card_fill", "Facts box", "The box around the facts on a game page.", "Lodestar's"),
     row("card_border", "Facts border", Group::Look, SELECTION_BORDER_TABLE, "Its border.").ghost(Ghost::Absent("none")),
@@ -377,8 +389,14 @@ pub static DESKTOP: &[Row] = &[
         .ghost(Ghost::Absent("none")),
     share("details_background_fade", "Page art fade", "How much of that art fades into the page, from the bottom.")
         .ghost(Ghost::Absent("0.65")),
-    row("font_scale", "Text sizes", Group::Own, Widget::Table(FONT_SCALE), "The window's text sizes.")
-        .ghost(Ghost::Absent("Lodestar's")),
+    row(
+        "font_scale",
+        "Text sizes",
+        Group::Own,
+        Widget::Table(FONT_SCALE),
+        "The desktop window's text sizes; the game names under the grid's covers keep Lodestar's size.",
+    )
+    .ghost(Ghost::Absent("Lodestar's")),
     row("frame", "Frame", Group::Place, Widget::Table(FRAME), "Where the window's regions are."),
     row(
         "controls",

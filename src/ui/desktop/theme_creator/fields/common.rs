@@ -588,7 +588,8 @@ pub static COMMON: &[Row] = &[
         "Caption",
         Group::Items,
         Widget::Binding,
-        "Drawn over the bottom of items that have a picture, like {collection.name}.",
+        "Drawn over the bottom of items that have a picture, like {collection.name}, on this controller screen. \
+         The game names under or over the covers in the desktop window's grid are Desktop window ▸ Game names.",
     )
     .ghost(Ghost::Absent("none")),
     Row::new("chips", "As pills", Group::Own, Widget::Bool, "Each part of the text between | is drawn as a pill."),
