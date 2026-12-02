@@ -162,71 +162,336 @@ pub fn put_in_table(t: &mut toml::Table, name: &str, value: &str) {
     at.insert(last, toml::Value::String(value.to_string()));
 }
 
-/// One line of config text, with the full key it sets, if any ("achievements",
-/// "steam_web_api_key"), and the text after that key's `=`.
+/// One entry of config text: a line, or a line and the lines its value runs on to (a
+/// multi-line string), with the full key it sets, if any ("achievements",
+/// "steam_web_api_key").
 struct KeyLine<'a> {
-    line: &'a str,
+    /// The entry's text, line endings included.
+    text: &'a str,
     key: Option<Vec<String>>,
-    value: &'a str,
+    /// Inside a hand-written inline table over several lines: the key under the `[section]`
+    /// alone, in case the table above it was never closed.
+    alt_key: Option<Vec<String>>,
+    /// Where the value after the key's `=` is in `text`: up to the end of the entry, or to a `}`
+    /// that closes a table opened on an earlier line.
+    value: std::ops::Range<usize>,
+    /// Inline tables the value opens and leaves open (the first line of one over several lines).
+    opens: usize,
+    /// A multi-line string opens here and never closes: the entry is read as one line, but
+    /// nothing after it can be told apart from its value.
+    unclosed: bool,
 }
 
-/// Config `text` line by line. Works on text that isn't valid TOML too: a line belongs to the
-/// `[section]` above it.
-fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
-    let mut section: Vec<String> = vec![];
-    let mut out = vec![];
-    for line in text.split_inclusive('\n') {
-        let t = line.trim();
-        let mut key = None;
-        let mut value = "";
-        if let Some(h) = t.strip_prefix('[') {
-            section = key_parts(h.strip_prefix('[').unwrap_or(h), ']').0;
-        } else if !t.starts_with('#')
-            && let (k, Some(rest)) = key_parts(t, '=')
-        {
-            key = Some(section.iter().cloned().chain(k).collect());
-            value = rest;
+impl KeyLine<'_> {
+    fn value(&self) -> &str {
+        &self.text[self.value.clone()]
+    }
+
+    fn in_table(&self) -> bool {
+        self.alt_key.is_some()
+    }
+
+    /// The entry sets the setting at `path`, or holds an inline table that names it.
+    fn names(&self, path: &[&str]) -> bool {
+        let Some(key) = &self.key else { return false };
+        if path.iter().eq(key.iter()) {
+            return true;
         }
-        out.push(KeyLine { line, key, value });
+        path.len() > key.len()
+            && path.iter().zip(key).all(|(a, b)| a == b)
+            && path.last().is_some_and(|field| self.value().contains(field))
     }
-    out
+
+    /// The value, read as TOML; for the first line of an inline table over several lines,
+    /// what that line holds of it.
+    fn read(&self) -> Option<toml::Value> {
+        value_of(self.value()).or_else(|| {
+            (self.opens > 0).then(|| value_of(&format!("{}\n{}", self.value(), "}".repeat(self.opens)))).flatten()
+        })
+    }
 }
 
-/// A line of config text without the secrets of `paths` it sets (None: drop the whole line).
-/// A line that sets one is dropped; a hand-written inline table (`romm = { url = "…", password =
-/// "…" }`) is written back without the secret fields. An inline table that isn't valid TOML and
-/// names a secret field is dropped, since its value can't be told apart from the rest.
-fn without_secrets<'a>(kl: &KeyLine<'a>, paths: &[Vec<&str>]) -> Option<std::borrow::Cow<'a, str>> {
-    let line = std::borrow::Cow::Borrowed(kl.line);
-    let Some(key) = &kl.key else { return Some(line) };
-    let starts = |p: &Vec<&str>| p.len() >= key.len() && p.iter().zip(key).all(|(a, b)| a == b);
-    let inside: Vec<&[&str]> = paths.iter().filter(|p| starts(p)).map(|p| &p[key.len()..]).collect();
-    if inside.iter().any(|rest| rest.is_empty()) {
-        return None;
+/// Config `text` entry by entry. Works on text that isn't valid TOML too: an entry belongs to
+/// the `[section]` above it, and to the inline table it is in when one runs over several lines
+/// (TOML 1.1). A multi-line string that is never closed is read as one line, and what follows
+/// it as entries of their own.
+fn key_lines(text: &str) -> Vec<KeyLine<'_>> {
+    let mut unclosed = BTreeSet::new();
+    loop {
+        match read_entries(text, &unclosed) {
+            Ok(lines) => return lines,
+            Err(at) => {
+                unclosed.insert(at);
+            }
+        }
     }
-    if inside.is_empty() || !kl.value.trim_start().starts_with('{') {
-        return Some(line);
+}
+
+/// A string being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    Basic,
+    Literal,
+    MultiBasic,
+    MultiLiteral,
+}
+
+/// What reading config text carries from one line to the next.
+#[derive(Default)]
+struct Reader {
+    section: Vec<String>,
+    /// A multi-line string open at the end of the last line.
+    quote: Option<Quote>,
+    /// The inline tables open here, by the full key each sets (None: one that can't be named).
+    tables: Vec<Option<Vec<String>>>,
+}
+
+impl Reader {
+    /// The key a `key = value` here is below: the innermost open table, or the section.
+    fn prefix(&self) -> Option<Vec<String>> {
+        match self.tables.last() {
+            Some(table) => table.clone(),
+            None => Some(self.section.clone()),
+        }
     }
-    let Some(mut table) = inline_table(kl.value) else {
-        let named = inside.iter().any(|rest| rest.last().is_some_and(|field| kl.value.contains(field)));
-        return (!named).then_some(line);
+
+    /// Follow `text`, a part of one line: its strings, comment and inline tables. `own` is the
+    /// key of the value `text` starts with, for a table it opens; `multi` lets a multi-line
+    /// string open. Returns where a `}` closes a table opened on an earlier line, if one does.
+    fn follow(&mut self, text: &str, mut own: Option<Vec<String>>, multi: bool) -> Option<usize> {
+        let b = text.as_bytes();
+        let (mut i, mut part, mut opened, mut closes) = (0, 0, 0, None);
+        while i < b.len() {
+            let c = b[i];
+            let three = |q: u8| b[i..].starts_with(&[q, q, q]);
+            match self.quote {
+                Some(Quote::Basic | Quote::MultiBasic) if c == b'\\' => i += 1,
+                Some(Quote::MultiBasic) if three(b'"') => {
+                    i += quotes(&b[i..], b'"') - 1;
+                    self.quote = None;
+                }
+                Some(Quote::MultiLiteral) if three(b'\'') => {
+                    i += quotes(&b[i..], b'\'') - 1;
+                    self.quote = None;
+                }
+                Some(Quote::Basic) if c == b'"' => self.quote = None,
+                Some(Quote::Literal) if c == b'\'' => self.quote = None,
+                Some(_) => {}
+                None => match c {
+                    b'#' => break,
+                    b'"' if multi && three(c) => {
+                        self.quote = Some(Quote::MultiBasic);
+                        i += 2;
+                    }
+                    b'\'' if multi && three(c) => {
+                        self.quote = Some(Quote::MultiLiteral);
+                        i += 2;
+                    }
+                    b'"' => self.quote = Some(Quote::Basic),
+                    b'\'' => self.quote = Some(Quote::Literal),
+                    b'=' => {
+                        own = self.prefix().map(|p| p.into_iter().chain(key_parts(&text[part..i], '=').0).collect())
+                    }
+                    b'{' => {
+                        self.tables.push(own.take());
+                        opened += 1;
+                        part = i + 1;
+                    }
+                    b'}' => {
+                        if opened > 0 {
+                            opened -= 1;
+                        } else if closes.is_none() {
+                            closes = Some(i);
+                        }
+                        self.tables.pop();
+                        own = None;
+                        part = i + 1;
+                    }
+                    b',' | b'[' => {
+                        own = None;
+                        part = i + 1;
+                    }
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+        // A string on one line ends with it.
+        if matches!(self.quote, Some(Quote::Basic | Quote::Literal)) {
+            self.quote = None;
+        }
+        closes
+    }
+}
+
+/// How many `q` `b` starts with, up to five: a multi-line string may end in two of its own
+/// quotes before the closing three.
+fn quotes(b: &[u8], q: u8) -> usize {
+    b.iter().take(5).take_while(|&&c| c == q).count()
+}
+
+/// [`key_lines`] in one go. `unclosed`: where entries start whose multi-line string never
+/// closes (read as one line). Err: where another such entry starts.
+fn read_entries<'a>(text: &'a str, unclosed: &BTreeSet<usize>) -> Result<Vec<KeyLine<'a>>, usize> {
+    struct Entry {
+        start: usize,
+        end: usize,
+        key: Option<Vec<String>>,
+        alt_key: Option<Vec<String>>,
+        value: usize,
+        closes: Option<usize>,
+        depth: usize,
+        opens: usize,
+    }
+    let mut r = Reader::default();
+    let mut entries: Vec<Entry> = vec![];
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let line_at = at;
+        at += line.len();
+        if r.quote.is_some()
+            && let Some(e) = entries.last_mut()
+        {
+            // The multi-line string of the entry above runs on.
+            let closes = r.follow(line, None, true).map(|c| line_at + c);
+            e.end = at;
+            e.closes = e.closes.or(closes);
+            e.opens = r.tables.len().saturating_sub(e.depth);
+            continue;
+        }
+        let t = line.trim();
+        let lead = line.len() - line.trim_start().len();
+        let mut e = Entry {
+            start: line_at,
+            end: at,
+            key: None,
+            alt_key: None,
+            value: at,
+            closes: None,
+            depth: r.tables.len(),
+            opens: 0,
+        };
+        if let Some(h) = t.strip_prefix('[') {
+            // A header ends any inline table left open above it.
+            r.tables.clear();
+            r.section = key_parts(h.strip_prefix('[').unwrap_or(h), ']').0;
+        } else if let (k, Some(rest)) = key_parts(t, '=')
+            && !t.starts_with('#')
+            && !t.starts_with('}')
+        {
+            let in_table = !r.tables.is_empty();
+            e.key = r.prefix().map(|p| p.into_iter().chain(k.iter().cloned()).collect());
+            e.alt_key = in_table.then(|| r.section.iter().cloned().chain(k).collect());
+            e.value = line_at + lead + t.len() - rest.len();
+            let multi = !unclosed.contains(&line_at);
+            e.closes = r.follow(rest, e.key.clone(), multi).map(|c| e.value + c);
+            e.opens = r.tables.len().saturating_sub(e.depth);
+        } else {
+            r.follow(line, None, false);
+        }
+        entries.push(e);
+    }
+    if r.quote.is_some()
+        && let Some(e) = entries.last()
+    {
+        return Err(e.start);
+    }
+    Ok(entries
+        .into_iter()
+        .map(|e| {
+            let whole = &text[e.start..e.end];
+            let end = e.closes.unwrap_or(e.start + whole.trim_end().len()).max(e.value);
+            KeyLine {
+                text: whole,
+                value: e.value.min(end) - e.start..end - e.start,
+                unclosed: e.key.is_some() && unclosed.contains(&e.start),
+                key: e.key,
+                alt_key: e.alt_key,
+                opens: e.opens,
+            }
+        })
+        .collect())
+}
+
+/// One entry of config text without the secrets it sets (None: drop it all). `secrets` are
+/// the secrets' names and paths. An entry that sets one is dropped; a hand-written inline
+/// table (`romm = { url = "…", password = "…" }`) is written back without the secret fields.
+/// An entry whose secret can't be read is dropped too, and its secret's name added to
+/// `unreadable`: the value can't be told apart from the rest.
+fn without_secrets<'a>(
+    kl: &KeyLine<'a>,
+    secrets: &[(&'a str, Vec<&str>)],
+    unreadable: &mut BTreeSet<&'a str>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    use std::borrow::Cow;
+    let below = |key: &[String]| -> Vec<(&'a str, Vec<&str>)> {
+        secrets
+            .iter()
+            .filter(|(_, p)| p.len() >= key.len() && p.iter().zip(key).all(|(a, b)| a == b))
+            .map(|(name, p)| (*name, p[key.len()..].to_vec()))
+            .collect()
     };
-    let removed = inside.iter().filter(|rest| take_path(&mut table, rest)).count();
-    if removed == 0 {
-        return Some(line);
+    // A `}` after the value closes a table opened above: kept when the rest goes.
+    let closing = || {
+        let rest = kl.text[kl.value.end..].trim_start();
+        rest.starts_with('}').then_some(Cow::Borrowed(rest))
+    };
+    let set_here: Vec<&str> = [&kl.key, &kl.alt_key]
+        .into_iter()
+        .flatten()
+        .flat_map(|k| below(k))
+        .filter(|(_, rest)| rest.is_empty())
+        .map(|(name, _)| name)
+        .collect();
+    if !set_here.is_empty() {
+        if kl.read().is_none() {
+            unreadable.extend(set_here);
+        }
+        return closing();
     }
-    // The key as written, then the table without the secrets, then the line's own ending.
-    let body = kl.line.trim_end();
-    let head = &body[..body.len() - kl.value.len()];
-    let ending = &kl.line[body.len()..];
-    Some(format!("{head} {}{ending}", toml::Value::Table(table)).into())
+    let keep = Some(Cow::Borrowed(kl.text));
+    let Some(key) = &kl.key else { return keep };
+    let inside = below(key);
+    if inside.is_empty() || !kl.value().trim_start().starts_with('{') {
+        return keep;
+    }
+    let Some(toml::Value::Table(mut table)) = kl.read() else {
+        let named: Vec<&str> = secrets.iter().filter(|(_, path)| kl.names(path)).map(|(name, _)| *name).collect();
+        if named.is_empty() {
+            return keep;
+        }
+        unreadable.extend(named);
+        return closing();
+    };
+    let removed = inside.iter().filter(|(_, rest)| take_path(&mut table, rest)).count();
+    if removed == 0 {
+        return keep;
+    }
+    let shown = toml::Value::Table(table).to_string();
+    let value = match kl.opens {
+        0 if kl.in_table() => format!("{shown},"),
+        0 => shown,
+        // The first line of a table over several lines: what is left of it, still open.
+        1 => match shown.strip_suffix('}').map(str::trim_end) {
+            Some(open) if open.ends_with('{') => open.to_string(),
+            Some(open) => format!("{open},"),
+            None => return closing(),
+        },
+        // Tables inside it left open too: can't be written back as they were.
+        _ => return closing(),
+    };
+    let head = &kl.text[..kl.value.start];
+    let tail = &kl.text[kl.value.end..];
+    Some(Cow::Owned(format!("{head} {value}{tail}")))
 }
 
-/// The table an inline-table value (`{ a = 1, b = { c = "d" } }`) holds; None for any other value.
-fn inline_table(value: &str) -> Option<toml::Table> {
-    let mut t = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())).ok()?;
+/// A value as written after a key's `=`, read as TOML: a string, an inline table (also over
+/// several lines), a multi-line string. A comment and a comma after it are allowed, as inside
+/// an inline table. None when it can't be read.
+fn value_of(value: &str) -> Option<toml::Value> {
+    let mut t = toml::from_str::<toml::Table>(&format!("v = [\n{value}\n]")).ok()?;
     match t.remove("v")? {
-        toml::Value::Table(inner) => Some(inner),
+        toml::Value::Array(mut one) if one.len() == 1 => one.pop(),
         _ => None,
     }
 }
@@ -259,11 +524,24 @@ fn take_path(t: &mut toml::Table, path: &[&str]) -> bool {
 }
 
 /// config.toml `text` with the secrets `names` taken out (for `config.toml.bak`). Works on text
-/// that isn't valid TOML too, line by line (`without_secrets`); for valid TOML that still holds
-/// one in another shape, the table is written out without it.
+/// that isn't valid TOML too, entry by entry (`without_secrets`); for valid TOML that still
+/// holds one in another shape, the table is written out without it. A secret whose value can't
+/// be read is left out with the whole entry it is in, and its name logged (never the value).
 pub fn strip_from_text(text: &str, names: &[String]) -> String {
-    let paths: Vec<Vec<&str>> = names.iter().filter_map(|n| toml_path(n)).collect();
-    let out: String = key_lines(text).iter().filter_map(|kl| without_secrets(kl, &paths)).collect();
+    let secrets: Vec<(&str, Vec<&str>)> = names.iter().filter_map(|n| Some((n.as_str(), toml_path(n)?))).collect();
+    let mut unreadable = BTreeSet::new();
+    let mut out = String::new();
+    for kl in key_lines(text) {
+        let kept = without_secrets(&kl, &secrets, &mut unreadable);
+        if kl.unclosed && kept.as_deref() != Some(kl.text) {
+            // Nothing after an open string can be told apart from the secret's value.
+            break;
+        }
+        out.extend(kept);
+    }
+    for name in unreadable {
+        log::warn!("left {name} out of the copy of config.toml: its value couldn't be read");
+    }
     match toml::from_str::<toml::Table>(&out) {
         Ok(mut t) => {
             let removed = names.iter().filter(|n| take_from_table(&mut t, n)).count();
@@ -282,15 +560,22 @@ pub fn strip_from_text(text: &str, names: &[String]) -> String {
 /// is known only once the add-ons are (`AddonsConfig::split_secrets` at start), and until then
 /// saving writes them back like any add-on setting.
 pub fn recover_from_text(c: &mut Config, text: &str) {
-    for KeyLine { key, value, .. } in key_lines(text) {
-        let Some(key) = key else { continue };
-        let found: Vec<(Vec<String>, String)> = match inline_table(value) {
-            Some(t) => string_leaves(&t)
+    for kl in key_lines(text) {
+        let Some(key) = &kl.key else { continue };
+        let found: Vec<(Vec<String>, String)> = match kl.read() {
+            Some(toml::Value::Table(t)) => string_leaves(&t)
                 .into_iter()
                 .filter(|(_, v)| set(v))
                 .map(|(rest, v)| (key.iter().cloned().chain(rest).collect(), v))
                 .collect(),
-            None => string_value(value).map(|v| (key, v)).into_iter().collect(),
+            Some(toml::Value::String(v)) if set(&v) => vec![(key.clone(), v)],
+            Some(_) => vec![],
+            None => {
+                for k in KNOWN.iter().filter(|k| kl.names(&k.path) && crate::config::secret((k.get)(c)).is_none()) {
+                    log::warn!("couldn't read {} in config.toml, so it can't move: type it again in Settings", k.name);
+                }
+                vec![]
+            }
         };
         for (key, v) in found {
             recover(c, &key, v);
@@ -311,13 +596,6 @@ fn recover(c: &mut Config, key: &[String], v: String) {
     {
         c.addons.settings.entry(id.clone()).or_default().entry(field.clone()).or_insert(v);
     }
-}
-
-/// The text of a `key = "value"` line's value (a trailing comment allowed); None for anything
-/// else, or a blank one.
-fn string_value(value: &str) -> Option<String> {
-    let t = toml::from_str::<toml::Table>(&format!("v = {}", value.trim())).ok()?;
-    t.get("v").and_then(toml::Value::as_str).filter(|v| set(v)).map(str::to_string)
 }
 
 /// The parts of the TOML key at the start of `k`, up to `end` (`=` after a key, `]` after a

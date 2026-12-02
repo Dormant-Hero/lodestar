@@ -195,6 +195,7 @@ fn inline_tables_in_a_broken_config_lose_their_keys() {
          achievements = { show = true }\n\
          metadata = {}\n\
          addons.settings.foo = { region = \"eu\" }\n\
+         romm = {\n\
          [addons]\n\
          settings = { bar = { token = \"keep\" }, foo = {} }\n\
          other = { a = 1 }\n"
@@ -230,6 +231,136 @@ fn keys_in_inline_tables_of_a_broken_config_move_and_leave_no_copy() {
     let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
     assert!(!bak.contains("TESTKEY"), "{bak}");
     assert!(bak.contains("ui_scale = = 2") && bak.contains("romm = { url = \"u\" }"), "{bak}");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
+}
+
+/// Values over several lines in a config.toml that isn't valid TOML: an inline table over
+/// several lines (TOML 1.1) and multi-line strings. The copy keeps none of the keys, and the
+/// rest of the text as it was.
+#[test]
+fn keys_over_several_lines_in_a_broken_config_are_taken_out() {
+    let names: Vec<String> =
+        KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/com.example.meta/api_key".into()]).collect();
+    let cases = [
+        // An inline table over several lines.
+        (
+            "ui_scale = = 2\nromm = {\n  url = \"u\",\n  password = \"TESTKEY1\",\n}\nshow = 1\n",
+            "ui_scale = = 2\nromm = {\n  url = \"u\",\n}\nshow = 1\n",
+        ),
+        // Fields on its first line too, and the closing brace on the line of a key.
+        (
+            "ui_scale = = 2\nromm = { url = \"u\", token = \"TESTKEY2\",\n  password = \"TESTKEY3\" }\nx = 1\n",
+            "ui_scale = = 2\nromm = { url = \"u\",\n}\nx = 1\n",
+        ),
+        // Tables inside it, and an add-on id with dots.
+        (
+            "x = = 1\naddons = {\n  settings = {\n    \"com.example.meta\" = { api_key = \"TESTKEY4\", region = \"eu\" },\n  },\n}\n",
+            "x = = 1\naddons = {\n  settings = {\n    \"com.example.meta\" = { region = \"eu\" },\n  },\n}\n",
+        ),
+        // A multi-line basic string, and a literal one, under their sections.
+        ("x = = 1\n[romm]\npassword = \"\"\"\nTESTKEY5\"\"\"\nurl = \"u\"\n", "x = = 1\n[romm]\nurl = \"u\"\n"),
+        (
+            "x = = 1\n[metadata]\nsteamgriddb_key = '''\nTESTKEY6\n'''\nsteam_store = true\n",
+            "x = = 1\n[metadata]\nsteam_store = true\n",
+        ),
+        // A multi-line string inside an inline table over several lines.
+        (
+            "x = = 1\nachievements = {\n  ra_api_key = \"\"\"TESTKEY7\n  \"\"\",\n  show = true,\n}\n",
+            "x = = 1\nachievements = {\n  show = true,\n}\n",
+        ),
+        // A table above that was never closed: the key still counts under its section.
+        ("x = = 1\nother = {\n  a = 1,\nromm.password = \"TESTKEY8\"\n", "x = = 1\nother = {\n  a = 1,\n"),
+        // A multi-line string that never closes, before a key: what follows is read as lines.
+        (
+            "x = = 1\n[romm]\nurl = \"\"\"\nu\n[achievements]\nsteam_web_api_key = \"TESTKEY9\"\nshow = true\n",
+            "x = = 1\n[romm]\nurl = \"\"\"\nu\n[achievements]\nshow = true\n",
+        ),
+        // Text in a string that only looks like a key is left as it is.
+        (
+            "x = = 1\n[romm]\nurl = \"\"\"\npassword = \"keep\"\n\"\"\"\n",
+            "x = = 1\n[romm]\nurl = \"\"\"\npassword = \"keep\"\n\"\"\"\n",
+        ),
+    ];
+    for (text, want) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+    }
+}
+
+/// A key whose value over several lines can't be read is left out of the copy with the whole
+/// entry it is in, and the log says which (never the value).
+#[test]
+fn a_key_that_cannot_be_read_is_left_out_of_the_copy_and_said() {
+    secrets_log();
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let cases = [
+        // A multi-line string that never closes: nothing after it can be told from the key.
+        (
+            "x = = 1\n[romm]\nurl = \"u\"\npassword = \"\"\"\nTESTKEY-never-closed\n[desktop]\nshow = 1\n",
+            "x = = 1\n[romm]\nurl = \"u\"\n",
+            "romm-password",
+        ),
+        // A broken line in an inline table over several lines.
+        (
+            "x = = 1\nachievements = {\n  ra_api_key = \"TESTKEY-broken\" x,\n  show = true,\n}\n",
+            "x = = 1\nachievements = {\n  show = true,\n}\n",
+            "retroachievements-api-key",
+        ),
+        // The first line of one that can't be read, naming a key.
+        (
+            "x = = 1\nmetadata = { steamgriddb_key = \"TESTKEY-first\" x,\n  steam_store = true,\n}\n",
+            "x = = 1\n  steam_store = true,\n}\n",
+            "steamgriddb-key",
+        ),
+    ];
+    for (text, want, name) in cases {
+        assert_eq!(strip_from_text(text, &names), want, "from:\n{text}");
+        // Loading it says the key can't move.
+        let mut c = Config::default();
+        recover_from_text(&mut c, text);
+        assert!(in_config(&c).is_empty(), "{name}");
+        let lines = secrets_log().lock().clone();
+        let left_out = format!("left {name} out of the copy of config.toml: its value couldn't be read");
+        assert!(lines.contains(&left_out), "{lines:?}");
+        let lost = format!("couldn't read {name} in config.toml, so it can't move: type it again in Settings");
+        assert!(lines.contains(&lost), "{lines:?}");
+    }
+    let lines = secrets_log().lock().clone();
+    assert!(lines.iter().all(|l| !l.contains("TESTKEY-never-closed") && !l.contains("TESTKEY-broken")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("TESTKEY-first")), "{lines:?}");
+}
+
+/// The same shapes through a start: keys over several lines move into the keys file, and
+/// neither config.toml nor its copy keeps them.
+#[test]
+fn keys_over_several_lines_in_a_broken_config_move_and_leave_no_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon_with_a_key(&mut st, "foo");
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        "ui_scale = = 2\n\
+         romm = {\n  url = \"u\",\n  password = \"TESTKEY-pass\",\n}\n\
+         addons = { settings = {\n  foo = { api_key = \"TESTKEY-addon\" },\n} }\n\
+         [achievements]\nsteam_web_api_key = \"\"\"\nTESTKEY-steam\"\"\"\n\
+         [metadata]\nsteamgriddb_key = '''TESTKEY-sgdb'''\n",
+    );
+    st.config = Config::load(&file);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(
+        keys,
+        map(&[
+            ("addon/foo/api_key", "TESTKEY-addon"),
+            ("romm-password", "TESTKEY-pass"),
+            ("steam-web-api-key", "TESTKEY-steam"),
+            ("steamgriddb-key", "TESTKEY-sgdb"),
+        ])
+    );
+    let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
+    assert!(!bak.contains("TESTKEY"), "{bak}");
+    assert!(bak.contains("ui_scale = = 2") && bak.contains("  url = \"u\",\n}"), "{bak}");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("TESTKEY"));
 }
 
