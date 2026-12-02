@@ -2,7 +2,7 @@
 //! hand-written panel wrote for such a kind has a row it can be changed in.
 
 use super::super::fields::tests::arms::arm_paths;
-use super::super::fields::{Parent, Place};
+use super::super::fields::{self, Parent, Place};
 use super::controls::tests::draw;
 use super::row::Shows;
 use super::*;
@@ -260,6 +260,11 @@ impl Frames {
 
     /// One frame of the panel, 300 points high, given `events`: each text it painted and where.
     fn frame(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        self.clipped(d, events).into_iter().map(|(text, at, _)| (text, at)).collect()
+    }
+
+    /// The same, with the part of the panel each text may show in.
+    fn clipped(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2, egui::Rect)> {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
         let (st, pal) = (&mut self.st, &self.pal);
@@ -267,9 +272,19 @@ impl Frames {
         out.shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos, c.clip_rect)),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The texts of a frame that are inside the part of the panel they show in.
+    fn seen(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        let texts = self.clipped(d, events);
+        texts
+            .into_iter()
+            .filter(|(_, at, clip)| clip.contains(*at + egui::vec2(2.0, 6.0)))
+            .map(|(t, at, _)| (t, at))
             .collect()
     }
 }
@@ -719,4 +734,155 @@ fn the_settings_hold_still_under_a_press_and_jump_to_a_row_after_it() {
     frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 200.0), 4000.0));
     let top = frames.frame(&mut d, vec![]);
     assert!(top.iter().any(|(t, _)| t == "▸ 7 of 10 set"), "the click closed the group drawn under it");
+}
+
+/// A theme with a control of the desktop window and a colour scheme, so their pages open too.
+const OWN: &str = r##"
+[[games.elements]]
+type = "text"
+id = "title"
+text = "{game.name}"
+
+[desktop.controls.button]
+height = 30.0
+
+[color_schemes.night]
+label = "Night"
+"##;
+
+/// The tables at `rows` (and one level into them) that fold open: their keys under `at`, their
+/// labels and the label of the first row each shows.
+fn tables(
+    rows: &[&'static fields::Row],
+    at: &str,
+    place: Place,
+    depth: usize,
+) -> Vec<(String, &'static str, &'static str)> {
+    let mut out = vec![];
+    let empty = Table::new();
+    for row in rows {
+        let fields::Widget::Table(sub) = row.widget else { continue };
+        // An element's motion is drawn as its moments, not as a table.
+        if row.group == fields::Group::Motion
+            || matches!(row.verdict(place, rows, &empty, &empty), fields::Verdict::Absent(_))
+        {
+            continue;
+        }
+        let refs: Vec<&'static fields::Row> = sub.iter().collect();
+        let first =
+            refs.iter().find(|r| !matches!(r.verdict(place, &refs, &empty, &empty), fields::Verdict::Absent(_)));
+        let key = if at.is_empty() { row.path.to_string() } else { format!("{at}.{}", row.path) };
+        out.push((key.clone(), row.label, first.map_or("", |r| r.label)));
+        if depth == 0 {
+            out.extend(tables(&refs, &key, place, 1));
+        }
+    }
+    out
+}
+
+/// Where the "▸" of the row labelled `label` is, among `texts`: of those on screen, the one
+/// `pick` prefers.
+fn fold_button(texts: &[(String, egui::Pos2)], label: &str, pick: impl Fn(f32) -> f32) -> Option<egui::Pos2> {
+    let lines = texts.iter().filter(|(t, _)| t == label).filter_map(|(_, at)| {
+        texts.iter().find(|(t, b)| t.starts_with("▸ ") && (b.y - at.y).abs() < 4.0 && b.x > at.x).map(|(_, b)| *b)
+    });
+    lines.min_by(|a, b| pick(a.y).total_cmp(&pick(b.y)))
+}
+
+/// With the creator showing the row labelled `label` at `key` at the foot of the settings, a
+/// click on its "▸" opens it, and the row and the first of its own (`first`) show.
+fn opens_at_the_foot(mut d: CreatorDlg, key: &str, label: &str, first: &str) {
+    let mut frames = Frames::new();
+    d.insp.reveal = Some(key.to_string());
+    for _ in 0..3 {
+        frames.frame(&mut d, vec![]);
+    }
+    let texts = frames.seen(&mut d, vec![]);
+    let at = fold_button(&texts, label, |y| (y - 190.0).abs()).unwrap_or_else(|| panic!("{key}: its row\n{texts:?}"));
+    frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 190.0), 300.0 - 20.0 - at.y));
+    let texts = frames.seen(&mut d, vec![]);
+    let at = fold_button(&texts, label, |y| -y).unwrap_or_else(|| panic!("{key}: its row at the foot\n{texts:?}"));
+    for events in click_at(at + egui::vec2(6.0, 6.0)) {
+        frames.frame(&mut d, events);
+    }
+    let texts = frames.seen(&mut d, vec![]);
+    let row = texts.iter().filter(|(t, _)| t == label).map(|(_, at)| at.y);
+    let opened = |y: f32| {
+        texts.iter().any(|(t, at)| t.starts_with("▾ ") && (at.y - y).abs() < 4.0)
+            && texts.iter().any(|(t, at)| t == first && at.y > y + 10.0 && at.y < y + 60.0)
+    };
+    assert!(row.clone().any(opened), "{key}: “{first}” shows under “{label}” once opened\n{texts:?}");
+}
+
+#[test]
+fn every_table_opened_at_the_foot_of_the_settings_shows_its_rows() {
+    let file: Vec<&'static fields::Row> = fields::rows_for_file().iter().collect();
+    let sections = ["theme", "palette", "fonts", "desktop", "desktop.controls.button", "color_schemes.night"];
+    let mut n = 0;
+    for section in sections {
+        let row = fields::row_at(&file, section).expect("a section");
+        let rows = match row.widget {
+            fields::Widget::Table(rows) => rows,
+            fields::Widget::Map(entry) => entry.table().expect("entries are tables"),
+            _ => continue,
+        };
+        let refs: Vec<&'static fields::Row> = rows.iter().collect();
+        let place = Place { parent: Parent::Screen, desktop: section.starts_with("desktop"), base: true };
+        for (key, label, first) in tables(&refs, "", place, 0) {
+            let mut d = creator(OWN, Layer::Base);
+            d.sel = None;
+            opens_at_the_foot(d, &format!("{section}.{key}"), label, first);
+            n += 1;
+        }
+    }
+    let mut kinds = 0;
+    for kind in KINDS.iter() {
+        let text = format!("[[games.elements]]\ntype = \"{}\"\nid = \"x\"\n", kind.key);
+        let place = Place { parent: Parent::Screen, desktop: false, base: true };
+        for (key, label, first) in tables(&kind.rows(), "", place, 0) {
+            let mut d = creator(&text, Layer::Base);
+            d.insp.everything = true;
+            opens_at_the_foot(d, &key, label, first);
+            n += 1;
+            kinds += 1;
+        }
+    }
+    assert!(n >= 25 && kinds >= 4, "{n} tables, {kinds} of elements");
+}
+
+#[test]
+fn every_group_opened_at_the_foot_of_the_settings_shows_its_rows() {
+    let mut n = 0;
+    for kind in KINDS.iter() {
+        let text = format!("[[games.elements]]\ntype = \"{}\"\nid = \"x\"\n", kind.key);
+        let fresh = || {
+            let mut d = creator(&text, Layer::Base);
+            d.insp.all.insert(kind.key);
+            d
+        };
+        let mut frames = Frames::new();
+        let mut d = fresh();
+        let closed: Vec<String> =
+            frames.frame(&mut d, vec![]).into_iter().map(|(t, _)| t).filter(|t| t.starts_with("▸ ")).collect();
+        for heading in closed.iter().filter(|t| !t.starts_with("▸ All settings")) {
+            let (mut frames, mut d) = (Frames::new(), fresh());
+            let at = painted(&frames.frame(&mut d, vec![]), heading, None);
+            frames.frame(&mut d, wheel_turn(egui::pos2(200.0, 190.0), 300.0 - 20.0 - at.y));
+            let at = painted(&frames.frame(&mut d, vec![]), heading, None);
+            for events in click_at(at) {
+                frames.frame(&mut d, events);
+            }
+            let open = heading.replacen('▸', "▾", 1);
+            let texts = frames.seen(&mut d, vec![]);
+            let top = texts
+                .iter()
+                .find(|(t, _)| *t == open)
+                .unwrap_or_else(|| panic!("{} {heading}: open\n{texts:?}", kind.key))
+                .1
+                .y;
+            assert!(texts.iter().any(|(_, at)| at.y > top + 10.0), "{} {heading}: its rows show\n{texts:?}", kind.key);
+            n += 1;
+        }
+    }
+    assert!(n >= KINDS.len() * 2, "{n} groups");
 }

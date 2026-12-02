@@ -153,9 +153,11 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         }
         let keys = drawn.iter().flat_map(|w| &w.keys);
         let (set, all) = (keys.clone().filter(|k| k.set).count(), keys.count());
+        let top = ui.cursor().top();
         if !group_heading(ui, p, group, kind.label, set, all) {
             continue;
         }
+        let opened = p.toggled == Some((group, true));
         for Walked { row, verdict, keys } in drawn {
             if let Widget::Table(_) = row.widget
                 && group == Group::Motion
@@ -184,6 +186,9 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         for f in elsewhere {
             not_here(ui, p, f);
         }
+        if opened {
+            bring_into_view(ui, top);
+        }
     }
     if p.shows.found.is_none() {
         let paths: Vec<&str> = rows.iter().map(|r| r.path).collect();
@@ -207,7 +212,8 @@ fn not_here(ui: &mut Ui, p: &Panel, f: &Found) {
 }
 
 /// A group's heading: the first two groups are always open; the others fold, saying how much
-/// of them is set while closed. Whether the group's rows are drawn.
+/// of them is set while closed. Whether the group's rows are drawn: a click opens or closes
+/// it at once.
 fn group_heading(ui: &mut Ui, p: &mut Panel, group: Group, own: &'static str, set: usize, all: usize) -> bool {
     let title = group.title(own);
     if matches!(group, Group::Own | Group::Items) {
@@ -226,10 +232,11 @@ fn group_heading(ui: &mut Ui, p: &mut Panel, group: Group, own: &'static str, se
         let words = format!("{set} of {all} set");
         painter.text(rect.right_center(), Align2::RIGHT_CENTER, words, egui::FontId::proportional(11.0), p.pal.dim);
     }
+    ui.add_space(2.0);
     if r.clicked() {
         p.toggled = Some((group, !open));
+        return !open;
     }
-    ui.add_space(2.0);
     open
 }
 
@@ -259,10 +266,16 @@ fn one(
     let fold = (depth < DEPTH).then(|| controls::folds(row, shown)).flatten();
     let four = matches!(row.widget, Widget::Sides4 | Widget::Corners4) && shown.is_some_and(Value::is_array);
     let open_id = p.id(key).with("open");
-    let open = p.unfold
+    let within = |inner: &str| inner.strip_prefix(key).is_some_and(|r| r.starts_with('.'));
+    if p.reveal.is_some_and(within) {
+        // On the way to a row inside: it stays open once the row is shown.
+        ui.data_mut(|d| d.insert_temp(open_id, true));
+    }
+    let mut open = p.unfold
         || p.shows.opens(key)
-        || p.problems.iter().any(|pr| pr.key.strip_prefix(key).is_some_and(|r| r.starts_with('.')))
+        || p.problems.iter().any(|pr| within(&pr.key))
         || ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(set && (fold.is_some() || four));
+    let mut opened = false;
     let sources = p.marks.as_ref().map(|m| m.tables.sources(key)).unwrap_or_default();
     let editing = p.marks.as_ref().map_or(Source::Base, |m| m.editing.clone());
     let mark = layers::mark(&sources, &editing);
@@ -299,7 +312,9 @@ fn one(
                     };
                     let chevron = if open { "▾" } else { "▸" };
                     if ui.add(egui::Button::new(format!("{chevron} {words}")).small().truncate()).clicked() {
-                        ui.data_mut(|d| d.insert_temp(open_id, !open));
+                        open = !open;
+                        opened = open;
+                        ui.data_mut(|d| d.insert_temp(open_id, open));
                     }
                 } else if value.is_none() && matches!(row.ghost, Ghost::Absent(_)) && !controls::takes_text(&row.widget)
                 {
@@ -394,6 +409,22 @@ fn one(
             one(ui, p, place, &sub, &format!("{key}.{side}"), Some(v), None, depth + 1, &Verdict::Applies);
         }
     }
+    if opened {
+        bring_into_view(ui, top);
+    }
+}
+
+/// Scroll what was just opened, from `top` to where the settings have got to, into view: all
+/// of it when it fits, else from its top. A table opened at the foot of the settings would
+/// otherwise open out of sight, as if nothing happened. The frame is laid out again there, so
+/// a click straight after lands on what is drawn.
+fn bring_into_view(ui: &Ui, top: f32) {
+    let (clip, bottom) = (ui.clip_rect(), ui.cursor().top());
+    if top >= clip.top() && bottom <= clip.bottom() {
+        return;
+    }
+    ui.scroll_to_rect(egui::Rect::from_x_y_ranges(clip.x_range(), top..=bottom), None);
+    ui.ctx().request_discard("lay the settings out where opening a table scrolled them");
 }
 
 /// A line under a row, from the control's column to the panel's edge.
