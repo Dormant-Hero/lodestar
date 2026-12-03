@@ -256,6 +256,33 @@ fn a_config_with_a_game_option_and_a_key_elsewhere_keeps_no_copy() {
     }
 }
 
+/// A game option that can't be read is logged by its path only: a flag of `gs_more` has a name
+/// of the user's own, and its value may be a token.
+#[test]
+fn a_dropped_game_option_is_logged_without_its_value() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let value = format!("{NEVER_LOGGED}-flag");
+    for (text, said) in [
+        (
+            "[game_options_by_source.steam]\ngs_more = { \"--api-token\" = \"@\", \"--fsr\" = \"on\" }\n",
+            "ignored invalid `game_options_by_source.steam.gs_more.--api-token`",
+        ),
+        ("[game_options]\ngs_more = { \"--api-token\" = \"@\" }\n", "ignored invalid `game_options.gs_more`"),
+        ("[game_options]\ngs_sharpness = \"@\"\n", "ignored invalid `game_options.gs_sharpness`"),
+    ] {
+        let text = text.replace('@', &value);
+        std::fs::write(&path, &text).unwrap();
+        let seen = secrets_log().lock().len();
+        let _ = Config::load_file(&path);
+        let lines = secrets_log().lock();
+        assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{text}");
+        let ours: Vec<&String> = lines[seen..].iter().filter(|l| l.contains(&*path.to_string_lossy())).collect();
+        assert!(ours.iter().any(|l| l.contains(said)), "{ours:?}");
+    }
+}
+
 /// A config.toml that writes a section as an array of tables (`[[romm]]`) is valid TOML that
 /// Lodestar can't read as settings: the same, no key taken and no copy kept.
 #[test]

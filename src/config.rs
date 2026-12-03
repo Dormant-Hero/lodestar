@@ -1066,7 +1066,8 @@ fn game_option_problems(text: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|(prefix, v)| Some((prefix, serde_json::to_value(v).ok()?)))
         .flat_map(|(prefix, v)| lenient_from_value::<GameOptions>(v, &prefix).1)
-        .map(|d| format!("ignored invalid `{d}`"))
+        // The path only: a value may be a token.
+        .map(|(path, _)| format!("ignored invalid `{path}`"))
         .collect()
 }
 

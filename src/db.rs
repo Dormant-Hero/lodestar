@@ -1153,7 +1153,8 @@ fn edits_from_json(s: &str, id: GameId) -> UserEdits {
     };
     let (e, dropped) = crate::game_options::lenient_from_value::<UserEdits>(v, "");
     if !dropped.is_empty() {
-        log::warn!("game {id}: ignored invalid edits {}", dropped.join(", "));
+        let said: Vec<String> = dropped.iter().map(|(path, v)| format!("{path} = {v}")).collect();
+        log::warn!("game {id}: ignored invalid edits {}", said.join(", "));
     }
     e
 }
