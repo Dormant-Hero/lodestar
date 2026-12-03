@@ -1,5 +1,96 @@
 # Lodestar changelog
 
+## 0.18.6 — 3 December 2026
+
+### Keys and passwords
+- **Keys and passwords are kept in your desktop's keyring.** Your Steam Web API key, RetroAchievements Web API key,
+  SteamGridDB, IGDB and TheGamesDB keys, your RomM login or API token and add-ons' secret settings are no longer
+  saved in Lodestar's settings file (config.toml). Lodestar keeps them in your desktop's keyring (KDE Wallet or
+  GNOME Keyring), where you can see them as "Lodestar: …", and moves the ones already in the settings file there by
+  itself the next time it starts. If your desktop has no keyring, or it stays locked, isn't set up or doesn't
+  respond, they are kept in a separate file only your account can read until the keyring can take them.
+- Settings → Libraries, Metadata and Achievements say under the key fields where your keys are kept. When the
+  keyring can't be used, they offer to unlock it, set it up or try it again.
+- The settings file can now be read only by your account, and Lodestar's log never shows a key or password.
+- **A settings file Lodestar can't read gives up no keys.** If your settings file can't be read, Lodestar takes no
+  key or password from it, and keeps no copy of a settings file it couldn't read while that copy mentions a key.
+  The copy an earlier version kept of such a file (config.toml.bak) loses its keys, and is removed if it still
+  mentions one. Settings names the keys to type again, or you can dismiss the note; keys already in your keyring
+  keep working.
+- If you go back to an older version, it starts with your settings but without your keys, so type them again
+  there. When you update again, they move into the keyring.
+
+### Library: sort and search
+- **Search results follow the sort you chose**, in the desktop window and in controller mode.
+- **After you change the sort, reverse it, pick a filter or a sidebar entry, or search, the list starts at the
+  top.** The selected game stays selected. Clearing a search or opening a collapsed group selects the game you had
+  selected before again, and changing or reversing the sort keeps a selection of several games.
+- Names that start with an accented letter (Ōkami, Élan) sort among their letter instead of after Z, numbers in
+  names sort by their value (Crystal Sky 44 before Crystal Sky 120), and searching without accents finds accented
+  names ("pokemon" finds Pokémon).
+- A search for a whole word no longer lists unrelated games through loose initials ("dead" no longer finds DRAGON
+  QUEST XI), while initials alone ("tlou", "bg3", "ff") still find their games. Punctuation no longer gets in the
+  way ("half life" finds Half-Life), and a search shows matches inside collapsed groups.
+- Games you have never played stay at the end of Last played, Play time and Play count, also reversed, and games
+  with the same value stay in A to Z order when you reverse a sort.
+- Sort by Source is A to Z by the store's name, and Sort by User score follows the stars a game shows, also those
+  from a star rating without a score.
+- When the groups follow the sort (years under Release date, for example), reversing the sort reverses the groups
+  too. Group by Play time uses the same ranges as the sidebar.
+- When Recently played, Recent or Most played sets the order, the Sort control says "(locked)" and its tip says how
+  to choose the sort again.
+- **An open collection is a place, not a filter.** It no longer has a removable "Collection" chip: chips are only
+  for filters you add on top, Clear all and Clear filters keep you in the collection, and the status bar names it.
+  An empty collection offers Show all games.
+- A plain click on a sidebar entry or a link on a game's page shows that value across the library. Ctrl+click adds
+  it to the Library entry you are in (Installed, Favourites and the others), which stays highlighted.
+- Show: Installed says "(overridden)" when the sidebar's Not installed wins over it, Statistics' Current filter
+  counts the Show: choice (Most played, Recent, Favourites), and when a search finds nothing, Clear search keeps
+  your other filters.
+- The List view shows the values of sorts that had no column (Install size, Release date, Added and the others),
+  and keeps the sorted column when the window is narrow. The Platform and Installed headers no longer light up as
+  if they sorted.
+- At Steam Deck size the search box no longer covers the List view button. On a very small window Group, Show and
+  Random game move into a More menu, and the search popup closes after Enter.
+
+### Controller mode
+- A new sort, a reversed sort, a new search or a cleared search starts at the top of the list. The sort is
+  remembered between launches and the Sort by menu opens on it.
+- LB and RB between a theme's tabs keep the search, and Hide category asks first.
+- Next and Previous on a game opened from a home row go to the row's next cover.
+- The Classic theme shows the Last played label for games never played.
+
+### Theme creator
+- **Every setting a theme can hold now has a place in the theme creator.** The settings panel beside the preview
+  lists the selected element's settings in groups (its own, Items, Look, Place, When it shows, Motion), so nothing
+  needs the Theme file page any more. With nothing selected it lists the theme's own settings: details, palette,
+  fonts, the desktop window, sounds, music, colour schemes and console pictures.
+- Find a setting (Ctrl+F) by its name, by words from its help, by its key in the file or by the value it holds.
+  With nothing selected, a search also lists the elements on the screen whose settings it finds.
+- A group first shows what the element sets and the settings used most for its kind; All settings shows the rest.
+  The header says how many settings the element sets, and where it sits on the screen.
+- A setting that isn't set shows the value in use, dimmed. A setting that does nothing where the element is says
+  why, and a number outside its range says what is used instead.
+- Click a setting's name for its key in the file, its help and range, where its value comes from and how to take
+  it back. Copy an element as TOML, paste over one, or put it back to its kind's defaults in one step.
+- While a variant, screen shape, console look or colour scheme is being edited, the panel marks what it changes and
+  what another layer overrides, and its reset takes back only what that layer sets.
+- Lengths can be read and typed in pixels of the preview's screen, or as shares of the screen.
+- A value Lodestar can't read, and any key it doesn't know, is kept in the file as it was. The panel marks it, says
+  why, and lets you change or remove it; the Check page's Show goes straight to it.
+- When a theme uses a setting newer than its format, saving records which Lodestar it needs.
+
+### Fixes
+- In the Details view's game list a favourite's star now follows the game's name, so the console icons at the end
+  of the rows line up whether a game is a favourite or not.
+- Use on a theme that can't be loaded now says so and keeps your saved theme, instead of switching your choice to
+  Lodestar and saying "Theme changed". The theme install report stays open when "Use this theme" can't load the
+  theme.
+- While your saved theme can't be loaded, picking colours or another theme that can't be loaded no longer replaces
+  your choice with Lodestar.
+- With Collections hidden in the sidebar, Lodestar no longer opens the collection you had open last time when it
+  starts.
+
 ## 0.18.5 — 1 December 2026
 
 ### PS Vita

@@ -80,6 +80,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.6" date="2026-12-03" type="stable">
+      <description>
+        <p>Keys and passwords are kept in your desktop's keyring instead of the settings file, and the ones already
+          there move by themselves. Without a keyring they go in a private file only your account can read, and
+          Settings says where they are.</p>
+        <p>Search results follow the chosen sort, names with accents and numbers sort the way you read them, and a
+          new sort, filter or search shows the list from the top. The theme creator's settings panel now has a place
+          for every setting a theme can hold, with search, help for each setting and the values in use.</p>
+      </description>
+    </release>
     <release version="0.18.5" date="2026-12-01" type="stable">
       <description>
         <p>PS Vita games with their update applied are listed again, a game both installed in Vita3K and kept in a
