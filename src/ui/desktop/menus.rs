@@ -168,6 +168,8 @@ pub(crate) fn game_menu(
     } else if can_install && lib.not_in_steam_library(g) {
         // No longer in the Steam library: Install opens it in Steam (steam_owned.rs).
         ("Open in Steam", true)
+    } else if can_install && caps.is_some_and(|c| c.in_epic_launcher) {
+        ("Open in Epic", true)
     } else if can_install {
         ("Install", true)
     } else {

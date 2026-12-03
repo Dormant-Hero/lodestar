@@ -31,6 +31,8 @@ pub(crate) enum PlayState {
     Install,
     /// No longer in the account's Steam library: opens the game in Steam (steam_owned.rs).
     OpenInSteam,
+    /// Only Epic's own launcher had it: opens that launcher to install it there.
+    OpenEpicLauncher,
     NotInstalled,
 }
 
@@ -41,6 +43,8 @@ pub(crate) fn play_state(g: &Game, running: Option<crate::model::GameId>, caps: 
         PlayState::Play
     } else if caps.is_some_and(|c| c.can_install && c.not_in_steam_library) {
         PlayState::OpenInSteam
+    } else if caps.is_some_and(|c| c.can_install && c.in_epic_launcher) {
+        PlayState::OpenEpicLauncher
     } else if caps.is_some_and(|c| c.can_install) {
         PlayState::Install
     } else {
@@ -173,6 +177,7 @@ impl DesktopUi {
             super::romm_ui::progress_line(ui, st, g.id, &pal);
             super::missing_ui::page_hint(ui, g, &pal);
             super::missing_ui::steam_library_hint(ui, caps.as_ref(), &pal);
+            super::missing_ui::epic_launcher_hint(ui, caps.as_ref(), &pal);
             ui.add_space(10.0);
             let mut acts = vec![];
             if feature_chips(ui, g, &pal, pal.surface, &mut acts) {
@@ -407,6 +412,7 @@ impl DesktopUi {
         super::romm_ui::progress_line(ui, st, g.id, &pal);
         super::missing_ui::page_hint(ui, g, &pal);
         super::missing_ui::steam_library_hint(ui, caps.as_ref(), &pal);
+        super::missing_ui::epic_launcher_hint(ui, caps.as_ref(), &pal);
         if emulator_hint(ui, g, &pal) {
             self.push(Action::Settings(super::settings::Tab::Emulation));
         }
@@ -545,6 +551,7 @@ impl DesktopUi {
             PlayState::Install if g.source == Source::Romm => ("Download", pal.accent, pal.accent_text, true),
             PlayState::Install => ("Install", pal.accent, pal.accent_text, true),
             PlayState::OpenInSteam => ("Open in Steam", pal.accent, pal.accent_text, true),
+            PlayState::OpenEpicLauncher => ("Open in Epic", pal.accent, pal.accent_text, true),
             PlayState::NotInstalled => ("Not installed", pal.surface_alt, pal.dim, false),
         };
         let plays = g.edits.actions.iter().filter(|a| a.play).count();
@@ -606,7 +613,7 @@ impl DesktopUi {
             PlayState::Running => paint_icon(p, ir, Icon::Stop, fg),
             PlayState::Starting => paint_icon(p, ir, Icon::Close, fg),
             PlayState::Install => paint_icon(p, ir, Icon::Download, fg),
-            PlayState::OpenInSteam => paint_icon(p, ir, Icon::Link, fg),
+            PlayState::OpenInSteam | PlayState::OpenEpicLauncher => paint_icon(p, ir, Icon::Link, fg),
             PlayState::NotInstalled => paint_icon(p, ir, Icon::Close, fg),
         }
         p.galley(pos2(ir.right() + 12.0, main_rect.center().y - gal.size().y / 2.0), gal, fg);
@@ -617,8 +624,8 @@ impl DesktopUi {
             }
             self.push(match state {
                 PlayState::Running | PlayState::Starting => Action::Stop(g.id),
-                // Open in Steam is Install too: `install_game` opens Steam for it.
-                PlayState::Install | PlayState::OpenInSteam => Action::Install(g.id),
+                // Open in Steam / the Epic launcher is Install too: `install_game` opens it.
+                PlayState::Install | PlayState::OpenInSteam | PlayState::OpenEpicLauncher => Action::Install(g.id),
                 _ => Action::Play(g.id),
             });
         }
@@ -746,6 +753,7 @@ fn play_tooltip(g: &Game, state: PlayState) -> Option<String> {
              or how to get it again."
                 .into()
         }
+        PlayState::OpenEpicLauncher => "Opens the Epic Games Launcher. Install the game there.".into(),
         PlayState::NotInstalled => match g.source {
             Source::Manual | Source::Desktop => "Set its program in Edit… → Actions.".to_string(),
             Source::Emulator => "ROM not found — is the drive connected? (Settings → Emulation)".to_string(),

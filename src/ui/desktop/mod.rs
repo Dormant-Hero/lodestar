@@ -98,6 +98,8 @@ pub(crate) struct StoreCaps {
     pub can_install: bool,
     /// Install opens the game in Steam: it is no longer in the account's Steam library.
     pub not_in_steam_library: bool,
+    /// Install opens Epic's own launcher: only it had the game (`installs_in_epic_launcher`).
+    pub in_epic_launcher: bool,
     pub can_uninstall: bool,
     pub store_page: Option<String>,
     /// Its install size is being added up ("Calculate install size" waits).
@@ -110,6 +112,7 @@ impl StoreCaps {
             id,
             can_install: st.can_install(id),
             not_in_steam_library: st.library.get(id).is_some_and(|g| st.library.not_in_steam_library(g)),
+            in_epic_launcher: st.library.get(id).is_some_and(crate::store_app::installs_in_epic_launcher),
             can_uninstall: st.can_uninstall(id),
             store_page: st.store_page(id),
             sizing: st.size_calculating(id),

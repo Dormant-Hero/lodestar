@@ -163,13 +163,18 @@ pub struct Detection {
     pub app: Option<PathBuf>,
 }
 
-/// Look for the launcher: its data folder, or its menu entry (`StartupWMClass=EpicGamesLauncher`
-/// or a handler of its links). Reads a few small files: call it once, not every frame.
+/// Look for the launcher: its data folder, or its menu entry. Reads a few small files: call it
+/// once, not every frame.
 pub fn detect(ctx: &ScanContext) -> Detection {
+    Detection { data_dir: data_dirs(ctx).into_iter().next(), app: menu_entry(ctx) }
+}
+
+/// The launcher's menu entry: `StartupWMClass=EpicGamesLauncher`, or a handler of its links.
+pub fn menu_entry(ctx: &ScanContext) -> Option<PathBuf> {
     let mut dirs = vec![ctx.data_home().join("applications")];
     dirs.extend(ctx.xdg_data_dirs.iter().map(|d| d.join("applications")));
     let mime = format!("x-scheme-handler/{SCHEME}");
-    let app = dirs.iter().find_map(|dir| {
+    dirs.iter().find_map(|dir| {
         let rd = std::fs::read_dir(dir).ok()?;
         rd.flatten().take(5000).map(|e| e.path()).find(|p| {
             p.extension().is_some_and(|x| x == "desktop")
@@ -181,8 +186,20 @@ pub fn detect(ctx: &ScanContext) -> Detection {
                     },
                 )
         })
+    })
+}
+
+/// The command that opens the launcher: its menu entry's program (without a link to open),
+/// else its AppImage wherever it is kept. Reads files: not on the UI thread.
+pub fn open_command(ctx: &ScanContext) -> Option<(String, Vec<String>)> {
+    let from_entry = menu_entry(ctx).and_then(|p| {
+        let text = super::util::read_text(&p).ok()?;
+        let argv = super::desktop::parse_exec(super::desktop::DesktopEntry::parse(&text)?.get("Exec")?);
+        let (program, args) = argv.split_first()?;
+        crate::launch::find_in_path(program)?;
+        Some((program.clone(), args.to_vec()))
     });
-    Detection { data_dir: data_dirs(ctx).into_iter().next(), app }
+    from_entry.or_else(|| crate::app_locate::command(&crate::app_locate::EPIC_LAUNCHER, &ctx.home))
 }
 
 /// A catalogue item that is a game: not DLC, not Unreal Engine or one of its add-ons.

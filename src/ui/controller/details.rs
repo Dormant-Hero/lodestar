@@ -60,6 +60,8 @@ pub enum Primary {
     Install,
     /// No longer in the account's Steam library: A opens the game in Steam (steam_owned.rs).
     OpenInSteam,
+    /// Only Epic's own launcher had it: A opens that launcher to install it there.
+    OpenEpicLauncher,
 }
 
 impl Primary {
@@ -81,6 +83,7 @@ impl Primary {
             Primary::Cancel => "Cancel launch",
             Primary::Install => "Install",
             Primary::OpenInSteam => "Open in Steam",
+            Primary::OpenEpicLauncher => "Open in Epic",
         }
     }
 
@@ -180,8 +183,14 @@ pub fn draw(
     }
     approach(&mut s.focus_anim, s.focus as f32, dt, 18.0, &mut moving);
     let rects = paint_buttons(&page, game, primary, s);
-    if primary == Primary::OpenInSteam {
-        paint_steam_library_note(&page, rects[0].bottom());
+    match primary {
+        Primary::OpenInSteam => paint_steam_library_note(&page, rects[0].bottom()),
+        Primary::OpenEpicLauncher => paint_note(
+            &page,
+            rects[0].bottom(),
+            "Install it in the Epic Games Launcher. It shows here after the next scan.",
+        ),
+        _ => {}
     }
     if let Some((pos, true)) = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked()))) {
         out.clicked = rects.iter().position(|r| r.contains(pos));
@@ -417,7 +426,7 @@ fn paint_primary_label(page: &Page, r: Rect, bh: f32, game: &Game, primary: Prim
         p.rect_filled(Rect::from_center_size(c, vec2(icon_w * 0.85, icon_w * 0.85)), cr(2.0), fg);
     } else if primary == Primary::Install {
         download_glyph(p, c, icon_w, fg);
-    } else if primary == Primary::OpenInSteam {
+    } else if matches!(primary, Primary::OpenInSteam | Primary::OpenEpicLauncher) {
         open_glyph(p, c, icon_w, fg);
     } else {
         let h = icon_w;
@@ -751,10 +760,17 @@ fn open_glyph(p: &egui::Painter, c: egui::Pos2, w: f32, col: Color32) {
 /// Under the buttons of a game no longer in the account's Steam library: why its button opens
 /// Steam instead of installing.
 fn paint_steam_library_note(page: &Page, buttons_bottom: f32) {
+    // The short form of the desktop page's note.
+    paint_note(
+        page,
+        buttons_bottom,
+        "Not in your Steam library. It may be from a subscription that ended, such as EA Play, or a shared library.",
+    );
+}
+
+/// One line between the buttons and the stats.
+fn paint_note(page: &Page, buttons_bottom: f32, text: &str) {
     let Page { p, look, screen, sw, .. } = *page;
-    // One line between the buttons and the stats: the short form of the desktop page's note.
-    let text =
-        "Not in your Steam library. It may be from a subscription that ended, such as EA Play, or a shared library.";
     let g = layout_line(p, text, look.medium(0.019), look.dim, 0.6 * sw);
     paint_galley(p, pos2(screen.left() + 0.06 * sw, buttons_bottom + look.h(0.013)), &g, look.dim, SHADOW, 0.0);
 }

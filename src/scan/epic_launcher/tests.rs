@@ -358,6 +358,29 @@ fn links() {
     assert!(!is_link("heroic://launch?appName=x"));
 }
 
+/// Opening the launcher runs its menu entry's program, without the link argument.
+#[test]
+fn opens_through_its_menu_entry() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let apps = home.join(".local/share/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    let appimage = home.join("my apps/Epic Launcher.AppImage");
+    std::fs::create_dir_all(appimage.parent().unwrap()).unwrap();
+    std::fs::write(&appimage, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let entry = format!(
+        "[Desktop Entry]\nName=Epic Games Launcher\nExec=\"{}\" --quiet %u\nStartupWMClass=EpicGamesLauncher\n",
+        appimage.display()
+    );
+    std::fs::write(apps.join("epic.desktop"), entry).unwrap();
+    assert_eq!(open_command(&ctx(home)), Some((appimage.to_string_lossy().into_owned(), vec!["--quiet".to_string()])));
+    // The entry's program is gone: not that one.
+    std::fs::remove_file(&appimage).unwrap();
+    assert_ne!(open_command(&ctx(home)).map(|c| c.0), Some(appimage.to_string_lossy().into_owned()));
+}
+
 #[test]
 fn found_by_its_menu_entry_or_its_data_folder() {
     let tmp = tempfile::tempdir().unwrap();

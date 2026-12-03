@@ -636,8 +636,10 @@ impl ControllerUi {
                         crate::ui::launching::stop(st, id);
                     }
                 }
-                // Both go through `install_game`, which opens Steam for the second.
-                details::Primary::Install | details::Primary::OpenInSteam => Self::install(st, id),
+                // All go through `install_game`, which opens Steam or the Epic launcher for the others.
+                details::Primary::Install | details::Primary::OpenInSteam | details::Primary::OpenEpicLauncher => {
+                    Self::install(st, id)
+                }
                 details::Primary::Play => emu::play_or_choose(self, st, id, now),
             },
             1 => st.toggle_favorite(id),
@@ -673,6 +675,9 @@ impl ControllerUi {
                 !g.installed && st.can_install(id),
             ) {
                 details::Primary::Install if st.library.not_in_steam_library(g) => details::Primary::OpenInSteam,
+                details::Primary::Install if crate::store_app::installs_in_epic_launcher(g) => {
+                    details::Primary::OpenEpicLauncher
+                }
                 p => p,
             },
             None => details::Primary::Play,
