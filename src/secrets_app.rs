@@ -386,10 +386,12 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 /// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
 /// (`names`: its own, and the add-on settings that are secret), and private to the user.
 /// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
-/// readable by every account. A copy that isn't valid TOML can't be read for its keys: when it
-/// mentions any ([`secrets::mentions`]) it is removed, and what it said is returned for Settings
-/// to ask for the keys it named; without, it is left as it is, private.
-fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
+/// readable by every account. A copy that is valid TOML loses the keys at their places first.
+/// When what is left still mentions any key ([`secrets::mentions`]: a misspelt section, an
+/// add-on that is gone, a copy that isn't valid TOML and can't be read for its keys), the copy
+/// is removed, and what it said is returned for Settings to ask for the keys it named; without,
+/// it is kept private.
+pub(crate) fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
     let bak = config.with_extension("toml.bak");
     let bytes = std::fs::read(&bak).ok()?;
     // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
@@ -398,16 +400,14 @@ fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
     let text = String::from_utf8_lossy(&bytes);
-    if toml::from_str::<toml::Table>(&text).is_ok() {
-        if let Some(kept) = secrets::without_keys(&text, names)
+    let without = secrets::without_keys(&text, names);
+    let said = secrets::mentions(without.as_deref().unwrap_or(&text), names);
+    if !said.any {
+        if let Some(kept) = without
             && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes())
         {
             log::warn!("couldn't take the keys out of {}: {e}", bak.display());
         }
-        return None;
-    }
-    let said = secrets::mentions(&text, names);
-    if !said.any {
         return None;
     }
     // A link to a file of the user's own goes with the file it leads to; any other link only

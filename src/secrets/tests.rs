@@ -1532,6 +1532,131 @@ fn an_old_copy_that_is_not_valid_toml_without_keys_is_made_private() {
     assert!(st.config.keys_lost.is_empty());
 }
 
+/// An older Lodestar's copy that is valid TOML and keeps a key where Lodestar reads none (a
+/// misspelt or capitalised section, an add-on that is gone or a misspelt add-on id, a name of
+/// its own, a game option's table): once the keys at their places are out, what is left still
+/// mentions a key, so the copy is removed at start and Settings names the keys it named. A copy
+/// with keys only at their places, or none, is kept (private) without them.
+#[test]
+fn an_old_copy_that_is_valid_toml_and_mentions_a_key_elsewhere_is_removed() {
+    secrets_log();
+    let stale = "[game_options]\ngs_sharpness = \"x\"\n";
+    // The old copy (`@` for the key), and the keys Settings asks for; None: the copy is kept.
+    let cases: &[(&str, Option<&[&str]>)] = &[
+        ("[desktop]\nui_scale = \"big\"\n[achievement]\nsteam_web_api_key = \"@\"\n", Some(&["steam-web-api-key"])),
+        ("[[romm]]\nurl = \"u\"\npassword = \"@\"\n[Romm]\npassword = \"@\"\n", Some(&["romm-password"])),
+        ("[addons.settings.gone]\napi_key = \"@\"\nregion = \"eu\"\n", Some(&[])),
+        ("[romm]\nurl = \"u\"\napi_password = \"@\"\n", Some(&[])),
+        (&format!("{stale}[achievement]\nsteam_web_api_key = \"@\"\n"), Some(&["steam-web-api-key"])),
+        ("[romm]\nurl = \"u\"\npassword = \"@\"\n", None),
+        ("token = \"@\"\n[desktop]\nui_scale = 1.0\n", Some(&["romm-token"])),
+        ("[addons.settings.barr]\npin = \"@\"\n", Some(&["addon/bar/pin"])),
+        ("[desktop]\nui_scale = \"big\"\n", None),
+        ("[game_options_by_source.steam]\nkey = \"@\"\n", Some(&[])),
+    ];
+    for (n, (old, names)) in cases.iter().enumerate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        install_addon(&mut st, "bar", "pin");
+        let file = st.paths.config_file();
+        let bak = file.with_extension("toml.bak");
+        let value = format!("{NEVER_LOGGED}-valid-old{n}");
+        let old = old.replace('@', &value);
+        assert!(toml::from_str::<toml::Table>(&old).is_ok(), "{old}");
+        crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
+        crate::test_support::write_file(&bak, &old);
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let seen = secrets_log().lock().len();
+        st.config = Config::load(&st.paths);
+        st.start_secrets(None, false);
+        assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready), "{old}");
+        match names {
+            None => {
+                let kept = std::fs::read_to_string(&bak).unwrap();
+                assert!(!kept.contains(&value) && mode(&bak) == 0o600, "{old}\n---\n{kept}");
+                assert!(st.config.keys_lost.is_empty(), "{old}");
+            }
+            Some(names) => {
+                assert!(std::fs::symlink_metadata(&bak).is_err(), "kept:\n{old}");
+                let names = names.iter().map(|n| n.to_string()).collect();
+                assert_eq!(
+                    st.config.keys_lost,
+                    KeysLost { old_copy_removed: true, names, ..Default::default() },
+                    "{old}"
+                );
+                let line = st.keys_lost_text().unwrap_or_default();
+                assert!(
+                    line.starts_with("An old copy of your settings mentioned keys, so Lodestar removed it"),
+                    "{line}"
+                );
+            }
+        }
+        let lines = secrets_log().lock();
+        assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{old}");
+        let saved = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(!saved.contains(&value), "{saved}");
+    }
+}
+
+/// Random older copies that are valid TOML (an older Lodestar kept one for a game option it
+/// couldn't read), with keys at their places and, half the time, one elsewhere: no copy left
+/// holds a key, and one is kept exactly when there was none elsewhere.
+#[test]
+fn no_old_copy_that_is_valid_toml_keeps_a_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let bak = dir.path().join("config.toml.bak");
+    let names: Vec<String> = KNOWN
+        .iter()
+        .map(|k| k.name.to_string())
+        .chain(PLANTED_ADDONS.iter().map(|(id, key)| addon_name(id, key)))
+        .collect();
+    let mut r = Rng(0x01dc_0b1e_5a1d_00d0);
+    let (mut kept, mut removed) = (0, 0);
+    for n in 0..2000 {
+        let value = format!("{NEVER_LOGGED}-oldvalid{n}");
+        let elsewhere = r.below(2) == 0;
+        let text = stale_option_config(&mut r, &value, elsewhere);
+        std::fs::write(&bak, &text).unwrap();
+        let said = crate::secrets_app::scrub_backup(&config, &names);
+        match std::fs::read_to_string(&bak) {
+            Ok(copy) => {
+                kept += 1;
+                assert!(!elsewhere && said.is_none(), "kept:\n{text}\n---\n{copy}");
+                assert!(!copy.contains(&value), "{text}\n---\n{copy}");
+            }
+            Err(_) => {
+                removed += 1;
+                assert!(elsewhere && said.is_some_and(|s| s.any), "{text}");
+            }
+        }
+    }
+    assert!(kept > 500 && removed > 500, "{kept} kept, {removed} removed");
+}
+
+/// A copy that is a link to a file Lodestar can't save to, valid TOML with a key only where
+/// Lodestar reads none: Settings says the key stays in that file.
+#[test]
+fn a_linked_old_copy_with_a_key_elsewhere_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let dots = tmp.path().join("dotfiles");
+    let target = dots.join("config.toml.bak");
+    crate::test_support::write_file(&target, "[achievement]\nsteam_web_api_key = \"TESTKEY\"\n");
+    let file = st.paths.config_file();
+    crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
+    std::os::unix::fs::symlink(&target, file.with_extension("toml.bak")).unwrap();
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o500)).unwrap();
+    st.config = Config::load_file(&file);
+    st.start_secrets(None, false);
+    let ready = st.poll_until(Duration::from_secs(20), |st| st.secrets.ready);
+    std::fs::set_permissions(&dots, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(ready);
+    let line = st.keys_place_text().0;
+    let said = format!("Your config.toml.bak is a link to {}, which Lodestar can't save to", target.display());
+    assert!(line.contains(&said) && !line.contains("TESTKEY"), "{line}");
+}
+
 /// The keys a config.toml that couldn't be read named are asked for in Settings (never a
 /// value), each until it is typed again. An add-on's key counts by its own name, also one not
 /// named like a credential.

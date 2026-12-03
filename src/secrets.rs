@@ -197,13 +197,11 @@ pub fn without_keys(text: &str, names: &[String]) -> Option<String> {
     (took > 0).then(|| toml::to_string_pretty(&t).unwrap_or_default())
 }
 
-/// Config `text` holds any of the secrets `names`: when it is valid TOML, at their places; when
-/// it isn't, anywhere it mentions a key ([`mentions`]).
+/// Config `text` holds any of the secrets `names`: when it is valid TOML, at their places, and
+/// anywhere what is left mentions a key ([`mentions`]); when it isn't, anywhere it mentions one.
 pub fn holds_any(text: &str, names: &[String]) -> bool {
-    match toml::from_str::<toml::Table>(text) {
-        Ok(_) => without_keys(text, names).is_some(),
-        Err(_) => mentions(text, names).any,
-    }
+    let without = without_keys(text, names);
+    without.is_some() || mentions(without.as_deref().unwrap_or(text), names).any
 }
 
 /// What a credential is called, in any part of a word: "steam_web_api_key", "apiKey",
