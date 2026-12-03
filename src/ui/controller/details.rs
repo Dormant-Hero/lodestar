@@ -185,11 +185,7 @@ pub fn draw(
     let rects = paint_buttons(&page, game, primary, s);
     match primary {
         Primary::OpenInSteam => paint_steam_library_note(&page, rects[0].bottom()),
-        Primary::OpenEpicLauncher => paint_note(
-            &page,
-            rects[0].bottom(),
-            "Install it in the Epic Games Launcher. It shows here after the next scan.",
-        ),
+        Primary::OpenEpicLauncher => paint_note(&page, rects[0].bottom(), crate::store_app::EPIC_LAUNCHER_NOTE),
         _ => {}
     }
     if let Some((pos, true)) = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked()))) {

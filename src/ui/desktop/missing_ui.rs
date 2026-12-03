@@ -191,14 +191,7 @@ pub(crate) fn epic_launcher_hint(ui: &mut Ui, caps: Option<&super::StoreCaps>, p
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
         paint_icon(ui.painter(), rect, Icon::InfoCircle, pal.dim);
-        ui.add(
-            egui::Label::new(
-                RichText::new("Install it in the Epic Games Launcher. It shows here as installed after the next scan.")
-                    .size(12.5)
-                    .color(pal.dim),
-            )
-            .wrap(),
-        );
+        ui.add(egui::Label::new(RichText::new(crate::store_app::EPIC_LAUNCHER_NOTE).size(12.5).color(pal.dim)).wrap());
     });
 }
 

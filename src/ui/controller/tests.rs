@@ -1318,3 +1318,41 @@ fn a_game_only_epics_launcher_had_opens_it_from_the_details_page() {
     assert_eq!(ControllerUi::primary(&st, id), details::Primary::OpenEpicLauncher);
     assert_eq!(details::Primary::OpenEpicLauncher.label(), "Open in Epic");
 }
+
+/// The controller details page of such a game says what the desktop page says under its
+/// button, word for word.
+#[test]
+fn the_details_page_says_to_install_it_in_epics_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.use_theme(Part::Controller, "Lodestar");
+    let mut g = crate::model::ScannedGame::new(Source::Epic, "abc", "S'Morge");
+    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into()));
+    g.installed = false;
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Epic]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    ui.screen = Screen::Details;
+    ui.details = Some(details::DetailsState::new(id));
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = st.ctx().clone();
+    let mut texts = vec![];
+    for _ in 0..2 {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let mut full = ctx.run_ui(input, |eui| ui.show(eui, &mut st, &[]));
+        full.textures_delta.clear();
+        texts.clear();
+        full.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+    }
+    assert!(texts.iter().any(|t| t == crate::store_app::EPIC_LAUNCHER_NOTE), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Open in Epic"), "{texts:?}");
+}

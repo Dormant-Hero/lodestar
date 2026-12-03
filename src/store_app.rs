@@ -115,6 +115,10 @@ fn client_of(launch: Option<&LaunchSpec>) -> Option<StoreClient> {
     }
 }
 
+/// The line under the Open in Epic button (game page, grid panel, controller details).
+pub const EPIC_LAUNCHER_NOTE: &str =
+    "Install it in the Epic Games Launcher. It shows here as installed after the next scan.";
+
 /// An Epic game only Epic's own launcher had installed, uninstalled there: Install opens that
 /// launcher, to install it there.
 pub fn installs_in_epic_launcher(g: &Game) -> bool {
