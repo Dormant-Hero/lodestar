@@ -321,15 +321,18 @@ fn shows_as_nothing(c: char) -> bool {
         | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// Forget every secret config `c` was read with, and every add-on setting that is one of the
-/// secrets `names` or is named like a credential: settings read from a config.toml that couldn't
-/// be read as a whole keep no key from it.
+/// Forget every secret config `c` was read with, and every add-on setting named like a
+/// credential or like any add-on's secret setting of `names` (under whichever add-on: a
+/// misspelt id or a removed add-on can't say which): settings read from a config.toml that
+/// couldn't be read as a whole keep no key from it.
 pub fn forget_all(c: &mut Config, names: &[String]) {
     for k in KNOWN {
         *(k.slot)(c) = None;
     }
-    for (id, settings) in &mut c.addons.settings {
-        settings.retain(|key, _| !looks_like_a_credential(key) && !names.contains(&addon_name(id, key)));
+    let secret: BTreeSet<String> =
+        names.iter().filter_map(|n| split_addon_name(n)).map(|(_, k)| k.to_lowercase()).collect();
+    for settings in c.addons.settings.values_mut() {
+        settings.retain(|key, _| !looks_like_a_credential(key) && !secret.contains(&key.to_lowercase()));
     }
     c.addons.settings.retain(|_, settings| !settings.is_empty());
     c.secrets_in_file = Unmoved::default();

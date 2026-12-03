@@ -539,8 +539,9 @@ fn a_config_that_is_not_valid_toml_is_copied_only_without_keys() {
     }
 }
 
-/// Add-on settings of a config.toml with a setting Lodestar can't read: those an add-on keeps
-/// secret, or named like a credential, are forgotten with the keys; the others are kept.
+/// Add-on settings of a config.toml with a setting Lodestar can't read: those named like a
+/// credential or like an add-on's secret setting (also under an id no add-on has, a misspelt
+/// one, say) are forgotten with the keys; the others are kept.
 #[test]
 fn addon_keys_of_a_config_that_cant_be_read_are_forgotten() {
     let tmp = tempfile::tempdir().unwrap();
@@ -550,11 +551,14 @@ fn addon_keys_of_a_config_that_cant_be_read_are_forgotten() {
     crate::test_support::write_file(
         &file,
         "ui_scale = \"big\"\n[addons.settings.bar]\npin = \"1234\"\nregion = \"eu\"\n\
-         [addons.settings.gone]\napiToken = \"x\"\nlanguage = \"en\"\n",
+         [addons.settings.gone]\napiToken = \"x\"\nlanguage = \"en\"\n\
+         [addons.settings.baar]\nPin = \"5678\"\nmode = \"x\"\n",
     );
     let c = Config::load(&st.paths);
     let kept: BTreeMap<String, BTreeMap<String, String>> =
-        [("bar".to_string(), map(&[("region", "eu")])), ("gone".to_string(), map(&[("language", "en")]))].into();
+        [("bar", map(&[("region", "eu")])), ("baar", map(&[("mode", "x")])), ("gone", map(&[("language", "en")]))]
+            .map(|(id, m)| (id.to_string(), m))
+            .into();
     assert_eq!(c.addons.settings, kept);
     assert_eq!(c.keys_lost.names, ["addon/bar/pin".to_string()].into());
     assert!(!file.with_extension("toml.bak").exists());
@@ -1571,4 +1575,149 @@ fn no_config_of_the_second_generator_keeps_a_key() {
         let text = checkers_config(&mut r, &value);
         assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
     }
+}
+
+/// Where a key's value goes in [`WRITTEN`].
+const KEY: &str = "@";
+
+/// A config.toml as an older Lodestar wrote it, keys and all, by section.
+const WRITTEN: &[(&str, &[(&str, &str)])] = &[
+    ("", &[("ui_scale", "1.25"), ("check_updates", "true")]),
+    ("desktop", &[("cover_width", "180.0"), ("installed_only", "false")]),
+    (
+        "metadata",
+        &[
+            ("steam_store", "true"),
+            ("steamgriddb_key", KEY),
+            ("igdb_client_id", KEY),
+            ("igdb_client_secret", KEY),
+            ("thegamesdb_key", KEY),
+        ],
+    ),
+    ("achievements", &[("steam_web_api_key", KEY), ("ra_username", "\"player\""), ("ra_api_key", KEY)]),
+    ("romm", &[("url", "\"http://r\""), ("token", KEY), ("username", KEY), ("password", KEY)]),
+    ("addons.settings.foo", &[("api_key", KEY), ("region", "\"eu\"")]),
+    ("addons.settings.bar", &[("pin", KEY), ("language", "\"en\"")]),
+];
+
+/// A config.toml an older Lodestar wrote, with some of its sections and keys (each set to
+/// `value`), damaged at random the way hand edits and bad disks do: a section written as an
+/// array of tables, a setting given a value of the wrong kind, characters dropped, doubled or
+/// put in anywhere but in a key's own line, line ends of every kind. Keys' lines are left whole,
+/// so whatever else happens to the file, it still names them.
+fn damaged_config(r: &mut Rng, value: &str) -> String {
+    let mut text = String::new();
+    // Where damage must not go: each key's line, and the line end before it.
+    let mut whole: Vec<std::ops::Range<usize>> = vec![];
+    for (header, settings) in WRITTEN {
+        if r.below(4) == 0 {
+            continue;
+        }
+        if !header.is_empty() {
+            let array = r.below(16) == 0;
+            text.push_str(&if array { format!("[[{header}]]\n") } else { format!("[{header}]\n") });
+        }
+        for (name, v) in *settings {
+            let key = *v == KEY;
+            if key && r.below(3) == 0 {
+                continue;
+            }
+            let v = match (key, r.below(40)) {
+                (true, _) => format!("\"{value}\""),
+                (false, 0) => "\"of the wrong kind\"".to_string(),
+                (false, 1) => "[1]".to_string(),
+                _ => v.to_string(),
+            };
+            let start = text.len();
+            text.push_str(&format!("{name} = {v}\n"));
+            if key {
+                whole.push(start.saturating_sub(1)..text.len());
+            }
+        }
+    }
+    if whole.is_empty() {
+        let start = text.len();
+        text.push_str(&format!("[romm]\npassword = \"{value}\"\n"));
+        whole.push(start.saturating_sub(1)..text.len());
+    }
+    let junk = [
+        "=",
+        "\"",
+        "'",
+        "[",
+        "]",
+        "{",
+        "}",
+        ",",
+        "#",
+        "\n",
+        "x = = 1\n",
+        "\"\"\"",
+        "[[romm]]\n",
+        "\\",
+        "ui_scale = \"big\"\n",
+    ];
+    // Some files are left whole but for the kinds of value above.
+    let damages = if r.below(3) == 0 { 0 } else { 1 + r.below(4) };
+    for _ in 0..damages {
+        let at = loop {
+            let at = r.below(text.len() + 1);
+            if !whole.iter().any(|w| w.contains(&at)) {
+                break at;
+            }
+        };
+        let (removed, added) = match r.below(3) {
+            0 if at < text.len() => {
+                text.remove(at);
+                (1, 0)
+            }
+            1 if at < text.len() => {
+                let c = text.as_bytes()[at] as char;
+                text.insert(at, c);
+                (0, 1)
+            }
+            _ => {
+                let j = r.pick(&junk);
+                text.insert_str(at, j);
+                (0, j.len())
+            }
+        };
+        for w in whole.iter_mut().filter(|w| w.start > at) {
+            *w = w.start + added - removed..w.end + added - removed;
+        }
+    }
+    let end = r.pick(&["\n", "\n", "\r\n", "\r"]);
+    let bom = if r.below(10) == 0 { "\u{feff}" } else { "" };
+    format!("{bom}{}", text.replace('\n', end))
+}
+
+/// Damaged configs as an older Lodestar wrote them: when one can't be read as settings, nothing
+/// of its keys is kept; when it still can, its keys are read as from any other and no copy is
+/// made.
+#[test]
+fn no_damaged_config_keeps_a_key() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), PLANTED_ADDONS);
+    let mut r = Rng(0xda4a_9ed0_c0f1_9000);
+    let (mut unreadable, mut readable) = (0, 0);
+    for n in 0..3000 {
+        let value = format!("{NEVER_LOGGED}-damaged{n}");
+        let text = damaged_config(&mut r, &value);
+        if !Config::parse_lenient(&text).1.is_empty() {
+            unreadable += 1;
+            assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
+            continue;
+        }
+        readable += 1;
+        let path = config_dir.join("config.toml");
+        std::fs::write(&path, &text).unwrap();
+        let c = Config::load_with(&path, Some(&addons));
+        assert!(!config_dir.join("config.toml.bak").exists() && c.keys_lost.is_empty(), "{text}");
+        assert!(in_config(&c).values().all(|v| *v == value), "{text}");
+    }
+    // Both kinds come up often enough to count.
+    assert!(unreadable > 500 && readable > 500, "{unreadable} unreadable, {readable} readable");
 }
