@@ -178,8 +178,15 @@ fn a_long_folder_keeps_its_start_and_end() {
     let p = "~/Games/Launchers/Epic Games Launcher copied/com.epicgames.eglv2";
     assert_eq!(fit_path(p, room(100)), None, "fits whole");
     assert_eq!(fit_path(p, room(50)).as_deref(), Some("~/…/Epic Games Launcher copied/com.epicgames.eglv2"));
-    assert_eq!(fit_path(p, room(26)).as_deref(), Some("~/…/com.epicgames.eglv2"));
-    assert_eq!(fit_path(p, room(10)).as_deref(), Some("…mes.eglv2"), "the end of the last folder");
+    assert_eq!(fit_path(p, room(26)).as_deref(), Some("~/…ied/com.epicgames.eglv2"), "as much of the end as fits");
+    assert_eq!(fit_path(p, room(10)).as_deref(), Some("~/…s.eglv2"));
+    assert_eq!(fit_path(p, room(2)).as_deref(), Some("…2"), "no room for the start");
+    let long = "~/Games/Launchers/Epic Games Launcher copied from the old laptop/keep this folder";
+    assert_eq!(
+        fit_path(long, room(60)).as_deref(),
+        Some("~/…ames Launcher copied from the old laptop/keep this folder"),
+        "a long folder name keeps all the room"
+    );
     assert_eq!(
         fit_path("/mnt/games/a/b/com.epicgames.eglv2", room(30)).as_deref(),
         Some("/mnt/…/a/b/com.epicgames.eglv2")

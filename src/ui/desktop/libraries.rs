@@ -708,7 +708,7 @@ fn target_texts(t: PathTarget) -> (&'static str, &'static str, &'static str) {
 }
 
 /// `path` shortened in the middle until it `fits`, keeping its first folder and as much of its
-/// end as there is room for: `~/Games/…/Epic/com.epicgames.eglv2`. None when it fits whole.
+/// end as there is room for: `~/…ncher copied/com.epicgames.eglv2`. None when it fits whole.
 pub(crate) fn fit_path(path: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
     if fits(path) {
         return None;
@@ -720,21 +720,12 @@ pub(crate) fn fit_path(path: &str, fits: impl Fn(&str) -> bool) -> Option<String
         None => 0,
     };
     let (head, rest) = path.split_at(head_len);
-    // Whole folders dropped from the front of the rest first, then letters of the last one.
-    let parts: Vec<&str> = rest.split('/').collect();
-    for k in 1..parts.len() {
-        let t = format!("{head}…/{}", parts[k..].join("/"));
-        if fits(&t) {
-            return Some(t);
-        }
-    }
-    let last = parts.last().copied().unwrap_or_default();
-    let cut = last
-        .char_indices()
-        .map(|(i, _)| format!("…{}", &last[i..]))
-        .find(|t| fits(t))
-        .unwrap_or_else(|| "…".to_string());
-    Some(cut)
+    // Letters dropped from the front of the rest; with no room for the start, from the front
+    // of the whole path.
+    let cut = |keep: &str, from: &str| {
+        from.char_indices().skip(1).map(|(i, _)| format!("{keep}…{}", &from[i..])).find(|t| fits(t))
+    };
+    Some(cut(head, rest).or_else(|| cut("", path)).unwrap_or_else(|| "…".to_string()))
 }
 
 /// Title, hint, the list with Remove buttons, and an add row (text field, Add, Browse…).
