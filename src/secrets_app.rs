@@ -1,0 +1,478 @@
+//! The app's side of secrets.rs: starting the keeper with what config.toml still holds, taking
+//! in what it reads, handing it the settings when they are saved, and the words Settings uses
+//! for where the keys are.
+
+use crate::app::AppState;
+use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+/// How long quitting waits for the secrets thread to store what it was handed.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct SecretsState {
+    keeper: Option<Keeper>,
+    /// The keeper has said something: the start-up steps that need the keys have run.
+    pub ready: bool,
+    /// The store was read: saving the settings may store and remove keys from now on.
+    loaded: bool,
+    /// Where the keys go (None: not known yet).
+    pub place: Option<Place>,
+    /// The desktop is asking the user to unlock the keyring.
+    waiting: bool,
+    /// The problems last reported (each is said once).
+    problems: Vec<String>,
+    /// What the store holds, as last reported.
+    held: BTreeMap<String, String>,
+    /// The scan on start waits for the first report.
+    scan_when_ready: bool,
+    /// Settings files that are links Lodestar can't keep private, in plain words.
+    links: Vec<String>,
+}
+
+/// Where the keys may go: the session bus's keyring for the real profile. A test home
+/// (`LODESTAR_HOME`) keeps them in its own keys file, so test runs never read or change the
+/// desktop's keyring, unless `LODESTAR_TEST_KEYRING=1` (tests against a stand-in keyring on a
+/// private session bus).
+pub fn keyring_bus() -> Option<Bus> {
+    let test_home = std::env::var_os("LODESTAR_HOME").is_some();
+    (!test_home || std::env::var_os("LODESTAR_TEST_KEYRING").is_some_and(|v| v == "1")).then_some(Bus::Session)
+}
+
+/// The `application` attribute of Lodestar's keyring items; a test home's are its own.
+fn application() -> String {
+    match std::env::var_os("LODESTAR_HOME") {
+        Some(home) => format!("lodestar-test:{}", home.to_string_lossy()),
+        None => "lodestar".into(),
+    }
+}
+
+impl AppState {
+    /// Start the keeper (`bus` None: the keys file). `scan`: run the scan on start once it has
+    /// read the keys.
+    pub(crate) fn start_secrets(&mut self, bus: Option<Bus>, scan: bool) {
+        // Add-on settings their manifests mark as secret leave the ordinary settings first.
+        let fields: Vec<(String, String)> =
+            crate::addons::secret_fields(self.addons.list()).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let split = self.config.addons.split_secrets(fields.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        let names = secrets::names(self.addons.list());
+        for (name, v) in split {
+            self.config.secrets_in_file.add(name, v);
+        }
+        // An older Lodestar left config.toml readable by everyone; made private also where the
+        // folder is read-only and nothing gets saved.
+        let config = self.paths.config_file();
+        if let Err(e) = crate::fsutil::make_private(&config) {
+            log::warn!("couldn't make {} private: {e}", config.display());
+        }
+        self.secrets.links = settings_links(&config, &names);
+        for words in self.secrets.links.clone() {
+            self.notify_long(words);
+        }
+        // config.toml keeps its keys until they have moved, so the copy needs none of them.
+        if let Some(said) = scrub_backup(&config, &names) {
+            self.config.keys_lost.old_copy_removed = true;
+            self.config.keys_lost.names.extend(said.names);
+            // Kept in config.toml at once, so Settings still asks after a restart.
+            if let Err(e) = self.config.save(&config) {
+                log::warn!("couldn't save settings: {e:#}");
+            }
+        }
+        secrets::remove_leftovers(&self.paths.config_dir);
+        let ctx = self.ctx().clone();
+        self.secrets.keeper = Some(Keeper::start(secrets::Start {
+            bus,
+            config_dir: self.paths.config_dir.clone(),
+            application: application(),
+            from_config: self.config.secrets_in_file.values().clone(),
+            recorded: self.config.keys_in_keyring.clone(),
+            cleared: self.config.keys_cleared.clone(),
+            wake: Box::new(move || ctx.request_repaint()),
+        }));
+        self.secrets.scan_when_ready = scan;
+    }
+
+    pub(crate) fn poll_secrets(&mut self) {
+        let reports = self.secrets.keeper.as_ref().map(Keeper::reports).unwrap_or_default();
+        for r in reports {
+            self.secrets_report(r);
+        }
+    }
+
+    fn secrets_report(&mut self, r: Report) {
+        // Each said once (saving the settings again while it lasts says nothing new).
+        let new: Vec<String> = r.problems.iter().filter(|p| !self.secrets.problems.contains(p)).cloned().collect();
+        for p in new {
+            self.notify_error(p);
+        }
+        if let Some(n) = &r.notice {
+            self.notify_long(n.clone());
+        }
+        let first = !self.secrets.ready;
+        if first {
+            let waiting = if r.waiting { " (asking to unlock it)" } else { "" };
+            match &r.place {
+                Some(Place::Keyring(name)) => {
+                    log::info!(
+                        "keys are kept in the desktop's keyring ({}){waiting}",
+                        name.as_deref().unwrap_or("Secret Service")
+                    )
+                }
+                Some(Place::File(path)) => log::info!("keys are kept in {}", path.display()),
+                Some(Place::FileForNow { path, why }) => {
+                    log::info!("keys are kept in {} for now (the keyring: {why:?})", path.display())
+                }
+                None => log::info!("keys are used only until Lodestar closes"),
+            }
+        }
+        self.secrets.place = r.place;
+        self.secrets.waiting = r.waiting;
+        self.secrets.problems = r.problems;
+        self.secrets.ready = true;
+        if let Some(held) = r.holds {
+            self.secrets.held = held;
+        }
+        if r.loaded {
+            secrets::fill_config(&mut self.config, &self.secrets.held);
+            let late = self.secrets.loaded || !first;
+            self.secrets.loaded = true;
+            // The parts that keep their own copy of the keys.
+            self.metadata.set_config(&self.config.metadata);
+            self.metadata.set_addons(&self.addons, &self.config.addons);
+            self.art.set_config(&self.config.metadata);
+            // A key typed before the store was read goes in now.
+            self.store_secrets();
+            if late {
+                // Unlocked after the start: what waited for the keys runs now.
+                self.refresh_steam_owned();
+                self.queue_metadata();
+            }
+        }
+        // Lost keys the store had after all aren't asked for.
+        let found = r.loaded && self.forget_typed_lost_keys();
+        let kept = self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
+        if kept || found {
+            let file = self.paths.config_file();
+            match self.config.save(&file) {
+                Ok(()) => {
+                    if !r.moved.is_empty() {
+                        log::info!("moved {} key(s) out of {}", r.moved.len(), file.display());
+                    }
+                }
+                Err(e) => self.notify_error(format!("Couldn't save settings: {e:#}")),
+            }
+        }
+        if first {
+            self.refresh_steam_owned();
+            if std::mem::take(&mut self.secrets.scan_when_ready) {
+                self.rescan();
+            }
+        }
+    }
+
+    /// Hand every secret the settings hold to the keeper (it stores what changed).
+    pub(crate) fn store_secrets(&mut self) {
+        let Some(k) = &self.secrets.keeper else { return };
+        if self.secrets.loaded {
+            k.sync(secrets::in_config(&self.config));
+            return;
+        }
+        // Not read yet. While the desktop asks to unlock the keyring, a changed key goes in once
+        // it has the answer; when the keys couldn't be read at all, it can't be kept: said once.
+        let lost = self.secrets.ready && !self.secrets.waiting && !self.unsaved_keys().is_empty();
+        if lost && !self.secrets.problems.iter().any(|p| p == secrets::NOT_KEPT) {
+            self.notify_error(secrets::NOT_KEPT);
+            self.secrets.problems.push(secrets::NOT_KEPT.into());
+        }
+    }
+
+    /// Quitting: give the secrets thread a moment to store what it was handed. A key it hasn't
+    /// stored by then (the desktop still asking to unlock the keyring, say) goes to the keys file,
+    /// which the next start moves into the keyring: a key never leaves with the process.
+    pub(crate) fn finish_secrets(&mut self) {
+        let Some(k) = self.secrets.keeper.take() else { return };
+        let (finished, reports) = k.finish(QUIT_WAIT);
+        let mut changed = false;
+        for r in reports {
+            if let Some(held) = r.holds {
+                self.secrets.held = held;
+            }
+            changed |= self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
+        }
+        if changed && let Err(e) = self.config.save(&self.paths.config_file()) {
+            log::warn!("couldn't save settings: {e:#}");
+        }
+        let left = self.unsaved_keys();
+        if left.is_empty() {
+            return;
+        }
+        if !finished {
+            log::info!("quitting while the keyring is still busy");
+        }
+        match secrets::keep_for_later(&self.paths.config_dir, &left) {
+            Ok(()) => log::info!("{} key(s) not stored yet wait in the keys file for the next start", left.len()),
+            Err(e) => log::warn!("{} key(s) couldn't be kept: {e:#}", left.len()),
+        }
+    }
+
+    /// Note in the settings what the keeper says it keeps: keys that left config.toml, the names
+    /// in the keyring, and the cleared keys a copy of may still be there. True when the settings
+    /// changed (to be saved).
+    fn note_keys_kept(
+        &mut self,
+        moved: &[String],
+        in_keyring: Option<BTreeSet<String>>,
+        cleared: Option<BTreeSet<String>>,
+    ) -> bool {
+        for name in moved {
+            self.config.secrets_in_file.moved(name);
+        }
+        let mut changed = !moved.is_empty();
+        for (now, kept) in [(in_keyring, &mut self.config.keys_in_keyring), (cleared, &mut self.config.keys_cleared)] {
+            if let Some(n) = now.filter(|n| n != kept) {
+                *kept = n;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Keys the settings hold that neither the store nor config.toml has.
+    fn unsaved_keys(&self) -> BTreeMap<String, String> {
+        let in_file = self.config.secrets_in_file.values();
+        secrets::in_config(&self.config)
+            .into_iter()
+            .filter(|(n, v)| in_file.get(n) != Some(v) && self.secrets.held.get(n) != Some(v))
+            .collect()
+    }
+
+    /// Settings' button under the keys' line: unlock the keyring, or try it again.
+    pub fn use_keyring(&mut self) {
+        if let Some(k) = &self.secrets.keeper {
+            k.use_keyring();
+        }
+    }
+
+    /// Settings' line about where the keys are, and the button to offer with it.
+    pub fn keys_place_text(&self) -> (String, Option<&'static str>) {
+        let s = &self.secrets;
+        if s.waiting {
+            return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
+        }
+        let (place, button) = match &s.place {
+            Some(Place::Keyring(Some(name))) => (format!("Kept in your desktop's keyring ({name})"), None),
+            Some(Place::Keyring(None)) => ("Kept in your desktop's keyring".into(), None),
+            Some(Place::File(_)) => (
+                "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into(),
+                None,
+            ),
+            Some(Place::FileForNow { why: Fallback::Locked, .. }) => (
+                "Your keyring stayed locked: keys saved there can't be used until you unlock it, and new ones are \
+                 kept for now in a private file only your account can read"
+                    .into(),
+                Some("Unlock keyring"),
+            ),
+            Some(Place::FileForNow { why: Fallback::NotSetUp, .. }) => (
+                "Your desktop's keyring isn't set up, so the keys are kept in a private file only your account can \
+                 read"
+                    .into(),
+                Some("Set up keyring"),
+            ),
+            Some(Place::FileForNow { why: Fallback::Failed, .. }) => (
+                "Your desktop's keyring didn't respond, so the keys are kept for now in a private file only your \
+                 account can read"
+                    .into(),
+                Some("Try the keyring again"),
+            ),
+            None if s.keeper.is_none() || !s.ready => ("Reading your keys…".into(), None),
+            None => ("Keys are used only until Lodestar closes".into(), None),
+        };
+        let lost = self.keys_lost_text();
+        match s.problems.iter().chain(&s.links).chain(&lost).map(String::as_str).collect::<Vec<_>>().as_slice() {
+            [] => (place, button),
+            said => (format!("{place}. {}", said.join(". ")), button),
+        }
+    }
+}
+
+impl AppState {
+    /// What Settings still asks for after a config.toml (or an old copy of it) that couldn't be
+    /// read: the keys it named that the settings lack (neither in the store nor typed again
+    /// since). Nothing once every key it named is back.
+    fn keys_still_lost(&self) -> secrets::KeysLost {
+        let lost = &self.config.keys_lost;
+        let now = secrets::in_config(&self.config);
+        let names: BTreeSet<String> = lost.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
+        if !lost.names.is_empty() && names.is_empty() {
+            return secrets::KeysLost::default();
+        }
+        secrets::KeysLost { names, ..lost.clone() }
+    }
+
+    /// Stop asking for the lost keys the settings have again (typed, or found in the store); true
+    /// when that changed the settings. Only once the store was read, which may hold them.
+    pub(crate) fn forget_typed_lost_keys(&mut self) -> bool {
+        if !self.secrets.loaded {
+            return false;
+        }
+        let still = self.keys_still_lost();
+        let changed = still != self.config.keys_lost;
+        self.config.keys_lost = still;
+        changed
+    }
+
+    /// Settings' "Dismiss" under the lost keys' line.
+    pub(crate) fn dismiss_lost_keys(&mut self) {
+        self.config.keys_lost = Default::default();
+        self.save_config();
+    }
+
+    /// Settings' words about a config.toml that couldn't be read and mentioned keys, or an old
+    /// copy of one: that no copy of it was kept (or the old copy was removed), and each key it
+    /// named with where to type it again, until it is typed (or the user dismisses it).
+    pub(crate) fn keys_lost_text(&self) -> Option<String> {
+        if !self.secrets.loaded {
+            return None;
+        }
+        let still = self.keys_still_lost();
+        let lost: Vec<String> =
+            still.names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
+        still.tells_of_a_file().then(|| secrets::lost_words(&still, &lost))
+    }
+}
+
+/// Where in Lodestar key `name` is typed.
+fn typed_where(name: &str) -> &'static str {
+    match secrets::KNOWN.iter().find(|k| k.name == name).map(|k| k.path[0]) {
+        Some("metadata") => "Settings, Metadata",
+        Some("achievements") => "Settings, Achievements",
+        Some("romm") => "Settings, Libraries, RomM",
+        _ => "Add-ons window",
+    }
+}
+
+/// `config` with the stored keys filled in, for command-line runs (`--scan`: add-ons' secret
+/// settings), which have no window to wait in. Keys config.toml still holds stay there (the next
+/// window start moves them) and config.toml isn't written; a keys file the keyring can take now
+/// moves into it, as at any start.
+pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Config) -> crate::config::Config {
+    let mut c = config.clone();
+    let keeper = Keeper::start(secrets::Start {
+        bus: keyring_bus(),
+        config_dir: paths.config_dir.clone(),
+        application: application(),
+        from_config: Default::default(),
+        recorded: config.keys_in_keyring.clone(),
+        cleared: config.keys_cleared.clone(),
+        wake: Box::new(|| {}),
+    });
+    // A locked keyring asks first; the user's answer may take a while.
+    while let Some(r) = keeper.wait(std::time::Duration::from_secs(300)) {
+        for p in &r.problems {
+            eprintln!("keys: {p}");
+        }
+        if r.loaded {
+            secrets::fill_config(&mut c, &r.holds.unwrap_or_default());
+        }
+        if !r.waiting {
+            break;
+        }
+    }
+    c
+}
+
+/// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
+/// (`names`: its own, and the add-on settings that are secret), and private to the user.
+/// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
+/// readable by every account. A copy that is valid TOML loses the keys at their places first.
+/// When what is left still mentions any key ([`secrets::mentions`]: a misspelt section, an
+/// add-on that is gone, a copy that isn't valid TOML and can't be read for its keys), the copy
+/// is removed, and what it said is returned for Settings to ask for the keys it named; without,
+/// it is kept private.
+pub(crate) fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
+    let bak = config.with_extension("toml.bak");
+    let bytes = std::fs::read(&bak).ok()?;
+    // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
+    if let Err(e) = crate::fsutil::make_private(&bak) {
+        log::warn!("couldn't make {} private: {e}", bak.display());
+    }
+    // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
+    let text = String::from_utf8_lossy(&bytes);
+    let without = secrets::without_keys(&text, names);
+    let said = secrets::mentions(without.as_deref().unwrap_or(&text), names);
+    if !said.any {
+        if let Some(kept) = without
+            && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes())
+        {
+            log::warn!("couldn't take the keys out of {}: {e}", bak.display());
+        }
+        return None;
+    }
+    // A link to a file of the user's own goes with the file it leads to; any other link only
+    // by itself (the file it leads to isn't Lodestar's to remove, and Settings says so).
+    let gone = match crate::fsutil::link_at(&bak) {
+        crate::fsutil::Link::Own(target) => std::fs::remove_file(target).and_then(|()| std::fs::remove_file(&bak)),
+        _ => std::fs::remove_file(&bak),
+    };
+    if let Err(e) = gone {
+        log::warn!("couldn't remove {}: {e}", bak.display());
+        return None;
+    }
+    let lost: Vec<String> = said.names.iter().cloned().collect();
+    let removed = secrets::KeysLost { old_copy_removed: true, ..Default::default() };
+    log::warn!("{}: {}", bak.display(), secrets::lost_words(&removed, &lost));
+    Some(said)
+}
+
+/// config.toml and its copy when they are links (dotfiles) or have another name (hard links).
+/// A link to a file of the user's own is saved through, and its folder cleared of what a crash
+/// left there. When one that holds keys (`names`) is any other link, or has another name, the
+/// keys stay in the file that link or name leads to, since saving gives Lodestar a file of its
+/// own: said in plain words, so the user can remove them there.
+fn settings_links(config: &Path, names: &[String]) -> Vec<String> {
+    use crate::fsutil::Link;
+    let mut said = vec![];
+    for file in [config.to_path_buf(), config.with_extension("toml.bak")] {
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let holds_keys = || std::fs::read(&file).is_ok_and(|b| secrets::holds_any(&String::from_utf8_lossy(&b), names));
+        match crate::fsutil::link_at(&file) {
+            Link::None => {}
+            Link::Own(target) => {
+                log::info!("{name} is a link to {}: saved through it", target.display());
+                if let (Some(dir), Some(target_name)) = (target.parent(), target.file_name()) {
+                    crate::fsutil::remove_stale_temp_files(dir, &[&target_name.to_string_lossy()]);
+                }
+            }
+            Link::Other(target) if holds_keys() => {
+                log::warn!(
+                    "{name} is a link to {}, which Lodestar can't save to; its keys stay there",
+                    target.display()
+                );
+                said.push(format!(
+                    "Your {name} is a link to {}, which Lodestar can't save to. Keys saved in that file before \
+                     are still in it, so remove them there by hand. From its next save, Lodestar keeps a private \
+                     {name} of its own in place of the link",
+                    target.display()
+                ));
+                continue;
+            }
+            Link::Other(target) => {
+                log::info!(
+                    "{name} is a link to {}, which Lodestar can't save to: a save replaces the link",
+                    target.display()
+                );
+                continue;
+            }
+        }
+        if crate::fsutil::has_other_names(&file) && holds_keys() {
+            log::warn!("{name} has another name (a hard link); its keys stay under that name");
+            said.push(format!(
+                "Your {name} is also saved under another name (a hard link). Keys saved in it before stay in \
+                 the file under that other name, so remove them there by hand"
+            ));
+        }
+    }
+    said
+}

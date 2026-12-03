@@ -848,7 +848,7 @@ mod tests {
         // A: the combination, remembered; nothing else opens (no game, the press only asked).
         ui.sys_nav(&mut st, Nav::Accept, 1.0);
         assert!(ui.sys.menus.is_empty() && ui.menus.is_empty());
-        let saved = crate::config::Config::load(&st.paths.config_file()).controller;
+        let saved = crate::config::Config::load(&st.paths).controller;
         assert_eq!((saved.menu_button, saved.menu_button_asked), (MenuButton::Combo, true));
         assert!(!saved.home_opens_menu(), "Home is left to Steam and emulators now");
         // Never again, this session or the next.

@@ -1,0 +1,1030 @@
+//! The keyring on a private bus: a stand-in Secret Service (`Mock`) on a `dbus-daemon` of the
+//! test's own. The desktop's real keyring is never reached (`service::connect` refuses the
+//! session bus in tests).
+
+use super::service::{self, Keyring};
+use super::*;
+use crate::test_support::PrivateBus;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+const ROOT: &str = "/org/freedesktop/secrets";
+const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+/// A collection that was the default before the user picked another.
+const OLD: &str = "/org/freedesktop/secrets/collection/old";
+
+type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+struct MockItem {
+    /// The collection it is in.
+    collection: &'static str,
+    label: String,
+    attrs: HashMap<String, String>,
+    value: Vec<u8>,
+    /// When it was stored (the keyring's clock).
+    modified: u64,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// The default collection is locked …
+    locked: bool,
+    /// … and the old one.
+    old_locked: bool,
+    /// What the user answers the unlock prompt.
+    accept_unlock: bool,
+    unlock_prompts: u32,
+    items: std::collections::BTreeMap<u32, MockItem>,
+    next: u32,
+    prompts: u32,
+    /// CreateItem fails.
+    create_fails: bool,
+    /// GetSecret gives back another value than was stored.
+    readback_wrong: bool,
+    /// GetSecret never answers.
+    hang_secrets: bool,
+    /// There is no default collection until the user sets one up.
+    no_default: bool,
+    /// What the user answers when asked to set up a keyring.
+    accept_create: bool,
+    create_prompts: u32,
+    /// Prompts are never answered (the user is still looking at them) …
+    hang_prompts: bool,
+    /// … and this hears when one is shown.
+    shown: Option<crossbeam_channel::Sender<()>>,
+    /// Searching finds nothing while locked (as a closed KDE Wallet may).
+    hide_when_locked: bool,
+    /// CreateItem makes a new item even when asked to replace one.
+    never_replace: bool,
+    /// The keyring's clock for `Modified`.
+    clock: u64,
+}
+
+impl Shared {
+    fn locked_at(&self, collection: &str) -> bool {
+        if collection == OLD { self.old_locked } else { self.locked }
+    }
+}
+
+/// The collection that object `p` (a collection or an item) is in.
+fn collection_of(p: &str) -> Option<&'static str> {
+    [LOGIN, OLD].into_iter().find(|c| p == *c || p.strip_prefix(c).is_some_and(|rest| rest.starts_with('/')))
+}
+
+type State = Arc<Mutex<Shared>>;
+
+fn path(p: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(p.to_string()).unwrap()
+}
+
+fn locked_error() -> zbus::fdo::Error {
+    zbus::fdo::Error::Failed("org.freedesktop.Secret.Error.IsLocked".into())
+}
+
+struct Service(State);
+
+#[zbus::interface(name = "org.freedesktop.Secret.Service")]
+impl Service {
+    fn open_session(&self, algorithm: String, _input: OwnedValue) -> zbus::fdo::Result<(OwnedValue, OwnedObjectPath)> {
+        if algorithm != "plain" {
+            return Err(zbus::fdo::Error::NotSupported(algorithm));
+        }
+        Ok((OwnedValue::try_from(Value::from("")).unwrap(), path("/org/freedesktop/secrets/session/1")))
+    }
+
+    fn read_alias(&self, name: String) -> OwnedObjectPath {
+        path(if name == "default" && !self.0.lock().no_default { LOGIN } else { "/" })
+    }
+
+    async fn create_collection(
+        &self,
+        _properties: HashMap<String, OwnedValue>,
+        _alias: String,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<(OwnedObjectPath, OwnedObjectPath)> {
+        let n = {
+            let mut s = self.0.lock();
+            s.prompts += 1;
+            s.prompts
+        };
+        let p = format!("{ROOT}/prompt/{n}");
+        server.at(p.as_str(), Prompt(self.0.clone(), Asks::SetUp)).await?;
+        Ok((path("/"), path(&p)))
+    }
+
+    async fn unlock(
+        &self,
+        objects: Vec<OwnedObjectPath>,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<(Vec<OwnedObjectPath>, OwnedObjectPath)> {
+        let (n, wanted) = {
+            let mut s = self.0.lock();
+            let mut wanted: Vec<&'static str> = objects.iter().filter_map(|o| collection_of(o.as_str())).collect();
+            wanted.retain(|c| s.locked_at(c));
+            wanted.dedup();
+            if wanted.is_empty() {
+                return Ok((objects, path("/")));
+            }
+            s.prompts += 1;
+            (s.prompts, wanted)
+        };
+        let p = format!("{ROOT}/prompt/{n}");
+        server.at(p.as_str(), Prompt(self.0.clone(), Asks::Unlock(wanted))).await?;
+        Ok((vec![], path(&p)))
+    }
+
+    /// Every collection's items, as (unlocked, locked).
+    fn search_items(&self, attributes: HashMap<String, String>) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
+        let s = self.0.lock();
+        let (mut open, mut locked) = (vec![], vec![]);
+        for (n, i) in s.items.iter().filter(|(_, i)| attributes.iter().all(|(k, v)| i.attrs.get(k) == Some(v))) {
+            let found = path(&format!("{}/{n}", i.collection));
+            match (s.locked_at(i.collection), s.hide_when_locked) {
+                (false, _) => open.push(found),
+                (true, false) => locked.push(found),
+                (true, true) => {}
+            }
+        }
+        (open, locked)
+    }
+}
+
+struct Collection(State);
+
+#[zbus::interface(name = "org.freedesktop.Secret.Collection")]
+impl Collection {
+    async fn create_item(
+        &self,
+        properties: HashMap<String, OwnedValue>,
+        secret: Secret,
+        replace: bool,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<(OwnedObjectPath, OwnedObjectPath)> {
+        let label = properties
+            .get("org.freedesktop.Secret.Item.Label")
+            .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+            .unwrap_or_default();
+        let attrs: HashMap<String, String> = properties
+            .get("org.freedesktop.Secret.Item.Attributes")
+            .and_then(|v| HashMap::try_from(v.try_clone().ok()?).ok())
+            .unwrap_or_default();
+        let (n, new) = {
+            let mut s = self.0.lock();
+            if s.locked {
+                return Err(locked_error());
+            }
+            if s.create_fails {
+                return Err(zbus::fdo::Error::Failed("no".into()));
+            }
+            let replace = replace && !s.never_replace;
+            // Replacing looks in this collection only.
+            let same = s
+                .items
+                .iter()
+                .find(|(_, i)| i.collection == LOGIN && i.attrs == attrs)
+                .map(|(n, _)| *n)
+                .filter(|_| replace);
+            let n = same.unwrap_or_else(|| {
+                s.next += 1;
+                s.next
+            });
+            s.clock += 1;
+            let modified = s.clock;
+            s.items.insert(n, MockItem { collection: LOGIN, label, attrs, value: secret.2, modified });
+            (n, same.is_none())
+        };
+        let p = format!("{LOGIN}/{n}");
+        if new {
+            server.at(p.as_str(), Item(self.0.clone(), n)).await?;
+        }
+        Ok((path(&p), path("/")))
+    }
+
+    #[zbus(property)]
+    fn locked(&self) -> bool {
+        self.0.lock().locked
+    }
+
+    #[zbus(property)]
+    fn items(&self) -> Vec<OwnedObjectPath> {
+        let s = self.0.lock();
+        s.items.iter().filter(|(_, i)| i.collection == LOGIN).map(|(n, _)| path(&format!("{LOGIN}/{n}"))).collect()
+    }
+}
+
+struct Item(State, u32);
+
+#[zbus::interface(name = "org.freedesktop.Secret.Item")]
+impl Item {
+    async fn get_secret(&self, session: OwnedObjectPath) -> zbus::fdo::Result<Secret> {
+        let hang = self.0.lock().hang_secrets;
+        if hang {
+            std::future::pending::<()>().await;
+        }
+        let s = self.0.lock();
+        let i = s.items.get(&self.1).ok_or_else(|| zbus::fdo::Error::UnknownObject("gone".into()))?;
+        if s.locked_at(i.collection) {
+            return Err(locked_error());
+        }
+        let value = if s.readback_wrong { b"OTHER".to_vec() } else { i.value.clone() };
+        Ok((session, vec![], value, "text/plain".into()))
+    }
+
+    fn delete(&self) -> zbus::fdo::Result<OwnedObjectPath> {
+        let mut s = self.0.lock();
+        if s.items.get(&self.1).is_some_and(|i| s.locked_at(i.collection)) {
+            return Err(locked_error());
+        }
+        s.items.remove(&self.1);
+        Ok(path("/"))
+    }
+
+    #[zbus(property)]
+    fn attributes(&self) -> HashMap<String, String> {
+        self.0.lock().items.get(&self.1).map(|i| i.attrs.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn modified(&self) -> u64 {
+        self.0.lock().items.get(&self.1).map_or(0, |i| i.modified)
+    }
+}
+
+/// What a prompt asks the user.
+enum Asks {
+    /// To unlock these collections.
+    Unlock(Vec<&'static str>),
+    SetUp,
+}
+
+struct Prompt(State, Asks);
+
+#[zbus::interface(name = "org.freedesktop.Secret.Prompt")]
+impl Prompt {
+    async fn prompt(
+        &self,
+        _window_id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let (accept, result) = {
+            let mut s = self.0.lock();
+            if s.hang_prompts {
+                if let Some(shown) = &s.shown {
+                    let _ = shown.send(());
+                }
+                return Ok(());
+            }
+            match &self.1 {
+                Asks::Unlock(collections) => {
+                    s.unlock_prompts += 1;
+                    if s.accept_unlock {
+                        for c in collections {
+                            if *c == OLD {
+                                s.old_locked = false;
+                            } else {
+                                s.locked = false;
+                            }
+                        }
+                    }
+                    (s.accept_unlock, Value::from(collections.iter().map(|c| path(c)).collect::<Vec<_>>()))
+                }
+                Asks::SetUp => {
+                    s.create_prompts += 1;
+                    if s.accept_create {
+                        s.no_default = false;
+                    }
+                    (s.accept_create, Value::ObjectPath(LOGIN.try_into().unwrap()))
+                }
+            }
+        };
+        Self::completed(&emitter, !accept, result).await?;
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn completed(emitter: &SignalEmitter<'_>, dismissed: bool, result: Value<'_>) -> zbus::Result<()>;
+}
+
+/// A private bus with the stand-in keyring on it (None without `dbus-daemon`).
+struct Mock {
+    bus: PrivateBus,
+    state: State,
+    conn: zbus::blocking::Connection,
+}
+
+impl Mock {
+    fn start(shared: Shared) -> Option<Mock> {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("dbus-daemon not available; skipping");
+            return None;
+        };
+        let state: State = Arc::new(Mutex::new(shared));
+        let conn = zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .unwrap()
+            .name("org.freedesktop.secrets")
+            .unwrap()
+            .serve_at(ROOT, Service(state.clone()))
+            .unwrap()
+            .serve_at(LOGIN, Collection(state.clone()))
+            .unwrap()
+            .build()
+            .unwrap();
+        // Items stored before this start.
+        let existing: Vec<(u32, &str)> = state.lock().items.iter().map(|(n, i)| (*n, i.collection)).collect();
+        for (n, collection) in existing {
+            conn.object_server().at(format!("{collection}/{n}"), Item(state.clone(), n)).unwrap();
+        }
+        Some(Mock { bus, state, conn })
+    }
+
+    fn bus(&self) -> Bus {
+        Bus::Address(self.bus.address.clone())
+    }
+
+    /// Lodestar's items as name → (label, value).
+    fn stored(&self) -> BTreeMap<String, (String, String)> {
+        self.state
+            .lock()
+            .items
+            .values()
+            .filter(|i| i.attrs.get("application").map(String::as_str) == Some("lodestar"))
+            .map(|i| (i.attrs["name"].clone(), (i.label.clone(), String::from_utf8(i.value.clone()).unwrap())))
+            .collect()
+    }
+}
+
+fn item(name: &str, value: &str) -> MockItem {
+    item_in(LOGIN, name, value)
+}
+
+fn item_in(collection: &'static str, name: &str, value: &str) -> MockItem {
+    MockItem {
+        collection,
+        label: label(name),
+        attrs: HashMap::from([("application".into(), "lodestar".into()), ("name".into(), name.into())]),
+        value: value.as_bytes().to_vec(),
+        modified: 0,
+    }
+}
+
+fn keeper(mock: &Mock, config_dir: &Path, from_config: BTreeMap<String, String>) -> Keeper {
+    Keeper::start(Start {
+        bus: Some(mock.bus()),
+        config_dir: config_dir.to_path_buf(),
+        application: "lodestar".into(),
+        from_config,
+        recorded: Default::default(),
+        cleared: Default::default(),
+        wake: Box::new(|| {}),
+    })
+}
+
+fn next(k: &Keeper) -> Report {
+    k.wait(Duration::from_secs(20)).expect("a report from the secrets thread")
+}
+
+fn map(v: &[(&str, &str)]) -> BTreeMap<String, String> {
+    v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+}
+
+#[test]
+fn the_session_bus_is_never_used_in_tests() {
+    assert!(service::connect(&Bus::Session).is_err());
+}
+
+#[test]
+fn store_read_back_and_delete() {
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let conn = service::connect(&mock.bus()).unwrap().expect("the stand-in keyring is found");
+    let k = Keyring::open(conn, "lodestar").unwrap();
+    assert!(!k.locked().unwrap() && !k.has_items().unwrap());
+    let put = |name: &str, v: &str| assert_eq!(k.put(name, &label(name), v).unwrap(), service::Answer::Done);
+    put("steam-web-api-key", "TESTKEY123");
+    put("romm-password", "TESTKEY-pass");
+    // Storing again replaces the item, never a second copy.
+    put("steam-web-api-key", "TESTKEY456");
+    assert_eq!(k.read_all().unwrap(), map(&[("romm-password", "TESTKEY-pass"), ("steam-web-api-key", "TESTKEY456")]));
+    let stored = mock.stored();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored["steam-web-api-key"].0, "Lodestar: Steam Web API key");
+    assert_eq!(k.delete("romm-password").unwrap(), service::Removed::All);
+    assert_eq!(k.read_all().unwrap().keys().collect::<Vec<_>>(), ["steam-web-api-key"]);
+    // Another application's items (a test home's) are someone else's.
+    let other = Keyring::open(service::connect(&mock.bus()).unwrap().unwrap(), "lodestar-test:/x").unwrap();
+    assert!(other.read_all().unwrap().is_empty());
+}
+
+#[test]
+fn no_keyring_on_the_bus_means_the_private_file() {
+    let Some(bus) = PrivateBus::start() else { return };
+    assert!(service::connect(&Bus::Address(bus.address.clone())).unwrap().is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let k = Keeper::start(Start {
+        bus: Some(Bus::Address(bus.address.clone())),
+        config_dir: dir.path().to_path_buf(),
+        application: "lodestar".into(),
+        from_config: map(&[("steam-web-api-key", "TESTKEY123")]),
+        recorded: Default::default(),
+        cleared: Default::default(),
+        wake: Box::new(|| {}),
+    });
+    let r = next(&k);
+    let file = dir.path().join("secrets.toml");
+    assert_eq!(r.place, Some(Place::File(file.clone())));
+    assert_eq!(r.moved, ["steam-web-api-key"]);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn keys_move_from_the_config_and_the_file_into_the_keyring() {
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let f = file::KeysFile::in_dir(dir.path());
+    f.put("thegamesdb-key", "TESTKEY-tgdb").unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.moved, ["steam-web-api-key"]);
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert_eq!(mock.stored().len(), 2);
+    assert!(!f.exists(), "the keys file goes once the keyring has its keys");
+    // Cleared in Settings: removed from the keyring.
+    k.sync(map(&[("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["thegamesdb-key"]);
+}
+
+#[test]
+fn a_locked_keyring_is_unlocked_or_keys_wait_in_the_private_file() {
+    let mut shared = Shared { locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item("steam-web-api-key", "TESTKEY123"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("romm-token", "TESTKEY-rmm")]));
+    // Said at once (the app goes on), then the answer: declined.
+    let r = next(&k);
+    assert!(r.waiting && !r.loaded);
+    let r = next(&k);
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Locked }));
+    assert!(r.loaded && r.problems.is_empty() && r.notice.is_none(), "{r:?}");
+    // config.toml's key has a place all the same: the private file, until the keyring opens.
+    assert_eq!(r.moved, ["romm-token"]);
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    // A key changed meanwhile goes there too, without asking again.
+    k.sync(map(&[("romm-token", "TESTKEY-new")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    assert_eq!(keys.read_all().unwrap(), map(&[("romm-token", "TESTKEY-new")]));
+    // Unlock (Settings) and the user says yes: the keyring is read and the file's keys move in.
+    mock.state.lock().accept_unlock = true;
+    k.use_keyring();
+    assert!(next(&k).waiting, "said while the prompt is up");
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-new"), ("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(mock.stored()["romm-token"].1, "TESTKEY-new");
+    assert!(!keys.exists(), "the file goes once the keyring has its keys");
+}
+
+#[test]
+fn a_locked_keyring_without_lodestars_keys_asks_nothing_until_one_is_saved() {
+    let Some(mock) = Mock::start(Shared { locked: true, accept_unlock: true, ..Default::default() }) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), BTreeMap::new());
+    let r = next(&k);
+    assert!(r.loaded && r.holds.unwrap().is_empty() && !r.waiting);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(mock.state.lock().unlock_prompts, 0);
+    k.sync(map(&[("steamgriddb-key", "TESTKEY-sgdb")]));
+    assert!(next(&k).waiting, "saving a key asks");
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    assert_eq!(mock.stored()["steamgriddb-key"].1, "TESTKEY-sgdb");
+}
+
+/// The whole start as the app does it: an older config.toml with keys, the stand-in keyring.
+#[test]
+fn starting_with_an_old_config_moves_its_keys_and_rewrites_it_without_them() {
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    crate::test_support::write_file(&file, super::tests::OLD_CONFIG);
+    crate::test_support::write_file(&file.with_extension("toml.bak"), super::tests::OLD_CONFIG);
+    st.config = Config::load_file(&file);
+    let wanted = in_config(&st.config);
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.secrets_in_file.values().is_empty()));
+    let stored: BTreeMap<String, String> = mock.stored().into_iter().map(|(n, (_, v))| (n, v)).collect();
+    assert_eq!(stored, wanted);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+    assert!(text.contains("ra_username = \"player\""), "{text}");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let bak = std::fs::read_to_string(file.with_extension("toml.bak")).unwrap();
+    assert!(!bak.contains("TESTKEY"), "{bak}");
+    // Still used in memory, and Settings says where they are.
+    assert_eq!(st.config.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"));
+    assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
+    // The next start reads them from the keyring.
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load_file(&file);
+    assert!(in_config(&st.config).is_empty());
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
+    assert_eq!(in_config(&st.config), wanted);
+}
+
+/// A keyring that refuses a key, or gives back another value than it was given: the key goes to
+/// the private file instead (never nowhere), and the keyring is set aside for the run.
+#[test]
+fn a_keyring_that_refuses_or_changes_a_key_leaves_it_in_the_private_file() {
+    for shared in
+        [Shared { create_fails: true, ..Default::default() }, Shared { readback_wrong: true, ..Default::default() }]
+    {
+        let Some(mock) = Mock::start(shared) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123")]));
+        let r = next(&k);
+        let keys = file::KeysFile::in_dir(dir.path());
+        assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
+        assert_eq!(r.moved, ["steam-web-api-key"]);
+        assert!(r.notice.is_some() && r.problems.is_empty(), "{r:?}");
+        assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    }
+}
+
+/// Neither the keyring nor the keys file takes a key from config.toml: it isn't counted as moved
+/// (so config.toml keeps it), the trouble is said once in plain words, and the key moves once
+/// the file can be written.
+#[test]
+fn a_key_nothing_takes_stays_in_config_toml() {
+    use std::os::unix::fs::PermissionsExt;
+    for shared in
+        [Shared { create_fails: true, ..Default::default() }, Shared { readback_wrong: true, ..Default::default() }]
+    {
+        let Some(mock) = Mock::start(shared) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("lodestar");
+        std::fs::create_dir(&settings).unwrap();
+        let mode = |m| std::fs::set_permissions(&settings, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let wanted = map(&[("steam-web-api-key", "TESTKEY-stays")]);
+        let k = keeper(&mock, &settings, wanted.clone());
+        let r = next(&k);
+        assert!(r.moved.is_empty(), "{r:?}");
+        let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+        assert!(problem.contains("your Steam Web API key") && problem.contains("stays in config.toml"), "{problem}");
+        assert!(!problem.contains("TESTKEY") && !problem.contains("Lodestar:") && !problem.contains("freedesktop"));
+        // Saving the settings tries again: the same words, so no second notice.
+        k.sync(wanted.clone());
+        let again = next(&k);
+        assert!(again.moved.is_empty() && again.problems == r.problems, "{again:?}");
+        mode(0o700);
+        k.sync(wanted.clone());
+        let r = next(&k);
+        assert_eq!(r.moved, ["steam-web-api-key"], "{r:?}");
+        assert!(r.problems.is_empty(), "{r:?}");
+    }
+}
+
+/// A keyring that stops answering holds the start up for one call's time limit, not for one per
+/// key, and the keys go to the private file meanwhile.
+#[test]
+fn a_keyring_that_does_not_answer_holds_up_the_start_only_once() {
+    let mut shared = Shared { hang_secrets: true, ..Default::default() };
+    shared.next = 2;
+    shared.items.insert(1, item("steam-web-api-key", "TESTKEY123"));
+    shared.items.insert(2, item("romm-token", "TESTKEY-rmm"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let t0 = Instant::now();
+    let k = keeper(&mock, dir.path(), map(&[("igdb-client-id", "TESTKEY-igdb"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    let r = next(&k);
+    let took = t0.elapsed();
+    assert!(took < service::CALL_TIMEOUT * 2, "{took:?}");
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
+    assert!(r.notice.is_some(), "{r:?}");
+    assert_eq!(r.moved.len(), 2, "{r:?}");
+    assert_eq!(keys.read_all().unwrap().len(), 2);
+}
+
+/// A keyring that was never set up (no default collection): nothing is asked at start, with keys
+/// to move or without; keys go to the private file, and Settings' button sets one up (the
+/// desktop asks) and moves them in.
+#[test]
+fn a_keyring_never_set_up_is_left_alone_until_asked() {
+    let Some(mock) = Mock::start(Shared { no_default: true, accept_create: true, ..Default::default() }) else {
+        return;
+    };
+    let not_set_up = |dir: &Path| Some(Place::FileForNow { path: dir.join("secrets.toml"), why: Fallback::NotSetUp });
+    // No keys at all.
+    let empty = tempfile::tempdir().unwrap();
+    let r = next(&keeper(&mock, empty.path(), BTreeMap::new()));
+    assert_eq!(r.place, not_set_up(empty.path()));
+    assert!(r.loaded && !r.waiting && r.notice.is_none() && r.problems.is_empty(), "{r:?}");
+    // Keys to move out of config.toml: into the private file, still nothing asked.
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    let r = next(&k);
+    assert_eq!(r.place, not_set_up(dir.path()));
+    assert_eq!(r.moved, ["steam-web-api-key"]);
+    assert_eq!(mock.state.lock().create_prompts, 0);
+    // Settings' button: the desktop asks, the user says yes, the keys move in.
+    k.use_keyring();
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(mock.state.lock().create_prompts, 1);
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY123");
+    assert!(!dir.path().join("secrets.toml").exists());
+}
+
+/// Quitting while a key is on its way to the keyring (the desktop still asking to unlock it):
+/// the key waits in the private file, and the next start moves it in. It never leaves with the
+/// process.
+#[test]
+fn quitting_keeps_a_key_still_on_its_way() {
+    let Some(mock) = Mock::start(Shared { locked: true, hang_prompts: true, ..Default::default() }) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    // A locked keyring without Lodestar's keys: nothing asked at start; saving a key asks.
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-quit".into());
+    st.save_config();
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keys_place_text().0.starts_with("Waiting")));
+    st.finish_secrets();
+    let keys = file::KeysFile::in_dir(&st.paths.config_dir);
+    assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-quit")]));
+    let config = st.paths.config_file();
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("TESTKEY"));
+    // The next start, where the user unlocks the keyring: the key moves in.
+    {
+        let mut s = mock.state.lock();
+        s.hang_prompts = false;
+        s.accept_unlock = true;
+    }
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load_file(&config);
+    st.start_secrets(Some(mock.bus()), false);
+    let back = |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-quit");
+    assert!(st.poll_until(Duration::from_secs(20), back));
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY-quit");
+    assert!(!keys.exists());
+}
+
+/// config.toml remembers which keys are in the keyring (names only), so a keyring that hides
+/// its items while locked (as KDE Wallet may when closed) is still unlocked at start to read
+/// them. An older Lodestar ignores the list.
+#[test]
+fn the_names_in_the_keyring_are_remembered_for_a_keyring_that_hides_them() {
+    let Some(mock) = Mock::start(Shared { hide_when_locked: true, accept_unlock: true, ..Default::default() }) else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-hidden".into());
+    st.save_config();
+    let names = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_in_keyring == names));
+    let config = st.paths.config_file();
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains("keys_in_keyring") && !text.contains("TESTKEY"), "{text}");
+    // The next session: the keyring is locked and shows nothing; the list gets it unlocked.
+    mock.state.lock().locked = true;
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load_file(&config);
+    st.start_secrets(Some(mock.bus()), false);
+    let back =
+        |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY-hidden");
+    assert!(st.poll_until(Duration::from_secs(20), back));
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+}
+
+/// A keys file that isn't valid next to a keyring that works: the notice says that changed keys
+/// go to the keyring (not that they are lost at closing), and the file's trouble is logged once,
+/// not once per key moved.
+#[test]
+fn a_broken_keys_file_next_to_a_working_keyring_is_said_once() {
+    super::tests::secrets_log();
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    std::fs::write(&keys.path, "[keys]\nromm-token = \"x\n").unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY123"), ("romm-password", "TESTKEY-pass")]));
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.moved.len(), 2, "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("line 2 of") && problem.contains("kept in your desktop's keyring"), "{problem}");
+    assert!(!problem.contains("until Lodestar closes"), "{problem}");
+    let at = keys.path.display().to_string();
+    let lines: Vec<String> = super::tests::secrets_log().lock().iter().filter(|l| l.contains(&at)).cloned().collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+/// Lodestar's items as (collection, name, value).
+fn items_by_collection(mock: &Mock) -> Vec<(&'static str, String, String)> {
+    let s = mock.state.lock();
+    s.items
+        .values()
+        .map(|i| (i.collection, i.attrs["name"].clone(), String::from_utf8(i.value.clone()).unwrap()))
+        .collect()
+}
+
+/// The user made another collection the default after Lodestar stored its keys, and the old one
+/// is locked while the new default is open: the old one is unlocked once, and its keys move into
+/// the default, so the next start asks nothing.
+#[test]
+fn keys_in_a_collection_that_is_no_longer_the_default_move_into_it() {
+    let mut shared = Shared { old_locked: true, accept_unlock: true, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY123"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), BTreeMap::new());
+    assert!(next(&k).waiting, "its items are locked: the desktop is asked");
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "steam-web-api-key".into(), "TESTKEY123".into())]);
+    assert_eq!(mock.state.lock().unlock_prompts, 1);
+    drop(k);
+    // The next login: the old collection is locked again, and has nothing of Lodestar's.
+    mock.state.lock().old_locked = true;
+    let k = keeper(&mock, dir.path(), BTreeMap::new());
+    let r = next(&k);
+    assert!(r.loaded && !r.waiting, "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    assert_eq!(mock.state.lock().unlock_prompts, 1, "nothing asked");
+    // Cleared in Settings, another key typed.
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "romm-token".into(), "TESTKEY-rmm".into())]);
+}
+
+/// The default collection is open and the user says no to unlocking the old one: keys still go
+/// to the default (not to the private file), and changing one asks nothing more.
+#[test]
+fn leaving_another_collection_locked_keeps_the_open_default_in_use() {
+    super::tests::secrets_log();
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.moved, ["romm-token"]);
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(!file::KeysFile::in_dir(dir.path()).exists());
+    k.sync(map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY-new")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 1, "nothing asked again");
+    let mut stored = items_by_collection(&mock);
+    stored.sort();
+    assert_eq!(
+        stored,
+        [
+            (LOGIN, "romm-token".into(), "TESTKEY-rmm".into()),
+            (LOGIN, "steam-web-api-key".into(), "TESTKEY-new".into()),
+            (OLD, "steam-web-api-key".into(), "TESTKEY-old".into()),
+        ]
+    );
+    // The locked old copy is left alone, not tried and warned about.
+    let log = super::tests::secrets_log().lock();
+    assert!(log.iter().any(|l| l.contains("older copy of steam-web-api-key stays (its collection is locked)")));
+    assert!(!log.iter().any(|l| l.contains("removing an older copy of steam-web-api-key")), "{log:?}");
+}
+
+/// check-4's probe, through the app: the old collection stays locked at start, and the user
+/// types a Steam key and clears it. Removing it asks to unlock the old collection; they say no
+/// and are told a copy is still there. A later start where they say no again leaves it unused;
+/// one where they unlock it never brings the key back, and removes that copy.
+#[test]
+fn a_cleared_key_never_comes_back_from_a_locked_collection() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths);
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 2));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    let cleared = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared == cleared));
+    assert_eq!(mock.state.lock().unlock_prompts, 2, "asked to unlock the old collection for the removal");
+    let line = st.keys_place_text().0;
+    assert!(line.contains("your Steam Web API key") && line.contains("an old copy is still there"), "{line}");
+    assert_eq!(items_by_collection(&mock), [(OLD, "steam-web-api-key".into(), "TESTKEY-old".into())]);
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(text.contains("keys_cleared") && !text.contains("TESTKEY"), "{text}");
+    // Saying no again: the copy stays out of use.
+    let st = start(&mock);
+    assert_eq!(st.config.achievements.steam_web_api_key, None);
+    assert_eq!(st.config.keys_cleared, cleared);
+    // Unlocking it: the copy goes, and with it the note.
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()));
+    assert_eq!(st.config.achievements.steam_web_api_key, None, "a key the user cleared came back");
+    assert!(items_by_collection(&mock).is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 4);
+}
+
+/// Clearing a key whose older copy is in a locked collection: when the user unlocks it for the
+/// removal, every copy goes and nothing is left to say.
+#[test]
+fn clearing_a_key_unlocks_an_old_collection_to_remove_its_copy() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper(&mock, dir.path(), map(&[("steam-web-api-key", "TESTKEY-new")]));
+    assert!(next(&k).waiting);
+    assert_eq!(next(&k).moved, ["steam-web-api-key"]);
+    mock.state.lock().accept_unlock = true;
+    k.sync(BTreeMap::new());
+    let r = next(&k);
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.cleared, Some(Default::default()));
+    assert!(items_by_collection(&mock).is_empty());
+    assert_eq!(mock.state.lock().unlock_prompts, 2);
+}
+
+/// A key cleared while its old copy stays locked away, then typed again: the new key is the
+/// user's, so it leaves the cleared list, and a later start that unlocks the old collection
+/// keeps it and removes only the old copy.
+#[test]
+fn a_key_typed_again_after_clearing_wins_over_the_old_copy() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths);
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 2));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    assert!(st.poll_until(wait, |st| !st.config.keys_cleared.is_empty()));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-newer".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()), "typing it again takes it off the list");
+    st.finish_secrets();
+    drop(st);
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |_| items_by_collection(&mock).len() == 1));
+    assert_eq!(st.config.achievements.steam_web_api_key.as_deref(), Some("TESTKEY-newer"));
+    assert_eq!(items_by_collection(&mock), [(LOGIN, "steam-web-api-key".into(), "TESTKEY-newer".into())]);
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(!text.contains("TESTKEY"), "{text}");
+}
+
+/// The keyring is left locked at start (keys go to the keys file), and the user types a key
+/// and clears it. Lodestar never read the keyring this run, so the names config.toml recorded
+/// say a copy is there: it is noted as cleared, and a later start that unlocks the keyring
+/// never brings it back.
+#[test]
+fn a_key_cleared_while_the_keyring_was_left_locked_never_comes_back() {
+    let mut shared = Shared { locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(LOGIN, "steam-web-api-key", "TESTKEY-before"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    crate::test_support::write_file(
+        &tmp.path().join("config").join("config.toml"),
+        "keys_in_keyring = [\"steam-web-api-key\"]\n",
+    );
+    let wait = Duration::from_secs(20);
+    let settled = |st: &crate::app::AppState| st.secrets.ready && !st.keys_place_text().0.starts_with("Waiting");
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths);
+        st.start_secrets(Some(mock.bus()), false);
+        assert!(st.poll_until(wait, settled));
+        st
+    };
+    let mut st = start(&mock);
+    assert_eq!(st.config.achievements.steam_web_api_key, None);
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-typed".into());
+    st.save_config();
+    let file = super::file::KeysFile::in_dir(&st.paths.config_dir);
+    assert!(st.poll_until(wait, |_| file.read_all().is_ok_and(|m| m.contains_key("steam-web-api-key"))));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    let cleared = std::collections::BTreeSet::from(["steam-web-api-key".to_string()]);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared == cleared), "the recorded copy is noted");
+    st.finish_secrets();
+    drop(st);
+    mock.state.lock().accept_unlock = true;
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()));
+    assert_eq!(st.config.achievements.steam_web_api_key, None, "the key from before came back");
+    assert!(items_by_collection(&mock).is_empty());
+}
+
+/// A keyring that keeps a second copy instead of replacing an item (or still has an older one):
+/// reading takes the newest, and storing a key leaves one copy of it.
+#[test]
+fn the_newest_copy_of_a_key_wins_and_storing_leaves_one() {
+    let mut shared = Shared { never_replace: true, ..Default::default() };
+    // The older copy comes first in the keyring's answers.
+    shared.items.insert(1, MockItem { modified: 1, ..item("steam-web-api-key", "TESTKEY-old") });
+    shared.items.insert(2, MockItem { modified: 5, ..item("steam-web-api-key", "TESTKEY-new") });
+    shared.next = 2;
+    shared.clock = 5;
+    let Some(mock) = Mock::start(shared) else { return };
+    let k = Keyring::open(service::connect(&mock.bus()).unwrap().unwrap(), "lodestar").unwrap();
+    assert_eq!(k.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-new")]));
+    assert_eq!(
+        k.put("steam-web-api-key", &label("steam-web-api-key"), "TESTKEY-newer").unwrap(),
+        service::Answer::Done
+    );
+    let copies: Vec<Vec<u8>> = mock.state.lock().items.values().map(|i| i.value.clone()).collect();
+    assert_eq!(copies, [b"TESTKEY-newer".to_vec()]);
+    assert_eq!(k.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newer")]));
+}
+
+/// Quitting stopped waiting while the desktop still asked to unlock the keyring, and kept the
+/// newest key in the private file. The user's late "no" sends the secrets thread to that file
+/// with the older key: it must leave the file alone.
+#[test]
+fn a_late_answer_after_quitting_never_overwrites_the_kept_key() {
+    let (shown, prompt_shown) = crossbeam_channel::unbounded();
+    let Some(mock) = Mock::start(Shared { locked: true, hang_prompts: true, shown: Some(shown), ..Default::default() })
+    else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (woke, wakes) = crossbeam_channel::unbounded();
+    let k = Keeper::start(Start {
+        bus: Some(mock.bus()),
+        config_dir: dir.path().to_path_buf(),
+        application: "lodestar".into(),
+        from_config: BTreeMap::new(),
+        recorded: Default::default(),
+        cleared: Default::default(),
+        wake: Box::new(move || {
+            let _ = woke.send(());
+        }),
+    });
+    assert!(next(&k).loaded);
+    k.sync(map(&[("steam-web-api-key", "TESTKEY-older")]));
+    prompt_shown.recv_timeout(Duration::from_secs(20)).expect("the unlock prompt");
+    let (finished, _) = k.finish(Duration::from_millis(100));
+    assert!(!finished);
+    keep_for_later(dir.path(), &map(&[("steam-web-api-key", "TESTKEY-newest")])).unwrap();
+    // The user says no now: the thread falls back to the file, and must not write there.
+    while wakes.try_recv().is_ok() {}
+    let prompt = format!("{ROOT}/prompt/{}", mock.state.lock().prompts);
+    let iface = mock.conn.object_server().interface::<_, Prompt>(prompt.as_str()).unwrap();
+    zbus::block_on(Prompt::completed(iface.signal_emitter(), true, Value::from(vec![path(LOGIN)]))).unwrap();
+    wakes.recv_timeout(Duration::from_secs(20)).expect("the thread's report after the answer");
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newest")]));
+}

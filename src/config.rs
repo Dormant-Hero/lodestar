@@ -130,7 +130,9 @@ impl Paths {
     /// The folders every start needs. Not the themes folder: what writes a theme makes it, and
     /// one that has gone away has to stay missing, or the theme list takes it for an empty one.
     pub fn ensure(&self) {
-        for d in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
+        // The settings folder (config.toml, maybe the keys file) is private when Lodestar makes it.
+        let _ = crate::fsutil::create_private_dir(&self.config_dir);
+        for d in [&self.data_dir, &self.cache_dir, &self.art_dir(), &self.thumbs_dir()] {
             let _ = std::fs::create_dir_all(d);
         }
     }
@@ -191,13 +193,16 @@ impl Default for ScanConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// `Debug` never shows the keys (`set_or_none`).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataConfig {
     /// Download missing covers/descriptions from the Steam store for Steam games (no key needed).
     pub steam_store: bool,
     /// Optional SteamGridDB API key (https://www.steamgriddb.com/profile/preferences/api)
-    /// for art of non-Steam games.
+    /// for art of non-Steam games. Like every secret here, read from config.toml (where older
+    /// versions kept it) but never written there: secrets.rs keeps it.
+    #[serde(skip_serializing)]
     pub steamgriddb_key: Option<String>,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
@@ -216,7 +221,9 @@ pub struct MetadataConfig {
     pub emu_sources_off: Option<Vec<String>>,
     /// IGDB (https://api-docs.igdb.com): the user's own Twitch application client id + secret;
     /// Lodestar trades them for an app access token (kept in memory until it expires).
+    #[serde(skip_serializing)]
     pub igdb_client_id: Option<String>,
+    #[serde(skip_serializing)]
     pub igdb_client_secret: Option<String>,
     /// Fill missing descriptions, genres, dates, companies, scores and series from IGDB
     /// (when the client id + secret are set). Never replaces what a game already has.
@@ -227,6 +234,7 @@ pub struct MetadataConfig {
     /// Descriptions: Wikipedia's lead section first, even when the Steam store / IGDB has one.
     pub prefer_wikipedia: bool,
     /// TheGamesDB API key (https://forums.thegamesdb.net → API key request).
+    #[serde(skip_serializing)]
     pub thegamesdb_key: Option<String>,
 }
 
@@ -247,6 +255,30 @@ impl Default for MetadataConfig {
             thegamesdb_key: None,
         }
     }
+}
+
+impl std::fmt::Debug for MetadataConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MetadataConfig")
+            .field("steam_store", &self.steam_store)
+            .field("steamgriddb_key", &set_or_none(&self.steamgriddb_key))
+            .field("source_order", &self.source_order)
+            .field("sources_off", &self.sources_off)
+            .field("emu_source_order", &self.emu_source_order)
+            .field("emu_sources_off", &self.emu_sources_off)
+            .field("igdb_client_id", &set_or_none(&self.igdb_client_id))
+            .field("igdb_client_secret", &set_or_none(&self.igdb_client_secret))
+            .field("igdb_metadata", &self.igdb_metadata)
+            .field("wikipedia", &self.wikipedia)
+            .field("prefer_wikipedia", &self.prefer_wikipedia)
+            .field("thegamesdb_key", &set_or_none(&self.thegamesdb_key))
+            .finish()
+    }
+}
+
+/// How `Debug` shows a secret: whether it is set, never the value.
+fn set_or_none(v: &Option<String>) -> &'static str {
+    if secret(v).is_some() { "<set>" } else { "<none>" }
 }
 
 /// A trimmed, non-empty secret / id from the config.
@@ -290,13 +322,46 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     s
 }
 
-/// External add-ons: which are enabled and their settings (values as strings; secrets too — the
-/// config file is private to the user).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// External add-ons: which are enabled and their settings (values as strings). `Debug` shows
+/// the secret settings' names only.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddonsConfig {
     pub enabled: Vec<String>,
     pub settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// The values of settings an add-on marks as secret, per add-on: kept like Lodestar's own
+    /// secrets (secrets.rs), never in config.toml (older versions kept them in `settings`).
+    #[serde(skip)]
+    pub secrets: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl std::fmt::Debug for AddonsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secrets: Vec<(&String, Vec<&String>)> =
+            self.secrets.iter().map(|(id, m)| (id, m.keys().collect())).collect();
+        f.debug_struct("AddonsConfig")
+            .field("enabled", &self.enabled)
+            .field("settings", &self.settings)
+            .field("secrets", &secrets)
+            .finish()
+    }
+}
+
+impl AddonsConfig {
+    /// Move the values of the secret settings `fields` ((add-on id, setting key) as their
+    /// manifests say) from `settings` to `secrets`. Returns the secrets' names and values.
+    pub fn split_secrets<'a>(&mut self, fields: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<(String, String)> {
+        let mut moved = vec![];
+        for (id, key) in fields {
+            let Some(v) = self.settings.get_mut(id).and_then(|m| m.remove(key)) else { continue };
+            if self.settings.get(id).is_some_and(|m| m.is_empty()) {
+                self.settings.remove(id);
+            }
+            moved.push((crate::secrets::addon_name(id, key), v.clone()));
+            self.secrets.entry(id.to_string()).or_default().insert(key.to_string(), v);
+        }
+        moved
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -367,10 +432,29 @@ pub struct Config {
     /// configs from before it existed never show the step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub welcome_pending: bool,
+    /// The names of the keys Lodestar keeps in the desktop's keyring, never the keys themselves.
+    /// A locked keyring may hide its items, so this is what says to ask to unlock it at start
+    /// (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_in_keyring: std::collections::BTreeSet<String>,
+    /// The names of keys the user cleared while a copy stayed in the keyring (in a collection
+    /// left locked), never the keys themselves: such a copy is never used again, and is removed
+    /// once the keyring lets Lodestar (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_cleared: std::collections::BTreeSet<String>,
+    /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
+    /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
+    /// them, so a key is never lost on the way.
+    #[serde(skip)]
+    pub secrets_in_file: crate::secrets::Unmoved,
+    /// Keys a config.toml Lodestar couldn't read lost, or an old copy of one it removed
+    /// (secrets.rs), for Settings to ask for until they are typed again. Names only.
+    #[serde(skip_serializing_if = "crate::secrets::KeysLost::is_empty")]
+    pub keys_lost: crate::secrets::KeysLost,
 }
 
-/// Achievements (achievements/mod.rs). Keys are kept like the other secrets (the config file is
-/// private to the user); there is no RetroAchievements password anywhere. `Debug` never shows
+/// Achievements (achievements/mod.rs). Keys are kept like the other secrets (secrets.rs), never
+/// in config.toml; there is no RetroAchievements password anywhere. `Debug` never shows
 /// the keys (a request carrying this config may be logged).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -384,14 +468,14 @@ pub struct AchievementsConfig {
     pub steam: bool,
     /// Optional Steam Web API key (steamcommunity.com/dev/apikey) for games the Steam client has
     /// no files for yet.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub steam_web_api_key: Option<String>,
     /// Emulated games' achievements from RetroAchievements.
     pub retroachievements: bool,
     /// RetroAchievements username ("" = not set up).
     pub ra_username: String,
     /// RetroAchievements Web API key (retroachievements.org → Settings → Keys).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub ra_api_key: Option<String>,
     /// The account's permanent id (usernames can change), learned when the key is checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -446,40 +530,52 @@ impl AchievementsConfig {
 
 impl std::fmt::Debug for AchievementsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let set = |v: &Option<String>| if secret(v).is_some() { "<set>" } else { "<none>" };
         f.debug_struct("AchievementsConfig")
             .field("show", &self.show)
             .field("library_counts", &self.library_counts)
             .field("steam", &self.steam)
-            .field("steam_web_api_key", &set(&self.steam_web_api_key))
+            .field("steam_web_api_key", &set_or_none(&self.steam_web_api_key))
             .field("retroachievements", &self.retroachievements)
             .field("ra_username", &self.ra_username)
-            .field("ra_api_key", &set(&self.ra_api_key))
+            .field("ra_api_key", &set_or_none(&self.ra_api_key))
             .field("ra_ulid", &self.ra_ulid)
             .finish()
     }
 }
 
-/// A RomM server (romm.rs): its address and how Lodestar signs in. Secrets are kept like the
-/// other keys (the config file is private to the user).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A RomM server (romm.rs): its address and how Lodestar signs in. The sign-in is kept like the
+/// other secrets (secrets.rs), never in config.toml. `Debug` never shows them.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RommConfig {
     /// "http://192.168.1.10:8080" ("" = not set up).
     pub url: String,
     /// Client API token ("rmm_…", RomM → Administration → Client API Tokens).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub token: Option<String>,
     /// Older servers without client tokens: user name and password (HTTP Basic).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub username: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub password: Option<String>,
     /// Where downloads go for consoles that have no ROM folder yet (asked once).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<PathBuf>,
     /// Accept a self-signed HTTPS certificate (home servers).
     pub accept_invalid_certs: bool,
+}
+
+impl std::fmt::Debug for RommConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RommConfig")
+            .field("url", &self.url)
+            .field("token", &set_or_none(&self.token))
+            .field("username", &set_or_none(&self.username))
+            .field("password", &set_or_none(&self.password))
+            .field("download_dir", &self.download_dir)
+            .field("accept_invalid_certs", &self.accept_invalid_certs)
+            .finish()
+    }
 }
 
 /// Before 0.4: what closing the window did while a game Lodestar followed ran. Only read from
@@ -705,6 +801,10 @@ impl Default for Config {
             check_updates: true,
             skipped_update: None,
             welcome_pending: false,
+            keys_in_keyring: Default::default(),
+            keys_cleared: Default::default(),
+            secrets_in_file: Default::default(),
+            keys_lost: Default::default(),
         }
     }
 }
@@ -716,7 +816,25 @@ impl Config {
     /// (hand edits, a config from a newer version) resets only that setting, not the whole file.
     /// When anything had to be dropped, the original file is copied to `config.toml.bak` first,
     /// because the next save would otherwise overwrite the user's settings for good.
-    pub fn load(path: &Path) -> Config {
+    ///
+    /// Such a file can't be read as a whole, so no key, token or password is taken from it:
+    /// keys the store has keep working, and Settings asks for the ones it named. When it mentions
+    /// any, it isn't copied either (see [`Config::load_with`]). A game option that can't be read
+    /// drops only itself (the file is read as settings): the keys are taken as from any file, and
+    /// the copy is kept without them, unless it still mentions a key elsewhere.
+    pub fn load(paths: &Paths) -> Config {
+        Config::load_with(&paths.config_file(), Some(&paths.data_dir.join("addons")))
+    }
+
+    /// [`Config::load`] from the settings file at `path`, with only Lodestar's own keys known.
+    #[cfg(test)]
+    pub fn load_file(path: &Path) -> Config {
+        Config::load_with(path, None)
+    }
+
+    /// [`Config::load`] from the settings file at `path`; the secret settings of the add-ons in
+    /// `addons` count as keys too.
+    pub fn load_with(path: &Path, addons: Option<&Path>) -> Config {
         let text = match std::fs::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => {
@@ -732,19 +850,45 @@ impl Config {
                 return c;
             }
         };
-        let (cfg, problems) = Config::parse_lenient(&text);
-        if !problems.is_empty() {
+        let (mut cfg, problems) = Config::parse_lenient(&text);
+        if problems.is_empty() {
+            return cfg;
+        }
+        let problems = problems.join("; ");
+        let addons = addons.map(|dir| {
+            let mut m = crate::addons::AddonManager::new(dir.to_path_buf());
+            m.refresh();
+            m
+        });
+        let names = crate::secrets::names(addons.as_ref().map_or(&[], |m| m.list()));
+        // Read as settings: only game options were dropped, each by itself. Its keys are taken
+        // as from any config.toml, so the copy that keeps those options is written without them.
+        let read = toml::from_str::<Config>(&text).is_ok();
+        let without = read.then(|| crate::secrets::without_keys(&text, &names)).flatten();
+        let copy = without.as_deref().unwrap_or(&text);
+        if !read {
+            crate::secrets::forget_all(&mut cfg, &names);
+        }
+        // A copy would keep in plain text any key it mentions, wherever it is in it.
+        let said = crate::secrets::mentions(copy, &names);
+        if !said.any {
             let bak = path.with_extension("toml.bak");
-            log::warn!(
-                "config {}: {}; kept the rest, original saved as {}",
-                path.display(),
-                problems.join("; "),
-                bak.display()
-            );
-            if let Err(e) = std::fs::copy(path, &bak) {
+            let what = if without.is_some() { "a copy without its keys" } else { "original" };
+            log::warn!("config {}: {problems}; kept the rest, {what} saved as {}", path.display(), bak.display());
+            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, copy.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
+            return cfg;
         }
+        // Keys taken from it (read as settings) aren't asked for again.
+        let taken = crate::secrets::in_config(&cfg);
+        let lost: Vec<String> = said.names.into_iter().filter(|n| !taken.contains_key(n)).collect();
+        // Read as settings but for a game option: said as that, not as a file that couldn't be read.
+        let said = crate::secrets::KeysLost { no_copy: !read, stale_option: read, ..Default::default() };
+        log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&said, &lost));
+        cfg.keys_lost.no_copy |= said.no_copy;
+        cfg.keys_lost.stale_option |= said.stale_option;
+        cfg.keys_lost.names.extend(lost);
         cfg
     }
 
@@ -867,16 +1011,30 @@ impl Config {
             self.desktop.preset = QuickPreset::Installed;
         }
         self.desktop.installed_only = self.desktop.preset == QuickPreset::Installed;
+        self.secrets_in_file = crate::secrets::Unmoved::new(crate::secrets::in_config(&self));
         self
     }
 
     /// Atomic save (write temp + fsync + rename), so a crash or full disk never leaves a
-    /// truncated config behind.
+    /// truncated config behind. The file is private to the user (0600). Secrets aren't written,
+    /// except those not moved to the secrets store yet (`secrets_in_file`). A config.toml that
+    /// is a link to a file of the user's own (dotfiles) is saved through the link.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let text = toml::to_string_pretty(self)?;
-        crate::fsutil::write_atomic(path, text.as_bytes())?;
+        let now = crate::secrets::in_config(self);
+        let unmoved: Vec<(&String, &String)> =
+            self.secrets_in_file.values().iter().filter(|(name, v)| now.get(*name) == Some(*v)).collect();
+        let text = if unmoved.is_empty() {
+            toml::to_string_pretty(self)?
+        } else {
+            let mut t = toml::Table::try_from(self)?;
+            for (name, v) in unmoved {
+                crate::secrets::put_in_table(&mut t, name, v);
+            }
+            toml::to_string_pretty(&t)?
+        };
+        let written = crate::fsutil::write_private_keeping_link(path, text.as_bytes())?;
         // The rename itself reaches the disk only with the folder.
-        if let Some(dir) = path.parent()
+        if let Some(dir) = written.parent()
             && let Ok(d) = std::fs::File::open(dir)
         {
             let _ = d.sync_all();
@@ -908,7 +1066,8 @@ fn game_option_problems(text: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|(prefix, v)| Some((prefix, serde_json::to_value(v).ok()?)))
         .flat_map(|(prefix, v)| lenient_from_value::<GameOptions>(v, &prefix).1)
-        .map(|d| format!("ignored invalid `{d}`"))
+        // The path only: a value may be a token.
+        .map(|(path, _)| format!("ignored invalid `{path}`"))
         .collect()
 }
 
@@ -928,11 +1087,18 @@ mod tests {
         m.thegamesdb_key = Some("pw-12345".into());
         let secrets = m.secrets();
         assert_eq!(redact("GET x?client_secret=s3cr3t-value&p=pw-12345", &secrets), "GET x?client_secret=***&p=***");
-        // Round trip: empty lists aren't written, the rest is.
+        // Round trip: empty lists aren't written, nor the keys (secrets.rs keeps them); the
+        // rest is.
         let text = toml::to_string_pretty(&Config { metadata: m.clone(), ..Default::default() }).unwrap();
-        assert!(!text.contains("source_order"));
+        assert!(!text.contains("source_order") && !text.contains("s3cr3t") && !text.contains("cid"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.metadata, m);
+        let keys =
+            |m: &MetadataConfig| (m.igdb_client_id.clone(), m.igdb_client_secret.clone(), m.thegamesdb_key.clone());
+        assert_eq!(keys(&back.metadata), (None, None, None));
+        assert_eq!(
+            MetadataConfig { igdb_client_id: None, igdb_client_secret: None, thegamesdb_key: None, ..m },
+            back.metadata
+        );
     }
 
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
@@ -1309,23 +1475,23 @@ gs_sharpness = 5
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "start_mode = \"controller\"\n[desktop\nview = ").unwrap();
-        let c = Config::load(&path);
+        let c = Config::load_file(&path);
         assert_eq!(c, Config::default());
         let bak = dir.path().join("config.toml.bak");
         assert!(std::fs::read_to_string(&bak).unwrap().contains("[desktop"));
         c.save(&path).unwrap();
         assert!(!dir.path().join("config.toml.tmp").exists());
-        assert_eq!(Config::load(&path), c);
+        assert_eq!(Config::load_file(&path), c);
         // A valid file is never backed up.
         std::fs::remove_file(&bak).unwrap();
-        let _ = Config::load(&path);
+        let _ = Config::load_file(&path);
         assert!(!bak.exists());
         // Missing file: defaults, no backup; a first start has nothing from before to check,
         // and shows the welcome step.
         let mut first = Config::default();
         first.emulation.emulator_dirs_checked = true;
         first.welcome_pending = true;
-        assert_eq!(Config::load(&dir.path().join("nope.toml")), first);
+        assert_eq!(Config::load_file(&dir.path().join("nope.toml")), first);
         // Configs from before don't have the flags: they get the one-time check, never the step.
         let old = Config::parse_lenient("[emulation]\nauto_emulators = false\n").0;
         assert!(!old.emulation.emulator_dirs_checked && !old.welcome_pending);
@@ -1335,14 +1501,14 @@ gs_sharpness = 5
     fn welcome_flag_is_saved_only_while_pending() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let mut c = Config::load(&path);
+        let mut c = Config::load_file(&path);
         c.save(&path).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("welcome_pending = true"));
-        assert!(Config::load(&path).welcome_pending, "unanswered: shown again next start");
+        assert!(Config::load_file(&path).welcome_pending, "unanswered: shown again next start");
         c.welcome_pending = false;
         c.save(&path).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("welcome_pending"));
-        assert!(!Config::load(&path).welcome_pending);
+        assert!(!Config::load_file(&path).welcome_pending);
     }
 
     #[test]

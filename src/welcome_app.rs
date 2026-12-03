@@ -111,7 +111,7 @@ mod tests {
     /// Lookups the answer queues get "not found" (nothing goes online).
     fn start(root: &std::path::Path) -> AppState {
         let mut st = AppState::for_test(root);
-        st.config = Config::load(&st.paths.config_file());
+        st.config = Config::load(&st.paths);
         st.metadata = crate::metadata::MetadataFetcher::offline(st.ctx(), st.paths.art_dir(), &st.config.metadata);
         let had_games = !st.library.games.is_empty();
         st.init_welcome(had_games);
@@ -168,7 +168,7 @@ mod tests {
         assert!(!st.welcome.open);
         assert_eq!(st.config.metadata.steamgriddb_key, None);
         assert!(st.toasts.iter().any(|t| t.text.contains(super::KEY_LATER)));
-        let saved = Config::load(&st.paths.config_file());
+        let saved = Config::load(&st.paths);
         assert!(!saved.welcome_pending && saved.metadata.steamgriddb_key.is_none());
     }
 
@@ -201,11 +201,17 @@ mod tests {
     fn continue_saves_the_key() {
         let tmp = tempfile::tempdir().unwrap();
         let mut st = start(tmp.path());
+        // The keys file stands in for the keyring.
+        st.start_secrets(None, false);
+        assert!(st.poll_until(std::time::Duration::from_secs(20), |st| st.secrets.ready));
         st.welcome.key = "  0123abcd  ".into();
         st.finish_welcome(true);
         assert_eq!(st.config.metadata.steamgriddb_key.as_deref(), Some("0123abcd"));
-        let saved = Config::load(&st.paths.config_file());
-        assert_eq!(saved.metadata.steamgriddb_key.as_deref(), Some("0123abcd"));
+        let keys = st.paths.config_dir.join("secrets.toml");
+        let stored = |_: &crate::app::AppState| std::fs::read_to_string(&keys).is_ok_and(|t| t.contains("0123abcd"));
+        assert!(st.poll_until(std::time::Duration::from_secs(20), stored), "kept with the other keys");
+        let saved = Config::load(&st.paths);
+        assert_eq!(saved.metadata.steamgriddb_key, None, "never in config.toml");
         assert!(!saved.welcome_pending);
     }
 }

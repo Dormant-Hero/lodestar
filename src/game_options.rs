@@ -246,11 +246,10 @@ impl GameOptions {
 /// its own and dropping only the invalid ones (an unknown enum variant from a newer build, a
 /// hand-edited `300` in a `u8` …). Map-valued fields (`gs_more`, `layers`) are filtered per
 /// entry and list fields (`UserEdits::actions`) per item, so one bad flag or action drops only
-/// itself. Returns the value and what was dropped, as
-/// `path = value` strings (`path` is `prefix` + the dotted key). A `value` that isn't an object
-/// at all gives `T::default()` and one entry. `T` must ignore unknown fields (no
+/// itself. Returns the value and what was dropped, as (path, value) (`path` is `prefix` + the
+/// dotted key). A `value` that isn't an object at all gives `T::default()` and one entry. `T` must ignore unknown fields (no
 /// `deny_unknown_fields`) and default missing ones (`#[serde(default)]`).
-pub fn lenient_from_value<T>(value: serde_json::Value, prefix: &str) -> (T, Vec<String>)
+pub fn lenient_from_value<T>(value: serde_json::Value, prefix: &str) -> (T, Vec<(String, serde_json::Value)>)
 where
     T: serde::de::DeserializeOwned + Default,
 {
@@ -260,7 +259,7 @@ where
     }
     let key = |k: &str| if prefix.is_empty() { k.to_string() } else { format!("{prefix}.{k}") };
     let Value::Object(fields) = value else {
-        return (T::default(), vec![format!("{prefix} = {value} (not a table)")]);
+        return (T::default(), vec![(format!("{prefix} (not a table)"), value)]);
     };
     let parses =
         |k: &str, v: &Value| T::deserialize(&Value::Object(Map::from_iter([(k.to_string(), v.clone())]))).is_ok();
@@ -279,7 +278,7 @@ where
                 .partition(|(ek, ev)| parses(&k, &Value::Object(Map::from_iter([(ek.clone(), ev.clone())]))));
             let ok = Value::Object(ok);
             if !bad.is_empty() && ok.as_object().is_some_and(|m| !m.is_empty()) && parses(&k, &ok) {
-                dropped.extend(bad.iter().map(|(ek, ev)| format!("{}.{ek} = {ev}", key(&k))));
+                dropped.extend(bad.into_iter().map(|(ek, ev)| (format!("{}.{ek}", key(&k)), ev)));
                 good.insert(k, ok);
                 continue;
             }
@@ -290,15 +289,21 @@ where
             let bad: Vec<(usize, &Value)> = items.iter().enumerate().filter(|(i, _)| !valid[*i]).collect();
             let ok = Value::Array(items.iter().zip(&valid).filter(|(_, v)| **v).map(|(it, _)| it.clone()).collect());
             if !bad.is_empty() && ok.as_array().is_some_and(|a| !a.is_empty()) && parses(&k, &ok) {
-                dropped.extend(bad.iter().map(|(i, it)| format!("{}[{i}] = {it}", key(&k))));
+                dropped.extend(bad.into_iter().map(|(i, it)| (format!("{}[{i}]", key(&k)), it.clone())));
                 good.insert(k, ok);
                 continue;
             }
         }
-        dropped.push(format!("{} = {v}", key(&k)));
+        dropped.push((key(&k), v));
     }
     let t = T::deserialize(&Value::Object(good)).unwrap_or_default();
     (t, dropped)
+}
+
+/// The paths of the options [`lenient_from_value`] dropped, for the log: never their values, as a
+/// free-form one (a flag of `gs_more`, say) may hold a token.
+pub fn paths(dropped: &[(String, serde_json::Value)]) -> String {
+    dropped.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// `#[serde(deserialize_with)]` for a [`GameOptions`] field (`UserEdits::game_options`,
@@ -308,7 +313,7 @@ pub fn deserialize_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Gam
     let v = serde_json::Value::deserialize(d)?;
     let (opts, dropped) = lenient_from_value(v, "game_options");
     if !dropped.is_empty() {
-        log::warn!("game options: ignored invalid {}", dropped.join(", "));
+        log::warn!("game options: ignored invalid {}", paths(&dropped));
     }
     Ok(opts)
 }
@@ -323,7 +328,7 @@ pub fn deserialize_lenient_map<'de, D: serde::Deserializer<'de>>(
         .map(|(k, v)| {
             let (opts, dropped) = lenient_from_value(v, &k);
             if !dropped.is_empty() {
-                log::warn!("game options for {k}: ignored invalid {}", dropped.join(", "));
+                log::warn!("game options for {k}: ignored invalid {}", paths(&dropped));
             }
             (k, opts)
         })

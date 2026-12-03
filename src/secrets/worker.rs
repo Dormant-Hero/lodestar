@@ -1,0 +1,487 @@
+//! The secrets thread (`Keeper`): finds the store, reads it, moves keys into it and keeps it in
+//! step with the settings.
+//!
+//! Keys go to the desktop's keyring when there is one Lodestar can use, and to the private keys
+//! file when the desktop has none. When it has one that can't be used now (the user left it
+//! locked, it doesn't answer, or it was never set up), they go to the keys file too, for now:
+//! the next start, or Settings' button, moves them into the keyring. So a key always has
+//! somewhere to go, and nothing asks the user anything at start except to unlock a keyring
+//! that holds Lodestar's keys (or should take some).
+
+use super::file::KeysFile;
+use super::service::{self, Answer, Bus, Keyring, Removed};
+use super::{Fallback, Job, Place, Report, Start, is_ours, label, said};
+use crossbeam_channel::{Receiver, Sender};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Worker {
+    bus: Option<Bus>,
+    application: String,
+    /// The desktop's keyring, when the bus has one (whether or not it can be used now).
+    keyring: Option<Keyring>,
+    /// Why the keyring isn't used now (None: it is, when there is one).
+    fallback: Option<Fallback>,
+    file: KeysFile,
+    /// What the store holds, once read: the keyring's keys and those the keys file still has.
+    values: Option<BTreeMap<String, String>>,
+    /// Lodestar's names in the keyring (None until it was read).
+    in_keyring: Option<BTreeSet<String>>,
+    /// Secrets config.toml still holds that aren't in the store yet.
+    to_move: BTreeMap<String, String>,
+    /// The names config.toml says the keyring holds.
+    recorded: BTreeSet<String>,
+    /// Keys the user cleared while a copy of them stayed in the keyring (in a collection left
+    /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
+    /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
+    cleared: BTreeSet<String>,
+    /// The fallback the last report went out with.
+    said: Cell<Option<Fallback>>,
+    /// The last trouble with the keys file that was logged (each said once).
+    file_trouble: RefCell<Option<String>>,
+    reports: Sender<Report>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &Sender<Report>) {
+    let mut w = Worker {
+        file,
+        bus: start.bus,
+        application: start.application,
+        keyring: None,
+        fallback: None,
+        values: None,
+        in_keyring: None,
+        to_move: start.from_config,
+        recorded: start.recorded,
+        cleared: start.cleared,
+        said: Cell::new(None),
+        file_trouble: RefCell::new(None),
+        reports: reports.clone(),
+        wake: start.wake,
+    };
+    w.find_keyring();
+    w.load();
+    for job in jobs {
+        match job {
+            Job::Sync(wanted) => w.sync(wanted),
+            Job::UseKeyring => w.use_keyring(),
+        }
+    }
+}
+
+impl Worker {
+    /// Look for the desktop's keyring on the bus.
+    fn find_keyring(&mut self) {
+        self.keyring = None;
+        self.fallback = None;
+        let Some(bus) = &self.bus else { return };
+        match service::connect(bus) {
+            // No bus at all, or nothing on it keeps secrets: the keys file.
+            Err(e) => log::info!("no session bus for a keyring ({e:#}); keys go to {}", self.file.path.display()),
+            Ok(None) => {}
+            Ok(Some(conn)) => match Keyring::open(conn, &self.application) {
+                Ok(k) => {
+                    // Setting one up asks the user: only when they ask for it (Settings).
+                    if !k.is_set_up() {
+                        self.fallback = Some(Fallback::NotSetUp);
+                    }
+                    self.keyring = Some(k);
+                }
+                Err(e) => self.fallback = Some(failed("opening it", &e)),
+            },
+        }
+    }
+
+    /// The keyring, when keys go there now.
+    fn keyring(&self) -> Option<&Keyring> {
+        self.keyring.as_ref().filter(|_| self.fallback.is_none())
+    }
+
+    fn place(&self) -> Place {
+        let path = self.file.path.clone();
+        match (&self.keyring, self.fallback) {
+            (_, Some(why)) => Place::FileForNow { path, why },
+            (Some(k), None) => Place::Keyring(k.provider.clone()),
+            (None, None) => Place::File(path),
+        }
+    }
+
+    fn send(&self, mut r: Report) {
+        r.place = Some(self.place());
+        if self.keyring().is_some() {
+            r.in_keyring.clone_from(&self.in_keyring);
+        }
+        r.cleared = Some(self.cleared.clone());
+        // A keyring that stopped answering is said once (leaving it locked was the user's own
+        // answer).
+        if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
+            r.notice = Some(NOT_ANSWERING.into());
+        }
+        self.said.set(self.fallback);
+        let _ = self.reports.send(r);
+        (self.wake)();
+    }
+
+    /// Settings' button: try the keyring again (unlocking it, setting it up, or looking for it
+    /// again after it didn't answer), and move the keys kept in the file meanwhile into it.
+    fn use_keyring(&mut self) {
+        if self.keyring.is_none() {
+            self.find_keyring();
+        } else if self.fallback == Some(Fallback::NotSetUp) {
+            self.set_up();
+        } else {
+            self.fallback = None;
+        }
+        // Asked for: a keyring that still doesn't answer is said again.
+        self.said.set(None);
+        self.load();
+    }
+
+    /// Set up a keyring that has no default collection yet (the desktop asks the user).
+    fn set_up(&mut self) {
+        self.send(Report { waiting: true, ..Default::default() });
+        let Some(k) = self.keyring.as_mut() else { return };
+        match k.set_up() {
+            Ok(Answer::Done) => self.fallback = None,
+            Ok(Answer::Declined) => {}
+            Err(e) => self.fallback = Some(failed("setting it up", &e)),
+        }
+    }
+
+    /// Read the store, then move into it what the keys file (when the keyring is used) and
+    /// config.toml still hold.
+    fn load(&mut self) {
+        let mut problems = vec![];
+        let from_keyring = if self.keyring().is_some() {
+            match self.read_keyring() {
+                Ok(values) => Some(values),
+                Err(why) => {
+                    self.fallback = Some(why);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let in_file = if from_keyring.is_none() || self.file.exists() {
+            match self.file.read_all() {
+                Ok(v) => v,
+                Err(e) => {
+                    problems.push(unreadable(&e, from_keyring.is_some()));
+                    *self.file_trouble.borrow_mut() = Some(format!("{e:#}"));
+                    if from_keyring.is_none() {
+                        // Nothing written over a file the user may still mend.
+                        self.values = None;
+                        self.send(Report { problems, ..Default::default() });
+                        return;
+                    }
+                    BTreeMap::new()
+                }
+            }
+        } else {
+            BTreeMap::new()
+        };
+        let mut values = match from_keyring {
+            Some(mut values) => {
+                // Kept in the file while the keyring couldn't be used, so newer than its own.
+                for (name, v) in in_file {
+                    if self.put_in_keyring(&name, &v) {
+                        self.forget_in_file(&name);
+                    }
+                    values.insert(name, v);
+                }
+                values
+            }
+            None => in_file,
+        };
+        let mut moved = vec![];
+        for (name, v) in std::mem::take(&mut self.to_move) {
+            if values.get(&name) != Some(&v)
+                && let Err(e) = self.keep(&name, &v)
+            {
+                problems.push(stays_in_config(&name, &e));
+                self.to_move.insert(name, v);
+                continue;
+            }
+            values.insert(name.clone(), v);
+            moved.push(name);
+        }
+        // A key kept again since it was cleared is the user's newer one.
+        self.cleared.retain(|n| !values.contains_key(n));
+        self.values = Some(values.clone());
+        self.send(Report { loaded: true, holds: Some(values), moved, problems, ..Default::default() });
+    }
+
+    /// Lodestar's keys in the keyring. A locked keyring is unlocked first when there is
+    /// something of Lodestar's to read or move; one without any is left alone (saving a key
+    /// asks). Lodestar's items locked in another collection are unlocked with it.
+    fn read_keyring(&mut self) -> Result<BTreeMap<String, String>, Fallback> {
+        // The field itself (not `keyring()`), so `cleared` can change while it is borrowed.
+        let Some(k) = self.keyring.as_ref().filter(|_| self.fallback.is_none()) else { return Ok(BTreeMap::new()) };
+        let locked = |e: anyhow::Error| failed("asking whether it is locked", &e);
+        let items = k.locked_items().map_err(locked)?;
+        if !items.is_empty() || k.locked().map_err(locked)? {
+            // What config.toml remembers counts too: a locked keyring may hide its items.
+            let needed = !self.recorded.is_empty()
+                || !self.to_move.is_empty()
+                || self.file.exists()
+                || k.has_items().unwrap_or(true);
+            if !needed {
+                self.in_keyring = Some(BTreeSet::new());
+                return Ok(BTreeMap::new());
+            }
+            match self.unlock(k, items) {
+                Ok(()) => {}
+                // Only another collection stays locked: keys go to the default one all the same.
+                Err(Fallback::Locked) if !k.locked().map_err(locked)? => {
+                    log::info!("keyring: keys in a collection left locked stay there, unread")
+                }
+                Err(why) => return Err(why),
+            }
+        }
+        let mut values = k.read_all().map_err(|e| failed("reading it", &e))?;
+        forget_cleared(k, &mut self.cleared, &mut values);
+        move_to_default(k, &values);
+        self.in_keyring = Some(values.keys().cloned().collect());
+        Ok(values)
+    }
+
+    /// Ask the desktop to unlock the keyring (it shows its own password dialog). Said first, so
+    /// the app carries on while the user answers.
+    fn unlock(&self, k: &Keyring, items: Vec<zbus::zvariant::OwnedObjectPath>) -> Result<(), Fallback> {
+        self.send(Report { waiting: true, ..Default::default() });
+        match k.unlock(items) {
+            Ok(Answer::Done) => Ok(()),
+            Ok(Answer::Declined) => Err(Fallback::Locked),
+            Err(e) => Err(failed("unlocking it", &e)),
+        }
+    }
+
+    /// The keyring is ready for a change: its default collection unlocked (asking when it is
+    /// locked).
+    fn unlocked(&self, k: &Keyring) -> Result<(), Fallback> {
+        match k.locked() {
+            Ok(false) => Ok(()),
+            Ok(true) => self.unlock(k, vec![]),
+            Err(e) => Err(failed("asking whether it is locked", &e)),
+        }
+    }
+
+    /// Store `value` in the keyring when keys go there now. When it can't take it, keys go to
+    /// the file from now on (`fallback`).
+    fn put_in_keyring(&mut self, name: &str, value: &str) -> bool {
+        let Some(k) = self.keyring() else { return false };
+        let stored = self.unlocked(k).and_then(|()| match k.put(name, &label(name), value) {
+            Ok(Answer::Done) => Ok(()),
+            Ok(Answer::Declined) => Err(Fallback::Locked),
+            Err(e) => Err(failed(&format!("storing {name}"), &e)),
+        });
+        match stored {
+            Ok(()) => {
+                self.in_keyring.get_or_insert_default().insert(name.to_string());
+                true
+            }
+            Err(why) => {
+                self.fallback = Some(why);
+                false
+            }
+        }
+    }
+
+    /// Keep `value`: in the keyring when keys go there now, else in the keys file.
+    fn keep(&mut self, name: &str, value: &str) -> anyhow::Result<()> {
+        if self.put_in_keyring(name, value) {
+            self.forget_in_file(name);
+            return Ok(());
+        }
+        self.file.put(name, value)
+    }
+
+    /// A key the keyring has now leaves the keys file (which goes once it is empty). A file that
+    /// can't be read fails the same way for every key: logged once.
+    fn forget_in_file(&self, name: &str) {
+        if self.file.exists()
+            && let Err(e) = self.file.delete(name)
+        {
+            let e = format!("{e:#}");
+            if self.file_trouble.borrow().as_ref() != Some(&e) {
+                log::warn!("keys file: {e}");
+                *self.file_trouble.borrow_mut() = Some(e);
+            }
+        }
+    }
+
+    /// Remove `name` wherever it is kept. Err: the keys file still has it. Ok(Some): it is out
+    /// of use, but a copy stays in the keyring, and these words say so.
+    fn remove(&mut self, name: &str) -> Result<Option<String>, String> {
+        if self.file.exists() {
+            self.file.delete(name).map_err(|e| not_removed(name, &e))?;
+        }
+        let in_keyring = match &self.in_keyring {
+            Some(names) => names.contains(name),
+            None => self.recorded.contains(name),
+        };
+        if !in_keyring {
+            return Ok(None);
+        }
+        let removed = match self.keyring() {
+            Some(k) => self.unlocked(k).and_then(|()| match k.delete(name) {
+                Ok(Removed::All) => Ok(true),
+                Ok(Removed::CopyLeft) => Ok(false),
+                Ok(Removed::Declined) => Err(Fallback::Locked),
+                Err(e) => Err(failed(&format!("removing {name}"), &e)),
+            }),
+            None => Err(self.fallback.unwrap_or(Fallback::Failed)),
+        };
+        match removed {
+            Ok(all) => {
+                // The default collection's copy is gone.
+                if let Some(n) = &mut self.in_keyring {
+                    n.remove(name);
+                }
+                if all {
+                    return Ok(None);
+                }
+            }
+            Err(why) => self.fallback = Some(why),
+        }
+        // Never read back into use; removed at a start that can reach it.
+        self.cleared.insert(name.to_string());
+        Ok(Some(still_in_keyring(name)))
+    }
+
+    /// Store what changed in `wanted` (every secret the config holds), remove what was cleared.
+    fn sync(&mut self, wanted: BTreeMap<String, String>) {
+        let Some(mut values) = self.values.take() else {
+            // The keys file couldn't be read: nothing is written over it.
+            self.send(Report { problems: vec![super::NOT_KEPT.into()], ..Default::default() });
+            return;
+        };
+        // A key changed before it was moved: the new one goes in instead.
+        self.to_move.retain(|n, v| wanted.get(n) == Some(v));
+        let mut problems = vec![];
+        let mut moved = vec![];
+        for (name, v) in &wanted {
+            let unmoved = self.to_move.contains_key(name);
+            if values.get(name) != Some(v) {
+                if let Err(e) = self.keep(name, v) {
+                    // The same words as when the start tried, so it is said once.
+                    problems.push(if unmoved { stays_in_config(name, &e) } else { not_kept(name, &e) });
+                    continue;
+                }
+                values.insert(name.clone(), v.clone());
+            }
+            if unmoved {
+                self.to_move.remove(name);
+                moved.push(name.clone());
+            }
+        }
+        let cleared: Vec<String> = values.keys().filter(|n| is_ours(n) && !wanted.contains_key(*n)).cloned().collect();
+        for name in cleared {
+            match self.remove(&name) {
+                Ok(said) => {
+                    problems.extend(said);
+                    values.remove(&name);
+                }
+                Err(p) => problems.push(p),
+            }
+        }
+        self.cleared.retain(|n| !values.contains_key(n));
+        self.values = Some(values.clone());
+        // Each sync reports (also when all went well, which clears an earlier problem).
+        self.send(Report { holds: Some(values), moved, problems, ..Default::default() });
+    }
+}
+
+/// Keys the user cleared (`cleared`) that the keyring still had are left out of `values`, and
+/// removed where that needs no prompt. A name stays in `cleared` until no copy is left.
+fn forget_cleared(k: &Keyring, cleared: &mut BTreeSet<String>, values: &mut BTreeMap<String, String>) {
+    cleared.retain(|name| {
+        values.remove(name);
+        match k.delete_quietly(name) {
+            Ok(gone) => {
+                if gone {
+                    log::info!("keyring: removed a copy of {name}, which was cleared");
+                }
+                !gone
+            }
+            Err(e) => {
+                log::warn!("keyring: removing a cleared copy of {name}: {e:#}");
+                true
+            }
+        }
+    });
+}
+
+/// Keys found in a collection that is no longer the default move into the default one (storing
+/// there removes the other copy), so a collection that locks at each login isn't asked about at
+/// every start. When that fails the copy where it is still counts: logged only.
+fn move_to_default(k: &Keyring, values: &BTreeMap<String, String>) {
+    let names = match k.elsewhere() {
+        Ok(names) => names,
+        Err(e) => {
+            log::warn!("keyring: looking for keys in other collections: {e:#}");
+            return;
+        }
+    };
+    for name in names {
+        let Some(v) = values.get(&name) else { continue };
+        match k.put(&name, &label(&name), v) {
+            Ok(Answer::Done) => log::info!("keyring: moved {name} into the default collection"),
+            Ok(Answer::Declined) => log::info!("keyring: {name} stays in another collection"),
+            Err(e) => log::warn!("keyring: moving {name} into the default collection: {e:#}"),
+        }
+    }
+}
+
+/// The keyring failed at `what`: logged in its own words (which never hold a key), and keys go
+/// to the file for now.
+fn failed(what: &str, e: &anyhow::Error) -> Fallback {
+    log::warn!("keyring: {what}: {e:#}");
+    Fallback::Failed
+}
+
+const NOT_ANSWERING: &str = "Your desktop's keyring didn't respond, so Lodestar keeps its keys in a private file for \
+                             now. They move to the keyring on a later start";
+
+/// The keys file couldn't be read: where it went wrong (never what the file says there). Keys
+/// changed meanwhile go to the keyring when it is used (`to_keyring`); without it they can't be
+/// kept.
+fn unreadable(e: &anyhow::Error, to_keyring: bool) -> String {
+    log::warn!("reading the keys file: {e:#}");
+    if to_keyring {
+        format!(
+            "Lodestar couldn't read its keys file: {e:#}. The keys in it can't be used until it is fixed; keys you \
+             change are kept in your desktop's keyring"
+        )
+    } else {
+        format!(
+            "Lodestar couldn't read its keys file: {e:#}. Until it is fixed, keys you change are used only until \
+             Lodestar closes"
+        )
+    }
+}
+
+fn stays_in_config(name: &str, e: &anyhow::Error) -> String {
+    log::warn!("keeping {name}: {e:#}");
+    format!("Lodestar couldn't save {} in its keys file ({e:#}), so it stays in config.toml for now", said(name))
+}
+
+fn not_kept(name: &str, e: &anyhow::Error) -> String {
+    log::warn!("keeping {name}: {e:#}");
+    format!("Lodestar couldn't save {} in its keys file ({e:#}), so it is used only until Lodestar closes", said(name))
+}
+
+fn not_removed(name: &str, e: &anyhow::Error) -> String {
+    log::warn!("removing {name}: {e:#}");
+    format!("Lodestar couldn't remove {} from its keys file ({e:#})", said(name))
+}
+
+fn still_in_keyring(name: &str) -> String {
+    format!(
+        "Lodestar couldn't remove {} from your desktop's keyring, so an old copy is still there. Lodestar won't \
+         use it again, and you can remove it with the keyring's own program",
+        said(name)
+    )
+}

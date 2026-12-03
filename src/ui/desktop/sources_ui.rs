@@ -268,6 +268,25 @@ pub(crate) fn value_field(
     ch
 }
 
+/// Where the keys are kept (under the key fields in Settings), with a button when the desktop's
+/// keyring can't be used now (unlock it, or try it again).
+pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    use crate::secrets::Place;
+    let (text, button) = st.keys_place_text();
+    let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.dim)).wrap());
+    if let Some(Place::File(path) | Place::FileForNow { path, .. }) = &st.secrets.place {
+        r.on_hover_text(path.display().to_string());
+    }
+    if let Some(label) = button
+        && ui.small_button(label).clicked()
+    {
+        st.use_keyring();
+    }
+    if st.keys_lost_text().is_some() && ui.small_button("Dismiss").clicked() {
+        st.dismiss_lost_keys();
+    }
+}
+
 /// A collapsible section header: "<name>  ·  <status>".
 fn keyed_section(ui: &mut Ui, k: SourceKind, status: (&str, egui::Color32), body: impl FnOnce(&mut Ui)) {
     // Scrolled to every frame until the section has finished opening (its height grows while

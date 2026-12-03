@@ -847,7 +847,7 @@ mod tests {
         st.go_back();
         let left = update::current().to_string();
         assert_eq!(st.config.skipped_update.as_deref(), Some(left.as_str()));
-        let saved = crate::config::Config::load(&st.paths.config_file());
+        let saved = crate::config::Config::load(&st.paths);
         assert_eq!(saved.skipped_update.as_deref(), Some(left.as_str()), "kept for the next start");
         // What the version gone back to does when it checks and finds the one left.
         let found = Release { version: left, ..fake_state("99.0.0").unwrap().0 };

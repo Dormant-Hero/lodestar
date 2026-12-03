@@ -22,7 +22,7 @@ fn closing_and_tray_settings_cycle() {
     assert!(!st.config.tray_icon);
     assert_eq!(value(&st, "System tray icon"), "Off");
     // Saved.
-    let saved = crate::config::Config::load(&st.paths.config_file());
+    let saved = crate::config::Config::load(&st.paths);
     assert_eq!((saved.when_closing, saved.tray_icon), (Some(WhenClosing::TrayWhilePlaying), false));
 }
 
@@ -91,7 +91,7 @@ fn steam_settings_in_the_launchers_menu() {
     ui.menu_act(&mut st, Act::ToggleKeepSteam, 0.0);
     assert_eq!(value(&st, "Keep Steam for controllers"), "On");
     assert_eq!(value(&st, "Close Steam when the game ends"), "Off");
-    let saved = crate::config::Config::load(&st.paths.config_file());
+    let saved = crate::config::Config::load(&st.paths);
     assert!(
         !saved.launchers.hide_steam && saved.launchers.keep_steam_for_controller && !saved.launchers.close_steam_after
     );
@@ -369,7 +369,7 @@ fn button_prompts_setting_cycles_and_wins_over_detection() {
         assert_eq!(st.prompts().style, style, "manual choice wins");
         assert_eq!(value(&st, &ui), want.label());
     }
-    let saved = crate::config::Config::load(&st.paths.config_file());
+    let saved = crate::config::Config::load(&st.paths);
     assert_eq!(saved.controller.button_prompts, ButtonPrompts::Nintendo);
     // Swap moves confirm to the east button: Nintendo calls that one A.
     ui.menu_act(&mut st, Act::ToggleSwapAb, 0.0);
@@ -1282,7 +1282,7 @@ fn the_sort_is_remembered_between_launches() {
     ui.menu_act(&mut st, Act::SetSort(Some(SortBy::Playtime)), 0.0);
     ui.menu_act(&mut st, Act::SortMenu, 0.0);
     ui.menu_act(&mut st, Act::ToggleDescending, 0.0);
-    let saved = crate::config::Config::load(&st.paths.config_file());
+    let saved = crate::config::Config::load(&st.paths);
     assert_eq!((saved.controller.sort, saved.controller.sort_descending), (Some(SortBy::Playtime), true));
 
     let next = ControllerUi::new().with_saved_sort(&saved.controller);

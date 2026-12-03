@@ -36,12 +36,14 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg
 toml = "1"
 ureq = { version = "3", features = ["json"] }
 x11rb = { version = "0.13", features = ["randr"] }
+# Keys and passwords in the desktop's keyring (the Secret Service API over the session bus). The
+# tray's ksni already brings zbus in; "blocking-api" only adds its blocking wrappers.
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
 # The tray's D-Bus check (tray_tests.rs): a fake StatusNotifierWatcher on a private bus.
 tokio = { version = "1", features = ["rt", "time"] }
-zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 
 [profile.release]
 opt-level = 3

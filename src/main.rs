@@ -43,6 +43,8 @@ mod romm_app;
 mod running_app;
 mod scan;
 mod search;
+mod secrets;
+mod secrets_app;
 mod steam_names;
 mod steam_names_app;
 mod steam_owned;
@@ -75,7 +77,7 @@ fn main() {
     let paths = Paths::detect();
     paths.ensure();
     theme::identities::start(&paths);
-    let config = Config::load(&paths.config_file());
+    let config = Config::load(&paths);
     // Session-only overrides: never written back to config.toml.
     opts.windowed = windowed || opts.screenshot.is_some();
     opts.no_minimize = opts.screenshot.is_some();

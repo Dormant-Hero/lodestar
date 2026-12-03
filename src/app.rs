@@ -227,6 +227,8 @@ pub struct AppState {
     pub welcome: crate::welcome_app::WelcomeState,
     /// Starting at login (autostart_app.rs).
     pub autostart: crate::autostart_app::AutostartState,
+    /// Where keys and passwords are kept (secrets_app.rs).
+    pub secrets: crate::secrets_app::SecretsState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -597,9 +599,11 @@ impl AppState {
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
+        self.forget_typed_lost_keys();
         if let Err(e) = self.config.save(&self.paths.config_file()) {
             self.notify_error(format!("Couldn't save settings: {e:#}"));
         }
+        self.store_secrets();
     }
 
     /// The controller theme `key` with the colour scheme the user picked for it.
@@ -812,6 +816,7 @@ impl AppState {
         self.poll_emulator_dirs();
         self.poll_steam_names();
         self.poll_updates();
+        self.poll_secrets();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
@@ -1219,6 +1224,7 @@ impl AppState {
             update: Default::default(),
             welcome: Default::default(),
             autostart: crate::autostart_app::AutostartState::new(root.join("autostart"), false),
+            secrets: Default::default(),
             paths,
             config,
             db,

@@ -389,16 +389,27 @@ pub fn is_enabled(id: &str, cfg: &AddonsConfig) -> bool {
     cfg.enabled.iter().any(|e| e == id)
 }
 
-/// The add-on's settings: the user's values over the manifest defaults. Keys the manifest doesn't
+/// The add-on's settings: the user's values (secret ones too) over the manifest defaults. Keys the manifest doesn't
 /// declare are passed too (an add-on may have dropped a field; harmless).
 pub fn settings_for(m: &Manifest, cfg: &AddonsConfig) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = m.settings.iter().map(|f| (f.key.clone(), f.default.clone())).collect();
-    if let Some(user) = cfg.settings.get(&m.id) {
+    for user in [cfg.settings.get(&m.id), cfg.secrets.get(&m.id)].into_iter().flatten() {
         for (k, v) in user {
             out.insert(k.clone(), v.clone());
         }
     }
     out
+}
+
+/// Every installed add-on's secret settings, as (add-on id, setting key).
+pub fn secret_fields(infos: &[AddonInfo]) -> impl Iterator<Item = (&str, &str)> {
+    infos.iter().flat_map(|i| {
+        i.manifest
+            .settings
+            .iter()
+            .filter(|f| f.kind == SettingKind::Secret)
+            .map(|f| (i.manifest.id.as_str(), f.key.as_str()))
+    })
 }
 
 /// `"<addon id>:<game id>"` → (addon id, game id).

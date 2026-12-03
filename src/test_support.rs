@@ -119,3 +119,54 @@ pub(crate) fn run_alone(name: &str) -> Result<(), String> {
 pub(crate) fn alone(name: &str) -> bool {
     std::env::var(ALONE_VAR).is_ok_and(|v| v == name)
 }
+
+/// A `dbus-daemon` of the test's own (never the user's session bus): nothing on it is
+/// auto-started, and it stops when this is dropped. None when there is no `dbus-daemon`.
+pub(crate) struct PrivateBus {
+    pub address: String,
+    daemon: std::process::Child,
+    _dir: tempfile::TempDir,
+}
+
+impl PrivateBus {
+    pub(crate) fn start() -> Option<PrivateBus> {
+        use std::io::BufRead;
+        let daemon = crate::launch::find_in_path("dbus-daemon")?;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("bus");
+        // No service dirs: nothing on this bus is ever auto-started.
+        let conf = dir.path().join("bus.conf");
+        std::fs::write(
+            &conf,
+            format!(
+                "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n \
+                 \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
+                 <busconfig><type>session</type><listen>unix:path={}</listen>\
+                 <auth>EXTERNAL</auth>\
+                 <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                 <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",
+                sock.display()
+            ),
+        )
+        .unwrap();
+        let mut daemon = std::process::Command::new(daemon)
+            .arg(format!("--config-file={}", conf.display()))
+            .args(["--nofork", "--print-address=1"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut address = String::new();
+        std::io::BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
+        let address = address.trim().to_string();
+        assert!(address.starts_with("unix:"), "{address:?}");
+        Some(PrivateBus { address, daemon, _dir: dir })
+    }
+}
+
+impl Drop for PrivateBus {
+    fn drop(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}

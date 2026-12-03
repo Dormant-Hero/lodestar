@@ -291,7 +291,7 @@ fn colours_and_reloads_keep_a_saved_theme_that_fails_to_load() {
 
     st.reload_theme("mine");
     assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
-    let saved = crate::config::Config::load(&st.paths.config_file());
+    let saved = crate::config::Config::load(&st.paths);
     assert_eq!((saved.desktop_theme.as_str(), saved.controller.theme.as_str()), ("mine", "mine"));
 
     // Once it loads again, it is drawn again.
