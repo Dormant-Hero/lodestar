@@ -19,7 +19,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     };
     let mut set_desktop = None;
     let mut set_controller = None;
-    let mut set_scheme: Option<(bool, Option<String>)> = None;
+    let mut set_scheme: Option<(Part, Option<String>)> = None;
     egui::Grid::new("ls_theme_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Desktop theme");
         egui::ComboBox::from_id_salt("ls_desk_theme").width(260.0).selected_text(shown(Part::Desktop)).show_ui(
@@ -45,10 +45,13 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             },
         );
         ui.end_row();
-        for (controller, theme) in [(false, st.desktop_theme.clone()), (true, st.controller_theme.clone())] {
+        for (part, theme) in
+            [(Part::Desktop, st.desktop_theme.clone()), (Part::Controller, st.controller_theme.clone())]
+        {
             if theme.file.color_schemes.is_empty() {
                 continue;
             }
+            let controller = part == Part::Controller;
             ui.label(if controller { "Controller colours" } else { "Desktop colours" });
             let cur = if controller {
                 st.config.controller.color_scheme.clone()
@@ -68,23 +71,15 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
                     opts.extend(theme.file.color_schemes.keys().cloned().map(Some));
                     for o in opts {
                         if ui.selectable_label(o == cur, label(&o)).clicked() {
-                            set_scheme = Some((controller, o));
+                            set_scheme = Some((part, o));
                         }
                     }
                 });
             ui.end_row();
         }
     });
-    if let Some((controller, s)) = set_scheme {
-        if controller {
-            st.config.controller.color_scheme = s;
-            let k = st.theme_key(Part::Controller).to_string();
-            st.set_controller_theme(&k);
-        } else {
-            st.config.desktop_color_scheme = s;
-            let k = st.theme_key(Part::Desktop).to_string();
-            st.set_desktop_theme(&k);
-        }
+    if let Some((part, s)) = set_scheme {
+        st.set_color_scheme(part, s);
     }
     if let Some(k) = set_desktop {
         st.set_desktop_theme(&k);

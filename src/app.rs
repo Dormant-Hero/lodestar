@@ -643,20 +643,54 @@ impl AppState {
         }
     }
 
+    /// Pick colour scheme `scheme` (None: the theme's own) for `part`'s mode and show it.
+    pub fn set_color_scheme(&mut self, part: Part, scheme: Option<String>) {
+        match part {
+            Part::Desktop => self.config.desktop_color_scheme = scheme,
+            Part::Controller => self.config.controller.color_scheme = scheme,
+        }
+        self.reshow_theme(part);
+    }
+
+    /// Load the theme `part`'s mode is set to again, with its colour scheme (the scheme or the
+    /// theme's files changed). While that theme can't be loaded, Lodestar's own theme is drawn
+    /// in its place, as at start, and the choice stays saved: a change to something else never
+    /// swaps a broken theme for Lodestar.
+    pub fn reshow_theme(&mut self, part: Part) {
+        let (saved, scheme) = match part {
+            Part::Desktop => (&self.config.desktop_theme, self.config.desktop_color_scheme.as_deref()),
+            Part::Controller => (&self.config.controller.theme, self.config.controller.color_scheme.as_deref()),
+        };
+        let (theme, problem) = self.themes.load_with_scheme(saved, scheme);
+        match problem {
+            None => self.show_theme(part, theme),
+            Some(p) => {
+                self.notify_error(p);
+                self.draw_theme(part, theme);
+                self.save_config();
+            }
+        }
+    }
+
     /// Show `theme` in `part`'s mode and save it as that mode's choice.
     fn show_theme(&mut self, part: Part, theme: Arc<Theme>) {
         match part {
+            Part::Desktop => self.config.desktop_theme = theme.key.clone(),
+            Part::Controller => self.config.controller.theme = theme.key.clone(),
+        }
+        self.draw_theme(part, theme);
+        self.save_config();
+    }
+
+    /// Draw `part`'s mode with `theme`, leaving the saved choice as it is.
+    fn draw_theme(&mut self, part: Part, theme: Arc<Theme>) {
+        match part {
             Part::Desktop => {
-                self.config.desktop_theme = theme.key.clone();
                 self.desktop_theme = theme;
                 self.style_generation += 1;
             }
-            Part::Controller => {
-                self.config.controller.theme = theme.key.clone();
-                self.controller_theme = theme;
-            }
+            Part::Controller => self.controller_theme = theme,
         }
-        self.save_config();
     }
 
     /// The key of the theme `part`'s mode shows, as the theme list knows it (the pickers mark
@@ -698,13 +732,13 @@ impl AppState {
     }
 
     /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
-    /// loads it again, so the change shows at once.
+    /// loads it again, so the change shows at once. When it no longer loads, the mode stays
+    /// set to it (`reshow_theme`).
     pub fn reload_theme(&mut self, key: &str) {
-        if self.set_to(Part::Desktop) == Some(key) {
-            self.set_desktop_theme(key);
-        }
-        if self.set_to(Part::Controller) == Some(key) {
-            self.set_controller_theme(key);
+        for part in [Part::Desktop, Part::Controller] {
+            if self.set_to(part) == Some(key) {
+                self.reshow_theme(part);
+            }
         }
     }
 

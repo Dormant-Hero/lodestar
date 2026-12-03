@@ -267,6 +267,39 @@ fn a_saved_theme_that_fails_to_load_shows_the_theme_drawn_instead() {
     assert_eq!(st.config.desktop_theme, "Lodestar");
 }
 
+/// While the saved theme fails to load, picking colours for its mode or rebuilding its files
+/// keeps it as the choice, with Lodestar drawn in its place, as at start.
+#[test]
+fn colours_and_reloads_keep_a_saved_theme_that_fails_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let theme = st.themes.themes_dir().join("mine");
+    crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+    st.themes.refresh();
+    std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+    st.config.desktop_theme = "mine".into();
+    st.config.controller.theme = "mine".into();
+    st.desktop_theme = st.themes.load("mine");
+    st.controller_theme = st.themes.load("mine");
+
+    st.set_color_scheme(Part::Desktop, Some("dark".into()));
+    st.set_color_scheme(Part::Controller, None);
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+    assert_eq!(st.config.desktop_color_scheme.as_deref(), Some("dark"));
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("Lodestar", "Lodestar"));
+    assert!(st.toasts.iter().any(|t| t.text.contains("couldn't be loaded")), "the player is told why");
+
+    st.reload_theme("mine");
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+    let saved = crate::config::Config::load(&st.paths.config_file());
+    assert_eq!((saved.desktop_theme.as_str(), saved.controller.theme.as_str()), ("mine", "mine"));
+
+    // Once it loads again, it is drawn again.
+    std::fs::write(theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n").unwrap();
+    st.reload_theme("mine");
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+}
+
 /// A theme that goes is left first by each mode set to it, also under another spelling.
 #[test]
 fn a_theme_saved_in_other_case_is_left_before_it_goes() {

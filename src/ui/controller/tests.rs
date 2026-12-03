@@ -943,6 +943,34 @@ fn controller_theme_list_knows_a_choice_saved_in_other_case() {
     assert_eq!(current, ["Meridian"]);
 }
 
+/// A controller theme whose files are broken ("mine"), saved as controller mode's choice and
+/// drawn as Lodestar, as at start.
+fn with_a_broken_controller_theme(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    let theme = st.themes.themes_dir().join("mine");
+    crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+    st.themes.refresh();
+    std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+    st.config.controller.theme = "mine".into();
+    st.controller_theme = st.themes.load("mine");
+    assert_eq!(st.controller_theme.key, "Lodestar");
+    st
+}
+
+/// Picking theme colours in controller mode while its saved theme fails to load keeps that
+/// theme as the choice.
+#[test]
+fn theme_colours_keep_a_saved_theme_that_fails_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = with_a_broken_controller_theme(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SchemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetScheme(Some("dark".into())), 0.0);
+    assert_eq!(st.config.controller.theme, "mine");
+    assert_eq!(st.config.controller.color_scheme.as_deref(), Some("dark"));
+    assert_eq!(st.controller_theme.key, "Lodestar", "drawn in its place");
+}
+
 /// The theme menu opens on the theme set, also when it was saved in other case.
 #[test]
 fn the_theme_menu_opens_on_a_choice_saved_in_other_case() {
