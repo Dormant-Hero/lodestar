@@ -234,12 +234,11 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
     g.install_dir = Some(inst.dir.clone());
     g.installed = true;
     g.platform = platform(&inst.platform);
-    g.size_bytes = super::heroic::read_json_opt(
-        &dir.join("cache/manifest-summaries").join(format!("{}.json", inst.installation_id)),
-    )
-    .and_then(|v| v.get("installSize")?.as_u64())
-    .filter(|&n| n > 0)
-    .filter(|_| safe_id(&inst.installation_id));
+    g.size_bytes = Some(&inst.installation_id)
+        .filter(|id| safe_id(id))
+        .and_then(|id| super::heroic::read_json_opt(&dir.join("cache/manifest-summaries").join(format!("{id}.json"))))
+        .and_then(|v| v.get("installSize")?.as_u64())
+        .filter(|&n| n > 0);
     if let Some(item) = item {
         let dev = s(item, "developer");
         if !dev.is_empty() {

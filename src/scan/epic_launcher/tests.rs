@@ -63,10 +63,12 @@ fn the_last_line_of_an_install_decides() {
         "not json".to_string(),
         line("F", true, "relative/path", "f1"),
         line("G", true, "/g/g", "../evil"),
+        // An odd install id still lists the game (its size file isn't looked up).
+        line("../../x", true, "/g/h", "h1"),
     ]
     .join("\n");
     let ids: Vec<String> = parse_installations(&text).into_iter().map(|i| i.artifact_id).collect();
-    assert_eq!(ids, ["a1"]);
+    assert_eq!(ids, ["a1", "h1"]);
     let a = &parse_installations(&text)[0];
     assert_eq!((a.dir.as_path(), a.executable.as_deref()), (Path::new("/g/a"), Some("Game.exe")));
     assert!(parse_installations(r#"{"version":1,"writtenAt":"2026-12-03T14:36:49Z","entries":0}"#).is_empty());
