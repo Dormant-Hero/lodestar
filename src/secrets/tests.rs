@@ -1225,6 +1225,26 @@ fn what_mentions_a_key() {
     assert_eq!(mentions("x = = 1\n[addons.settings.foo]\nkeys_cleared = \"x\"", &names).names, names.into());
 }
 
+/// An add-on's secret setting that its manifest names in capitals (`PIN`) counts in any case:
+/// a broken config.toml naming it keeps no copy, and Settings asks for it by its own name.
+#[test]
+fn an_addons_key_named_in_capitals_counts_in_any_case() {
+    let names = ["addon/caps/PIN".to_string()];
+    for text in ["x = = 1\npin = 1", "PIN = 1", "[addons.settings.caps]\nPin = 1"] {
+        assert_eq!(mentions(text, &names), Mentions { names: names.clone().into(), any: true }, "{text}");
+    }
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), &[("caps", "PIN")]);
+    let value = format!("{NEVER_LOGGED}-caps");
+    let text = format!("ui_scale = = 2\n[addons.settings.caps]\npin = \"{value}\"\n");
+    assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
+    let c = Config::load_with(&config_dir.join("config.toml"), Some(&addons));
+    assert_eq!(c.keys_lost.names, names.into());
+}
+
 /// config.toml as Lodestar writes it, with every list of key names it keeps, mentions no key:
 /// when a broken line makes it a file that can't be read, its copy is kept.
 #[test]
