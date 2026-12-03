@@ -821,7 +821,7 @@ impl Config {
     /// keys the store has keep working, and Settings asks for the ones it named. When it mentions
     /// any, it isn't copied either (see [`Config::load_with`]). A game option that can't be read
     /// drops only itself (the file is read as settings): the keys are taken as from any file, and
-    /// the copy is kept without them.
+    /// the copy is kept without them, unless it still mentions a key elsewhere.
     pub fn load(paths: &Paths) -> Config {
         Config::load_with(&paths.config_file(), Some(&paths.data_dir.join("addons")))
     }
@@ -861,30 +861,31 @@ impl Config {
             m
         });
         let names = crate::secrets::names(addons.as_ref().map_or(&[], |m| m.list()));
-        let keep_copy = |problems: &str, copy: &str| {
+        // Read as settings: only game options were dropped, each by itself. Its keys are taken
+        // as from any config.toml, so the copy that keeps those options is written without them.
+        let read = toml::from_str::<Config>(&text).is_ok();
+        let without = read.then(|| crate::secrets::without_keys(&text, &names)).flatten();
+        let copy = without.as_deref().unwrap_or(&text);
+        if !read {
+            crate::secrets::forget_all(&mut cfg, &names);
+        }
+        // A copy would keep in plain text any key it mentions, wherever it is in it.
+        let said = crate::secrets::mentions(copy, &names);
+        if !said.any {
             let bak = path.with_extension("toml.bak");
-            log::warn!("config {}: {problems}; kept the rest, original saved as {}", path.display(), bak.display());
+            let what = if without.is_some() { "a copy without its keys" } else { "original" };
+            log::warn!("config {}: {problems}; kept the rest, {what} saved as {}", path.display(), bak.display());
             if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, copy.as_bytes()) {
                 log::warn!("could not back up {}: {e}", path.display());
             }
-        };
-        if toml::from_str::<Config>(&text).is_ok() {
-            // Read as settings: only game options were dropped, each by itself. Its keys are
-            // taken as from any config.toml; the copy keeps those options, without the keys.
-            keep_copy(&problems, &crate::secrets::without_keys(&text, &names).unwrap_or(text));
             return cfg;
         }
-        crate::secrets::forget_all(&mut cfg, &names);
-        let said = crate::secrets::mentions(&text, &names);
-        if said.any {
-            // A copy would keep the keys in plain text, wherever they are in it.
-            let lost: Vec<String> = said.names.iter().cloned().collect();
-            log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&lost));
-            cfg.keys_lost.no_copy = true;
-            cfg.keys_lost.names.extend(said.names);
-            return cfg;
-        }
-        keep_copy(&problems, &text);
+        // Keys taken from it (read as settings) aren't asked for again.
+        let taken = crate::secrets::in_config(&cfg);
+        let lost: Vec<String> = said.names.into_iter().filter(|n| !taken.contains_key(n)).collect();
+        log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&lost));
+        cfg.keys_lost.no_copy = true;
+        cfg.keys_lost.names.extend(lost);
         cfg
     }
 

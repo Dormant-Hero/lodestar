@@ -158,6 +158,7 @@ fn a_config_with_a_setting_that_cant_be_read_gives_no_key_and_no_copy() {
 /// from any config.toml (none is asked for), and its copy keeps the option without the keys.
 #[test]
 fn a_config_with_a_game_option_that_cant_be_read_keeps_its_keys() {
+    secrets_log();
     let tmp = tempfile::tempdir().unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
     install_addon(&mut st, "foo", "api_key");
@@ -175,6 +176,10 @@ fn a_config_with_a_game_option_that_cant_be_read_keeps_its_keys() {
     let copy = std::fs::read_to_string(&bak).unwrap();
     assert!(!copy.contains("TESTKEY") && copy.contains("gs_sharpness = 300") && copy.contains("region"), "{copy}");
     assert_eq!(mode(&bak), 0o600);
+    // The log says it isn't the file as it was.
+    let lines = secrets_log().lock().clone();
+    let said = format!("kept the rest, a copy without its keys saved as {}", bak.display());
+    assert!(lines.iter().any(|l| l.ends_with(&said)), "{lines:?}");
     // The keys move as from any config.toml: the add-on's too.
     st.start_secrets(None, false);
     assert!(
@@ -185,6 +190,60 @@ fn a_config_with_a_game_option_that_cant_be_read_keeps_its_keys() {
     assert_eq!(st.keys_lost_text(), None);
     for f in [&file, &bak] {
         assert!(!std::fs::read_to_string(f).unwrap().contains("TESTKEY"), "{}", f.display());
+    }
+}
+
+/// A config.toml whose only problem is a game option, with a key Lodestar doesn't read at its
+/// place (a misspelt section, another case, a name of its own, an add-on that isn't installed):
+/// the keys at their places are taken as before, but as the text still mentions a key, no copy
+/// is kept. Settings names the keys it named that weren't taken; the log never has a value.
+#[test]
+fn a_config_with_a_game_option_and_a_key_elsewhere_keeps_no_copy() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), &[("bar", "pin")]);
+    let path = config_dir.join("config.toml");
+    let bak = config_dir.join("config.toml.bak");
+    let option = "[game_options]\ngs_sharpness = \"x\"\n";
+    let taken = "[romm]\nurl = \"http://r\"\ntoken = \"TESTKEY-taken\"\n";
+    // The key elsewhere, the names Settings asks for, and whether config.toml keeps it after a
+    // save (an add-on setting Lodestar doesn't know as secret stays an ordinary setting).
+    let cases: &[(&str, &[&str], bool)] = &[
+        ("[achievement]\nsteam_web_api_key = \"@\"\n", &["steam-web-api-key"], false),
+        ("[Romm]\npassword = \"@\"\n", &["romm-password"], false),
+        ("[metadata]\nsteamgriddb_api_key = \"@\"\n", &[], false),
+        ("[desktop]\napiToken = \"@\"\n", &[], false),
+        ("[game_options_by_source.steam]\nkey = \"@\"\n", &[], false),
+        ("ra_api_key = \"@\"\n", &["retroachievements-api-key"], false),
+        ("steam_web_api_key = \"@\"\n", &["steam-web-api-key"], false),
+        ("[addons.settings.gone]\napi_key = \"@\"\n", &[], true),
+        ("[addons.settings.bar]\nPIN = \"@\"\n", &["addon/bar/pin"], true),
+    ];
+    for (n, (elsewhere, names, stays)) in cases.iter().enumerate() {
+        let value = format!("{NEVER_LOGGED}-gameopt{n}");
+        let elsewhere = elsewhere.replace('@', &value);
+        // A setting outside any table goes first.
+        let text = match elsewhere.starts_with('[') {
+            true => format!("{option}{taken}{elsewhere}"),
+            false => format!("{elsewhere}{option}{taken}"),
+        };
+        let _ = std::fs::remove_file(&bak);
+        std::fs::write(&path, &text).unwrap();
+        let seen = secrets_log().lock().len();
+        assert!(toml::from_str::<Config>(&text).is_ok() && !Config::parse_lenient(&text).1.is_empty(), "{text}");
+        let c = Config::load_with(&path, Some(&addons));
+        assert_eq!(c.romm.token.as_deref(), Some("TESTKEY-taken"), "{text}");
+        assert!(!bak.exists(), "a copy was kept of:\n{text}");
+        let names = names.iter().map(|n| n.to_string()).collect();
+        assert_eq!(c.keys_lost, KeysLost { no_copy: true, names }, "{text}");
+        c.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved.contains(&value), *stays, "{text}\n---\n{saved}");
+        let lines = secrets_log().lock();
+        assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{text}");
+        assert!(lines[seen..].iter().any(|l| l.contains("didn't keep a copy")), "{text}");
     }
 }
 
@@ -1926,4 +1985,108 @@ fn no_damaged_config_keeps_a_key() {
     }
     // Both kinds come up often enough to count.
     assert!(unreadable > 500 && readable > 500, "{unreadable} unreadable, {readable} readable");
+}
+
+/// Where [`stale_option_config`] plants a key Lodestar doesn't read, by table ("" outside any):
+/// misspelt or capitalised sections, names of their own, a game option's table, an add-on that
+/// isn't installed, an installed add-on's secret in another case.
+const ELSEWHERE: &[(&str, &[&str])] = &[
+    ("", &["steam_web_api_key", "password", "apiToken", "auth"]),
+    ("achievement", &["steam_web_api_key", "ra_api_key"]),
+    ("Romm", &["password", "token"]),
+    ("ROMM", &["username"]),
+    ("romm", &["api_password", "Password", "credentials"]),
+    ("metadata", &["steamgriddb_api_key", "igdb_secret", "passwd"]),
+    ("desktop", &["Secret", "token"]),
+    ("game_options_by_source.steam", &["key", "password"]),
+    ("addons.settings.gone", &["api_key", "pin"]),
+    ("addons.settings.foo", &["API_KEY", "token"]),
+    ("addons.settings.bar", &["PIN"]),
+];
+
+/// Game options this version can't read: each drops only itself.
+const STALE_OPTIONS: &[(&str, &str)] = &[
+    ("game_options", "gs_sharpness = \"x\""),
+    ("game_options", "gs_sharpness = 300"),
+    ("game_options_by_source.steam", "mangohud = 5"),
+    ("game_options_by_source.heroic", "gs_sharpness = \"sharp\""),
+];
+
+/// A config.toml an older Lodestar wrote (some of [`WRITTEN`], keys set to `value`) with a game
+/// option this version can't read, and maybe (`elsewhere`) `value` under a name Lodestar
+/// doesn't read as a key ([`ELSEWHERE`]). Valid TOML that reads as settings.
+fn stale_option_config(r: &mut Rng, value: &str, elsewhere: bool) -> String {
+    let mut tables: Vec<(String, Vec<String>)> = vec![];
+    let mut put = |table: &str, line: String| match tables.iter_mut().find(|(t, _)| t == table) {
+        Some((_, lines)) => lines.push(line),
+        None => tables.push((table.to_string(), vec![line])),
+    };
+    for (table, settings) in WRITTEN {
+        for (name, v) in settings.iter().filter(|_| r.below(4) != 0) {
+            put(table, format!("{name} = {}", if *v == KEY { format!("\"{value}\"") } else { v.to_string() }));
+        }
+    }
+    let (table, option) = r.pick(STALE_OPTIONS);
+    put(table, option.to_string());
+    if elsewhere {
+        let (table, names) = r.pick(ELSEWHERE);
+        put(table, format!("{} = \"{value}\"", r.pick(names)));
+    }
+    // Settings outside any table first.
+    tables.sort_by_key(|(t, _)| !t.is_empty());
+    let mut text = String::new();
+    for (table, lines) in tables {
+        if !table.is_empty() {
+            text.push_str(&format!("[{table}]\n"));
+        }
+        for line in lines {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    text
+}
+
+/// Configs that read as settings but for a game option: the keys at their places are taken,
+/// and the copy kept for the game option never holds a key. With a key anywhere else, no copy
+/// is kept at all, and Settings says so.
+#[test]
+fn no_config_with_a_stale_game_option_keeps_a_key_in_its_copy() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), PLANTED_ADDONS);
+    let path = config_dir.join("config.toml");
+    let bak = config_dir.join("config.toml.bak");
+    let mut r = Rng(0x57a1_e0b7_10e5_0f11);
+    let (mut copied, mut not_copied) = (0, 0);
+    for n in 0..2000 {
+        let value = format!("{NEVER_LOGGED}-stale{n}");
+        let elsewhere = r.below(2) == 0;
+        let text = stale_option_config(&mut r, &value, elsewhere);
+        assert!(toml::from_str::<Config>(&text).is_ok() && !Config::parse_lenient(&text).1.is_empty(), "{text}");
+        let _ = std::fs::remove_file(&bak);
+        std::fs::write(&path, &text).unwrap();
+        let seen = secrets_log().lock().len();
+        let c = Config::load_with(&path, Some(&addons));
+        assert!(in_config(&c).values().all(|v| *v == value), "{text}");
+        match bak.exists() {
+            true => {
+                copied += 1;
+                assert!(!elsewhere, "a copy was kept of:\n{text}");
+                assert_eq!(mode(&bak), 0o600);
+                let copy = std::fs::read_to_string(&bak).unwrap();
+                assert!(!copy.contains(&value), "{text}\n---\n{copy}");
+                assert!(c.keys_lost.is_empty(), "{text}");
+            }
+            false => {
+                not_copied += 1;
+                assert!(elsewhere && c.keys_lost.no_copy, "{text}");
+            }
+        }
+        let lines = secrets_log().lock();
+        assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{text}");
+    }
+    assert!(copied > 500 && not_copied > 500, "{copied} copied, {not_copied} not");
 }
