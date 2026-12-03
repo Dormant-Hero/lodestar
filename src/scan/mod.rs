@@ -20,6 +20,7 @@ pub mod bottles;
 pub mod clients;
 pub mod desktop;
 pub mod emulation;
+pub mod epic_launcher;
 pub mod faugus;
 pub mod heroic;
 pub mod itch;
@@ -134,6 +135,7 @@ pub fn scanners() -> Vec<ScannerDef> {
     vec![
         d("steam", &[Steam], steam::scan as ScanFn),
         d("faugus", &[Faugus], faugus::scan),
+        // Heroic also reads Epic's own launcher (the same Epic game in both is one entry).
         d("heroic", &[Epic, Gog, Amazon, Heroic], heroic::scan),
         d("lutris", &[Lutris], lutris::scan),
         d("bottles", &[Bottles], bottles::scan),
