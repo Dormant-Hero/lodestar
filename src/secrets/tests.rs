@@ -220,6 +220,8 @@ fn a_config_with_a_game_option_and_a_key_elsewhere_keeps_no_copy() {
         ("steam_web_api_key = \"@\"\n", &["steam-web-api-key"], false),
         ("[addons.settings.gone]\napi_key = \"@\"\n", &[], true),
         ("[addons.settings.bar]\nPIN = \"@\"\n", &["addon/bar/pin"], true),
+        // Also at its place, where it was taken: not asked for.
+        ("[Romm]\ntoken = \"@\"\n", &[], false),
     ];
     for (n, (elsewhere, names, stays)) in cases.iter().enumerate() {
         let value = format!("{NEVER_LOGGED}-gameopt{n}");
@@ -1354,6 +1356,8 @@ fn what_mentions_a_key() {
         ("[keys_lost] # c\nnames = [\"romm-token\"]", only_words.clone()),
         ("x = 1 keys_in_keyring = [\"romm-token\"]", only_words.clone()),
         ("names = [\"romm-token\"]", only_words.clone()),
+        // An item that isn't a secret's name ends the names before it: what follows counts.
+        ("keys_in_keyring = [\"v\", \"romm-password\"]", only_words.clone()),
     ] {
         assert_eq!(named(text), want, "{text}");
     }
