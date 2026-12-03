@@ -244,7 +244,7 @@ pub struct Mentions {
 /// A secret of `names` (Lodestar's own, the add-ons' secret settings) counts when its setting's
 /// name is a word of the text, in any case (`password`, `"Password "`, `romm.password`, but not
 /// `ra_username` for RomM's `username`); a credential word counts anywhere. The lists of key
-/// names config.toml keeps ([`NAMES_ONLY`]) are left out first.
+/// names config.toml keeps ([`NAMES_ONLY`]) are left out first, only as Lodestar writes them.
 pub fn mentions(text: &str, names: &[String]) -> Mentions {
     // A character that shows as nothing may sit inside a name (`pass\u{200b}word`) or between
     // two (`x\u{200b}pin`): both readings count.
@@ -277,9 +277,8 @@ fn is_word_char(c: char) -> bool {
 
 /// `text` as plain words to search: in lower case, with escapes read (`pass\u0077ord`) and
 /// characters that show as nothing left out (`pass\u{200b}word`, also the NUL bytes of a file
-/// saved as UTF-16 or UTF-32), and without the lists of key names config.toml keeps (their
-/// settings, the secrets' names, add-on keys' names). `split`: those characters part words
-/// instead.
+/// saved as UTF-16 or UTF-32), and without the lists of key names config.toml keeps, as Lodestar
+/// writes them ([`names_only`]). `split`: those characters part words instead.
 fn plain_words(text: &str, split: bool) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut rest = text;
@@ -290,7 +289,7 @@ fn plain_words(text: &str, split: bool) -> String {
             _ => (c, c.len_utf8()),
         };
         match shows_as_nothing(c) {
-            false => plain.extend(c.to_lowercase()),
+            false => plain.push(c),
             true if split => plain.push(' '),
             true => {}
         }
@@ -299,20 +298,43 @@ fn plain_words(text: &str, split: bool) -> String {
     // Names of keys are written as words with dots and slashes: "addon/com.x/api_key".
     let is_name_char = |c: char| is_word_char(c) || c == '.' || c == '/';
     let mut out = String::with_capacity(plain.len());
-    let mut rest = plain.as_str();
-    while let Some(c) = rest.chars().next() {
+    let mut at = 0;
+    while let Some(c) = plain[at..].chars().next() {
         if !is_name_char(c) {
             out.push(c);
-            rest = &rest[c.len_utf8()..];
+            at += c.len_utf8();
             continue;
         }
-        let (token, after) = rest.split_at(rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len()));
-        let names_only =
-            NAMES_ONLY.contains(&token) || KNOWN.iter().any(|k| k.name == token) || token.starts_with(ADDON_PREFIX);
-        out.push_str(if names_only { " " } else { token });
-        rest = after;
+        let end = plain[at..].find(|c: char| !is_name_char(c)).map_or(plain.len(), |n| at + n);
+        let token = &plain[at..end];
+        out.push_str(if names_only(&plain[..at], token, &plain[end..]) { " " } else { token });
+        at = end;
     }
-    out
+    out.to_lowercase()
+}
+
+/// The setting of [`NAMES_ONLY`] that is a table (`[keys_lost]`); the others are lists of names
+/// (`keys_in_keyring = [...]`).
+const NAMES_ONLY_TABLE: &str = "keys_lost";
+
+/// Word `token` of config text, between `before` and `after`, is part of a list of key names as
+/// Lodestar writes it: the setting of such a list (`keys_in_keyring = [`), the table
+/// `[keys_lost]`, or a secret's name as an item of a list (`"romm-password",`). Only exactly so:
+/// written any other way (`KEYS_LOST = "..."`, `romm-password = "..."`, `"addon/x/pin" = "..."`)
+/// it may hold a key and counts.
+fn names_only(before: &str, token: &str, after: &str) -> bool {
+    fn blanks(s: &str) -> &str {
+        s.trim_start_matches([' ', '\t'])
+    }
+    if let Some(q) = before.chars().next_back().filter(|q| matches!(q, '"' | '\'')) {
+        let a_name = KNOWN.iter().any(|k| k.name == token) || token.starts_with(ADDON_PREFIX);
+        let item = after.strip_prefix(q).map(blanks);
+        return a_name && item.is_some_and(|rest| rest.is_empty() || rest.starts_with([',', ']', '\r', '\n']));
+    }
+    if token == NAMES_ONLY_TABLE {
+        return before.ends_with('[') && !before.ends_with("[[") && after.starts_with(']');
+    }
+    NAMES_ONLY.contains(&token) && blanks(after).strip_prefix('=').is_some_and(|value| blanks(value).starts_with('['))
 }
 
 /// A character that shows as nothing (a zero-width space, a soft hyphen, a byte order mark, a

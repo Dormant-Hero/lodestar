@@ -1170,9 +1170,39 @@ fn what_mentions_a_key() {
         ("keys_in_keyring = [\"romm-password\", \"steam-web-api-key\", \"addon/com.x/api_key\"]", none.clone()),
         ("keys_cleared = ['igdb-client-secret']\n[keys_lost]\nno_copy = true\nnames = [\"romm-token\"]", none.clone()),
         ("[desktop]\nui_scale = 1.25\nlast = \"Doom\"", none.clone()),
+        ("x = [ \"romm-password\" ,\n'addon/foo/api_key'\n]", none.clone()),
+        // Named like them, but written another way: it may hold a key.
+        ("romm-password = 1", only_words.clone()),
+        ("\"romm-password\" = 1", only_words.clone()),
+        ("\"addon/bar/pin\" = 1", one("addon/bar/pin")),
+        ("addon/x.password = 1", one("romm-password")),
+        ("KEYS_LOST = 1", only_words.clone()),
+        ("keys_lost = 1", only_words.clone()),
+        ("[[keys_lost]]\nv = 1", only_words.clone()),
+        ("keys_cleared = \"x\"", only_words.clone()),
+        ("\"keys_in_keyring\" = []", only_words.clone()),
+        ("x = [\"ROMM-PASSWORD\"]", only_words.clone()),
     ] {
         assert_eq!(named(text), want, "{text}");
     }
+    // An add-on's secret setting named like one of those lists.
+    let names = ["addon/foo/keys_cleared".to_string()];
+    assert_eq!(mentions("x = = 1\n[addons.settings.foo]\nkeys_cleared = \"x\"", &names).names, names.into());
+}
+
+/// config.toml as Lodestar writes it, with every list of key names it keeps, mentions no key:
+/// when a broken line makes it a file that can't be read, its copy is kept.
+#[test]
+fn the_lists_of_key_names_lodestar_writes_mention_no_key() {
+    let c = Config {
+        keys_in_keyring: ["romm-password", "addon/com.x/api_key", "steam-web-api-key"].map(String::from).into(),
+        keys_cleared: ["igdb-client-secret".to_string()].into(),
+        keys_lost: KeysLost { no_copy: true, names: ["romm-token", "addon/bar/pin"].map(String::from).into() },
+        ..Config::default()
+    };
+    let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/bar/pin".to_string()]).collect();
+    assert_eq!(mentions(&text, &names), Mentions::default(), "{text}");
 }
 
 /// `text` as a file saved in UTF-16 or UTF-32 (little or big endian, with or without a byte
