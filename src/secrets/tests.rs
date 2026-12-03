@@ -1429,3 +1429,146 @@ fn no_broken_config_ever_keeps_a_key() {
         assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
     }
 }
+
+/// The random source of the second generator (a different xorshift, so it doesn't walk the
+/// same cases).
+struct XorShift(u64);
+
+impl XorShift {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % n
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// The second generator (from a check of the keys' move, as it was written there): secrets in
+/// arrays of inline tables, names on a line of their own or after other settings with the value
+/// lines below, escapes in any letter, values that close and open again, junk lines.
+fn checkers_config(r: &mut XorShift, v: &str) -> String {
+    let tables =
+        ["romm", "metadata", "achievements", "addons.settings.foo", "addons.settings.\"com.x\"", "desktop", "auth"];
+    let keys: &[&str] = &[
+        "password",
+        "token",
+        "username",
+        "steamgriddb_key",
+        "igdb_client_id",
+        "igdb_client_secret",
+        "thegamesdb_key",
+        "steam_web_api_key",
+        "ra_api_key",
+        "api_key",
+        "secretKey",
+        "accessToken",
+        "passwd",
+        "client_secret",
+        "Credentials",
+    ];
+    let t = r.pick(&tables);
+    let k = r.pick(keys);
+    let k: String = match r.below(5) {
+        0 => {
+            let i = r.below(k.len());
+            format!("\"{}\\u{:04x}{}\"", &k[..i], k.as_bytes()[i], &k[i + 1..])
+        }
+        1 => format!("\"{k}\""),
+        2 => format!("'{k}'"),
+        _ => k.to_string(),
+    };
+    let sep = r.pick(&[" = ", "=", " =\n", " = # c\n", "\n= ", " : ", ":", " ", "\t", " =\n\n", " = \n# c\n\n"]);
+    let val = match r.below(14) {
+        0 => format!("\"{v}\""),
+        1 => format!("'{v}'"),
+        2 => format!("\"\"\"\n{v}\n\"\"\""),
+        3 => format!("'''\n[x]\n{v}\n'''"),
+        4 => format!("\"\"\"\\\n  {v}\\\n\"\"\""),
+        5 => format!("[\n  # c ]\n  \"{v}\",\n]"),
+        6 => format!("{{ a = \"{v}\" }}"),
+        7 => format!("{{\n  a = \"{v}\",\n}}"),
+        8 => format!("\"{v}"),
+        9 => format!("'''{v}"),
+        10 => format!("[[\"{v}\"]]"),
+        11 => format!("\"a\" \"{v}\""),
+        12 => format!("\"\"\"a\"\"\" \"\"\"\n{v}\"\"\""),
+        _ => v.to_string(),
+    };
+    let set = format!("{k}{sep}{val}");
+    let planted = match r.below(9) {
+        0 => format!("{t}.{set}"),
+        1 => format!("[{t}]\n{set}"),
+        2 => format!("[{t}]\nother = 1, {set}"),
+        3 => format!("{t} = {{\n  a = [\n    1,\n  ], {set}\n}}"),
+        4 => format!("{t} = {{ b = {{ c = 1 }}\n  , {set} }}"),
+        5 => format!("[{t}] # [x]\n# comment\n\n  {set} # tail"),
+        6 => format!("[{t}]\n\"\"\"stray\n{set}"),
+        7 => format!("{t} = [{{ {set} }}]"),
+        _ => format!("[ {t} ]\n\t{set}\t"),
+    };
+    let ordinary = [
+        "[desktop]\nui_scale = 1.25",
+        "[romm]\nurl = \"http://r\"",
+        "note = '''\nit's\n'''",
+        "list = [\n  1,\n]",
+        "[game_options.\"Doom\"]\nlaunch = \"x # y\"",
+        "s = \"a \\\" b\"",
+    ];
+    let broken = [
+        "x = = 1",
+        "[open",
+        "y = \"open",
+        "}",
+        "{",
+        "]",
+        "[",
+        "\"\"\"",
+        "'''",
+        "= 3",
+        "a.b. = 1",
+        "c = [1,",
+        "d = {",
+        "#",
+        "'",
+        "\"",
+    ];
+    let mut parts = vec![planted, r.pick(&broken).to_string()];
+    for _ in 0..r.below(4) {
+        parts.push(r.pick(&ordinary).to_string());
+    }
+    for _ in 0..r.below(3) {
+        parts.push(r.pick(&broken).to_string());
+    }
+    for i in (1..parts.len()).rev() {
+        let j = r.below(i + 1);
+        parts.swap(i, j);
+    }
+    let end = r.pick(&["\n", "\r\n", "\r", "\n"]);
+    let text = parts.join("\n");
+    let mut text = if end == "\n" { text } else { text.replace('\n', end) };
+    if toml::from_str::<toml::Table>(&text).is_ok() {
+        text.push_str("\nx = = 1\n");
+    }
+    text
+}
+
+/// The second generator's configs, as many and from the same start as in that check: nothing of
+/// the key is kept anywhere.
+#[test]
+fn no_config_of_the_second_generator_keeps_a_key() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), PLANTED_ADDONS);
+    let mut r = XorShift(0x9e37_79b9_7f4a_7c15);
+    for n in 0..5000 {
+        let value = format!("{NEVER_LOGGED}-second{n}");
+        let text = checkers_config(&mut r, &value);
+        assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
+    }
+}
