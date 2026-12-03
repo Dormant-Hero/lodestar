@@ -1152,6 +1152,14 @@ fn what_mentions_a_key() {
         ("[romm]\n\"password\"\n= 1", one("romm-password")),
         ("igdb_client_id = 1", one("igdb-client-id")),
         ("x = { pin = 1 }", one("addon/bar/pin")),
+        // Control characters, NUL bytes and bytes that aren't text, inside a name or between two.
+        ("pass\0word = 1", one("romm-password")),
+        ("pass^u0000word = 1", one("romm-password")),
+        ("pass\u{1}word = 1", one("romm-password")),
+        ("pass\u{fffd}word = 1", one("romm-password")),
+        ("pass^u200Bword = 1", one("romm-password")),
+        ("x\u{200b}pin = 1", one("addon/bar/pin")),
+        ("x\0pin = 1", one("addon/bar/pin")),
         // A word with a credential word in it, but not a secret's setting name.
         ("ra_username = \"player\"", none.clone()),
         ("[auth]\nuser = 1", only_words.clone()),
@@ -1164,6 +1172,62 @@ fn what_mentions_a_key() {
         ("[desktop]\nui_scale = 1.25\nlast = \"Doom\"", none.clone()),
     ] {
         assert_eq!(named(text), want, "{text}");
+    }
+}
+
+/// `text` as a file saved in UTF-16 or UTF-32 (little or big endian, with or without a byte
+/// order mark), as some editors offer.
+fn encoded(text: &str, encoding: &str) -> Vec<u8> {
+    let units16 = || text.encode_utf16();
+    let units32 = || text.chars().map(u32::from);
+    match encoding {
+        "utf-16le-bom" => [0xff, 0xfe].into_iter().chain(units16().flat_map(u16::to_le_bytes)).collect(),
+        "utf-16be-bom" => [0xfe, 0xff].into_iter().chain(units16().flat_map(u16::to_be_bytes)).collect(),
+        "utf-16le" => units16().flat_map(u16::to_le_bytes).collect(),
+        "utf-16be" => units16().flat_map(u16::to_be_bytes).collect(),
+        "utf-32le-bom" => [0xff, 0xfe, 0, 0].into_iter().chain(units32().flat_map(u32::to_le_bytes)).collect(),
+        "utf-32be" => units32().flat_map(u32::to_be_bytes).collect(),
+        _ => unreachable!("{encoding}"),
+    }
+}
+
+const ENCODINGS: &[&str] = &["utf-16le-bom", "utf-16be-bom", "utf-16le", "utf-16be", "utf-32le-bom", "utf-32be"];
+
+/// A config.toml saved as UTF-16 or UTF-32 reads as its letters with NUL bytes between them: it
+/// isn't valid TOML, and its keys are still found by their names, so no copy is kept and Settings
+/// names them. Nothing of the value is left in any file, in any of those encodings.
+#[test]
+fn a_config_saved_as_utf16_or_utf32_leaves_no_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let value = format!("{NEVER_LOGGED}-wide");
+    let shapes = [
+        (format!("[romm]\npassword = \"{value}\"\n"), "romm-password"),
+        (format!("x = = 1\r\n[romm]\r\npassword = \"{value}\"\r\n"), "romm-password"),
+        (format!("[achievements]\nsteam_web_api_key = \"{value}\"\n"), "steam-web-api-key"),
+        (format!("[metadata]\nigdb_client_id = \"{value}\"\n"), "igdb-client-id"),
+    ];
+    let held = |bytes: &[u8]| {
+        ENCODINGS
+            .iter()
+            .map(|e| encoded(&value, e))
+            .chain([value.clone().into_bytes()])
+            .any(|v| bytes.windows(v.len()).any(|w| w == v))
+    };
+    for (text, name) in &shapes {
+        for encoding in ENCODINGS {
+            let bytes = encoded(text, encoding);
+            std::fs::write(&path, &bytes).unwrap();
+            let c = Config::load_file(&path);
+            assert!(in_config(&c).is_empty(), "{encoding}: {text}");
+            assert!(!dir.path().join("config.toml.bak").exists(), "{encoding}: {text}");
+            assert_eq!(c.keys_lost, KeysLost { no_copy: true, names: [name.to_string()].into() }, "{encoding}: {text}");
+            c.save(&path).unwrap();
+            for f in std::fs::read_dir(dir.path()).unwrap() {
+                let f = f.unwrap().path();
+                assert!(!held(&std::fs::read(&f).unwrap()), "{} holds it: {encoding}: {text}", f.display());
+            }
+        }
     }
 }
 

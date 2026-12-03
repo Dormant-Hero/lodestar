@@ -246,14 +246,17 @@ pub struct Mentions {
 /// `ra_username` for RomM's `username`); a credential word counts anywhere. The lists of key
 /// names config.toml keeps ([`NAMES_ONLY`]) are left out first.
 pub fn mentions(text: &str, names: &[String]) -> Mentions {
-    let text = plain_words(text);
-    let words: BTreeSet<&str> = text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty()).collect();
+    // A character that shows as nothing may sit inside a name (`pass\u{200b}word`) or between
+    // two (`x\u{200b}pin`): both readings count.
+    let texts = [plain_words(text, false), plain_words(text, true)];
+    let words: BTreeSet<&str> =
+        texts.iter().flat_map(|t| t.split(|c: char| !is_word_char(c))).filter(|w| !w.is_empty()).collect();
     let names: BTreeSet<String> = names
         .iter()
         .filter(|n| setting_name(n).is_some_and(|key| words.contains(key.to_lowercase().as_str())))
         .cloned()
         .collect();
-    let any = !names.is_empty() || CREDENTIAL_WORDS.iter().any(|w| text.contains(w));
+    let any = !names.is_empty() || texts.iter().any(|t| CREDENTIAL_WORDS.iter().any(|w| t.contains(w)));
     Mentions { names, any }
 }
 
@@ -273,24 +276,25 @@ fn is_word_char(c: char) -> bool {
 }
 
 /// `text` as plain words to search: in lower case, with escapes read (`pass\u0077ord`) and
-/// characters that show as nothing left out (`pass\u{200b}word`), and without the lists of key
-/// names config.toml keeps (their settings, the secrets' names, add-on keys' names).
-fn plain_words(text: &str) -> String {
+/// characters that show as nothing left out (`pass\u{200b}word`, also the NUL bytes of a file
+/// saved as UTF-16 or UTF-32), and without the lists of key names config.toml keeps (their
+/// settings, the secrets' names, add-on keys' names). `split`: those characters part words
+/// instead.
+fn plain_words(text: &str, split: bool) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
-        if c == '\\'
-            && let Some((e, len)) = unescape(&rest[1..])
-        {
-            plain.extend(e.to_lowercase());
+        let (c, len) = match c {
             // An escape is ASCII: as many bytes as characters.
-            rest = &rest[1 + len..];
-            continue;
+            '\\' => unescape(&rest[1..]).map_or((c, 1), |(e, len)| (e, 1 + len)),
+            _ => (c, c.len_utf8()),
+        };
+        match shows_as_nothing(c) {
+            false => plain.extend(c.to_lowercase()),
+            true if split => plain.push(' '),
+            true => {}
         }
-        if !shows_as_nothing(c) {
-            plain.extend(c.to_lowercase());
-        }
-        rest = &rest[c.len_utf8()..];
+        rest = &rest[len..];
     }
     // Names of keys are written as words with dots and slashes: "addon/com.x/api_key".
     let is_name_char = |c: char| is_word_char(c) || c == '.' || c == '/';
@@ -311,11 +315,14 @@ fn plain_words(text: &str) -> String {
     out
 }
 
-/// A character that shows as nothing (a zero-width space, a soft hyphen, a byte order mark):
-/// inside a name it would split it in two words.
+/// A character that shows as nothing (a zero-width space, a soft hyphen, a byte order mark, a
+/// control character other than a tab or a line end) or stands for bytes that aren't text (the
+/// replacement character): inside a name it would split it in two words. A file saved as UTF-16
+/// or UTF-32 reads as its letters with NUL bytes between them (`p\0a\0s\0s\0...`).
 fn shows_as_nothing(c: char) -> bool {
     matches!(c,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{fffd}'
+        | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
         | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
         | '\u{e0000}'..='\u{e0fff}')
