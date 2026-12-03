@@ -75,6 +75,18 @@ fn the_last_line_of_an_install_decides() {
     assert!(parse_installations("").is_empty());
 }
 
+/// The size file is named after the install's id: an id that isn't a plain file name is never
+/// turned into a path to open.
+#[test]
+fn an_odd_install_id_opens_no_size_file() {
+    let data = Path::new("/d");
+    let summary = |id: &str| data.join("cache/manifest-summaries").join(format!("{id}.json"));
+    assert_eq!(size_file(data, "D1515A83D8FCDE5B65ABAB1225BCBCF4"), Some(summary("D1515A83D8FCDE5B65ABAB1225BCBCF4")));
+    for odd in ["../../x", "a/b", "", "..", "/etc/passwd"] {
+        assert_eq!(size_file(data, odd), None, "{odd}");
+    }
+}
+
 #[test]
 fn games_whose_folder_is_gone_are_left_out() {
     let tmp = tempfile::tempdir().unwrap();

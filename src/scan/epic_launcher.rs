@@ -13,7 +13,8 @@
 //!   The picture types are the ones Heroic uses for Epic games (`DieselGameBoxTall` cover,
 //!   `DieselGameBox` background, `DieselGameBoxLogo` logo); a picture counts when it is a file:
 //!   its `localUrl` (an image inside Epic's cache folder), or Heroic's cached copy of the URL.
-//! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`.
+//! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`, when the id is a plain
+//!   file name.
 //! * Start: `com.epicgames.launcher://apps/<namespace>%3A<itemId>%3A<artifactId>?action=launch&silent=true`.
 //!   With the launcher closed it opens it and starts the game once. Never the game's own .exe:
 //!   the launcher hands the game its login.
@@ -241,6 +242,12 @@ fn is_install_folder(dir: &Path, home: &Path) -> bool {
     dir.is_dir() && !home.starts_with(&dir)
 }
 
+/// The manifest summary that holds an install's size; none for an id that isn't a plain file
+/// name (it could point the read anywhere).
+fn size_file(data_dir: &Path, installation_id: &str) -> Option<PathBuf> {
+    safe_id(installation_id).then(|| data_dir.join("cache/manifest-summaries").join(format!("{installation_id}.json")))
+}
+
 /// Where a catalogue picture may come from.
 struct Pictures<'a> {
     /// Epic's cache folders (resolved): a `localUrl` counts only inside one.
@@ -263,9 +270,8 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, pictures: &Pictur
     g.install_dir = Some(inst.dir.clone());
     g.installed = true;
     g.platform = platform(&inst.platform);
-    g.size_bytes = Some(&inst.installation_id)
-        .filter(|id| safe_id(id))
-        .and_then(|id| super::heroic::read_json_opt(&dir.join("cache/manifest-summaries").join(format!("{id}.json"))))
+    g.size_bytes = size_file(dir, &inst.installation_id)
+        .and_then(|f| super::heroic::read_json_opt(&f))
         .and_then(|v| v.get("installSize")?.as_u64())
         .filter(|&n| n > 0);
     if let Some(item) = item {
