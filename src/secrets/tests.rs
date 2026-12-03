@@ -153,6 +153,41 @@ fn a_config_with_a_setting_that_cant_be_read_gives_no_key_and_no_copy() {
     assert!(lines.iter().any(|l| l.contains("ignored invalid `ui_scale`") && l.ends_with(said)), "{lines:?}");
 }
 
+/// A config.toml whose only problem is a game option this version can't read (a newer or older
+/// version wrote it) is read as settings: the option drops only itself, the keys are taken as
+/// from any config.toml (none is asked for), and its copy keeps the option without the keys.
+#[test]
+fn a_config_with_a_game_option_that_cant_be_read_keeps_its_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    install_addon(&mut st, "foo", "api_key");
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    let option = "[game_options_by_source.steam]\ngs_sharpness = 300\nmangohud = \"on\"\n";
+    let addon = "[addons.settings.foo]\napi_key = \"TESTKEY-addon\"\nregion = \"eu\"\n";
+    crate::test_support::write_file(&file, format!("{OLD_CONFIG}\n{option}{addon}"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    st.config = Config::load(&st.paths);
+    let every: BTreeSet<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    assert_eq!(in_config(&st.config).into_keys().collect::<BTreeSet<_>>(), every);
+    assert!(st.config.keys_lost.is_empty());
+    assert_eq!(st.config.game_options_by_source["steam"].gs_sharpness, None);
+    let copy = std::fs::read_to_string(&bak).unwrap();
+    assert!(!copy.contains("TESTKEY") && copy.contains("gs_sharpness = 300") && copy.contains("region"), "{copy}");
+    assert_eq!(mode(&bak), 0o600);
+    // The keys move as from any config.toml: the add-on's too.
+    st.start_secrets(None, false);
+    assert!(
+        st.poll_until(Duration::from_secs(20), |st| st.secrets.ready && st.config.secrets_in_file.values().is_empty())
+    );
+    let keys = KeysFile::in_dir(&st.paths.config_dir).read_all().unwrap();
+    assert_eq!(keys.len(), KNOWN.len() + 1, "{:?}", keys.keys());
+    assert_eq!(st.keys_lost_text(), None);
+    for f in [&file, &bak] {
+        assert!(!std::fs::read_to_string(f).unwrap().contains("TESTKEY"), "{}", f.display());
+    }
+}
+
 /// A config.toml that writes a section as an array of tables (`[[romm]]`) is valid TOML that
 /// Lodestar can't read as settings: the same, no key taken and no copy kept.
 #[test]
