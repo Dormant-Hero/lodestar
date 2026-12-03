@@ -33,12 +33,16 @@ pub const MOONLIGHT: App = App {
     home_bins: &[],
 };
 
+/// Epic's own launcher, an AppImage (`EpicGamesLauncher-x86_64.AppImage`).
+pub const EPIC_LAUNCHER: App = App { bins: &[], flatpak: None, appimage: Some("epicgameslauncher"), home_bins: &[] };
+
 /// The app behind a URL scheme.
 pub fn app_for_scheme(scheme: &str) -> Option<App> {
     Some(match scheme.to_ascii_lowercase().as_str() {
         "heroic" => HEROIC,
         "lutris" => LUTRIS,
         "itch" | "itchio" => ITCH,
+        crate::scan::epic_launcher::SCHEME => EPIC_LAUNCHER,
         _ => return None,
     })
 }
@@ -265,6 +269,9 @@ mod tests {
         assert_eq!(scheme_of("/not/a/url"), None);
         assert!(app_for_scheme("HEROIC").is_some());
         assert!(app_for_scheme("steam").is_none());
+        let epic = "com.epicgames.launcher://apps/a%3Ab%3Ac?action=launch&silent=true";
+        assert_eq!(scheme_of(epic), Some("com.epicgames.launcher"));
+        assert!(app_for_scheme("COM.EPICGAMES.LAUNCHER").is_some_and(|a| a.appimage == Some("epicgameslauncher")));
     }
 
     #[test]

@@ -27,6 +27,11 @@ pub(super) fn is_heroic_link(r: &Resolved) -> bool {
     r.kind == ResolvedKind::OpenUrl && r.args.iter().any(|a| a.trim().to_ascii_lowercase().starts_with("heroic://"))
 }
 
+/// `com.epicgames.launcher://…` (Epic's own launcher) handed to the desktop.
+pub(super) fn is_epic_launcher_link(r: &Resolved) -> bool {
+    r.kind == ResolvedKind::OpenUrl && r.args.iter().any(|a| crate::scan::epic_launcher::is_link(a))
+}
+
 /// The Wine prefix a store-client launch runs in: `WINEPREFIX` of the command, or the Battle.net
 /// helper's `--prefix`.
 pub(super) fn launch_prefix(r: &Resolved) -> Option<PathBuf> {

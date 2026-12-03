@@ -19,6 +19,7 @@ pub(crate) enum PathTarget {
     SteamRoots,
     DesktopDirs,
     PrefixDirs,
+    EpicDirs,
 }
 
 /// Extra settings shown when a row is expanded.
@@ -35,6 +36,8 @@ enum Extra {
     Romm,
     /// Extra Steam libraries and the optional Steam Web API key.
     Steam,
+    /// Whether Epic's own launcher was found, and its data folder by hand.
+    Epic,
 }
 
 struct Row {
@@ -63,7 +66,7 @@ const GROUPS: &[Group] = &[
         hint: None,
         rows: &[
             row(Source::Steam, "Steam", "Steam client libraries, owned games from its local data", Extra::Steam),
-            row(Source::Epic, "Epic Games", "Heroic, Legendary", Extra::None),
+            row(Source::Epic, "Epic Games", "Heroic, Legendary, Epic Games Launcher", Extra::Epic),
             row(Source::Gog, "GOG", "Heroic", Extra::None),
             row(Source::Amazon, "Amazon Games", "Heroic, nile", Extra::None),
             row(Source::Heroic, "Heroic sideloaded", "Apps and games added to Heroic by hand", Extra::None),
@@ -416,9 +419,40 @@ fn expanded_row(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, extra: Extr
         Extra::Romm => {
             c.config |= super::romm_ui::settings_block(ui, st, pal);
         }
+        Extra::Epic => {
+            epic_launcher_status(ui, st, d, pal);
+            ui.add_space(6.0);
+            let changed = paths_block(ui, st, d, PathTarget::EpicDirs, pal);
+            if changed {
+                d.epic_found = None;
+            }
+            c.scan |= changed;
+        }
         Extra::None => {}
     }
     c
+}
+
+/// Whether Epic's own launcher was found (looked up once while the row is open).
+fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &Pal) {
+    let found = d
+        .epic_found
+        .get_or_insert_with(|| crate::scan::epic_launcher::detect(&crate::scan::ScanContext::from_config(&st.config)));
+    let home = dirs::home_dir().unwrap_or_default();
+    let line = match (&found.data_dir, &found.app) {
+        (Some(dir), _) => {
+            format!("Epic Games Launcher: found automatically ({}).", crate::scan::winprefix::tilde(dir, &home))
+        }
+        (None, Some(_)) => "Epic Games Launcher: found automatically. No games installed with it yet.".to_string(),
+        (None, None) => "Epic Games Launcher: not found. If you use it, add its data folder below.".to_string(),
+    };
+    ui.label(RichText::new(line).size(12.5).color(pal.text));
+    hint_text(
+        ui,
+        "A game installed in both Heroic and the Epic Games Launcher shows once. \
+         Edit → Installation picks which one starts it.",
+        pal,
+    );
 }
 
 const STEAM_KEY_URL: &str = "https://steamcommunity.com/dev/apikey";
@@ -586,6 +620,7 @@ fn target_list(st: &mut AppState, t: PathTarget) -> &mut Vec<PathBuf> {
         PathTarget::SteamRoots => &mut s.extra_steam_roots,
         PathTarget::DesktopDirs => &mut s.extra_desktop_dirs,
         PathTarget::PrefixDirs => &mut s.extra_prefix_dirs,
+        PathTarget::EpicDirs => &mut s.extra_epic_dirs,
     }
 }
 
@@ -600,6 +635,11 @@ fn target_texts(t: PathTarget) -> (&'static str, &'static str, &'static str) {
             "Extra folders with .desktop shortcuts",
             "~/Games/shortcuts",
             "The usual application folders are always scanned.",
+        ),
+        PathTarget::EpicDirs => (
+            "Epic Games Launcher data folder",
+            "~/.local/share/com.epicgames.eglv2",
+            "Found by itself in ~/.local/share. Add the folder only if it is somewhere else.",
         ),
         PathTarget::PrefixDirs => (
             "Extra Wine prefixes",

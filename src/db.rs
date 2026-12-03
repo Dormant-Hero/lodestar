@@ -127,6 +127,12 @@ impl Db {
         if !has_modified {
             conn.execute_batch("ALTER TABLE games ADD COLUMN modified INTEGER;")?;
         }
+        // 0.19: every launcher that has a game installed, when several have (`Install`).
+        let has_installs: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'installs_json'")?.exists([])?;
+        if !has_installs {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN installs_json TEXT;")?;
+        }
         // 0.10: games that vanished from a library that scanned fine (`Missing`).
         let has_missing: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'missing_since'")?.exists([])?;
@@ -182,7 +188,8 @@ impl Db {
     const COLS: &'static str = "id, source, source_id, name, user_name, sort_name, installed, install_dir, \
         launch_json, art_json, user_art_json, fetched_art_json, meta_json, fetched_meta_json, playtime_secs, \
         last_played, play_count, added, size_bytes, platform, favorite, hidden, tags_json, user_rating, \
-        launch_override_json, source_launch_options, controller_override, edits_json, emu_json, modified, missing_since, missing_kept";
+        launch_override_json, source_launch_options, controller_override, edits_json, emu_json, modified, missing_since, missing_kept, \
+        installs_json";
 
     fn row_to_game(r: &Row) -> rusqlite::Result<Game> {
         let source: String = r.get(1)?;
@@ -254,6 +261,7 @@ impl Db {
                 .unwrap_or_default(),
             source_meta: Metadata::default(),
             emu: r.get::<_, Option<String>>(28)?.and_then(|s| serde_json::from_str(&s).ok()),
+            installs: r.get::<_, Option<String>>(32)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             missing: r
                 .get::<_, Option<i64>>(30)?
                 .map(|since| Missing { since, kept: r.get::<_, i64>(31).unwrap_or(0) != 0 }),
@@ -924,6 +932,7 @@ fn upsert_scanned(
     let meta = serde_json::to_string(&g.meta)?;
     let dir = g.install_dir.as_ref().map(|p| p.to_string_lossy().into_owned());
     let emu = g.emu.as_ref().map(serde_json::to_string).transpose()?;
+    let installs = (!g.installs.is_empty()).then(|| serde_json::to_string(&g.installs)).transpose()?;
     let size = g.size_bytes.map(|v| v.min(i64::MAX as u64) as i64);
     match existing_row(conn, g, ok, renames)? {
         Some((id, pt, lp)) => {
@@ -936,7 +945,8 @@ fn upsert_scanned(
                 "UPDATE games SET name=?2, sort_name=CASE WHEN user_name IS NULL THEN ?3 ELSE sort_name END, \
                  installed=?4, install_dir=?5, launch_json=?6, \
                  art_json=?7, meta_json=?8, playtime_secs=?9, last_played=?10, size_bytes=?11, platform=?12, \
-                 source_launch_options=?13, emu_json=?14, missing_since=NULL, missing_kept=0 WHERE id=?1",
+                 source_launch_options=?13, emu_json=?14, installs_json=?15, missing_since=NULL, missing_kept=0 \
+                 WHERE id=?1",
             )?
             .execute(params![
                 id,
@@ -953,6 +963,7 @@ fn upsert_scanned(
                 g.platform,
                 g.source_launch_options,
                 emu,
+                installs,
             ])?;
             stats.updated += 1;
         }
@@ -960,7 +971,7 @@ fn upsert_scanned(
             conn.prepare_cached(&format!(
                 "INSERT INTO games (id, source, source_id, name, sort_name, installed, install_dir, launch_json, \
                  art_json, meta_json, playtime_secs, last_played, added, size_bytes, platform, source_launch_options, \
-                 emu_json) VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                 emu_json, installs_json) VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
                 Db::NEXT_GAME_ID
             ))?
             .execute(params![
@@ -980,6 +991,7 @@ fn upsert_scanned(
                 g.platform,
                 g.source_launch_options,
                 emu,
+                installs,
             ])?;
             stats.added += 1;
         }
@@ -1078,7 +1090,9 @@ fn retire_unseen(
         .optional()?
         .map(|s| crate::library::user::member_ids(&s))
         .unwrap_or_default();
-    let uninstall = |id: i64| conn.execute("UPDATE games SET installed = 0 WHERE id = ?1 AND installed = 1", [id]);
+    let uninstall = |id: i64| {
+        conn.execute("UPDATE games SET installed = 0, installs_json = NULL WHERE id = ?1 AND installed = 1", [id])
+    };
     for src in ok {
         let rows: Vec<(i64, String, bool)> = {
             let mut st =

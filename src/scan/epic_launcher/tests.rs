@@ -1,0 +1,276 @@
+use super::super::desktop::test_support::*;
+use super::*;
+use crate::scan::heroic;
+
+const SMORGE: &str = "370a1c8f9214401e9ee2d40a72c47d31";
+const SMORGE_LINK: &str = "com.epicgames.launcher://apps/5767d4511da242749287f75ea85945dc%3A\
+    2ce6f3a060634ff6a0b45f20144ce5b2%3A370a1c8f9214401e9ee2d40a72c47d31?action=launch&silent=true";
+
+/// The owner's launcher data (installations, catalogue entry and size of one game; paths under
+/// `/HOME`) in a test home, with the game's folder.
+fn setup(home: &Path) -> PathBuf {
+    let data = home.join(".local/share").join(DATA_FOLDER);
+    copy_tree(&fixture("epic-launcher/eglv2"), &data);
+    let list = data.join("installations.jsonl");
+    let t = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, t.replace("/HOME", &home.to_string_lossy())).unwrap();
+    std::fs::create_dir_all(home.join("Games/SmorgeAVJH5")).unwrap();
+    data
+}
+
+fn line(id: &str, complete: bool, dir: &str, artifact: &str) -> String {
+    serde_json::json!({
+        "installationId": id, "complete": complete, "dir": dir, "platform": "Windows",
+        "namespace": "ns", "itemId": format!("item{artifact}"), "artifactId": artifact,
+        "launchExecutable": "Game.exe", "someNewField": {"x": 1}
+    })
+    .to_string()
+}
+
+#[test]
+fn lists_the_installed_game_with_title_developer_and_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    setup(home);
+    let games = heroic::scan(&ctx(home)).unwrap();
+    assert_eq!(games.len(), 1, "{games:#?}");
+    let g = &games[0];
+    assert_eq!((g.source, g.source_id.as_str(), g.name.as_str()), (Source::Epic, SMORGE, "S'Morge"));
+    assert!(g.installed);
+    assert_eq!(g.install_dir, Some(home.join("Games/SmorgeAVJH5")));
+    assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
+    assert_eq!(g.meta.developer.as_deref(), Some("Vancouver Film School"));
+    assert_eq!(g.meta.description, None, "the description only repeats the title");
+    assert_eq!(g.size_bytes, Some(891_657_662));
+    assert_eq!(g.platform.as_deref(), Some("windows"));
+    assert_eq!(g.art, Art::default(), "no picture is cached anywhere");
+}
+
+#[test]
+fn the_last_line_of_an_install_decides() {
+    let text = [
+        r#"{"version":1,"writtenAt":"2026-12-03T14:36:49Z","entries":4}"#.to_string(),
+        line("A", false, "/g/a", "a1"),
+        line("A", true, "/g/a", "a1"),
+        line("B", true, "/g/b", "b1"),
+        line("B", false, "/g/b", "b1"),
+        line("C", false, "/g/c", "c1"),
+        // An uninstall, whatever its form: the install is no longer complete.
+        r#"{"installationId":"D","complete":true,"dir":"/g/d","namespace":"ns","itemId":"i","artifactId":"d1"}"#
+            .to_string(),
+        r#"{"installationId":"D","removed":true}"#.to_string(),
+        "{\"installationId\":\"E\",\"complete\":tr".to_string(),
+        "not json".to_string(),
+        line("F", true, "relative/path", "f1"),
+        line("G", true, "/g/g", "../evil"),
+        // An odd install id still lists the game (its size file isn't looked up).
+        line("../../x", true, "/g/h", "h1"),
+    ]
+    .join("\n");
+    let ids: Vec<String> = parse_installations(&text).into_iter().map(|i| i.artifact_id).collect();
+    assert_eq!(ids, ["a1", "h1"]);
+    let a = &parse_installations(&text)[0];
+    assert_eq!((a.dir.as_path(), a.executable.as_deref()), (Path::new("/g/a"), Some("Game.exe")));
+    assert!(parse_installations(r#"{"version":1,"writtenAt":"2026-12-03T14:36:49Z","entries":0}"#).is_empty());
+    assert!(parse_installations("").is_empty());
+}
+
+#[test]
+fn games_whose_folder_is_gone_are_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    setup(home);
+    std::fs::remove_dir(home.join("Games/SmorgeAVJH5")).unwrap();
+    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
+}
+
+#[test]
+fn dlc_and_unreal_engine_are_not_games() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let data = home.join(".local/share").join(DATA_FOLDER);
+    std::fs::create_dir_all(data.join("cache/prod")).unwrap();
+    for d in ["Games/UE_5.6", "Games/Dlc", "Games/Game"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    let g = |d: &str| home.join("Games").join(d).to_string_lossy().into_owned();
+    std::fs::write(
+        data.join("installations.jsonl"),
+        [line("U", true, &g("UE_5.6"), "ue1"), line("D", true, &g("Dlc"), "dlc1"), line("G", true, &g("Game"), "g1")]
+            .join("\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("cache/prod/catalog-cache.json"),
+        serde_json::json!({"items": {
+            "itemue1": {"item": {"title": "Unreal Engine", "namespace": "ue"}},
+            "itemdlc1": {"item": {"title": "Extra Pack", "mainGameItem": {"id": "itemg1"}}},
+            "itemg1": {"item": {"title": "The Game", "categories": [{"path": "games"}]}}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let games = heroic::scan(&ctx(home)).unwrap();
+    let names: Vec<&str> = games.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["The Game"]);
+}
+
+#[test]
+fn without_a_catalogue_entry_the_program_names_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let data = setup(home);
+    std::fs::remove_file(data.join("cache/prod/catalog-cache.json")).unwrap();
+    let games = heroic::scan(&ctx(home)).unwrap();
+    assert_eq!(games[0].name, "S'MORGE");
+    assert_eq!(games[0].meta.developer, None);
+}
+
+#[test]
+fn pictures_from_local_files_and_heroics_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let data = setup(home);
+    let wide = "https://cdn1.epicgames.com/spt-assets/951e3d7f53334c7eab05cbda2a076d76/smorge-1lhv7.png";
+    let heroic_cache = home.join(".config/heroic/images-cache");
+    fake_png(&heroic_cache.join(common::sha256_hex(wide.as_bytes())), 1920, 1080);
+    let logo = home.join("pics/logo.png");
+    fake_png(&logo, 400, 100);
+    let catalog = data.join("cache/prod/catalog-cache.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&catalog).unwrap()).unwrap();
+    let images = v.pointer_mut("/items/2ce6f3a060634ff6a0b45f20144ce5b2/item/keyImages").unwrap();
+    images.as_array_mut().unwrap().push(serde_json::json!({
+        "type": "DieselGameBoxLogo", "url": "https://cdn1.epicgames.com/x/logo.png",
+        "localUrl": format!("file://{}", logo.display())
+    }));
+    std::fs::write(&catalog, v.to_string()).unwrap();
+    let g = heroic::scan(&ctx(home)).unwrap().remove(0);
+    assert_eq!(g.art.banner, Some(heroic_cache.join(common::sha256_hex(wide.as_bytes()))));
+    assert_eq!(g.art.hero, g.art.banner);
+    assert_eq!(g.art.logo, Some(logo));
+    assert_eq!(g.art.cover, None, "the tall picture isn't cached");
+}
+
+/// Heroic's (Legendary's) copy of the same game: one entry. Installed in Heroic, it stays
+/// Heroic's; only owned there, the launcher's install is used.
+#[test]
+fn the_same_game_in_heroic_is_one_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    setup(home);
+    let legendary = home.join(".config/heroic/legendaryConfig/legendary");
+    std::fs::create_dir_all(&legendary).unwrap();
+    let heroic_dir = home.join("Games/Heroic/Smorge");
+    std::fs::create_dir_all(&heroic_dir).unwrap();
+    let installed = serde_json::json!({SMORGE: {
+        "app_name": SMORGE, "title": "S'Morge", "install_path": heroic_dir, "platform": "Windows",
+        "install_size": 900
+    }});
+    std::fs::write(legendary.join("installed.json"), installed.to_string()).unwrap();
+    let games = heroic::scan(&ctx(home)).unwrap();
+    assert_eq!(games.len(), 1, "{games:#?}");
+    assert_eq!(games[0].launch, Some(LaunchSpec::Url(heroic::launch_url(SMORGE, "legendary"))));
+    assert_eq!(games[0].install_dir.as_ref(), Some(&heroic_dir));
+    assert_eq!(games[0].meta.developer.as_deref(), Some("Vancouver Film School"), "gaps filled");
+    let installs: Vec<(&str, Option<&Path>)> =
+        games[0].installs.iter().map(|i| (i.label(), i.install_dir.as_deref())).collect();
+    assert_eq!(
+        installs,
+        [
+            ("Heroic", Some(heroic_dir.as_path())),
+            ("Epic Games Launcher", Some(home.join("Games/SmorgeAVJH5").as_path()))
+        ]
+    );
+    assert_eq!(games[0].installs[1].launch, LaunchSpec::Url(SMORGE_LINK.into()));
+
+    // Owned in Heroic, not installed there.
+    std::fs::remove_file(legendary.join("installed.json")).unwrap();
+    let cache = home.join(".config/heroic/store_cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(
+        cache.join("legendary_library.json"),
+        serde_json::json!({"library": [{"app_name": SMORGE, "title": "S'Morge", "developer": "VFS"}]}).to_string(),
+    )
+    .unwrap();
+    let mut c = ctx(home);
+    c.config.include_uninstalled = true;
+    let games = heroic::scan(&c).unwrap();
+    assert_eq!(games.len(), 1, "{games:#?}");
+    let g = &games[0];
+    assert!(g.installed);
+    assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
+    assert_eq!(g.install_dir, Some(home.join("Games/SmorgeAVJH5")));
+    assert_eq!(g.size_bytes, Some(891_657_662));
+    assert_eq!(g.meta.developer.as_deref(), Some("VFS"), "Heroic's details stay");
+    assert!(g.installs.is_empty(), "only one launcher has it installed");
+}
+
+#[test]
+fn no_launcher_no_games_and_a_broken_list_keeps_the_last_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
+    // The launcher installed, no game yet.
+    std::fs::create_dir_all(home.join(".local/share").join(DATA_FOLDER)).unwrap();
+    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
+    // A list that can't be read: the scan fails, so the library keeps what it had.
+    std::fs::create_dir_all(home.join(".local/share").join(DATA_FOLDER).join("installations.jsonl")).unwrap();
+    assert!(heroic::scan(&ctx(home)).is_err());
+}
+
+#[test]
+fn data_kept_elsewhere_is_read_from_the_folder_set_by_hand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let elsewhere = home.join("other");
+    copy_tree(&fixture("epic-launcher/eglv2"), &elsewhere.join(DATA_FOLDER));
+    let list = elsewhere.join(DATA_FOLDER).join("installations.jsonl");
+    let t = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, t.replace("/HOME", &home.to_string_lossy())).unwrap();
+    std::fs::create_dir_all(home.join("Games/SmorgeAVJH5")).unwrap();
+    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
+    // The data folder itself, or the folder holding it.
+    for extra in [elsewhere.clone(), elsewhere.join(DATA_FOLDER)] {
+        let mut c = ctx(home);
+        c.config.extra_epic_dirs = vec![extra];
+        assert_eq!(data_dirs(&c), [elsewhere.join(DATA_FOLDER)]);
+        let games = heroic::scan(&c).unwrap();
+        assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["S'Morge"]);
+    }
+}
+
+#[test]
+fn links() {
+    assert_eq!(launch_url("5767d4511da242749287f75ea85945dc", "2ce6f3a060634ff6a0b45f20144ce5b2", SMORGE), SMORGE_LINK);
+    assert_eq!(artifact_of_link(SMORGE_LINK).as_deref(), Some(SMORGE));
+    assert_eq!(artifact_of_link("com.epicgames.launcher://apps/fn%3Aitem?action=launch"), None);
+    assert_eq!(
+        artifact_of_link("com.epicgames.launcher://apps/fn%3Aitem%3AFortnite?action=launch").as_deref(),
+        Some("Fortnite")
+    );
+    assert_eq!(artifact_of_link("com.epicgames.launcher://store/p/fortnite"), None);
+    assert_eq!(artifact_of_link("heroic://launch?appName=x"), None);
+    assert!(is_link(SMORGE_LINK) && is_link("COM.EPICGAMES.LAUNCHER://apps"));
+    assert!(!is_link("heroic://launch?appName=x"));
+}
+
+#[test]
+fn found_by_its_menu_entry_or_its_data_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    assert_eq!(detect(&ctx(home)), Detection::default());
+    let apps = home.join(".local/share/applications");
+    copy_tree(&fixture("epic-launcher/applications"), &apps);
+    let d = detect(&ctx(home));
+    assert_eq!((d.app, d.data_dir), (Some(apps.join("epicgameslauncher-x86_64.desktop")), None));
+    // Only a link handler (another packaging) counts too.
+    std::fs::remove_file(apps.join("epicgameslauncher-x86_64.desktop")).unwrap();
+    std::fs::write(
+        apps.join("egl.desktop"),
+        "[Desktop Entry]\nName=Epic\nExec=/opt/egl %u\nMimeType=text/html;x-scheme-handler/com.epicgames.launcher;\n",
+    )
+    .unwrap();
+    assert_eq!(detect(&ctx(home)).app, Some(apps.join("egl.desktop")));
+    let data = setup(home);
+    assert_eq!(detect(&ctx(home)).data_dir, Some(data));
+}

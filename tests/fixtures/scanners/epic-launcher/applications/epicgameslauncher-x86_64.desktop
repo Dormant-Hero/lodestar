@@ -1,0 +1,12 @@
+[Desktop Entry]
+Categories=Game;
+Comment=Epic Games Launcher
+Exec="/HOME/.local/bin/EpicGamesLauncher-x86_64.AppImage" %u
+Icon=epicgameslauncher-x86_64
+Name=Epic Games Launcher
+Terminal=false
+Type=Application
+StartupWMClass=EpicGamesLauncher
+MimeType=x-scheme-handler/com.epicgames.launcher;
+
+TryExec=/HOME/.local/bin/EpicGamesLauncher-x86_64.AppImage

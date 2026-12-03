@@ -1,0 +1,281 @@
+//! Epic's own Linux launcher ("Epic Games Launcher", shipped as an AppImage; its data folder is
+//! `com.epicgames.eglv2`). Only the files below are read, never its login, cookie or storage files.
+//!
+//! * Installed games: `~/.local/share/com.epicgames.eglv2/installations.jsonl`, JSON Lines written
+//!   append-only: a header line `{version, writtenAt, entries}`, then one line per change of an
+//!   install. The last line of an `installationId` is its state, and only `complete: true` counts
+//!   (`false` while it downloads). A last line that isn't a complete install (an uninstall,
+//!   whatever form it takes) ends the game's listing, and so does a `dir` that is gone.
+//!   Fields used: `installationId`, `complete`, `dir`, `platform`, `namespace`, `itemId`,
+//!   `artifactId`, `launchExecutable` (relative to `dir`).
+//! * Title, developer, pictures: `cache/prod/catalog-cache.json`, `items.<itemId>.item` =
+//!   `{title, developer, description, mainGameItem, categories, keyImages: [{type, url, localUrl}]}`.
+//!   The picture types are the ones Heroic uses for Epic games (`DieselGameBoxTall` cover,
+//!   `DieselGameBox` background, `DieselGameBoxLogo` logo); a picture counts when it is a file:
+//!   its `localUrl`, or Heroic's cached copy of the same URL.
+//! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`.
+//! * Start: `com.epicgames.launcher://apps/<namespace>%3A<itemId>%3A<artifactId>?action=launch&silent=true`.
+//!   With the launcher closed it opens it and starts the game once. Never the game's own .exe:
+//!   the launcher hands the game its login.
+//!
+//! `source_id` = `artifactId`, which is also Legendary's (and Heroic's) app name of the game, so a
+//! game both launchers have is one library entry (`heroic::scan` merges them).
+//!
+//! The data folder is found by itself; `scan.extra_epic_dirs` (Settings → Libraries → Epic Games)
+//! adds folders for a launcher kept somewhere else.
+
+use super::ScanContext;
+use super::desktop::common;
+use super::heroic::{platform, s};
+use crate::model::*;
+use anyhow::Context as _;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// The launcher's data folder name under `~/.local/share`.
+pub const DATA_FOLDER: &str = "com.epicgames.eglv2";
+/// The launcher's link scheme (`x-scheme-handler/com.epicgames.launcher`).
+pub const SCHEME: &str = "com.epicgames.launcher";
+
+/// `Install::via` of a game this launcher installed.
+pub const VIA: &str = "epic-launcher";
+
+/// Its window class (`StartupWMClass` of its menu entry).
+const WM_CLASS: &str = "EpicGamesLauncher";
+
+/// One complete install from `installations.jsonl`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installation {
+    pub installation_id: String,
+    pub dir: PathBuf,
+    pub platform: String,
+    pub namespace: String,
+    pub item_id: String,
+    pub artifact_id: String,
+    /// The game's program, relative to `dir`.
+    pub executable: Option<String>,
+}
+
+/// An id the launcher wrote, safe to put in a file name or a link.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !id.contains("..")
+}
+
+/// The complete installs of an `installations.jsonl`, in the order they first appear. The last
+/// line of each `installationId` decides; lines that don't parse (the header, a line being
+/// written) and installs without the ids a launch needs are left out.
+pub fn parse_installations(text: &str) -> Vec<Installation> {
+    let mut order: Vec<String> = vec![];
+    let mut last: HashMap<String, Value> = HashMap::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        let id = s(&v, "installationId").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        if !last.contains_key(&id) {
+            order.push(id.clone());
+        }
+        last.insert(id, v);
+    }
+    order
+        .into_iter()
+        .filter_map(|id| {
+            let v = &last[&id];
+            if v.get("complete").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            let dir = s(v, "dir");
+            let (namespace, item_id, artifact_id) = (s(v, "namespace"), s(v, "itemId"), s(v, "artifactId"));
+            if !dir.starts_with('/') || ![namespace, item_id, artifact_id].iter().all(|x| safe_id(x)) {
+                return None;
+            }
+            let exe = s(v, "launchExecutable");
+            Some(Installation {
+                installation_id: id,
+                dir: PathBuf::from(dir),
+                platform: s(v, "platform").to_string(),
+                namespace: namespace.to_string(),
+                item_id: item_id.to_string(),
+                artifact_id: artifact_id.to_string(),
+                executable: (!exe.is_empty() && !exe.contains("..")).then(|| exe.to_string()),
+            })
+        })
+        .collect()
+}
+
+/// The link that starts a game through the launcher.
+pub fn launch_url(namespace: &str, item_id: &str, artifact_id: &str) -> String {
+    let e = common::percent_encode;
+    format!("{SCHEME}://apps/{}%3A{}%3A{}?action=launch&silent=true", e(namespace), e(item_id), e(artifact_id))
+}
+
+/// The `artifactId` a launch link names (a menu shortcut that starts an Epic game).
+pub fn artifact_of_link(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    if !scheme.eq_ignore_ascii_case(SCHEME) {
+        return None;
+    }
+    let ids = rest.strip_prefix("apps/")?.split(['?', '#']).next()?;
+    let ids = common::percent_decode(ids, false);
+    let artifact = ids.split(':').nth(2)?;
+    safe_id(artifact).then(|| artifact.to_string())
+}
+
+/// A link of this launcher.
+pub fn is_link(url: &str) -> bool {
+    url.trim().split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(SCHEME))
+}
+
+/// The launcher's data folders: its usual place and the user's extra folders (each the data
+/// folder itself, or a folder holding it), those that exist.
+pub fn data_dirs(ctx: &ScanContext) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    let candidates =
+        std::iter::once(ctx.data_home().join(DATA_FOLDER)).chain(ctx.config.extra_epic_dirs.iter().map(|d| {
+            if d.join("installations.jsonl").exists() || !d.join(DATA_FOLDER).is_dir() {
+                d.clone()
+            } else {
+                d.join(DATA_FOLDER)
+            }
+        }));
+    for d in candidates {
+        if d.is_dir() && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Where the launcher was found, for Settings → Libraries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detection {
+    /// Its data folder (the first one that exists).
+    pub data_dir: Option<PathBuf>,
+    /// Its menu entry.
+    pub app: Option<PathBuf>,
+}
+
+/// Look for the launcher: its data folder, or its menu entry (`StartupWMClass=EpicGamesLauncher`
+/// or a handler of its links). Reads a few small files: call it once, not every frame.
+pub fn detect(ctx: &ScanContext) -> Detection {
+    let mut dirs = vec![ctx.data_home().join("applications")];
+    dirs.extend(ctx.xdg_data_dirs.iter().map(|d| d.join("applications")));
+    let mime = format!("x-scheme-handler/{SCHEME}");
+    let app = dirs.iter().find_map(|dir| {
+        let rd = std::fs::read_dir(dir).ok()?;
+        rd.flatten().take(5000).map(|e| e.path()).find(|p| {
+            p.extension().is_some_and(|x| x == "desktop")
+                && super::util::read_text(p).ok().and_then(|t| super::desktop::DesktopEntry::parse(&t)).is_some_and(
+                    |e| {
+                        e.get("StartupWMClass").is_some_and(|c| c.eq_ignore_ascii_case(WM_CLASS))
+                            || e.get("MimeType")
+                                .is_some_and(|m| m.split(';').any(|t| t.trim().eq_ignore_ascii_case(&mime)))
+                    },
+                )
+        })
+    });
+    Detection { data_dir: data_dirs(ctx).into_iter().next(), app }
+}
+
+/// A catalogue item that is a game: not DLC, not Unreal Engine or one of its add-ons.
+fn is_game(item: &Value) -> bool {
+    if item.get("mainGameItem").is_some_and(|v| !v.is_null()) || s(item, "namespace") == "ue" {
+        return false;
+    }
+    let cats = item.get("categories").and_then(Value::as_array).into_iter().flatten().map(|c| s(c, "path"));
+    !cats.into_iter().any(|c| matches!(c, "addons" | "digitalextras" | "plugins" | "engines" | "assets"))
+}
+
+/// Installed games of every data folder (the same `artifactId` once). `image_caches`: Heroic's
+/// picture caches, which may hold the catalogue's pictures (`sha256(url)` file names).
+pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<ScannedGame>> {
+    let mut out = vec![];
+    let mut seen = HashSet::new();
+    for dir in data_dirs(ctx) {
+        let list = dir.join("installations.jsonl");
+        let text = match super::util::read_text(&list) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("reading {}", list.display())),
+        };
+        let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
+        for inst in parse_installations(&text) {
+            // A game whose folder is gone (deleted by hand, a drive not mounted) isn't installed.
+            if !inst.dir.is_dir() || seen.contains(&inst.artifact_id) {
+                continue;
+            }
+            let item = catalog.as_ref().and_then(|c| c.get("items")?.get(&inst.item_id)?.get("item"));
+            if item.is_some_and(|i| !is_game(i)) {
+                continue;
+            }
+            seen.insert(inst.artifact_id.clone());
+            out.push(game(&dir, &inst, item, image_caches));
+        }
+    }
+    Ok(out)
+}
+
+fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[PathBuf]) -> ScannedGame {
+    let exe_stem = inst
+        .executable
+        .as_deref()
+        .and_then(|e| Path::new(e).file_stem())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let folder = super::heroic::folder_name(&inst.dir.to_string_lossy());
+    let title = super::heroic::first_nonempty(&[item.map(|i| s(i, "title")).unwrap_or(""), &exe_stem, &folder]);
+    let mut g = ScannedGame::new(Source::Epic, &inst.artifact_id, title);
+    g.launch = Some(LaunchSpec::Url(launch_url(&inst.namespace, &inst.item_id, &inst.artifact_id)));
+    g.install_dir = Some(inst.dir.clone());
+    g.installed = true;
+    g.platform = platform(&inst.platform);
+    g.size_bytes = Some(&inst.installation_id)
+        .filter(|id| safe_id(id))
+        .and_then(|id| super::heroic::read_json_opt(&dir.join("cache/manifest-summaries").join(format!("{id}.json"))))
+        .and_then(|v| v.get("installSize")?.as_u64())
+        .filter(|&n| n > 0);
+    if let Some(item) = item {
+        let dev = s(item, "developer");
+        if !dev.is_empty() {
+            g.meta.developer = Some(dev.to_string());
+        }
+        // Small games' "description" is often just the title again.
+        let desc = s(item, "description");
+        if !desc.is_empty() && desc != title {
+            g.meta.description = Some(desc.to_string());
+        }
+        let pic = |kinds: &[&str]| -> Option<PathBuf> {
+            let images = item.get("keyImages").and_then(Value::as_array)?;
+            kinds
+                .iter()
+                .find_map(|k| images.iter().filter(|i| s(i, "type") == *k).find_map(|i| picture(i, image_caches)))
+        };
+        g.art.cover = pic(&["DieselGameBoxTall"]);
+        g.art.banner = pic(&["DieselGameBox"]);
+        g.art.hero = g.art.banner.clone();
+        g.art.logo = pic(&["DieselGameBoxLogo"]);
+        g.art.icon = pic(&["Thumbnail"]);
+    }
+    g
+}
+
+/// A key image as a file: its `localUrl`, or Heroic's cached copy of its URL.
+fn picture(image: &Value, image_caches: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(p) = common::local_art(s(image, "localUrl")) {
+        return Some(p);
+    }
+    let url = s(image, "url");
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let name = common::sha256_hex(url.as_bytes());
+    image_caches.iter().find_map(|c| super::util::file_if_exists(c.join(&name)))
+}
+
+#[cfg(test)]
+mod tests;

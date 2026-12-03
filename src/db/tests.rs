@@ -176,3 +176,53 @@ fn read_only_open_never_creates_or_migrates() {
         assert_eq!(v, other, "left as it was");
     }
 }
+
+/// An Epic game both Heroic and Epic's launcher have: both installs are kept, the one the user
+/// picks starts it (with its folder), and an uninstall forgets them.
+#[test]
+fn the_launcher_the_user_picks_starts_the_game() {
+    let mut db = Db::open_memory().unwrap();
+    let stores = [Source::Epic];
+    let heroic = LaunchSpec::Url("heroic://launch?appName=abc&runner=legendary".into());
+    let epic = LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into());
+    let mut g = sg(Source::Epic, "abc", "Game");
+    g.launch = Some(heroic.clone());
+    g.install_dir = Some("/g/heroic".into());
+    g.installs = vec![
+        Install {
+            via: "heroic".into(),
+            install_dir: Some("/g/heroic".into()),
+            launch: heroic.clone(),
+            size_bytes: None,
+        },
+        Install {
+            via: "epic-launcher".into(),
+            install_dir: Some("/g/epic".into()),
+            launch: epic.clone(),
+            size_bytes: Some(7),
+        },
+    ];
+    db.merge_scan(std::slice::from_ref(&g), &stores).unwrap();
+    let id = db.load_all().unwrap()[0].id;
+    let loaded = db.get(id).unwrap().unwrap();
+    assert_eq!(loaded.installs, g.installs);
+    assert_eq!(loaded.launch, Some(heroic.clone()), "the scanner's pick by default");
+
+    let mut e = loaded.edits.clone();
+    e.launch_via = Some("epic-launcher".into());
+    db.set_edits(id, &e).unwrap();
+    let picked = db.get(id).unwrap().unwrap();
+    assert_eq!(picked.launch, Some(epic));
+    assert_eq!(picked.install_dir.as_deref(), Some(std::path::Path::new("/g/epic")));
+    assert_eq!(picked.size_bytes, Some(7));
+
+    // Only Heroic has it now: the pick no longer applies.
+    g.installs.clear();
+    db.merge_scan(std::slice::from_ref(&g), &stores).unwrap();
+    let back = db.get(id).unwrap().unwrap();
+    assert_eq!((back.launch.as_ref(), back.installs.len()), (Some(&heroic), 0));
+    // Uninstalled everywhere: nothing is kept.
+    db.set_edits(id, &e).unwrap();
+    db.merge_scan(&[], &stores).unwrap();
+    assert!(db.get(id).unwrap().unwrap().installs.is_empty());
+}

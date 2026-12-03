@@ -71,6 +71,8 @@ pub(crate) struct SettingsDlg {
     pub(super) pick: Option<(super::libraries::PathTarget, super::add::Pick)>,
     /// Libraries: expanded rows.
     pub(super) expanded: Vec<Source>,
+    /// Libraries: where Epic's own launcher was found (looked up when its row opens).
+    pub(super) epic_found: Option<crate::scan::epic_launcher::Detection>,
     /// Libraries → Hidden & excluded, when that page is open.
     pub(super) hidden_page: Option<super::hidden_ui::HiddenPage>,
     /// Libraries → Missing games (`missing_ui.rs`).
@@ -101,6 +103,7 @@ impl SettingsDlg {
             new_ignore: String::new(),
             pick: None,
             expanded: vec![],
+            epic_found: None,
             hidden_page: None,
             missing_page: None,
             open_addons: None,

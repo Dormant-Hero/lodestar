@@ -777,6 +777,8 @@ pub enum Via {
     StoreClient,
     /// A `heroic://` link handled by Heroic.
     Heroic,
+    /// A `com.epicgames.launcher://` link handled by Epic's own launcher.
+    EpicLauncher,
     /// The Steam client.
     Steam,
     /// Lodestar started the game itself (or handed a URL to the desktop).

@@ -1,0 +1,72 @@
+{
+ "items": {
+  "2ce6f3a060634ff6a0b45f20144ce5b2": {
+   "item": {
+    "id": "2ce6f3a060634ff6a0b45f20144ce5b2",
+    "namespace": "5767d4511da242749287f75ea85945dc",
+    "title": "S'Morge",
+    "keyImages": [
+     {
+      "type": "DieselGameBox",
+      "url": "https://cdn1.epicgames.com/spt-assets/951e3d7f53334c7eab05cbda2a076d76/smorge-1lhv7.png",
+      "width": 2560,
+      "height": 1440,
+      "size": 3354398,
+      "md5": "e5dc63b0e3517d6f9c341acb7d0e1a7b",
+      "localUrl": null,
+      "heroCopy": null
+     },
+     {
+      "type": "DieselGameBoxTall",
+      "url": "https://cdn1.epicgames.com/spt-assets/951e3d7f53334c7eab05cbda2a076d76/smorge-jkyh7.png",
+      "width": 1200,
+      "height": 1600,
+      "size": 2731999,
+      "md5": "35ced06dc19ccfc2d7f271be3fca33c9",
+      "localUrl": null,
+      "heroCopy": null
+     }
+    ],
+    "categories": [
+     {
+      "path": "games"
+     },
+     {
+      "path": "applications"
+     }
+    ],
+    "releaseInfo": [
+     {
+      "appId": "370a1c8f9214401e9ee2d40a72c47d31",
+      "platform": [
+       "Windows"
+      ],
+      "compatibleApps": null
+     }
+    ],
+    "mainGameItem": null,
+    "customAttributes": {
+     "FolderName": {
+      "type": "STRING",
+      "value": "SmorgeAVJH5"
+     }
+    },
+    "dlcItemList": null,
+    "description": "S'Morge",
+    "developer": "Vancouver Film School",
+    "eulaIds": null,
+    "developerId": "o-9umryjk3wln2apkxn27rjn9d2yetkp",
+    "entitlementName": "2ce6f3a060634ff6a0b45f20144ce5b2",
+    "entitlementType": "EXECUTABLE",
+    "longDescription": null,
+    "technicalDetails": null,
+    "itemType": "DURABLE",
+    "status": "ACTIVE"
+   },
+   "expiresAt": 1796310415147,
+   "cachedAt": 1796308615147
+  }
+ },
+ "schemaVersion": 1,
+ "locale": "en-US"
+}

@@ -21,6 +21,9 @@
 //! Without Heroic (or for games only the CLIs know): Legendary's and nile's own data, see
 //! `heroic/cli.rs`. The same appName from Heroic and a CLI is one game; Heroic wins.
 //!
+//! Epic's own launcher (`scan/epic_launcher.rs`) reports Epic games too, under the same id
+//! (its `artifactId` is Legendary's app name): `merge_epic_launcher` keeps one entry per game.
+//!
 //! CONTRACT: `pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>>` (see scan/mod.rs).
 
 use super::ScanContext;
@@ -85,7 +88,49 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
             out.push(g);
         }
     }
+    let image_caches: Vec<PathBuf> = roots(ctx).into_iter().map(|(h, _)| h.join("images-cache")).collect();
+    merge_epic_launcher(&mut out, super::epic_launcher::scan(ctx, &image_caches)?);
     Ok(out)
+}
+
+/// Add the games of Epic's own launcher. A game Heroic or Legendary has installed stays theirs
+/// by default (as before the launcher was read), with both installs kept for Edit → Installation;
+/// one they only own takes the launcher's install, keeping their pictures and playtime.
+pub(crate) fn merge_epic_launcher(out: &mut Vec<ScannedGame>, games: Vec<ScannedGame>) {
+    for e in games {
+        let Some(g) = out.iter_mut().find(|g| g.source == Source::Epic && g.source_id == e.source_id) else {
+            out.push(e);
+            continue;
+        };
+        if g.installed {
+            let via = match &g.launch {
+                Some(LaunchSpec::Command { .. }) => "legendary",
+                _ => "heroic",
+            };
+            g.installs = [(via, &*g), (super::epic_launcher::VIA, &e)]
+                .into_iter()
+                .filter_map(|(via, x)| {
+                    Some(Install {
+                        via: via.into(),
+                        install_dir: x.install_dir.clone(),
+                        launch: x.launch.clone()?,
+                        size_bytes: x.size_bytes,
+                    })
+                })
+                .collect();
+        } else {
+            g.installed = true;
+            g.install_dir = e.install_dir.clone();
+            g.launch = e.launch.clone();
+            g.size_bytes = e.size_bytes;
+            // Heroic's own launch options don't reach a game the other launcher starts.
+            g.source_launch_options = None;
+        }
+        g.platform = g.platform.take().or(e.platform);
+        g.size_bytes = g.size_bytes.or(e.size_bytes);
+        g.art.fill_from(&e.art);
+        g.meta.fill_from(&e.meta);
+    }
 }
 
 /// Read a JSON file. Missing → Ok(None); unreadable/corrupt → Err.

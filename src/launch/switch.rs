@@ -173,6 +173,7 @@ impl AppState {
         let client = match self.launcher.launched_via(id) {
             Some(crate::launch::Via::StoreClient) => self.library.get(id).map(|g| client_name(g.source)),
             Some(crate::launch::Via::Heroic) => Some("Heroic"),
+            Some(crate::launch::Via::EpicLauncher) => Some("Epic Games Launcher"),
             Some(crate::launch::Via::Steam) => return Some(format!("Starting {name} via Steam…")),
             _ => None,
         };

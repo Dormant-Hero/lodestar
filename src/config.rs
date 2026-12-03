@@ -163,6 +163,9 @@ pub struct ScanConfig {
     pub desktop_ignore: Vec<String>,
     /// Extra Wine prefixes / folders holding prefixes to look in for store launchers and Windows games.
     pub extra_prefix_dirs: Vec<PathBuf>,
+    /// Extra data folders of Epic's own launcher (`com.epicgames.eglv2`), for one kept somewhere
+    /// other than `~/.local/share`.
+    pub extra_epic_dirs: Vec<PathBuf>,
 }
 
 impl Default for ScanConfig {
@@ -174,6 +177,7 @@ impl Default for ScanConfig {
             extra_desktop_dirs: vec![],
             include_uninstalled: true,
             extra_prefix_dirs: vec![],
+            extra_epic_dirs: vec![],
             desktop_ignore: vec![
                 "settings".into(),
                 "uninstall".into(),
