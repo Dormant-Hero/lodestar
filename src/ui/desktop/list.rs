@@ -441,12 +441,12 @@ impl DesktopUi {
                 paint_small_icon(p, &mut st.images, g, ir, &pal, !g.installed);
                 let fg = row_look.text_for(selected, g.installed);
                 // Consoles get their device icon at the right (PC games, the usual case,
-                // stay unmarked).
+                // stay unmarked). A favourite's star follows its name, so the icons line up
+                // down the list.
                 let console = g.emu.as_ref().and_then(|e| crate::emulation::platforms::by_id(&e.platform));
-                let right_pad = if g.favorite { 22.0 } else { 6.0 } + if console.is_some() { 22.0 } else { 0.0 };
+                let right_pad = 6.0 + if console.is_some() { 22.0 } else { 0.0 };
                 if let Some(pl) = console {
-                    let x = inner.right() - if g.favorite { 22.0 } else { 6.0 } - 10.0;
-                    let ir = Rect::from_center_size(pos2(x, inner.center().y), vec2(16.0, 16.0));
+                    let ir = Rect::from_center_size(pos2(inner.right() - 16.0, inner.center().y), vec2(16.0, 16.0));
                     crate::ui::platform_icons::paint(
                         p,
                         ir,
@@ -459,11 +459,12 @@ impl DesktopUi {
                     g.display_name(),
                     egui::FontId::proportional(13.5),
                     fg,
-                    inner.right() - ir.right() - 10.0 - right_pad,
+                    inner.right() - ir.right() - 10.0 - right_pad - if g.favorite { 18.0 } else { 0.0 },
                 );
+                let star_x = ir.right() + 9.0 + gal.size().x + 9.0;
                 p.galley(pos2(ir.right() + 9.0, inner.center().y - gal.size().y / 2.0), gal, fg);
                 if g.favorite {
-                    star(p, pos2(inner.right() - 12.0, inner.center().y), 5.5, pal.fav);
+                    star(p, pos2(star_x, inner.center().y), 5.5, pal.fav);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(

@@ -534,10 +534,7 @@ impl DesktopUi {
                     }
                 }
                 CreatorOutcome::Test(key) => {
-                    st.themes.refresh();
-                    st.set_controller_theme(&key);
-                    st.notify(format!("Controller mode uses “{}” now", st.controller_theme.file.theme.name));
-                    st.switch_mode(crate::app::Mode::Controller);
+                    try_in_controller_mode(st, &key);
                     self.dlg.creator = Some(d);
                 }
             }
@@ -1161,9 +1158,40 @@ fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontF
     (keep && !close, credits, update)
 }
 
+/// The theme creator's Test: theme `key` in controller mode, which opens. A theme that can't
+/// be loaded says why, and controller mode keeps its theme.
+fn try_in_controller_mode(st: &mut AppState, key: &str) {
+    st.themes.refresh();
+    if st.use_theme(crate::theme::parts::Part::Controller, key) {
+        st.notify(format!("Controller mode uses “{}” now", st.controller_theme.file.theme.name));
+        st.switch_mode(crate::app::Mode::Controller);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The theme creator's Test on a theme that can't be loaded keeps controller mode's theme
+    /// and stays on the desktop; on one that loads, it uses it and switches.
+    #[test]
+    fn test_in_controller_mode_keeps_the_theme_when_it_cant_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let theme = st.themes.themes_dir().join("mine");
+        crate::test_support::write_file(&theme.join("theme.toml"), "this is = = not toml");
+        st.config.controller.theme = "Meridian".into();
+        st.controller_theme = st.themes.load("Meridian");
+        try_in_controller_mode(&mut st, "mine");
+        assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("Meridian", "Meridian"));
+        assert_eq!(st.pending_mode_for_test(), None, "no switch to controller mode");
+        assert!(st.toasts.iter().any(|t| t.text.contains("Theme “mine”")));
+
+        std::fs::write(theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n").unwrap();
+        try_in_controller_mode(&mut st, "mine");
+        assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+        assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Controller));
+    }
 
     #[test]
     fn env_words() {

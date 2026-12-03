@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::parts::Part;
 
 #[test]
 fn closing_and_tray_settings_cycle() {
@@ -877,7 +878,7 @@ fn clock_corner_follows_the_view_on_screen() {
     use crate::theme::ViewKind;
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.set_controller_theme("Fullscreen");
+    st.use_theme(Part::Controller, "Fullscreen");
     st.config.controller.show_clock = true;
     st.config.controller.show_battery = true;
     let clock = |st: &AppState, v| settings::status_text(st, None, v);
@@ -888,14 +889,14 @@ fn clock_corner_follows_the_view_on_screen() {
     assert!(clock(&st, None).is_some_and(|t| t.contains(':')));
     // Classic draws its clock on the collections screen only; its game list was laid out
     // without one (the corner holds "1 / 30"), so the corner stays empty there too.
-    st.set_controller_theme("Classic");
+    st.use_theme(Part::Controller, "Classic");
     assert_eq!(clock(&st, Some(ViewKind::Collections)), None);
     assert_eq!(clock(&st, Some(ViewKind::Games)), None);
     // The battery: every built-in theme shows it next to its clock (so the corner never
     // doubles it or covers the theme's top-right corner); the built-in details page gets it in
     // the corner.
     for t in ["Lodestar", "Shelf", "Classic", "Fullscreen"] {
-        st.set_controller_theme(t);
+        st.use_theme(Part::Controller, t);
         assert_eq!(settings::status_text(&st, Some((80, false)), Some(ViewKind::Collections)), None, "{t}");
     }
     let with_battery = settings::status_text(&st, Some((80, false)), None).unwrap();
@@ -922,11 +923,11 @@ fn controller_theme_list_has_no_desktop_only_duplicates() {
 fn controller_theme_list_keeps_a_desktop_only_theme_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.set_controller_theme("Lodestar Ambient");
+    st.use_theme(Part::Controller, "Lodestar Ambient");
     let items = ControllerUi::theme_items(&st);
     let ambient = items.iter().find(|i| i.label == "Lodestar Ambient").expect("the theme in use is listed");
     assert_eq!(ambient.value.as_deref(), Some("Current"));
-    st.set_controller_theme("Lodestar");
+    st.use_theme(Part::Controller, "Lodestar");
     assert!(!ControllerUi::theme_items(&st).iter().any(|i| i.label == "Lodestar Ambient"));
 }
 
@@ -941,6 +942,56 @@ fn controller_theme_list_knows_a_choice_saved_in_other_case() {
     let current: Vec<&str> =
         items.iter().filter(|i| i.value.as_deref() == Some("Current")).map(|i| i.label.as_str()).collect();
     assert_eq!(current, ["Meridian"]);
+}
+
+/// A controller theme whose files are broken ("mine"), saved as controller mode's choice and
+/// drawn as Lodestar, as at start.
+fn with_a_broken_controller_theme(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    let theme = st.themes.themes_dir().join("mine");
+    crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+    st.themes.refresh();
+    std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+    st.config.controller.theme = "mine".into();
+    st.controller_theme = st.themes.load("mine");
+    assert_eq!(st.controller_theme.key, "Lodestar");
+    st
+}
+
+/// Picking theme colours in controller mode while its saved theme fails to load keeps that
+/// theme as the choice.
+#[test]
+fn theme_colours_keep_a_saved_theme_that_fails_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = with_a_broken_controller_theme(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::SchemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetScheme(Some("dark".into())), 0.0);
+    assert_eq!(st.config.controller.theme, "mine");
+    assert_eq!(st.config.controller.color_scheme.as_deref(), Some("dark"));
+    assert_eq!(st.controller_theme.key, "Lodestar", "drawn in its place");
+}
+
+/// Picking a theme that can't be loaded in the theme menu says why and keeps the saved choice
+/// and the theme shown before the preview, also while the saved theme is itself broken.
+#[test]
+fn the_theme_menu_keeps_the_saved_choice_when_a_theme_cant_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = with_a_broken_controller_theme(dir.path());
+    let shown = st.controller_theme.clone();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    st.controller_theme = st.themes.load("mine");
+    ui.menu_act(&mut st, Act::SetTheme("mine".into()), 0.0);
+    assert_eq!(st.config.controller.theme, "mine");
+    assert!(Arc::ptr_eq(&st.controller_theme, &shown), "the theme shown before the preview");
+    assert!(ui.theme_preview.is_none() && ui.menus.is_empty());
+    assert!(st.toasts.iter().any(|t| t.text.contains("couldn't be loaded")));
+
+    // A theme that loads is used.
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetTheme("Meridian".into()), 0.0);
+    assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("Meridian", "Meridian"));
 }
 
 /// The theme menu opens on the theme set, also when it was saved in other case.
@@ -977,7 +1028,7 @@ fn theme_options_are_there_for_a_theme_saved_in_other_case() {
 fn hints_name_what_a_does_on_the_built_in_details_page() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.set_controller_theme("Lodestar");
+    st.use_theme(Part::Controller, "Lodestar");
     st.library.replace(vec![Game { installed: true, ..g(1, "Alpha") }]);
     let mut ui = ControllerUi::new();
     ui.refresh_collections(&st.library);
@@ -1088,7 +1139,7 @@ fn shoulder_buttons_skip_tabs_without_games_and_leave_other_collections_for_the_
 fn shoulder_buttons_page_the_list_on_themes_without_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.set_controller_theme("Lodestar");
+    st.use_theme(Part::Controller, "Lodestar");
     st.library.replace((1..=40).map(|i| Game { installed: true, ..g(i, &format!("Game {i:02}")) }).collect());
     let mut ui = ControllerUi::new();
     open(&mut ui, &st.library, "all");
@@ -1142,7 +1193,7 @@ fn achievements_setup() -> (tempfile::TempDir, AppState, ControllerUi) {
     use crate::achievements::{Achievement, Progress, Service, State};
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.set_controller_theme("Lodestar");
+    st.use_theme(Part::Controller, "Lodestar");
     st.library.replace(vec![Game { installed: true, ..g(1, "Alpha") }, g(2, "Bravo")]);
     let list: Vec<Achievement> = (0..3)
         .map(|i| Achievement {

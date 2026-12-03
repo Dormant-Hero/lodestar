@@ -633,6 +633,31 @@ fn start_forgets_a_hidden_entry_but_keeps_chip_filters() {
     assert_eq!(ui.lib_sel, LibSel::Favorites);
 }
 
+/// At start a collection that was open last time closes when COLLECTIONS is hidden: it has no
+/// chip, so only the status bar would say the games are narrowed to it.
+#[test]
+fn start_closes_a_collection_whose_section_is_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut before = DesktopUi::new();
+    before.coll_sel = Some(7);
+    before.facet_sel[Facet::Genre.index()] = vec!["strategy".into()];
+    let json = serde_json::to_string(&before.explorer_state()).unwrap();
+    st.db.kv_set(KV_EXPLORER, &json).unwrap();
+    st.config.desktop.sidebar.set_section("collections", false);
+
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.coll_sel, None);
+    assert_eq!(ui.facet_sel[Facet::Genre.index()], ["strategy"], "other picks stay");
+
+    // COLLECTIONS shows: the collection opens again.
+    st.config.desktop.sidebar = Default::default();
+    let mut ui = DesktopUi::new();
+    ui.first_frame(&st);
+    assert_eq!(ui.coll_sel, Some(7));
+}
+
 /// Twelve games whose name, play time, last played and added orders all differ; one hidden, one
 /// collection of ten.
 fn sort_lib() -> AppState {
@@ -1328,4 +1353,111 @@ fn the_search_popup_closes_on_enter() {
     frame(&mut ui, &mut st, vec![]);
     assert_eq!(popups(), before, "Enter closed it");
     assert_eq!(ui.filter.search, "game", "the search stays");
+}
+
+/// The meshes drawn in a frame: (bounds, has a texture, vertex count). Console icons are
+/// textured; a ★ is an untextured fan of 11 vertices.
+fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Rect, bool, usize)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Rect, bool, usize)>) {
+        match shape {
+            egui::Shape::Mesh(m) => {
+                out.push((m.calc_bounds(), m.texture_id != egui::TextureId::default(), m.vertices.len()))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+/// A favourite's ★ sits by its name, so the console icons line up down the list whether a
+/// game is a favourite or not: in the Details view's list and in the List view, also with a
+/// name long enough to be shortened.
+#[test]
+fn a_favourites_star_never_moves_the_console_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let long = "Castlevania: Aria of Sorrow (Europe) (En,Fr,De,Es,It) Fan Translation Patch Edition";
+    let gba = |id, name: &str, favorite| Game {
+        installed: true,
+        hidden: false,
+        favorite,
+        platform: Some("Nintendo Game Boy Advance".into()),
+        emu: Some(EmuRef { platform: "nintendo_gameboyadvance".into(), ..Default::default() }),
+        ..fake_game(id, name, Source::Emulator)
+    };
+    st.library = Library::new(vec![
+        gba(1, "Advance Wars", false),
+        gba(2, "Pokemon Unbound", true),
+        gba(3, "Metroid Fusion", false),
+        gba(4, long, true),
+    ]);
+    let ctx = st.ctx().clone();
+    for view in [DesktopView::Details, DesktopView::List] {
+        st.config.desktop.view = view;
+        let mut ui = DesktopUi::new();
+        let mut frame = |ui: &mut DesktopUi| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        for _ in 0..3 {
+            frame(&mut ui);
+        }
+        let shapes = frame(&mut ui);
+        let (shown, drawn) = (texts(&shapes), meshes(&shapes));
+        // Each row's name, and the nearest console icon and ★ right of it on the same row.
+        let row = |name: &str| {
+            let (r, g) = shown
+                .iter()
+                .filter(|(r, g)| {
+                    // Not the icon's initial: the name, perhaps shortened.
+                    let t = g.text().trim_end_matches('…');
+                    r.left() > 150.0 && t.len() > 2 && name.starts_with(t)
+                })
+                .min_by(|a, b| a.0.left().total_cmp(&b.0.left()))
+                .unwrap_or_else(|| panic!("{view:?}: {name} is drawn"));
+            let on_row = |textured: bool, verts: Option<usize>| {
+                drawn
+                    .iter()
+                    .filter(|(m, t, n)| {
+                        *t == textured
+                            && verts.is_none_or(|v| v == *n)
+                            && (m.center().y - r.center().y).abs() < 4.0
+                            && m.left() > r.left()
+                            && (textured || m.width() < 16.0)
+                    })
+                    .map(|m| m.0)
+                    .min_by(|a, b| a.left().total_cmp(&b.left()))
+            };
+            (*r, g.elided, on_row(true, None).filter(|m| m.width() < 20.0), on_row(false, Some(11)))
+        };
+        let plain = row("Advance Wars");
+        let icon_x = plain.2.unwrap_or_else(|| panic!("{view:?}: a console icon")).center().x;
+        assert!(plain.3.is_none(), "{view:?}: no star on a game that isn't a favourite");
+        for name in ["Pokemon Unbound", "Metroid Fusion", long] {
+            let (text, elided, icon, star) = row(name);
+            let icon = icon.unwrap_or_else(|| panic!("{view:?}: {name} has its console icon"));
+            assert!((icon.center().x - icon_x).abs() < 0.5, "{view:?}: {name}'s icon at {icon:?}, not x {icon_x}");
+            if name != "Metroid Fusion" {
+                let star = star.unwrap_or_else(|| panic!("{view:?}: {name} has its star"));
+                assert!(
+                    star.left() >= text.right() && star.left() - text.right() < 16.0,
+                    "{view:?}: {name}'s star by its name"
+                );
+                assert!(star.right() < icon.left(), "{view:?}: {name}'s star before its icon");
+            }
+            if name != long {
+                assert!(!elided, "{view:?}: {name} is shown whole");
+            } else if view == DesktopView::Details {
+                assert!(elided, "the long name is shortened to fit before the star and icon");
+            }
+        }
+    }
 }

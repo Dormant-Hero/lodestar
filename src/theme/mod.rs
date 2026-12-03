@@ -258,10 +258,7 @@ impl ThemeManager {
     /// `load_checked` with the theme's colour scheme `scheme` applied (when it has it).
     pub fn load_with_scheme(&self, key: &str, scheme: Option<&str>) -> (Arc<Theme>, Option<String>) {
         let (t, problem) = self.load_checked(key);
-        match scheme.filter(|s| t.file.color_schemes.contains_key(*s)) {
-            Some(s) => (Arc::new(Theme::new(t.key.clone(), t.file.with_color_scheme(s), t.folder.clone())), problem),
-            None => (t, problem),
-        }
+        (with_scheme(t, scheme), problem)
     }
 
     /// Like `load`, plus a message for the user when `key` couldn't be used and the default
@@ -273,13 +270,34 @@ impl ThemeManager {
     /// key is itself a valid id, and a theme folder can come from anyone.
     pub fn load_checked(&self, key: &str) -> (Arc<Theme>, Option<String>) {
         let key = builtin::current_key(key.trim());
-        let info = self.find(key);
+        let problem = match self.load_listed(key) {
+            Ok(theme) => return (theme, None),
+            Err(problem) => problem,
+        };
+        let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
+        let problem = problem.filter(|_| !k.eq_ignore_ascii_case(key)).map(|p| format!("{p}, using {k}"));
+        if let Some(p) = &problem {
+            log::warn!("{p}");
+        }
+        (Arc::new(Theme::new(k, file, None)), problem)
+    }
+
+    /// Listed theme `key` with colour scheme `scheme` applied (when it has it), or why it
+    /// can't be used ("Theme “x” couldn't be loaded"), with no theme loaded in its place.
+    pub fn try_load_with_scheme(&self, key: &str, scheme: Option<&str>) -> Result<Arc<Theme>, String> {
+        let key = builtin::current_key(key.trim());
+        let t = self.load_listed(key).map_err(|p| p.unwrap_or_else(|| "No theme was chosen".into()))?;
+        Ok(with_scheme(t, scheme))
+    }
+
+    /// Listed theme `key` (already trimmed and renamed), or why not: None for an empty key.
+    fn load_listed(&self, key: &str) -> Result<Arc<Theme>, Option<String>> {
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };
-        if let Some(info) = info {
+        if let Some(info) = self.find(key) {
             match &info.dir {
                 None => {
                     if let Some((k, file)) = builtin::all().into_iter().find(|(k, _)| *k == info.key) {
-                        return (Arc::new(Theme::new(k, file, None)), None);
+                        return Ok(Arc::new(Theme::new(k, file, None)));
                     }
                 }
                 Some(dir) => {
@@ -288,7 +306,7 @@ impl ThemeManager {
                             self.note_load(&info.key, true);
                             log_notes(&info.key, &file, &notes);
                             let folder = ThemeFolder::open(dir.clone());
-                            return (Arc::new(Theme::new(info.key.clone(), file, Some(folder))), None);
+                            return Ok(Arc::new(Theme::new(info.key.clone(), file, Some(folder))));
                         }
                         Err(e) => {
                             self.note_load(&info.key, false);
@@ -299,12 +317,15 @@ impl ThemeManager {
                 }
             }
         }
-        let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
-        let problem = problem.filter(|_| !k.eq_ignore_ascii_case(key)).map(|p| format!("{p}, using {k}"));
-        if let Some(p) = &problem {
-            log::warn!("{p}");
-        }
-        (Arc::new(Theme::new(k, file, None)), problem)
+        Err(problem)
+    }
+}
+
+/// Theme `t` with its colour scheme `scheme` applied, when it has it.
+fn with_scheme(t: Arc<Theme>, scheme: Option<&str>) -> Arc<Theme> {
+    match scheme.filter(|s| t.file.color_schemes.contains_key(*s)) {
+        Some(s) => Arc::new(Theme::new(t.key.clone(), t.file.with_color_scheme(s), t.folder.clone())),
+        None => t,
     }
 }
 

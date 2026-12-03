@@ -415,6 +415,16 @@ pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str)
     list.iter().filter(|t| t.parts.offered(page.part(), &t.key, in_use)).collect()
 }
 
+/// Use theme `key` in `part`'s mode. "Theme changed" only when it did: a theme that can't be
+/// loaded says so, and the saved choice stays. Whether it changed.
+fn use_theme(st: &mut AppState, part: Part, key: &str) -> bool {
+    let used = st.use_theme(part, key);
+    if used {
+        st.notify("Theme changed");
+    }
+    used
+}
+
 /// The theme the page's mode is set to (`AppState::theme_key`).
 pub(super) fn in_use(st: &AppState, page: Page) -> &str {
     st.theme_key(page.part())
@@ -661,11 +671,7 @@ fn theme_card(ui: &mut Ui, st: &mut AppState, t: &mut Themes, th: &InstalledThem
                     r.on_hover_text("Use it for the desktop window")
                 };
                 if r.clicked() {
-                    match page {
-                        Page::Desktop => st.set_desktop_theme(&th.key),
-                        Page::Controller => st.set_controller_theme(&th.key),
-                    }
-                    st.notify("Theme changed");
+                    use_theme(st, page.part(), &th.key);
                 }
             });
         });
@@ -944,13 +950,8 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
         }
     });
     if let Some((key, controller)) = use_it {
-        if controller {
-            st.set_controller_theme(&key);
-        } else {
-            st.set_desktop_theme(&key);
-        }
-        st.notify("Theme changed");
-        close = true;
+        // A theme that can't be used keeps the report open, next to the error saying why.
+        close = use_theme(st, if controller { Part::Controller } else { Part::Desktop }, &key);
     }
     if let (Some(opts), Some(Ok(prev))) = (rerun, reports.first())
         && !t.busy()
@@ -1084,7 +1085,11 @@ fn line(ui: &mut Ui, mark: &str, mark_color: egui::Color32, text: &str, color: e
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, Report, builtin_blurb, covers_label, listed_under, report_in_use, shown_on, use_state};
+    use super::{
+        Page, Pal, Report, Themes, builtin_blurb, covers_label, listed_under, report_in_use, report_window, shown_on,
+        use_state,
+    };
+    use crate::app::AppState;
     use crate::theme::catalog::installed;
     use crate::theme::parts::Parts;
     use crate::theme::{TempThemes, ThemeManager};
@@ -1150,6 +1155,62 @@ mod tests {
         assert!(report_in_use(&st, &rep("Meridian", true)));
         assert!(!report_in_use(&st, &rep("Meridian", false)), "not on the desktop");
         assert!(report_in_use(&st, &rep("Lodestar", false)));
+    }
+
+    /// One frame of the install report on a 1280x800 window with `events`; the centre of the
+    /// text `find` when it is drawn.
+    fn report_frame(st: &mut AppState, t: &mut Themes, events: Vec<egui::Event>, find: &str) -> Option<egui::Pos2> {
+        let ctx = st.ctx().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| report_window(&ui.ctx().clone(), st, t, &Pal::default()));
+        out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(x) if x.galley.job.text == find => Some(x.pos + x.galley.rect.center().to_vec2()),
+            _ => None,
+        })
+    }
+
+    /// "Use this theme" in the install report closes it once the theme is in use, and keeps it
+    /// open when the theme can't be loaded, next to the error saying why.
+    #[test]
+    fn the_install_report_stays_open_when_its_theme_cant_be_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let theme = st.themes.themes_dir().join("mine");
+        crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+        st.themes.refresh();
+        std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+        let rep =
+            Report { key: "mine".into(), name: "Mine".into(), what: "Desktop theme".into(), ..Default::default() };
+        let mut t = Themes { reports: vec![Ok(rep)], ..Default::default() };
+        let click = |st: &mut AppState, t: &mut Themes| {
+            let at = report_frame(st, t, vec![], "Use this theme").expect("the button is drawn");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                report_frame(st, t, events, "");
+            }
+        };
+        for _ in 0..3 {
+            report_frame(&mut st, &mut t, vec![], "");
+        }
+
+        click(&mut st, &mut t);
+        assert!(st.toasts.iter().any(|x| x.text.contains("couldn't be loaded")), "the player is told why");
+        assert_eq!(t.reports.len(), 1, "the report stays open");
+        assert_eq!(st.config.desktop_theme, "Lodestar");
+
+        std::fs::write(theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n").unwrap();
+        click(&mut st, &mut t);
+        assert_eq!(st.config.desktop_theme, "mine");
+        assert!(t.reports.is_empty(), "the report closes once the theme is in use");
     }
 
     /// The install report names the page of each part the theme has.
@@ -1219,5 +1280,41 @@ mod tests {
         assert!(builtin_blurb("Lodestar Ambient", "x", Page::Desktop).contains("art blended behind"));
         assert!(builtin_blurb("Lodestar Ambient", "x", Page::Controller).starts_with("The Lodestar layout"));
         assert_eq!(builtin_blurb("Classic", "", Page::Controller), "Part of Lodestar");
+    }
+
+    /// Use on a theme that can't be loaded (its files are broken) says so, keeps the theme
+    /// shown and the saved choice, and never says "Theme changed"; also when that theme is the
+    /// saved choice, drawn as Lodestar meanwhile.
+    #[test]
+    fn use_on_a_theme_that_cant_be_loaded_keeps_the_saved_choice() {
+        use crate::theme::parts::Part;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        let theme = st.themes.themes_dir().join("mine");
+        crate::test_support::write_file(&theme.join("theme.toml"), "[theme]\nname = \"Mine\"\n");
+        st.themes.refresh();
+        std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+        let told = |st: &crate::app::AppState, text: &str| st.toasts.iter().any(|t| t.text.contains(text));
+
+        super::use_theme(&mut st, Part::Desktop, "Meridian");
+        assert!(told(&st, "Theme changed"));
+        st.toasts.clear();
+        super::use_theme(&mut st, Part::Desktop, "mine");
+        assert_eq!((st.config.desktop_theme.as_str(), st.desktop_theme.key.as_str()), ("Meridian", "Meridian"));
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
+
+        st.toasts.clear();
+        let controller = st.config.controller.theme.clone();
+        super::use_theme(&mut st, Part::Controller, "mine");
+        assert_eq!(st.config.controller.theme, controller, "controller mode keeps its theme too");
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
+
+        // Saved as the choice, drawn as Lodestar: Use leaves the choice as it is.
+        st.config.desktop_theme = "mine".into();
+        st.desktop_theme = st.themes.load("mine");
+        st.toasts.clear();
+        super::use_theme(&mut st, Part::Desktop, "mine");
+        assert_eq!((st.config.desktop_theme.as_str(), st.desktop_theme.key.as_str()), ("mine", "Lodestar"));
+        assert!(told(&st, "couldn't be loaded") && !told(&st, "Theme changed"));
     }
 }

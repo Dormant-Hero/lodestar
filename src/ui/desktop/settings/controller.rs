@@ -424,7 +424,7 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg) {
         });
     });
     if let Some(k) = set {
-        st.set_controller_theme(&k);
+        st.use_theme(Part::Controller, &k);
     }
     if crate::ui::theme_options::in_use(st, Part::Controller).is_some()
         && ui
