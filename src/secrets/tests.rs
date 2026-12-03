@@ -141,7 +141,7 @@ fn a_config_with_a_setting_that_cant_be_read_gives_no_key_and_no_copy() {
     assert_eq!(c.achievements.ra_username, "player", "the other settings are kept");
     assert!(!dir.path().join("config.toml.bak").exists());
     let every: BTreeSet<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
-    assert_eq!(c.keys_lost, KeysLost { no_copy: true, names: every });
+    assert_eq!(c.keys_lost, KeysLost { no_copy: true, names: every, ..Default::default() });
     c.save(&path).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(!saved.contains(NEVER_LOGGED) && saved.contains("ra_username") && saved.contains("[keys_lost]"));
@@ -237,7 +237,7 @@ fn a_config_with_a_game_option_and_a_key_elsewhere_keeps_no_copy() {
         assert_eq!(c.romm.token.as_deref(), Some("TESTKEY-taken"), "{text}");
         assert!(!bak.exists(), "a copy was kept of:\n{text}");
         let names = names.iter().map(|n| n.to_string()).collect();
-        assert_eq!(c.keys_lost, KeysLost { no_copy: true, names }, "{text}");
+        assert_eq!(c.keys_lost, KeysLost { no_copy: true, names, ..Default::default() }, "{text}");
         c.save(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert_eq!(saved.contains(&value), *stays, "{text}\n---\n{saved}");
@@ -263,7 +263,11 @@ fn a_config_with_an_array_of_tables_gives_no_key_and_no_copy() {
         let c = Config::load_file(&path);
         assert!(in_config(&c).is_empty(), "{text}");
         assert!(!dir.path().join("config.toml.bak").exists(), "{text}");
-        assert_eq!(c.keys_lost, KeysLost { no_copy: true, names: [name.to_string()].into() }, "{text}");
+        assert_eq!(
+            c.keys_lost,
+            KeysLost { no_copy: true, names: [name.to_string()].into(), ..Default::default() },
+            "{text}"
+        );
         c.save(&path).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains(&value));
     }
@@ -1335,7 +1339,11 @@ fn the_lists_of_key_names_lodestar_writes_mention_no_key() {
     let c = Config {
         keys_in_keyring: ["romm-password", "addon/com.x/api_key", "steam-web-api-key"].map(String::from).into(),
         keys_cleared: ["igdb-client-secret".to_string()].into(),
-        keys_lost: KeysLost { no_copy: true, names: ["romm-token", "addon/bar/pin"].map(String::from).into() },
+        keys_lost: KeysLost {
+            no_copy: true,
+            old_copy_removed: true,
+            names: ["romm-token", "addon/bar/pin"].map(String::from).into(),
+        },
         ..Config::default()
     };
     let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
@@ -1389,7 +1397,11 @@ fn a_config_saved_as_utf16_or_utf32_leaves_no_copy() {
             let c = Config::load_file(&path);
             assert!(in_config(&c).is_empty(), "{encoding}: {text}");
             assert!(!dir.path().join("config.toml.bak").exists(), "{encoding}: {text}");
-            assert_eq!(c.keys_lost, KeysLost { no_copy: true, names: [name.to_string()].into() }, "{encoding}: {text}");
+            assert_eq!(
+                c.keys_lost,
+                KeysLost { no_copy: true, names: [name.to_string()].into(), ..Default::default() },
+                "{encoding}: {text}"
+            );
             c.save(&path).unwrap();
             for f in std::fs::read_dir(dir.path()).unwrap() {
                 let f = f.unwrap().path();
@@ -1456,10 +1468,9 @@ fn an_old_copy_that_is_not_valid_toml_and_mentions_keys_is_removed() {
         assert!(std::fs::symlink_metadata(&bak).is_err(), "{label}");
         assert!(!dotfiles.join("config.toml.bak").exists(), "{label}");
         let names: BTreeSet<String> = ["romm-password", "steamgriddb-key"].map(String::from).into();
-        assert_eq!(st.config.keys_lost, KeysLost { no_copy: true, names }, "{label}");
-        let said = "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it. \
-                    Type these again: your RomM password (Settings, Libraries, RomM) and your SteamGridDB API key \
-                    (Settings, Metadata)";
+        assert_eq!(st.config.keys_lost, KeysLost { old_copy_removed: true, names, ..Default::default() }, "{label}");
+        let said = "An old copy of your settings mentioned keys, so Lodestar removed it. Type these again: your RomM \
+                    password (Settings, Libraries, RomM) and your SteamGridDB API key (Settings, Metadata)";
         assert_eq!(st.keys_lost_text().as_deref(), Some(said), "{label}");
         drop(st);
         // Kept in config.toml: asked for again at the next start.
@@ -1468,7 +1479,7 @@ fn an_old_copy_that_is_not_valid_toml_and_mentions_keys_is_removed() {
         assert_eq!(start().keys_lost_text().as_deref(), Some(said), "{label}");
         let lines = secrets_log().lock().clone();
         assert!(
-            lines.iter().any(|l| l.contains("a copy of settings that couldn't be read")
+            lines.iter().any(|l| l.starts_with(&format!("{}: ", bak.display()))
                 && l.ends_with(
                     said.replace("your RomM password (Settings, Libraries, RomM)", "romm-password")
                         .replace("your SteamGridDB API key (Settings, Metadata)", "steamgriddb-key")
@@ -1478,6 +1489,28 @@ fn an_old_copy_that_is_not_valid_toml_and_mentions_keys_is_removed() {
         );
         assert!(lines.iter().all(|l| !l.contains(&value)), "{lines:?}");
     }
+}
+
+/// A config.toml that can't be read and an old copy of one, both mentioning keys: Settings says
+/// what happened to each, and asks for the keys either named.
+#[test]
+fn a_config_and_an_old_copy_that_cant_be_read_are_both_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let file = st.paths.config_file();
+    let bak = file.with_extension("toml.bak");
+    crate::test_support::write_file(&file, "x = = 1\n[romm]\npassword = \"lost\"\n");
+    crate::test_support::write_file(&bak, "x = = 1\n[metadata]\nsteamgriddb_key = \"lost\"\n");
+    st.config = Config::load(&st.paths);
+    st.start_secrets(None, false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    assert!(!bak.exists());
+    let names: BTreeSet<String> = ["romm-password", "steamgriddb-key"].map(String::from).into();
+    assert_eq!(st.config.keys_lost, KeysLost { no_copy: true, old_copy_removed: true, names });
+    let said = "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it. An \
+                old copy of your settings mentioned keys, so Lodestar removed it. Type these again: your RomM \
+                password (Settings, Libraries, RomM) and your SteamGridDB API key (Settings, Metadata)";
+    assert_eq!(st.keys_lost_text().as_deref(), Some(said));
 }
 
 /// An older Lodestar's copy of a config.toml that wasn't valid TOML and mentions no key stays as

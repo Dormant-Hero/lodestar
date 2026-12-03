@@ -221,6 +221,7 @@ pub const NAMES_ONLY: &[&str] = &[
     "keys_lost",
     "keys_lost.names",
     "keys_lost.no_copy",
+    "keys_lost.old_copy_removed",
 ];
 
 /// `name` (a setting's name or whole path) says it holds a credential.
@@ -401,34 +402,53 @@ pub fn names(infos: &[crate::addons::AddonInfo]) -> Vec<String> {
         .collect()
 }
 
-/// What Settings and the log say about a config.toml that couldn't be read and mentioned keys,
-/// with the keys it named (`lost`, as they are to be said) to type again.
-pub fn lost_words(lost: &[String]) -> String {
-    let said = "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it";
-    match lost {
-        [] => said.to_string(),
-        [one] => format!("{said}. Type it again: {one}"),
-        [init @ .., last] => format!("{said}. Type these again: {} and {last}", init.join(", ")),
+/// What Settings and the log say about the settings files `lost` tells of, with the keys they
+/// named (`keys`, as they are to be said) to type again.
+pub fn lost_words(lost: &KeysLost, keys: &[String]) -> String {
+    let mut said = vec![];
+    if lost.no_copy {
+        said.push(
+            "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it".into(),
+        );
     }
+    if lost.old_copy_removed {
+        said.push("An old copy of your settings mentioned keys, so Lodestar removed it".into());
+    }
+    match keys {
+        [] => {}
+        [one] => said.push(format!("Type it again: {one}")),
+        [init @ .., last] => said.push(format!("Type these again: {} and {last}", init.join(", "))),
+    }
+    said.join(". ")
 }
 
-/// The keys a config.toml Lodestar couldn't read mentioned, by name (never a value): Settings
-/// asks for each until it is typed again or found in the store, or until the user dismisses it.
-/// config.toml keeps it until then.
+/// The keys settings files Lodestar couldn't read mentioned, by name (never a value): a
+/// config.toml it couldn't read, or an old copy of one it removed. Settings asks for each until
+/// it is typed again or found in the store, or until the user dismisses it. config.toml keeps it
+/// until then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct KeysLost {
-    /// The file mentioned keys, so Lodestar kept no copy of it.
+    /// config.toml couldn't be read and mentioned keys, so Lodestar kept no copy of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_copy: bool,
-    /// The keys it named, to type again.
+    /// An old copy of config.toml (config.toml.bak) that couldn't be read mentioned keys, so
+    /// Lodestar removed it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub old_copy_removed: bool,
+    /// The keys they named, to type again.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub names: BTreeSet<String>,
 }
 
 impl KeysLost {
     pub fn is_empty(&self) -> bool {
-        !self.no_copy && self.names.is_empty()
+        !self.no_copy && !self.old_copy_removed && self.names.is_empty()
+    }
+
+    /// It tells of a settings file Lodestar didn't keep: config.toml's copy, or an old copy.
+    pub fn tells_of_a_file(&self) -> bool {
+        self.no_copy || self.old_copy_removed
     }
 }
 

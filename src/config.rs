@@ -447,8 +447,8 @@ pub struct Config {
     /// them, so a key is never lost on the way.
     #[serde(skip)]
     pub secrets_in_file: crate::secrets::Unmoved,
-    /// Keys a config.toml that wasn't valid TOML lost (secrets.rs), for Settings to ask for
-    /// until they are typed again. Names only.
+    /// Keys a config.toml Lodestar couldn't read lost, or an old copy of one it removed
+    /// (secrets.rs), for Settings to ask for until they are typed again. Names only.
     #[serde(skip_serializing_if = "crate::secrets::KeysLost::is_empty")]
     pub keys_lost: crate::secrets::KeysLost,
 }
@@ -883,7 +883,8 @@ impl Config {
         // Keys taken from it (read as settings) aren't asked for again.
         let taken = crate::secrets::in_config(&cfg);
         let lost: Vec<String> = said.names.into_iter().filter(|n| !taken.contains_key(n)).collect();
-        log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&lost));
+        let said = crate::secrets::KeysLost { no_copy: true, ..Default::default() };
+        log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&said, &lost));
         cfg.keys_lost.no_copy = true;
         cfg.keys_lost.names.extend(lost);
         cfg

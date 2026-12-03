@@ -73,7 +73,7 @@ impl AppState {
         }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
         if let Some(said) = scrub_backup(&config, &names) {
-            self.config.keys_lost.no_copy = true;
+            self.config.keys_lost.old_copy_removed = true;
             self.config.keys_lost.names.extend(said.names);
             // Kept in config.toml at once, so Settings still asks after a restart.
             if let Err(e) = self.config.save(&config) {
@@ -298,9 +298,9 @@ impl AppState {
 }
 
 impl AppState {
-    /// What Settings still asks for after a config.toml that couldn't be read: the keys it named
-    /// that the settings lack (neither in the store nor typed again since). Nothing once every
-    /// key it named is back.
+    /// What Settings still asks for after a config.toml (or an old copy of it) that couldn't be
+    /// read: the keys it named that the settings lack (neither in the store nor typed again
+    /// since). Nothing once every key it named is back.
     fn keys_still_lost(&self) -> secrets::KeysLost {
         let lost = &self.config.keys_lost;
         let now = secrets::in_config(&self.config);
@@ -308,7 +308,7 @@ impl AppState {
         if !lost.names.is_empty() && names.is_empty() {
             return secrets::KeysLost::default();
         }
-        secrets::KeysLost { no_copy: lost.no_copy, names }
+        secrets::KeysLost { names, ..lost.clone() }
     }
 
     /// Stop asking for the lost keys the settings have again (typed, or found in the store); true
@@ -329,9 +329,9 @@ impl AppState {
         self.save_config();
     }
 
-    /// Settings' words about a config.toml that couldn't be read and mentioned keys: that no copy
-    /// of it was kept, and each key it named with where to type it again, until it is typed (or
-    /// the user dismisses it).
+    /// Settings' words about a config.toml that couldn't be read and mentioned keys, or an old
+    /// copy of one: that no copy of it was kept (or the old copy was removed), and each key it
+    /// named with where to type it again, until it is typed (or the user dismisses it).
     pub(crate) fn keys_lost_text(&self) -> Option<String> {
         if !self.secrets.loaded {
             return None;
@@ -339,7 +339,7 @@ impl AppState {
         let still = self.keys_still_lost();
         let lost: Vec<String> =
             still.names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
-        still.no_copy.then(|| secrets::lost_words(&lost))
+        still.tells_of_a_file().then(|| secrets::lost_words(&still, &lost))
     }
 }
 
@@ -421,7 +421,8 @@ fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
         return None;
     }
     let lost: Vec<String> = said.names.iter().cloned().collect();
-    log::warn!("removed {}, a copy of settings that couldn't be read. {}", bak.display(), secrets::lost_words(&lost));
+    let removed = secrets::KeysLost { old_copy_removed: true, ..Default::default() };
+    log::warn!("{}: {}", bak.display(), secrets::lost_words(&removed, &lost));
     Some(said)
 }
 
