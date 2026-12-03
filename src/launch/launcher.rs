@@ -73,6 +73,21 @@ pub(super) fn track_mode(kind: ResolvedKind, tracking: TrackingMode, folder: Opt
 
 /// How the monitor follows the launch of `r` under `plan` (`track_mode` plus the store-client
 /// and Heroic cases).
+/// What a launch goes through, for "Starting X via Y…".
+pub(super) fn via_of(r: &Resolved, plan: &LaunchPlan) -> Via {
+    if is_heroic_link(r) {
+        Via::Heroic
+    } else if is_epic_launcher_link(r) {
+        Via::EpicLauncher
+    } else if plan.via_client {
+        Via::StoreClient
+    } else if matches!(r.kind, ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. }) {
+        Via::Steam
+    } else {
+        Via::Direct
+    }
+}
+
 pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
     let mut mode = track_mode(r.kind, plan.tracking, plan.install_dir.as_deref());
     if plan.via_client
@@ -276,20 +291,7 @@ impl Launcher {
             tag: tag.clone(),
         };
         let tx = self.monitor_tx();
-        self.via.insert(
-            id,
-            if is_heroic_link(r) {
-                Via::Heroic
-            } else if is_epic_launcher_link(r) {
-                Via::EpicLauncher
-            } else if plan.via_client {
-                Via::StoreClient
-            } else if matches!(r.kind, ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. }) {
-                Via::Steam
-            } else {
-                Via::Direct
-            },
-        );
+        self.via.insert(id, via_of(r, plan));
         self.register_hygiene(id, r, plan, mode, &tag);
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);

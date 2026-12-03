@@ -227,6 +227,30 @@ fn the_launcher_the_user_picks_starts_the_game() {
     assert!(db.get(id).unwrap().unwrap().installs.is_empty());
 }
 
+/// A game gone from every launcher that had it: the installs it had are forgotten, so an old
+/// pick can't start it through a launcher that no longer has it.
+#[test]
+fn a_game_uninstalled_everywhere_forgets_its_installs() {
+    let mut db = Db::open_memory().unwrap();
+    let mut g = sg(Source::Epic, "abc", "Game");
+    let heroic = LaunchSpec::Url("heroic://launch?appName=abc&runner=legendary".into());
+    let epic = LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into());
+    g.installed = true;
+    g.launch = Some(heroic.clone());
+    g.installs = vec![
+        Install { via: "heroic".into(), install_dir: Some("/g/h".into()), launch: heroic, size_bytes: None },
+        Install { via: "epic-launcher".into(), install_dir: Some("/g/e".into()), launch: epic, size_bytes: None },
+    ];
+    db.merge_scan(std::slice::from_ref(&g), &[Source::Epic]).unwrap();
+    let id = db.load_all().unwrap()[0].id;
+    assert_eq!(db.get(id).unwrap().unwrap().installs.len(), 2);
+    // Not listed by the next scan at all.
+    db.merge_scan(&[], &[Source::Epic]).unwrap();
+    let gone = db.get(id).unwrap().unwrap();
+    assert!(!gone.installed);
+    assert!(gone.installs.is_empty());
+}
+
 /// Epic's own launcher couldn't be read (`ScanReport::part_errors`): the games it had a hand in
 /// keep their rows as they were, while Heroic's other games update.
 #[test]

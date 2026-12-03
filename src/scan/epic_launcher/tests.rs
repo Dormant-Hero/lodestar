@@ -256,6 +256,28 @@ fn the_same_game_in_heroic_is_one_entry() {
     assert!(g.installs.is_empty(), "only one launcher has it installed");
 }
 
+/// A game Heroic only owns, started by Epic's launcher: Heroic's own launch options are for
+/// its own launch and don't go along.
+#[test]
+fn heroics_launch_options_stay_with_heroic() {
+    let mut owned = ScannedGame::new(Source::Epic, SMORGE, "S'Morge");
+    owned.launch = Some(LaunchSpec::Url(heroic::launch_url(SMORGE, "legendary")));
+    owned.source_launch_options = Some("-skipintro".into());
+    owned.installed = false;
+    let mut out = vec![owned.clone()];
+    let mut egl = ScannedGame::new(Source::Epic, SMORGE, "S'Morge");
+    egl.installed = true;
+    egl.launch = Some(LaunchSpec::Url(SMORGE_LINK.into()));
+    heroic::merge_epic_launcher(&mut out, vec![egl.clone()]);
+    assert_eq!(out[0].launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
+    assert_eq!(out[0].source_launch_options, None);
+    // Installed in Heroic too: Heroic starts it by default, with its options.
+    owned.installed = true;
+    let mut out = vec![owned];
+    heroic::merge_epic_launcher(&mut out, vec![egl]);
+    assert_eq!(out[0].source_launch_options.as_deref(), Some("-skipintro"));
+}
+
 #[test]
 fn no_launcher_no_games() {
     let tmp = tempfile::tempdir().unwrap();

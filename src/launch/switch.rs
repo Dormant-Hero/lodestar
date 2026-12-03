@@ -169,18 +169,24 @@ impl AppState {
         if !self.launcher.active_games().contains(&id) || self.launcher.is_started(id) {
             return None;
         }
-        let name = self.game_name(id);
-        let client = match self.launcher.launched_via(id) {
-            Some(crate::launch::Via::StoreClient) => self.library.get(id).map(|g| client_name(g.source)),
-            Some(crate::launch::Via::Heroic) => Some("Heroic"),
-            Some(crate::launch::Via::EpicLauncher) => Some("Epic Games Launcher"),
-            Some(crate::launch::Via::Steam) => return Some(format!("Starting {name} via Steam…")),
-            _ => None,
-        };
-        Some(match client {
-            Some(c) => format!("Starting {name} via {c}… sign in there if asked"),
-            None => format!("Starting {name}…"),
-        })
+        let source = self.library.get(id).map(|g| g.source);
+        Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
+    }
+}
+
+/// "Starting X via Y…" for a game started through `via`, of library `source`.
+fn starting_line(name: &str, via: Option<crate::launch::Via>, source: Option<Source>) -> String {
+    use crate::launch::Via;
+    let client = match via {
+        Some(Via::StoreClient) => source.map(client_name),
+        Some(Via::Heroic) => Some("Heroic"),
+        Some(Via::EpicLauncher) => Some("Epic Games Launcher"),
+        Some(Via::Steam) => return format!("Starting {name} via Steam…"),
+        _ => None,
+    };
+    match client {
+        Some(c) => format!("Starting {name} via {c}… sign in there if asked"),
+        None => format!("Starting {name}…"),
     }
 }
 
@@ -313,6 +319,23 @@ mod tests {
         st.launch(id);
         assert_eq!(st.launch_status(id).as_deref(), Some("Starting Overwatch via Battle.net… sign in there if asked"));
         assert_eq!(client_name(Source::Riot), "Riot Client");
+        // Epic's own launcher, through its link (never started here: the line comes from what
+        // the launch goes through).
+        use crate::launch::{Via, launcher::via_of};
+        let mut epic = ScannedGame::new(Source::Epic, "abc", "S'Morge");
+        epic.launch =
+            Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into()));
+        epic.installed = true;
+        db.merge_scan(&[epic], &[Source::Epic]).unwrap();
+        st.reload_library();
+        let g = st.library.games.iter().find(|g| g.name == "S'Morge").unwrap();
+        let r = crate::launch::resolve(g).unwrap();
+        let via = via_of(&r, &Default::default());
+        assert_eq!(via, Via::EpicLauncher);
+        assert_eq!(
+            starting_line("S'Morge", Some(via), Some(Source::Epic)),
+            "Starting S'Morge via Epic Games Launcher… sign in there if asked"
+        );
         let m = sleeper(&mut st, "Plain", "30");
         assert_eq!(st.launch_status(m), None, "not launched");
         stop_all(&mut st);

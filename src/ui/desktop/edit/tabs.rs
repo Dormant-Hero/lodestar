@@ -338,14 +338,7 @@ fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
             });
     });
     if let Some(p) = pick {
-        d.launch_via = p.map(|n| d.installs[n].via.clone());
-        let dir = d.installs[p.unwrap_or(0)].install_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-        if d.install_dir.source.is_some() {
-            d.install_dir.source = Some(dir.clone());
-        }
-        if !d.install_dir.over {
-            d.install_dir.text = dir;
-        }
+        d.pick_launcher(p);
     }
     hint_text(ui, "More than one launcher has this game installed. Play starts it through this one.", pal);
 }
