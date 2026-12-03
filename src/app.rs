@@ -513,18 +513,7 @@ impl AppState {
                             Err(e) => log::warn!("art clean-up: {e:#}"),
                         }
                     }
-                    // Library add-ons run last, in a pass of their own: a slow or hanging one
-                    // (up to its timeout) must not hold back the built-in libraries' games.
-                    let addon_key = Source::Addon.key();
-                    let addons_on = !scan_ctx.addons.enabled.is_empty()
-                        && !scan_ctx.config.disabled_sources.iter().any(|k| k == addon_key);
-                    let mut first_ctx = scan_ctx.clone();
-                    if addons_on {
-                        first_ctx.config.disabled_sources.push(addon_key.to_string());
-                    }
-                    let mut report = scan::run_all(&first_ctx);
-                    let mut stats = db.merge_report(&report)?;
-                    if addons_on {
+                    let (report, stats) = scan_into_library(&mut db, &scan_ctx, |report| {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
                             part_errors: report.part_errors.clone(),
@@ -532,22 +521,7 @@ impl AppState {
                             elapsed: report.elapsed,
                         });
                         ctx.request_repaint();
-                        let mut addon_ctx = scan_ctx.clone();
-                        addon_ctx.config.disabled_sources =
-                            Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
-                        let more = scan::run_all(&addon_ctx);
-                        let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
-                        stats.added += st2.added;
-                        stats.updated += st2.updated;
-                        stats.removed += st2.removed;
-                        stats.uninstalled += st2.uninstalled;
-                        stats.missing += st2.missing;
-                        report.games.extend(more.games);
-                        report.ok_sources.extend(more.ok_sources);
-                        report.per_source.extend(more.per_source);
-                        report.duplicates_dropped += more.duplicates_dropped;
-                        report.elapsed += more.elapsed;
-                    }
+                    })?;
                     log::info!(
                         "scan: {} games from {} sources in {:?} ({stats:?}, {} duplicates dropped)",
                         report.games.len(),
@@ -1260,6 +1234,46 @@ impl AppState {
 }
 
 mod probe;
+
+/// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
+/// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
+/// to its timeout) must not hold back the built-in libraries' games, which are in the library
+/// when `built_in_done` is called. A part of a library that failed keeps its games as an
+/// earlier scan found them (`Db::merge_report`).
+pub(crate) fn scan_into_library(
+    db: &mut Db,
+    scan_ctx: &ScanContext,
+    mut built_in_done: impl FnMut(&ScanReport),
+) -> anyhow::Result<(ScanReport, crate::db::MergeStats)> {
+    let addon_key = Source::Addon.key();
+    let addons_on =
+        !scan_ctx.addons.enabled.is_empty() && !scan_ctx.config.disabled_sources.iter().any(|k| k == addon_key);
+    let mut first_ctx = scan_ctx.clone();
+    if addons_on {
+        first_ctx.config.disabled_sources.push(addon_key.to_string());
+    }
+    let mut report = scan::run_all(&first_ctx);
+    let mut stats = db.merge_report(&report)?;
+    if addons_on {
+        built_in_done(&report);
+        let mut addon_ctx = scan_ctx.clone();
+        addon_ctx.config.disabled_sources =
+            Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
+        let more = scan::run_all(&addon_ctx);
+        let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
+        stats.added += st2.added;
+        stats.updated += st2.updated;
+        stats.removed += st2.removed;
+        stats.uninstalled += st2.uninstalled;
+        stats.missing += st2.missing;
+        report.games.extend(more.games);
+        report.ok_sources.extend(more.ok_sources);
+        report.per_source.extend(more.per_source);
+        report.duplicates_dropped += more.duplicates_dropped;
+        report.elapsed += more.elapsed;
+    }
+    Ok((report, stats))
+}
 
 #[cfg(test)]
 mod state_tests;

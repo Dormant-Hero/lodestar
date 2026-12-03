@@ -290,6 +290,12 @@ fn no_launcher_no_games() {
     assert!(c.part_errors.take().is_empty());
 }
 
+fn mkfifo(p: &Path) {
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid, NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+}
+
 /// A list that can't be read (too large, a FIFO, a link to a device, a folder) fails the
 /// launcher's part only, at once: Heroic's games are still listed.
 #[test]
@@ -307,11 +313,6 @@ fn a_broken_list_fails_only_the_launchers_part() {
     let data = home.join(".local/share").join(DATA_FOLDER);
     std::fs::create_dir_all(&data).unwrap();
     let list = data.join("installations.jsonl");
-    let mkfifo = |p: &Path| {
-        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: a valid, NUL-terminated path.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    };
     type Make = Box<dyn Fn(&Path)>;
     let broken: [(&str, Make); 4] = [
         ("too large", Box::new(|p| std::fs::File::create(p).unwrap().set_len(65 << 20).unwrap())),
@@ -342,6 +343,26 @@ fn a_broken_list_fails_only_the_launchers_part() {
     let mut c = ctx(home);
     c.config.disabled_sources.push(Source::Epic.key().into());
     assert!(crate::scan::run_all(&c).part_errors.is_empty());
+}
+
+/// The scan the app and `--scan` run: while the launcher's list can't be read, its game keeps
+/// its row as the last good scan found it, and Heroic's games still update.
+#[test]
+fn the_library_keeps_the_launchers_game_while_its_list_cant_be_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let list = setup(home).join("installations.jsonl");
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let smorge = |db: &crate::db::Db| db.load_all().unwrap().into_iter().find(|g| g.source_id == SMORGE).unwrap();
+    crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    assert!(smorge(&db).installed);
+    std::fs::remove_file(&list).unwrap();
+    mkfifo(&list);
+    let (report, _) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    assert_eq!(report.part_errors.len(), 1, "{:?}", report.part_errors);
+    let g = smorge(&db);
+    assert!(g.installed, "kept as the last good scan found it");
+    assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
 }
 
 #[test]

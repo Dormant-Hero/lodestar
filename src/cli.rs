@@ -448,11 +448,18 @@ fn theme_options(paths: &Paths, key: &str, set: Option<&str>) -> i32 {
     0
 }
 
-/// `--scan`: scan every library, print per-source counts, merge the result into the library.
+/// `--scan`: scan every library, merge the result into the library, print per-source counts.
 fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
     let config = crate::secrets_app::with_stored_keys(paths, config);
     let ctx = scan::ScanContext::from_config(&config);
-    let report = scan::run_all(&ctx);
+    let merged = db::Db::open(&paths.db_file()).and_then(|mut d| crate::app::scan_into_library(&mut d, &ctx, |_| {}));
+    let (report, stats) = match merged {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("library update failed: {e:#}");
+            return 0;
+        }
+    };
     for (src, r) in &report.per_source {
         match &r.error {
             Some(e) => println!("{:<8} ERROR {e}", src.key()),
@@ -463,10 +470,7 @@ fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
         println!("{:<8} ERROR in {}, its games keep the last scan: {}", e.part.source().key(), e.part.name(), e.error);
     }
     println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.games.len(), report.elapsed);
-    match db::Db::open(&paths.db_file()).and_then(|mut d| d.merge_report(&report)) {
-        Ok(stats) => println!("library: {stats:?}"),
-        Err(e) => eprintln!("library update failed: {e:#}"),
-    }
+    println!("library: {stats:?}");
     0
 }
 
