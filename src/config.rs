@@ -816,12 +816,23 @@ impl Config {
     /// (hand edits, a config from a newer version) resets only that setting, not the whole file.
     /// When anything had to be dropped, the original file is copied to `config.toml.bak` first,
     /// because the next save would otherwise overwrite the user's settings for good.
+    ///
+    /// Such a file can't be read as a whole, so no key, token or password is taken from it:
+    /// keys the store has keep working, and Settings asks for the ones it named. When it mentions
+    /// any, it isn't copied either (see [`Config::load_with`]).
     pub fn load(paths: &Paths) -> Config {
-        Config::load_file(&paths.config_file())
+        Config::load_with(&paths.config_file(), Some(&paths.data_dir.join("addons")))
     }
 
-    /// [`Config::load`] from the settings file at `path`.
+    /// [`Config::load`] from the settings file at `path`, with only Lodestar's own keys known.
+    #[cfg(test)]
     pub fn load_file(path: &Path) -> Config {
+        Config::load_with(path, None)
+    }
+
+    /// [`Config::load`] from the settings file at `path`; the secret settings of the add-ons in
+    /// `addons` count as keys too.
+    pub fn load_with(path: &Path, addons: Option<&Path>) -> Config {
         let text = match std::fs::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => {
@@ -838,25 +849,30 @@ impl Config {
             }
         };
         let (mut cfg, problems) = Config::parse_lenient(&text);
-        if !problems.is_empty() {
-            // Keys the settings couldn't give (text that isn't valid TOML) still move.
-            crate::secrets::recover_from_text(&mut cfg, &text);
-            let bak = path.with_extension("toml.bak");
-            log::warn!(
-                "config {}: {}; kept the rest, original saved as {}",
-                path.display(),
-                problems.join("; "),
-                bak.display()
-            );
-            // Without the secrets: the copy stays when they have moved out of config.toml.
-            let names: Vec<String> = crate::secrets::KNOWN.iter().map(|k| k.name.to_string()).collect();
-            let kept = crate::secrets::strip_from_text(&text, &names);
-            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.text.as_bytes()) {
-                log::warn!("could not back up {}: {e}", path.display());
-            }
-            if let Some(left) = kept.left_out {
-                cfg.keys_lost.add(left, &crate::secrets::in_config(&cfg));
-            }
+        if problems.is_empty() {
+            return cfg;
+        }
+        let problems = problems.join("; ");
+        let addons = addons.map(|dir| {
+            let mut m = crate::addons::AddonManager::new(dir.to_path_buf());
+            m.refresh();
+            m
+        });
+        let names = crate::secrets::names(addons.as_ref().map_or(&[], |m| m.list()));
+        crate::secrets::forget_all(&mut cfg, &names);
+        let said = crate::secrets::mentions(&text, &names);
+        if said.any {
+            // A copy would keep the keys in plain text, wherever they are in it.
+            let lost: Vec<String> = said.names.iter().cloned().collect();
+            log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&lost));
+            cfg.keys_lost.no_copy = true;
+            cfg.keys_lost.names.extend(said.names);
+            return cfg;
+        }
+        let bak = path.with_extension("toml.bak");
+        log::warn!("config {}: {problems}; kept the rest, original saved as {}", path.display(), bak.display());
+        if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, text.as_bytes()) {
+            log::warn!("could not back up {}: {e}", path.display());
         }
         cfg
     }

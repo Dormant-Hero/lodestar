@@ -57,11 +57,7 @@ impl AppState {
         let fields: Vec<(String, String)> =
             crate::addons::secret_fields(self.addons.list()).map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let split = self.config.addons.split_secrets(fields.iter().map(|(a, b)| (a.as_str(), b.as_str())));
-        let names: Vec<String> = secrets::KNOWN
-            .iter()
-            .map(|k| k.name.to_string())
-            .chain(fields.iter().map(|(id, key)| secrets::addon_name(id, key)))
-            .collect();
+        let names = secrets::names(self.addons.list());
         for (name, v) in split {
             self.config.secrets_in_file.add(name, v);
         }
@@ -76,12 +72,7 @@ impl AppState {
             self.notify_long(words);
         }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
-        let scrubbed = scrub_backup(&config, &names);
-        // The add-ons' keys a broken config.toml's copy left out are known by name only now.
-        if let Some(more) = scrubbed {
-            let now = secrets::in_config(&self.config);
-            self.config.keys_lost.add(more, &now);
-        }
+        scrub_backup(&config, &names);
         secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
@@ -300,19 +291,17 @@ impl AppState {
 }
 
 impl AppState {
-    /// The keys a config.toml that wasn't valid TOML lost that the settings still lack: neither
-    /// moved, nor in the store, nor typed again since.
+    /// What Settings still asks for after a config.toml that couldn't be read: the keys it named
+    /// that the settings lack (neither in the store nor typed again since). Nothing once every
+    /// key it named is back.
     fn keys_still_lost(&self) -> secrets::KeysLost {
         let lost = &self.config.keys_lost;
         let now = secrets::in_config(&self.config);
         let names: BTreeSet<String> = lost.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
-        // An add-on's key whose name couldn't be told: asked for while another add-on key is
-        // missing.
-        let in_addons = lost.in_addons
-            && crate::addons::secret_fields(self.addons.list())
-                .map(|(id, key)| secrets::addon_name(id, key))
-                .any(|n| !now.contains_key(&n) && !names.contains(&n));
-        secrets::KeysLost { names, in_addons }
+        if !lost.names.is_empty() && names.is_empty() {
+            return secrets::KeysLost::default();
+        }
+        secrets::KeysLost { no_copy: lost.no_copy, names }
     }
 
     /// Stop asking for the lost keys the settings have again (typed, or found in the store); true
@@ -327,31 +316,23 @@ impl AppState {
         changed
     }
 
-    /// Settings' "Don't ask again" under the lost keys' line.
-    pub(crate) fn stop_asking_for_lost_keys(&mut self) {
+    /// Settings' "Dismiss" under the lost keys' line.
+    pub(crate) fn dismiss_lost_keys(&mut self) {
         self.config.keys_lost = Default::default();
         self.save_config();
     }
 
-    /// Settings' words for the keys a config.toml that wasn't valid TOML lost, each with where
-    /// to type it again, until it is typed (or the user says not to ask).
+    /// Settings' words about a config.toml that couldn't be read and mentioned keys: that no copy
+    /// of it was kept, and each key it named with where to type it again, until it is typed (or
+    /// the user dismisses it).
     pub(crate) fn keys_lost_text(&self) -> Option<String> {
         if !self.secrets.loaded {
             return None;
         }
         let still = self.keys_still_lost();
-        let mut lost: Vec<String> =
+        let lost: Vec<String> =
             still.names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
-        if still.in_addons {
-            lost.push("keys in your add-ons' settings (Add-ons window)".into());
-        }
-        let (list, them) = match lost.as_slice() {
-            [] => return None,
-            [one] if !one.starts_with("keys ") => (one.clone(), "it"),
-            [one] => (one.clone(), "them"),
-            [init @ .., last] => (format!("{} and {last}", init.join(", ")), "them"),
-        };
-        Some(format!("Lodestar couldn't read your config.toml, so it couldn't keep {list}: type {them} again"))
+        still.no_copy.then(|| secrets::lost_words(&lost))
     }
 }
 
@@ -398,23 +379,28 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 /// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
 /// (`names`: its own, and the add-on settings that are secret), and private to the user.
 /// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
-/// readable by every account. Returns what it left out of a copy that isn't valid TOML.
-fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::LeftOut> {
+/// readable by every account. A copy that isn't valid TOML can't be read for its keys: it is
+/// left as it is, private.
+fn scrub_backup(config: &Path, names: &[String]) {
     let bak = config.with_extension("toml.bak");
-    let bytes = std::fs::read(&bak).ok()?;
+    let Ok(bytes) = std::fs::read(&bak) else { return };
     // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
     if let Err(e) = crate::fsutil::make_private(&bak) {
         log::warn!("couldn't make {} private: {e}", bak.display());
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
     let text = String::from_utf8_lossy(&bytes);
-    let kept = secrets::strip_from_text(&text, names);
-    if kept.text != text
-        && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.text.as_bytes())
-    {
-        log::warn!("couldn't take the keys out of {}: {e}", bak.display());
+    match secrets::without_keys(&text, names) {
+        Some(kept) => {
+            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes()) {
+                log::warn!("couldn't take the keys out of {}: {e}", bak.display());
+            }
+        }
+        None if secrets::holds_any(&text, names) => {
+            log::warn!("{} can't be read and mentions keys; it stays as it was, private", bak.display())
+        }
+        None => {}
     }
-    kept.left_out
 }
 
 /// config.toml and its copy when they are links (dotfiles) or have another name (hard links).

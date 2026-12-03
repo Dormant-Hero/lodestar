@@ -10,26 +10,10 @@ use super::*;
 use serde::de::{self, DeserializeSeed, IntoDeserializer, Visitor};
 use std::cell::RefCell;
 
-/// What a credential is called, anywhere in a setting's whole path ("romm.password").
-fn looks_like_a_credential(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
-    ["key", "token", "secret", "password", "passwd", "credential", "auth"].iter().any(|w| p.contains(w))
-}
-
-/// Settings whose path matches [`looks_like_a_credential`] but that hold no credential.
-const NOT_CREDENTIALS: &[(&str, &str)] = &[
-    // The names of the keys kept in the keyring (secrets.rs), never their values.
-    ("keys_in_keyring", "names of keys only"),
-    // The names of keys the user cleared while a copy stayed in the keyring, never values.
-    ("keys_cleared", "names of keys only"),
-    // The names of keys a broken config.toml lost, for Settings to ask for, never values.
-    ("keys_lost", "names of keys only"),
-    ("keys_lost.names", "names of keys only"),
-    ("keys_lost.in_addons", "whether one was an add-on's"),
-];
-
+/// Settings whose path is named like a credential ([`looks_like_a_credential`]) but that hold
+/// only names of keys (secrets.rs `NAMES_ONLY`, which says why for each).
 fn allowed(path: &str) -> bool {
-    NOT_CREDENTIALS.iter().any(|(p, _)| *p == path)
+    NAMES_ONLY.contains(&path)
 }
 
 /// Settings `Fill` can't fill, with why: each is checked to hold no credential by other means.
@@ -351,7 +335,7 @@ fn no_credential_ever_reaches_config_toml() {
     assert!(
         written.is_empty(),
         "config.toml has settings named like credentials: {written:?}. Keep them with the secrets module \
-         (secrets.rs `KNOWN`, `#[serde(skip_serializing)]`), or list them in NOT_CREDENTIALS with why they \
+         (secrets.rs `KNOWN`, `#[serde(skip_serializing)]`), or list them in NAMES_ONLY with why they \
          hold none"
     );
 
@@ -370,8 +354,8 @@ fn no_credential_ever_reaches_config_toml() {
             "{k} is kept by the secrets module but written to config.toml"
         );
     }
-    for (p, why) in NOT_CREDENTIALS {
-        assert!(fields.contains(*p), "NOT_CREDENTIALS lists {p} ({why}), which isn't a setting any more");
+    for p in NAMES_ONLY {
+        assert!(fields.contains(*p), "NAMES_ONLY lists {p}, which isn't a setting any more");
     }
 }
 
