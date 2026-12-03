@@ -1283,25 +1283,82 @@ fn a_valid_copy_loses_only_its_keys() {
 }
 
 /// An older Lodestar's copy of a config.toml that wasn't valid TOML can't be read for its keys:
-/// it is made private and left as it is, and the log says so without a value.
+/// when it mentions any, it is removed at start (also one saved as UTF-16, and one that is a
+/// link to a file of the user's own, with that file), and Settings asks for the keys it named,
+/// also after a restart. The log names them, never a value.
 #[test]
-fn an_old_copy_that_is_not_valid_toml_is_made_private() {
+fn an_old_copy_that_is_not_valid_toml_and_mentions_keys_is_removed() {
     secrets_log();
+    let value = format!("{NEVER_LOGGED}-old-copy");
+    let old = format!("x = = 1\n[romm]\npassword = \"{value}\"\n[metadata]\nsteamgriddb_key = \"{value}\"\n");
+    let wide = encoded(&old, "utf-16le-bom");
+    for (label, bytes, link) in
+        [("plain", old.as_bytes().to_vec(), false), ("utf-16", wide, false), ("link", old.as_bytes().to_vec(), true)]
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let start = || {
+            let mut st = crate::app::AppState::for_test(tmp.path());
+            st.config = Config::load(&st.paths);
+            st.start_secrets(None, false);
+            assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+            st
+        };
+        let file = crate::app::AppState::for_test(tmp.path()).paths.config_file();
+        let bak = file.with_extension("toml.bak");
+        crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
+        let dotfiles = tmp.path().join("dotfiles");
+        if link {
+            crate::test_support::write_file(&dotfiles.join("config.toml.bak"), &bytes);
+            std::os::unix::fs::symlink(dotfiles.join("config.toml.bak"), &bak).unwrap();
+        } else {
+            std::fs::write(&bak, &bytes).unwrap();
+            std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let st = start();
+        assert!(std::fs::symlink_metadata(&bak).is_err(), "{label}");
+        assert!(!dotfiles.join("config.toml.bak").exists(), "{label}");
+        let names: BTreeSet<String> = ["romm-password", "steamgriddb-key"].map(String::from).into();
+        assert_eq!(st.config.keys_lost, KeysLost { no_copy: true, names }, "{label}");
+        let said = "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it. \
+                    Type these again: your RomM password (Settings, Libraries, RomM) and your SteamGridDB API key \
+                    (Settings, Metadata)";
+        assert_eq!(st.keys_lost_text().as_deref(), Some(said), "{label}");
+        drop(st);
+        // Kept in config.toml: asked for again at the next start.
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("[keys_lost]") && saved.contains("ra_username") && !saved.contains(&value), "{saved}");
+        assert_eq!(start().keys_lost_text().as_deref(), Some(said), "{label}");
+        let lines = secrets_log().lock().clone();
+        assert!(
+            lines.iter().any(|l| l.contains("a copy of settings that couldn't be read")
+                && l.ends_with(
+                    said.replace("your RomM password (Settings, Libraries, RomM)", "romm-password")
+                        .replace("your SteamGridDB API key (Settings, Metadata)", "steamgriddb-key")
+                        .as_str()
+                )),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains(&value)), "{lines:?}");
+    }
+}
+
+/// An older Lodestar's copy of a config.toml that wasn't valid TOML and mentions no key stays as
+/// it is, private.
+#[test]
+fn an_old_copy_that_is_not_valid_toml_without_keys_is_made_private() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
     let file = st.paths.config_file();
     let bak = file.with_extension("toml.bak");
     crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
-    let old = format!("x = = 1\n[romm]\npassword = \"{NEVER_LOGGED}-old-copy\"\n");
-    crate::test_support::write_file(&bak, &old);
+    let old = "x = = 1\n[desktop]\nlast = \"Doom\"\nkeys_in_keyring = [\"romm-password\"]\n";
+    crate::test_support::write_file(&bak, old);
     std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
     st.config = Config::load(&st.paths);
     st.start_secrets(None, false);
     assert_eq!(std::fs::read_to_string(&bak).unwrap(), old);
     assert_eq!(mode(&bak), 0o600);
-    let lines = secrets_log().lock().clone();
-    assert!(lines.iter().any(|l| l.ends_with("can't be read and mentions keys; it stays as it was, private")));
-    assert!(lines.iter().all(|l| !l.contains(&format!("{NEVER_LOGGED}-old-copy"))), "{lines:?}");
+    assert!(st.config.keys_lost.is_empty());
 }
 
 /// The keys a config.toml that couldn't be read named are asked for in Settings (never a

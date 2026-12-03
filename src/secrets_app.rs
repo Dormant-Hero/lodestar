@@ -72,7 +72,14 @@ impl AppState {
             self.notify_long(words);
         }
         // config.toml keeps its keys until they have moved, so the copy needs none of them.
-        scrub_backup(&config, &names);
+        if let Some(said) = scrub_backup(&config, &names) {
+            self.config.keys_lost.no_copy = true;
+            self.config.keys_lost.names.extend(said.names);
+            // Kept in config.toml at once, so Settings still asks after a restart.
+            if let Err(e) = self.config.save(&config) {
+                log::warn!("couldn't save settings: {e:#}");
+            }
+        }
         secrets::remove_leftovers(&self.paths.config_dir);
         let ctx = self.ctx().clone();
         self.secrets.keeper = Some(Keeper::start(secrets::Start {
@@ -379,28 +386,43 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
 /// `config.toml.bak` (kept when a config had invalid settings) without any of Lodestar's keys
 /// (`names`: its own, and the add-on settings that are secret), and private to the user.
 /// Done at every start: an older Lodestar copied config.toml there as it was, keys and all, and
-/// readable by every account. A copy that isn't valid TOML can't be read for its keys: it is
-/// left as it is, private.
-fn scrub_backup(config: &Path, names: &[String]) {
+/// readable by every account. A copy that isn't valid TOML can't be read for its keys: when it
+/// mentions any ([`secrets::mentions`]) it is removed, and what it said is returned for Settings
+/// to ask for the keys it named; without, it is left as it is, private.
+fn scrub_backup(config: &Path, names: &[String]) -> Option<secrets::Mentions> {
     let bak = config.with_extension("toml.bak");
-    let Ok(bytes) = std::fs::read(&bak) else { return };
+    let bytes = std::fs::read(&bak).ok()?;
     // Private first, so a copy that can't be cleaned (or rewritten) is at least not left open.
     if let Err(e) = crate::fsutil::make_private(&bak) {
         log::warn!("couldn't make {} private: {e}", bak.display());
     }
     // Read as config.toml is: a stray byte that isn't UTF-8 doesn't keep the keys in.
     let text = String::from_utf8_lossy(&bytes);
-    match secrets::without_keys(&text, names) {
-        Some(kept) => {
-            if let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes()) {
-                log::warn!("couldn't take the keys out of {}: {e}", bak.display());
-            }
+    if toml::from_str::<toml::Table>(&text).is_ok() {
+        if let Some(kept) = secrets::without_keys(&text, names)
+            && let Err(e) = crate::fsutil::write_private_keeping_link(&bak, kept.as_bytes())
+        {
+            log::warn!("couldn't take the keys out of {}: {e}", bak.display());
         }
-        None if secrets::holds_any(&text, names) => {
-            log::warn!("{} can't be read and mentions keys; it stays as it was, private", bak.display())
-        }
-        None => {}
+        return None;
     }
+    let said = secrets::mentions(&text, names);
+    if !said.any {
+        return None;
+    }
+    // A link to a file of the user's own goes with the file it leads to; any other link only
+    // by itself (the file it leads to isn't Lodestar's to remove, and Settings says so).
+    let gone = match crate::fsutil::link_at(&bak) {
+        crate::fsutil::Link::Own(target) => std::fs::remove_file(target).and_then(|()| std::fs::remove_file(&bak)),
+        _ => std::fs::remove_file(&bak),
+    };
+    if let Err(e) = gone {
+        log::warn!("couldn't remove {}: {e}", bak.display());
+        return None;
+    }
+    let lost: Vec<String> = said.names.iter().cloned().collect();
+    log::warn!("removed {}, a copy of settings that couldn't be read. {}", bak.display(), secrets::lost_words(&lost));
+    Some(said)
 }
 
 /// config.toml and its copy when they are links (dotfiles) or have another name (hard links).
