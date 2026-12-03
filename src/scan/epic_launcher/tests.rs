@@ -365,6 +365,34 @@ fn the_library_keeps_the_launchers_game_while_its_list_cant_be_read() {
     assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
 }
 
+/// A menu shortcut into the launcher's game folds into it, and while the list can't be read
+/// it isn't listed as a second game either (the library keeps the game from before).
+#[test]
+fn a_shortcut_into_the_launchers_game_never_lists_it_twice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let list = setup(home).join("installations.jsonl");
+    let apps = home.join(".local/share/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    let exec = SMORGE_LINK.replace('%', "%%");
+    let entry = format!("[Desktop Entry]\nType=Application\nName=S'Morge\nCategories=Game;\nExec=xdg-open {exec}\n");
+    std::fs::write(apps.join("smorge.desktop"), entry).unwrap();
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let names = |db: &crate::db::Db| {
+        let mut v: Vec<_> = db.load_all().unwrap().into_iter().map(|g| (g.source, g.source_id)).collect();
+        v.sort();
+        v
+    };
+    let (report, _) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    assert_eq!(report.duplicates_dropped, 1);
+    assert_eq!(names(&db), [(Source::Epic, SMORGE.to_string())]);
+    std::fs::remove_file(&list).unwrap();
+    mkfifo(&list);
+    let (report, _) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    assert_eq!(report.part_errors.len(), 1);
+    assert_eq!(names(&db), [(Source::Epic, SMORGE.to_string())], "one row while the list can't be read");
+}
+
 #[test]
 fn data_kept_elsewhere_is_read_from_the_folder_set_by_hand() {
     let tmp = tempfile::tempdir().unwrap();

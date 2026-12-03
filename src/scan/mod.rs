@@ -170,7 +170,7 @@ pub struct ScanReport {
     pub duplicates_dropped: usize,
     /// Shortcuts left out as duplicates of a game another library reported (or knows as not
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
-    /// Never lists shortcuts into a library that failed to scan.
+    /// Never lists shortcuts into a library that failed to scan, or one of whose parts failed.
     pub dropped_shortcuts: Vec<DroppedShortcut>,
     pub elapsed: Duration,
     /// Steam apps the scanner couldn't name (for the background name lookup).
@@ -277,10 +277,17 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
     report
 }
 
-/// Drop shortcuts into a library whose scan failed. They can't be matched to its games, and the
-/// library keeps that source's games from before, so keeping them would list a game twice.
+/// Drop shortcuts into a library whose scan failed, or one of whose parts failed. They can't be
+/// matched to its games, and the library keeps that source's games from before, so keeping
+/// them would list a game twice.
 fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
-    let failed: Vec<Source> = report.per_source.iter().filter(|(_, r)| r.error.is_some()).map(|(s, _)| *s).collect();
+    let failed: Vec<Source> = report
+        .per_source
+        .iter()
+        .filter(|(_, r)| r.error.is_some())
+        .map(|(s, _)| *s)
+        .chain(report.part_errors.iter().map(|e| e.part.source()))
+        .collect();
     if failed.is_empty() {
         return 0;
     }
@@ -458,5 +465,24 @@ mod tests {
         assert_eq!(drop_shortcuts_into_failed(&mut report), 2);
         let left: Vec<&str> = report.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(left, ["osu", "RuneLite"], "Lutris scanned fine: its shortcut is still matched (or kept) by dedupe");
+    }
+
+    /// Epic's own launcher couldn't be read while the rest of the Epic library scanned: a
+    /// shortcut into Epic that nothing matched is left out too, since the library keeps the
+    /// launcher's games from before.
+    #[test]
+    fn shortcuts_into_a_library_whose_part_failed_are_left_out() {
+        let mut shortcut = ScannedGame::new(Source::Desktop, "smorge.desktop", "S'Morge");
+        shortcut.duplicate_of = Some((Source::Epic, "370a".into()));
+        let mut into_gog = ScannedGame::new(Source::Desktop, "gwent.desktop", "Gwent");
+        into_gog.duplicate_of = Some((Source::Gog, "1".into()));
+        let mut report = ScanReport {
+            games: vec![shortcut, into_gog],
+            per_source: vec![(Source::Epic, SourceReport::default()), (Source::Gog, SourceReport::default())],
+            part_errors: vec![PartError { part: Part::EpicLauncher, error: "couldn't read it".into() }],
+            ..Default::default()
+        };
+        assert_eq!(drop_shortcuts_into_failed(&mut report), 1);
+        assert_eq!(report.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Gwent"]);
     }
 }
