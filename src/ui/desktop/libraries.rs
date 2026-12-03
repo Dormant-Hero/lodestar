@@ -10,9 +10,10 @@ use super::settings::{SettingsDlg, expand_tilde};
 use crate::app::AppState;
 use crate::model::Source;
 use crate::scan::Part;
+use crate::scan::epic_launcher::Detection;
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Manual paths a row can add to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -448,27 +449,48 @@ fn expanded_row(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, extra: Extr
     c
 }
 
-/// Whether Epic's own launcher was found (looked up once while the row is open).
-fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &Pal) {
-    let found = d
-        .epic_found
-        .get_or_insert_with(|| crate::scan::epic_launcher::detect(&crate::scan::ScanContext::from_config(&st.config)));
-    let home = dirs::home_dir().unwrap_or_default();
-    let line = match (&found.data_dir, &found.app) {
+/// What the Epic row says about Epic's own launcher (None: still looking).
+pub(crate) fn epic_launcher_line(found: Option<&Detection>, home: &Path) -> String {
+    let Some(found) = found else {
+        return "Epic Games Launcher: looking for it…".to_string();
+    };
+    match (&found.data_dir, &found.app) {
         (Some(dir), _) => {
-            format!("Epic Games Launcher: found automatically ({}).", crate::scan::winprefix::tilde(dir, &home))
+            let how = if found.set_by_hand { "set by you" } else { "found automatically" };
+            format!("Epic Games Launcher: {how} ({}).", crate::scan::winprefix::tilde(dir, home))
         }
         (None, Some(_)) => "Epic Games Launcher: found automatically. No games installed with it yet.".to_string(),
         (None, None) => "Epic Games Launcher: not found. If you use it, add its data folder below.".to_string(),
-    };
-    ui.label(RichText::new(line).size(12.5).color(pal.text));
+    }
+}
+
+/// Whether Epic's own launcher was found: looked up once on a thread of its own when the row
+/// opens (it may read every menu entry), again after its folders change.
+fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &Pal) {
+    let found = d.epic_found.get_or_insert_with(|| {
+        let slot = std::sync::Arc::new(std::sync::OnceLock::new());
+        let (out, ctx) = (slot.clone(), ui.ctx().clone());
+        let mut sctx = crate::scan::ScanContext::from_config(&st.config);
+        sctx.home = st.paths.home.clone();
+        let spawned = std::thread::Builder::new().name("epic-detect".into()).spawn(move || {
+            let _ = out.set(crate::scan::epic_launcher::detect(&sctx));
+            ctx.request_repaint();
+        });
+        if spawned.is_err() {
+            let _ = slot.set(Detection::default());
+        }
+        slot
+    });
+    let line = epic_launcher_line(found.get(), &st.paths.home);
+    // A long folder is cut short, never widening the dialog (a cut label shows all of it on hover).
+    ui.add(egui::Label::new(RichText::new(line).size(12.5).color(pal.text)).truncate());
     let part = st.scan.last.as_ref().and_then(|l| l.part_errors.iter().find(|e| e.part == Part::EpicLauncher));
     if let Some(e) = part {
+        let why = e.error.replace(&format!("{}/", st.paths.home.display()), "~/");
         ui.add(
             egui::Label::new(
                 RichText::new(format!(
-                    "The last scan {}. Its games keep what an earlier scan found; the rest are up to date.",
-                    e.error
+                    "The last scan {why}. Its games keep what an earlier scan found; the rest are up to date."
                 ))
                 .size(12.5)
                 .color(pal.danger),
@@ -710,7 +732,14 @@ fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarge
                 } else {
                     pal.danger
                 });
-                let r = ui.add(egui::Label::new(text).truncate());
+                // A long folder is cut short in the room left of Remove, never widening the
+                // dialog (a cut label shows all of it on hover).
+                let w = (ui.available_width() - 80.0).max(60.0);
+                let r = ui
+                    .allocate_ui_with_layout(vec2(w, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(text).truncate())
+                    })
+                    .inner;
                 if !exists {
                     r.on_hover_text("This folder doesn't exist (any more).");
                 }

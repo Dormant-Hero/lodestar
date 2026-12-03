@@ -159,14 +159,19 @@ pub fn data_dirs(ctx: &ScanContext) -> Vec<PathBuf> {
 pub struct Detection {
     /// Its data folder (the first one that exists).
     pub data_dir: Option<PathBuf>,
-    /// Its menu entry.
+    /// The data folder is one the user added (`scan.extra_epic_dirs`), not the usual one.
+    pub set_by_hand: bool,
+    /// Its menu entry, looked for only when there is no data folder.
     pub app: Option<PathBuf>,
 }
 
-/// Look for the launcher: its data folder, or its menu entry. Reads a few small files: call it
-/// once, not every frame.
+/// Look for the launcher: its data folder, else its menu entry. Without a data folder it reads
+/// every menu entry: call it off the UI thread.
 pub fn detect(ctx: &ScanContext) -> Detection {
-    Detection { data_dir: data_dirs(ctx).into_iter().next(), app: menu_entry(ctx) }
+    let data_dir = data_dirs(ctx).into_iter().next();
+    let set_by_hand = data_dir.as_ref().is_some_and(|d| *d != ctx.data_home().join(DATA_FOLDER));
+    let app = if data_dir.is_none() { menu_entry(ctx) } else { None };
+    Detection { data_dir, set_by_hand, app }
 }
 
 /// The launcher's menu entry: `StartupWMClass=EpicGamesLauncher`, or a handler of its links.

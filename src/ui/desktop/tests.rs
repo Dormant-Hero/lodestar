@@ -123,6 +123,36 @@ fn library_row_status() {
     assert_eq!(status_for(Source::Riot, true, false, None, &lib), Status::NotScanned);
 }
 
+/// The Epic row's line about Epic's own launcher: how it was found, the folder it names.
+#[test]
+fn epic_launcher_line_says_how_it_was_found() {
+    use crate::scan::epic_launcher::Detection;
+    use libraries::epic_launcher_line;
+    let home = std::path::Path::new("/home/u");
+    let usual = home.join(".local/share/com.epicgames.eglv2");
+    let found = Detection { data_dir: Some(usual), set_by_hand: false, app: None };
+    assert_eq!(
+        epic_launcher_line(Some(&found), home),
+        "Epic Games Launcher: found automatically (~/.local/share/com.epicgames.eglv2)."
+    );
+    let mine = std::path::PathBuf::from("/mnt/games/Other/com.epicgames.eglv2");
+    let by_hand = Detection { data_dir: Some(mine), set_by_hand: true, app: None };
+    assert_eq!(
+        epic_launcher_line(Some(&by_hand), home),
+        "Epic Games Launcher: set by you (/mnt/games/Other/com.epicgames.eglv2)."
+    );
+    let app_only = Detection { app: Some("/x.desktop".into()), ..Default::default() };
+    assert_eq!(
+        epic_launcher_line(Some(&app_only), home),
+        "Epic Games Launcher: found automatically. No games installed with it yet."
+    );
+    assert_eq!(
+        epic_launcher_line(Some(&Detection::default()), home),
+        "Epic Games Launcher: not found. If you use it, add its data folder below."
+    );
+    assert_eq!(epic_launcher_line(None, home), "Epic Games Launcher: looking for it…");
+}
+
 /// Epic's own launcher failed while the rest of the Epic library scanned: the row says so.
 #[test]
 fn library_row_with_a_failed_part() {

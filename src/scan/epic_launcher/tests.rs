@@ -338,6 +338,8 @@ fn data_kept_elsewhere_is_read_from_the_folder_set_by_hand() {
         let mut c = ctx(home);
         c.config.extra_epic_dirs = vec![extra];
         assert_eq!(data_dirs(&c), [elsewhere.join(DATA_FOLDER)]);
+        let d = detect(&c);
+        assert_eq!((d.data_dir, d.set_by_hand), (Some(elsewhere.join(DATA_FOLDER)), true));
         let games = heroic::scan(&c).unwrap();
         assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["S'Morge"]);
     }
@@ -398,6 +400,7 @@ fn found_by_its_menu_entry_or_its_data_folder() {
     )
     .unwrap();
     assert_eq!(detect(&ctx(home)).app, Some(apps.join("egl.desktop")));
+    // With its data folder found, the menu entries aren't read at all.
     let data = setup(home);
-    assert_eq!(detect(&ctx(home)).data_dir, Some(data));
+    assert_eq!(detect(&ctx(home)), Detection { data_dir: Some(data), set_by_hand: false, app: None });
 }
