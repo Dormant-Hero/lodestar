@@ -154,6 +154,7 @@ impl PartErrors {
 
 #[derive(Clone, Debug, Default)]
 pub struct SourceReport {
+    /// Games found; after `app::scan_into_library`, with those a failed part of it kept.
     pub found: usize,
     pub error: Option<String>,
     pub elapsed: Duration,

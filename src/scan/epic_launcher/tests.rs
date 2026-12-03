@@ -360,6 +360,8 @@ fn the_library_keeps_the_launchers_game_while_its_list_cant_be_read() {
     mkfifo(&list);
     let (report, _) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
     assert_eq!(report.part_errors.len(), 1, "{:?}", report.part_errors);
+    let epic = report.per_source.iter().find(|(s, _)| *s == Source::Epic).unwrap();
+    assert_eq!(epic.1.found, 1, "the library's count has the game it kept");
     let g = smorge(&db);
     assert!(g.installed, "kept as the last good scan found it");
     assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));

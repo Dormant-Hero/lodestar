@@ -296,7 +296,8 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
         part_errors: vec![PartError { part: Part::EpicLauncher, error: "couldn't read it".into() }],
         ..Default::default()
     };
-    db.merge_report(&report).unwrap();
+    let stats = db.merge_report(&report).unwrap();
+    assert_eq!(stats.held, [(Source::Epic, 1)], "Only: kept, and not in this scan");
     let games = db.load_all().unwrap();
     let get = |id: &str| games.iter().find(|g| g.source_id == id).unwrap();
     assert!(get("only").installed && get("only").launch == Some(link("only")), "kept");
@@ -306,7 +307,7 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
 
     // Read again: the scan decides as usual.
     let report = ScanReport { part_errors: vec![], ..report };
-    db.merge_report(&report).unwrap();
+    assert!(db.merge_report(&report).unwrap().held.is_empty());
     let games = db.load_all().unwrap();
     let get = |id: &str| games.iter().find(|g| g.source_id == id).unwrap();
     assert!(!get("only").installed);

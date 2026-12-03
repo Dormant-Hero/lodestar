@@ -19,7 +19,7 @@ pub struct Db {
     conn: Connection,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MergeStats {
     pub added: usize,
     pub updated: usize,
@@ -27,6 +27,9 @@ pub struct MergeStats {
     pub uninstalled: usize,
     /// Games that went missing with this scan (see [`Missing`]).
     pub missing: usize,
+    /// Per library, games that a failed part kept as an earlier scan found them and that this
+    /// scan didn't list ([`Db::merge_report`]).
+    pub held: Vec<(Source, usize)>,
 }
 
 impl Db {
@@ -350,6 +353,13 @@ impl Db {
         // Duplicates within one scan: first wins. Rows of a failed part count as seen already,
         // so this scan neither changes nor retires them.
         let mut seen: HashSet<(Source, String)> = held_rows(&tx, failed_parts)?;
+        let listed: HashSet<(Source, &str)> = scanned.iter().map(|g| (g.source, g.source_id.as_str())).collect();
+        for (src, _) in seen.iter().filter(|(src, id)| !listed.contains(&(*src, id.as_str()))) {
+            match stats.held.iter_mut().find(|(s, _)| s == src) {
+                Some(n) => n.1 += 1,
+                None => stats.held.push((*src, 1)),
+            }
+        }
         let games: Vec<&ScannedGame> =
             scanned.iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.
