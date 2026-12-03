@@ -393,6 +393,20 @@ fn a_shortcut_into_the_launchers_game_never_lists_it_twice() {
     assert_eq!(names(&db), [(Source::Epic, SMORGE.to_string())], "one row while the list can't be read");
 }
 
+/// Epic's picture cache is looked for where `$XDG_CACHE_HOME` says too.
+#[test]
+fn epics_picture_cache_follows_xdg_cache_home() {
+    let home = Path::new("/home/u");
+    let data = home.join(".local/share").join(DATA_FOLDER);
+    let usual = [home.join(".cache").join(DATA_FOLDER), data.join("cache")];
+    assert_eq!(epic_caches(home, None, &data), usual);
+    assert_eq!(epic_caches(home, Some("relative".into()), &data), usual, "only a full path counts");
+    assert_eq!(epic_caches(home, Some("/home/u/.cache".into()), &data), usual, "listed once");
+    let fast = epic_caches(home, Some("/fast/cache".into()), &data);
+    assert_eq!(fast[0], Path::new("/fast/cache").join(DATA_FOLDER));
+    assert_eq!(fast[1..], usual);
+}
+
 #[test]
 fn data_kept_elsewhere_is_read_from_the_folder_set_by_hand() {
     let tmp = tempfile::tempdir().unwrap();
