@@ -88,6 +88,22 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Play);
 }
 
+/// The right-click menu's first entry says what it does for a game only Epic's own launcher
+/// had: Open in Epic, never Install.
+#[test]
+fn the_menus_first_entry_opens_epics_launcher() {
+    let mut g = fake_game(1, "S'Morge", Source::Epic);
+    g.installed = false;
+    let lib = crate::library::Library::new(vec![g.clone()]);
+    let caps = StoreCaps { id: 1, can_install: true, ..Default::default() };
+    assert_eq!(menus::play_entry(&g, false, Some(&caps), &lib), ("Install", true));
+    let epic = StoreCaps { in_epic_launcher: true, ..caps };
+    assert_eq!(menus::play_entry(&g, false, Some(&epic), &lib), ("Open in Epic", true));
+    assert_eq!(menus::play_entry(&g, true, Some(&epic), &lib), ("Running", false));
+    g.installed = true;
+    assert_eq!(menus::play_entry(&g, false, Some(&epic), &lib), ("Play", true));
+}
+
 #[test]
 fn every_library_source_has_a_settings_row() {
     let listed = libraries::listed_sources();

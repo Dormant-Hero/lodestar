@@ -1302,3 +1302,19 @@ fn the_sort_menu_opens_on_the_sort_in_use() {
     ui.menu_act(&mut st, Act::SortMenu, 0.0);
     assert_eq!(ui.menus.last().map(|m| m.items[m.sel].label.as_str()), Some("Last played"));
 }
+
+/// A game only Epic's own launcher had, uninstalled there: A on its details page opens that
+/// launcher (with the line saying to install it there).
+#[test]
+fn a_game_only_epics_launcher_had_opens_it_from_the_details_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut g = crate::model::ScannedGame::new(Source::Epic, "abc", "S'Morge");
+    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into()));
+    g.installed = false;
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Epic]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    assert_eq!(ControllerUi::primary(&st, id), details::Primary::OpenEpicLauncher);
+    assert_eq!(details::Primary::OpenEpicLauncher.label(), "Open in Epic");
+}

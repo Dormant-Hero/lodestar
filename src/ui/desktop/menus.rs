@@ -146,20 +146,16 @@ pub(crate) fn action_entries(ui: &mut egui::Ui, g: &Game, enabled: bool, actions
     any
 }
 
-/// Right-click menu for a game (shared by every view). `caps`: its store actions, when known
-/// (they are for the selected game, which a right-click selects).
-pub(crate) fn game_menu(
-    ui: &mut egui::Ui,
+/// The right-click menu's first entry: its words, and whether it can be clicked (Play, or what
+/// Install does for a game that isn't installed).
+pub(crate) fn play_entry(
     g: &Game,
     running: bool,
     caps: Option<&StoreCaps>,
-    (lib, cur): (&crate::library::Library, Option<u64>),
-    pal: &Pal,
-    actions: &mut Vec<Action>,
-) {
-    ui.set_min_width(210.0);
+    lib: &crate::library::Library,
+) -> (&'static str, bool) {
     let can_install = caps.is_some_and(|c| c.can_install);
-    let (play_label, enabled) = if running {
+    if running {
         ("Running", false)
     } else if g.installed {
         ("Play", true)
@@ -174,7 +170,22 @@ pub(crate) fn game_menu(
         ("Install", true)
     } else {
         ("Not installed", false)
-    };
+    }
+}
+
+/// Right-click menu for a game (shared by every view). `caps`: its store actions, when known
+/// (they are for the selected game, which a right-click selects).
+pub(crate) fn game_menu(
+    ui: &mut egui::Ui,
+    g: &Game,
+    running: bool,
+    caps: Option<&StoreCaps>,
+    (lib, cur): (&crate::library::Library, Option<u64>),
+    pal: &Pal,
+    actions: &mut Vec<Action>,
+) {
+    ui.set_min_width(210.0);
+    let (play_label, enabled) = play_entry(g, running, caps, lib);
     if ui.add_enabled(enabled, egui::Button::new(play_label)).clicked() {
         actions.push(if g.installed { Action::Play(g.id) } else { Action::Install(g.id) });
     }
