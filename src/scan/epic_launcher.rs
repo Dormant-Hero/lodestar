@@ -41,6 +41,9 @@ pub const SCHEME: &str = "com.epicgames.launcher";
 /// `Install::via` of a game this launcher installed.
 pub const VIA: &str = "epic-launcher";
 
+/// Its window class (`StartupWMClass` of its menu entry).
+const WM_CLASS: &str = "EpicGamesLauncher";
+
 /// One complete install from `installations.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installation {
@@ -146,6 +149,37 @@ pub fn data_dirs(ctx: &ScanContext) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Where the launcher was found, for Settings → Libraries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detection {
+    /// Its data folder (the first one that exists).
+    pub data_dir: Option<PathBuf>,
+    /// Its menu entry.
+    pub app: Option<PathBuf>,
+}
+
+/// Look for the launcher: its data folder, or its menu entry (`StartupWMClass=EpicGamesLauncher`
+/// or a handler of its links). Reads a few small files: call it once, not every frame.
+pub fn detect(ctx: &ScanContext) -> Detection {
+    let mut dirs = vec![ctx.data_home().join("applications")];
+    dirs.extend(ctx.xdg_data_dirs.iter().map(|d| d.join("applications")));
+    let mime = format!("x-scheme-handler/{SCHEME}");
+    let app = dirs.iter().find_map(|dir| {
+        let rd = std::fs::read_dir(dir).ok()?;
+        rd.flatten().take(5000).map(|e| e.path()).find(|p| {
+            p.extension().is_some_and(|x| x == "desktop")
+                && super::util::read_text(p).ok().and_then(|t| super::desktop::DesktopEntry::parse(&t)).is_some_and(
+                    |e| {
+                        e.get("StartupWMClass").is_some_and(|c| c.eq_ignore_ascii_case(WM_CLASS))
+                            || e.get("MimeType")
+                                .is_some_and(|m| m.split(';').any(|t| t.trim().eq_ignore_ascii_case(&mime)))
+                    },
+                )
+        })
+    });
+    Detection { data_dir: data_dirs(ctx).into_iter().next(), app }
 }
 
 /// A catalogue item that is a game: not DLC, not Unreal Engine or one of its add-ons.

@@ -251,3 +251,24 @@ fn links() {
     assert!(is_link(SMORGE_LINK) && is_link("COM.EPICGAMES.LAUNCHER://apps"));
     assert!(!is_link("heroic://launch?appName=x"));
 }
+
+#[test]
+fn found_by_its_menu_entry_or_its_data_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    assert_eq!(detect(&ctx(home)), Detection::default());
+    let apps = home.join(".local/share/applications");
+    copy_tree(&fixture("epic-launcher/applications"), &apps);
+    let d = detect(&ctx(home));
+    assert_eq!((d.app, d.data_dir), (Some(apps.join("epicgameslauncher-x86_64.desktop")), None));
+    // Only a link handler (another packaging) counts too.
+    std::fs::remove_file(apps.join("epicgameslauncher-x86_64.desktop")).unwrap();
+    std::fs::write(
+        apps.join("egl.desktop"),
+        "[Desktop Entry]\nName=Epic\nExec=/opt/egl %u\nMimeType=text/html;x-scheme-handler/com.epicgames.launcher;\n",
+    )
+    .unwrap();
+    assert_eq!(detect(&ctx(home)).app, Some(apps.join("egl.desktop")));
+    let data = setup(home);
+    assert_eq!(detect(&ctx(home)).data_dir, Some(data));
+}
