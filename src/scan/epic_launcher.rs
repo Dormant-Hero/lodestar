@@ -108,6 +108,23 @@ pub fn launch_url(namespace: &str, item_id: &str, artifact_id: &str) -> String {
     format!("{SCHEME}://apps/{}%3A{}%3A{}?action=launch&silent=true", e(namespace), e(item_id), e(artifact_id))
 }
 
+/// The `artifactId` a launch link names (a menu shortcut that starts an Epic game).
+pub fn artifact_of_link(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    if !scheme.eq_ignore_ascii_case(SCHEME) {
+        return None;
+    }
+    let ids = rest.strip_prefix("apps/")?.split(['?', '#']).next()?;
+    let ids = common::percent_decode(ids, false);
+    let artifact = ids.split(':').nth(2)?;
+    safe_id(artifact).then(|| artifact.to_string())
+}
+
+/// A link of this launcher.
+pub fn is_link(url: &str) -> bool {
+    url.trim().split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(SCHEME))
+}
+
 /// The launcher's data folders: its usual place and the user's extra folders (each the data
 /// folder itself, or a folder holding it), those that exist.
 pub fn data_dirs(ctx: &ScanContext) -> Vec<PathBuf> {

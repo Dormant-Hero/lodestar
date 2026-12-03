@@ -82,9 +82,9 @@ pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
     {
         mode = track::Mode::GameFolder;
     }
-    // Heroic stays open after the game too (and, started by the link, carries the launch
-    // tag): follow only the game's folder.
-    if is_heroic_link(r) && mode == track::Mode::Folder {
+    // Heroic and Epic's launcher stay open after the game too (and, started by the link, carry
+    // the launch tag): follow only the game's folder.
+    if (is_heroic_link(r) || is_epic_launcher_link(r)) && mode == track::Mode::Folder {
         mode = track::Mode::GameFolder;
     }
     mode
@@ -280,6 +280,8 @@ impl Launcher {
             id,
             if is_heroic_link(r) {
                 Via::Heroic
+            } else if is_epic_launcher_link(r) {
+                Via::EpicLauncher
             } else if plan.via_client {
                 Via::StoreClient
             } else if matches!(r.kind, ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. }) {

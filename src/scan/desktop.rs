@@ -494,6 +494,9 @@ pub fn shortcut_target(argv: &[String]) -> Option<(Source, String)> {
                 return Some((Source::Steam, id));
             }
         }
+        if let Some(id) = crate::scan::epic_launcher::artifact_of_link(a) {
+            return Some((Source::Epic, id));
+        }
         if lower.starts_with("heroic://") {
             return heroic_app_name(a).map(|n| (Source::Heroic, n));
         }
@@ -794,6 +797,10 @@ mod tests {
             Some((Source::Heroic, "1207658924".into()))
         );
         assert_eq!(t(&["legendary", "launch", "Sugar"]), Some((Source::Epic, "Sugar".into())));
+        assert_eq!(
+            t(&["xdg-open", "com.epicgames.launcher://apps/ns%3Aitem%3Aabc123?action=launch&silent=true"]),
+            Some((Source::Epic, "abc123".into()))
+        );
         assert_eq!(
             t(&["/usr/bin/nile", "launch", "amzn1.adg.product.x"]),
             Some((Source::Amazon, "amzn1.adg.product.x".into()))

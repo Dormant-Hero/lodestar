@@ -113,6 +113,28 @@ fn store_client_launch_counts_only_while_its_game_runs() {
     assert_eq!((a[0].msg.mode, a[0].msg.folder.as_deref()), (track::Mode::GameFolder, Some(folder.as_path())));
 }
 
+/// Epic's own launcher stays open after the game (started by the link, it carries the launch
+/// tag): only the game's folder counts, as for Heroic.
+#[test]
+fn epic_launcher_launch_counts_only_while_its_game_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let folder = dir.path().join("Games").join("SmorgeAVJH5");
+    std::fs::create_dir_all(&folder).unwrap();
+    let link = "com.epicgames.launcher://apps/ns%3Aitem%3Aabc?action=launch&silent=true";
+    let mut g = game(22, Source::Epic, "abc", LaunchSpec::Url(link.into()));
+    g.install_dir = Some(folder.clone());
+    let games = vec![g];
+    let t = tag(FAKE + 1, 22);
+    fake::boot(&root, 1_700_000_000);
+    fake::add(&root, P::new(FAKE + 40, 100, &["/home/u/.local/bin/EpicGamesLauncher-x86_64.AppImage"]).env(&[&t]));
+    assert!(plan(&root, &games, |_, _| false).is_empty(), "the launcher alone isn't the game");
+    fake::add(&root, P::new(FAKE + 41, 200, &["Z:\\Games\\SmorgeAVJH5\\S'MORGE.exe"]).env(&[&t]).cwd(&folder));
+    let a = plan(&root, &games, |_, _| false);
+    assert_eq!(a.len(), 1);
+    assert_eq!((a[0].msg.mode, a[0].msg.folder.as_deref()), (track::Mode::GameFolder, Some(folder.as_path())));
+}
+
 fn adoption(id: GameId, age: u64, foreign: bool) -> Adoption {
     Adoption {
         id,

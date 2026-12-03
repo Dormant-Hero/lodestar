@@ -225,3 +225,18 @@ fn data_kept_elsewhere_is_read_from_the_folder_set_by_hand() {
         assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["S'Morge"]);
     }
 }
+
+#[test]
+fn links() {
+    assert_eq!(launch_url("5767d4511da242749287f75ea85945dc", "2ce6f3a060634ff6a0b45f20144ce5b2", SMORGE), SMORGE_LINK);
+    assert_eq!(artifact_of_link(SMORGE_LINK).as_deref(), Some(SMORGE));
+    assert_eq!(artifact_of_link("com.epicgames.launcher://apps/fn%3Aitem?action=launch"), None);
+    assert_eq!(
+        artifact_of_link("com.epicgames.launcher://apps/fn%3Aitem%3AFortnite?action=launch").as_deref(),
+        Some("Fortnite")
+    );
+    assert_eq!(artifact_of_link("com.epicgames.launcher://store/p/fortnite"), None);
+    assert_eq!(artifact_of_link("heroic://launch?appName=x"), None);
+    assert!(is_link(SMORGE_LINK) && is_link("COM.EPICGAMES.LAUNCHER://apps"));
+    assert!(!is_link("heroic://launch?appName=x"));
+}
