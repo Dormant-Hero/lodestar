@@ -82,10 +82,10 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.set_color_scheme(part, s);
     }
     if let Some(k) = set_desktop {
-        st.set_desktop_theme(&k);
+        st.use_theme(Part::Desktop, &k);
     }
     if let Some(k) = set_controller {
-        st.set_controller_theme(&k);
+        st.use_theme(Part::Controller, &k);
     }
     hint_text(ui, "The desktop UI uses a theme's colours and fonts; controller mode uses its full layout.", pal);
     theme_options::show(ui, st, pal);
@@ -232,15 +232,15 @@ mod tests {
     fn a_theme_chosen_before_the_split_stays_in_its_picker() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
-        st.set_desktop_theme("Meridian");
+        st.use_theme(Part::Desktop, "Meridian");
         assert_eq!(st.config.desktop_theme, "Meridian");
         assert_eq!(choices(&st, Part::Desktop), ["Lodestar", "Lodestar Ambient", "Meridian"]);
-        st.set_desktop_theme("Lodestar");
+        st.use_theme(Part::Desktop, "Lodestar");
         assert_eq!(choices(&st, Part::Desktop), ["Lodestar", "Lodestar Ambient"]);
 
-        st.set_controller_theme("Lodestar Ambient");
+        st.use_theme(Part::Controller, "Lodestar Ambient");
         assert!(choices(&st, Part::Controller).contains(&"Lodestar Ambient".to_string()));
-        st.set_controller_theme("Shelf");
+        st.use_theme(Part::Controller, "Shelf");
         assert!(!choices(&st, Part::Controller).contains(&"Lodestar Ambient".to_string()));
     }
 

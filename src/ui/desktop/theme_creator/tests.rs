@@ -1588,7 +1588,7 @@ fn a_saved_change_shows_on_the_desktop_when_the_theme_is_in_use_there() {
     let theme = st.paths.themes_dir().join("mine");
     crate::test_support::write_file(&theme.join("theme.toml"), b"[theme]\nname = \"Mine\"\n");
     st.themes.refresh();
-    st.set_desktop_theme("mine");
+    st.use_theme(crate::theme::parts::Part::Desktop, "mine");
     assert_eq!(st.desktop_theme.key, "mine");
     let mut dlg = super::CreatorDlg::new();
     dlg.doc = Some(Doc::open("mine", theme.clone()).unwrap());

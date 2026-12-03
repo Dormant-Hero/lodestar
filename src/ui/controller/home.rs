@@ -668,6 +668,7 @@ pub(super) fn at_left_edge(kind: FocusKind, sel: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::parts::Part;
 
     fn game(id: i64, name: &str, platform: Option<&str>, played: Option<i64>) -> Game {
         Game {
@@ -683,7 +684,7 @@ mod tests {
     fn setup() -> (tempfile::TempDir, AppState, ControllerUi) {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
-        st.set_controller_theme("Fullscreen");
+        st.use_theme(Part::Controller, "Fullscreen");
         st.library.replace(vec![
             game(1, "Alpha", None, Some(1_700_000_300)),
             game(2, "Bravo", None, Some(1_700_000_200)),
@@ -718,7 +719,7 @@ mod tests {
         assert_eq!(ui.home_game(&st).map(|g| g.name.as_str()), Some("Alpha"));
         // Without a home page the theme starts on the collections screen as before.
         let (_d2, mut st2, mut ui2) = setup();
-        st2.set_controller_theme("Lodestar");
+        st2.use_theme(Part::Controller, "Lodestar");
         ui2.home_sync(&st2, 0.0);
         assert_eq!(ui2.screen, Screen::Collections);
         assert!(ui2.rail_info(&st2, ViewKind::Collections).is_none());

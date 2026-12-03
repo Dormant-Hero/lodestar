@@ -607,22 +607,6 @@ impl AppState {
         self.themes.load_with_scheme(key, self.config.controller.color_scheme.as_deref())
     }
 
-    pub fn set_desktop_theme(&mut self, key: &str) {
-        let (theme, problem) = self.themes.load_with_scheme(key, self.config.desktop_color_scheme.as_deref());
-        if let Some(p) = problem {
-            self.notify_error(p);
-        }
-        self.show_theme(Part::Desktop, theme);
-    }
-
-    pub fn set_controller_theme(&mut self, key: &str) {
-        let (theme, problem) = self.load_controller_theme(key);
-        if let Some(p) = problem {
-            self.notify_error(p);
-        }
-        self.show_theme(Part::Controller, theme);
-    }
-
     /// Switch `part`'s mode to listed theme `key`. When it can't be loaded the player is told
     /// why, and the theme shown and the saved choice stay as they were (no other theme is
     /// saved in its place). Whether it switched.
@@ -723,11 +707,10 @@ impl AppState {
     /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
     /// nothing is left pointing at a folder that is gone.
     pub fn leave_theme(&mut self, key: &str) {
-        if self.set_to(Part::Desktop) == Some(key) {
-            self.set_desktop_theme("Lodestar");
-        }
-        if self.set_to(Part::Controller) == Some(key) {
-            self.set_controller_theme("Lodestar");
+        for part in [Part::Desktop, Part::Controller] {
+            if self.set_to(part) == Some(key) {
+                self.use_theme(part, "Lodestar");
+            }
         }
     }
 
