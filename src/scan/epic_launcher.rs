@@ -213,7 +213,7 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
         for inst in parse_installations(&text) {
             // A game whose folder is gone (deleted by hand, a drive not mounted) isn't installed.
-            if !inst.dir.is_dir() || seen.contains(&inst.artifact_id) {
+            if !is_install_folder(&inst.dir, &ctx.home) || seen.contains(&inst.artifact_id) {
                 continue;
             }
             let item = catalog.as_ref().and_then(|c| c.get("items")?.get(&inst.item_id)?.get("item"));
@@ -225,6 +225,13 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
         }
     }
     Ok(out)
+}
+
+/// A folder that exists and can hold one game: not `/`, the home folder or one above it.
+fn is_install_folder(dir: &Path, home: &Path) -> bool {
+    let Ok(dir) = std::fs::canonicalize(dir) else { return false };
+    let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    dir.is_dir() && !home.starts_with(&dir)
 }
 
 fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[PathBuf]) -> ScannedGame {

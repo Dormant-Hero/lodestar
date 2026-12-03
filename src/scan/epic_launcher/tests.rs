@@ -84,6 +84,28 @@ fn games_whose_folder_is_gone_are_left_out() {
     assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
 }
 
+/// `/`, the home folder or a folder above it can't be one game's folder (a broken or hostile
+/// line): such an install isn't listed.
+#[test]
+fn an_install_in_the_root_or_home_folder_is_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("u");
+    let data = setup(&home);
+    let game = home.join("Games/SmorgeAVJH5").to_string_lossy().into_owned();
+    let home_s = home.to_string_lossy().into_owned();
+    let lines = [
+        line("R", true, "/", "root1"),
+        line("H", true, &home_s, "home1"),
+        line("S", true, &format!("{home_s}/"), "home2"),
+        line("D", true, &format!("{game}/../.."), "home3"),
+        line("P", true, &tmp.path().to_string_lossy(), "parent1"),
+        line("G", true, &game, "game1"),
+    ];
+    std::fs::write(data.join("installations.jsonl"), lines.join("\n")).unwrap();
+    let games = heroic::scan(&ctx(&home)).unwrap();
+    assert_eq!(games.iter().map(|g| g.source_id.as_str()).collect::<Vec<_>>(), ["game1"]);
+}
+
 #[test]
 fn dlc_and_unreal_engine_are_not_games() {
     let tmp = tempfile::tempdir().unwrap();
