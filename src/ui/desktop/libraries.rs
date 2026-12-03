@@ -707,6 +707,36 @@ fn target_texts(t: PathTarget) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// `path` shortened in the middle until it `fits`, keeping its first folder and as much of its
+/// end as there is room for: `~/Games/…/Epic/com.epicgames.eglv2`. None when it fits whole.
+pub(crate) fn fit_path(path: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(path) {
+        return None;
+    }
+    // The start kept: `~/`, `/` or the first folder of a relative path, with its slash.
+    let head_len = match path.find('/') {
+        Some(0) => path[1..].find('/').map_or(1, |i| i + 2),
+        Some(i) => i + 1,
+        None => 0,
+    };
+    let (head, rest) = path.split_at(head_len);
+    // Whole folders dropped from the front of the rest first, then letters of the last one.
+    let parts: Vec<&str> = rest.split('/').collect();
+    for k in 1..parts.len() {
+        let t = format!("{head}…/{}", parts[k..].join("/"));
+        if fits(&t) {
+            return Some(t);
+        }
+    }
+    let last = parts.last().copied().unwrap_or_default();
+    let cut = last
+        .char_indices()
+        .map(|(i, _)| format!("…{}", &last[i..]))
+        .find(|t| fits(t))
+        .unwrap_or_else(|| "…".to_string());
+    Some(cut)
+}
+
 /// Title, hint, the list with Remove buttons, and an add row (text field, Add, Browse…).
 fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarget, pal: &Pal) -> bool {
     let (title, hint, help) = target_texts(t);
@@ -716,6 +746,7 @@ fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarge
     let mut ch = false;
     let mut remove = None;
     {
+        let home = st.paths.home.clone();
         let list = target_list(st, t);
         for (i, p) in list.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -727,21 +758,25 @@ fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarge
                 );
                 ui.add_space(20.0);
                 let exists = p.exists();
-                let text = RichText::new(p.display().to_string()).monospace().size(12.5).color(if exists {
-                    pal.text
-                } else {
-                    pal.danger
-                });
-                // A long folder is cut short in the room left of Remove, never widening the
-                // dialog (a cut label shows all of it on hover).
+                let color = if exists { pal.text } else { pal.danger };
+                let full = crate::scan::winprefix::tilde(p, &home);
+                // A long folder loses its middle in the room left of Remove, never widening the
+                // dialog: its start and the end that tells folders apart stay (all of it on hover).
                 let w = (ui.available_width() - 80.0).max(60.0);
+                let font = egui::FontId::monospace(12.5);
+                let painter = ui.painter().clone();
+                let fits = |t: &str| painter.layout_no_wrap(t.to_owned(), font.clone(), color).size().x <= w;
+                let shown = fit_path(&full, fits);
                 let r = ui
                     .allocate_ui_with_layout(vec2(w, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                        let text = RichText::new(shown.as_deref().unwrap_or(&full)).font(font.clone()).color(color);
                         ui.add(egui::Label::new(text).truncate())
                     })
                     .inner;
-                if !exists {
-                    r.on_hover_text("This folder doesn't exist (any more).");
+                let missing = (!exists).then_some("This folder doesn't exist (any more).");
+                let hover: Vec<&str> = shown.is_some().then_some(full.as_str()).into_iter().chain(missing).collect();
+                if !hover.is_empty() {
+                    r.on_hover_text(hover.join("\n"));
                 }
                 if ui.small_button("Remove").clicked() {
                     remove = Some(i);

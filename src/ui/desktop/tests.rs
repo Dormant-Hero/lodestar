@@ -169,6 +169,23 @@ fn epic_launcher_line_says_how_it_was_found() {
     assert_eq!(epic_launcher_line(None, home), "Epic Games Launcher: looking for it…");
 }
 
+/// A folder too long for the Settings list loses its middle: its start and its end stay, so
+/// two folders with the same start still look different.
+#[test]
+fn a_long_folder_keeps_its_start_and_end() {
+    use libraries::fit_path;
+    let room = |n: usize| move |t: &str| t.chars().count() <= n;
+    let p = "~/Games/Launchers/Epic Games Launcher copied/com.epicgames.eglv2";
+    assert_eq!(fit_path(p, room(100)), None, "fits whole");
+    assert_eq!(fit_path(p, room(50)).as_deref(), Some("~/…/Epic Games Launcher copied/com.epicgames.eglv2"));
+    assert_eq!(fit_path(p, room(26)).as_deref(), Some("~/…/com.epicgames.eglv2"));
+    assert_eq!(fit_path(p, room(10)).as_deref(), Some("…mes.eglv2"), "the end of the last folder");
+    assert_eq!(
+        fit_path("/mnt/games/a/b/com.epicgames.eglv2", room(30)).as_deref(),
+        Some("/mnt/…/a/b/com.epicgames.eglv2")
+    );
+}
+
 /// Epic's own launcher failed while the rest of the Epic library scanned: the row says so.
 #[test]
 fn library_row_with_a_failed_part() {
