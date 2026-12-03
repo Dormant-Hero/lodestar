@@ -94,15 +94,31 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
 }
 
 /// Add the games of Epic's own launcher. A game Heroic or Legendary has installed stays theirs
-/// (as before the launcher was read); one they only own takes the launcher's install, keeping
-/// their pictures and playtime.
+/// by default (as before the launcher was read), with both installs kept for Edit → Installation;
+/// one they only own takes the launcher's install, keeping their pictures and playtime.
 pub(crate) fn merge_epic_launcher(out: &mut Vec<ScannedGame>, games: Vec<ScannedGame>) {
     for e in games {
         let Some(g) = out.iter_mut().find(|g| g.source == Source::Epic && g.source_id == e.source_id) else {
             out.push(e);
             continue;
         };
-        if !g.installed {
+        if g.installed {
+            let via = match &g.launch {
+                Some(LaunchSpec::Command { .. }) => "legendary",
+                _ => "heroic",
+            };
+            g.installs = [(via, &*g), (super::epic_launcher::VIA, &e)]
+                .into_iter()
+                .filter_map(|(via, x)| {
+                    Some(Install {
+                        via: via.into(),
+                        install_dir: x.install_dir.clone(),
+                        launch: x.launch.clone()?,
+                        size_bytes: x.size_bytes,
+                    })
+                })
+                .collect();
+        } else {
             g.installed = true;
             g.install_dir = e.install_dir.clone();
             g.launch = e.launch.clone();

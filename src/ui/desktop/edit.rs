@@ -123,6 +123,10 @@ pub(crate) struct EditDlg {
     // Installation
     install_dir: Field,
     installed: BoolField,
+    /// Every launcher that has the game installed, when several have (Starts with).
+    installs: Vec<Install>,
+    /// The launcher picked in Starts with (None = automatic).
+    launch_via: Option<String>,
     /// Emulated games: the RetroAchievements game id ("" = matched automatically).
     ra_game_id: String,
     /// Emulated games: emulator / profile choice (owned by `edit_emulation.rs`).
@@ -304,6 +308,8 @@ impl EditDlg {
                 source: e.installed.is_none().then_some(g.installed),
                 over: e.installed.is_some(),
             },
+            installs: g.installs.clone(),
+            launch_via: e.launch_via.clone(),
             ra_game_id: opt_num(e.ra_game_id).unwrap_or_default(),
             emu: super::edit_emulation::EmuEdit::from_game(g),
             cloud: super::add_cloud::CloudEdit::of(g),
@@ -404,6 +410,7 @@ impl EditDlg {
         self.community_score.follow(&fresh.community_score);
         self.description.follow(&fresh.description);
         self.install_dir.follow(&fresh.install_dir);
+        self.installs = fresh.installs;
         if !self.installed.over {
             self.installed = fresh.installed;
         }
@@ -553,6 +560,7 @@ impl EditDlg {
         // Game options (HDR, Gamescope …) are edited in Launch options only: kept as they are.
         e.install_dir = self.install_dir.value().map(PathBuf::from);
         e.installed = self.installed.over.then_some(self.installed.val);
+        e.launch_via.clone_from(&self.launch_via);
         e.ra_game_id = parse_ra_id(&self.ra_game_id).ok().flatten();
         // None = automatic (per console / ROM folder / first emulator found); the game's switches.
         self.emu.apply_to(&mut e);

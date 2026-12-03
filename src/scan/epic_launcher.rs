@@ -38,6 +38,9 @@ pub const DATA_FOLDER: &str = "com.epicgames.eglv2";
 /// The launcher's link scheme (`x-scheme-handler/com.epicgames.launcher`).
 pub const SCHEME: &str = "com.epicgames.launcher";
 
+/// `Install::via` of a game this launcher installed.
+pub const VIA: &str = "epic-launcher";
+
 /// One complete install from `installations.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installation {

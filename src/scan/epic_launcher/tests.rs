@@ -168,8 +168,18 @@ fn the_same_game_in_heroic_is_one_entry() {
     let games = heroic::scan(&ctx(home)).unwrap();
     assert_eq!(games.len(), 1, "{games:#?}");
     assert_eq!(games[0].launch, Some(LaunchSpec::Url(heroic::launch_url(SMORGE, "legendary"))));
-    assert_eq!(games[0].install_dir, Some(heroic_dir));
+    assert_eq!(games[0].install_dir.as_ref(), Some(&heroic_dir));
     assert_eq!(games[0].meta.developer.as_deref(), Some("Vancouver Film School"), "gaps filled");
+    let installs: Vec<(&str, Option<&Path>)> =
+        games[0].installs.iter().map(|i| (i.label(), i.install_dir.as_deref())).collect();
+    assert_eq!(
+        installs,
+        [
+            ("Heroic", Some(heroic_dir.as_path())),
+            ("Epic Games Launcher", Some(home.join("Games/SmorgeAVJH5").as_path()))
+        ]
+    );
+    assert_eq!(games[0].installs[1].launch, LaunchSpec::Url(SMORGE_LINK.into()));
 
     // Owned in Heroic, not installed there.
     std::fs::remove_file(legendary.join("installed.json")).unwrap();
@@ -190,6 +200,7 @@ fn the_same_game_in_heroic_is_one_entry() {
     assert_eq!(g.install_dir, Some(home.join("Games/SmorgeAVJH5")));
     assert_eq!(g.size_bytes, Some(891_657_662));
     assert_eq!(g.meta.developer.as_deref(), Some("VFS"), "Heroic's details stay");
+    assert!(g.installs.is_empty(), "only one launcher has it installed");
 }
 
 #[test]

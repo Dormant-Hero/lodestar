@@ -215,6 +215,32 @@ impl LaunchOverride {
     }
 }
 
+/// One launcher that has a game installed, when more than one has (an Epic game installed both in
+/// Heroic and in Epic's own launcher). Edit → Installation picks which one Play uses
+/// (`UserEdits::launch_via`); the scanner's own pick comes first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Install {
+    /// Which launcher: `heroic`, `legendary` or `epic-launcher`.
+    pub via: String,
+    #[serde(default)]
+    pub install_dir: Option<PathBuf>,
+    pub launch: LaunchSpec,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+}
+
+impl Install {
+    /// The launcher's name for the UI.
+    pub fn label(&self) -> &str {
+        match self.via.as_str() {
+            "heroic" => "Heroic",
+            "legendary" => "Legendary",
+            "epic-launcher" => "Epic Games Launcher",
+            other => other,
+        }
+    }
+}
+
 /// Local artwork files. All optional; paths are absolute.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Art {
@@ -521,6 +547,9 @@ pub struct UserEdits {
     pub install_dir: Option<PathBuf>,
     pub installed: Option<bool>,
     pub install_size: Option<u64>,
+    /// The launcher Play uses when several have the game (`Install::via`); None = the scanner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_via: Option<String>,
     /// The user's own links (automatic ones come from `Game::auto_links`).
     pub links: Vec<GameLink>,
     pub hide_auto_links: bool,
@@ -899,6 +928,9 @@ pub struct ScannedGame {
     /// tags, collections, playtime …) to this game's row and go (`Db::merge_scan`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absorbs: Vec<(Source, String)>,
+    /// Every launcher that has the game installed, when more than one has (see [`Install`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<Install>,
 }
 
 /// A shortcut a scan leaves out because it starts another library's game (a `.desktop` file that
@@ -932,6 +964,7 @@ impl ScannedGame {
             source_launch_options: None,
             emu: None,
             absorbs: vec![],
+            installs: vec![],
         }
     }
 }
@@ -981,6 +1014,9 @@ pub struct Game {
     pub source_meta: Metadata,
     /// Emulated games: console, ROM files and identity (see [`EmuRef`]).
     pub emu: Option<EmuRef>,
+    /// Every launcher that has the game installed, when more than one has (see [`Install`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<Install>,
     /// The game vanished from a library that scanned fine (None = it is there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<Missing>,
@@ -1028,6 +1064,7 @@ impl Game {
             edits: UserEdits::default(),
             source_meta: Metadata::default(),
             emu: None,
+            installs: vec![],
             missing: None,
         }
     }
@@ -1086,6 +1123,14 @@ impl Game {
         ] {
             if slot.as_deref().is_some_and(|v| v.trim().is_empty()) {
                 *slot = None;
+            }
+        }
+        // The launcher the user picked, while it still has the game.
+        if let Some(i) = e.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v)) {
+            self.launch = Some(i.launch.clone());
+            self.install_dir.clone_from(&i.install_dir);
+            if i.size_bytes.is_some() {
+                self.size_bytes = i.size_bytes;
             }
         }
         if e.install_dir.is_some() {

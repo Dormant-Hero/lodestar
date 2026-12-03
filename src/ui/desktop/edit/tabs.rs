@@ -316,6 +316,40 @@ pub(super) fn links_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: &P
 
 // ------------------------------------------------------------------------------- Installation
 
+/// Which launcher Play uses, for a game more than one launcher has installed (an Epic game in
+/// Heroic and in Epic's own launcher). The folder follows the pick unless the user set their own.
+fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
+    let auto = format!("Automatic ({})", d.installs[0].label());
+    let current = d.launch_via.as_ref().and_then(|v| d.installs.iter().position(|i| i.via == *v));
+    let mut pick: Option<Option<usize>> = None;
+    form_row(ui, "Starts with", pal, |ui, w| {
+        egui::ComboBox::from_id_salt("ls_edit_starts_with")
+            .width(w.min(300.0))
+            .selected_text(current.map_or(auto.clone(), |i| d.installs[i].label().to_string()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_none(), &auto).clicked() {
+                    pick = Some(None);
+                }
+                for (n, i) in d.installs.iter().enumerate() {
+                    if ui.selectable_label(current == Some(n), i.label()).clicked() {
+                        pick = Some(Some(n));
+                    }
+                }
+            });
+    });
+    if let Some(p) = pick {
+        d.launch_via = p.map(|n| d.installs[n].via.clone());
+        let dir = d.installs[p.unwrap_or(0)].install_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        if d.install_dir.source.is_some() {
+            d.install_dir.source = Some(dir.clone());
+        }
+        if !d.install_dir.over {
+            d.install_dir.text = dir;
+        }
+    }
+    hint_text(ui, "More than one launcher has this game installed. Play starts it through this one.", pal);
+}
+
 pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: &Pal) {
     // A cloud game has no folder or size: how it opens instead.
     if let Some(c) = &mut d.cloud {
@@ -323,6 +357,9 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
             form_row(ui, label, pal, |ui, _| add(ui));
         });
         return;
+    }
+    if d.installs.len() > 1 {
+        starts_with_row(ui, d, pal);
     }
     form_row(ui, "Folder", pal, |ui, w| {
         let bw = 78.0;
