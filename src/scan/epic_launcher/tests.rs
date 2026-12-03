@@ -156,21 +156,38 @@ fn pictures_from_local_files_and_heroics_cache() {
     let wide = "https://cdn1.epicgames.com/spt-assets/951e3d7f53334c7eab05cbda2a076d76/smorge-1lhv7.png";
     let heroic_cache = home.join(".config/heroic/images-cache");
     fake_png(&heroic_cache.join(common::sha256_hex(wide.as_bytes())), 1920, 1080);
-    let logo = home.join("pics/logo.png");
+    // Epic's cache names its pictures by hash, without an extension.
+    let logo = home.join(".cache").join(DATA_FOLDER).join("3f9a0c");
     fake_png(&logo, 400, 100);
     let catalog = data.join("cache/prod/catalog-cache.json");
-    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&catalog).unwrap()).unwrap();
-    let images = v.pointer_mut("/items/2ce6f3a060634ff6a0b45f20144ce5b2/item/keyImages").unwrap();
-    images.as_array_mut().unwrap().push(serde_json::json!({
-        "type": "DieselGameBoxLogo", "url": "https://cdn1.epicgames.com/x/logo.png",
-        "localUrl": format!("file://{}", logo.display())
-    }));
-    std::fs::write(&catalog, v.to_string()).unwrap();
-    let g = heroic::scan(&ctx(home)).unwrap().remove(0);
+    let original = std::fs::read_to_string(&catalog).unwrap();
+    let with_logo = |local: &Path| {
+        let mut v: Value = serde_json::from_str(&original).unwrap();
+        let images = v.pointer_mut("/items/2ce6f3a060634ff6a0b45f20144ce5b2/item/keyImages").unwrap();
+        images.as_array_mut().unwrap().push(serde_json::json!({
+            "type": "DieselGameBoxLogo", "url": "https://cdn1.epicgames.com/x/logo.png",
+            "localUrl": format!("file://{}", local.display())
+        }));
+        std::fs::write(&catalog, v.to_string()).unwrap();
+        heroic::scan(&ctx(home)).unwrap().remove(0)
+    };
+    let g = with_logo(&logo);
     assert_eq!(g.art.banner, Some(heroic_cache.join(common::sha256_hex(wide.as_bytes()))));
     assert_eq!(g.art.hero, g.art.banner);
-    assert_eq!(g.art.logo, Some(logo));
+    assert_eq!(g.art.logo, Some(logo.clone()));
     assert_eq!(g.art.cover, None, "the tall picture isn't cached");
+
+    // Only an image inside Epic's cache counts: not a file elsewhere, not a cache file that
+    // isn't a picture, not a link out of the cache.
+    let elsewhere = home.join("pics/logo.png");
+    fake_png(&elsewhere, 400, 100);
+    let not_a_picture = logo.with_file_name("index");
+    std::fs::write(&not_a_picture, "{}").unwrap();
+    let link_out = logo.with_file_name("out");
+    std::os::unix::fs::symlink(&elsewhere, &link_out).unwrap();
+    for local in [&elsewhere, &not_a_picture, &link_out, &data.join("installations.jsonl")] {
+        assert_eq!(with_logo(local).art.logo, None, "{}", local.display());
+    }
 }
 
 /// Heroic's (Legendary's) copy of the same game: one entry. Installed in Heroic, it stays

@@ -12,7 +12,7 @@
 //!   `{title, developer, description, mainGameItem, categories, keyImages: [{type, url, localUrl}]}`.
 //!   The picture types are the ones Heroic uses for Epic games (`DieselGameBoxTall` cover,
 //!   `DieselGameBox` background, `DieselGameBoxLogo` logo); a picture counts when it is a file:
-//!   its `localUrl`, or Heroic's cached copy of the same URL.
+//!   its `localUrl` (an image inside Epic's cache folder), or Heroic's cached copy of the URL.
 //! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`.
 //! * Start: `com.epicgames.launcher://apps/<namespace>%3A<itemId>%3A<artifactId>?action=launch&silent=true`.
 //!   With the launcher closed it opens it and starts the game once. Never the game's own .exe:
@@ -211,6 +211,13 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
             }
         };
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
+        let pictures = Pictures {
+            epic_caches: [ctx.home.join(".cache").join(DATA_FOLDER), dir.join("cache")]
+                .iter()
+                .filter_map(|c| std::fs::canonicalize(c).ok())
+                .collect(),
+            heroic_caches: image_caches,
+        };
         for inst in parse_installations(&text) {
             // A game whose folder is gone (deleted by hand, a drive not mounted) isn't installed.
             if !is_install_folder(&inst.dir, &ctx.home) || seen.contains(&inst.artifact_id) {
@@ -221,7 +228,7 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
                 continue;
             }
             seen.insert(inst.artifact_id.clone());
-            out.push(game(&dir, &inst, item, image_caches));
+            out.push(game(&dir, &inst, item, &pictures));
         }
     }
     Ok(out)
@@ -234,7 +241,15 @@ fn is_install_folder(dir: &Path, home: &Path) -> bool {
     dir.is_dir() && !home.starts_with(&dir)
 }
 
-fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[PathBuf]) -> ScannedGame {
+/// Where a catalogue picture may come from.
+struct Pictures<'a> {
+    /// Epic's cache folders (resolved): a `localUrl` counts only inside one.
+    epic_caches: Vec<PathBuf>,
+    /// Heroic's picture caches.
+    heroic_caches: &'a [PathBuf],
+}
+
+fn game(dir: &Path, inst: &Installation, item: Option<&Value>, pictures: &Pictures) -> ScannedGame {
     let exe_stem = inst
         .executable
         .as_deref()
@@ -265,9 +280,7 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
         }
         let pic = |kinds: &[&str]| -> Option<PathBuf> {
             let images = item.get("keyImages").and_then(Value::as_array)?;
-            kinds
-                .iter()
-                .find_map(|k| images.iter().filter(|i| s(i, "type") == *k).find_map(|i| picture(i, image_caches)))
+            kinds.iter().find_map(|k| images.iter().filter(|i| s(i, "type") == *k).find_map(|i| picture(i, pictures)))
         };
         g.art.cover = pic(&["DieselGameBoxTall"]);
         g.art.banner = pic(&["DieselGameBox"]);
@@ -278,17 +291,34 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
     g
 }
 
-/// A key image as a file: its `localUrl`, or Heroic's cached copy of its URL.
-fn picture(image: &Value, image_caches: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(p) = common::local_art(s(image, "localUrl")) {
-        return Some(p);
+/// A key image as a file: its `localUrl` when that is an image in Epic's cache, or Heroic's
+/// cached copy of its URL.
+fn picture(image: &Value, pictures: &Pictures) -> Option<PathBuf> {
+    let local = common::local_art(s(image, "localUrl")).filter(|p| {
+        std::fs::canonicalize(p).is_ok_and(|real| pictures.epic_caches.iter().any(|c| real.starts_with(c)))
+            && is_image(p)
+    });
+    if local.is_some() {
+        return local;
     }
     let url = s(image, "url");
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return None;
     }
     let name = common::sha256_hex(url.as_bytes());
-    image_caches.iter().find_map(|c| super::util::file_if_exists(c.join(&name)))
+    pictures.heroic_caches.iter().find_map(|c| super::util::file_if_exists(c.join(&name)))
+}
+
+/// A regular file that starts like a PNG, JPEG, WebP or GIF (Epic's cache names its files by
+/// hash, without an extension).
+fn is_image(p: &Path) -> bool {
+    use std::io::Read as _;
+    if !std::fs::metadata(p).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut head = Vec::with_capacity(16);
+    std::fs::File::open(p).and_then(|f| f.take(16).read_to_end(&mut head)).is_ok()
+        && crate::metadata::parse::image_ext(&head).is_some()
 }
 
 #[cfg(test)]
