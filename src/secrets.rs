@@ -209,7 +209,9 @@ pub fn holds_any(text: &str, names: &[String]) -> bool {
 pub const CREDENTIAL_WORDS: &[&str] = &["key", "token", "secret", "password", "passwd", "credential", "auth"];
 
 /// The settings config.toml keeps that are named like credentials but hold only the names of
-/// keys, never a key.
+/// keys, never a key: the guard test's allowlist. The scan of text that couldn't be read leaves
+/// out only those that are lists or a table, and only at their places ([`names_only`]).
+#[cfg(test)]
 pub const NAMES_ONLY: &[&str] = &[
     // The names of the keys kept in the keyring.
     "keys_in_keyring",
@@ -244,7 +246,7 @@ pub struct Mentions {
 /// A secret of `names` (Lodestar's own, the add-ons' secret settings) counts when its setting's
 /// name is a word of the text, in any case (`password`, `"Password "`, `romm.password`, but not
 /// `ra_username` for RomM's `username`); a credential word counts anywhere. The lists of key
-/// names config.toml keeps ([`NAMES_ONLY`]) are left out first, only as Lodestar writes them.
+/// names config.toml keeps are left out first, only as Lodestar writes them ([`names_only`]).
 pub fn mentions(text: &str, names: &[String]) -> Mentions {
     // A character that shows as nothing may sit inside a name (`pass\u{200b}word`) or between
     // two (`x\u{200b}pin`): both readings count.
@@ -268,6 +270,12 @@ fn setting_name(name: &str) -> Option<&str> {
         (None, Some((_, key))) => Some(key),
         _ => None,
     }
+}
+
+/// A character of a key's name as it is written: a word's, and dots and slashes
+/// ("addon/com.x/api_key", "keys_lost.names").
+fn is_name_char(c: char) -> bool {
+    is_word_char(c) || c == '.' || c == '/'
 }
 
 /// A character of a setting's name as words are split: letters, digits, `_` and `-`.
@@ -295,8 +303,6 @@ fn plain_words(text: &str, split: bool) -> String {
         }
         rest = &rest[len..];
     }
-    // Names of keys are written as words with dots and slashes: "addon/com.x/api_key".
-    let is_name_char = |c: char| is_word_char(c) || c == '.' || c == '/';
     let mut out = String::with_capacity(plain.len());
     let mut at = 0;
     while let Some(c) = plain[at..].chars().next() {
@@ -313,15 +319,20 @@ fn plain_words(text: &str, split: bool) -> String {
     out.to_lowercase()
 }
 
-/// The setting of [`NAMES_ONLY`] that is a table (`[keys_lost]`); the others are lists of names
-/// (`keys_in_keyring = [...]`).
+/// The setting of the key names config.toml keeps that is a table (`[keys_lost]`); the others are
+/// lists of names (`keys_in_keyring = [...]`).
 const NAMES_ONLY_TABLE: &str = "keys_lost";
 
+/// The lists of key names config.toml keeps outside any table, by their whole paths.
+const NAMES_LISTS: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_lost.names"];
+
 /// Word `token` of config text, between `before` and `after`, is part of a list of key names as
-/// Lodestar writes it: the setting of such a list (`keys_in_keyring = [`), the table
-/// `[keys_lost]`, or a secret's name as an item of a list value (`= ["romm-password",`). Only
-/// exactly so: written any other way (`KEYS_LOST = "..."`, `romm-password = "..."`,
-/// `"addon/x/pin" = "..."`, a table `["romm-password"]`) it may hold a key and counts.
+/// Lodestar writes it, at its own place: the setting of such a list (`keys_in_keyring = [` at
+/// the start of a line outside any table), the table `[keys_lost]` on a line of its own, or a
+/// secret's name as an item of one of those lists (`= ["romm-password",`). Only exactly so:
+/// written any other way (`KEYS_LOST = "..."`, `romm-password = "..."`, `"addon/x/pin" = "..."`,
+/// a table `["romm-password"]`, such a list under another table or as another list) it may hold
+/// a key and counts.
 fn names_only(before: &str, token: &str, after: &str) -> bool {
     fn blanks(s: &str) -> &str {
         s.trim_start_matches([' ', '\t'])
@@ -330,25 +341,30 @@ fn names_only(before: &str, token: &str, after: &str) -> bool {
         let item = after.strip_prefix(q).map(|rest| rest.trim_start_matches(LIST_SPACE));
         return is_ours(token)
             && item.is_some_and(|rest| rest.starts_with([',', ']']))
-            && in_list_value(&before[..before.len() - 1]);
+            && in_names_list(&before[..before.len() - 1]);
     }
     if token == NAMES_ONLY_TABLE {
-        return before.ends_with('[') && !before.ends_with("[[") && after.starts_with(']');
+        let header = before.strip_suffix('[').is_some_and(at_line_start);
+        return header && after.strip_prefix(']').is_some_and(|rest| at_line_end(blanks(rest)));
     }
-    NAMES_ONLY.contains(&token) && blanks(after).strip_prefix('=').is_some_and(|value| blanks(value).starts_with('['))
+    is_names_list(before, token) && blanks(after).strip_prefix('=').is_some_and(|value| blanks(value).starts_with('['))
 }
 
 /// What may part the items of a list: blanks and line ends.
 const LIST_SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
 
-/// Config text `before` ends inside a list value, after its opening bracket and the secrets'
-/// names before this one (`x = [` or `x = ["romm-token", `): never a table's name
-/// (`["romm-password"]`, `[a."addon/x/key"]`) nor anything else.
-fn in_list_value(before: &str) -> bool {
+/// Config text `before` ends inside one of the lists of key names, after its opening bracket and
+/// the secrets' names before this one (`keys_in_keyring = [` or `keys_cleared = ["romm-token", `):
+/// never a table's name (`["romm-password"]`, `[a."addon/x/key"]`), another list, nor anything
+/// else.
+fn in_names_list(before: &str) -> bool {
     let mut rest = before.trim_end_matches(LIST_SPACE);
     loop {
         if let Some(open) = rest.strip_suffix('[') {
-            return open.trim_end_matches([' ', '\t']).ends_with('=');
+            let Some(setting) = open.trim_end_matches([' ', '\t']).strip_suffix('=') else { return false };
+            let setting = setting.trim_end_matches([' ', '\t']);
+            let start = setting.trim_end_matches(is_name_char).len();
+            return is_names_list(&setting[..start], &setting[start..]);
         }
         // The item before this one: `"name",`.
         let Some(item) = rest.strip_suffix(',').map(|r| r.trim_end_matches(LIST_SPACE)) else { return false };
@@ -360,6 +376,38 @@ fn in_list_value(before: &str) -> bool {
         }
         rest = item[..start].trim_end_matches(LIST_SPACE);
     }
+}
+
+/// Setting `name`, written after config text `before`, is one of the lists of key names at its
+/// own place, at the start of its line: `keys_in_keyring`, `keys_cleared` or `keys_lost.names`
+/// outside any table, or `names` under `[keys_lost]`.
+fn is_names_list(before: &str, name: &str) -> bool {
+    // The names first: the table is looked for only for these.
+    if !(NAMES_LISTS.contains(&name) || name == "names") || !at_line_start(before) {
+        return false;
+    }
+    match table_line(before) {
+        None => NAMES_LISTS.contains(&name),
+        Some(header) => header == "[keys_lost]" && name == "names",
+    }
+}
+
+/// Config text `before` ends at the start of a line, but for blanks.
+fn at_line_start(before: &str) -> bool {
+    let before = before.trim_end_matches([' ', '\t']);
+    before.is_empty() || before.ends_with(['\n', '\r'])
+}
+
+/// Config text `after` starts at the end of a line (or of the text).
+fn at_line_end(after: &str) -> bool {
+    after.is_empty() || after.starts_with(['\n', '\r'])
+}
+
+/// The last line of config text `before` that starts a table (its first character but for
+/// blanks is `[`), trimmed: what `before` is under. None outside any table. Any such line
+/// counts, also one inside a string, so a list is never taken to be outside a table it is in.
+fn table_line(before: &str) -> Option<&str> {
+    before.split(['\n', '\r']).map(str::trim).rfind(|line| line.starts_with('['))
 }
 
 /// A character that shows as nothing (a zero-width space, a soft hyphen, a byte order mark, a

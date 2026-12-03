@@ -1314,7 +1314,9 @@ fn what_mentions_a_key() {
         ("keys_in_keyring = [\"romm-password\", \"steam-web-api-key\", \"addon/com.x/api_key\"]", none.clone()),
         ("keys_cleared = ['igdb-client-secret']\n[keys_lost]\nno_copy = true\nnames = [\"romm-token\"]", none.clone()),
         ("[desktop]\nui_scale = 1.25\nlast = \"Doom\"", none.clone()),
-        ("x = [ \"romm-password\" ,\n'addon/foo/api_key'\n]", none.clone()),
+        ("keys_cleared = [ \"romm-password\" ,\n'addon/foo/api_key'\n]", none.clone()),
+        ("keys_lost.names = [\"romm-token\"]", none.clone()),
+        ("keys_in_keyring = [\"romm-token\"]\n[keys_lost]\nnames = [\n    \"romm-password\",\n]", none.clone()),
         // Named like them, but written another way: it may hold a key.
         ("romm-password = 1", only_words.clone()),
         ("\"romm-password\" = 1", only_words.clone()),
@@ -1337,15 +1339,57 @@ fn what_mentions_a_key() {
         ("x = { \"romm-password\"\n= 1 }", only_words.clone()),
         ("x = [1, \"romm-password\"]", only_words.clone()),
         ("x = [[\"romm-password\"]]", only_words.clone()),
-        // In a list value, on one line or many.
-        ("x = [\"romm-token\", 'romm-password']", none.clone()),
-        ("x = [\n    \"romm-token\",\n    \"addon/bar/pin\",\n]", none.clone()),
+        // In one of those lists, on one line or many.
+        ("keys_in_keyring = [\"romm-token\", 'romm-password']", none.clone()),
+        ("keys_cleared = [\n    \"romm-token\",\n    \"addon/bar/pin\",\n]", none.clone()),
+        // Only those lists, and each only at its own place: outside any table, or `names` under
+        // `[keys_lost]`, at the start of a line.
+        ("x = [\"romm-token\", 'romm-password']", only_words.clone()),
+        ("x = [\n    \"romm-token\",\n    \"addon/bar/pin\",\n]", (true, vec!["addon/bar/pin".to_string()])),
+        ("[x.y]\nkeys_cleared = [\"romm-password\"]", only_words.clone()),
+        ("[keys_lost]\nkeys_lost.names = [\"romm-token\"]", only_words.clone()),
+        ("[keys_lost]\nkeys_in_keyring = [\"romm-token\"]", only_words.clone()),
+        ("[desktop]\nnames = [\"romm-token\"]", only_words.clone()),
+        ("[[keys_lost]]\nnames = [\"romm-token\"]", only_words.clone()),
+        ("[keys_lost] # c\nnames = [\"romm-token\"]", only_words.clone()),
+        ("x = 1 keys_in_keyring = [\"romm-token\"]", only_words.clone()),
+        ("names = [\"romm-token\"]", only_words.clone()),
     ] {
         assert_eq!(named(text), want, "{text}");
     }
     // An add-on's secret setting named like one of those lists.
     let names = ["addon/foo/keys_cleared".to_string()];
     assert_eq!(mentions("x = = 1\n[addons.settings.foo]\nkeys_cleared = \"x\"", &names).names, names.into());
+}
+
+/// A list of key names Lodestar keeps, written somewhere other than its own place (under another
+/// table, or in `[keys_lost]` when it belongs outside), with a value as an item: it counts, so a
+/// broken config.toml with it keeps no copy. The same config with the lists only at their
+/// places mentions no key.
+#[test]
+fn a_list_of_key_names_away_from_its_place_mentions_a_key() {
+    let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).collect();
+    let own = Config {
+        keys_in_keyring: ["romm-password", "steam-web-api-key"].map(String::from).into(),
+        keys_cleared: ["igdb-client-secret".to_string()].into(),
+        keys_lost: KeysLost { no_copy: true, names: ["romm-token".to_string()].into(), ..Default::default() },
+        ..Config::default()
+    };
+    let own = toml::to_string_pretty(&own).unwrap();
+    assert_eq!(mentions(&format!("x = = 1\n{own}"), &names), Mentions::default(), "{own}");
+    let mut r = Rng(0x6e32_6c69_7374_7321);
+    for _ in 0..1000 {
+        let list = r.pick(&["keys_in_keyring", "keys_cleared", "keys_lost.names"]);
+        let table = r.pick(&["[x.y]", "[keys_lost]", "[desktop]", "[[keys_lost]]", "[\"keys_lost\"]"]);
+        let items = r.pick(&["\"v\"", "\"romm-token\", \"v\"", "\n    \"v\",\n"]);
+        let at = r.below(2);
+        let moved = format!("{table}\n{list} = [{items}]\n");
+        let text = match at {
+            0 => format!("x = = 1\n{own}{moved}"),
+            _ => format!("x = = 1\n{moved}{own}"),
+        };
+        assert!(mentions(&text, &names).any, "{text}");
+    }
 }
 
 /// An add-on's secret setting that its manifest names in capitals (`PIN`) counts in any case:
@@ -1559,7 +1603,7 @@ fn an_old_copy_that_is_not_valid_toml_without_keys_is_made_private() {
     let file = st.paths.config_file();
     let bak = file.with_extension("toml.bak");
     crate::test_support::write_file(&file, "[achievements]\nra_username = \"player\"\n");
-    let old = "x = = 1\n[desktop]\nlast = \"Doom\"\nkeys_in_keyring = [\"romm-password\"]\n";
+    let old = "x = = 1\nkeys_in_keyring = [\"romm-password\"]\n[desktop]\nlast = \"Doom\"\n";
     crate::test_support::write_file(&bak, old);
     std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
     st.config = Config::load(&st.paths);
@@ -2350,7 +2394,7 @@ fn no_secrets_name_used_as_a_keys_name_keeps_a_copy() {
             6 => format!("x = {{ {name}{s}\n= \"{value}\" }}"),
             7 => format!("x = [{{ {name} = \"{value}\" }}]"),
             // Names only, as in Lodestar's lists of key names: the copy is kept.
-            8 => format!("x = [{s}{other},{s}{name}{s}]\nv = \"{value}\""),
+            8 => format!("keys_in_keyring = [{s}{other},{s}{name}{s}]\nv = \"{value}\""),
             _ => format!("keys_cleared = [\n    {other},\n    {name},\n]\nv = \"{value}\""),
         };
         let text = format!("x = = 1\n{text}\n");
