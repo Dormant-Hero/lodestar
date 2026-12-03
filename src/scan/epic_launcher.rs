@@ -227,6 +227,25 @@ fn epic_caches(home: &Path, xdg_cache_home: Option<std::ffi::OsString>, data: &P
     caches
 }
 
+/// Why `list` couldn't be read, in words for Settings (the system's own, without its error
+/// number, when there are none plainer).
+fn why_unreadable(e: &std::io::Error, list: &Path) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        return "you don't have permission to read it".into();
+    }
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return "it is a link that leads back to itself".into();
+    }
+    let why = e.to_string();
+    let why = why.strip_prefix(&format!("{}: ", list.display())).unwrap_or(&why);
+    let why = match why.rfind(" (os error ") {
+        Some(i) if why.ends_with(')') => &why[..i],
+        _ => why,
+    };
+    let mut chars = why.chars();
+    chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+}
+
 /// Installed games of every data folder (the same `artifactId` once). `image_caches`: Heroic's
 /// picture caches, which may hold the catalogue's pictures (`sha256(url)` file names).
 pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<ScannedGame>> {
@@ -238,11 +257,7 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
         let text = match super::util::read_text(&list) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                let why = e.to_string();
-                let why = why.strip_prefix(&format!("{}: ", list.display())).unwrap_or(&why);
-                anyhow::bail!("couldn't read {}: {why}", list.display());
-            }
+            Err(e) => anyhow::bail!("couldn't read {}: {}", list.display(), why_unreadable(&e, &list)),
         };
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
         let pictures = Pictures {

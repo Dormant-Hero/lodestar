@@ -393,6 +393,18 @@ fn a_shortcut_into_the_launchers_game_never_lists_it_twice() {
     assert_eq!(names(&db), [(Source::Epic, SMORGE.to_string())], "one row while the list can't be read");
 }
 
+/// Why the list couldn't be read, in plain words: never the system's error number.
+#[test]
+fn an_unreadable_list_says_why_in_plain_words() {
+    use std::io::Error;
+    let list = Path::new("/x/installations.jsonl");
+    let why = |e: Error| why_unreadable(&e, list);
+    assert_eq!(why(Error::from_raw_os_error(libc::EACCES)), "you don't have permission to read it");
+    assert_eq!(why(Error::from_raw_os_error(libc::ELOOP)), "it is a link that leads back to itself");
+    assert_eq!(why(Error::from_raw_os_error(libc::EIO)), "input/output error");
+    assert_eq!(why(Error::other(format!("{}: too large", list.display()))), "too large");
+}
+
 /// Epic's picture cache is looked for where `$XDG_CACHE_HOME` says too.
 #[test]
 fn epics_picture_cache_follows_xdg_cache_home() {
