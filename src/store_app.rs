@@ -24,6 +24,8 @@
 //!   Steam            steam://install/<appid>, steam://uninstall/<appid> (through the Steam client)
 //!   Epic/GOG/Amazon  from Heroic (launch is heroic://…): install = heroic://launch?appName=…&runner=…,
 //!                    which makes Heroic ask "not installed, install it?"; uninstall = open Heroic.
+//!                    A game Epic's own launcher also has installed goes by Heroic's (or
+//!                    Legendary's) install, whichever launcher starts it.
 //!                    From the CLIs (launch is `legendary launch …` / `nile launch …`): the CLI's own
 //!                    install / uninstall in a terminal window (it asks before doing anything).
 //!   Heroic sideload  uninstall = open Heroic
@@ -86,7 +88,16 @@ enum StoreClient {
 }
 
 fn store_client(g: &Game) -> Option<StoreClient> {
-    match &g.launch {
+    // A game Heroic (or Legendary) and Epic's own launcher both have installed: Heroic's install
+    // is still there whichever one Play uses (Edit → Installation → Starts with).
+    if let Some(c) = g.installs.iter().find_map(|i| client_of(Some(&i.launch))) {
+        return Some(c);
+    }
+    client_of(g.launch.as_ref())
+}
+
+fn client_of(launch: Option<&LaunchSpec>) -> Option<StoreClient> {
+    match launch {
         Some(LaunchSpec::Url(u)) if u.to_ascii_lowercase().starts_with("heroic://") => Some(StoreClient::Heroic),
         Some(LaunchSpec::Command { program, .. }) => match Path::new(program).file_name()?.to_str()? {
             "legendary" => Some(StoreClient::Legendary),
@@ -699,6 +710,27 @@ mod tests {
         // source launch has no install route.
         let g = game(Source::Epic, "x", false, Some(cmd("/opt/game/run.sh", &[], &[])));
         assert_eq!(install_plan(&g), None);
+    }
+
+    /// Epic's own launcher picked in Starts with: Heroic (or Legendary) still has the game
+    /// installed, so Uninstall still goes there. Only the launcher has it: no Uninstall.
+    #[test]
+    fn uninstall_stays_with_heroic_when_the_launcher_starts_the_game() {
+        let link = LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into());
+        let install =
+            |via: &str, launch: LaunchSpec| Install { via: via.into(), install_dir: None, launch, size_bytes: None };
+        let mut g = game(Source::Epic, "abc", true, Some(link.clone()));
+        assert_eq!(uninstall_plan(&g), None, "only the launcher has it");
+        g.installs = vec![
+            install("heroic", LaunchSpec::Url(crate::scan::heroic::launch_url("abc", "legendary"))),
+            install("epic-launcher", link.clone()),
+        ];
+        assert_eq!(action(uninstall_plan(&g)), Some(StoreAction::OpenHeroic));
+        g.installs[0] = install("legendary", cmd("legendary", &["launch", "abc"], &[]));
+        assert_eq!(
+            action(uninstall_plan(&g)),
+            Some(StoreAction::Terminal(vec!["legendary".into(), "uninstall".into(), "abc".into()]))
+        );
     }
 
     #[test]
