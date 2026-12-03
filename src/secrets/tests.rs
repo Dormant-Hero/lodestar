@@ -1156,6 +1156,16 @@ const BROKEN_SHAPES: &[(&str, &str)] = &[
     ("r6-1-aot-achievements-crlf", "[[achievements]]\r\nsteam_web_api_key = \"TESTKEY-v11\"\r\n"),
     ("r6-1-aot-addon", "[[addons.settings.foo]]\napi_key = \"TESTKEY-v12\"\n"),
     ("r6-1-aot-romm-broken", "x = = 1\n[[romm]]\npassword = \"TESTKEY-v13\"\n"),
+    // A secret's name as a table's name, or a key's with its value on the next line.
+    ("name-as-table", "x = = 1\n[\"romm-password\"]\nv = \"TESTKEY-nt\"\n"),
+    ("addon-name-as-dotted-table", "x = = 1\n[a.\"addon/foo/api_key\"]\nv = \"TESTKEY-ndt\"\n"),
+    ("name-as-array-of-tables", "x = = 1\n[[\"romm-token\"]]\nv = \"TESTKEY-nat\"\n"),
+    ("literal-name-as-table-comment", "x = = 1\n['steam-web-api-key'] # c\nv = \"TESTKEY-nlc\"\n"),
+    (
+        "names-as-table-after-a-list",
+        "keys_cleared = [\"romm-token\"]\nx = = 1\n[\"romm-token\", \"romm-password\"]\nv = \"TESTKEY-nal\"\n",
+    ),
+    ("name-then-value-on-next-line", "x = = 1\n\"romm-password\"\n= \"TESTKEY-nnl\"\n"),
 ];
 
 /// `text` with each `^` made a backslash, for escapes in config text (`"p^u0069n"`).
@@ -1276,6 +1286,20 @@ fn what_mentions_a_key() {
         ("keys_cleared = \"x\"", only_words.clone()),
         ("\"keys_in_keyring\" = []", only_words.clone()),
         ("x = [\"ROMM-PASSWORD\"]", only_words.clone()),
+        // A secret's name as a table's name, or a key's on a line of its own, may name a key.
+        ("[\"romm-password\"]\nv = 1", only_words.clone()),
+        ("[a.\"addon/foo/api_key\"]\nv = 1", only_words.clone()),
+        ("[[\"romm-token\"]]\nv = 1", only_words.clone()),
+        ("['steam-web-api-key'] # c\nv = 1", only_words.clone()),
+        ("[ \"romm-password\" ]\nv = 1", only_words.clone()),
+        ("[\"romm-token\", \"romm-password\"]\nv = 1", only_words.clone()),
+        ("\"romm-password\"\n= 1", only_words.clone()),
+        ("x = { \"romm-password\"\n= 1 }", only_words.clone()),
+        ("x = [1, \"romm-password\"]", only_words.clone()),
+        ("x = [[\"romm-password\"]]", only_words.clone()),
+        // In a list value, on one line or many.
+        ("x = [\"romm-token\", 'romm-password']", none.clone()),
+        ("x = [\n    \"romm-token\",\n    \"addon/bar/pin\",\n]", none.clone()),
     ] {
         assert_eq!(named(text), want, "{text}");
     }
@@ -2089,4 +2113,62 @@ fn no_config_with_a_stale_game_option_keeps_a_key_in_its_copy() {
         assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{text}");
     }
     assert!(copied > 500 && not_copied > 500, "{copied} copied, {not_copied} not");
+}
+
+/// A secret's name written where a key's name goes, in a random shape: as a table's name (also
+/// dotted, an array of tables, a list of names, with a comment), or a key's with its value on
+/// the next line or in an inline table. Each may hold a key, so no copy is kept. The same names
+/// in a list value, as Lodestar writes them, still leave the copy.
+#[test]
+fn no_secrets_name_used_as_a_keys_name_keeps_a_copy() {
+    secrets_log();
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let addons = addons_with_keys(dir.path(), PLANTED_ADDONS);
+    let path = config_dir.join("config.toml");
+    // Those a name says is a key (not `igdb-client-id` or `romm-username`, which name no key's
+    // setting and no credential word).
+    let secrets: Vec<String> = KNOWN
+        .iter()
+        .map(|k| k.name.to_string())
+        .filter(|n| looks_like_a_credential(n))
+        .chain(PLANTED_ADDONS.iter().map(|(id, key)| addon_name(id, key)))
+        .collect();
+    let mut r = Rng(0x4e41_4d45_5f4b_4559);
+    let (mut kept, mut not_kept) = (0, 0);
+    for n in 0..1500 {
+        let value = format!("{NEVER_LOGGED}-named{n}");
+        let q = r.pick(&["\"", "'"]);
+        let name = format!("{q}{}{q}", secrets[r.below(secrets.len())]);
+        let other = format!("{q}{}{q}", secrets[r.below(secrets.len())]);
+        let s = r.pick(&["", " ", "\t"]);
+        let end = r.pick(&["", " # c", "\t#[x]"]);
+        let shape = r.below(10);
+        let text = match shape {
+            0 => format!("[{s}{name}{s}]{end}\nv = \"{value}\""),
+            1 => format!("[a.{name}]{end}\nv = \"{value}\""),
+            2 => format!("[{name}.b]\nv = \"{value}\""),
+            3 => format!("[[{s}{name}{s}]]{end}\nv = \"{value}\""),
+            4 => format!("[{other},{s}{name}]{end}\nv = \"{value}\""),
+            5 => format!("{name}{s}\n{s}= \"{value}\""),
+            6 => format!("x = {{ {name}{s}\n= \"{value}\" }}"),
+            7 => format!("x = [{{ {name} = \"{value}\" }}]"),
+            // Names only, as in Lodestar's lists of key names: the copy is kept.
+            8 => format!("x = [{s}{other},{s}{name}{s}]\nv = \"{value}\""),
+            _ => format!("keys_cleared = [\n    {other},\n    {name},\n]\nv = \"{value}\""),
+        };
+        let text = format!("x = = 1\n{text}\n");
+        if shape >= 8 {
+            kept += 1;
+            std::fs::write(&path, &text).unwrap();
+            let _ = Config::load_with(&path, Some(&addons));
+            assert!(config_dir.join("config.toml.bak").exists(), "no copy of:\n{text}");
+            std::fs::remove_file(config_dir.join("config.toml.bak")).unwrap();
+            continue;
+        }
+        not_kept += 1;
+        assert_nothing_kept(&config_dir, Some(&addons), &text, &value);
+    }
+    assert!(kept > 200 && not_kept > 1000, "{kept} kept, {not_kept} not");
 }

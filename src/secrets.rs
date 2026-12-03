@@ -319,22 +319,47 @@ const NAMES_ONLY_TABLE: &str = "keys_lost";
 
 /// Word `token` of config text, between `before` and `after`, is part of a list of key names as
 /// Lodestar writes it: the setting of such a list (`keys_in_keyring = [`), the table
-/// `[keys_lost]`, or a secret's name as an item of a list (`"romm-password",`). Only exactly so:
-/// written any other way (`KEYS_LOST = "..."`, `romm-password = "..."`, `"addon/x/pin" = "..."`)
-/// it may hold a key and counts.
+/// `[keys_lost]`, or a secret's name as an item of a list value (`= ["romm-password",`). Only
+/// exactly so: written any other way (`KEYS_LOST = "..."`, `romm-password = "..."`,
+/// `"addon/x/pin" = "..."`, a table `["romm-password"]`) it may hold a key and counts.
 fn names_only(before: &str, token: &str, after: &str) -> bool {
     fn blanks(s: &str) -> &str {
         s.trim_start_matches([' ', '\t'])
     }
     if let Some(q) = before.chars().next_back().filter(|q| matches!(q, '"' | '\'')) {
-        let a_name = KNOWN.iter().any(|k| k.name == token) || token.starts_with(ADDON_PREFIX);
-        let item = after.strip_prefix(q).map(blanks);
-        return a_name && item.is_some_and(|rest| rest.is_empty() || rest.starts_with([',', ']', '\r', '\n']));
+        let item = after.strip_prefix(q).map(|rest| rest.trim_start_matches(LIST_SPACE));
+        return is_ours(token)
+            && item.is_some_and(|rest| rest.starts_with([',', ']']))
+            && in_list_value(&before[..before.len() - 1]);
     }
     if token == NAMES_ONLY_TABLE {
         return before.ends_with('[') && !before.ends_with("[[") && after.starts_with(']');
     }
     NAMES_ONLY.contains(&token) && blanks(after).strip_prefix('=').is_some_and(|value| blanks(value).starts_with('['))
+}
+
+/// What may part the items of a list: blanks and line ends.
+const LIST_SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
+
+/// Config text `before` ends inside a list value, after its opening bracket and the secrets'
+/// names before this one (`x = [` or `x = ["romm-token", `): never a table's name
+/// (`["romm-password"]`, `[a."addon/x/key"]`) nor anything else.
+fn in_list_value(before: &str) -> bool {
+    let mut rest = before.trim_end_matches(LIST_SPACE);
+    loop {
+        if let Some(open) = rest.strip_suffix('[') {
+            return open.trim_end_matches([' ', '\t']).ends_with('=');
+        }
+        // The item before this one: `"name",`.
+        let Some(item) = rest.strip_suffix(',').map(|r| r.trim_end_matches(LIST_SPACE)) else { return false };
+        let Some(q) = item.chars().next_back().filter(|q| matches!(q, '"' | '\'')) else { return false };
+        let item = &item[..item.len() - 1];
+        let Some(start) = item.rfind(q) else { return false };
+        if !is_ours(&item[start + 1..]) {
+            return false;
+        }
+        rest = item[..start].trim_end_matches(LIST_SPACE);
+    }
 }
 
 /// A character that shows as nothing (a zero-width space, a soft hyphen, a byte order mark, a
