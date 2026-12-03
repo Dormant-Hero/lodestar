@@ -237,13 +237,22 @@ fn a_config_with_a_game_option_and_a_key_elsewhere_keeps_no_copy() {
         assert_eq!(c.romm.token.as_deref(), Some("TESTKEY-taken"), "{text}");
         assert!(!bak.exists(), "a copy was kept of:\n{text}");
         let names = names.iter().map(|n| n.to_string()).collect();
-        assert_eq!(c.keys_lost, KeysLost { no_copy: true, names, ..Default::default() }, "{text}");
+        assert_eq!(c.keys_lost, KeysLost { stale_option: true, names, ..Default::default() }, "{text}");
         c.save(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert_eq!(saved.contains(&value), *stays, "{text}\n---\n{saved}");
         let lines = secrets_log().lock();
         assert!(lines[seen..].iter().all(|l| !l.contains(&value)), "logged, from:\n{text}");
-        assert!(lines[seen..].iter().any(|l| l.contains("didn't keep a copy")), "{text}");
+        // It was read: said as a game option it couldn't read, in the log and in Settings.
+        let said = "Lodestar couldn't read a game option in your settings file. The file mentioned keys, so \
+                    Lodestar didn't keep a copy of it";
+        let ours: Vec<&String> = lines[seen..].iter().filter(|l| l.contains(&*path.to_string_lossy())).collect();
+        assert!(ours.iter().any(|l| l.contains(said)), "{text}");
+        assert!(ours.iter().all(|l| !l.contains("couldn't be read")), "{ours:?}");
+        assert!(lost_words(&c.keys_lost, &[]).starts_with(said), "{text}");
+        drop(lines);
+        // Kept in config.toml, so Settings says the same after a restart.
+        assert_eq!(Config::load_with(&path, Some(&addons)).keys_lost, c.keys_lost, "{saved}");
     }
 }
 
@@ -1341,6 +1350,7 @@ fn the_lists_of_key_names_lodestar_writes_mention_no_key() {
         keys_cleared: ["igdb-client-secret".to_string()].into(),
         keys_lost: KeysLost {
             no_copy: true,
+            stale_option: true,
             old_copy_removed: true,
             names: ["romm-token", "addon/bar/pin"].map(String::from).into(),
         },
@@ -1506,7 +1516,7 @@ fn a_config_and_an_old_copy_that_cant_be_read_are_both_said() {
     assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
     assert!(!bak.exists());
     let names: BTreeSet<String> = ["romm-password", "steamgriddb-key"].map(String::from).into();
-    assert_eq!(st.config.keys_lost, KeysLost { no_copy: true, old_copy_removed: true, names });
+    assert_eq!(st.config.keys_lost, KeysLost { no_copy: true, old_copy_removed: true, names, ..Default::default() });
     let said = "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it. An \
                 old copy of your settings mentioned keys, so Lodestar removed it. Type these again: your RomM \
                 password (Settings, Libraries, RomM) and your SteamGridDB API key (Settings, Metadata)";
@@ -2264,7 +2274,7 @@ fn no_config_with_a_stale_game_option_keeps_a_key_in_its_copy() {
             }
             false => {
                 not_copied += 1;
-                assert!(elsewhere && c.keys_lost.no_copy, "{text}");
+                assert!(elsewhere && c.keys_lost.stale_option && !c.keys_lost.no_copy, "{text}");
             }
         }
         let lines = secrets_log().lock();

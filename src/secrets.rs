@@ -219,6 +219,7 @@ pub const NAMES_ONLY: &[&str] = &[
     "keys_lost",
     "keys_lost.names",
     "keys_lost.no_copy",
+    "keys_lost.stale_option",
     "keys_lost.old_copy_removed",
 ];
 
@@ -409,6 +410,13 @@ pub fn lost_words(lost: &KeysLost, keys: &[String]) -> String {
             "Your settings file couldn't be read. It mentioned keys, so Lodestar didn't keep a copy of it".into(),
         );
     }
+    if lost.stale_option {
+        said.push(
+            "Lodestar couldn't read a game option in your settings file. The file mentioned keys, so Lodestar \
+             didn't keep a copy of it"
+                .into(),
+        );
+    }
     if lost.old_copy_removed {
         said.push("An old copy of your settings mentioned keys, so Lodestar removed it".into());
     }
@@ -430,6 +438,10 @@ pub struct KeysLost {
     /// config.toml couldn't be read and mentioned keys, so Lodestar kept no copy of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_copy: bool,
+    /// config.toml was read but for a game option, and its text mentioned keys, so Lodestar
+    /// kept no copy of it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stale_option: bool,
     /// An old copy of config.toml (config.toml.bak) that couldn't be read mentioned keys, so
     /// Lodestar removed it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -441,12 +453,12 @@ pub struct KeysLost {
 
 impl KeysLost {
     pub fn is_empty(&self) -> bool {
-        !self.no_copy && !self.old_copy_removed && self.names.is_empty()
+        !self.tells_of_a_file() && self.names.is_empty()
     }
 
     /// It tells of a settings file Lodestar didn't keep: config.toml's copy, or an old copy.
     pub fn tells_of_a_file(&self) -> bool {
-        self.no_copy || self.old_copy_removed
+        self.no_copy || self.stale_option || self.old_copy_removed
     }
 }
 

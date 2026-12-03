@@ -883,9 +883,11 @@ impl Config {
         // Keys taken from it (read as settings) aren't asked for again.
         let taken = crate::secrets::in_config(&cfg);
         let lost: Vec<String> = said.names.into_iter().filter(|n| !taken.contains_key(n)).collect();
-        let said = crate::secrets::KeysLost { no_copy: true, ..Default::default() };
+        // Read as settings but for a game option: said as that, not as a file that couldn't be read.
+        let said = crate::secrets::KeysLost { no_copy: !read, stale_option: read, ..Default::default() };
         log::warn!("config {}: {problems}. {}", path.display(), crate::secrets::lost_words(&said, &lost));
-        cfg.keys_lost.no_copy = true;
+        cfg.keys_lost.no_copy |= said.no_copy;
+        cfg.keys_lost.stale_option |= said.stale_option;
         cfg.keys_lost.names.extend(lost);
         cfg
     }
