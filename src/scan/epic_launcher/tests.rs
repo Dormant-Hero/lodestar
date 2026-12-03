@@ -206,16 +206,69 @@ fn the_same_game_in_heroic_is_one_entry() {
 }
 
 #[test]
-fn no_launcher_no_games_and_a_broken_list_keeps_the_last_scan() {
+fn no_launcher_no_games() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
+    let c = ctx(home);
+    assert!(heroic::scan(&c).unwrap().is_empty());
     // The launcher installed, no game yet.
     std::fs::create_dir_all(home.join(".local/share").join(DATA_FOLDER)).unwrap();
-    assert!(heroic::scan(&ctx(home)).unwrap().is_empty());
-    // A list that can't be read: the scan fails, so the library keeps what it had.
-    std::fs::create_dir_all(home.join(".local/share").join(DATA_FOLDER).join("installations.jsonl")).unwrap();
-    assert!(heroic::scan(&ctx(home)).is_err());
+    assert!(heroic::scan(&c).unwrap().is_empty());
+    assert!(c.part_errors.take().is_empty());
+}
+
+/// A list that can't be read (too large, a FIFO, a link to a device, a folder) fails the
+/// launcher's part only, at once: Heroic's games are still listed.
+#[test]
+fn a_broken_list_fails_only_the_launchers_part() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let legendary = home.join(".config/heroic/legendaryConfig/legendary");
+    std::fs::create_dir_all(&legendary).unwrap();
+    let heroic_dir = home.join("Games/Heroic/Other");
+    std::fs::create_dir_all(&heroic_dir).unwrap();
+    let installed = serde_json::json!({"other": {
+        "app_name": "other", "title": "Other Game", "install_path": heroic_dir, "platform": "Windows"
+    }});
+    std::fs::write(legendary.join("installed.json"), installed.to_string()).unwrap();
+    let data = home.join(".local/share").join(DATA_FOLDER);
+    std::fs::create_dir_all(&data).unwrap();
+    let list = data.join("installations.jsonl");
+    let mkfifo = |p: &Path| {
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid, NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    };
+    type Make = Box<dyn Fn(&Path)>;
+    let broken: [(&str, Make); 4] = [
+        ("too large", Box::new(|p| std::fs::File::create(p).unwrap().set_len(65 << 20).unwrap())),
+        ("not a regular file", Box::new(mkfifo)),
+        ("not a regular file", Box::new(|p| std::os::unix::fs::symlink("/dev/zero", p).unwrap())),
+        ("not a regular file", Box::new(|p| std::fs::create_dir(p).unwrap())),
+    ];
+    for (why, make) in broken {
+        let _ = std::fs::remove_file(&list).or_else(|_| std::fs::remove_dir(&list));
+        make(&list);
+        let c = ctx(home);
+        let t = std::time::Instant::now();
+        let games = heroic::scan(&c).expect("Heroic's part still scans");
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{why}: never blocks");
+        assert_eq!(games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Other Game"], "{why}");
+        let errors = c.part_errors.take();
+        assert_eq!(errors.len(), 1, "{why}: {errors:?}");
+        assert_eq!(errors[0].part, crate::scan::Part::EpicLauncher);
+        assert_eq!(errors[0].error, format!("couldn't read {}: {why}", list.display()));
+    }
+    // The whole scan: the Epic library scanned fine, the launcher's part is named apart.
+    let report = crate::scan::run_all(&ctx(home));
+    let epic = report.per_source.iter().find(|(s, _)| *s == Source::Epic).unwrap();
+    assert_eq!((epic.1.found, epic.1.error.as_deref()), (1, None));
+    assert!(report.ok_sources.contains(&Source::Epic));
+    assert_eq!(report.part_errors.len(), 1);
+    // Switched off, Epic's part isn't reported.
+    let mut c = ctx(home);
+    c.config.disabled_sources.push(Source::Epic.key().into());
+    assert!(crate::scan::run_all(&c).part_errors.is_empty());
 }
 
 #[test]

@@ -71,7 +71,9 @@ fn new_games_count_survives_a_partial_reload_and_skips_excluded_ones() {
         ScannedGame::new(Source::Lutris, "3", "Proton 9.0"),
     ];
     Db::open(&st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Lutris]).unwrap();
-    st.bg_tx.send(BgMsg::ScanPartial { per_source: vec![], total: 3, elapsed: Duration::ZERO }).unwrap();
+    st.bg_tx
+        .send(BgMsg::ScanPartial { per_source: vec![], part_errors: vec![], total: 3, elapsed: Duration::ZERO })
+        .unwrap();
     st.poll_background();
     st.bg_tx.send(BgMsg::ScanDone { report: ScanReport::default(), added: 2, only: None }).unwrap();
     st.poll_background();
@@ -87,6 +89,7 @@ fn rescan_of_one_library_keeps_the_other_counts() {
         total: 30,
         added: 0,
         per_source: vec![(Source::Steam, 10, None), (Source::Lutris, 20, None)],
+        part_errors: vec![],
         elapsed: Duration::from_millis(80),
     });
     st.scan.running = true;

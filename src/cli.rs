@@ -459,10 +459,11 @@ fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
             None => println!("{:<8} {:>4} games  ({:?})", src.key(), r.found, r.elapsed),
         }
     }
+    for e in &report.part_errors {
+        println!("{:<8} ERROR in {}, its games keep the last scan: {}", e.part.source().key(), e.part.name(), e.error);
+    }
     println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.games.len(), report.elapsed);
-    match db::Db::open(&paths.db_file())
-        .and_then(|mut d| d.merge_scan_with_shortcuts(&report.games, &report.ok_sources, &report.dropped_shortcuts))
-    {
+    match db::Db::open(&paths.db_file()).and_then(|mut d| d.merge_report(&report)) {
         Ok(stats) => println!("library: {stats:?}"),
         Err(e) => eprintln!("library update failed: {e:#}"),
     }

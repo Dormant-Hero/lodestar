@@ -13,6 +13,7 @@ use crate::config::{Config, ScanConfig};
 use crate::model::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod addons;
@@ -55,6 +56,8 @@ pub struct ScanContext {
     /// Lodestar's cache of Steam app names / owned games, and what the Steam scanner found
     /// missing (see scan/steam/names.rs).
     pub steam_names: steam::names::Shared,
+    /// Parts of a scanner that failed while the rest of it worked (`run_all` collects them).
+    pub part_errors: PartErrors,
 }
 
 impl ScanContext {
@@ -79,6 +82,7 @@ impl ScanContext {
             addons: cfg.addons.clone(),
             emulation: cfg.emulation.clone(),
             steam_names: steam::names::Shared::new(crate::config::Paths::detect().cache_dir),
+            part_errors: PartErrors::default(),
         }
     }
 
@@ -95,6 +99,59 @@ impl ScanContext {
     }
 }
 
+/// A part of a scanner that can fail on its own: the scanner's other libraries still update,
+/// and the part's games keep what an earlier scan found (`Db::merge_report`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Epic's own launcher, read by the Heroic scanner (`epic_launcher.rs`).
+    EpicLauncher,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::EpicLauncher => "Epic Games Launcher",
+        }
+    }
+
+    /// The library its games are listed under.
+    pub fn source(self) -> Source {
+        match self {
+            Part::EpicLauncher => Source::Epic,
+        }
+    }
+
+    /// Whether a library entry has something of this part: its launch, or one of its installs.
+    pub fn has(self, launch: Option<&LaunchSpec>, installs: &[Install]) -> bool {
+        match self {
+            Part::EpicLauncher => {
+                matches!(launch, Some(LaunchSpec::Url(u)) if epic_launcher::is_link(u))
+                    || installs.iter().any(|i| i.via == epic_launcher::VIA)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartError {
+    pub part: Part,
+    pub error: String,
+}
+
+/// Where scanners put the parts that failed (shared by the clones of one `ScanContext`).
+#[derive(Clone, Debug, Default)]
+pub struct PartErrors(Arc<parking_lot::Mutex<Vec<PartError>>>);
+
+impl PartErrors {
+    pub fn push(&self, part: Part, error: String) {
+        self.0.lock().push(PartError { part, error });
+    }
+
+    pub fn take(&self) -> Vec<PartError> {
+        std::mem::take(&mut *self.0.lock())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SourceReport {
     pub found: usize,
@@ -108,6 +165,8 @@ pub struct ScanReport {
     /// Sources whose scanner succeeded (pass to `Db::merge_scan`).
     pub ok_sources: Vec<Source>,
     pub per_source: Vec<(Source, SourceReport)>,
+    /// Parts of scanners that failed while their scanner worked (pass to `Db::merge_report`).
+    pub part_errors: Vec<PartError>,
     pub duplicates_dropped: usize,
     /// Shortcuts left out as duplicates of a game another library reported (or knows as not
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
@@ -171,7 +230,8 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
         handles.into_iter().map(|h| h.join().expect("scanner thread")).collect()
     });
 
-    let mut report = ScanReport::default();
+    let mut report = ScanReport { part_errors: ctx.part_errors.take(), ..Default::default() };
+    report.part_errors.retain(|e| !disabled(e.part.source()));
     for (d, res, elapsed) in results {
         let wanted: Vec<Source> = d.sources.iter().copied().filter(|s| !disabled(*s)).collect();
         match res {

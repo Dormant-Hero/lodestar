@@ -82,6 +82,8 @@ pub struct ScanSummary {
     pub total: usize,
     pub added: usize,
     pub per_source: Vec<(Source, usize, Option<String>)>,
+    /// Parts of libraries that failed while the rest scanned (Epic's own launcher).
+    pub part_errors: Vec<crate::scan::PartError>,
     pub elapsed: Duration,
 }
 
@@ -99,6 +101,7 @@ enum BgMsg {
     /// timeout) are still running. The UI reloads so new games show without waiting for them.
     ScanPartial {
         per_source: Vec<(Source, usize, Option<String>)>,
+        part_errors: Vec<crate::scan::PartError>,
         total: usize,
         elapsed: Duration,
     },
@@ -520,11 +523,11 @@ impl AppState {
                         first_ctx.config.disabled_sources.push(addon_key.to_string());
                     }
                     let mut report = scan::run_all(&first_ctx);
-                    let mut stats =
-                        db.merge_scan_with_shortcuts(&report.games, &report.ok_sources, &report.dropped_shortcuts)?;
+                    let mut stats = db.merge_report(&report)?;
                     if addons_on {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
+                            part_errors: report.part_errors.clone(),
                             total: report.games.len(),
                             elapsed: report.elapsed,
                         });
@@ -820,10 +823,10 @@ impl AppState {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
-                BgMsg::ScanPartial { per_source, total, elapsed } => {
+                BgMsg::ScanPartial { per_source, part_errors, total, elapsed } => {
                     self.reload_library();
                     self.scan.addons_pending = true;
-                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, elapsed });
+                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
                 }
                 BgMsg::ScanFailed(e) => {
                     self.scan.running = false;
@@ -900,6 +903,7 @@ impl AppState {
             total: report.games.len(),
             added,
             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
+            part_errors: report.part_errors.clone(),
             elapsed: report.elapsed,
         };
         // One library rescanned: the other libraries' rows of the last full scan stay.
@@ -920,6 +924,10 @@ impl AppState {
                     }
                 }
             }
+            // A part's error stays until its library is scanned again.
+            let rescanned = |s: Source| summary.per_source.iter().any(|r| r.0 == s);
+            let kept: Vec<_> = old.part_errors.iter().filter(|e| !rescanned(e.part.source())).cloned().collect();
+            summary.part_errors.extend(kept);
             summary.total = total;
             summary.per_source = rows;
             summary.elapsed = old.elapsed;

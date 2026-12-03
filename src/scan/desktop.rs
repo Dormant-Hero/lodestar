@@ -702,6 +702,7 @@ pub(crate) mod test_support {
             addons: Default::default(),
             emulation: crate::config::EmulationConfig::detect_nothing(),
             steam_names: Default::default(),
+            part_errors: Default::default(),
         }
     }
 }

@@ -23,12 +23,14 @@
 //!
 //! The data folder is found by itself; `scan.extra_epic_dirs` (Settings → Libraries → Epic Games)
 //! adds folders for a launcher kept somewhere else.
+//!
+//! A list that can't be read (too large, not a file) fails this part only: `heroic::scan` reports
+//! it as a `Part` error, and the launcher's games keep what an earlier scan found.
 
 use super::ScanContext;
 use super::desktop::common;
 use super::heroic::{platform, s};
 use crate::model::*;
-use anyhow::Context as _;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -198,10 +200,15 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
     let mut seen = HashSet::new();
     for dir in data_dirs(ctx) {
         let list = dir.join("installations.jsonl");
+        // Regular files only, size-capped: a FIFO or a device never blocks the scan.
         let text = match super::util::read_text(&list) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("reading {}", list.display())),
+            Err(e) => {
+                let why = e.to_string();
+                let why = why.strip_prefix(&format!("{}: ", list.display())).unwrap_or(&why);
+                anyhow::bail!("couldn't read {}: {why}", list.display());
+            }
         };
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
         for inst in parse_installations(&text) {

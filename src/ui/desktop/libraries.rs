@@ -9,6 +9,7 @@ use super::dialogs::hint_text;
 use super::settings::{SettingsDlg, expand_tilde};
 use crate::app::AppState;
 use crate::model::Source;
+use crate::scan::Part;
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
 use std::path::PathBuf;
@@ -146,6 +147,8 @@ pub(crate) enum Status {
     Found(usize),
     NotFound,
     Error(String),
+    /// Scanned, but a part of it failed (Epic's own launcher): what was found, and why.
+    PartFailed(usize, String),
     /// No scan this session: what the library holds.
     InLibrary(usize),
     NotScanned,
@@ -176,6 +179,16 @@ pub(crate) fn status_for(
     match in_library.iter().find(|(src, _)| *src == s) {
         Some(&(_, n)) if n > 0 => Status::InLibrary(n),
         _ => Status::NotScanned,
+    }
+}
+
+/// `status`, telling a library one of whose parts failed (`ScanSummary::part_errors`).
+pub(crate) fn with_part_errors(status: Status, s: Source, parts: &[crate::scan::PartError]) -> Status {
+    let Some(e) = parts.iter().find(|e| e.part.source() == s) else { return status };
+    match status {
+        Status::Found(n) => Status::PartFailed(n, format!("{}: {}", e.part.name(), e.error)),
+        Status::NotFound => Status::PartFailed(0, format!("{}: {}", e.part.name(), e.error)),
+        other => other,
     }
 }
 
@@ -339,6 +352,8 @@ fn library_group(
                 }
                 let enabled = st.config.source_enabled(r.source);
                 let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
+                let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
+                let status = with_part_errors(status, r.source, parts);
                 let expandable = r.extra != Extra::None;
                 let expanded = expandable && d.expanded.contains(&r.source);
                 let out = source_row(ui, r, enabled, &status, expandable, expanded, pal);
@@ -447,6 +462,20 @@ fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &P
         (None, None) => "Epic Games Launcher: not found. If you use it, add its data folder below.".to_string(),
     };
     ui.label(RichText::new(line).size(12.5).color(pal.text));
+    let part = st.scan.last.as_ref().and_then(|l| l.part_errors.iter().find(|e| e.part == Part::EpicLauncher));
+    if let Some(e) = part {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "The last scan {}. Its games keep what an earlier scan found; the rest are up to date.",
+                    e.error
+                ))
+                .size(12.5)
+                .color(pal.danger),
+            )
+            .wrap_mode(egui::TextWrapMode::Wrap),
+        );
+    }
     hint_text(
         ui,
         "A game installed in both Heroic and the Epic Games Launcher shows once. \
@@ -560,6 +589,8 @@ fn source_row(
         Status::Found(n) => (games(*n), mix(pal.text, pal.dim, 0.2), None),
         Status::NotFound => ("No games".to_string(), pal.dim, None),
         Status::Error(_) => ("Error".to_string(), pal.danger, Some(Icon::Warning)),
+        Status::PartFailed(0, _) => ("No games".to_string(), pal.danger, Some(Icon::Warning)),
+        Status::PartFailed(n, _) => (games(*n), pal.danger, Some(Icon::Warning)),
         Status::InLibrary(n) => (format!("{} in library", games(*n)), pal.dim, None),
         Status::NotScanned => ("No games yet".to_string(), pal.dim, None),
     };
@@ -606,6 +637,10 @@ fn source_row(
     p.galley(pos2(text_x, y0 + ng.size().y + 1.0), vg, pal.dim);
     if let Status::Error(e) = status {
         ui.interact(status_rect, id.with("err"), Sense::hover()).on_hover_text(format!("The last scan failed:\n{e}"));
+    } else if let Status::PartFailed(_, e) = status {
+        ui.interact(status_rect, id.with("part"), Sense::hover()).on_hover_text(format!(
+            "Part of the last scan failed:\n{e}\nIts games keep what an earlier scan found. The rest is up to date."
+        ));
     } else if matches!(status, Status::NotFound) {
         ui.interact(status_rect, id.with("nf"), Sense::hover()).on_hover_text(
             "The last scan found no games here: the launcher isn't installed, or has no games installed yet.",

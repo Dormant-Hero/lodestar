@@ -121,6 +121,20 @@ fn library_row_status() {
     assert_eq!(status_for(Source::Riot, true, false, None, &lib), Status::NotScanned);
 }
 
+/// Epic's own launcher failed while the rest of the Epic library scanned: the row says so.
+#[test]
+fn library_row_with_a_failed_part() {
+    use crate::scan::{Part, PartError};
+    use libraries::{Status, with_part_errors};
+    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into() }];
+    let failed = |n| Status::PartFailed(n, "Epic Games Launcher: couldn't read x: too large".into());
+    assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &parts), failed(4));
+    assert_eq!(with_part_errors(Status::NotFound, Source::Epic, &parts), failed(0));
+    assert_eq!(with_part_errors(Status::Found(4), Source::Gog, &parts), Status::Found(4), "only its own library");
+    assert_eq!(with_part_errors(Status::Off, Source::Epic, &parts), Status::Off);
+    assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &[]), Status::Found(4));
+}
+
 #[test]
 fn protondb_tiers() {
     use details::ProtonTier;

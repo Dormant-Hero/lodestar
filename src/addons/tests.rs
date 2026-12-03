@@ -443,6 +443,7 @@ fn scan_ctx(tmp: &Path, cfg: AddonsConfig) -> crate::scan::ScanContext {
         addons: cfg,
         emulation: crate::config::EmulationConfig::detect_nothing(),
         steam_names: Default::default(),
+        part_errors: Default::default(),
     }
 }
 
