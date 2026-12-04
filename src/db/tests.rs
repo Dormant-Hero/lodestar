@@ -325,7 +325,7 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
         .concat(),
         ..report.clone()
     };
-    assert_eq!(db.merge_report(&with_shortcuts).unwrap().held_shortcuts, 2);
+    assert_eq!(db.merge_report(&with_shortcuts).unwrap().held_shortcuts.len(), 2);
     let mut desktop: Vec<String> =
         db.load_all().unwrap().into_iter().filter(|g| g.source == Source::Desktop).map(|g| g.source_id).collect();
     desktop.sort();

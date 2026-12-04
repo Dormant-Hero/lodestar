@@ -517,7 +517,7 @@ impl AppState {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
                             part_errors: report.part_errors.clone(),
-                            total: report.games.len(),
+                            total: report.total(),
                             elapsed: report.elapsed,
                         });
                         ctx.request_repaint();
@@ -874,7 +874,7 @@ impl AppState {
         // New rows that a "Not a game" rule keeps out don't count as new games.
         let added = if added == 0 { 0 } else { self.library.games.iter().filter(|g| !known.contains(&g.id)).count() };
         let mut summary = ScanSummary {
-            total: report.games.len(),
+            total: report.total(),
             added,
             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
             part_errors: report.part_errors.clone(),
@@ -1254,7 +1254,9 @@ pub(crate) fn scan_into_library(
     }
     let mut report = scan::run_all(&first_ctx);
     let mut stats = db.merge_report(&report)?;
-    report.duplicates_dropped += stats.held_shortcuts;
+    report.games.retain(|g| !stats.held_shortcuts.iter().any(|(s, id)| *s == g.source && *id == g.source_id));
+    report.duplicates_dropped += stats.held_shortcuts.len();
+    report.held = stats.held.iter().map(|(_, n)| n).sum();
     // A failed part's games are still in the library: its library's count has them.
     for (src, n) in &stats.held {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {

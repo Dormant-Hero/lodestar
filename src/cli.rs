@@ -469,7 +469,7 @@ fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
     for e in &report.part_errors {
         println!("{:<8} ERROR in {}, its games keep the last scan: {}", e.part.source().key(), e.part.name(), e.error);
     }
-    println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.games.len(), report.elapsed);
+    println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.total(), report.elapsed);
     println!("library: {stats:?}");
     0
 }

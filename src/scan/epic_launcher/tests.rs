@@ -370,6 +370,7 @@ fn the_library_keeps_the_launchers_game_while_its_list_cant_be_read() {
     assert_eq!(report.part_errors.len(), 1, "{:?}", report.part_errors);
     let epic = report.per_source.iter().find(|(s, _)| *s == Source::Epic).unwrap();
     assert_eq!(epic.1.found, 1, "the library's count has the game it kept");
+    assert_eq!(report.total(), 1, "and so has the whole scan's");
     let g = smorge(&db);
     assert!(g.installed, "kept as the last good scan found it");
     assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
@@ -436,7 +437,8 @@ fn a_heroic_shortcut_to_another_game_stays_while_the_list_cant_be_read() {
     mkfifo(&list);
     let (report, stats) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
     assert_eq!(report.part_errors.len(), 1);
-    assert_eq!(stats.held_shortcuts, 1, "{stats:?}");
+    assert_eq!(stats.held_shortcuts, [(Source::Desktop, "smorge-heroic.desktop".to_string())]);
+    assert_eq!(report.total(), 2, "the menu game and the kept S'Morge, not the shortcut");
     assert_eq!(rows(&db), good, "the menu game stays, the shortcut into S'Morge isn't a second S'Morge");
 }
 

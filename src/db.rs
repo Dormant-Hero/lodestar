@@ -31,7 +31,7 @@ pub struct MergeStats {
     /// scan didn't list ([`Db::merge_report`]).
     pub held: Vec<(Source, usize)>,
     /// Shortcuts into a game a failed part kept, left out so the game isn't listed twice.
-    pub held_shortcuts: usize,
+    pub held_shortcuts: Vec<(Source, String)>,
 }
 
 impl Db {
@@ -371,7 +371,7 @@ impl Db {
             })
         };
         let (shortcuts, scanned): (Vec<&ScannedGame>, Vec<&ScannedGame>) = scanned.iter().partition(|g| into_held(g));
-        stats.held_shortcuts = shortcuts.len();
+        stats.held_shortcuts = shortcuts.iter().map(|g| (g.source, g.source_id.clone())).collect();
         let games: Vec<&ScannedGame> =
             scanned.into_iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.

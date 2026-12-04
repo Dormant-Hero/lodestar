@@ -176,9 +176,19 @@ pub struct ScanReport {
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
     /// Never lists shortcuts into a library that failed to scan.
     pub dropped_shortcuts: Vec<DroppedShortcut>,
+    /// Games a failed part kept that this scan didn't list (`app::scan_into_library` sets it):
+    /// they are in the library, so [`ScanReport::total`] counts them.
+    pub held: usize,
     pub elapsed: Duration,
     /// Steam apps the scanner couldn't name (for the background name lookup).
     pub steam_needs: steam::names::Needs,
+}
+
+impl ScanReport {
+    /// The games this scan leaves in the library: those it found and those a failed part kept.
+    pub fn total(&self) -> usize {
+        self.games.len() + self.held
+    }
 }
 
 type ScanFn = fn(&ScanContext) -> anyhow::Result<Vec<ScannedGame>>;

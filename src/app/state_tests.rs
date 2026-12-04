@@ -56,6 +56,18 @@ fn scan_done_keeps_ui_edits_made_during_the_scan() {
     assert!(st.library.games.iter().any(|g| g.name == "B"), "scan result missing");
 }
 
+/// Settings' "Last scan: N games" counts the games a failed part kept, as their library's row does.
+#[test]
+fn the_last_scans_total_has_the_games_a_failed_part_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let report = ScanReport { games: vec![ScannedGame::new(Source::Epic, "a", "A")], held: 1, ..Default::default() };
+    st.scan.running = true;
+    st.bg_tx.send(BgMsg::ScanDone { report, added: 0, only: None }).unwrap();
+    st.poll_background();
+    assert_eq!(st.scan.last.as_ref().unwrap().total, 2);
+}
+
 #[test]
 fn new_games_count_survives_a_partial_reload_and_skips_excluded_ones() {
     let dir = tempfile::tempdir().unwrap();
