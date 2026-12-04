@@ -46,6 +46,8 @@ pub struct ScanContext {
     pub home: PathBuf,
     /// `$XDG_DATA_DIRS` entries (system app dirs such as /usr/share, /var/lib/flatpak/exports/share).
     pub xdg_data_dirs: Vec<PathBuf>,
+    /// `$XDG_CACHE_HOME`, when set (`~/.cache` otherwise).
+    pub xdg_cache_home: Option<PathBuf>,
     pub config: ScanConfig,
     /// Lodestar's data folder (add-ons live in `<data_dir>/addons`).
     pub data_dir: PathBuf,
@@ -77,6 +79,7 @@ impl ScanContext {
         ScanContext {
             home,
             xdg_data_dirs: xdg,
+            xdg_cache_home: std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
             config: cfg.scan.clone(),
             data_dir: crate::config::Paths::detect().data_dir,
             addons: cfg.addons.clone(),

@@ -108,6 +108,7 @@ impl Fx {
         ScanContext {
             home: self.home.clone(),
             xdg_data_dirs: vec![],
+            xdg_cache_home: None,
             config: ScanConfig { include_uninstalled, ..ScanConfig::default() },
             data_dir: Default::default(),
             addons: Default::default(),
@@ -243,6 +244,7 @@ fn no_steam_is_ok_empty() {
     let ctx = ScanContext {
         home: dir.path().to_path_buf(),
         xdg_data_dirs: vec![],
+        xdg_cache_home: None,
         config: ScanConfig::default(),
         data_dir: Default::default(),
         addons: Default::default(),

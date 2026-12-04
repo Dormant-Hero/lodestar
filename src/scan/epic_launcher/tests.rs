@@ -200,6 +200,14 @@ fn pictures_from_local_files_and_heroics_cache() {
     for local in [&elsewhere, &not_a_picture, &link_out, &data.join("installations.jsonl")] {
         assert_eq!(with_logo(local).art.logo, None, "{}", local.display());
     }
+
+    // Epic's cache where `$XDG_CACHE_HOME` says.
+    let cache_home = home.join("fast-cache");
+    let moved = cache_home.join(DATA_FOLDER).join("3f9a0c");
+    fake_png(&moved, 400, 100);
+    assert_eq!(with_logo(&moved).art.logo, None, "no XDG_CACHE_HOME: not Epic's cache");
+    let c = ScanContext { xdg_cache_home: Some(cache_home), ..ctx(home) };
+    assert_eq!(heroic::scan(&c).unwrap().remove(0).art.logo, Some(moved));
 }
 
 /// Heroic's (Legendary's) copy of the same game: one entry. Installed in Heroic, it stays
@@ -451,9 +459,9 @@ fn epics_picture_cache_follows_xdg_cache_home() {
     let data = home.join(".local/share").join(DATA_FOLDER);
     let usual = [home.join(".cache").join(DATA_FOLDER), data.join("cache")];
     assert_eq!(epic_caches(home, None, &data), usual);
-    assert_eq!(epic_caches(home, Some("relative".into()), &data), usual, "only a full path counts");
-    assert_eq!(epic_caches(home, Some("/home/u/.cache".into()), &data), usual, "listed once");
-    let fast = epic_caches(home, Some("/fast/cache".into()), &data);
+    assert_eq!(epic_caches(home, Some(Path::new("relative")), &data), usual, "only a full path counts");
+    assert_eq!(epic_caches(home, Some(Path::new("/home/u/.cache")), &data), usual, "listed once");
+    let fast = epic_caches(home, Some(Path::new("/fast/cache")), &data);
     assert_eq!(fast[0], Path::new("/fast/cache").join(DATA_FOLDER));
     assert_eq!(fast[1..], usual);
 }

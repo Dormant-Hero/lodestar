@@ -218,8 +218,8 @@ fn is_game(item: &Value) -> bool {
 
 /// Where Epic's launcher keeps the catalogue's pictures: its cache folder (in `$XDG_CACHE_HOME`
 /// when that is set, else `~/.cache`), and the data folder's own.
-fn epic_caches(home: &Path, xdg_cache_home: Option<std::ffi::OsString>, data: &Path) -> Vec<PathBuf> {
-    let cache_home = xdg_cache_home.map(PathBuf::from).filter(|p| p.is_absolute());
+fn epic_caches(home: &Path, xdg_cache_home: Option<&Path>, data: &Path) -> Vec<PathBuf> {
+    let cache_home = xdg_cache_home.filter(|p| p.is_absolute());
     let mut caches = vec![home.join(".cache").join(DATA_FOLDER), data.join("cache")];
     if let Some(c) = cache_home.map(|c| c.join(DATA_FOLDER)).filter(|c| !caches.contains(c)) {
         caches.insert(0, c);
@@ -261,7 +261,7 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
         };
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
         let pictures = Pictures {
-            epic_caches: epic_caches(&ctx.home, std::env::var_os("XDG_CACHE_HOME"), &dir)
+            epic_caches: epic_caches(&ctx.home, ctx.xdg_cache_home.as_deref(), &dir)
                 .iter()
                 .filter_map(|c| std::fs::canonicalize(c).ok())
                 .collect(),
