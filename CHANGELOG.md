@@ -1,5 +1,31 @@
 # Lodestar changelog
 
+## 0.18.7 — 4 December 2026
+
+### Epic Games Launcher
+- **Games installed with Epic's new Epic Games Launcher for Linux now appear in your library** under Epic Games,
+  with their developer and install size. Play starts them through the launcher, and Lodestar follows the game
+  while it runs, so its play time counts.
+- **One entry for a game you have in Heroic and in the Epic Games Launcher.** The game you already had from Heroic
+  keeps its play time, pictures and details. When both have it installed, Heroic still starts it unless you choose
+  the Epic Games Launcher in Edit → Installation → Starts with. The install folder and size follow your choice,
+  and Uninstall stays while Heroic has the game installed. A game Heroic only owns but the Epic Games Launcher has
+  installed starts through the launcher.
+- A game you uninstalled in the Epic Games Launcher has an Open in Epic button (on its page, in its right-click
+  menu and in controller mode) that opens the launcher so you can install it there again. It shows as installed
+  after the next scan.
+- An app menu shortcut that starts an Epic Games Launcher game is part of that game instead of a second entry.
+- Pictures the Epic Games Launcher or Heroic have already saved on your computer are used for its games.
+- Settings → Libraries lists the Epic Games Launcher under Epic Games and says where it was found, or that its
+  folder was set by you. If the launcher keeps its data somewhere other than ~/.local/share, add that folder there.
+- If the Epic Games Launcher's list of installed games is damaged or can't be read, your other Heroic, GOG and
+  Amazon games still update. The Epic Games row in Settings → Libraries says in plain words what went wrong, and
+  the launcher's games keep what the last good scan found.
+
+### Settings
+- Long folders in the Settings → Libraries lists show their end, so folders that start the same can be told apart.
+  Hover over one for the whole path.
+
 ## 0.18.6 — 3 December 2026
 
 ### Keys and passwords
