@@ -11,16 +11,16 @@
   the Epic Games Launcher in Edit → Installation → Starts with. The install folder and size follow your choice,
   and Uninstall stays while Heroic has the game installed. A game Heroic only owns but the Epic Games Launcher has
   installed starts through the launcher.
-- A game you uninstalled in the Epic Games Launcher has an Open in Epic button (on its page, in its right-click
-  menu and in controller mode) that opens the launcher so you can install it there again. It shows as installed
-  after the next scan.
+- A game you had only in the Epic Games Launcher, not in Heroic, has an Open in Epic button once you uninstall it
+  there (on its page, in its right-click menu and in controller mode). It opens the launcher so you can install
+  the game there again, and the game shows as installed after the next scan.
 - An app menu shortcut that starts an Epic Games Launcher game is part of that game instead of a second entry.
 - Pictures the Epic Games Launcher or Heroic have already saved on your computer are used for its games.
 - Settings → Libraries lists the Epic Games Launcher under Epic Games and says where it was found, or that its
   folder was set by you. If the launcher keeps its data somewhere other than ~/.local/share, add that folder there.
-- If the Epic Games Launcher's list of installed games is damaged or can't be read, your other Heroic, GOG and
-  Amazon games still update. The Epic Games row in Settings → Libraries says in plain words what went wrong, and
-  the launcher's games keep what the last good scan found.
+- If the Epic Games Launcher's list of installed games can't be read, your other Heroic, GOG and Amazon games still
+  update. The Epic Games row in Settings → Libraries says in plain words what went wrong, and the launcher's games
+  keep what the last good scan found.
 
 ### Settings
 - Long folders in the Settings → Libraries lists show their end, so folders that start the same can be told apart.

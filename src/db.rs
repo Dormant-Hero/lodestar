@@ -132,7 +132,7 @@ impl Db {
         if !has_modified {
             conn.execute_batch("ALTER TABLE games ADD COLUMN modified INTEGER;")?;
         }
-        // 0.19: every launcher that has a game installed, when several have (`Install`).
+        // 0.18.7: every launcher that has a game installed, when several have (`Install`).
         let has_installs: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'installs_json'")?.exists([])?;
         if !has_installs {

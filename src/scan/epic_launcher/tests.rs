@@ -6,7 +6,7 @@ const SMORGE: &str = "370a1c8f9214401e9ee2d40a72c47d31";
 const SMORGE_LINK: &str = "com.epicgames.launcher://apps/5767d4511da242749287f75ea85945dc%3A\
     2ce6f3a060634ff6a0b45f20144ce5b2%3A370a1c8f9214401e9ee2d40a72c47d31?action=launch&silent=true";
 
-/// The owner's launcher data (installations, catalogue entry and size of one game; paths under
+/// Epic Games Launcher data (installations, catalogue entry and size of one game; paths under
 /// `/HOME`) in a test home, with the game's folder.
 fn setup(home: &Path) -> PathBuf {
     let data = home.join(".local/share").join(DATA_FOLDER);
