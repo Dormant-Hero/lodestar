@@ -376,6 +376,40 @@ fn the_library_keeps_the_launchers_game_while_its_list_cant_be_read() {
     assert_eq!(g.launch, Some(LaunchSpec::Url(SMORGE_LINK.into())));
 }
 
+/// `--scan` runs the app's scan: while the list can't be read it names the launcher's error and
+/// the game keeps its row. Without a library to update, the scan is still printed.
+#[test]
+fn scan_on_the_command_line_keeps_the_launchers_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let list = setup(home).join("installations.jsonl");
+    let db_path = home.join("library.db");
+    let run = |db: anyhow::Result<crate::db::Db>| {
+        let (mut out, mut err) = (vec![], vec![]);
+        crate::cli::scan_report(db, &ctx(home), &mut out, &mut err);
+        (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+    let epic_line = |out: &str| out.lines().find(|l| l.starts_with("epic ")).unwrap_or_default().to_string();
+    run(crate::db::Db::open(&db_path));
+    std::fs::remove_file(&list).unwrap();
+    mkfifo(&list);
+    let (out, err) = run(crate::db::Db::open(&db_path));
+    assert_eq!(err, "");
+    assert!(epic_line(&out).contains(" 1 games"), "{out}");
+    assert!(
+        out.contains("epic     ERROR in Epic Games Launcher, its games keep the last scan: couldn't read"),
+        "{out}"
+    );
+    assert!(out.contains("total 1 in"), "{out}");
+    let g = crate::db::Db::open(&db_path).unwrap().load_all().unwrap().remove(0);
+    assert_eq!((g.source_id.as_str(), g.installed), (SMORGE, true), "kept as the last good scan found it");
+
+    let (out, err) = run(Err(anyhow::anyhow!("the library is locked")));
+    assert!(epic_line(&out).contains(" 0 games"), "the scan alone: {out}");
+    assert!(out.contains("ERROR in Epic Games Launcher"), "{out}");
+    assert_eq!(err, "library update failed: the library is locked\n");
+}
+
 /// A menu shortcut into the launcher's game folds into it, and while the list can't be read
 /// it isn't listed as a second game either (the library keeps the game from before).
 #[test]

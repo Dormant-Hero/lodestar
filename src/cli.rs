@@ -452,26 +452,45 @@ fn theme_options(paths: &Paths, key: &str, set: Option<&str>) -> i32 {
 fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
     let config = crate::secrets_app::with_stored_keys(paths, config);
     let ctx = scan::ScanContext::from_config(&config);
-    let merged = db::Db::open(&paths.db_file()).and_then(|mut d| crate::app::scan_into_library(&mut d, &ctx, |_| {}));
-    let (report, stats) = match merged {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("library update failed: {e:#}");
-            return 0;
-        }
+    scan_report(db::Db::open(&paths.db_file()), &ctx, &mut std::io::stdout(), &mut std::io::stderr());
+    0
+}
+
+/// `--scan`'s work: the same scan and merge as the app's (`app::scan_into_library`), then what
+/// each library found to `out`. When the library can't be opened, the scan still runs and is
+/// printed, and why the library wasn't updated goes to `err`.
+pub(crate) fn scan_report(
+    db: anyhow::Result<db::Db>,
+    ctx: &scan::ScanContext,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) {
+    let (report, stats) = match db {
+        Ok(mut d) => match crate::app::scan_into_library(&mut d, ctx, |_| {}) {
+            Ok((report, stats)) => (report, Ok(stats)),
+            Err(e) => {
+                let _ = writeln!(err, "library update failed: {e:#}");
+                return;
+            }
+        },
+        Err(e) => (scan::run_all(ctx), Err(e)),
     };
     for (src, r) in &report.per_source {
-        match &r.error {
-            Some(e) => println!("{:<8} ERROR {e}", src.key()),
-            None => println!("{:<8} {:>4} games  ({:?})", src.key(), r.found, r.elapsed),
-        }
+        let _ = match &r.error {
+            Some(e) => writeln!(out, "{:<8} ERROR {e}", src.key()),
+            None => writeln!(out, "{:<8} {:>4} games  ({:?})", src.key(), r.found, r.elapsed),
+        };
     }
     for e in &report.part_errors {
-        println!("{:<8} ERROR in {}, its games keep the last scan: {}", e.part.source().key(), e.part.name(), e.error);
+        let (lib, part) = (e.part.source().key(), e.part.name());
+        let _ = writeln!(out, "{lib:<8} ERROR in {part}, its games keep the last scan: {}", e.error);
     }
-    println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.total(), report.elapsed);
-    println!("library: {stats:?}");
-    0
+    let (dropped, total, elapsed) = (report.duplicates_dropped, report.total(), report.elapsed);
+    let _ = writeln!(out, "{dropped} duplicates dropped, total {total} in {elapsed:?}");
+    let _ = match stats {
+        Ok(stats) => writeln!(out, "library: {stats:?}"),
+        Err(e) => writeln!(err, "library update failed: {e:#}"),
+    };
 }
 
 /// `--list`: the library with game ids.
