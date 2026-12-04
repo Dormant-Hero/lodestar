@@ -438,11 +438,13 @@ fn scan_ctx(tmp: &Path, cfg: AddonsConfig) -> crate::scan::ScanContext {
     crate::scan::ScanContext {
         home: tmp.join("home"),
         xdg_data_dirs: vec![],
+        xdg_cache_home: None,
         config: Default::default(),
         data_dir: tmp.join("data"),
         addons: cfg,
         emulation: crate::config::EmulationConfig::detect_nothing(),
         steam_names: Default::default(),
+        part_errors: Default::default(),
     }
 }
 

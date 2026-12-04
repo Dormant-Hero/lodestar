@@ -518,6 +518,20 @@ impl EditDlg {
         None
     }
 
+    /// Starts with: Play goes through `installs[pick]` (None: the scanner's pick). The folder
+    /// follows unless the user set their own.
+    fn pick_launcher(&mut self, pick: Option<usize>) {
+        self.launch_via = pick.map(|n| self.installs[n].via.clone());
+        let dir = self.installs[pick.unwrap_or(0)].install_dir.as_ref().map(|p| p.display().to_string());
+        let dir = dir.unwrap_or_default();
+        if self.install_dir.source.is_some() {
+            self.install_dir.source = Some(dir.clone());
+        }
+        if !self.install_dir.over {
+            self.install_dir.text = dir;
+        }
+    }
+
     /// The hand edits as edited, on top of `base` (fields this dialog doesn't know are kept).
     pub(crate) fn build_edits(&self, base: &UserEdits) -> UserEdits {
         let mut e = base.clone();
@@ -1058,6 +1072,40 @@ mod tests {
         assert!(d.problem().is_none());
         d.user_score.text = "101".into();
         assert!(d.problem().is_some());
+    }
+
+    /// Starts with: the pick is saved, and the folder follows it unless the user set one.
+    #[test]
+    fn starts_with_saves_the_launcher_and_its_folder_follows() {
+        let mut g = super::super::tests::fake_game(9, "S'Morge", Source::Epic);
+        let install = |via: &str, dir: &str, url: &str| Install {
+            via: via.into(),
+            install_dir: Some(dir.into()),
+            launch: LaunchSpec::Url(url.into()),
+            size_bytes: None,
+        };
+        g.installs = vec![
+            install("heroic", "/g/heroic", "heroic://launch?appName=9&runner=legendary"),
+            install("epic-launcher", "/g/epic", "com.epicgames.launcher://apps/ns%3Ai%3A9?action=launch&silent=true"),
+        ];
+        g.install_dir = Some("/g/heroic".into());
+        let mut d = EditDlg::from_game(&g, 0);
+        assert_eq!(d.build_edits(&g.edits).launch_via, None, "automatic");
+        d.pick_launcher(Some(1));
+        assert_eq!(d.install_dir.text, "/g/epic");
+        let e = d.build_edits(&g.edits);
+        assert_eq!((e.launch_via.as_deref(), e.install_dir.as_deref()), (Some("epic-launcher"), None));
+        d.pick_launcher(None);
+        assert_eq!((d.build_edits(&g.edits).launch_via, d.install_dir.text.as_str()), (None, "/g/heroic"));
+        // A folder of the user's own stays whatever starts the game.
+        d.install_dir.text = "/mine".into();
+        d.install_dir.touched();
+        d.pick_launcher(Some(1));
+        let e = d.build_edits(&g.edits);
+        assert_eq!(
+            (e.launch_via.as_deref(), e.install_dir.as_deref()),
+            (Some("epic-launcher"), Some(std::path::Path::new("/mine")))
+        );
     }
 
     #[test]

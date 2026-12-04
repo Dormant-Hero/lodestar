@@ -338,14 +338,7 @@ fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
             });
     });
     if let Some(p) = pick {
-        d.launch_via = p.map(|n| d.installs[n].via.clone());
-        let dir = d.installs[p.unwrap_or(0)].install_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-        if d.install_dir.source.is_some() {
-            d.install_dir.source = Some(dir.clone());
-        }
-        if !d.install_dir.over {
-            d.install_dir.text = dir;
-        }
+        d.pick_launcher(p);
     }
     hint_text(ui, "More than one launcher has this game installed. Play starts it through this one.", pal);
 }
@@ -444,5 +437,70 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
              retroachievements.org (…/game/1234).",
             pal,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Starts with, clicked as a player would: picking the Epic Games Launcher saves it and the
+    /// folder follows.
+    #[test]
+    fn picking_in_starts_with_saves_the_launcher() {
+        let mut g = super::super::super::tests::fake_game(9, "S'Morge", Source::Epic);
+        let install = |via: &str, dir: &str, url: &str| Install {
+            via: via.into(),
+            install_dir: Some(dir.into()),
+            launch: LaunchSpec::Url(url.into()),
+            size_bytes: None,
+        };
+        g.installs = vec![
+            install("heroic", "/g/heroic", "heroic://launch?appName=9&runner=legendary"),
+            install("epic-launcher", "/g/epic", "com.epicgames.launcher://apps/ns%3Ai%3A9?action=launch&silent=true"),
+        ];
+        g.install_dir = Some("/g/heroic".into());
+        let mut d = EditDlg::from_game(&g, 0);
+        let ctx = egui::Context::default();
+        let pal = Pal::default();
+        // Draw the row with `events`: each text drawn, and where its middle is.
+        let frame = |d: &mut EditDlg, events: Vec<egui::Event>| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 400.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut full = ctx.run_ui(input, |ui| starts_with_row(ui, d, &pal));
+            full.textures_delta.clear();
+            fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                match s {
+                    egui::Shape::Text(t) => {
+                        out.push((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2()))
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let mut out = vec![];
+            full.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+            out
+        };
+        let click = |d: &mut EditDlg, label: &str| {
+            frame(d, vec![]);
+            let drawn = frame(d, vec![]);
+            // The last one drawn: the open list is drawn over the row.
+            let pos = drawn.iter().rev().find(|(t, _)| t == label).map(|&(_, p)| p);
+            let pos = pos.unwrap_or_else(|| panic!("no {label} in {drawn:?}"));
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(d, vec![egui::Event::PointerMoved(pos)]);
+            frame(d, vec![button(true)]);
+            frame(d, vec![button(false)]);
+        };
+        click(&mut d, "Automatic (Heroic)");
+        click(&mut d, "Epic Games Launcher");
+        assert_eq!(d.launch_via.as_deref(), Some("epic-launcher"));
+        assert_eq!(d.install_dir.text, "/g/epic");
     }
 }

@@ -146,6 +146,33 @@ pub(crate) fn action_entries(ui: &mut egui::Ui, g: &Game, enabled: bool, actions
     any
 }
 
+/// The right-click menu's first entry: its words, and whether it can be clicked (Play, or what
+/// Install does for a game that isn't installed).
+pub(crate) fn play_entry(
+    g: &Game,
+    running: bool,
+    caps: Option<&StoreCaps>,
+    lib: &crate::library::Library,
+) -> (&'static str, bool) {
+    let can_install = caps.is_some_and(|c| c.can_install);
+    if running {
+        ("Running", false)
+    } else if g.installed {
+        ("Play", true)
+    } else if can_install && g.source == crate::model::Source::Romm {
+        ("Download", true)
+    } else if can_install && lib.not_in_steam_library(g) {
+        // No longer in the Steam library: Install opens it in Steam (steam_owned.rs).
+        ("Open in Steam", true)
+    } else if can_install && caps.is_some_and(|c| c.in_epic_launcher) {
+        ("Open in Epic", true)
+    } else if can_install {
+        ("Install", true)
+    } else {
+        ("Not installed", false)
+    }
+}
+
 /// Right-click menu for a game (shared by every view). `caps`: its store actions, when known
 /// (they are for the selected game, which a right-click selects).
 pub(crate) fn game_menu(
@@ -158,21 +185,7 @@ pub(crate) fn game_menu(
     actions: &mut Vec<Action>,
 ) {
     ui.set_min_width(210.0);
-    let can_install = caps.is_some_and(|c| c.can_install);
-    let (play_label, enabled) = if running {
-        ("Running", false)
-    } else if g.installed {
-        ("Play", true)
-    } else if can_install && g.source == crate::model::Source::Romm {
-        ("Download", true)
-    } else if can_install && lib.not_in_steam_library(g) {
-        // No longer in the Steam library: Install opens it in Steam (steam_owned.rs).
-        ("Open in Steam", true)
-    } else if can_install {
-        ("Install", true)
-    } else {
-        ("Not installed", false)
-    };
+    let (play_label, enabled) = play_entry(g, running, caps, lib);
     if ui.add_enabled(enabled, egui::Button::new(play_label)).clicked() {
         actions.push(if g.installed { Action::Play(g.id) } else { Action::Install(g.id) });
     }

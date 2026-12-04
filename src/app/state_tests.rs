@@ -56,6 +56,18 @@ fn scan_done_keeps_ui_edits_made_during_the_scan() {
     assert!(st.library.games.iter().any(|g| g.name == "B"), "scan result missing");
 }
 
+/// Settings' "Last scan: N games" counts the games a failed part kept, as their library's row does.
+#[test]
+fn the_last_scans_total_has_the_games_a_failed_part_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let report = ScanReport { games: vec![ScannedGame::new(Source::Epic, "a", "A")], held: 1, ..Default::default() };
+    st.scan.running = true;
+    st.bg_tx.send(BgMsg::ScanDone { report, added: 0, only: None }).unwrap();
+    st.poll_background();
+    assert_eq!(st.scan.last.as_ref().unwrap().total, 2);
+}
+
 #[test]
 fn new_games_count_survives_a_partial_reload_and_skips_excluded_ones() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +83,9 @@ fn new_games_count_survives_a_partial_reload_and_skips_excluded_ones() {
         ScannedGame::new(Source::Lutris, "3", "Proton 9.0"),
     ];
     Db::open(&st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Lutris]).unwrap();
-    st.bg_tx.send(BgMsg::ScanPartial { per_source: vec![], total: 3, elapsed: Duration::ZERO }).unwrap();
+    st.bg_tx
+        .send(BgMsg::ScanPartial { per_source: vec![], part_errors: vec![], total: 3, elapsed: Duration::ZERO })
+        .unwrap();
     st.poll_background();
     st.bg_tx.send(BgMsg::ScanDone { report: ScanReport::default(), added: 2, only: None }).unwrap();
     st.poll_background();
@@ -87,6 +101,7 @@ fn rescan_of_one_library_keeps_the_other_counts() {
         total: 30,
         added: 0,
         per_source: vec![(Source::Steam, 10, None), (Source::Lutris, 20, None)],
+        part_errors: vec![],
         elapsed: Duration::from_millis(80),
     });
     st.scan.running = true;
@@ -98,6 +113,33 @@ fn rescan_of_one_library_keeps_the_other_counts() {
     assert_eq!(last.per_source, vec![(Source::Steam, 25, None), (Source::Lutris, 20, None)]);
     assert_eq!(last.total, 45);
     assert_eq!(last.elapsed, Duration::from_millis(80));
+}
+
+/// A part of a library that failed (Epic's own launcher) stays failed in Settings while
+/// another library is rescanned on its own, and clears when its own library is.
+#[test]
+fn a_failed_part_stays_until_its_library_is_rescanned() {
+    use crate::scan::{Part, PartError, SourceReport};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let failed = PartError { part: Part::EpicLauncher, error: "couldn't read it".into() };
+    st.scan.last = Some(ScanSummary {
+        total: 30,
+        added: 0,
+        per_source: vec![(Source::Steam, 10, None), (Source::Epic, 20, None)],
+        part_errors: vec![failed.clone()],
+        elapsed: Duration::from_millis(80),
+    });
+    let rescan = |st: &mut AppState, only: Source| {
+        st.scan.running = true;
+        let mut report = ScanReport::default();
+        report.per_source.push((only, SourceReport { found: 5, ..Default::default() }));
+        st.bg_tx.send(BgMsg::ScanDone { report, added: 0, only: Some(vec![only]) }).unwrap();
+        st.poll_background();
+        st.scan.last.as_ref().unwrap().part_errors.clone()
+    };
+    assert_eq!(rescan(&mut st, Source::Steam), [failed]);
+    assert_eq!(rescan(&mut st, Source::Epic), []);
 }
 
 #[test]

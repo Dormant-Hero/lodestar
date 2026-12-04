@@ -82,8 +82,54 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, Some(1), Some(&caps(true))), PlayState::Running);
     let gone = StoreCaps { not_in_steam_library: true, ..caps(true) };
     assert_eq!(play_state(&g, None, Some(&gone)), PlayState::OpenInSteam, "no longer in the Steam library");
+    let epic = StoreCaps { in_epic_launcher: true, ..caps(true) };
+    assert_eq!(play_state(&g, None, Some(&epic)), PlayState::OpenEpicLauncher, "only Epic's launcher had it");
     g.installed = true;
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Play);
+}
+
+/// The right-click menu's first entry says what it does for a game only Epic's own launcher
+/// had: Open in Epic, never Install.
+#[test]
+fn the_menus_first_entry_opens_epics_launcher() {
+    let mut g = fake_game(1, "S'Morge", Source::Epic);
+    g.installed = false;
+    let lib = crate::library::Library::new(vec![g.clone()]);
+    let caps = StoreCaps { id: 1, can_install: true, ..Default::default() };
+    assert_eq!(menus::play_entry(&g, false, Some(&caps), &lib), ("Install", true));
+    let epic = StoreCaps { in_epic_launcher: true, ..caps };
+    assert_eq!(menus::play_entry(&g, false, Some(&epic), &lib), ("Open in Epic", true));
+    assert_eq!(menus::play_entry(&g, true, Some(&epic), &lib), ("Running", false));
+    g.installed = true;
+    assert_eq!(menus::play_entry(&g, false, Some(&epic), &lib), ("Play", true));
+}
+
+/// The details page of a game only Epic's own launcher had says where to install it, in the
+/// same words as the controller's page.
+#[test]
+fn the_details_page_says_to_install_it_in_epics_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut g = fake_game(1, "S'Morge", Source::Epic);
+    g.installed = false;
+    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3A370a?action=launch&silent=true".into()));
+    st.library = Library::new(vec![g]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let mut frame = |ui: &mut DesktopUi| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            ..Default::default()
+        };
+        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+    };
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    let shown: Vec<String> = frame(&mut ui).iter().map(|(_, g)| g.text().to_string()).collect();
+    assert!(shown.iter().any(|t| t == "Open in Epic"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == crate::store_app::EPIC_LAUNCHER_NOTE), "{shown:?}");
 }
 
 #[test]
@@ -119,6 +165,74 @@ fn library_row_status() {
     // No scan this session: what the library holds.
     assert_eq!(status_for(Source::Lutris, true, false, None, &lib), Status::InLibrary(3));
     assert_eq!(status_for(Source::Riot, true, false, None, &lib), Status::NotScanned);
+}
+
+/// The Epic row's line about Epic's own launcher: how it was found, the folder it names.
+#[test]
+fn epic_launcher_line_says_how_it_was_found() {
+    use crate::scan::epic_launcher::Detection;
+    use libraries::epic_launcher_line;
+    let home = std::path::Path::new("/home/u");
+    let usual = home.join(".local/share/com.epicgames.eglv2");
+    let found = Detection { data_dir: Some(usual), set_by_hand: false, app: None };
+    assert_eq!(
+        epic_launcher_line(Some(&found), home),
+        "Epic Games Launcher: found automatically (~/.local/share/com.epicgames.eglv2)."
+    );
+    let mine = std::path::PathBuf::from("/mnt/games/Other/com.epicgames.eglv2");
+    let by_hand = Detection { data_dir: Some(mine), set_by_hand: true, app: None };
+    assert_eq!(
+        epic_launcher_line(Some(&by_hand), home),
+        "Epic Games Launcher: set by you (/mnt/games/Other/com.epicgames.eglv2)."
+    );
+    let app_only = Detection { app: Some("/x.desktop".into()), ..Default::default() };
+    assert_eq!(
+        epic_launcher_line(Some(&app_only), home),
+        "Epic Games Launcher: found automatically. No games installed with it yet."
+    );
+    assert_eq!(
+        epic_launcher_line(Some(&Detection::default()), home),
+        "Epic Games Launcher: not found. If you use it, add its data folder below."
+    );
+    assert_eq!(epic_launcher_line(None, home), "Epic Games Launcher: looking for it…");
+}
+
+/// A folder too long for the Settings list loses its middle: its start and its end stay, so
+/// two folders with the same start still look different.
+#[test]
+fn a_long_folder_keeps_its_start_and_end() {
+    use libraries::fit_path;
+    let room = |n: usize| move |t: &str| t.chars().count() <= n;
+    let p = "~/Games/Launchers/Epic Games Launcher copied/com.epicgames.eglv2";
+    assert_eq!(fit_path(p, room(100)), None, "fits whole");
+    assert_eq!(fit_path(p, room(50)).as_deref(), Some("~/…/Epic Games Launcher copied/com.epicgames.eglv2"));
+    assert_eq!(fit_path(p, room(26)).as_deref(), Some("~/…ied/com.epicgames.eglv2"), "as much of the end as fits");
+    assert_eq!(fit_path(p, room(10)).as_deref(), Some("~/…s.eglv2"));
+    assert_eq!(fit_path(p, room(2)).as_deref(), Some("…2"), "no room for the start");
+    let long = "~/Games/Launchers/Epic Games Launcher copied from the old laptop/keep this folder";
+    assert_eq!(
+        fit_path(long, room(60)).as_deref(),
+        Some("~/…ames Launcher copied from the old laptop/keep this folder"),
+        "a long folder name keeps all the room"
+    );
+    assert_eq!(
+        fit_path("/mnt/games/a/b/com.epicgames.eglv2", room(30)).as_deref(),
+        Some("/mnt/…/a/b/com.epicgames.eglv2")
+    );
+}
+
+/// Epic's own launcher failed while the rest of the Epic library scanned: the row says so.
+#[test]
+fn library_row_with_a_failed_part() {
+    use crate::scan::{Part, PartError};
+    use libraries::{Status, with_part_errors};
+    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into() }];
+    let failed = |n| Status::PartFailed(n, "Epic Games Launcher: couldn't read x: too large".into());
+    assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &parts), failed(4));
+    assert_eq!(with_part_errors(Status::NotFound, Source::Epic, &parts), failed(0));
+    assert_eq!(with_part_errors(Status::Found(4), Source::Gog, &parts), Status::Found(4), "only its own library");
+    assert_eq!(with_part_errors(Status::Off, Source::Epic, &parts), Status::Off);
+    assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &[]), Status::Found(4));
 }
 
 #[test]

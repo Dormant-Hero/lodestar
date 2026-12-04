@@ -448,25 +448,49 @@ fn theme_options(paths: &Paths, key: &str, set: Option<&str>) -> i32 {
     0
 }
 
-/// `--scan`: scan every library, print per-source counts, merge the result into the library.
+/// `--scan`: scan every library, merge the result into the library, print per-source counts.
 fn scan_and_report(paths: &Paths, config: &Config) -> i32 {
     let config = crate::secrets_app::with_stored_keys(paths, config);
     let ctx = scan::ScanContext::from_config(&config);
-    let report = scan::run_all(&ctx);
-    for (src, r) in &report.per_source {
-        match &r.error {
-            Some(e) => println!("{:<8} ERROR {e}", src.key()),
-            None => println!("{:<8} {:>4} games  ({:?})", src.key(), r.found, r.elapsed),
-        }
-    }
-    println!("{} duplicates dropped, total {} in {:?}", report.duplicates_dropped, report.games.len(), report.elapsed);
-    match db::Db::open(&paths.db_file())
-        .and_then(|mut d| d.merge_scan_with_shortcuts(&report.games, &report.ok_sources, &report.dropped_shortcuts))
-    {
-        Ok(stats) => println!("library: {stats:?}"),
-        Err(e) => eprintln!("library update failed: {e:#}"),
-    }
+    scan_report(db::Db::open(&paths.db_file()), &ctx, &mut std::io::stdout(), &mut std::io::stderr());
     0
+}
+
+/// `--scan`'s work: the same scan and merge as the app's (`app::scan_into_library`), then what
+/// each library found to `out`. When the library can't be opened, the scan still runs and is
+/// printed, and why the library wasn't updated goes to `err`.
+pub(crate) fn scan_report(
+    db: anyhow::Result<db::Db>,
+    ctx: &scan::ScanContext,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) {
+    let (report, stats) = match db {
+        Ok(mut d) => match crate::app::scan_into_library(&mut d, ctx, |_| {}) {
+            Ok((report, stats)) => (report, Ok(stats)),
+            Err(e) => {
+                let _ = writeln!(err, "library update failed: {e:#}");
+                return;
+            }
+        },
+        Err(e) => (scan::run_all(ctx), Err(e)),
+    };
+    for (src, r) in &report.per_source {
+        let _ = match &r.error {
+            Some(e) => writeln!(out, "{:<8} ERROR {e}", src.key()),
+            None => writeln!(out, "{:<8} {:>4} games  ({:?})", src.key(), r.found, r.elapsed),
+        };
+    }
+    for e in &report.part_errors {
+        let (lib, part) = (e.part.source().key(), e.part.name());
+        let _ = writeln!(out, "{lib:<8} ERROR in {part}, its games keep the last scan: {}", e.error);
+    }
+    let (dropped, total, elapsed) = (report.duplicates_dropped, report.total(), report.elapsed);
+    let _ = writeln!(out, "{dropped} duplicates dropped, total {total} in {elapsed:?}");
+    let _ = match stats {
+        Ok(stats) => writeln!(out, "library: {stats:?}"),
+        Err(e) => writeln!(err, "library update failed: {e:#}"),
+    };
 }
 
 /// `--list`: the library with game ids.

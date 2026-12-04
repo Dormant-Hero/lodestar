@@ -15,11 +15,13 @@ fn ctx(home: &Path) -> ScanContext {
     ScanContext {
         home: home.to_path_buf(),
         xdg_data_dirs: vec![home.join("usr/share")],
+        xdg_cache_home: None,
         config: Default::default(),
         data_dir: Default::default(),
         addons: Default::default(),
         emulation: crate::config::EmulationConfig::detect_nothing(),
         steam_names: Default::default(),
+        part_errors: Default::default(),
     }
 }
 

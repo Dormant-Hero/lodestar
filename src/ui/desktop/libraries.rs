@@ -9,9 +9,11 @@ use super::dialogs::hint_text;
 use super::settings::{SettingsDlg, expand_tilde};
 use crate::app::AppState;
 use crate::model::Source;
+use crate::scan::Part;
+use crate::scan::epic_launcher::Detection;
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Manual paths a row can add to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -146,6 +148,8 @@ pub(crate) enum Status {
     Found(usize),
     NotFound,
     Error(String),
+    /// Scanned, but a part of it failed (Epic's own launcher): what was found, and why.
+    PartFailed(usize, String),
     /// No scan this session: what the library holds.
     InLibrary(usize),
     NotScanned,
@@ -176,6 +180,16 @@ pub(crate) fn status_for(
     match in_library.iter().find(|(src, _)| *src == s) {
         Some(&(_, n)) if n > 0 => Status::InLibrary(n),
         _ => Status::NotScanned,
+    }
+}
+
+/// `status`, telling a library one of whose parts failed (`ScanSummary::part_errors`).
+pub(crate) fn with_part_errors(status: Status, s: Source, parts: &[crate::scan::PartError]) -> Status {
+    let Some(e) = parts.iter().find(|e| e.part.source() == s) else { return status };
+    match status {
+        Status::Found(n) => Status::PartFailed(n, format!("{}: {}", e.part.name(), e.error)),
+        Status::NotFound => Status::PartFailed(0, format!("{}: {}", e.part.name(), e.error)),
+        other => other,
     }
 }
 
@@ -339,6 +353,8 @@ fn library_group(
                 }
                 let enabled = st.config.source_enabled(r.source);
                 let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
+                let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
+                let status = with_part_errors(status, r.source, parts);
                 let expandable = r.extra != Extra::None;
                 let expanded = expandable && d.expanded.contains(&r.source);
                 let out = source_row(ui, r, enabled, &status, expandable, expanded, pal);
@@ -433,20 +449,55 @@ fn expanded_row(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, extra: Extr
     c
 }
 
-/// Whether Epic's own launcher was found (looked up once while the row is open).
-fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &Pal) {
-    let found = d
-        .epic_found
-        .get_or_insert_with(|| crate::scan::epic_launcher::detect(&crate::scan::ScanContext::from_config(&st.config)));
-    let home = dirs::home_dir().unwrap_or_default();
-    let line = match (&found.data_dir, &found.app) {
+/// What the Epic row says about Epic's own launcher (None: still looking).
+pub(crate) fn epic_launcher_line(found: Option<&Detection>, home: &Path) -> String {
+    let Some(found) = found else {
+        return "Epic Games Launcher: looking for it…".to_string();
+    };
+    match (&found.data_dir, &found.app) {
         (Some(dir), _) => {
-            format!("Epic Games Launcher: found automatically ({}).", crate::scan::winprefix::tilde(dir, &home))
+            let how = if found.set_by_hand { "set by you" } else { "found automatically" };
+            format!("Epic Games Launcher: {how} ({}).", crate::scan::winprefix::tilde(dir, home))
         }
         (None, Some(_)) => "Epic Games Launcher: found automatically. No games installed with it yet.".to_string(),
         (None, None) => "Epic Games Launcher: not found. If you use it, add its data folder below.".to_string(),
-    };
-    ui.label(RichText::new(line).size(12.5).color(pal.text));
+    }
+}
+
+/// Whether Epic's own launcher was found: looked up once on a thread of its own when the row
+/// opens (it may read every menu entry), again after its folders change.
+fn epic_launcher_status(ui: &mut Ui, st: &AppState, d: &mut SettingsDlg, pal: &Pal) {
+    let found = d.epic_found.get_or_insert_with(|| {
+        let slot = std::sync::Arc::new(std::sync::OnceLock::new());
+        let (out, ctx) = (slot.clone(), ui.ctx().clone());
+        let mut sctx = crate::scan::ScanContext::from_config(&st.config);
+        sctx.home = st.paths.home.clone();
+        let spawned = std::thread::Builder::new().name("epic-detect".into()).spawn(move || {
+            let _ = out.set(crate::scan::epic_launcher::detect(&sctx));
+            ctx.request_repaint();
+        });
+        if spawned.is_err() {
+            let _ = slot.set(Detection::default());
+        }
+        slot
+    });
+    let line = epic_launcher_line(found.get(), &st.paths.home);
+    // A long folder is cut short, never widening the dialog (a cut label shows all of it on hover).
+    ui.add(egui::Label::new(RichText::new(line).size(12.5).color(pal.text)).truncate());
+    let part = st.scan.last.as_ref().and_then(|l| l.part_errors.iter().find(|e| e.part == Part::EpicLauncher));
+    if let Some(e) = part {
+        let why = e.error.replace(&format!("{}/", st.paths.home.display()), "~/");
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "The last scan {why}. Its games keep what an earlier scan found; the rest are up to date."
+                ))
+                .size(12.5)
+                .color(pal.danger),
+            )
+            .wrap_mode(egui::TextWrapMode::Wrap),
+        );
+    }
     hint_text(
         ui,
         "A game installed in both Heroic and the Epic Games Launcher shows once. \
@@ -560,6 +611,8 @@ fn source_row(
         Status::Found(n) => (games(*n), mix(pal.text, pal.dim, 0.2), None),
         Status::NotFound => ("No games".to_string(), pal.dim, None),
         Status::Error(_) => ("Error".to_string(), pal.danger, Some(Icon::Warning)),
+        Status::PartFailed(0, _) => ("No games".to_string(), pal.danger, Some(Icon::Warning)),
+        Status::PartFailed(n, _) => (games(*n), pal.danger, Some(Icon::Warning)),
         Status::InLibrary(n) => (format!("{} in library", games(*n)), pal.dim, None),
         Status::NotScanned => ("No games yet".to_string(), pal.dim, None),
     };
@@ -606,6 +659,10 @@ fn source_row(
     p.galley(pos2(text_x, y0 + ng.size().y + 1.0), vg, pal.dim);
     if let Status::Error(e) = status {
         ui.interact(status_rect, id.with("err"), Sense::hover()).on_hover_text(format!("The last scan failed:\n{e}"));
+    } else if let Status::PartFailed(_, e) = status {
+        ui.interact(status_rect, id.with("part"), Sense::hover()).on_hover_text(format!(
+            "Part of the last scan failed:\n{e}\nIts games keep what an earlier scan found. The rest is up to date."
+        ));
     } else if matches!(status, Status::NotFound) {
         ui.interact(status_rect, id.with("nf"), Sense::hover()).on_hover_text(
             "The last scan found no games here: the launcher isn't installed, or has no games installed yet.",
@@ -650,6 +707,27 @@ fn target_texts(t: PathTarget) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// `path` shortened in the middle until it `fits`, keeping its first folder and as much of its
+/// end as there is room for: `~/…ncher copied/com.epicgames.eglv2`. None when it fits whole.
+pub(crate) fn fit_path(path: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(path) {
+        return None;
+    }
+    // The start kept: `~/`, `/` or the first folder of a relative path, with its slash.
+    let head_len = match path.find('/') {
+        Some(0) => path[1..].find('/').map_or(1, |i| i + 2),
+        Some(i) => i + 1,
+        None => 0,
+    };
+    let (head, rest) = path.split_at(head_len);
+    // Letters dropped from the front of the rest; with no room for the start, from the front
+    // of the whole path.
+    let cut = |keep: &str, from: &str| {
+        from.char_indices().skip(1).map(|(i, _)| format!("{keep}…{}", &from[i..])).find(|t| fits(t))
+    };
+    Some(cut(head, rest).or_else(|| cut("", path)).unwrap_or_else(|| "…".to_string()))
+}
+
 /// Title, hint, the list with Remove buttons, and an add row (text field, Add, Browse…).
 fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarget, pal: &Pal) -> bool {
     let (title, hint, help) = target_texts(t);
@@ -659,6 +737,7 @@ fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarge
     let mut ch = false;
     let mut remove = None;
     {
+        let home = st.paths.home.clone();
         let list = target_list(st, t);
         for (i, p) in list.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -670,14 +749,25 @@ fn paths_block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, t: PathTarge
                 );
                 ui.add_space(20.0);
                 let exists = p.exists();
-                let text = RichText::new(p.display().to_string()).monospace().size(12.5).color(if exists {
-                    pal.text
-                } else {
-                    pal.danger
-                });
-                let r = ui.add(egui::Label::new(text).truncate());
-                if !exists {
-                    r.on_hover_text("This folder doesn't exist (any more).");
+                let color = if exists { pal.text } else { pal.danger };
+                let full = crate::scan::winprefix::tilde(p, &home);
+                // A long folder loses its middle in the room left of Remove, never widening the
+                // dialog: its start and the end that tells folders apart stay (all of it on hover).
+                let w = (ui.available_width() - 80.0).max(60.0);
+                let font = egui::FontId::monospace(12.5);
+                let painter = ui.painter().clone();
+                let fits = |t: &str| painter.layout_no_wrap(t.to_owned(), font.clone(), color).size().x <= w;
+                let shown = fit_path(&full, fits);
+                let r = ui
+                    .allocate_ui_with_layout(vec2(w, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                        let text = RichText::new(shown.as_deref().unwrap_or(&full)).font(font.clone()).color(color);
+                        ui.add(egui::Label::new(text).truncate())
+                    })
+                    .inner;
+                let missing = (!exists).then_some("This folder doesn't exist (any more).");
+                let hover: Vec<&str> = shown.is_some().then_some(full.as_str()).into_iter().chain(missing).collect();
+                if !hover.is_empty() {
+                    r.on_hover_text(hover.join("\n"));
                 }
                 if ui.small_button("Remove").clicked() {
                     remove = Some(i);
@@ -778,4 +868,44 @@ fn ignore_words(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) 
         }
     });
     ch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long folder in a Libraries list is drawn from `~` and cut in its middle to the room
+    /// left of Remove (`fit_path`), so the dialog never widens.
+    #[test]
+    fn a_long_folder_in_a_list_is_drawn_from_home_and_cut_to_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let home = st.paths.home.clone();
+        let long = home.join("Games/Launchers/Epic Games Launcher copied from the old laptop/com.epicgames.eglv2");
+        st.config.scan.extra_epic_dirs = vec![long];
+        let mut d = SettingsDlg::new(super::super::settings::Tab::Library);
+        let pal = Pal::default();
+        let ctx = egui::Context::default();
+        let width = 420.0;
+        let mut drawn = vec![];
+        for _ in 0..2 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 300.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                paths_block(ui, &mut st, &mut d, PathTarget::EpicDirs, &pal);
+            });
+            fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            drawn.clear();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut drawn));
+        }
+        let (text, rect) = drawn.iter().find(|(t, _)| t.ends_with("eglv2")).expect("the folder is listed");
+        assert!(text.starts_with("~/…") && text.len() < 60, "{text}");
+        assert!(rect.right() <= width, "{rect:?}");
+    }
 }

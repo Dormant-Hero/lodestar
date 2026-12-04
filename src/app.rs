@@ -82,6 +82,8 @@ pub struct ScanSummary {
     pub total: usize,
     pub added: usize,
     pub per_source: Vec<(Source, usize, Option<String>)>,
+    /// Parts of libraries that failed while the rest scanned (Epic's own launcher).
+    pub part_errors: Vec<crate::scan::PartError>,
     pub elapsed: Duration,
 }
 
@@ -99,6 +101,7 @@ enum BgMsg {
     /// timeout) are still running. The UI reloads so new games show without waiting for them.
     ScanPartial {
         per_source: Vec<(Source, usize, Option<String>)>,
+        part_errors: Vec<crate::scan::PartError>,
         total: usize,
         elapsed: Duration,
     },
@@ -510,41 +513,15 @@ impl AppState {
                             Err(e) => log::warn!("art clean-up: {e:#}"),
                         }
                     }
-                    // Library add-ons run last, in a pass of their own: a slow or hanging one
-                    // (up to its timeout) must not hold back the built-in libraries' games.
-                    let addon_key = Source::Addon.key();
-                    let addons_on = !scan_ctx.addons.enabled.is_empty()
-                        && !scan_ctx.config.disabled_sources.iter().any(|k| k == addon_key);
-                    let mut first_ctx = scan_ctx.clone();
-                    if addons_on {
-                        first_ctx.config.disabled_sources.push(addon_key.to_string());
-                    }
-                    let mut report = scan::run_all(&first_ctx);
-                    let mut stats =
-                        db.merge_scan_with_shortcuts(&report.games, &report.ok_sources, &report.dropped_shortcuts)?;
-                    if addons_on {
+                    let (report, stats) = scan_into_library(&mut db, &scan_ctx, |report| {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
-                            total: report.games.len(),
+                            part_errors: report.part_errors.clone(),
+                            total: report.total(),
                             elapsed: report.elapsed,
                         });
                         ctx.request_repaint();
-                        let mut addon_ctx = scan_ctx.clone();
-                        addon_ctx.config.disabled_sources =
-                            Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
-                        let more = scan::run_all(&addon_ctx);
-                        let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
-                        stats.added += st2.added;
-                        stats.updated += st2.updated;
-                        stats.removed += st2.removed;
-                        stats.uninstalled += st2.uninstalled;
-                        stats.missing += st2.missing;
-                        report.games.extend(more.games);
-                        report.ok_sources.extend(more.ok_sources);
-                        report.per_source.extend(more.per_source);
-                        report.duplicates_dropped += more.duplicates_dropped;
-                        report.elapsed += more.elapsed;
-                    }
+                    })?;
                     log::info!(
                         "scan: {} games from {} sources in {:?} ({stats:?}, {} duplicates dropped)",
                         report.games.len(),
@@ -820,10 +797,10 @@ impl AppState {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
-                BgMsg::ScanPartial { per_source, total, elapsed } => {
+                BgMsg::ScanPartial { per_source, part_errors, total, elapsed } => {
                     self.reload_library();
                     self.scan.addons_pending = true;
-                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, elapsed });
+                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
                 }
                 BgMsg::ScanFailed(e) => {
                     self.scan.running = false;
@@ -897,9 +874,10 @@ impl AppState {
         // New rows that a "Not a game" rule keeps out don't count as new games.
         let added = if added == 0 { 0 } else { self.library.games.iter().filter(|g| !known.contains(&g.id)).count() };
         let mut summary = ScanSummary {
-            total: report.games.len(),
+            total: report.total(),
             added,
             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
+            part_errors: report.part_errors.clone(),
             elapsed: report.elapsed,
         };
         // One library rescanned: the other libraries' rows of the last full scan stay.
@@ -920,6 +898,10 @@ impl AppState {
                     }
                 }
             }
+            // A part's error stays until its library is scanned again.
+            let rescanned = |s: Source| summary.per_source.iter().any(|r| r.0 == s);
+            let kept: Vec<_> = old.part_errors.iter().filter(|e| !rescanned(e.part.source())).cloned().collect();
+            summary.part_errors.extend(kept);
             summary.total = total;
             summary.per_source = rows;
             summary.elapsed = old.elapsed;
@@ -1252,6 +1234,55 @@ impl AppState {
 }
 
 mod probe;
+
+/// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
+/// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
+/// to its timeout) must not hold back the built-in libraries' games, which are in the library
+/// when `built_in_done` is called. A part of a library that failed keeps its games as an
+/// earlier scan found them (`Db::merge_report`).
+pub(crate) fn scan_into_library(
+    db: &mut Db,
+    scan_ctx: &ScanContext,
+    mut built_in_done: impl FnMut(&ScanReport),
+) -> anyhow::Result<(ScanReport, crate::db::MergeStats)> {
+    let addon_key = Source::Addon.key();
+    let addons_on =
+        !scan_ctx.addons.enabled.is_empty() && !scan_ctx.config.disabled_sources.iter().any(|k| k == addon_key);
+    let mut first_ctx = scan_ctx.clone();
+    if addons_on {
+        first_ctx.config.disabled_sources.push(addon_key.to_string());
+    }
+    let mut report = scan::run_all(&first_ctx);
+    let mut stats = db.merge_report(&report)?;
+    report.games.retain(|g| !stats.held_shortcuts.iter().any(|(s, id)| *s == g.source && *id == g.source_id));
+    report.duplicates_dropped += stats.held_shortcuts.len();
+    report.held = stats.held.iter().map(|(_, n)| n).sum();
+    // A failed part's games are still in the library: its library's count has them.
+    for (src, n) in &stats.held {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
+            r.found += n;
+        }
+    }
+    if addons_on {
+        built_in_done(&report);
+        let mut addon_ctx = scan_ctx.clone();
+        addon_ctx.config.disabled_sources =
+            Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
+        let more = scan::run_all(&addon_ctx);
+        let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
+        stats.added += st2.added;
+        stats.updated += st2.updated;
+        stats.removed += st2.removed;
+        stats.uninstalled += st2.uninstalled;
+        stats.missing += st2.missing;
+        report.games.extend(more.games);
+        report.ok_sources.extend(more.ok_sources);
+        report.per_source.extend(more.per_source);
+        report.duplicates_dropped += more.duplicates_dropped;
+        report.elapsed += more.elapsed;
+    }
+    Ok((report, stats))
+}
 
 #[cfg(test)]
 mod state_tests;

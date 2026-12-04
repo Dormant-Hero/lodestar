@@ -19,7 +19,7 @@ pub struct Db {
     conn: Connection,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MergeStats {
     pub added: usize,
     pub updated: usize,
@@ -27,6 +27,11 @@ pub struct MergeStats {
     pub uninstalled: usize,
     /// Games that went missing with this scan (see [`Missing`]).
     pub missing: usize,
+    /// Per library, games that a failed part kept as an earlier scan found them and that this
+    /// scan didn't list ([`Db::merge_report`]).
+    pub held: Vec<(Source, usize)>,
+    /// Shortcuts into a game a failed part kept, left out so the game isn't listed twice.
+    pub held_shortcuts: Vec<(Source, String)>,
 }
 
 impl Db {
@@ -321,6 +326,26 @@ impl Db {
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
     ) -> Result<MergeStats> {
+        self.merge(scanned, scanned_sources, dropped, &[])
+    }
+
+    /// A whole scan ([`Db::merge_scan_with_shortcuts`]). When part of a scanner failed while the
+    /// rest of it worked (`ScanReport::part_errors`: Epic's own launcher inside the Heroic
+    /// scanner), the games that part had a hand in keep their rows as they are, and the
+    /// scanner's other games update. A shortcut into one of those games is left out (the scan
+    /// couldn't match it to the game); shortcuts into anything else are listed as usual.
+    pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
+        let parts: Vec<crate::scan::Part> = report.part_errors.iter().map(|e| e.part).collect();
+        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts)
+    }
+
+    fn merge(
+        &mut self,
+        scanned: &[ScannedGame],
+        scanned_sources: &[Source],
+        dropped: &[DroppedShortcut],
+        failed_parts: &[crate::scan::Part],
+    ) -> Result<MergeStats> {
         let now = now_unix();
         // IMMEDIATE: take the write lock before reading. With a deferred transaction, a UI write
         // on the app's other connection between our first read and first write makes the upgrade
@@ -328,10 +353,27 @@ impl Db {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut stats = MergeStats::default();
         let ok: HashSet<Source> = scanned_sources.iter().copied().collect();
-        // Duplicates within one scan: first wins.
-        let mut seen: HashSet<(Source, String)> = HashSet::new();
+        // Duplicates within one scan: first wins. Rows of a failed part count as seen already,
+        // so this scan neither changes nor retires them.
+        let mut seen: HashSet<(Source, String)> = held_rows(&tx, failed_parts)?;
+        let listed: HashSet<(Source, &str)> = scanned.iter().map(|g| (g.source, g.source_id.as_str())).collect();
+        for (src, _) in seen.iter().filter(|(src, id)| !listed.contains(&(*src, id.as_str()))) {
+            match stats.held.iter_mut().find(|(s, _)| s == src) {
+                Some(n) => n.1 += 1,
+                None => stats.held.push((*src, 1)),
+            }
+        }
+        // A shortcut into a kept game couldn't be matched to it (the part didn't list it):
+        // listing it would show the game twice. Shortcuts into anything else stay.
+        let into_held = |g: &ScannedGame| {
+            g.duplicate_of.as_ref().is_some_and(|(target, id)| {
+                seen.iter().any(|(src, sid)| sid == id && crate::scan::shortcut_may_be_in(*target, *src))
+            })
+        };
+        let (shortcuts, scanned): (Vec<&ScannedGame>, Vec<&ScannedGame>) = scanned.iter().partition(|g| into_held(g));
+        stats.held_shortcuts = shortcuts.iter().map(|g| (g.source, g.source_id.clone())).collect();
         let games: Vec<&ScannedGame> =
-            scanned.iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
+            scanned.into_iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.
         emu_dupes::fold(&tx, &games, &ok)?;
         // Files the user added to another game as one of its ROMs aren't games of their own.
@@ -915,6 +957,29 @@ fn existing_row(
         }
     }
     Ok(existing)
+}
+
+/// The rows (source, source id) that the failed `parts` had a hand in: their launch or one of
+/// their installs is the part's.
+fn held_rows(conn: &Connection, parts: &[crate::scan::Part]) -> Result<HashSet<(Source, String)>> {
+    let mut held = HashSet::new();
+    for part in parts {
+        let src = part.source();
+        let mut st =
+            conn.prepare_cached("SELECT source_id, launch_json, installs_json FROM games WHERE source = ?1")?;
+        let rows = st.query_map([src.key()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))
+        })?;
+        for row in rows {
+            let (sid, launch, installs) = row?;
+            let launch: Option<LaunchSpec> = launch.and_then(|s| serde_json::from_str(&s).ok());
+            let installs: Vec<Install> = installs.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            if part.has(launch.as_ref(), &installs) {
+                held.insert((src, sid));
+            }
+        }
+    }
+    Ok(held)
 }
 
 /// Update the row of scanned game `g` (keeping the larger playtime and the later last-played)

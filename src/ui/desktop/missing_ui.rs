@@ -180,6 +180,21 @@ pub(crate) fn steam_library_hint(ui: &mut Ui, caps: Option<&super::StoreCaps>, p
     );
 }
 
+/// The game page's line for an Epic game only Epic's own launcher had, uninstalled there
+/// (`store_app::installs_in_epic_launcher`); its Install button says Open in Epic.
+pub(crate) fn epic_launcher_hint(ui: &mut Ui, caps: Option<&super::StoreCaps>, pal: &Pal) {
+    if !caps.is_some_and(|c| c.in_epic_launcher) {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
+        paint_icon(ui.painter(), rect, Icon::InfoCircle, pal.dim);
+        ui.add(egui::Label::new(RichText::new(crate::store_app::EPIC_LAUNCHER_NOTE).size(12.5).color(pal.dim)).wrap());
+    });
+}
+
 // ------------------------------------------------------------------ Settings → Libraries
 
 /// Settings → Libraries → Missing games.

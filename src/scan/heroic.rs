@@ -89,7 +89,11 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
         }
     }
     let image_caches: Vec<PathBuf> = roots(ctx).into_iter().map(|(h, _)| h.join("images-cache")).collect();
-    merge_epic_launcher(&mut out, super::epic_launcher::scan(ctx, &image_caches)?);
+    match super::epic_launcher::scan(ctx, &image_caches) {
+        Ok(games) => merge_epic_launcher(&mut out, games),
+        // Heroic's, GOG's and Amazon's games still update; the launcher's keep the last scan.
+        Err(e) => ctx.part_errors.push(super::Part::EpicLauncher, format!("{e:#}")),
+    }
     Ok(out)
 }
 

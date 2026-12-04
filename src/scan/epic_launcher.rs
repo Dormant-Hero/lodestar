@@ -12,8 +12,9 @@
 //!   `{title, developer, description, mainGameItem, categories, keyImages: [{type, url, localUrl}]}`.
 //!   The picture types are the ones Heroic uses for Epic games (`DieselGameBoxTall` cover,
 //!   `DieselGameBox` background, `DieselGameBoxLogo` logo); a picture counts when it is a file:
-//!   its `localUrl`, or Heroic's cached copy of the same URL.
-//! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`.
+//!   its `localUrl` (an image inside Epic's cache folder), or Heroic's cached copy of the URL.
+//! * Size: `cache/manifest-summaries/<installationId>.json` `installSize`, when the id is a plain
+//!   file name.
 //! * Start: `com.epicgames.launcher://apps/<namespace>%3A<itemId>%3A<artifactId>?action=launch&silent=true`.
 //!   With the launcher closed it opens it and starts the game once. Never the game's own .exe:
 //!   the launcher hands the game its login.
@@ -23,12 +24,14 @@
 //!
 //! The data folder is found by itself; `scan.extra_epic_dirs` (Settings → Libraries → Epic Games)
 //! adds folders for a launcher kept somewhere else.
+//!
+//! A list that can't be read (too large, not a file) fails this part only: `heroic::scan` reports
+//! it as a `Part` error, and the launcher's games keep what an earlier scan found.
 
 use super::ScanContext;
 use super::desktop::common;
 use super::heroic::{platform, s};
 use crate::model::*;
-use anyhow::Context as _;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -156,17 +159,27 @@ pub fn data_dirs(ctx: &ScanContext) -> Vec<PathBuf> {
 pub struct Detection {
     /// Its data folder (the first one that exists).
     pub data_dir: Option<PathBuf>,
-    /// Its menu entry.
+    /// The data folder is one the user added (`scan.extra_epic_dirs`), not the usual one.
+    pub set_by_hand: bool,
+    /// Its menu entry, looked for only when there is no data folder.
     pub app: Option<PathBuf>,
 }
 
-/// Look for the launcher: its data folder, or its menu entry (`StartupWMClass=EpicGamesLauncher`
-/// or a handler of its links). Reads a few small files: call it once, not every frame.
+/// Look for the launcher: its data folder, else its menu entry. Without a data folder it reads
+/// every menu entry: call it off the UI thread.
 pub fn detect(ctx: &ScanContext) -> Detection {
+    let data_dir = data_dirs(ctx).into_iter().next();
+    let set_by_hand = data_dir.as_ref().is_some_and(|d| *d != ctx.data_home().join(DATA_FOLDER));
+    let app = if data_dir.is_none() { menu_entry(ctx) } else { None };
+    Detection { data_dir, set_by_hand, app }
+}
+
+/// The launcher's menu entry: `StartupWMClass=EpicGamesLauncher`, or a handler of its links.
+pub fn menu_entry(ctx: &ScanContext) -> Option<PathBuf> {
     let mut dirs = vec![ctx.data_home().join("applications")];
     dirs.extend(ctx.xdg_data_dirs.iter().map(|d| d.join("applications")));
     let mime = format!("x-scheme-handler/{SCHEME}");
-    let app = dirs.iter().find_map(|dir| {
+    dirs.iter().find_map(|dir| {
         let rd = std::fs::read_dir(dir).ok()?;
         rd.flatten().take(5000).map(|e| e.path()).find(|p| {
             p.extension().is_some_and(|x| x == "desktop")
@@ -178,8 +191,20 @@ pub fn detect(ctx: &ScanContext) -> Detection {
                     },
                 )
         })
+    })
+}
+
+/// The command that opens the launcher: its menu entry's program (without a link to open),
+/// else its AppImage wherever it is kept. Reads files: not on the UI thread.
+pub fn open_command(ctx: &ScanContext) -> Option<(String, Vec<String>)> {
+    let from_entry = menu_entry(ctx).and_then(|p| {
+        let text = super::util::read_text(&p).ok()?;
+        let argv = super::desktop::parse_exec(super::desktop::DesktopEntry::parse(&text)?.get("Exec")?);
+        let (program, args) = argv.split_first()?;
+        crate::launch::find_in_path(program)?;
+        Some((program.clone(), args.to_vec()))
     });
-    Detection { data_dir: data_dirs(ctx).into_iter().next(), app }
+    from_entry.or_else(|| crate::app_locate::command(&crate::app_locate::EPIC_LAUNCHER, &ctx.home))
 }
 
 /// A catalogue item that is a game: not DLC, not Unreal Engine or one of its add-ons.
@@ -191,6 +216,36 @@ fn is_game(item: &Value) -> bool {
     !cats.into_iter().any(|c| matches!(c, "addons" | "digitalextras" | "plugins" | "engines" | "assets"))
 }
 
+/// Where Epic's launcher keeps the catalogue's pictures: its cache folder (in `$XDG_CACHE_HOME`
+/// when that is set, else `~/.cache`), and the data folder's own.
+fn epic_caches(home: &Path, xdg_cache_home: Option<&Path>, data: &Path) -> Vec<PathBuf> {
+    let cache_home = xdg_cache_home.filter(|p| p.is_absolute());
+    let mut caches = vec![home.join(".cache").join(DATA_FOLDER), data.join("cache")];
+    if let Some(c) = cache_home.map(|c| c.join(DATA_FOLDER)).filter(|c| !caches.contains(c)) {
+        caches.insert(0, c);
+    }
+    caches
+}
+
+/// Why `list` couldn't be read, in words for Settings (the system's own, without its error
+/// number, when there are none plainer).
+fn why_unreadable(e: &std::io::Error, list: &Path) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        return "you don't have permission to read it".into();
+    }
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return "it is a link that leads back to itself".into();
+    }
+    let why = e.to_string();
+    let why = why.strip_prefix(&format!("{}: ", list.display())).unwrap_or(&why);
+    let why = match why.rfind(" (os error ") {
+        Some(i) if why.ends_with(')') => &why[..i],
+        _ => why,
+    };
+    let mut chars = why.chars();
+    chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+}
+
 /// Installed games of every data folder (the same `artifactId` once). `image_caches`: Heroic's
 /// picture caches, which may hold the catalogue's pictures (`sha256(url)` file names).
 pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<ScannedGame>> {
@@ -198,15 +253,23 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
     let mut seen = HashSet::new();
     for dir in data_dirs(ctx) {
         let list = dir.join("installations.jsonl");
+        // Regular files only, size-capped: a FIFO or a device never blocks the scan.
         let text = match super::util::read_text(&list) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("reading {}", list.display())),
+            Err(e) => anyhow::bail!("couldn't read {}: {}", list.display(), why_unreadable(&e, &list)),
         };
         let catalog = super::heroic::read_json_opt(&dir.join("cache/prod/catalog-cache.json"));
+        let pictures = Pictures {
+            epic_caches: epic_caches(&ctx.home, ctx.xdg_cache_home.as_deref(), &dir)
+                .iter()
+                .filter_map(|c| std::fs::canonicalize(c).ok())
+                .collect(),
+            heroic_caches: image_caches,
+        };
         for inst in parse_installations(&text) {
             // A game whose folder is gone (deleted by hand, a drive not mounted) isn't installed.
-            if !inst.dir.is_dir() || seen.contains(&inst.artifact_id) {
+            if !is_install_folder(&inst.dir, &ctx.home) || seen.contains(&inst.artifact_id) {
                 continue;
             }
             let item = catalog.as_ref().and_then(|c| c.get("items")?.get(&inst.item_id)?.get("item"));
@@ -214,13 +277,34 @@ pub fn scan(ctx: &ScanContext, image_caches: &[PathBuf]) -> anyhow::Result<Vec<S
                 continue;
             }
             seen.insert(inst.artifact_id.clone());
-            out.push(game(&dir, &inst, item, image_caches));
+            out.push(game(&dir, &inst, item, &pictures));
         }
     }
     Ok(out)
 }
 
-fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[PathBuf]) -> ScannedGame {
+/// A folder that exists and can hold one game: not `/`, the home folder or one above it.
+fn is_install_folder(dir: &Path, home: &Path) -> bool {
+    let Ok(dir) = std::fs::canonicalize(dir) else { return false };
+    let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    dir.is_dir() && !home.starts_with(&dir)
+}
+
+/// The manifest summary that holds an install's size; none for an id that isn't a plain file
+/// name (it could point the read anywhere).
+fn size_file(data_dir: &Path, installation_id: &str) -> Option<PathBuf> {
+    safe_id(installation_id).then(|| data_dir.join("cache/manifest-summaries").join(format!("{installation_id}.json")))
+}
+
+/// Where a catalogue picture may come from.
+struct Pictures<'a> {
+    /// Epic's cache folders (resolved): a `localUrl` counts only inside one.
+    epic_caches: Vec<PathBuf>,
+    /// Heroic's picture caches.
+    heroic_caches: &'a [PathBuf],
+}
+
+fn game(dir: &Path, inst: &Installation, item: Option<&Value>, pictures: &Pictures) -> ScannedGame {
     let exe_stem = inst
         .executable
         .as_deref()
@@ -234,9 +318,8 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
     g.install_dir = Some(inst.dir.clone());
     g.installed = true;
     g.platform = platform(&inst.platform);
-    g.size_bytes = Some(&inst.installation_id)
-        .filter(|id| safe_id(id))
-        .and_then(|id| super::heroic::read_json_opt(&dir.join("cache/manifest-summaries").join(format!("{id}.json"))))
+    g.size_bytes = size_file(dir, &inst.installation_id)
+        .and_then(|f| super::heroic::read_json_opt(&f))
         .and_then(|v| v.get("installSize")?.as_u64())
         .filter(|&n| n > 0);
     if let Some(item) = item {
@@ -251,9 +334,7 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
         }
         let pic = |kinds: &[&str]| -> Option<PathBuf> {
             let images = item.get("keyImages").and_then(Value::as_array)?;
-            kinds
-                .iter()
-                .find_map(|k| images.iter().filter(|i| s(i, "type") == *k).find_map(|i| picture(i, image_caches)))
+            kinds.iter().find_map(|k| images.iter().filter(|i| s(i, "type") == *k).find_map(|i| picture(i, pictures)))
         };
         g.art.cover = pic(&["DieselGameBoxTall"]);
         g.art.banner = pic(&["DieselGameBox"]);
@@ -264,17 +345,34 @@ fn game(dir: &Path, inst: &Installation, item: Option<&Value>, image_caches: &[P
     g
 }
 
-/// A key image as a file: its `localUrl`, or Heroic's cached copy of its URL.
-fn picture(image: &Value, image_caches: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(p) = common::local_art(s(image, "localUrl")) {
-        return Some(p);
+/// A key image as a file: its `localUrl` when that is an image in Epic's cache, or Heroic's
+/// cached copy of its URL.
+fn picture(image: &Value, pictures: &Pictures) -> Option<PathBuf> {
+    let local = common::local_art(s(image, "localUrl")).filter(|p| {
+        std::fs::canonicalize(p).is_ok_and(|real| pictures.epic_caches.iter().any(|c| real.starts_with(c)))
+            && is_image(p)
+    });
+    if local.is_some() {
+        return local;
     }
     let url = s(image, "url");
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return None;
     }
     let name = common::sha256_hex(url.as_bytes());
-    image_caches.iter().find_map(|c| super::util::file_if_exists(c.join(&name)))
+    pictures.heroic_caches.iter().find_map(|c| super::util::file_if_exists(c.join(&name)))
+}
+
+/// A regular file that starts like a PNG, JPEG, WebP or GIF (Epic's cache names its files by
+/// hash, without an extension).
+fn is_image(p: &Path) -> bool {
+    use std::io::Read as _;
+    if !std::fs::metadata(p).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut head = Vec::with_capacity(16);
+    std::fs::File::open(p).and_then(|f| f.take(16).read_to_end(&mut head)).is_ok()
+        && crate::metadata::parse::image_ext(&head).is_some()
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use crate::config::{Config, ScanConfig};
 use crate::model::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod addons;
@@ -45,6 +46,8 @@ pub struct ScanContext {
     pub home: PathBuf,
     /// `$XDG_DATA_DIRS` entries (system app dirs such as /usr/share, /var/lib/flatpak/exports/share).
     pub xdg_data_dirs: Vec<PathBuf>,
+    /// `$XDG_CACHE_HOME`, when set (`~/.cache` otherwise).
+    pub xdg_cache_home: Option<PathBuf>,
     pub config: ScanConfig,
     /// Lodestar's data folder (add-ons live in `<data_dir>/addons`).
     pub data_dir: PathBuf,
@@ -55,6 +58,8 @@ pub struct ScanContext {
     /// Lodestar's cache of Steam app names / owned games, and what the Steam scanner found
     /// missing (see scan/steam/names.rs).
     pub steam_names: steam::names::Shared,
+    /// Parts of a scanner that failed while the rest of it worked (`run_all` collects them).
+    pub part_errors: PartErrors,
 }
 
 impl ScanContext {
@@ -74,11 +79,13 @@ impl ScanContext {
         ScanContext {
             home,
             xdg_data_dirs: xdg,
+            xdg_cache_home: std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
             config: cfg.scan.clone(),
             data_dir: crate::config::Paths::detect().data_dir,
             addons: cfg.addons.clone(),
             emulation: cfg.emulation.clone(),
             steam_names: steam::names::Shared::new(crate::config::Paths::detect().cache_dir),
+            part_errors: PartErrors::default(),
         }
     }
 
@@ -95,8 +102,62 @@ impl ScanContext {
     }
 }
 
+/// A part of a scanner that can fail on its own: the scanner's other libraries still update,
+/// and the part's games keep what an earlier scan found (`Db::merge_report`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Epic's own launcher, read by the Heroic scanner (`epic_launcher.rs`).
+    EpicLauncher,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::EpicLauncher => "Epic Games Launcher",
+        }
+    }
+
+    /// The library its games are listed under.
+    pub fn source(self) -> Source {
+        match self {
+            Part::EpicLauncher => Source::Epic,
+        }
+    }
+
+    /// Whether a library entry has something of this part: its launch, or one of its installs.
+    pub fn has(self, launch: Option<&LaunchSpec>, installs: &[Install]) -> bool {
+        match self {
+            Part::EpicLauncher => {
+                matches!(launch, Some(LaunchSpec::Url(u)) if epic_launcher::is_link(u))
+                    || installs.iter().any(|i| i.via == epic_launcher::VIA)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartError {
+    pub part: Part,
+    pub error: String,
+}
+
+/// Where scanners put the parts that failed (shared by the clones of one `ScanContext`).
+#[derive(Clone, Debug, Default)]
+pub struct PartErrors(Arc<parking_lot::Mutex<Vec<PartError>>>);
+
+impl PartErrors {
+    pub fn push(&self, part: Part, error: String) {
+        self.0.lock().push(PartError { part, error });
+    }
+
+    pub fn take(&self) -> Vec<PartError> {
+        std::mem::take(&mut *self.0.lock())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SourceReport {
+    /// Games found; after `app::scan_into_library`, with those a failed part of it kept.
     pub found: usize,
     pub error: Option<String>,
     pub elapsed: Duration,
@@ -108,14 +169,26 @@ pub struct ScanReport {
     /// Sources whose scanner succeeded (pass to `Db::merge_scan`).
     pub ok_sources: Vec<Source>,
     pub per_source: Vec<(Source, SourceReport)>,
+    /// Parts of scanners that failed while their scanner worked (pass to `Db::merge_report`).
+    pub part_errors: Vec<PartError>,
     pub duplicates_dropped: usize,
     /// Shortcuts left out as duplicates of a game another library reported (or knows as not
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
     /// Never lists shortcuts into a library that failed to scan.
     pub dropped_shortcuts: Vec<DroppedShortcut>,
+    /// Games a failed part kept that this scan didn't list (`app::scan_into_library` sets it):
+    /// they are in the library, so [`ScanReport::total`] counts them.
+    pub held: usize,
     pub elapsed: Duration,
     /// Steam apps the scanner couldn't name (for the background name lookup).
     pub steam_needs: steam::names::Needs,
+}
+
+impl ScanReport {
+    /// The games this scan leaves in the library: those it found and those a failed part kept.
+    pub fn total(&self) -> usize {
+        self.games.len() + self.held
+    }
 }
 
 type ScanFn = fn(&ScanContext) -> anyhow::Result<Vec<ScannedGame>>;
@@ -171,7 +244,8 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
         handles.into_iter().map(|h| h.join().expect("scanner thread")).collect()
     });
 
-    let mut report = ScanReport::default();
+    let mut report = ScanReport { part_errors: ctx.part_errors.take(), ..Default::default() };
+    report.part_errors.retain(|e| !disabled(e.part.source()));
     for (d, res, elapsed) in results {
         let wanted: Vec<Source> = d.sources.iter().copied().filter(|s| !disabled(*s)).collect();
         match res {
@@ -218,22 +292,24 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
 }
 
 /// Drop shortcuts into a library whose scan failed. They can't be matched to its games, and the
-/// library keeps that source's games from before, so keeping them would list a game twice.
+/// library keeps that source's games from before, so keeping them would list a game twice. (A
+/// failed part of a library keeps only some of its games: `Db::merge_report` leaves out the
+/// shortcuts into those.)
 fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
     let failed: Vec<Source> = report.per_source.iter().filter(|(_, r)| r.error.is_some()).map(|(s, _)| *s).collect();
     if failed.is_empty() {
         return 0;
     }
-    // Heroic shortcuts name the app, not the store: any of Heroic's stores may hold it.
-    let into_failed = |s: Source| match s {
-        Source::Heroic => {
-            [Source::Heroic, Source::Epic, Source::Gog, Source::Amazon].iter().any(|h| failed.contains(h))
-        }
-        s => failed.contains(&s),
-    };
+    let into_failed = |s: Source| failed.iter().any(|l| shortcut_may_be_in(s, *l));
     let before = report.games.len();
     report.games.retain(|g| !g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
     before - report.games.len()
+}
+
+/// Whether a shortcut into `target` may start a game of `library`. Heroic shortcuts name the
+/// app, not the store: any of Heroic's stores may hold it.
+pub fn shortcut_may_be_in(target: Source, library: Source) -> bool {
+    target == library || (target == Source::Heroic && matches!(library, Source::Epic | Source::Gog | Source::Amazon))
 }
 
 /// Drop desktop entries that duplicate a game from a real source (lending their art to it if it

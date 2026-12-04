@@ -226,3 +226,117 @@ fn the_launcher_the_user_picks_starts_the_game() {
     db.merge_scan(&[], &stores).unwrap();
     assert!(db.get(id).unwrap().unwrap().installs.is_empty());
 }
+
+/// A game gone from every launcher that had it: the installs it had are forgotten, so an old
+/// pick can't start it through a launcher that no longer has it.
+#[test]
+fn a_game_uninstalled_everywhere_forgets_its_installs() {
+    let mut db = Db::open_memory().unwrap();
+    let mut g = sg(Source::Epic, "abc", "Game");
+    let heroic = LaunchSpec::Url("heroic://launch?appName=abc&runner=legendary".into());
+    let epic = LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into());
+    g.installed = true;
+    g.launch = Some(heroic.clone());
+    g.installs = vec![
+        Install { via: "heroic".into(), install_dir: Some("/g/h".into()), launch: heroic, size_bytes: None },
+        Install { via: "epic-launcher".into(), install_dir: Some("/g/e".into()), launch: epic, size_bytes: None },
+    ];
+    db.merge_scan(std::slice::from_ref(&g), &[Source::Epic]).unwrap();
+    let id = db.load_all().unwrap()[0].id;
+    assert_eq!(db.get(id).unwrap().unwrap().installs.len(), 2);
+    // Not listed by the next scan at all.
+    db.merge_scan(&[], &[Source::Epic]).unwrap();
+    let gone = db.get(id).unwrap().unwrap();
+    assert!(!gone.installed);
+    assert!(gone.installs.is_empty());
+}
+
+/// Epic's own launcher couldn't be read (`ScanReport::part_errors`): the games it had a hand in
+/// keep their rows as they were, while Heroic's other games update.
+#[test]
+fn a_failed_part_keeps_its_games_and_the_rest_updates() {
+    use crate::scan::{Part, PartError, ScanReport};
+    let mut db = Db::open_memory().unwrap();
+    let link =
+        |id: &str| LaunchSpec::Url(format!("com.epicgames.launcher://apps/ns%3Ai%3A{id}?action=launch&silent=true"));
+    let heroic = |id: &str| LaunchSpec::Url(format!("heroic://launch?appName={id}&runner=legendary"));
+    let installed = |id: &str, name: &str, launch: LaunchSpec| {
+        let mut g = sg(Source::Epic, id, name);
+        g.installed = true;
+        g.install_dir = Some(format!("/g/{id}").into());
+        g.launch = Some(launch);
+        g
+    };
+    // Only in Epic's launcher; in both (installs kept); owned in Heroic, installed in the
+    // launcher; Heroic's alone.
+    let only = installed("only", "Only", link("only"));
+    let mut both = installed("both", "Both", heroic("both"));
+    both.installs = vec![
+        Install { via: "heroic".into(), install_dir: Some("/g/both".into()), launch: heroic("both"), size_bytes: None },
+        Install {
+            via: "epic-launcher".into(),
+            install_dir: Some("/g/b2".into()),
+            launch: link("both"),
+            size_bytes: None,
+        },
+    ];
+    let owned = installed("owned", "Owned", link("owned"));
+    let plain = installed("plain", "Plain", heroic("plain"));
+    db.merge_scan(&[only, both.clone(), owned, plain], &[Source::Epic]).unwrap();
+
+    // The launcher's list can't be read: Heroic reports what it knows. It uninstalled Plain.
+    let mut owned_in_heroic = sg(Source::Epic, "owned", "Owned");
+    owned_in_heroic.launch = Some(heroic("owned"));
+    owned_in_heroic.installed = false;
+    let mut both_in_heroic = both.clone();
+    both_in_heroic.installs.clear();
+    let report = ScanReport {
+        games: vec![both_in_heroic, owned_in_heroic],
+        ok_sources: vec![Source::Epic],
+        part_errors: vec![PartError { part: Part::EpicLauncher, error: "couldn't read it".into() }],
+        ..Default::default()
+    };
+    let stats = db.merge_report(&report).unwrap();
+    assert_eq!(stats.held, [(Source::Epic, 1)], "Only: kept, and not in this scan");
+    let games = db.load_all().unwrap();
+    let get = |id: &str| games.iter().find(|g| g.source_id == id).unwrap();
+    assert!(get("only").installed && get("only").launch == Some(link("only")), "kept");
+    assert_eq!(get("both").installs, both.installs, "both installs kept");
+    assert!(get("owned").installed && get("owned").launch == Some(link("owned")), "kept");
+    assert!(!get("plain").installed, "Heroic's own games update");
+
+    // Shortcuts: into a kept game (by Epic id, or a Heroic app name) they are left out, into
+    // anything else they are games of their own.
+    let shortcut = |file: &str, into: Source, id: &str| {
+        let mut g = sg(Source::Desktop, file, file);
+        g.duplicate_of = Some((into, id.into()));
+        g
+    };
+    let with_shortcuts = ScanReport {
+        games: [
+            report.games.clone(),
+            vec![
+                shortcut("only.desktop", Source::Epic, "only"),
+                shortcut("only-heroic.desktop", Source::Heroic, "only"),
+                shortcut("gone.desktop", Source::Heroic, "gone"),
+                shortcut("gwent.desktop", Source::Gog, "only"),
+            ],
+        ]
+        .concat(),
+        ..report.clone()
+    };
+    assert_eq!(db.merge_report(&with_shortcuts).unwrap().held_shortcuts.len(), 2);
+    let mut desktop: Vec<String> =
+        db.load_all().unwrap().into_iter().filter(|g| g.source == Source::Desktop).map(|g| g.source_id).collect();
+    desktop.sort();
+    assert_eq!(desktop, ["gone.desktop", "gwent.desktop"]);
+
+    // Read again: the scan decides as usual.
+    let report = ScanReport { part_errors: vec![], ..report };
+    assert!(db.merge_report(&report).unwrap().held.is_empty());
+    let games = db.load_all().unwrap();
+    let get = |id: &str| games.iter().find(|g| g.source_id == id).unwrap();
+    assert!(!get("only").installed);
+    assert!(get("both").installs.is_empty());
+    assert!(!get("owned").installed);
+}
