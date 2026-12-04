@@ -30,6 +30,8 @@ pub struct MergeStats {
     /// Per library, games that a failed part kept as an earlier scan found them and that this
     /// scan didn't list ([`Db::merge_report`]).
     pub held: Vec<(Source, usize)>,
+    /// Shortcuts into a game a failed part kept, left out so the game isn't listed twice.
+    pub held_shortcuts: usize,
 }
 
 impl Db {
@@ -330,7 +332,8 @@ impl Db {
     /// A whole scan ([`Db::merge_scan_with_shortcuts`]). When part of a scanner failed while the
     /// rest of it worked (`ScanReport::part_errors`: Epic's own launcher inside the Heroic
     /// scanner), the games that part had a hand in keep their rows as they are, and the
-    /// scanner's other games update.
+    /// scanner's other games update. A shortcut into one of those games is left out (the scan
+    /// couldn't match it to the game); shortcuts into anything else are listed as usual.
     pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
         let parts: Vec<crate::scan::Part> = report.part_errors.iter().map(|e| e.part).collect();
         self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts)
@@ -360,8 +363,17 @@ impl Db {
                 None => stats.held.push((*src, 1)),
             }
         }
+        // A shortcut into a kept game couldn't be matched to it (the part didn't list it):
+        // listing it would show the game twice. Shortcuts into anything else stay.
+        let into_held = |g: &ScannedGame| {
+            g.duplicate_of.as_ref().is_some_and(|(target, id)| {
+                seen.iter().any(|(src, sid)| sid == id && crate::scan::shortcut_may_be_in(*target, *src))
+            })
+        };
+        let (shortcuts, scanned): (Vec<&ScannedGame>, Vec<&ScannedGame>) = scanned.iter().partition(|g| into_held(g));
+        stats.held_shortcuts = shortcuts.len();
         let games: Vec<&ScannedGame> =
-            scanned.iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
+            scanned.into_iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.
         emu_dupes::fold(&tx, &games, &ok)?;
         // Files the user added to another game as one of its ROMs aren't games of their own.

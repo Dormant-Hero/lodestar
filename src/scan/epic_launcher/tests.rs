@@ -395,6 +395,43 @@ fn a_shortcut_into_the_launchers_game_never_lists_it_twice() {
     assert_eq!(names(&db), [(Source::Epic, SMORGE.to_string())], "one row while the list can't be read");
 }
 
+/// While the list can't be read, a Heroic menu shortcut to a game no library lists stays a
+/// game of its own: Heroic scanned fine, and the launcher never kept it. One into the game the
+/// launcher kept is left out.
+#[test]
+fn a_heroic_shortcut_to_another_game_stays_while_the_list_cant_be_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let list = setup(home).join("installations.jsonl");
+    let apps = home.join(".local/share/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    let entry = |id: &str| {
+        format!(
+            "[Desktop Entry]\nType=Application\nName={id}\nCategories=Game;\n\
+             Exec=xdg-open heroic://launch?appName={id}&runner=legendary\n"
+        )
+    };
+    std::fs::write(apps.join("gonegame.desktop"), entry("GoneGame123")).unwrap();
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let rows = |db: &crate::db::Db| {
+        let mut v: Vec<_> =
+            db.load_all().unwrap().into_iter().map(|g| (g.source, g.source_id, g.missing.is_none())).collect();
+        v.sort();
+        v
+    };
+    crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    let good = rows(&db);
+    assert_eq!(good, [(Source::Desktop, "gonegame.desktop".into(), true), (Source::Epic, SMORGE.into(), true)]);
+    // A shortcut into the kept game, made while the list is unreadable.
+    std::fs::write(apps.join("smorge-heroic.desktop"), entry(SMORGE)).unwrap();
+    std::fs::remove_file(&list).unwrap();
+    mkfifo(&list);
+    let (report, stats) = crate::app::scan_into_library(&mut db, &ctx(home), |_| {}).unwrap();
+    assert_eq!(report.part_errors.len(), 1);
+    assert_eq!(stats.held_shortcuts, 1, "{stats:?}");
+    assert_eq!(rows(&db), good, "the menu game stays, the shortcut into S'Morge isn't a second S'Morge");
+}
+
 /// Why the list couldn't be read, in plain words: never the system's error number.
 #[test]
 fn an_unreadable_list_says_why_in_plain_words() {

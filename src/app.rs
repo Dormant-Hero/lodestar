@@ -1254,6 +1254,7 @@ pub(crate) fn scan_into_library(
     }
     let mut report = scan::run_all(&first_ctx);
     let mut stats = db.merge_report(&report)?;
+    report.duplicates_dropped += stats.held_shortcuts;
     // A failed part's games are still in the library: its library's count has them.
     for (src, n) in &stats.held {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {

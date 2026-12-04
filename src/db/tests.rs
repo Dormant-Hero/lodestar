@@ -305,6 +305,32 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     assert!(get("owned").installed && get("owned").launch == Some(link("owned")), "kept");
     assert!(!get("plain").installed, "Heroic's own games update");
 
+    // Shortcuts: into a kept game (by Epic id, or a Heroic app name) they are left out, into
+    // anything else they are games of their own.
+    let shortcut = |file: &str, into: Source, id: &str| {
+        let mut g = sg(Source::Desktop, file, file);
+        g.duplicate_of = Some((into, id.into()));
+        g
+    };
+    let with_shortcuts = ScanReport {
+        games: [
+            report.games.clone(),
+            vec![
+                shortcut("only.desktop", Source::Epic, "only"),
+                shortcut("only-heroic.desktop", Source::Heroic, "only"),
+                shortcut("gone.desktop", Source::Heroic, "gone"),
+                shortcut("gwent.desktop", Source::Gog, "only"),
+            ],
+        ]
+        .concat(),
+        ..report.clone()
+    };
+    assert_eq!(db.merge_report(&with_shortcuts).unwrap().held_shortcuts, 2);
+    let mut desktop: Vec<String> =
+        db.load_all().unwrap().into_iter().filter(|g| g.source == Source::Desktop).map(|g| g.source_id).collect();
+    desktop.sort();
+    assert_eq!(desktop, ["gone.desktop", "gwent.desktop"]);
+
     // Read again: the scan decides as usual.
     let report = ScanReport { part_errors: vec![], ..report };
     assert!(db.merge_report(&report).unwrap().held.is_empty());
