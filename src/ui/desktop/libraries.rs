@@ -869,3 +869,43 @@ fn ignore_words(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) 
     });
     ch
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long folder in a Libraries list is drawn from `~` and cut in its middle to the room
+    /// left of Remove (`fit_path`), so the dialog never widens.
+    #[test]
+    fn a_long_folder_in_a_list_is_drawn_from_home_and_cut_to_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let home = st.paths.home.clone();
+        let long = home.join("Games/Launchers/Epic Games Launcher copied from the old laptop/com.epicgames.eglv2");
+        st.config.scan.extra_epic_dirs = vec![long];
+        let mut d = SettingsDlg::new(super::super::settings::Tab::Library);
+        let pal = Pal::default();
+        let ctx = egui::Context::default();
+        let width = 420.0;
+        let mut drawn = vec![];
+        for _ in 0..2 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 300.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                paths_block(ui, &mut st, &mut d, PathTarget::EpicDirs, &pal);
+            });
+            fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            drawn.clear();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut drawn));
+        }
+        let (text, rect) = drawn.iter().find(|(t, _)| t.ends_with("eglv2")).expect("the folder is listed");
+        assert!(text.starts_with("~/…") && text.len() < 60, "{text}");
+        assert!(rect.right() <= width, "{rect:?}");
+    }
+}
