@@ -104,6 +104,34 @@ fn the_menus_first_entry_opens_epics_launcher() {
     assert_eq!(menus::play_entry(&g, false, Some(&epic), &lib), ("Play", true));
 }
 
+/// The details page of a game only Epic's own launcher had says where to install it, in the
+/// same words as the controller's page.
+#[test]
+fn the_details_page_says_to_install_it_in_epics_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut g = fake_game(1, "S'Morge", Source::Epic);
+    g.installed = false;
+    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3A370a?action=launch&silent=true".into()));
+    st.library = Library::new(vec![g]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let mut frame = |ui: &mut DesktopUi| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            ..Default::default()
+        };
+        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+    };
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    let shown: Vec<String> = frame(&mut ui).iter().map(|(_, g)| g.text().to_string()).collect();
+    assert!(shown.iter().any(|t| t == "Open in Epic"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == crate::store_app::EPIC_LAUNCHER_NOTE), "{shown:?}");
+}
+
 #[test]
 fn every_library_source_has_a_settings_row() {
     let listed = libraries::listed_sources();
