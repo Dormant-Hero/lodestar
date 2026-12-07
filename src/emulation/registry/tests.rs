@@ -1413,3 +1413,28 @@ fn a_file_the_user_chose_starts_until_it_is_gone() {
     rewarm_facts();
     assert_eq!(last(&g), d1.to_string_lossy());
 }
+
+/// The user's own m3u starts with an emulator that opens one; one that doesn't starts disc 1.
+#[test]
+fn an_m3u_starts_only_with_emulators_that_open_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("dc");
+    let m3u = dir.join("Shenmue (USA).m3u");
+    let mut files = vec![];
+    for d in 1..=2 {
+        let gdi = dir.join(format!("Shenmue (USA) (Disc {d}).gdi"));
+        let track = dir.join(format!("Shenmue (USA) (Disc {d}) (Track 01).bin"));
+        write_file(&gdi, format!("1\n1 0 4 2352 \"{}\" 0\n", track.file_name().unwrap().to_string_lossy()));
+        write_file(&track, b"x");
+        files.extend([gdi, track]);
+    }
+    write_file(&m3u, "Shenmue (USA) (Disc 1).gdi\nShenmue (USA) (Disc 2).gdi\n");
+    let e = EmuRef { platform: "sega_dreamcast".into(), rom: m3u.clone(), files: files.clone(), ..Default::default() };
+    let started = |emulator: Emulator| {
+        let reg = reg_of(vec![emulator]);
+        let (x, p) = choose(&reg, "sega_dreamcast", &m3u, None, None, None).unwrap();
+        argv(build_spec(&reg, &x, &p, &e)).1.last().cloned().unwrap()
+    };
+    assert_eq!(started(emu("flycast", "flycast", bin("/usr/bin/flycast"))), files[0].to_string_lossy());
+    assert_eq!(started(retroarch(&["flycast"])), m3u.to_string_lossy());
+}
