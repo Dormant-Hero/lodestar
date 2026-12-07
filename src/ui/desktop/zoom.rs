@@ -144,7 +144,8 @@ impl DesktopUi {
         let pal = self.pal;
         egui::Area::new(egui::Id::unique("ls_zoom_note"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0 - 52.0 * below as f32])
-            .order(egui::Order::Foreground)
+            // Above an open dialog too: the keys zoom while one is open.
+            .order(egui::Order::Tooltip)
             .interactable(false)
             .show(ctx, |ui| {
                 toast_frame(ui, &pal).show(ui, |ui| ui.label(egui::RichText::new(text).color(pal.text)));
