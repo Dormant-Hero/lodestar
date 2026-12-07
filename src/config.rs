@@ -846,11 +846,13 @@ impl Config {
                     log::warn!("config {}: {e}; using defaults", path.display());
                     return Config::default();
                 }
-                // A first start: nothing from before to keep (see `emulator_dirs_checked`), and
-                // the welcome step to show.
+                // A first start: nothing from before to keep (see `emulator_dirs_checked`), the
+                // welcome step to show, and the menu button opening controller mode from the
+                // desktop (settings from before keep theirs, see `guide_opens_controller_mode`).
                 let mut c = Config::default();
                 c.emulation.emulator_dirs_checked = true;
                 c.welcome_pending = true;
+                c.controller.guide_opens_controller_mode = true;
                 return c;
             }
         };
@@ -1495,10 +1497,36 @@ gs_sharpness = 5
         let mut first = Config::default();
         first.emulation.emulator_dirs_checked = true;
         first.welcome_pending = true;
+        first.controller.guide_opens_controller_mode = true;
         assert_eq!(Config::load_file(&dir.path().join("nope.toml")), first);
         // Configs from before don't have the flags: they get the one-time check, never the step.
         let old = Config::parse_lenient("[emulation]\nauto_emulators = false\n").0;
         assert!(!old.emulation.emulator_dirs_checked && !old.welcome_pending);
+    }
+
+    /// A new install's menu button opens controller mode from the desktop; settings from before
+    /// keep what they had, whether the line is there or not.
+    #[test]
+    fn only_a_new_install_switches_to_controller_mode_with_the_menu_button() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let fresh = Config::load_file(&path);
+        assert!(fresh.controller.guide_opens_controller_mode, "a new install");
+        fresh.save(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("guide_opens_controller_mode = true"));
+        assert!(Config::load_file(&path).controller.guide_opens_controller_mode, "saved, and kept");
+        // Settings as an earlier version wrote them, with and without the line.
+        let old = "start_mode = \"desktop\"\nui_scale = 1.0\n\n[controller]\ntheme = \"Shelf\"\nfullscreen = true\n\
+                   swap_ab = false\nallow_quit = true\n";
+        for (line, on) in [
+            ("", false),
+            ("guide_opens_controller_mode = false\n", false),
+            ("guide_opens_controller_mode = true\n", true),
+        ] {
+            std::fs::write(&path, format!("{old}{line}")).unwrap();
+            assert_eq!(Config::load_file(&path).controller.guide_opens_controller_mode, on, "{line:?}");
+        }
+        assert!(!Config::default().controller.guide_opens_controller_mode, "a missing line reads as off");
     }
 
     #[test]
