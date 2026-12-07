@@ -1379,3 +1379,36 @@ fn labels_of_remembered_folders_are_known_without_a_scan() {
     assert!(reg.emulators.is_empty(), "nothing looked for on this machine");
     assert_eq!(root_label(&folder).as_deref(), Some(label));
 }
+
+#[test]
+fn a_file_the_user_chose_starts_until_it_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gc");
+    let (d1, d2) = (dir.join("Game (USA) (Disc 1).iso"), dir.join("Game (USA) (Disc 2).iso"));
+    write_file(&d1, b"disc one");
+    write_file(&d2, b"disc two");
+    let reg = reg_of(vec![emu("dolphin", "dolphin", bin("/usr/bin/dolphin-emu"))]);
+    let mut g = Game::blank("Game");
+    g.install_dir = Some(dir.clone());
+    g.emu = Some(EmuRef {
+        platform: "nintendo_gamecube".into(),
+        rom: d1.clone(),
+        files: vec![d2.clone()],
+        ..Default::default()
+    });
+    let e = g.emu.clone().unwrap();
+    let last = |g: &Game| argv(spec_with(&reg, g, &e, None)).1.last().cloned().unwrap();
+    assert_eq!(last(&g), d1.to_string_lossy());
+    // Stored inside the game's folder as {InstallDir}/…, like the ROM list.
+    g.edits.start_file = Some(crate::emulation::roms::stored(&d2, g.install_dir.as_deref()));
+    assert_eq!(g.edits.start_file.as_deref(), Some("{InstallDir}/Game (USA) (Disc 2).iso"));
+    assert_eq!(last(&g), d2.to_string_lossy());
+    // A file that isn't one of the game's is never started.
+    g.edits.start_file = Some("/elsewhere/Other.iso".into());
+    assert_eq!(last(&g), d1.to_string_lossy());
+    // The chosen file is gone: Lodestar picks again.
+    g.edits.start_file = Some(d2.to_string_lossy().into_owned());
+    std::fs::remove_file(&d2).unwrap();
+    rewarm_facts();
+    assert_eq!(last(&g), d1.to_string_lossy());
+}

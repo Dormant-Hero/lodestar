@@ -33,6 +33,8 @@ pub(crate) struct EmuEdit {
     pub version: String,
     /// The game's ROM list (the scanned ROM has an empty path); the first is the default.
     pub roms: Vec<crate::model::GameRom>,
+    /// The file Play starts, chosen by the user (`UserEdits::start_file`); None = automatic.
+    pub start_file: Option<String>,
 }
 
 impl EmuEdit {
@@ -46,6 +48,7 @@ impl EmuEdit {
             args: g.edits.emulator_args.clone(),
             version: g.edits.emulator_version.clone().unwrap_or_default(),
             roms: crate::emulation::roms::effective(g),
+            start_file: g.edits.start_file.clone(),
         }
     }
 
@@ -60,6 +63,7 @@ impl EmuEdit {
         e.emulator_args = self.args.trim().to_string();
         e.emulator_version = Some(self.version.trim().to_string()).filter(|v| !v.is_empty());
         e.roms = crate::emulation::roms::to_store(&self.roms);
+        e.start_file = self.start_file.clone();
     }
 }
 
@@ -295,6 +299,11 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
                 });
             });
         }
+        if scanned && files.len() > 1 {
+            let lab = if several { "" } else { label };
+            scanned_files(ui, &mut e.start_file, g, emu, &files, lab, &size_of, &home, several, pal);
+            continue;
+        }
         for (j, f) in files.iter().enumerate() {
             let lab = if several || j > 0 { "" } else { label };
             field(ui, lab, pal, |ui| {
@@ -360,6 +369,127 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
                 pal,
             );
         });
+    }
+}
+
+/// The scanned ROM's files, one row each: what each is (Disc 2, DLC, Update), which one Play
+/// starts, and "Start this file" on the row under the pointer (saved per game, with a way back
+/// to Automatic). Updates and DLC come last, folded into one row when there are many.
+#[allow(clippy::too_many_arguments)]
+fn scanned_files(
+    ui: &mut Ui,
+    start: &mut Option<String>,
+    g: &Game,
+    emu: &EmuRef,
+    files: &[PathBuf],
+    label: &str,
+    size_of: &dyn Fn(&PathBuf) -> Option<OnDisk>,
+    home: &std::path::Path,
+    several: bool,
+    pal: &Pal,
+) {
+    use crate::emulation::roms::{self, FileRole};
+    let mut pending = g.clone();
+    pending.edits.start_file = start.clone();
+    let starts = crate::emulation::registry::play_file_now(&pending);
+    let chosen = roms::start_file(&pending, emu);
+    let roles: Vec<Option<FileRole>> = files.iter().map(|f| roms::file_role(emu, f)).collect();
+    let addon = |r: &Option<FileRole>| matches!(r, Some(FileRole::Dlc | FileRole::Update));
+    let (extras, main): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| addon(&roles[i]));
+    let fold_id = egui::Id::NULL.with(("ls_emu_addons_open", g.id));
+    let open = ui.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(extras.len() <= 4);
+    let mut shown_discs: Vec<u32> = vec![];
+    let mut first = true;
+    let mut row = |ui: &mut Ui, i: usize, start: &mut Option<String>| {
+        let f = &files[i];
+        let tag = match roles[i] {
+            Some(FileRole::Disc(n)) if shown_discs.contains(&n) => None,
+            Some(FileRole::Disc(n)) => {
+                shown_discs.push(n);
+                Some(FileRole::Disc(n).label())
+            }
+            Some(r) => Some(r.label()),
+            None => None,
+        };
+        let lab = if std::mem::take(&mut first) { label } else { "" };
+        let hover_id = egui::Id::NULL.with(("ls_emu_file_row", g.id, i));
+        let hovered = ui.data(|d| d.get_temp::<bool>(hover_id)).unwrap_or(false);
+        let resp = ui.horizontal(|ui| {
+            field(ui, lab, pal, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let is_start = starts.as_ref() == Some(f);
+                    if is_start && chosen.is_some() {
+                        if ui
+                            .small_button("Automatic")
+                            .on_hover_text("Let Lodestar pick the file Play starts again")
+                            .clicked()
+                        {
+                            *start = None;
+                        }
+                        ui.label(RichText::new("Starts (your choice)").size(11.5).color(pal.accent));
+                    } else if is_start {
+                        ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
+                            .on_hover_text("Play starts this file");
+                    } else if hovered && !addon(&roles[i]) && ui.small_button("Start this file").clicked() {
+                        *start = Some(roms::stored(f, g.install_dir.as_deref()));
+                    }
+                    match size_of(f) {
+                        Some(OnDisk::Bytes(b)) => {
+                            ui.label(RichText::new(catalog::size_text(b)).size(12.0).color(pal.dim));
+                        }
+                        Some(OnDisk::Missing) => {
+                            ui.label(RichText::new("not found").size(12.0).color(pal.danger));
+                        }
+                        _ => {}
+                    }
+                    if let Some(t) = &tag {
+                        ui.label(RichText::new(t).size(11.5).color(pal.dim));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let missing = size_of(f) == Some(OnDisk::Missing);
+                        let color = if missing {
+                            pal.danger
+                        } else if several {
+                            pal.dim
+                        } else {
+                            pal.text
+                        };
+                        let name = super::add::short_path(f, home, 60);
+                        let shown = if several { format!("   {name}") } else { name };
+                        ui.add(egui::Label::new(RichText::new(shown).monospace().size(12.5).color(color)).truncate())
+                            .on_hover_text(f.display().to_string());
+                    });
+                });
+            });
+        });
+        let now = ui.rect_contains_pointer(resp.response.rect);
+        if now != hovered {
+            ui.data_mut(|d| d.insert_temp(hover_id, now));
+        }
+    };
+    for &i in &main {
+        row(ui, i, start);
+    }
+    if extras.is_empty() {
+        return;
+    }
+    let count = |r: FileRole| extras.iter().filter(|&&i| roles[i] == Some(r)).count();
+    let what: Vec<String> = [(count(FileRole::Dlc), "DLC", "DLC"), (count(FileRole::Update), "update", "updates")]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+    field(ui, "", pal, |ui| {
+        ui.label(RichText::new(what.join(" and ")).size(12.0).color(pal.dim))
+            .on_hover_text("Play never starts these: the emulator uses them with the game");
+        if ui.small_button(if open { "Hide" } else { "Show" }).clicked() {
+            ui.data_mut(|d| d.insert_temp(fold_id, !open));
+        }
+    });
+    if open {
+        for &i in &extras {
+            row(ui, i, start);
+        }
     }
 }
 

@@ -595,6 +595,11 @@ pub struct UserEdits {
     /// "Choose what to play" → "Always use this": Play starts this one without asking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_default: Option<PlayChoice>,
+    /// Emulated games: the one of the scanned ROM's files Play starts, chosen by the user (Edit →
+    /// Installation → "Start this file"), stored like a ROM path. None, or a file that isn't one
+    /// of the game's any more: Lodestar picks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_file: Option<String>,
     /// The RetroAchievements game id the user set (Edit → Installation); shows as
     /// `Metadata::ra_game_id` and wins over the automatic match. Kept here so rescans never
     /// touch it.

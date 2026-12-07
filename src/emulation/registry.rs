@@ -408,6 +408,11 @@ fn is_dir(p: &Path) -> bool {
     d
 }
 
+/// Is this file or folder there (cached like the other disk facts)?
+pub fn on_disk(p: &Path) -> bool {
+    is_dir(p) || file_size(p) > 0
+}
+
 fn size_on_disk(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
@@ -1415,12 +1420,21 @@ pub fn build_spec(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef)
 /// A game's command from a given registry (`fullscreen` None = the switches / setting).
 /// `e` is the scanned ROM; the game's default ROM (the first of its ROM list) is started.
 pub fn spec_with(reg: &Registry, game: &Game, e: &EmuRef, fullscreen: Option<bool>) -> Option<LaunchSpec> {
-    let e = &super::roms::default_ref(game, e);
+    let e = &super::roms::with_start_file(game, super::roms::default_ref(game, e));
     let (emu, prof) = choose_for(reg, Some(game), e)?;
     if unplayable_for(reg, Some(&emu), e).is_some() {
         return None;
     }
     build(reg, &emu, &prof, e, &BuildOpts { fullscreen, game: Some(game), action: None }).ok()
+}
+
+/// The file Play starts for the game's scanned ROM with the published registry (None: no
+/// emulator for it yet). Edit → Installation marks it in the ROM files list.
+pub fn play_file_now(game: &Game) -> Option<PathBuf> {
+    let reg = current()?;
+    let e = super::roms::with_start_file(game, game.emu.clone()?);
+    let (_, prof) = choose_for(&reg, Some(game), &e)?;
+    Some(launch_file(&prof, &e))
 }
 
 /// The emulator + profile an emulator action starts: its own choice, else the game's.
@@ -1468,7 +1482,7 @@ pub fn action_spec(
     fullscreen: Option<bool>,
 ) -> Result<LaunchSpec, String> {
     let base = game.emu.as_ref().ok_or("this isn't an emulated game")?;
-    let e = &super::roms::rom_ref(game, base, a.rom.as_deref())?;
+    let e = &super::roms::with_start_file(game, super::roms::rom_ref(game, base, a.rom.as_deref())?);
     let a = if a.kind == crate::model::ActionKind::Emulator { a.clone() } else { program_as_emulator(e, a)? };
     let choice = action_choice(reg, game, &a);
     if let Some(why) = unplayable_for(reg, choice.as_ref().ok().map(|(x, _)| x), e) {

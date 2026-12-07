@@ -156,6 +156,62 @@ pub fn rom_ref(g: &Game, base: &EmuRef, key: Option<&str>) -> Result<EmuRef, Str
     })
 }
 
+/// What one of a game's files is, for the ROM files list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileRole {
+    Disc(u32),
+    Update,
+    Dlc,
+}
+
+impl FileRole {
+    pub fn label(self) -> String {
+        match self {
+            FileRole::Disc(n) => format!("Disc {n}"),
+            FileRole::Update => "Update".into(),
+            FileRole::Dlc => "DLC".into(),
+        }
+    }
+}
+
+/// What `path` is among `e`'s files: an update or DLC (as the scan found, else by its name), a
+/// numbered disc, or nothing to say.
+pub fn file_role(e: &EmuRef, path: &Path) -> Option<FileRole> {
+    use crate::scan::emulation::{Role, names};
+    let p = path.to_path_buf();
+    if e.updates.contains(&p) {
+        return Some(FileRole::Update);
+    }
+    if e.dlc.contains(&p) {
+        return Some(FileRole::Dlc);
+    }
+    let name = path.file_name()?.to_string_lossy();
+    if p != e.rom {
+        match names::addon_by_name(&e.platform, &name) {
+            Some(Role::Update) => return Some(FileRole::Update),
+            Some(Role::Dlc) => return Some(FileRole::Dlc),
+            None => {}
+        }
+    }
+    names::disc(names::stem(&name)).map(FileRole::Disc)
+}
+
+/// The file the user chose to start (Edit → Installation → "Start this file") when it is one
+/// of `e`'s files and still there.
+pub fn start_file(g: &Game, e: &EmuRef) -> Option<PathBuf> {
+    let p = expand(g.edits.start_file.as_deref()?, g.install_dir.as_deref());
+    let ours = p == e.rom || e.files.contains(&p);
+    (ours && super::registry::on_disk(&p)).then_some(p)
+}
+
+/// `e` started from the file the user chose ([`start_file`]), else `e` as it is.
+pub fn with_start_file(g: &Game, e: EmuRef) -> EmuRef {
+    match start_file(g, &e) {
+        Some(rom) => EmuRef { rom, files: vec![], updates: vec![], dlc: vec![], ..e },
+        None => e,
+    }
+}
+
 /// The default ROM's `EmuRef` (`base` when the list doesn't say otherwise).
 pub fn default_ref(g: &Game, base: &EmuRef) -> EmuRef {
     rom_ref(g, base, None).unwrap_or_else(|_| base.clone())
