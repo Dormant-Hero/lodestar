@@ -8,6 +8,8 @@ use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, Vec2, pos2, vec2};
 use std::sync::Arc;
 
+pub use crate::ui::widgets::star;
+
 /// Which part of a picture `Fit::Cover` shows (a game's background placement, see
 /// model_crop.rs); bindings supply it (`Binder::image_crop`).
 pub type Crop = crate::model::BackgroundPlacement;
@@ -330,21 +332,6 @@ pub fn paint_blurred(
         let a = 1.0 / (i as f32 + 1.0);
         paint_image_aligned(&painter, grown.translate(*off), tex, fit, fade(tint, a), 0.0, 0.0, vec2(0.5, 0.5), crop);
     }
-}
-
-/// Five-pointed star centred at `c` (fan from the centre: the star is star-shaped around it).
-pub fn star(painter: &Painter, c: Pos2, r: f32, color: Color32) {
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(c, color);
-    for i in 0..10 {
-        let a = (-90.0 + 36.0 * i as f32).to_radians();
-        let rr = if i % 2 == 0 { r } else { r * 0.45 };
-        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * rr, color);
-    }
-    for i in 0..10u32 {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % 10);
-    }
-    painter.add(mesh);
 }
 
 /// Filled gamepad silhouette centred at `c`, `w` wide (about 0.66 w tall). The d-pad and the
