@@ -144,13 +144,16 @@ impl Rig {
     fn pass_with(&mut self, raw: RawInput, draw: impl FnOnce(&mut DesktopUi, &mut egui::Ui)) {
         let (ui, st) = (&mut self.ui, &mut self.st);
         let mut draw = Some(draw);
-        let _ = self.ctx.run_ui(raw, |eui| {
-            ui.pad_pass(eui.ctx(), st);
-            if let Some(d) = draw.take() {
-                d(ui, eui);
-            }
-            ui.pad_end(eui.ctx());
-        });
+        self.ctx
+            .run_ui(raw, |eui| {
+                ui.pad_pass(eui.ctx(), st);
+                if let Some(d) = draw.take() {
+                    d(ui, eui);
+                }
+                ui.pad_end(eui.ctx());
+            })
+            .textures_delta
+            .clear();
     }
 
     fn pass(&mut self, draw: impl FnOnce(&mut DesktopUi, &mut egui::Ui)) {

@@ -650,7 +650,7 @@ mod tests {
             let mut input = egui::RawInput { viewport_id: id, ..Default::default() };
             input.viewports.insert(id, Default::default());
             let mut draw = viewport.viewport_ui_cb;
-            let _ = ctx.run_ui(input, |ui| draw(ui));
+            ctx.run_ui(input, |ui| draw(ui)).textures_delta.clear();
         });
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
@@ -660,12 +660,14 @@ mod tests {
         let mut ui = DesktopUi::new();
         let mut pass = |st: &mut AppState, show: bool| {
             let mut drawn = None;
-            let _ = ctx.run_ui(egui::RawInput::default(), |root| {
+            ctx.run_ui(egui::RawInput::default(), |root| {
                 if show {
                     st.on_tray_event(crate::tray::TrayEvent::Show);
                 }
                 drawn = ui.host(root.ctx(), st, Win::Settings, |_, _, _| ());
-            });
+            })
+            .textures_delta
+            .clear();
             drawn
         };
         // Settings open while hidden in the tray: not drawn, and kept.

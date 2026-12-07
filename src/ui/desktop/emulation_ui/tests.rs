@@ -752,7 +752,7 @@ fn import_keeps_the_folders_own_patterns_unless_they_hide_a_ticked_game() {
 fn frame(st: &mut AppState, mut f: impl FnMut(&mut Ui, &mut AppState)) {
     let ctx = st.ctx().clone();
     for _ in 0..3 {
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| f(ui, st));
+        ctx.run_ui(egui::RawInput::default(), |ui| f(ui, st)).textures_delta.clear();
     }
 }
 

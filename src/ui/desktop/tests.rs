@@ -122,7 +122,9 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
             ..Default::default()
         };
-        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        texts(&out.shapes)
     };
     for _ in 0..3 {
         frame(&mut ui);
@@ -1071,7 +1073,7 @@ fn a_sidebar_pick_starts_at_the_top_when_the_chip_bar_comes_or_goes() {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+            ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
         }
     };
     for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
@@ -1306,7 +1308,9 @@ fn a_long_collection_name_is_shortened_in_the_status_bar() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 373.0))),
             ..Default::default()
         };
-        ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        out.shapes
     };
     for _ in 0..3 {
         frame(&mut ui);
@@ -1340,7 +1344,9 @@ fn an_empty_collection_offers_all_games() {
             events,
             ..Default::default()
         };
-        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        texts(&out.shapes)
     };
     for _ in 0..3 {
         frame(&mut ui, vec![]);
@@ -1382,7 +1388,9 @@ fn group_and_show_move_into_the_more_menu_on_a_short_bar() {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0))),
                 ..Default::default()
             };
-            shown = texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes);
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shown = texts(&out.shapes);
         }
         shown.into_iter().map(|(_, g)| g.text().to_owned()).collect::<Vec<_>>()
     };
@@ -1407,7 +1415,7 @@ fn esc_in_the_search_box_clears_it() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
     };
     let key =
         |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
@@ -1442,7 +1450,7 @@ fn the_search_popup_closes_on_enter() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
     };
     // Popups are areas in the foreground.
     let popups =

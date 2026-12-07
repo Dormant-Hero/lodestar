@@ -677,9 +677,10 @@ fn look_fields_render() {
     let mut shapes = vec![];
     for _ in 0..3 {
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             r.draw(ui, screen, &theme, &p, &fonts, &mut images, &scene);
         });
+        out.textures_delta.clear();
         shapes = out.shapes;
     }
     let meshes: Vec<&egui::epaint::Mesh> = shapes
@@ -746,9 +747,10 @@ fn gradient_meshes_are_reused_between_frames() {
     let mut ptrs: Vec<Vec<usize>> = vec![];
     for _ in 0..2 {
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             r.draw(ui, screen, &theme, &p, &fonts, &mut images, &scene);
         });
+        out.textures_delta.clear();
         ptrs.push(
             out.shapes
                 .iter()
@@ -809,9 +811,10 @@ size = [0.2, 0.1]
     };
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0));
     let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-    let out = ctx.run_ui(input, |ui| {
+    let mut out = ctx.run_ui(input, |ui| {
         r.draw(ui, screen, &theme, &p, &fonts, &mut images, &scene);
     });
+    out.textures_delta.clear();
     let fills: Vec<Color32> = out
         .shapes
         .iter()

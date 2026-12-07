@@ -921,7 +921,7 @@ mod tests {
         let id = ui.details.as_ref().unwrap().game;
         st.set_hidden(id, true);
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui_| {
+        ctx.run_ui(Default::default(), |ui_| {
             let look = Look::new(&st, ui_.max_rect());
             let pass = ScreenPass {
                 screen: ui_.max_rect(),
@@ -932,7 +932,9 @@ mod tests {
                 dt: 0.016,
             };
             let _ = ui.draw_details(ui_, &mut st, &look, &pass);
-        });
+        })
+        .textures_delta
+        .clear();
         assert_eq!(ui.screen, Screen::Home);
     }
 

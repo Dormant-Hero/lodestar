@@ -89,7 +89,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
     for events in frames {
         let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
         let (mut bind, mut pick) = (None, None);
-        let painted = ctx.run_ui(input, |ui| {
+        let mut painted = ctx.run_ui(input, |ui| {
             ui.set_width(346.0);
             let mut p = Panel {
                 pal: &pal,
@@ -123,6 +123,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
             row::element(ui, &mut p, kind, place, &shown, &defaults);
             out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
         });
+        painted.textures_delta.clear();
         texts = painted
             .shapes
             .iter()
@@ -378,7 +379,7 @@ fn a_click_on_a_control_asks_for_its_change() {
         let events = if events.is_empty() { events } else { click(at) };
         let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
         let (mut bind, mut pick) = (None, None);
-        let _ = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
@@ -411,7 +412,9 @@ fn a_click_on_a_control_asks_for_its_change() {
             let r = ui.horizontal(|ui| control(ui, &mut p, &row, "shrink", Some(&Value::Boolean(false)))).response;
             at = r.rect.left_center() + vec2(8.0, 0.0);
             edits = p.edits;
-        });
+        })
+        .textures_delta
+        .clear();
     }
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!((edits[0].key.as_str(), &edits[0].value), ("shrink", &Some(Value::Boolean(true))), "a tick box");
@@ -496,7 +499,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
     for gutter_unlinks in [false, true] {
         let ctx = egui::Context::default();
         let (mut bind, mut pick) = (None, None);
-        let painted = ctx.run_ui(RawInput { screen_rect: Some(SCREEN), ..Default::default() }, |ui| {
+        let mut painted = ctx.run_ui(RawInput { screen_rect: Some(SCREEN), ..Default::default() }, |ui| {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
@@ -528,6 +531,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
             };
             ui.horizontal(|ui| control(ui, &mut p, &row, "color", Some(&linked)));
         });
+        painted.textures_delta.clear();
         let chains = painted
             .shapes
             .iter()

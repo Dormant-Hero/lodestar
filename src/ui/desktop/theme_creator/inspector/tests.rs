@@ -47,7 +47,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
         let kind = KINDS.iter().find(|k| k.key == "text").expect("a text");
         let shown_table = text.to_table().expect("a table");
         let (mut bind, mut pick) = (None, None);
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             let parent = if top { Parent::Screen } else { Parent::Stack };
             let place = Place { parent, desktop: false, base: true };
             let mut p = Panel {
@@ -80,7 +80,9 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 gutter_unlinks: false,
             };
             row::element(ui, &mut p, kind, place, &shown_table, &shown_table);
-        });
+        })
+        .textures_delta
+        .clear();
         ctx.read_response(field).is_some()
     };
     assert!(shown(true), "the bindings test hook finds the text's field");
@@ -135,7 +137,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
             ..Default::default()
         };
         let (mut bind, mut pick) = (None, None);
-        let _ = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
@@ -170,7 +172,9 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 at = r.rect.center();
             }
             edits.extend(p.edits);
-        });
+        })
+        .textures_delta
+        .clear();
         if step == 3 {
             words = format!("{:?}", ctx.any_popup_open());
         }
@@ -268,7 +272,8 @@ impl Frames {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
         let (st, pal) = (&mut self.st, &self.pal);
-        let out = self.ctx.run_ui(input, |ui| show(ui, st, d, pal, 300.0));
+        let mut out = self.ctx.run_ui(input, |ui| show(ui, st, d, pal, 300.0));
+        out.textures_delta.clear();
         out.shapes
             .iter()
             .filter_map(|c| match &c.shape {
@@ -621,9 +626,11 @@ fn a_wheel_turn_over_the_settings_scrolls_them_all_at_once() {
     let turn = |at: egui::Pos2| {
         let events = wheel_turn(at, -200.0);
         let mut out = (None, egui::Vec2::ONE);
-        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+        ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             out = (wheel(ui.ctx(), panel), ui.input(|i| i.smooth_scroll_delta));
-        });
+        })
+        .textures_delta
+        .clear();
         out
     };
     assert_eq!(turn(egui::pos2(200.0, 300.0)), (Some(-200.0), egui::Vec2::ZERO), "all of it, in this frame");
