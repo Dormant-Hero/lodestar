@@ -305,15 +305,16 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
     {
         p.title_id = Some(id);
     }
+    if matches!(ext.as_str(), "3ds" | "cci" | "cia")
+        && let Some(id) = p.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok())
+    {
+        p.role = names::three_ds_role(id);
+    }
     if matches!(ext.as_str(), "nsp" | "nsz" | "xci" | "xcz")
         && let Some(id) = &p.title_id
         && let Ok(v) = u64::from_str_radix(id, 16)
     {
-        p.role = match v & 0xFFF {
-            0 => None,
-            0x800 => Some(Role::Update),
-            _ => Some(Role::Dlc),
-        };
+        p.role = names::switch_role(v);
     }
     // A PS Vita archive is known by its title id; its CRC matches no database.
     let vita_app = vita_archive_ext(&ext) && p.serial.is_some();

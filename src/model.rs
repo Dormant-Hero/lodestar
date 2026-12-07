@@ -665,6 +665,12 @@ pub struct EmuRef {
     /// the game with its update merged in, which Vita3K installs only over the game itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// The updates among `files`: listed with the game, never started by themselves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<PathBuf>,
+    /// The DLC among `files`, likewise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dlc: Vec<PathBuf>,
 }
 
 /// Descriptive metadata (from scanners or online lookup).

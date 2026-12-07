@@ -150,6 +150,8 @@ pub fn rom_ref(g: &Game, base: &EmuRef, key: Option<&str>) -> Result<EmuRef, Str
         dat_name: None,
         region: None,
         category: None,
+        updates: vec![],
+        dlc: vec![],
         ..base.clone()
     })
 }

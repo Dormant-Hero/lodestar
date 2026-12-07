@@ -435,18 +435,57 @@ pub fn switch_title_id(name: &str) -> Option<String> {
         .map(|t| t.to_ascii_uppercase())
 }
 
-/// An update / DLC by its name: `(Update)`, `[UPD]`, `(Patch)` / `(DLC)`, `[DLC]`.
+/// An update / DLC by its name: `(Update)`, `[UPD]`, `(Patch)`, `[Update v1.2]` / `(DLC)`,
+/// `[DLC]`, `[DLC Challenger Pack 2]`.
 pub fn addon_tag(name: &str) -> Option<super::Role> {
     for t in split_tags(name).1 {
         let l = t.to_ascii_lowercase();
-        if ["update", "upd", "patch"].contains(&l.as_str()) || l.starts_with("update ") {
+        let word = l.split_whitespace().next().unwrap_or("");
+        if ["update", "upd", "patch"].contains(&word) {
             return Some(super::Role::Update);
         }
-        if ["dlc", "add-on", "addon"].contains(&l.as_str()) {
+        if ["dlc", "add-on", "addon"].contains(&word) {
             return Some(super::Role::Dlc);
         }
     }
     None
+}
+
+/// What a Switch title id is: the game itself (its last 13 bits clear: "…E000"), its update
+/// (the game's id + 0x800: "…E800") or DLC (the game's id + 0x1000 + the DLC's number: "…F045").
+pub fn switch_role(id: u64) -> Option<super::Role> {
+    match id & 0x1FFF {
+        0 => None,
+        0x800 => Some(super::Role::Update),
+        _ => Some(super::Role::Dlc),
+    }
+}
+
+/// The Switch game a title id belongs to (its own id for the game).
+pub fn switch_base(id: u64) -> u64 {
+    id & !0x1FFF
+}
+
+/// What a 3DS title id is, by its high half: 0004000E an update, 0004008C DLC.
+pub fn three_ds_role(id: u64) -> Option<super::Role> {
+    match (id >> 32) as u32 {
+        0x0004_000E => Some(super::Role::Update),
+        0x0004_008C => Some(super::Role::Dlc),
+        _ => None,
+    }
+}
+
+/// An update or DLC by its file name alone: its tags, or a Switch / 3DS title id in it.
+pub fn addon_by_name(platform: &str, file_name: &str) -> Option<super::Role> {
+    let stem = stem(file_name);
+    addon_tag(stem).or_else(|| {
+        let id = u64::from_str_radix(&switch_title_id(stem)?, 16).ok()?;
+        match platform {
+            "nintendo_switch" => switch_role(id),
+            "nintendo_3ds" => three_ds_role(id),
+            _ => None,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -517,6 +556,9 @@ mod tests {
             Some(super::super::Role::Update)
         );
         assert_eq!(addon_tag("X (USA) (DLC)"), Some(super::super::Role::Dlc));
+        assert_eq!(addon_tag("Smash [DLC Challenger Pack 2] [01006A800016F003]"), Some(super::super::Role::Dlc));
+        assert_eq!(addon_tag("Game [Update v1.0.2]"), Some(super::super::Role::Update));
+        assert_eq!(addon_tag("Update Hero (USA)"), None);
         assert!(status_penalty("Game (USA) (Beta)") >= 20);
         assert_eq!(status_penalty("Game (USA)"), 0);
         assert!(region_rank("A (USA)") < region_rank("A (Japan)"));

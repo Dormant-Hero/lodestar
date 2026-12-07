@@ -504,6 +504,7 @@ fn downloaded_games_become_the_emulated_game() {
             dat_name: None,
             region: None,
             category: None,
+            ..Default::default()
         });
         g
     };

@@ -195,6 +195,8 @@ struct FsFacts {
     tracks: Option<Vec<PathBuf>>,
     /// Wii U game folders: what keeps Cemu from opening it (Some(None) = nothing).
     wiiu: Option<Option<String>>,
+    /// A file's size (0: not there).
+    size: Option<u64>,
 }
 
 static FS: Mutex<Option<HashMap<PathBuf, FsFacts>>> = Mutex::new(None);
@@ -227,6 +229,9 @@ fn rewarm_facts() {
         }
         if f.wiiu.is_some() {
             n.wiiu = Some(wiiu_problem_uncached(&p));
+        }
+        if f.size.is_some() {
+            n.size = Some(size_on_disk(&p));
         }
         fresh.insert(p, n);
     }
@@ -401,6 +406,19 @@ fn is_dir(p: &Path) -> bool {
     let d = p.is_dir();
     with_facts(p, |f| f.is_dir = Some(d));
     d
+}
+
+fn size_on_disk(p: &Path) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+fn file_size(p: &Path) -> u64 {
+    if let Some(s) = with_facts(p, |f| f.size) {
+        return s;
+    }
+    let s = size_on_disk(p);
+    with_facts(p, |f| f.size = Some(s));
+    s
 }
 
 fn ext_of(p: &Path) -> String {
@@ -884,13 +902,13 @@ pub fn choose_for(reg: &Registry, game: Option<&Game>, e: &EmuRef) -> Option<(Em
 // ---------------------------------------------------------------------------------------------
 
 /// The file an emulator is started with: folder games → the profile's file inside the folder;
-/// multi-file games → the first of `rom` + `files` (+ the tracks of a cue sheet) whose type the
-/// profile opens, in the profile's extension order.
+/// multi-file games → the first of the files Play may start ([`startable`]) (+ the tracks of a
+/// cue sheet) whose type the profile opens, in the profile's extension order.
 pub fn launch_file(profile: &Profile, e: &EmuRef) -> PathBuf {
     if (!profile.folder_launch.is_empty() || platform_has_folder_games(&e.platform)) && is_dir(&e.rom) {
         return folder_launch_file(&e.rom, &profile.folder_launch).unwrap_or_else(|| e.rom.clone());
     }
-    let mut cands: Vec<&PathBuf> = std::iter::once(&e.rom).chain(e.files.iter()).collect();
+    let mut cands = startable(e);
     let pick = |c: &[&PathBuf]| -> Option<PathBuf> {
         profile.extensions.iter().find_map(|x| c.iter().find(|p| ext_of(p) == *x).map(|p| (*p).clone()))
     };
@@ -906,6 +924,33 @@ pub fn launch_file(profile: &Profile, e: &EmuRef) -> PathBuf {
         }
     }
     e.rom.clone()
+}
+
+/// The files of a game Play may start: its ROM (the scan's pick) and its other files, without
+/// its updates and DLC (as the scan found them, else by their names: an older scan didn't keep
+/// them apart). A Switch game left with several files starts its own title id ("…000"), else
+/// its largest file.
+fn startable(e: &EmuRef) -> Vec<&PathBuf> {
+    use crate::scan::emulation::names;
+    let addon = |p: &PathBuf| {
+        e.updates.contains(p)
+            || e.dlc.contains(p)
+            || p.file_name().is_some_and(|n| names::addon_by_name(&e.platform, &n.to_string_lossy()).is_some())
+    };
+    let mut out: Vec<&PathBuf> = std::iter::once(&e.rom).chain(e.files.iter().filter(|p| !addon(p))).collect();
+    if e.platform == "nintendo_switch" && out.len() > 1 {
+        let own_id = |p: &PathBuf| {
+            p.file_name()
+                .and_then(|n| names::switch_title_id(names::stem(&n.to_string_lossy())))
+                .is_some_and(|id| u64::from_str_radix(&id, 16).is_ok_and(|v| names::switch_role(v).is_none()))
+        };
+        let pick = match out.iter().position(|p| own_id(p)) {
+            Some(i) => i,
+            None => (0..out.len()).max_by_key(|&i| (file_size(out[i]), std::cmp::Reverse(i))).unwrap_or(0),
+        };
+        out = vec![out[pick]];
+    }
+    out
 }
 
 /// The folder a Flatpak must be allowed to see for this game: the ROM folder root it is in,

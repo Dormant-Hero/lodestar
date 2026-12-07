@@ -278,10 +278,7 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
             }
             let gid = g.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
             match (a.platform.id, id, gid) {
-                ("nintendo_switch", Some(a), Some(g)) => {
-                    let base = if a & 0xFFF == 0x800 { a & !0xFFF } else { a.wrapping_sub(0x1000) & !0xFFF };
-                    base == g
-                }
+                ("nintendo_switch", Some(a), Some(g)) => names::switch_base(a) == g,
                 ("nintendo_wiiu", Some(a), Some(g)) => a as u32 == g as u32,
                 _ => match (&a.probe.serial, &g.probe.serial) {
                     (Some(x), Some(y))
@@ -297,6 +294,9 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
             // An older scan may have listed the add-on as a game of its own (a PS Vita update or
             // DLC archive, before its param.sfo was read): that entry hands over to its game.
             Some(g) => {
+                let role = a.role.unwrap_or(Role::Dlc);
+                g.addons.extend(std::iter::once(&a.rom).chain(&a.files).map(|f| (f.clone(), role)));
+                g.addons.extend(a.addons);
                 g.files.push(a.rom.clone());
                 g.files.extend(a.files);
                 g.copies.push((a.root, a.rom));
@@ -589,6 +589,8 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
         dat_name: ident.dat_name.clone(),
         region: region.clone(),
         category: c.probe.category.clone(),
+        updates: c.addons.iter().filter(|(_, r)| *r == Role::Update).map(|(p, _)| p.clone()).collect(),
+        dlc: c.addons.iter().filter(|(_, r)| *r == Role::Dlc).map(|(p, _)| p.clone()).collect(),
     };
     let chosen = registry::choose(reg, platform.id, &c.rom, None, None, root.folder.as_ref());
     let launch = chosen.as_ref().and_then(|(e, p)| {

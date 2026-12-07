@@ -1425,3 +1425,55 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
     assert_eq!(saga.len(), 2, "{names:?}");
     assert_eq!(saga.iter().map(|g| g.emu.as_ref().unwrap().files.len()).sum::<usize>(), 1, "Mode A discs 1 + 2 only");
 }
+
+/// What Play would start for a scanned game with `emulators` (the profile `choose` picks).
+fn play_file(emulators: Vec<crate::emulation::detect::Emulator>, g: &ScannedGame) -> PathBuf {
+    use crate::emulation::registry;
+    let reg = registry::tests::reg_of(emulators);
+    let e = g.emu.as_ref().unwrap();
+    let (_, prof) = registry::choose(&reg, &e.platform, &e.rom, None, None, None).expect("an emulator");
+    registry::launch_file(&prof, e)
+}
+
+fn ryujinx() -> crate::emulation::detect::Emulator {
+    use crate::emulation::detect::InstallKind;
+    crate::emulation::registry::tests::emu(
+        "ryujinx",
+        "ryujinx",
+        InstallKind::Binary { path: "/usr/bin/Ryujinx".into() },
+    )
+}
+
+#[test]
+fn switch_play_starts_the_game_never_its_dlc_or_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    // The base game has no title id in its name or a header Lodestar reads; its DLC sit in a
+    // sub-folder and spell the title without the dot.
+    let mut xci = vec![0u8; 0x200];
+    xci[0x100..0x104].copy_from_slice(b"HEAD");
+    write_file(&sw.join("Super Smash Bros. Ultimate.xci"), &xci);
+    for (n, id) in [
+        ("[DLC Aeriths Outfit] [01006A800016F045]", "01006A800016F045"),
+        ("[DLC Akira Outfit and Wig] [01006A800016F031][v0]", "01006A800016F031"),
+        ("[DLC Challenger Pack 10] [01006A800016F00B][v65536]", "01006A800016F00B"),
+        ("[DLC Challenger Pack 2] [01006A800016F003][v131072]", "01006A800016F003"),
+    ] {
+        write_file(&sw.join(format!("99 DLCs/Super Smash Bros Ultimate {n}.nsp")), nsp(id));
+    }
+    write_file(&sw.join("Super Smash Bros Ultimate [UPDATE][01006A800016E800][v1835008].nsp"), nsp("01006A800016E800"));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", games.iter().map(|g| &g.name).collect::<Vec<_>>());
+    let g = &games[0];
+    let e = g.emu.as_ref().unwrap();
+    assert_eq!(e.files.len(), 5, "DLC and the update are listed with the game");
+    assert_eq!((e.dlc.len(), e.updates.len()), (4, 1));
+    let xci = sw.join("Super Smash Bros. Ultimate.xci");
+    assert_eq!(play_file(vec![ryujinx()], g), xci);
+    // A library scanned before add-ons were kept apart: their names say what they are.
+    let mut old = g.clone();
+    let oe = old.emu.as_mut().unwrap();
+    (oe.dlc, oe.updates) = (vec![], vec![]);
+    assert_eq!(play_file(vec![ryujinx()], &old), xci);
+}

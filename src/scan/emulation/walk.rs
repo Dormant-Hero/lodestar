@@ -121,6 +121,8 @@ pub struct Candidate {
     /// Other copies of the game, and its add-ons, listed with it (root, ROM): library entries
     /// an older scan made for them hand over to this one.
     pub copies: Vec<(usize, PathBuf)>,
+    /// The updates and DLC among `files`.
+    pub addons: Vec<(PathBuf, Role)>,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -463,6 +465,7 @@ impl<'a> Walker<'a> {
             size: None,
             probe,
             copies: vec![],
+            addons: vec![],
         })
     }
 
@@ -637,6 +640,7 @@ impl<'a> Walker<'a> {
             size: Some(size),
             probe: Probe::default(),
             copies: vec![],
+            addons: vec![],
         }
     }
 }

@@ -16,6 +16,7 @@ fn rom(id: &str, name: &str, platform: &str) -> ScannedGame {
         dat_name: Some("Some Game (USA)".into()),
         region: Some("USA".into()),
         category: None,
+        ..Default::default()
     });
     g
 }
