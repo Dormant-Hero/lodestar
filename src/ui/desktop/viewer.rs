@@ -66,6 +66,8 @@ impl ViewerDlg {
 const SIDE: f32 = 76.0;
 const TOP: f32 = 64.0;
 const BOTTOM: f32 = 70.0;
+/// One Ctrl + / Ctrl - press: about one notch of the mouse wheel.
+const KEY_ZOOM: f32 = 1.25;
 
 /// Draw the viewer; false once it is closed.
 pub(super) fn viewer(ctx: &egui::Context, st: &mut AppState, d: &mut ViewerDlg, pal: &Pal, bold: &FontFamily) -> bool {
@@ -234,6 +236,15 @@ fn show_image(
             d.zoom = av::zoom_by(d.zoom, factor, c, area, view.size(), img, one);
             d.zoom_img = Some(img);
         }
+    }
+    // Ctrl + / Ctrl - / Ctrl + 0 zoom the picture around its middle (the interface stays as it is
+    // while the viewer is open).
+    let keys = super::zoom::take_keys(ui.ctx());
+    if keys.reset {
+        d.zoom = None;
+    } else if keys.steps != 0 {
+        d.zoom = av::zoom_by(d.zoom, KEY_ZOOM.powi(keys.steps), area.center(), area, view.size(), img, one);
+        d.zoom_img = Some(img);
     }
     if bg.dragged() {
         match &mut d.zoom {

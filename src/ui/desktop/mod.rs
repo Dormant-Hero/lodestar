@@ -53,6 +53,7 @@ mod view;
 mod viewer;
 mod welcome_ui;
 mod whats_new_ui;
+pub(crate) mod zoom;
 
 pub(crate) use own_window::{capture_x11 as capture_own_window, window_rects as own_window_rects};
 pub use style::{Pal, apply_style};
