@@ -1477,3 +1477,78 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
     (oe.dlc, oe.updates) = (vec![], vec![]);
     assert_eq!(play_file(vec![ryujinx()], &old), xci);
 }
+
+/// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.
+fn ps1_disc(serial_file: &str, tag: &str) -> Vec<u8> {
+    let mut bin = raw_bin(&iso(&[("SYSTEM.CNF", format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n").as_bytes())]));
+    bin.extend_from_slice(tag.as_bytes());
+    bin
+}
+
+fn cue_text(bins: &[&str]) -> String {
+    let mut s = String::new();
+    for (i, b) in bins.iter().enumerate() {
+        let mode = if i == 0 { "MODE2/2352" } else { "AUDIO" };
+        s.push_str(&format!("FILE \"{b}\" BINARY\r\n  TRACK {:02} {mode}\r\n    INDEX 01 00:00:00\r\n", i + 1));
+    }
+    s
+}
+
+fn summary(games: &[ScannedGame]) -> Vec<(String, usize)> {
+    let mut v: Vec<(String, usize)> =
+        games.iter().map(|g| (g.name.clone(), g.emu.as_ref().map_or(0, |e| e.files.len()))).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn cue_sheets_find_their_files_leniently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    // Disc 2's cue names "(Track 1)", the bin has no track tag.
+    for d in 1..=2 {
+        let stem = format!("Metal Gear Solid (USA) (Disc {d})");
+        write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_005.9{d}"), &stem));
+        let named = if d == 2 { format!("{stem} (Track 1).bin") } else { format!("{stem}.bin") };
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&named]));
+    }
+    // A BOM and other case; unquoted names with spaces, LF only, MOTOROLA.
+    let pe1 = "Parasite Eve (USA) (Disc 1)";
+    write_file(&psx.join(format!("{pe1}.bin")), ps1_disc("SLUS_006.62", pe1));
+    write_file(
+        &psx.join(format!("{pe1}.cue")),
+        format!("\u{feff}{}", cue_text(&[&format!("{pe1}.BIN").to_lowercase()])),
+    );
+    let pe2 = "Parasite Eve (USA) (Disc 2)";
+    write_file(&psx.join(format!("{pe2}.bin")), ps1_disc("SLUS_006.68", pe2));
+    write_file(&psx.join(format!("{pe2}.cue")), format!("FILE {pe2}.bin MOTOROLA\n  TRACK 01 MODE2/2352\n"));
+    // A renamed bin: the cue still names the old file; the bin has the cue's name.
+    write_file(&psx.join("Vagrant Story (USA).bin"), ps1_disc("SLUS_010.40", "vs"));
+    write_file(&psx.join("Vagrant Story (USA).cue"), cue_text(&["VAGRANT.BIN"]));
+    // Redump: several tracks per disc.
+    for d in 1..=2 {
+        let stem = format!("Chrono Cross (USA) (Disc {d})");
+        let tracks: Vec<String> = (1..=2).map(|t| format!("{stem} (Track {t:02}).bin")).collect();
+        write_file(&psx.join(&tracks[0]), ps1_disc(&format!("SLUS_010.4{d}"), &stem));
+        write_file(&psx.join(&tracks[1]), format!("audio {d}"));
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&tracks[0], &tracks[1]]));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    let names = summary(&games);
+    assert_eq!(games.len(), 4, "{names:?}");
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert!(e.rom.extension().is_some_and(|x| x == "cue"), "{names:?}: {:?}", e.rom);
+        assert!(e.serial.is_some(), "the data track was read: {}", g.name);
+        // Every bin is one of a cue's files, never a game of its own.
+        for f in &e.files {
+            assert!(f.exists(), "{f:?}");
+        }
+    }
+    let n = |name: &str| games.iter().find(|g| g.name.starts_with(name)).unwrap().emu.as_ref().unwrap().files.len();
+    assert_eq!(n("Metal Gear Solid"), 3, "{names:?}");
+    assert_eq!(n("Parasite Eve"), 3, "{names:?}");
+    assert_eq!(n("Vagrant Story"), 1, "{names:?}");
+    assert_eq!(n("Chrono Cross"), 5, "{names:?}");
+}

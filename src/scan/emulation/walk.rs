@@ -495,20 +495,17 @@ impl<'a> Walker<'a> {
         let mut found: Vec<Candidate> = vec![];
         // Files an m3u lists in sub-folders (already walked): their games are the m3u's.
         let mut listed_elsewhere: HashSet<PathBuf> = HashSet::new();
-        let resolve = |rel: &str| -> Option<PathBuf> {
-            let rel = rel.trim().replace('\\', "/");
+        let names_here: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        let resolve = |n: &Named| -> Option<PathBuf> {
+            let rel = n.text.trim().replace('\\', "/");
             if rel.is_empty() {
                 return None;
             }
-            let p = dir.join(&rel);
-            if !rel.contains('/') {
-                if let Some(&i) = by_name.get(&rel.to_lowercase()) {
-                    return Some(files[i].path.clone());
-                }
-            } else if p.exists() {
-                return Some(p);
+            if rel.contains('/') {
+                let p = dir.join(&rel);
+                return p.exists().then_some(p);
             }
-            p.exists().then_some(p)
+            find_named(&rel, n.sheet_stem, n.first, &names_here).map(|i| files[i].path.clone())
         };
         let mark = |used: &mut Vec<bool>, p: &Path| {
             if p.parent() == Some(dir)
@@ -528,7 +525,7 @@ impl<'a> Walker<'a> {
                 let mut children: Vec<PathBuf> = vec![];
                 let mut data: Option<PathBuf> = None;
                 let refs = sheet_refs(&files[i].path, &ext, &resolve);
-                for (child, is_data) in refs {
+                for (child, is_data) in refs.found {
                     if children.contains(&child) {
                         continue;
                     }
@@ -541,15 +538,10 @@ impl<'a> Walker<'a> {
                     // An m3u that lists sheets: hide (and keep) the sheets' files too.
                     if ext == "m3u" && ["cue", "gdi", "ccd", "mds"].contains(&cext.as_str()) {
                         let cdir = child.parent().unwrap_or(dir).to_path_buf();
-                        let sub = |r: &str| -> Option<PathBuf> {
-                            if cdir == dir {
-                                resolve(r)
-                            } else {
-                                let p = cdir.join(r.trim().replace('\\', "/"));
-                                p.exists().then_some(p)
-                            }
+                        let sub = |n: &Named| -> Option<PathBuf> {
+                            if cdir == dir { resolve(n) } else { find_in_folder(&cdir, n) }
                         };
-                        for (gc, gdata) in sheet_refs(&child, &cext, &sub) {
+                        for (gc, gdata) in sheet_refs(&child, &cext, &sub).found {
                             mark(&mut used, &gc);
                             if gdata && data.is_none() {
                                 data = Some(gc.clone());
@@ -645,28 +637,130 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// Files a playlist / cue sheet lists, with "is a data track" (the serial source).
-fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<(PathBuf, bool)> {
-    let Ok(text) = crate::scan::util::read_text(path) else { return vec![] };
-    if text.len() > 256 * 1024 {
+/// One file name a playlist / sheet line gives, with what is needed to find it leniently.
+pub struct Named<'a> {
+    pub text: &'a str,
+    /// The sheet's own file name without its extension.
+    pub sheet_stem: &'a str,
+    /// The sheet's first file (a renamed bin is looked for by the sheet's name only for it).
+    pub first: bool,
+}
+
+/// What a playlist / sheet lists: the files found, with "is a data track" (the serial
+/// source), and the names of those that aren't there.
+#[derive(Default)]
+pub struct Refs {
+    pub found: Vec<(PathBuf, bool)>,
+    pub missing: Vec<String>,
+}
+
+/// The file of `names` (a folder's file names) a sheet's line names: the exact name, else the
+/// name in another case, else the one file that differs from it only by a "(Track 1)" tag,
+/// else, for the sheet's first file, the one file named like the sheet itself (a renamed bin
+/// whose cue still names the old file: DuckStation finds it that way too).
+pub fn find_named(named: &str, sheet_stem: &str, first: bool, names: &[&str]) -> Option<usize> {
+    if let Some(i) = names.iter().position(|n| *n == named) {
+        return Some(i);
+    }
+    let lower = named.to_lowercase();
+    if let Some(i) = names.iter().position(|n| n.to_lowercase() == lower) {
+        return Some(i);
+    }
+    let ext = names::ext(named);
+    let only = |keep: &dyn Fn(&str) -> bool| -> Option<usize> {
+        let mut hits = names.iter().enumerate().filter(|(_, n)| names::ext(n) == ext && keep(n)).map(|(i, _)| i);
+        let first_hit = hits.next()?;
+        hits.next().is_none().then_some(first_hit)
+    };
+    let bare = without_first_track(names::stem(named));
+    if let Some(i) = only(&|n| without_first_track(names::stem(n)) == bare) {
+        return Some(i);
+    }
+    let sheet = sheet_stem.to_lowercase();
+    if first { only(&|n| names::stem(n).to_lowercase() == sheet) } else { None }
+}
+
+/// A file stem without a "(Track 1)" / "(Track 01)" tag at its end, lower-case.
+fn without_first_track(stem: &str) -> String {
+    let lower = stem.trim().to_lowercase();
+    for tag in ["(track 1)", "(track 01)"] {
+        if let Some(rest) = lower.strip_suffix(tag) {
+            return rest.trim_end().to_string();
+        }
+    }
+    lower
+}
+
+/// [`find_named`] in a folder on disk (a sheet outside the folder being grouped).
+fn find_in_folder(dir: &Path, n: &Named) -> Option<PathBuf> {
+    let rel = n.text.trim().replace('\\', "/");
+    if rel.is_empty() {
+        return None;
+    }
+    if rel.contains('/') {
+        let p = dir.join(&rel);
+        return p.exists().then_some(p);
+    }
+    let listed: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let names: Vec<&str> = listed.iter().map(String::as_str).collect();
+    find_named(&rel, n.sheet_stem, n.first, &names).map(|i| dir.join(&listed[i]))
+}
+
+/// The files a playlist or cue / gdi sheet on disk names, each with the file found for it the
+/// way a scan finds it (None: not there). For launching and for the ROM files list.
+pub fn sheet_files(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
+    let ext = names::ext(&file_name(sheet));
+    if !["m3u", "cue", "gdi"].contains(&ext.as_str()) {
         return vec![];
     }
-    let mut out: Vec<(PathBuf, bool)> = vec![];
+    let dir = sheet.parent().unwrap_or(Path::new("/"));
+    let seen = std::cell::RefCell::new(vec![]);
+    sheet_refs(sheet, &ext, &|n: &Named| {
+        let found = find_in_folder(dir, n);
+        seen.borrow_mut().push((n.text.trim().to_string(), found.clone()));
+        found
+    });
+    seen.into_inner()
+}
+
+/// Files a playlist / cue sheet lists (see [`Refs`]).
+fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&Named) -> Option<PathBuf>) -> Refs {
+    let Ok(text) = crate::scan::util::read_text(path) else { return Refs::default() };
+    if text.len() > 256 * 1024 {
+        return Refs::default();
+    }
+    let text = text.trim_start_matches('\u{feff}');
+    let sheet_stem = names::stem(&file_name(path)).to_string();
+    let mut out = Refs::default();
+    let mut look = |text: &str, first: bool| -> Option<PathBuf> {
+        let found = resolve(&Named { text, sheet_stem: &sheet_stem, first });
+        if found.is_none() && !text.trim().is_empty() {
+            out.missing.push(text.trim().to_string());
+        }
+        found
+    };
+    let mut found: Vec<(PathBuf, bool)> = vec![];
     match ext {
         "m3u" => {
             for l in text.lines().map(|l| l.trim().trim_start_matches('\u{feff}')) {
                 if l.is_empty() || l.starts_with('#') {
                     continue;
                 }
-                if let Some(p) = resolve(l) {
-                    out.push((p, true));
-                } else {
-                    log::info!("emulation: {} lists a missing file {l}", path.display());
+                match look(l, false) {
+                    Some(p) => found.push((p, true)),
+                    None => log::info!("emulation: {} lists a missing file {l}", path.display()),
                 }
             }
         }
         "cue" => {
             let mut current: Option<usize> = None;
+            let mut files = 0;
             for l in text.lines().map(str::trim) {
                 let upper = l.to_ascii_uppercase();
                 if let Some(rest) = upper.strip_prefix("FILE ") {
@@ -676,16 +770,17 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>)
                     } else {
                         raw.rsplit_once(' ').map(|(n, _)| n).unwrap_or(raw)
                     };
-                    current = resolve(name).map(|p| {
-                        out.push((p, false));
-                        out.len() - 1
+                    current = look(name, files == 0).map(|p| {
+                        found.push((p, false));
+                        found.len() - 1
                     });
+                    files += 1;
                 } else if upper.starts_with("TRACK ")
                     && upper.contains("MODE")
                     && let Some(i) = current
-                    && !out.iter().any(|(_, d)| *d)
+                    && !found.iter().any(|(_, d)| *d)
                 {
-                    out[i].1 = true;
+                    found[i].1 = true;
                 }
             }
         }
@@ -693,10 +788,11 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>)
             for l in text.lines().skip(1) {
                 let parts = shell_words(l);
                 if parts.len() >= 5
-                    && let Some(p) = resolve(&parts[4])
+                    && let Some(p) = look(&parts[4], false)
                 {
                     let data = parts[2] == "4";
-                    out.push((p, data && !out.iter().any(|(_, d)| *d)));
+                    let first_data = data && !found.iter().any(|(_, d)| *d);
+                    found.push((p, first_data));
                 }
             }
         }
@@ -704,14 +800,16 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>)
     }
     // ccd / mds: their companions share the stem.
     if ext == "ccd" || ext == "mds" {
-        let stem = names::stem(&file_name(path)).to_string();
         let comps: &[&str] = if ext == "ccd" { &["img", "sub"] } else { &["mdf"] };
         for (i, c) in comps.iter().enumerate() {
-            if let Some(p) = resolve(&format!("{stem}.{c}")) {
-                out.push((p, i == 0));
+            if let Some(p) =
+                resolve(&Named { text: &format!("{sheet_stem}.{c}"), sheet_stem: &sheet_stem, first: false })
+            {
+                found.push((p, i == 0));
             }
         }
     }
+    out.found = found;
     out
 }
 

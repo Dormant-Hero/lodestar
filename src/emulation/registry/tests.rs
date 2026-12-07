@@ -691,6 +691,7 @@ fn folder_games_and_cue_tracks() {
     // A cue sheet without its files listed: PCSX2 gets the track the sheet names.
     let cue = tmp.path().join("ps2/Ico.cue");
     write_file(&cue, "FILE \"Ico (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n");
+    write_file(&tmp.path().join("ps2/Ico (Track 1).bin"), b"x");
     let r = EmuRef { platform: "sony_playstation2".into(), rom: cue.clone(), ..Default::default() };
     let (e, p) = choose(&reg, "sony_playstation2", &cue, None, None, None).unwrap();
     assert_eq!(e.id, "pcsx2");

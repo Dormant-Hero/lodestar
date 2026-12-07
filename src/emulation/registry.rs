@@ -483,32 +483,7 @@ fn tracks(sheet: &Path) -> Vec<PathBuf> {
 }
 
 fn read_tracks(sheet: &Path) -> Vec<PathBuf> {
-    let dir = sheet.parent().unwrap_or(Path::new("/"));
-    let text = std::fs::metadata(sheet)
-        .ok()
-        .filter(|m| m.len() < 256 * 1024)
-        .and_then(|_| std::fs::read(sheet).ok())
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    let ext = ext_of(sheet);
-    let mut out = vec![];
-    for line in text.lines() {
-        let l = line.trim();
-        let name = match ext.as_str() {
-            "cue" => l.strip_prefix("FILE ").or_else(|| l.strip_prefix("file ")).map(|r| {
-                match r.trim_start().strip_prefix('"') {
-                    Some(q) => q.split('"').next().unwrap_or("").to_string(),
-                    None => r.split_whitespace().next().unwrap_or("").to_string(),
-                }
-            }),
-            "gdi" => l.split_whitespace().nth(4).map(|s| s.trim_matches('"').to_string()),
-            _ => (!l.is_empty() && !l.starts_with('#')).then(|| l.to_string()),
-        };
-        if let Some(n) = name.filter(|n| !n.is_empty()) {
-            out.push(dir.join(n));
-        }
-    }
-    out
+    crate::scan::emulation::walk::sheet_files(sheet).into_iter().filter_map(|(_, p)| p).collect()
 }
 
 /// Why Cemu can't open a Wii U game folder (None: it can). Cemu opens an NUS folder by its
