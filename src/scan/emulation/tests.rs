@@ -1581,3 +1581,90 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
     let why = crate::emulation::registry::unplayable_ref(lone.emu.as_ref().unwrap()).expect("a reason");
     assert!(why.contains("Brigandine (USA).bin"), "{why}");
 }
+
+#[test]
+fn disc_sets_in_folders_of_their_own_are_one_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=3 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    // A stray copy of disc 2's cue at the top, without its bin.
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 2).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 2).bin"]));
+    // Two copies of a whole set in different places stay two games.
+    for place in ["", "Backup/"] {
+        for d in 1..=2 {
+            let stem = format!("Saga Frontier 2 (USA) (Disc {d})");
+            write_file(&psx.join(format!("{place}{stem}.chd")), format!("MComprHD{place}{d}"));
+        }
+    }
+    let gc = tmp.path().join("roms/gc");
+    for d in 1..=2 {
+        let stem = format!("Tales of Symphonia (USA) (Disc {d})");
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(b"GQSEAF");
+        h[6] = d - 1;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&gc.join(&stem).join(format!("{stem}.iso")), &h);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let games = scan_env(&c, &Env::default()).unwrap();
+    let names = summary(&games);
+    let ff: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Final Fantasy VII")).collect();
+    assert_eq!(ff.len(), 1, "{names:?}");
+    let e = ff[0].emu.as_ref().unwrap();
+    assert_eq!(ff[0].source_id, "f1/psx/Final Fantasy VII (USA) (Disc 1)/Final Fantasy VII (USA) (Disc 1).cue");
+    assert_eq!(e.files.len(), 6, "discs 2 and 3 with their bins, and the stray cue: {:?}", e.files);
+    assert!(e.files.contains(&psx.join("Final Fantasy VII (USA) (Disc 2).cue")));
+    // The entries an older scan made for the other discs hand over to this one.
+    let absorbed: Vec<&str> = ff[0].absorbs.iter().map(|(_, s)| s.as_str()).collect();
+    assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2)/Final Fantasy VII (USA) (Disc 2).cue"));
+    assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2).cue"), "{absorbed:?}");
+    let tales: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Tales of Symphonia")).collect();
+    assert_eq!(tales.len(), 1, "{names:?}");
+    assert_eq!(tales[0].emu.as_ref().unwrap().files.len(), 1);
+    assert_eq!(games.iter().filter(|g| g.source_id.contains("Saga Frontier 2")).count(), 2, "{names:?}");
+}
+
+/// A library scanned before discs in folders of their own were one game has an entry per disc
+/// (and one for a stray cue): the first disc's entry stays, the others hand their play time and
+/// favourite over to it.
+#[test]
+fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 2).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 2).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1);
+    let old: Vec<ScannedGame> = std::iter::once(&now[0].source_id)
+        .chain(now[0].absorbs.iter().map(|(_, s)| s))
+        .map(|sid| {
+            let mut g = now[0].clone();
+            g.source_id = sid.clone();
+            g.absorbs.clear();
+            g.emu.as_mut().unwrap().files.clear();
+            g
+        })
+        .collect();
+    assert_eq!(old.len(), 3, "disc 2 and the stray cue");
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    let first = before.iter().find(|g| g.source_id == now[0].source_id).unwrap().id;
+    for g in &before {
+        db.add_playtime(g.id, 600).unwrap();
+        db.set_favorite(g.id, g.id != first).unwrap();
+    }
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!((after[0].id, after[0].playtime_secs, after[0].favorite), (first, 1800, true));
+}

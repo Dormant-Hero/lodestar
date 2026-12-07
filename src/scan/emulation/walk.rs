@@ -246,6 +246,8 @@ impl<'a> Walker<'a> {
             }
         }
         drop_listed_files(&mut self.out);
+        // Discs in folders of their own ("Game (Disc 1)/Game (Disc 1).cue").
+        merge_disc_sets(&mut self.out);
     }
 
     fn skip_dir(&self, d: &Path, name: &str) -> bool {
@@ -866,11 +868,12 @@ pub fn is_disc(c: &Candidate) -> bool {
 /// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" +
 /// "(Disc 2)" … with the same title and the same release (region, version …). Other tags may
 /// differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" + "(Arcade Mode) (Disc 2)") as long as
-/// the disc numbers do; else only discs with all the same tags. A sheet whose files are all
-/// missing joins the game of its title and release instead of being a broken game of its own.
+/// the disc numbers do; else only discs with all the same tags. The discs are in one folder, or
+/// each in a folder of its own next to the others. A sheet whose files are all missing joins
+/// the game of its title and release instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
-    let key = |g: &Candidate| (g.platform.id, names::disc_release_key(&g.name_src));
-    let mut loose: HashMap<(&str, String), Vec<usize>> = HashMap::new();
+    let key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_release_key(&g.name_src));
+    let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
         if !g.unresolved && names::ext(&file_name(&g.rom)) != "m3u" && names::disc(&g.name_src).is_some() {
             loose.entry(key(g)).or_default().push(i);
@@ -915,6 +918,16 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         k += 1;
         !drop[k - 1]
     });
+}
+
+/// The folder a disc set is in: the disc's folder, or the one above it when the disc has a
+/// folder of its own.
+fn set_dir(g: &Candidate) -> &Path {
+    let dir = g.rom.parent().unwrap_or(Path::new("/"));
+    match dir.parent() {
+        Some(up) if g.nested && !g.folder_game && names::disc(&file_name(dir)).is_some() => up,
+        _ => dir,
+    }
 }
 
 /// Game `i`'s files go to game `to`; the library entry an older scan made for `i` hands over.
