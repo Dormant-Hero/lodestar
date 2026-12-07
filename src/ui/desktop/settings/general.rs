@@ -56,7 +56,13 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     heading(ui, "Interface", pal);
     ui.horizontal(|ui| {
         ui.label("UI scale");
-        let r = ui.add(egui::Slider::new(&mut d.ui_scale, 0.75..=2.0).step_by(0.05).fixed_decimals(2).suffix("×"));
+        if !d.scale_drag {
+            d.ui_scale = c.ui_scale;
+        }
+        use crate::ui::desktop::zoom::{SCALE_MAX, SCALE_MIN};
+        let r = ui
+            .add(egui::Slider::new(&mut d.ui_scale, SCALE_MIN..=SCALE_MAX).step_by(0.05).fixed_decimals(2).suffix("×"));
+        d.scale_drag = r.dragged();
         if (r.drag_stopped() || (r.changed() && !r.dragged())) && (d.ui_scale - c.ui_scale).abs() > 0.001 {
             c.ui_scale = d.ui_scale;
             ui.ctx().set_zoom_factor(c.ui_scale.clamp(0.5, 3.0));
@@ -69,6 +75,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch = true;
         }
     });
+    hint_text(ui, "Ctrl + mouse wheel, or Ctrl with + and -, changes it too. Ctrl + 0 goes back to 1×.", pal);
     ch |= ui
         .checkbox(&mut st.config.desktop.own_windows, "Open settings and editors in their own windows")
         .on_hover_text(

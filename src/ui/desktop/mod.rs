@@ -249,6 +249,10 @@ pub struct DesktopUi {
     ambient: ambient::Ambient,
     /// Panel fills for the current frame (translucent when the ambient background is on).
     fills: ambient::Fills,
+    /// The pointer is over the covers this frame: Ctrl + wheel resizes them (zoom.rs).
+    covers_hovered: bool,
+    zoom_wheel: zoom::WheelSteps,
+    zoom_note: Option<zoom::ZoomNote>,
 }
 
 impl Default for DesktopUi {
@@ -323,6 +327,9 @@ impl Default for DesktopUi {
             sel_changed: None,
             ambient: ambient::Ambient::default(),
             fills: ambient::Fills::BLACK,
+            covers_hovered: false,
+            zoom_wheel: Default::default(),
+            zoom_note: None,
         }
     }
 }
@@ -417,6 +424,7 @@ impl DesktopUi {
         self.debug_next_key(&ctx, st);
         self.handle_keys(&ctx, st);
         self.debug_tick(&ctx, st);
+        self.covers_hovered = false;
         self.draw_panels(ui, st);
 
         self.dialogs(&ctx, st);
@@ -426,6 +434,8 @@ impl DesktopUi {
         self.arrange_tick(&ctx, st);
         self.undo_toast(&ctx, st);
         self.random_toast(&ctx, st);
+        self.zoom_interface(&ctx, st, self.covers_hovered);
+        self.zoom_note(&ctx);
         self.merge_banner(&ctx, st);
         welcome_ui::show(&ctx, st, &self.pal);
         self.apply_actions(&ctx, st);

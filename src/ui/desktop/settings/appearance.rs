@@ -144,7 +144,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             .add(egui::Slider::new(&mut st.config.desktop.cover_width, 100.0..=320.0).suffix(" px").fixed_decimals(0))
             .changed();
     });
-    hint_text(ui, "Ctrl + mouse wheel over the grid changes it too.", pal);
+    hint_text(ui, "Ctrl + mouse wheel over the covers changes it too.", pal);
 
     ch |= super::sidebar::block(ui, st, d, pal, desk);
 

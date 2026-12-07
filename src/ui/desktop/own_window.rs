@@ -353,8 +353,12 @@ impl DesktopUi {
             vctx.data_mut(|d| d.remove::<Hosted>(host_key()));
             match covered {
                 Some(top) => self.own_veil(&vctx, st, top),
-                None => self.pad_end(&vctx),
+                None => {
+                    self.zoom_interface(&vctx, st, false);
+                    self.pad_end(&vctx);
+                }
             }
+            self.zoom_note(&vctx);
             self.own.note_geom(win, &vctx);
             let focus = vctx
                 .input(|i| crate::input::gate::effective_focus(i.viewport().focused, false, i.viewport().minimized));

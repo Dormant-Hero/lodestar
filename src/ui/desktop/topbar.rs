@@ -204,7 +204,7 @@ impl DesktopUi {
             let mut w = st.config.desktop.cover_width;
             let r = ui
                 .add(egui::Slider::new(&mut w, 100.0..=320.0).show_value(false).trailing_fill(true))
-                .on_hover_text("Cover size (Ctrl + mouse wheel)");
+                .on_hover_text("Cover size (Ctrl + mouse wheel over the covers)");
             if r.changed() {
                 st.config.desktop.cover_width = w;
                 self.scroll_to_sel = true;

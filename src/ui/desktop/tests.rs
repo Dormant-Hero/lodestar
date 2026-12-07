@@ -1575,3 +1575,86 @@ fn a_favourites_star_never_moves_the_console_icon() {
         }
     }
 }
+
+/// Ctrl + / Ctrl - / Ctrl + 0 and Ctrl + wheel change the UI scale setting and show the level,
+/// except over the covers (Ctrl + wheel resizes them) and while the cover viewer is open.
+#[test]
+fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
+    use egui::{Event, Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let cover = dir.path().join("cover.png");
+    std::fs::write(&cover, b"not decoded in this test").unwrap();
+    let mut games: Vec<Game> =
+        (1..=12).map(|i| Game { installed: true, ..fake_game(i, &format!("Game {i}"), Source::Steam) }).collect();
+    games[0].art.cover = Some(cover);
+    st.library = Library::new(games);
+    st.config.desktop.view = DesktopView::Grid;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let mut time = 0.0;
+    let mut frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<Event>| {
+        time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
+    };
+    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    let ctrl_wheel = |at: egui::Pos2| {
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::COMMAND,
+            },
+        ]
+    };
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    frame(&mut ui, &mut st, vec![key(Key::Plus)]);
+    assert_eq!(st.config.ui_scale, 1.1);
+    // (A new note is laid out unseen in its first frame.)
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert!(shown.iter().any(|t| t == "Zoom 110 %"), "{shown:?}");
+    assert_eq!(ctx.zoom_factor(), 1.1, "the interface follows the setting");
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![key(Key::Minus)]);
+    }
+    assert_eq!(st.config.ui_scale, 0.8);
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    assert_eq!(st.config.ui_scale, 1.0);
+    frame(&mut ui, &mut st, vec![]);
+    // The status bar: one notch is one step.
+    frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(700.0, 790.0)));
+    assert_eq!(st.config.ui_scale, 1.1);
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    frame(&mut ui, &mut st, vec![]);
+    // Over the covers it is the covers' size.
+    let width = st.config.desktop.cover_width;
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(600.0, 300.0)));
+    }
+    for _ in 0..10 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    assert_eq!(st.config.ui_scale, 1.0, "the interface stays");
+    assert!(st.config.desktop.cover_width > width, "the covers grow");
+    // The cover viewer zooms its picture: the interface stays as it is.
+    let g = st.library.games[0].clone();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    assert!(ui.dlg.viewer.is_some());
+    frame(&mut ui, &mut st, vec![key(Key::Plus)]);
+    frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(700.0, 790.0)));
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    assert_eq!(st.config.ui_scale, 1.0);
+}

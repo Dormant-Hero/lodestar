@@ -31,7 +31,7 @@ pub(crate) struct Undo {
     pub until: Instant,
 }
 
-/// The frame of the notes at the bottom of the window (Undo, the random pick).
+/// The frame of the notes at the bottom of the window (Undo, the random pick, the zoom level).
 pub(super) fn toast_frame(ui: &egui::Ui, pal: &Pal) -> egui::Frame {
     egui::Frame::new()
         .fill(pal.surface_alt)

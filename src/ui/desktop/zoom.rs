@@ -1,9 +1,29 @@
 //! Zoom keys in desktop mode: Ctrl + / Ctrl - / Ctrl + 0 (the main row's keys and the keypad's,
-//! Ctrl + = too, where + needs Shift). egui's own handling of them is off in both modes: it
-//! changed the whole interface wherever they were pressed, the cover viewer included, without
-//! saving the change. The cover viewer zooms its picture with them.
+//! Ctrl + = too, where + needs Shift) and Ctrl + mouse wheel.
+//! * The cover viewer zooms its picture with them (viewer.rs).
+//! * Over the covers, Ctrl + wheel resizes the covers (grid.rs).
+//! * Anywhere else they change the interface scale, the same setting as Settings → General →
+//!   UI scale, in tenths within the slider's range, and a small note shows the new level.
+//!   Text fields don't type these keys (egui-winit drops the text of a key pressed with Ctrl),
+//!   so they zoom there too, as in a browser.
+//!
+//! egui's own handling of the keys is off in both modes: it changed the whole interface
+//! wherever they were pressed, the cover viewer included, without saving the change.
 
-use egui::{InputState, Key, Modifiers};
+use super::undo::toast_frame;
+use super::{AppState, DesktopUi};
+use egui::{Event, InputState, Key, Modifiers, MouseWheelUnit, ViewportId};
+use std::time::{Duration, Instant};
+
+/// The UI scale's range (Settings → General).
+pub(super) const SCALE_MIN: f32 = 0.75;
+pub(super) const SCALE_MAX: f32 = 2.0;
+/// A touchpad's smooth scroll makes one step per this many points (a mouse's notch is one step).
+const POINTS_PER_STEP: f32 = 120.0;
+/// A scroll that stopped for this long starts counting again from zero.
+const WHEEL_PAUSE: f64 = 0.6;
+/// How long the new zoom level shows.
+const NOTE_FOR: Duration = Duration::from_millis(1500);
 
 /// The zoom keys pressed this frame, taken out of the input.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -25,6 +45,111 @@ pub(super) fn take_keys(ctx: &egui::Context) -> ZoomKeys {
 /// Turn off egui's own Ctrl + / Ctrl - / Ctrl + 0 (once, at start-up).
 pub(crate) fn turn_off_egui_zoom(ctx: &egui::Context) {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
+}
+
+/// `steps` tenths up (or down) from `scale`, the first step to the next tenth when it lies
+/// between two (1.25 → 1.3 or 1.2), within the slider's range.
+pub(super) fn step(scale: f32, steps: i32) -> f32 {
+    let tenths = scale * 10.0;
+    let from = match steps.signum() {
+        1 => (tenths + 1e-3).floor(),
+        -1 => (tenths - 1e-3).ceil(),
+        _ => return scale,
+    };
+    ((from + steps as f32) / 10.0).clamp(SCALE_MIN, SCALE_MAX)
+}
+
+/// Ctrl + wheel counted in steps: a mouse's notch is one, a touchpad's smooth scroll one per
+/// `POINTS_PER_STEP`, so a swipe doesn't run through the whole range.
+#[derive(Default)]
+pub(super) struct WheelSteps {
+    /// Scrolled towards the next step, in steps.
+    part: f32,
+    /// When the last Ctrl + wheel came (input time).
+    last: f64,
+}
+
+impl WheelSteps {
+    pub(super) fn take(&mut self, i: &InputState) -> i32 {
+        for e in &i.events {
+            let Event::MouseWheel { unit, delta, modifiers, .. } = e else { continue };
+            if !modifiers.command {
+                continue;
+            }
+            let d = match unit {
+                MouseWheelUnit::Point => delta.y / POINTS_PER_STEP,
+                MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
+            };
+            // A new scroll, or the other way: no part step left from before.
+            if i.time - self.last > WHEEL_PAUSE || d * self.part < 0.0 {
+                self.part = 0.0;
+            }
+            self.last = i.time;
+            self.part += d;
+        }
+        let whole = self.part.trunc();
+        self.part -= whole;
+        whole as i32
+    }
+}
+
+/// The zoom level shown for a moment in the window it changed in.
+pub(super) struct ZoomNote {
+    viewport: ViewportId,
+    scale: f32,
+    until: Instant,
+}
+
+impl DesktopUi {
+    /// The zoom keys and Ctrl + wheel change the interface scale (see the module notes), late in
+    /// the frame so the cover viewer and the covers had their turn. `over_covers`: Ctrl + wheel
+    /// resizes the covers there.
+    pub(super) fn zoom_interface(&mut self, ctx: &egui::Context, st: &mut AppState, over_covers: bool) {
+        if self.dlg.viewer.is_some() {
+            return;
+        }
+        let keys = take_keys(ctx);
+        let wheel = ctx.input(|i| self.zoom_wheel.take(i));
+        let steps = keys.steps + if over_covers { 0 } else { wheel };
+        if !keys.reset && steps == 0 {
+            return;
+        }
+        let scale = if keys.reset { 1.0 } else { step(st.config.ui_scale, steps) };
+        if scale != st.config.ui_scale {
+            st.config.ui_scale = scale;
+            ctx.set_zoom_factor(scale);
+            self.mark_config_dirty();
+        }
+        // Also at either end of the range, so a press there still answers.
+        self.zoom_note = Some(ZoomNote { viewport: ctx.viewport_id(), scale, until: Instant::now() + NOTE_FOR });
+        ctx.request_repaint_after(NOTE_FOR);
+    }
+
+    /// "Zoom 110 %" at the bottom of the window, above the other notes there.
+    pub(super) fn zoom_note(&mut self, ctx: &egui::Context) {
+        let Some(n) = &self.zoom_note else { return };
+        if Instant::now() >= n.until {
+            self.zoom_note = None;
+            return;
+        }
+        if n.viewport != ctx.viewport_id() {
+            return;
+        }
+        let below = if n.viewport == ViewportId::ROOT {
+            usize::from(self.undo.is_some()) + usize::from(self.random.is_some())
+        } else {
+            0
+        };
+        let text = format!("Zoom {:.0} %", n.scale * 100.0);
+        let pal = self.pal;
+        egui::Area::new(egui::Id::unique("ls_zoom_note"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0 - 52.0 * below as f32])
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                toast_frame(ui, &pal).show(ui, |ui| ui.label(egui::RichText::new(text).color(pal.text)));
+            });
+    }
 }
 
 #[cfg(test)]
@@ -69,6 +194,53 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         frame(&ctx, vec![plain], |ctx| assert_eq!(take_keys(ctx), ZoomKeys::default(), "a minus without Ctrl"));
+    }
+
+    #[test]
+    fn steps_go_by_tenths_within_the_sliders_range() {
+        assert_eq!(step(1.0, 1), 1.1);
+        assert_eq!(step(1.1, -1), 1.0);
+        assert_eq!(step(1.0, 3), 1.3);
+        assert_eq!((step(1.25, 1), step(1.25, -1)), (1.3, 1.2), "from between two tenths: the next one");
+        assert_eq!((step(0.8, -1), step(0.75, -1), step(0.75, 1)), (0.75, 0.75, 0.8));
+        assert_eq!((step(1.9, 1), step(2.0, 1), step(1.5, 9)), (2.0, 2.0, 2.0));
+        assert_eq!(step(1.25, 0), 1.25);
+    }
+
+    fn wheel(dy: f32, unit: MouseWheelUnit, modifiers: Modifiers) -> Event {
+        Event::MouseWheel {
+            unit,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn a_notch_is_one_step_and_a_touchpad_needs_a_longer_scroll() {
+        let ctx = egui::Context::default();
+        let mut w = WheelSteps::default();
+        let mut at = |time: f64, events: Vec<Event>| {
+            let mut n = 0;
+            ctx.begin_pass(RawInput { events, time: Some(time), ..Default::default() });
+            ctx.input(|i| n = w.take(i));
+            ctx.end_pass().textures_delta.clear();
+            n
+        };
+        let ctrl = Modifiers::COMMAND;
+        assert_eq!(at(1.0, vec![wheel(1.0, MouseWheelUnit::Line, ctrl)]), 1);
+        assert_eq!(at(1.1, vec![wheel(-1.0, MouseWheelUnit::Line, ctrl), wheel(-1.0, MouseWheelUnit::Line, ctrl)]), -2);
+        assert_eq!(at(1.2, vec![wheel(1.0, MouseWheelUnit::Line, Modifiers::NONE)]), 0, "no Ctrl: a scroll");
+        // A touchpad: one step per 120 points, however it is cut up.
+        let pad = |dy| wheel(dy, MouseWheelUnit::Point, ctrl);
+        assert_eq!(at(2.0, vec![pad(50.0), pad(50.0)]), 0);
+        assert_eq!(at(2.02, vec![pad(50.0)]), 1);
+        assert_eq!(at(2.04, vec![pad(100.0)]), 1, "250 points");
+        assert_eq!(at(2.06, vec![pad(-30.0)]), 0, "the other way starts from zero");
+        assert_eq!(at(2.08, vec![pad(-100.0)]), -1, "130 points down");
+        assert_eq!(at(2.1, vec![pad(-90.0)]), 0);
+        assert_eq!(at(3.0, vec![pad(-50.0)]), 0, "a pause forgets the part step");
     }
 
     #[test]
