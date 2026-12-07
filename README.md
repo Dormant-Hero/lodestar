@@ -103,8 +103,9 @@ updater and AppImage updaters only look at the newest normal release. Add the ve
 | `lodestar --launch NAME [--direct] [--stop-after SECS] [--dry-run]` | launch one game from a terminal and report what happens (troubleshooting) |
 | `lodestar --import-playnite-theme PATH` | import a Playnite theme (`.pthm` package or theme folder) |
 
-The Guide (home) button on a controller switches desktop mode to controller mode; the quick menu (Start) in
-controller mode switches back.
+On a new install, the Guide (Home) button on a controller switches desktop mode to controller mode. You can turn
+this off the first time you press it, or later in Settings → Controller. The quick menu (Start) in controller mode
+switches back.
 
 ### Controller
 
