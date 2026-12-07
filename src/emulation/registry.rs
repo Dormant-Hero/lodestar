@@ -904,28 +904,66 @@ pub fn choose_for(reg: &Registry, game: Option<&Game>, e: &EmuRef) -> Option<(Em
 // ---------------------------------------------------------------------------------------------
 
 /// The file an emulator is started with: folder games → the profile's file inside the folder;
-/// multi-file games → the first of the files Play may start ([`startable`]) (+ the tracks of a
-/// cue sheet) whose type the profile opens, in the profile's extension order.
+/// multi-file games → the first of the files Play may start ([`startable`]) of its first disc
+/// (+ the tracks of a cue sheet) whose type the profile opens, in the profile's extension order.
 pub fn launch_file(profile: &Profile, e: &EmuRef) -> PathBuf {
     if (!profile.folder_launch.is_empty() || platform_has_folder_games(&e.platform)) && is_dir(&e.rom) {
         return folder_launch_file(&e.rom, &profile.folder_launch).unwrap_or_else(|| e.rom.clone());
     }
-    let mut cands = startable(e);
+    by_disc(e).into_iter().next().and_then(|(_, files)| pick_file(profile, files)).unwrap_or_else(|| e.rom.clone())
+}
+
+/// The file of `cands` the profile opens first in its extension order, else one of the tracks
+/// their sheets list.
+fn pick_file(profile: &Profile, cands: Vec<&PathBuf>) -> Option<PathBuf> {
     let pick = |c: &[&PathBuf]| -> Option<PathBuf> {
         profile.extensions.iter().find_map(|x| c.iter().find(|p| ext_of(p) == *x).map(|p| (*p).clone()))
     };
     if let Some(p) = pick(&cands) {
-        return p;
+        return Some(p);
     }
-    let rom_ext = ext_of(&e.rom);
-    if SHEETS.contains(&rom_ext.as_str()) {
-        let t = tracks(&e.rom);
-        cands.extend(t.iter());
-        if let Some(p) = pick(&cands) {
-            return p;
+    let sheets: Vec<&PathBuf> = cands.iter().copied().filter(|p| SHEETS.contains(&ext_of(p).as_str())).collect();
+    let listed: Vec<PathBuf> = sheets.iter().flat_map(|s| tracks(s)).collect();
+    let all: Vec<&PathBuf> = cands.into_iter().chain(listed.iter()).collect();
+    pick(&all)
+}
+
+/// The files Play may start ([`startable`]) by disc, lowest disc first: the disc number in the
+/// file's name (or its folder's), a file without one going with the ROM's disc (or the first). A
+/// cue sheet, m3u or gdi on disk none of whose files is there is left out.
+fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
+    use crate::scan::emulation::names;
+    let number = |p: &Path| {
+        let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+        name(Some(p))
+            .and_then(|n| names::disc(names::stem(&n)))
+            .or_else(|| name(p.parent()).and_then(|n| names::disc(&n)))
+    };
+    let usable =
+        |p: &&PathBuf| !["cue", "gdi", "m3u"].contains(&ext_of(p).as_str()) || !on_disk(p) || !tracks(p).is_empty();
+    let files: Vec<&PathBuf> = startable(e).into_iter().filter(usable).collect();
+    let mut discs: Vec<(u32, Vec<&PathBuf>)> = vec![];
+    let mut loose: Vec<&PathBuf> = vec![];
+    for f in files {
+        match number(f) {
+            Some(n) => match discs.iter_mut().find(|(d, _)| *d == n) {
+                Some((_, v)) => v.push(f),
+                None => discs.push((n, vec![f])),
+            },
+            None => loose.push(f),
         }
     }
-    e.rom.clone()
+    discs.sort_by_key(|(n, _)| *n);
+    let home = number(&e.rom).and_then(|n| discs.iter().position(|(d, _)| *d == n)).unwrap_or(0);
+    match discs.get_mut(home) {
+        Some((_, v)) => {
+            loose.append(v);
+            *v = loose;
+        }
+        None if !loose.is_empty() => discs.push((number(&e.rom).unwrap_or(1), loose)),
+        None => {}
+    }
+    discs
 }
 
 /// The files of a game Play may start: its ROM (the scan's pick) and its other files, without

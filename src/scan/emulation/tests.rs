@@ -1668,3 +1668,45 @@ fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
     assert_eq!(after.len(), 1);
     assert_eq!((after[0].id, after[0].playtime_secs, after[0].favorite), (first, 1800, true));
 }
+
+fn emulator(id: &str, program: &str) -> crate::emulation::detect::Emulator {
+    use crate::emulation::detect::InstallKind;
+    crate::emulation::registry::tests::emu(id, id, InstallKind::Binary { path: program.into() })
+}
+
+/// A GameCube header: game id, disc number (0 = disc 1) and the magic word.
+fn gc_disc(id: &[u8; 6], disc: u8) -> Vec<u8> {
+    let mut h = vec![0u8; 0x80];
+    h[..6].copy_from_slice(id);
+    h[6] = disc;
+    h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+    h
+}
+
+#[test]
+fn a_multi_disc_game_starts_from_its_first_disc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gc = tmp.path().join("gc");
+    // Disc 2 in the format the emulator lists first.
+    write_file(&gc.join("Resident Evil Zero (USA) (Disc 1).iso"), gc_disc(b"GBZE08", 0));
+    write_file(&gc.join("Resident Evil Zero (USA) (Disc 2).rvz"), gc_disc(b"GBZE08", 1));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&gc)).unwrap();
+    assert_eq!(games.len(), 1);
+    let dolphin = || emulator("dolphin", "/usr/bin/dolphin-emu");
+    assert_eq!(play_file(vec![dolphin()], &games[0]), gc.join("Resident Evil Zero (USA) (Disc 1).iso"));
+
+    // Disc 1's cue is a stray copy without its bin, next to the disc's own folder.
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 1).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 1).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let games = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let disc1 = psx.join("Final Fantasy VII (USA) (Disc 1)/Final Fantasy VII (USA) (Disc 1).cue");
+    assert_eq!(play_file(vec![emulator("duckstation", "/usr/bin/duckstation-qt")], &games[0]), disc1);
+}
