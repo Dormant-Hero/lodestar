@@ -1552,3 +1552,32 @@ fn cue_sheets_find_their_files_leniently() {
     assert_eq!(n("Vagrant Story"), 1, "{names:?}");
     assert_eq!(n("Chrono Cross"), 5, "{names:?}");
 }
+
+#[test]
+fn a_cue_without_its_files_joins_its_game_or_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    for d in 1..=3 {
+        let stem = format!("Legend of Dragoon, The (USA) (Disc {d})");
+        if d != 3 {
+            write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_944.9{d}"), &stem));
+        }
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Lone/Brigandine (USA).cue"), cue_text(&["Brigandine (USA).bin"]));
+    // A cue in a folder of its own naming its bin in the folder above.
+    write_file(&psx.join("Tomba! (USA).bin"), ps1_disc("SCUS_942.36", "tomba"));
+    write_file(&psx.join("cues/Tomba! (USA).cue"), cue_text(&["../Tomba! (USA).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    let names = summary(&games);
+    assert_eq!(games.len(), 3, "{names:?}");
+    assert!(games.iter().all(|g| g.emu.as_ref().unwrap().rom.extension().is_some_and(|x| x == "cue")), "{names:?}");
+    let lod = find(&games, "The Legend of Dragoon");
+    assert!(lod.emu.as_ref().unwrap().files.contains(&psx.join("Legend of Dragoon, The (USA) (Disc 3).cue")));
+    // Alone: a game that says what is wrong instead of failing to start.
+    let lone = find(&games, "Brigandine");
+    assert!(lone.launch.is_none());
+    let why = crate::emulation::registry::unplayable_ref(lone.emu.as_ref().unwrap()).expect("a reason");
+    assert!(why.contains("Brigandine (USA).bin"), "{why}");
+}

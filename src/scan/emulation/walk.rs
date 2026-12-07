@@ -123,6 +123,9 @@ pub struct Candidate {
     pub copies: Vec<(usize, PathBuf)>,
     /// The updates and DLC among `files`.
     pub addons: Vec<(PathBuf, Role)>,
+    /// A playlist or sheet none of whose files is there: it joins its game when the scan finds
+    /// that, else it is listed with Play saying what is missing.
+    pub unresolved: bool,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -242,6 +245,7 @@ impl<'a> Walker<'a> {
                 self.group(&root.path, files, None, &root.path.clone());
             }
         }
+        drop_listed_files(&mut self.out);
     }
 
     fn skip_dir(&self, d: &Path, name: &str) -> bool {
@@ -466,6 +470,7 @@ impl<'a> Walker<'a> {
             probe,
             copies: vec![],
             addons: vec![],
+            unresolved: false,
         })
     }
 
@@ -502,7 +507,7 @@ impl<'a> Walker<'a> {
                 return None;
             }
             if rel.contains('/') {
-                let p = dir.join(&rel);
+                let p = joined(dir, &rel);
                 return p.exists().then_some(p);
             }
             find_named(&rel, n.sheet_stem, n.first, &names_here).map(|i| files[i].path.clone())
@@ -525,6 +530,7 @@ impl<'a> Walker<'a> {
                 let mut children: Vec<PathBuf> = vec![];
                 let mut data: Option<PathBuf> = None;
                 let refs = sheet_refs(&files[i].path, &ext, &resolve);
+                let unresolved = refs.found.is_empty() && !refs.missing.is_empty();
                 for (child, is_data) in refs.found {
                     if children.contains(&child) {
                         continue;
@@ -559,7 +565,9 @@ impl<'a> Walker<'a> {
                 }
                 let lead = &files[i];
                 let probe_path = data.clone().unwrap_or_else(|| lead.path.clone());
-                found.push(self.candidate(dir, lead, children, Some(probe_path), plat, console_dir, &files));
+                let mut c = self.candidate(dir, lead, children, Some(probe_path), plat, console_dir, &files);
+                c.unresolved = unresolved;
+                found.push(c);
             }
         }
         if !listed_elsewhere.is_empty() {
@@ -633,6 +641,7 @@ impl<'a> Walker<'a> {
             probe: Probe::default(),
             copies: vec![],
             addons: vec![],
+            unresolved: false,
         }
     }
 }
@@ -691,6 +700,22 @@ fn without_first_track(stem: &str) -> String {
     lower
 }
 
+/// `dir` joined with a sheet's relative path, "../" and "./" taken out (so the file is known by
+/// the same path as when its own folder is walked).
+fn joined(dir: &Path, rel: &str) -> PathBuf {
+    let mut out = dir.to_path_buf();
+    for part in Path::new(rel).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// [`find_named`] in a folder on disk (a sheet outside the folder being grouped).
 fn find_in_folder(dir: &Path, n: &Named) -> Option<PathBuf> {
     let rel = n.text.trim().replace('\\', "/");
@@ -698,7 +723,7 @@ fn find_in_folder(dir: &Path, n: &Named) -> Option<PathBuf> {
         return None;
     }
     if rel.contains('/') {
-        let p = dir.join(&rel);
+        let p = joined(dir, &rel);
         return p.exists().then_some(p);
     }
     let listed: Vec<String> = std::fs::read_dir(dir)
@@ -841,12 +866,14 @@ pub fn is_disc(c: &Candidate) -> bool {
 /// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" +
 /// "(Disc 2)" … with the same title and the same release (region, version …). Other tags may
 /// differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" + "(Arcade Mode) (Disc 2)") as long as
-/// the disc numbers do; else only discs with all the same tags.
+/// the disc numbers do; else only discs with all the same tags. A sheet whose files are all
+/// missing joins the game of its title and release instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
-    let mut loose: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let key = |g: &Candidate| (g.platform.id, names::disc_release_key(&g.name_src));
+    let mut loose: HashMap<(&str, String), Vec<usize>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
-        if names::ext(&file_name(&g.rom)) != "m3u" && names::disc(&g.name_src).is_some() {
-            loose.entry((g.platform.id.to_string(), names::disc_release_key(&g.name_src))).or_default().push(i);
+        if !g.unresolved && names::ext(&file_name(&g.rom)) != "m3u" && names::disc(&g.name_src).is_some() {
+            loose.entry(key(g)).or_default().push(i);
         }
     }
     let mut sets: Vec<Vec<usize>> = vec![];
@@ -865,18 +892,68 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         sets.extend(strict.into_values().filter(|v| v.len() > 1));
     }
     let mut drop = vec![false; games.len()];
-    for idx in sets {
-        let mut idx = idx;
+    for mut idx in sets {
         idx.sort_by_key(|&i| names::disc(&games[i].name_src).unwrap_or(99));
-        let lead = idx[0];
         for &i in &idx[1..] {
-            let (rom, files, size) = (games[i].rom.clone(), games[i].files.clone(), games[i].size);
-            let g = &mut games[lead];
-            g.files.push(rom);
-            g.files.extend(files);
-            g.size = g.size.zip(size).map(|(a, b)| a + b);
+            join(games, idx[0], i);
             drop[i] = true;
         }
+    }
+    for i in 0..games.len() {
+        if !games[i].unresolved || drop[i] {
+            continue;
+        }
+        let to = (0..games.len())
+            .find(|&j| !drop[j] && !games[j].unresolved && !games[j].folder_game && key(&games[j]) == key(&games[i]));
+        if let Some(j) = to {
+            join(games, j, i);
+            drop[i] = true;
+        }
+    }
+    let mut k = 0;
+    games.retain(|_| {
+        k += 1;
+        !drop[k - 1]
+    });
+}
+
+/// Game `i`'s files go to game `to`; the library entry an older scan made for `i` hands over.
+fn join(games: &mut [Candidate], to: usize, i: usize) {
+    let (root, rom, files, size, copies) = {
+        let g = &games[i];
+        (g.root, g.rom.clone(), g.files.clone(), g.size, g.copies.clone())
+    };
+    let g = &mut games[to];
+    g.files.push(rom.clone());
+    g.files.extend(files);
+    g.size = g.size.zip(size).map(|(a, b)| a + b);
+    g.copies.push((root, rom));
+    g.copies.extend(copies);
+}
+
+/// A file another game lists (a bin its cue in another folder names) is not a game of its own.
+fn drop_listed_files(games: &mut Vec<Candidate>) {
+    let owner: HashMap<&Path, usize> =
+        games.iter().enumerate().flat_map(|(i, g)| g.files.iter().map(move |f| (f.as_path(), i))).collect();
+    let moves: Vec<(usize, usize)> = games
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| !g.folder_game)
+        .filter_map(|(i, g)| owner.get(g.rom.as_path()).filter(|&&j| j != i).map(|&j| (j, i)))
+        .collect();
+    if moves.is_empty() {
+        return;
+    }
+    let mut drop = vec![false; games.len()];
+    for (to, i) in moves {
+        if drop[to] {
+            continue;
+        }
+        let (root, rom, copies) = (games[i].root, games[i].rom.clone(), games[i].copies.clone());
+        let g = &mut games[to];
+        g.copies.push((root, rom));
+        g.copies.extend(copies);
+        drop[i] = true;
     }
     let mut k = 0;
     games.retain(|_| {

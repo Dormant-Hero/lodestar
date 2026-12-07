@@ -547,11 +547,33 @@ pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
     if let Some(why) = vita_merged_folder(e, None) {
         return Some(why);
     }
+    if let Some(why) = sheet_problem(e) {
+        return Some(why);
+    }
     match e.platform.as_str() {
         "nintendo_wiiu" => wiiu_problem(&e.rom),
         "sony_vita" if is_dir(&e.rom) => vita_problem(e, vita_finds(current().as_deref().map(|r| &r.config))),
         _ => None,
     }
+}
+
+/// A playlist or cue sheet started alone whose files are all missing: what it lists.
+fn sheet_problem(e: &EmuRef) -> Option<String> {
+    let ext = ext_of(&e.rom);
+    if !["cue", "gdi", "m3u"].contains(&ext.as_str()) || !e.files.is_empty() || !tracks(&e.rom).is_empty() {
+        return None;
+    }
+    let names: Vec<String> =
+        crate::scan::emulation::walk::sheet_files(&e.rom).into_iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    let (first, rest) = names.split_first()?;
+    let what = match rest.len() {
+        0 => format!("{first}, which isn't there"),
+        n => format!("{first} and {n} more, which aren't there"),
+    };
+    Some(format!(
+        "Its .{ext} file lists {what}. Put the missing file next to the .{ext} file, or correct its name in the .{ext} \
+         file, then scan again."
+    ))
 }
 
 /// Whether a scan finds the games installed into Vita3K (its `ux0/app`).
