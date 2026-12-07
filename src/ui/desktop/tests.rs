@@ -1470,7 +1470,7 @@ fn the_search_popup_closes_on_enter() {
 }
 
 /// The meshes drawn in a frame: (bounds, has a texture, vertex count). Console icons are
-/// textured; a ★ is an untextured fan of 11 vertices.
+/// textured; a ★ is an untextured mesh of 21 vertices (a fan with a soft edge).
 fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Rect, bool, usize)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Rect, bool, usize)>) {
         match shape {
@@ -1550,7 +1550,7 @@ fn a_favourites_star_never_moves_the_console_icon() {
                     .map(|m| m.0)
                     .min_by(|a, b| a.left().total_cmp(&b.left()))
             };
-            (*r, g.elided, on_row(true, None).filter(|m| m.width() < 20.0), on_row(false, Some(11)))
+            (*r, g.elided, on_row(true, None).filter(|m| m.width() < 20.0), on_row(false, Some(21)))
         };
         let plain = row("Advance Wars");
         let icon_x = plain.2.unwrap_or_else(|| panic!("{view:?}: a console icon")).center().x;
