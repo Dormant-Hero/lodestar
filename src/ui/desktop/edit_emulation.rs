@@ -427,6 +427,8 @@ fn scanned_files(
     let (extras, main): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| addon(&roles[i]));
     let fold_id = egui::Id::NULL.with(("ls_emu_addons_open", g.id));
     let open = ui.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(extras.len() <= 4);
+    // Neither an add-on nor a sheet whose files are missing.
+    let startable = |i: usize| !addon(&roles[i]) && !matches!(size_of(&files[i]), Some(OnDisk::ListsMissing(..)));
     let mut shown_discs: Vec<u32> = vec![];
     let mut first = true;
     let mut row = |ui: &mut Ui, i: usize, start: &mut Option<String>| {
@@ -459,7 +461,7 @@ fn scanned_files(
                     } else if is_start {
                         ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
                             .on_hover_text("Play starts this file");
-                    } else if hovered && !addon(&roles[i]) && ui.small_button("Start this file").clicked() {
+                    } else if hovered && startable(i) && ui.small_button("Start this file").clicked() {
                         *start = Some(roms::stored(f, g.install_dir.as_deref()));
                     }
                     if let Some(s) = size_of(f) {
