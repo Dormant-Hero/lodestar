@@ -2,7 +2,8 @@
 //! was started from) when Play has several ways — several Play actions, a "Choose when playing"
 //! emulator action, a game with several ROMs (`emulation::roms::entries`). One click starts that
 //! line; "Always use this for this game" remembers it (Play ▾ → Ask every time forgets it).
-//! Play ▾ lists the same lines.
+//! Play ▾ lists the same lines. A game of several discs whose emulator opens no playlist asks
+//! "Choose disc" the same way, without remembering (Edit → Installation keeps a disc).
 
 use super::super::Action;
 use crate::app::AppState;
@@ -86,7 +87,9 @@ pub(crate) fn show(ctx: &egui::Context, st: &mut AppState, pal: &super::super::P
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(300.0);
-                ui.label(RichText::new("Choose what to play").size(12.5).color(pal.dim));
+                let discs = crate::emulation::roms::is_disc_choice(&open.entries);
+                let title = if discs { "Choose disc" } else { "Choose what to play" };
+                ui.label(RichText::new(title).size(12.5).color(pal.dim));
                 ui.add_space(2.0);
                 let mut always = ui.data(|d| d.get_temp::<bool>(always_id(open.id))).unwrap_or(false);
                 for (i, e) in open.entries.iter().enumerate() {
@@ -100,6 +103,9 @@ pub(crate) fn show(ctx: &egui::Context, st: &mut AppState, pal: &super::super::P
                     if b.clicked() {
                         picked = Some((e.choice.clone(), always));
                     }
+                }
+                if discs {
+                    return;
                 }
                 ui.separator();
                 if ui

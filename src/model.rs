@@ -477,6 +477,9 @@ pub struct PlayChoice {
     /// The ROM (`GameRom::key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rom: Option<String>,
+    /// "Choose disc": the disc's file, stored like `UserEdits::start_file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// Shell snippets run around a game session (run with `sh -c`, as the user).

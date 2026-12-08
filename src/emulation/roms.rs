@@ -10,7 +10,8 @@
 //! Play asks "Choose what to play" when there is more than one way: several Play actions, an
 //! emulator Play action set to "Choose when playing" (one line per profile / ROM), or a game
 //! with several ROMs and no Play action of its own (one line per ROM). One way only: Play starts
-//! it at once. "Always use this" remembers a line (`UserEdits::play_default`).
+//! it at once. "Always use this" remembers a line (`UserEdits::play_default`). A game of several
+//! discs whose emulator opens no playlist asks "Choose disc" instead (one line per disc).
 
 use super::registry::Registry;
 use crate::model::{ActionKind, EmuRef, Game, GameAction, GameRom, PlayChoice};
@@ -271,14 +272,15 @@ pub fn entries(reg: Option<&Registry>, g: &Game) -> Vec<Entry> {
     let plays: Vec<(usize, &GameAction)> = g.edits.actions.iter().enumerate().filter(|(_, a)| a.play).collect();
     let mut out = vec![];
     if plays.is_empty() {
-        if roms.len() >= 2 {
-            for r in &roms {
-                // The list is headed "Choose what to play": each line is just the game's name.
-                out.push(Entry {
-                    label: r.name.clone(),
-                    choice: PlayChoice { rom: Some(r.key.clone()), ..Default::default() },
-                });
-            }
+        if roms.len() < 2 {
+            return reg.map(|reg| disc_entries(reg, g)).unwrap_or_default();
+        }
+        for r in &roms {
+            // The list is headed "Choose what to play": each line is just the game's name.
+            out.push(Entry {
+                label: r.name.clone(),
+                choice: PlayChoice { rom: Some(r.key.clone()), ..Default::default() },
+            });
         }
         return out;
     }
@@ -324,11 +326,33 @@ pub fn entries(reg: Option<&Registry>, g: &Game) -> Vec<Entry> {
                     emulator: p.as_ref().map(|p| p.0.clone()),
                     profile: p.as_ref().map(|p| p.1.clone()),
                     rom: r.map(|r| r.key.clone()),
+                    file: None,
                 },
             });
         }
     }
     if out.len() < 2 { vec![] } else { out }
+}
+
+/// "Choose disc": one line per disc when the game has several and its emulator opens no
+/// playlist (`discs::Plan::Ask`), the first disc first.
+fn disc_entries(reg: &Registry, g: &Game) -> Vec<Entry> {
+    let Some(base) = g.emu.as_ref() else { return vec![] };
+    let e = with_start_file(g, default_ref(g, base));
+    let Some((emu, profile)) = super::registry::choose_for(reg, Some(g), &e) else { return vec![] };
+    let super::discs::Plan::Ask(discs) = super::discs::plan(reg, &emu, &profile, &e) else { return vec![] };
+    discs
+        .into_iter()
+        .map(|(n, path)| Entry {
+            label: format!("Disc {n}"),
+            choice: PlayChoice { file: Some(stored(&path, g.install_dir.as_deref())), ..Default::default() },
+        })
+        .collect()
+}
+
+/// Are these the lines of "Choose disc"?
+pub fn is_disc_choice(entries: &[Entry]) -> bool {
+    !entries.is_empty() && entries.iter().all(|e| e.choice.file.is_some())
 }
 
 /// The remembered line ("Always use this") when it is still one of `entries`.
@@ -338,7 +362,7 @@ pub fn remembered(g: &Game, entries: &[Entry]) -> Option<PlayChoice> {
 }
 
 /// Change (a copy of) `g` so that Play starts `c`: that action is the only Play action and
-/// takes the profile / ROM, or that ROM goes first.
+/// takes the profile / ROM, or that ROM goes first, or that disc starts.
 pub fn apply(g: &mut Game, c: &PlayChoice) {
     match c.action {
         Some(i) if i < g.edits.actions.len() => {
@@ -360,6 +384,9 @@ pub fn apply(g: &mut Game, c: &PlayChoice) {
         }
         Some(_) => {}
         None => {
+            if c.file.is_some() {
+                g.edits.start_file.clone_from(&c.file);
+            }
             if let Some(k) = &c.rom {
                 let mut l = effective(g);
                 if let Some(pos) = l.iter().position(|r| r.path.trim() == k.trim()) {

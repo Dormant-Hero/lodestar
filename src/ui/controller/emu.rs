@@ -337,6 +337,9 @@ pub(super) fn choose_always(st: &AppState, id: GameId) -> bool {
 fn choose_items(st: &AppState, id: GameId, entries: &[crate::emulation::roms::Entry]) -> Vec<Item> {
     let mut v: Vec<Item> =
         entries.iter().map(|e| Item::action(e.label.clone(), Act::PlayChoice(id, e.choice.clone()))).collect();
+    if crate::emulation::roms::is_disc_choice(entries) {
+        return v;
+    }
     v.push(Item::value(
         "Always use this for this game",
         if choose_always(st, id) { "On" } else { "Off" },
@@ -346,14 +349,16 @@ fn choose_items(st: &AppState, id: GameId, entries: &[crate::emulation::roms::En
 }
 
 /// Play (A on a game, the game menu's Play): start it, or, when it has several ways to play
-/// and none is remembered, "Choose what to play" (A starts a line, B goes back).
+/// and none is remembered, "Choose what to play" or "Choose disc" (A starts a line, B goes back).
 pub(super) fn play_or_choose(ui: &mut super::ControllerUi, st: &mut AppState, id: GameId, now: f64) {
     ui.close_menus(st);
     if let Some(entries) = st.play_or_choose(id) {
         st.ctx().data_mut(|d| d.remove::<bool>(choose_always_id(id)));
         let name = crate::ui::game_name(st, id);
         let items = choose_items(st, id, &entries);
-        ui.menus.push(Menu::new(MenuKind::ChoosePlay(id), "Choose what to play", items, now).with_subtitle(name));
+        let title =
+            if crate::emulation::roms::is_disc_choice(&entries) { "Choose disc" } else { "Choose what to play" };
+        ui.menus.push(Menu::new(MenuKind::ChoosePlay(id), title, items, now).with_subtitle(name));
     }
 }
 

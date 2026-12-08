@@ -309,3 +309,40 @@ fn reordering_makes_another_rom_the_default() {
     assert_eq!(l[0].path, moved.join("o/MGO2.SELF"));
     assert_eq!(l[1].path, moved);
 }
+
+#[test]
+fn discs_an_emulator_cannot_swap_itself_are_chosen_when_playing() {
+    use crate::emulation::registry::tests::{emu, reg_of};
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("ps2");
+    let disc = |n: u32| dir.join(format!("Xenosaga Episode II (USA) (Disc {n}).iso"));
+    write_file(&disc(1), b"one");
+    write_file(&disc(2), b"two");
+    let mut g = Game::blank("Xenosaga Episode II");
+    g.install_dir = Some(dir.clone());
+    g.emu =
+        Some(EmuRef { platform: "sony_playstation2".into(), rom: disc(1), files: vec![disc(2)], ..Default::default() });
+    let base = g.emu.clone().unwrap();
+    let pcsx2 = reg_of(vec![emu("pcsx2", "pcsx2", InstallKind::Binary { path: "/usr/bin/pcsx2-qt".into() })]);
+    let e = entries(Some(&pcsx2), &g);
+    let labels: Vec<&str> = e.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Disc 1", "Disc 2"]);
+    assert!(is_disc_choice(&e));
+    let started = |g: &Game| argv(registry::spec_with(&pcsx2, g, &base, None).unwrap()).1.last().cloned().unwrap();
+    assert_eq!(started(&g), disc(1).to_string_lossy(), "Play without asking: disc 1");
+    let mut picked = g.clone();
+    apply(&mut picked, &e[1].choice);
+    assert_eq!(started(&picked), disc(2).to_string_lossy());
+    // The disc the user keeps in Edit → Installation starts without asking.
+    g.edits.start_file = Some(stored(&disc(2), g.install_dir.as_deref()));
+    assert!(entries(Some(&pcsx2), &g).is_empty());
+
+    // An emulator that changes discs itself from a playlist: nothing to ask.
+    let mut ps1 = Game::blank("Final Fantasy VII");
+    let cue = |n: u32| t.path().join(format!("ps1/Final Fantasy VII (USA) (Disc {n}).cue"));
+    ps1.emu =
+        Some(EmuRef { platform: "sony_playstation".into(), rom: cue(1), files: vec![cue(2)], ..Default::default() });
+    let duck =
+        reg_of(vec![emu("duckstation", "duckstation", InstallKind::Binary { path: "/usr/bin/duckstation-qt".into() })]);
+    assert!(entries(Some(&duck), &ps1).is_empty());
+}
