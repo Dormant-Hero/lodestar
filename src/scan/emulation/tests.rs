@@ -1568,10 +1568,25 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
     // A cue in a folder of its own naming its bin in the folder above.
     write_file(&psx.join("Tomba! (USA).bin"), ps1_disc("SCUS_942.36", "tomba"));
     write_file(&psx.join("cues/Tomba! (USA).cue"), cue_text(&["../Tomba! (USA).bin"]));
+    // A stray copy of a cue next to its game's own folder.
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy IX (USA) (Disc {d})");
+        write_file(&psx.join(format!("Final Fantasy IX (USA)/{stem}.bin")), ps1_disc("SLUS_012.51", &stem));
+        write_file(&psx.join(format!("Final Fantasy IX (USA)/{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy IX (USA) (Disc 2).cue"), cue_text(&["Final Fantasy IX (USA) (Disc 2).bin"]));
+    write_file(&psx.join("Vagrant Story (USA)/Vagrant Story (USA).bin"), ps1_disc("SLUS_010.40", "vs"));
+    for cue in ["Vagrant Story (USA)/Vagrant Story (USA).cue", "Vagrant Story (USA).cue"] {
+        write_file(&psx.join(cue), cue_text(&["Vagrant Story (USA).bin"]));
+    }
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&psx)).unwrap();
     let names = summary(&games);
-    assert_eq!(games.len(), 3, "{names:?}");
+    assert_eq!(games.len(), 5, "{names:?}");
+    let ff9 = find(&games, "Final Fantasy IX");
+    assert!(ff9.emu.as_ref().unwrap().files.contains(&psx.join("Final Fantasy IX (USA) (Disc 2).cue")));
+    let vs = find(&games, "Vagrant Story");
+    assert!(vs.emu.as_ref().unwrap().files.contains(&psx.join("Vagrant Story (USA).cue")));
     assert!(games.iter().all(|g| g.emu.as_ref().unwrap().rom.extension().is_some_and(|x| x == "cue")), "{names:?}");
     let lod = find(&games, "The Legend of Dragoon");
     assert!(lod.emu.as_ref().unwrap().files.contains(&psx.join("Legend of Dragoon, The (USA) (Disc 3).cue")));

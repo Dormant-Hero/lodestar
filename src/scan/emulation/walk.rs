@@ -875,7 +875,8 @@ pub fn is_disc(c: &Candidate) -> bool {
 /// differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" + "(Arcade Mode) (Disc 2)") as long as
 /// the disc numbers do; else only discs with all the same tags. The discs are in one folder, or
 /// each in a folder of its own next to the others. A sheet whose files are all missing joins
-/// the game of its title and release instead of being a broken game of its own.
+/// the game of its title and release (in its folder, else the only one in a folder below it)
+/// instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
     let key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_release_key(&g.name_src));
     let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
@@ -911,8 +912,23 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         if !games[i].unresolved || drop[i] {
             continue;
         }
-        let to = (0..games.len())
-            .find(|&j| !drop[j] && !games[j].unresolved && !games[j].folder_game && key(&games[j]) == key(&games[i]));
+        let joins = |j: usize| !drop[j] && !games[j].unresolved && !games[j].folder_game;
+        // Its game in the same folder, else the one game of its title and release in a folder
+        // below (a stray copy of a cue next to the game's own folder).
+        let here = set_dir(&games[i]);
+        let below: Vec<usize> = (0..games.len())
+            .filter(|&j| {
+                joins(j)
+                    && games[j].platform.id == games[i].platform.id
+                    && set_dir(&games[j]) != here
+                    && set_dir(&games[j]).starts_with(here)
+                    && names::disc_release_key(&games[j].name_src) == names::disc_release_key(&games[i].name_src)
+            })
+            .collect();
+        let to = (0..games.len()).find(|&j| joins(j) && key(&games[j]) == key(&games[i])).or(match below[..] {
+            [j] => Some(j),
+            _ => None,
+        });
         if let Some(j) = to {
             join(games, j, i);
             drop[i] = true;
