@@ -10,7 +10,7 @@ use crate::ui::widgets::lazy_spinner;
 use egui::{RichText, Sense, Ui, pos2, vec2};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The section's state inside `EditDlg.emu`. Saving (edit.rs `build_edits`) writes `emulator` /
@@ -85,12 +85,51 @@ fn field(ui: &mut Ui, label: &str, pal: &Pal, add: impl FnOnce(&mut Ui)) {
 }
 
 /// What is on disk for one ROM file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum OnDisk {
     Bytes(u64),
+    /// A cue sheet or playlist (its size) naming files that aren't there.
+    ListsMissing(u64, Vec<String>),
     /// A folder (Wii U / PS3 games, their updates and DLC).
     Folder,
     Missing,
+}
+
+impl OnDisk {
+    fn of(f: &Path) -> OnDisk {
+        match std::fs::metadata(f) {
+            Ok(m) if m.is_dir() => OnDisk::Folder,
+            Ok(m) => {
+                let missing: Vec<String> = crate::scan::emulation::walk::sheet_files(f)
+                    .into_iter()
+                    .filter(|(_, found)| found.is_none())
+                    .map(|(name, _)| name)
+                    .collect();
+                if missing.is_empty() { OnDisk::Bytes(m.len()) } else { OnDisk::ListsMissing(m.len(), missing) }
+            }
+            Err(_) => OnDisk::Missing,
+        }
+    }
+
+    /// The size, or what is wrong, after a file's name.
+    fn show(&self, ui: &mut Ui, pal: &Pal) {
+        match self {
+            OnDisk::Bytes(b) => {
+                ui.label(RichText::new(catalog::size_text(*b)).size(12.0).color(pal.dim));
+            }
+            OnDisk::ListsMissing(_, names) => {
+                let what = if names.len() == 1 { "lists a missing file" } else { "lists missing files" };
+                ui.label(RichText::new(what).size(12.0).color(pal.danger)).on_hover_text(format!(
+                    "It points to {}, which isn't there. Play doesn't use it.",
+                    names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            OnDisk::Missing => {
+                ui.label(RichText::new("not found").size(12.0).color(pal.danger));
+            }
+            OnDisk::Folder => {}
+        }
+    }
 }
 
 /// File sizes of a game's ROM files, read on a helper thread (kept per game in egui memory).
@@ -106,12 +145,8 @@ fn rom_sizes(ctx: &egui::Context, id: GameId, files: Vec<PathBuf>) -> Option<Vec
     let c = ctx.clone();
     let spawned = std::thread::Builder::new().name("rom-sizes".into()).spawn(move || {
         let v = files.into_iter().map(|f| {
-            let size = match std::fs::metadata(&f) {
-                Ok(m) if m.is_dir() => OnDisk::Folder,
-                Ok(m) => OnDisk::Bytes(m.len()),
-                Err(_) => OnDisk::Missing,
-            };
-            (f, size)
+            let on_disk = OnDisk::of(&f);
+            (f, on_disk)
         });
         *slot.lock() = Some(v.collect());
         c.request_repaint();
@@ -258,7 +293,7 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
         }
     }
     let sizes = rom_sizes(ui.ctx(), g.id, all);
-    let size_of = |p: &PathBuf| sizes.as_ref().and_then(|v| v.iter().find(|(q, _)| q == p)).map(|(_, s)| *s);
+    let size_of = |p: &PathBuf| sizes.as_ref().and_then(|v| v.iter().find(|(q, _)| q == p)).map(|(_, s)| s.clone());
     let home = st.paths.home.clone();
     let several = e.roms.len() > 1;
     let n = e.roms.len();
@@ -320,14 +355,8 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
                 let shown = if several { format!("   {name}") } else { name };
                 ui.add(egui::Label::new(RichText::new(shown).monospace().size(12.5).color(color)).truncate())
                     .on_hover_text(f.display().to_string());
-                match size {
-                    Some(OnDisk::Bytes(b)) => {
-                        ui.label(RichText::new(catalog::size_text(b)).size(12.0).color(pal.dim));
-                    }
-                    Some(OnDisk::Missing) => {
-                        ui.label(RichText::new("not found").size(12.0).color(pal.danger));
-                    }
-                    _ => {}
+                if let Some(s) = size {
+                    s.show(ui, pal);
                 }
             });
         }
@@ -433,14 +462,8 @@ fn scanned_files(
                     } else if hovered && !addon(&roles[i]) && ui.small_button("Start this file").clicked() {
                         *start = Some(roms::stored(f, g.install_dir.as_deref()));
                     }
-                    match size_of(f) {
-                        Some(OnDisk::Bytes(b)) => {
-                            ui.label(RichText::new(catalog::size_text(b)).size(12.0).color(pal.dim));
-                        }
-                        Some(OnDisk::Missing) => {
-                            ui.label(RichText::new("not found").size(12.0).color(pal.danger));
-                        }
-                        _ => {}
+                    if let Some(s) = size_of(f) {
+                        s.show(ui, pal);
                     }
                     if let Some(t) = &tag {
                         ui.label(RichText::new(t).size(11.5).color(pal.dim));
@@ -848,5 +871,27 @@ pub(super) fn spec_text(spec: &crate::model::LaunchSpec) -> String {
             .join(" "),
         crate::model::LaunchSpec::Url(u) => u.clone(),
         crate::model::LaunchSpec::Steam { appid } => format!("steam://rungameid/{appid}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OnDisk;
+    use crate::test_support::write_file;
+
+    #[test]
+    fn a_cue_whose_bin_is_gone_says_so() {
+        let t = tempfile::tempdir().unwrap();
+        let cue = |name: &str, bin: &str| {
+            let p = t.path().join(name);
+            write_file(&p, format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE2/2352\n").as_bytes());
+            p
+        };
+        write_file(&t.path().join("Game (Disc 1).bin"), b"bin");
+        let fine = cue("Game (Disc 1).cue", "Game (Disc 1).bin");
+        let stray = cue("Game (Disc 2).cue", "Game (Disc 2).bin");
+        assert!(matches!(OnDisk::of(&fine), OnDisk::Bytes(_)));
+        assert_eq!(OnDisk::of(&stray), OnDisk::ListsMissing(54, vec!["Game (Disc 2).bin".into()]));
+        assert_eq!(OnDisk::of(&t.path().join("gone.cue")), OnDisk::Missing);
     }
 }
