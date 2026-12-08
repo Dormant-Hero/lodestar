@@ -1,0 +1,122 @@
+# How boxes lay out
+
+A desktop part view (`[desktop.views.<part>]`, see [desktop.md](desktop.md)) is built from boxes: a `box`
+arranges its children, a `scroll` is a box whose content scrolls, and a `slot` marks where Lodestar draws one of
+its own controls. This page says how Lodestar sizes and places them. Every length is in points.
+
+Lodestar reads and lays these views out, but the desktop window doesn't draw part views yet: what is written
+here is what they will look like once it does.
+
+## The part itself
+
+A part's own elements sit on top of each other in the part's area, as children of an `overlay` box that fills
+it. Each one stretches over the whole part unless it sets a `width`, a `height`, a `halign` or a `valign`.
+`pos` and `size` count only inside a `canvas` box, here as anywhere else.
+
+## Sizes
+
+An element's `width` and `height`, and each entry of a grid's `row_sizes` and `column_sizes`, is one of:
+
+| Size | Means |
+|---|---|
+| a number | that many points |
+| `"auto"` | as big as its content |
+| `"*"`, `"2*"` | a share of the room that is left: `"2*"` takes twice what `"*"` takes |
+| `"@gap"` | the number the `[palette]` entry `gap` holds |
+| `"{ui.…}"` | a setting, read as one of the sizes above |
+
+An element without a `width` or `height` takes the room its place gives it, or, with an alignment, as much as
+its content needs. A grid without `row_sizes` has one row that takes all the room, and likewise for its columns.
+A size Lodestar can't read is laid out as `"auto"`, as if it weren't set: a negative number, a word such as
+`"3x"`, a `[palette]` name the palette hasn't got or that holds a colour, and any binding other than one whole
+`{ui.…}` setting. The creator's Check page names such a palette name.
+
+`min = [width, height]` and `max = [width, height]` hold an element between two sizes; where both apply, `min`
+wins. An element that would stretch but is stopped by its `max` or its own size is centred in its place.
+A track can be a table with limits: `{ size = "*", min = 200, max = 600 }`.
+
+## Layouts
+
+`layout` says how a box arranges its children (`stack` when it is left out). `gap` is the room between them.
+
+- **`stack`**: one line along `direction` (`"vertical"` when it is left out, or `"horizontal"`). The gap goes
+  between the children it places, not before the first, after the last or next to one that takes no space.
+- **`wrap`**: lines along `direction` that start again where the next child won't fit, `gap` apart both ways
+  (none at the end of a line).
+- **`grid`**: rows and columns, with `gap` between the tracks. Each child's `cell = [row, column, row span,
+  column span]` places it; entries left out are 0, 0, 1 and 1, so a child without a `cell` is in the first row
+  and column. A cell past the last track goes in the last one.
+- **`dock`**: each child pinned to an edge with `dock = "top"`, `"bottom"`, `"left"` or `"right"`, in file order,
+  and the child with `dock = "fill"` takes what is left, wherever it is in the file. When no child says `fill`
+  the last child takes the rest. A child that names no edge is pinned left.
+- **`overlay`**: on top of each other.
+- **`canvas`**: each child at its `pos`, in points from the box's inner edge (inside its padding and border), as
+  big as its `size` where it has no `width` or `height`.
+- **`viewbox`**: one child laid out at its own size, then scaled to fit the box, its text with it.
+
+In a grid, `share` lines tracks up across the part: every track with `share = "label"` in any grid of the part
+takes the size of the widest of them, so the label columns of separate rows of facts line up.
+
+```toml
+[[desktop.views.panel.elements.children]]
+type = "box"
+layout = "grid"
+column_sizes = [{ size = "auto", share = "label" }, "*"]
+```
+
+## What takes no space
+
+In the page, the panel, the top bar, the strip and the backdrop, an element takes no space when it has
+`visible = false`, when its `visible_if` says no or its `hidden_if` says yes, when it is a text that comes out
+empty, or when it is a picture with no file. Its neighbours close up, gaps included. To keep the space anyway,
+give the element a fixed `width` and `height`: it then shows nothing where it would have been.
+
+`opacity` never takes an element out. An element faded to 0 keeps its space, so fading one in or out never moves
+the others.
+
+## Tiles, list rows and group headers
+
+A tile, a list row or a group header is drawn once for every game, and one layout serves them all, so a game's
+data never changes where things go:
+
+- Only `visible = false` takes an element out. `visible_if` and `hidden_if` are checked when it is drawn: an
+  element they hide keeps its space and draws nothing (a favourite star keeps its corner on every tile).
+- An empty text or a missing picture keeps its space.
+- A text with a binding in it, such as `{game.name}`, is as tall as its lines (`max_lines`, else one) whatever it
+  says, and as wide as the room it is given; a longer value is cut with "…". In a horizontal stack or a wrap it
+  needs a `width`, as there it is given no room of its own.
+- A picture takes the room its `width`, `height` or place gives it; it never sizes itself.
+- A `repeat` box keeps its own size and lays out no copies, and `order` is left as the file has it.
+
+## Repeat and order
+
+`repeat = "{…}"` lays a box's children out once for each item of the value. A value that is plain text is one
+item when it has something in it and none when it is empty, so such a box shows its children once or not at all.
+A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted.
+
+`order` names the ids of a box's children to lay out first, in that order; the others follow as the file has
+them. The children are still drawn in file order (and by `z`), whatever order they are laid out in.
+
+## Looks, clip and scroll
+
+A box draws, in this order: its `shadow`, its `background` (a colour or a gradient) with its `corner_radius`,
+its border (`border_color` with `border_width`; sides of different widths are drawn as a strip each, with square
+corners), then its children. Within a box, children are drawn in file order, then by `z`.
+
+`opacity` on a box fades it and everything in it. `clip = true` cuts everything in the box at its edge, as a
+rectangle (rounded corners don't cut).
+
+A `scroll` lays its content out at its full length along its `direction` and always cuts it at its edge. It shows
+its content from the start.
+
+## Slots
+
+A `slot` is a place for one of Lodestar's own controls (`slot = "play"`, `"search"` …). It takes the size its
+`width`, `height` and place give it. Whatever the part draws above it (a later element, a higher `z`) is drawn
+over the control; whatever comes before it, under.
+
+## Text
+
+Text in a box is measured with its font, size, letter spacing, line spacing, case and alignment, as it is drawn,
+so a text sized to its content is drawn on the lines it was measured on, without a "…" it wasn't measured with. Its padding
+works as it does everywhere: the left padding on both sides, the top padding above and below.

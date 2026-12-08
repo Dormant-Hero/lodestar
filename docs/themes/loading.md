@@ -145,9 +145,13 @@ are.
 | `blur`, `shadow.blur`, `shadow.spread`, `selected_glow.blur` | 0 to 0.1 of the screen; 0 to 100 points |
 | `selected_scale` | 0.05 to 8 |
 | a gradient's `stops` | at most 64 |
+| box `row_sizes`, `column_sizes` | at most 256 entries |
 | `[desktop]` `background_image_layers`, `background_image_masks` | at most 16 each |
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
 | one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
+
+A repeated box lays out at most 500 copies, and a desktop part at most 5,000 elements with the copies counted;
+past them, the rest isn't laid out.
 
 A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
 entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
