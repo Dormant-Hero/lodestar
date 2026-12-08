@@ -243,6 +243,13 @@ impl Default for ViewOpts {
 }
 
 impl ViewOpts {
+    /// What desktop parts are drawn with: the theme as designed, whatever the controller's look
+    /// switches and text size say; motion as the desktop asks; theme videos off, as the
+    /// desktop window plays none yet.
+    fn desktop() -> ViewOpts {
+        ViewOpts { videos: false, reduce_motion: desktop_reduces_motion(), ..ViewOpts::default() }
+    }
+
     pub fn from_config(c: &crate::config::ControllerConfig) -> ViewOpts {
         ViewOpts {
             blur_background: c.blur_background,
@@ -540,6 +547,7 @@ impl Renderer {
         scene: &Scene,
     ) -> Output {
         let (now, dt, ppp) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0), i.pixels_per_point));
+        let controller_opts = scene.extra.desk.map(|_| std::mem::replace(&mut self.opts, ViewOpts::desktop()));
         // A theme with layouts for other screen shapes: follow the screen (the views prepared
         // for the old shape are dropped and the next frame uses the new layout).
         if !theme.file.aspects.is_empty() && screen.height() > 0.0 {
@@ -635,6 +643,9 @@ impl Renderer {
         }
         if f.out.animating {
             ui.ctx().request_repaint();
+        }
+        if let Some(opts) = controller_opts {
+            self.opts = opts;
         }
         f.out
     }

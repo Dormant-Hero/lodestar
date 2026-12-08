@@ -70,6 +70,8 @@ fn part_key(part: DeskPart) -> usize {
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
+        #[cfg(test)]
+        tests::drawn_with(self.opts);
         let mut pieces = self.arrange_part(f, view, part, rect.size());
         let at = rect.min.to_vec2();
         let mut steps = std::mem::take(&mut self.steps);

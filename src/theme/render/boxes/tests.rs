@@ -26,6 +26,15 @@ thread_local! {
     static COPIES_FORCED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    /// The options the last part drawn on this thread was drawn with.
+    static DRAWN_WITH: std::cell::Cell<Option<ViewOpts>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn drawn_with(opts: ViewOpts) {
+    DRAWN_WITH.with(|d| d.set(Some(opts)));
+}
+
 pub(super) fn forced_copies() -> Option<usize> {
     COPIES_FORCED.with(std::cell::Cell::get)
 }
@@ -94,7 +103,8 @@ impl Harness {
         Harness::from_file(ThemeFile::parse(src).unwrap(), pictures)
     }
 
-    /// A theme made of `file`, its folder holding `pictures` (relative path, width, height).
+    /// A theme made of `file`, its folder holding `pictures` (relative path, width, height; a
+    /// file that isn't a `.png` holds a few bytes).
     pub fn from_file(file: ThemeFile, pictures: &[(&str, u32, u32)]) -> Harness {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("theme");
@@ -102,7 +112,11 @@ impl Harness {
         for (name, w, h) in pictures {
             let path = folder.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            image::RgbImage::from_pixel(*w, *h, image::Rgb([200, 40, 40])).save(&path).unwrap();
+            if name.ends_with(".png") {
+                image::RgbImage::from_pixel(*w, *h, image::Rgb([200, 40, 40])).save(&path).unwrap();
+            } else {
+                std::fs::write(&path, b"not a picture").unwrap();
+            }
         }
         let theme = Theme::new("boxes", file, Some(crate::theme::paths::ThemeFolder::open(folder)));
         let ctx = egui::Context::default();
@@ -1183,4 +1197,52 @@ fn a_scroll_box_lays_its_content_out_at_full_length_and_cuts_it_to_its_rect() {
         .collect();
     assert_eq!(clips.len(), 20);
     assert!(clips.iter().all(|c| *c == r(0.0, 0.0, 250.0, 200.0)), "cut to the scroll box");
+}
+
+#[test]
+fn a_part_is_drawn_with_the_desktops_options_not_the_controllers() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\nstyle = {{ font_size = 20 }}\n\
+         [[desktop.views.page.elements.children]]\ntype = \"datetime\"\nclock = true\nstyle = {{ font_size = 20 }}\n\
+         [[desktop.views.page.elements.children]]\ntype = \"image\"\npath = [\"video:clip.mp4\", \"a.png\"]\n\
+         width = 40\nheight = 20\n\
+         [[games.elements]]\ntype = \"text\"\ntext = \"{{game.name}}\"\nstyle = {{ font_size = 0.05 }}\n"
+    );
+    let mut h = Harness::with_files(&src, &[("a.png", 40, 20), ("clip.mp4", 1, 1)]);
+    let size = vec2(400.0, 300.0);
+    let picture =
+        |out: &egui::FullOutput| out.shapes.iter().any(|s| s.shape.texture_id() != egui::TextureId::default());
+    h.draw_until(size, 100_000, &|h| h.images.waiting() == 0 && h.r.states.values().any(|s| s.fade.ready_at.is_some()));
+    let plain = h.draw(size);
+    assert!(picture(&plain), "the still picture is drawn");
+    assert_eq!(DRAWN_WITH.with(std::cell::Cell::get), Some(ViewOpts::desktop()));
+    assert!(!ViewOpts::desktop().videos, "no theme video in desktop parts");
+    h.r.opts = ViewOpts { text_scale: 2.0, show_titles: false, show_clock: false, videos: true, ..ViewOpts::default() };
+    let switched = h.draw(size);
+    // Texts by place and size (the clock's digits may turn over between two frames).
+    let looks = |out: &egui::FullOutput| -> Vec<String> {
+        out.shapes
+            .iter()
+            .map(|s| match &s.shape {
+                egui::Shape::Text(t) => format!("text at {:?} in {:?}", t.pos, t.galley.job.sections[0].format.font_id),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(looks(&switched), looks(&plain), "the controller's switches don't reach it");
+    assert_eq!(switched.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Text(_))).count(), 2, "the clock too");
+    assert_eq!(h.r.opts.text_scale, 2.0, "and the controller keeps them");
+    // A controller view still follows them.
+    let games = h.r.prepare(&h.theme, ViewKind::Games, None, None).unwrap();
+    let font = |out: &egui::FullOutput| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.font_id.size),
+            _ => None,
+        })
+    };
+    let big = h.draw_view(size, &games, None, ViewKind::Games);
+    h.r.opts = ViewOpts::default();
+    let normal = h.draw_view(size, &games, None, ViewKind::Games);
+    assert_eq!(font(&big), font(&normal).map(|s| s * 2.0));
 }
