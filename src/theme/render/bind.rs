@@ -14,6 +14,7 @@ pub use dates::{format_date, local_time};
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
 
+use super::expr;
 use crate::library::Collection;
 use crate::model::*;
 use std::borrow::Cow;
@@ -33,7 +34,7 @@ type Write = fn(&Binder, &str, Form, &mut String);
 type Namespace = fn(&str) -> Option<(Field, &str)>;
 
 /// What a binding key reads: found once by `field`, then called for every value written.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Field {
     write: Write,
 }
@@ -46,9 +47,14 @@ impl Field {
         Field { write }
     }
 
+    /// The field `key` names and its argument; an unknown key's field writes nothing.
+    pub(super) fn of(key: &str) -> (Field, &str) {
+        field(key).unwrap_or((Field::NONE, ""))
+    }
+
     /// Write the value for `b`; `arg` is what `field` left of the key (`hero` in
     /// `collection.art.hero`).
-    fn write(self, b: &Binder, arg: &str, form: Form, out: &mut String) {
+    pub(super) fn write(self, b: &Binder, arg: &str, form: Form, out: &mut String) {
         (self.write)(b, arg, form, out)
     }
 }
@@ -119,7 +125,7 @@ impl<'a> Binder<'a> {
 
     /// Value of one binding key. `raw` = machine form (DateTime elements want unix seconds).
     pub fn value(&self, key: &str, raw: bool, out: &mut String) {
-        let (field, arg) = field(key).unwrap_or((Field::NONE, ""));
+        let (field, arg) = Field::of(key);
         field.write(self, arg, if raw { Form::Raw } else { Form::Text }, out);
     }
 
@@ -129,35 +135,8 @@ impl<'a> Binder<'a> {
             return Cow::Borrowed(tpl);
         }
         let mut out = String::with_capacity(tpl.len() + 16);
-        self.resolve_into(tpl, raw, &mut out, false);
+        expr::template(tpl).write(self, if raw { Form::Raw } else { Form::Text }, &mut out);
         Cow::Owned(out)
-    }
-
-    /// Resolve `tpl` into `out`.
-    /// `path`: a picture's path, where values that name files are used as stored.
-    fn resolve_into(&self, tpl: &str, raw: bool, out: &mut String, path: bool) {
-        let mut rest = tpl;
-        while let Some(open) = rest.find('{') {
-            out.push_str(&rest[..open]);
-            let after = &rest[open + 1..];
-            match after.find('}') {
-                Some(close) => {
-                    let (field, arg) = field(after[..close].trim()).unwrap_or((Field::NONE, ""));
-                    let form = match (path, raw) {
-                        (true, _) => Form::Path,
-                        (false, true) => Form::Raw,
-                        (false, false) => Form::Text,
-                    };
-                    field.write(self, arg, form, out);
-                    rest = &after[close + 1..];
-                }
-                None => {
-                    out.push_str(&rest[open..]);
-                    rest = "";
-                }
-            }
-        }
-        out.push_str(rest);
     }
 
     /// Candidate strings for an image path: the resolved template (nothing for an empty one).
@@ -165,13 +144,14 @@ impl<'a> Binder<'a> {
         if tpl.trim().is_empty() {
             return;
         }
+        let t = expr::template(tpl);
         let mut s = String::with_capacity(tpl.len() + 16);
-        self.resolve_into(tpl, false, &mut s, true);
+        t.write(self, Form::Path, &mut s);
         out.push(s);
         // A theme's own console picture that is missing falls back to Lodestar's.
-        if self.collection_art.is_some() && (tpl.contains("{collection.art.") || tpl.contains("{game.consoleart.")) {
+        if self.collection_art.is_some() && t.console_art() {
             let mut s = String::with_capacity(tpl.len() + 16);
-            Binder { collection_art: None, ..*self }.resolve_into(tpl, false, &mut s, true);
+            t.write(&Binder { collection_art: None, ..*self }, Form::Path, &mut s);
             if out.last() != Some(&s) {
                 out.push(s);
             }
@@ -190,7 +170,7 @@ impl<'a> Binder<'a> {
     ) -> Option<crate::model::BackgroundPlacement> {
         let g = self.game?;
         let pl = g.edits.background_placement?;
-        let bound = |t: &str| t.contains("{art.hero}");
+        let bound = |t: &str| expr::template(t).binds_hero();
         if !(bound(tpl) || fallbacks.iter().any(|f| bound(f))) {
             return None;
         }

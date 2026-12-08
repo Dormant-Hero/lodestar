@@ -15,6 +15,7 @@
 pub mod bind;
 pub mod draw;
 mod elements;
+pub(crate) mod expr;
 pub mod gradient;
 mod items;
 mod lists;
