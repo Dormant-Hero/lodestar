@@ -168,6 +168,15 @@ impl ControllerUi {
                 .with_help("L3 + R3, Select + Start, LB + RB + Start, or record the buttons you want."),
             Item::action("The Home button", Act::MenuButtonPick(MenuButton::Home))
                 .with_help(settings::home_button_note()),
+            Item::value(
+                settings::MENU_BUTTON_DESKTOP_ASK,
+                settings::on(c.guide_opens_controller_mode),
+                Act::Setting(menu::Setting::GuideDesktop),
+            )
+            .with_help(
+                "Like Steam's button, which opens Big Picture. Turn it off if the button is meant for something \
+                 else on the desktop. Settings can change it later.",
+            ),
         ]
     }
 
@@ -418,6 +427,14 @@ impl ControllerUi {
     fn sys_act(&mut self, st: &mut AppState, act: Act, dir: i32, now: f64) {
         match act {
             Act::MenuButtonPick(choice) => self.pick_menu_button(st, choice),
+            Act::Setting(menu::Setting::GuideDesktop) => {
+                // Switched on the question: saved now, and the question stays.
+                self.apply_setting(st, menu::Setting::GuideDesktop);
+                let question = Self::menu_button_question(&st.config.controller);
+                if let Some(m) = self.sys.menus.iter_mut().find(|m| m.kind == MenuKind::MenuButtonAsk) {
+                    m.replace_items(question);
+                }
+            }
             Act::PickMenuCombo => self.open_combo_picker(st, now),
             Act::MenuComboPreset(combo) => self.use_menu_combo(st, combo),
             Act::RecordMenuCombo => self.open_combo_recorder(st, now),
@@ -514,6 +531,8 @@ impl ControllerUi {
                 };
                 match act {
                     Some(Act::Volume) => self.sys_act(st, Act::Volume, dir, now),
+                    // A switch: ← and → flip it too, as in Settings.
+                    Some(a @ Act::Setting(_)) => self.sys_act(st, a, 0, now),
                     Some(a) if nav == Nav::Accept => self.sys_act(st, a, 0, now),
                     _ => {}
                 }
@@ -827,7 +846,15 @@ mod tests {
         assert_eq!(top(&ui), Some(MenuKind::MenuButtonAsk));
         let m = ui.sys.menus.last().unwrap();
         assert_eq!(m.title, "Which button opens Lodestar's menu?");
-        assert_eq!(choices(&ui), ["A button combination (L3 + R3)", "Change combination", "The Home button"]);
+        assert_eq!(
+            choices(&ui),
+            [
+                "A button combination (L3 + R3)",
+                "Change combination",
+                "The Home button",
+                "In desktop mode, this button switches to controller mode"
+            ]
+        );
         assert_eq!(m.selected_act(), Some(&Act::MenuButtonPick(MenuButton::Combo)), "the combination is preselected");
         // Each choice explains itself when selected (or hovered), nothing up front.
         assert!(m.items.iter().all(|i| !i.info));
@@ -857,6 +884,47 @@ mod tests {
         let mut ui = ControllerUi::new();
         ui.on_guide(&mut st, false, 3.0);
         assert!(ui.sys.menus.is_empty());
+    }
+
+    /// The question also says whether the button switches desktop mode to controller mode (on
+    /// for a new install): A, ← and → flip it there, saved at once, and the question stays until
+    /// a button is chosen.
+    #[test]
+    fn menu_button_question_offers_the_desktop_switch() {
+        // No other test's fake game may run during this one.
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = st_with_game(dir.path());
+        st.mode = Mode::Desktop;
+        st.config.controller.guide_opens_controller_mode = true;
+        let mut ui = ControllerUi::new();
+        ui.on_guide(&mut st, false, 0.0);
+        assert_eq!(top(&ui), Some(MenuKind::MenuButtonAsk));
+        assert!(st.pending_mode_for_test().is_none(), "the first press only asks");
+        let switch = |ui: &ControllerUi| ui.sys.menus.last().unwrap().items[3].value.clone().unwrap();
+        assert_eq!(switch(&ui), "On");
+        for _ in 0..3 {
+            ui.sys_nav(&mut st, Nav::Down, 0.5);
+        }
+        let saved = |st: &AppState| crate::config::Config::load(&st.paths).controller.guide_opens_controller_mode;
+        for (nav, on) in [(Nav::Accept, false), (Nav::Right, true), (Nav::Left, false), (Nav::Accept, true)] {
+            ui.sys_nav(&mut st, nav, 1.0);
+            assert_eq!(top(&ui), Some(MenuKind::MenuButtonAsk), "{nav:?}: the question stays");
+            assert_eq!(switch(&ui), if on { "On" } else { "Off" }, "{nav:?}");
+            assert_eq!((st.config.controller.guide_opens_controller_mode, saved(&st)), (on, on), "{nav:?}");
+            assert_eq!(
+                ui.sys.menus.last().unwrap().selected_act(),
+                Some(&Act::Setting(menu::Setting::GuideDesktop)),
+                "{nav:?}: still on the line"
+            );
+        }
+        assert!(!st.config.controller.menu_button_asked, "not answered by the switch");
+        // The answer, then the button switches to controller mode.
+        ui.sys_nav(&mut st, Nav::Up, 2.0);
+        ui.sys_nav(&mut st, Nav::Accept, 2.0);
+        assert!(ui.sys.menus.is_empty() && st.config.controller.menu_button == MenuButton::Home);
+        ui.on_guide(&mut st, false, 3.0);
+        assert_eq!(st.pending_mode_for_test(), Some(Mode::Controller));
     }
 
     #[test]

@@ -31,6 +31,16 @@ pub(crate) struct Undo {
     pub until: Instant,
 }
 
+/// The frame of the notes at the bottom of the window (Undo, the random pick, the zoom level).
+pub(super) fn toast_frame(ui: &egui::Ui, pal: &Pal) -> egui::Frame {
+    egui::Frame::new()
+        .fill(pal.surface_alt)
+        .stroke(egui::Stroke::new(1.0, pal.border))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 8))
+        .shadow(ui.visuals().popup_shadow)
+}
+
 impl DesktopUi {
     /// `gone` leave the view: keep the user's place (the next game that stays, else the one
     /// before) and drop them from the multi-selection.
@@ -160,32 +170,26 @@ impl DesktopUi {
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(pal.surface_alt)
-                    .stroke(egui::Stroke::new(1.0, pal.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(14, 8))
-                    .shadow(ui.visuals().popup_shadow)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&u.text).color(pal.text));
-                            ui.add_space(8.0);
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("Undo").color(pal.selection).strong())
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                undo_clicked = true;
-                            }
-                            if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Close, false, 20.0, "")
-                                .clicked()
-                            {
-                                close = true;
-                            }
-                        });
+                toast_frame(ui, &pal).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&u.text).color(pal.text));
+                        ui.add_space(8.0);
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("Undo").color(pal.selection).strong())
+                                    .frame(false),
+                            )
+                            .clicked()
+                        {
+                            undo_clicked = true;
+                        }
+                        if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Close, false, 20.0, "")
+                            .clicked()
+                        {
+                            close = true;
+                        }
                     });
+                });
             });
         if undo_clicked {
             let Some(u) = self.undo.take() else { return };

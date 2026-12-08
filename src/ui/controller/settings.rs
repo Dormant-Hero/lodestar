@@ -60,6 +60,8 @@ pub(crate) const MENU_BUTTON_LABEL: &str = "Lodestar's menu button";
 pub(crate) const MENU_COMBO_LABEL: &str = "Combination";
 pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodestar";
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
+/// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
+pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
 
 /// What prompts call the menu button ("L3 + R3", "Home").
 pub(crate) fn menu_button_name(st: &AppState) -> String {
@@ -73,7 +75,7 @@ fn next_open_in(o: crate::autostart::OpenIn, tray: bool) -> crate::autostart::Op
     choices[(at + 1) % choices.len()]
 }
 
-fn on(b: bool) -> &'static str {
+pub(super) fn on(b: bool) -> &'static str {
     if b { "On" } else { "Off" }
 }
 

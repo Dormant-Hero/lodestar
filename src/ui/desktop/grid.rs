@@ -71,8 +71,9 @@ impl DesktopUi {
     pub(super) fn grid_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
-        // Ctrl + wheel resizes covers.
+        // Ctrl + wheel resizes covers (elsewhere it zooms the interface, zoom.rs).
         let hovered = ui.rect_contains_pointer(ui.max_rect());
+        self.covers_hovered = hovered;
         if hovered {
             let zoom = ui.input(|i| i.zoom_delta());
             if zoom != 1.0 {

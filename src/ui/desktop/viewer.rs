@@ -66,6 +66,8 @@ impl ViewerDlg {
 const SIDE: f32 = 76.0;
 const TOP: f32 = 64.0;
 const BOTTOM: f32 = 70.0;
+/// One Ctrl + / Ctrl - press: about one notch of the mouse wheel.
+const KEY_ZOOM: f32 = 1.25;
 
 /// Draw the viewer; false once it is closed.
 pub(super) fn viewer(ctx: &egui::Context, st: &mut AppState, d: &mut ViewerDlg, pal: &Pal, bold: &FontFamily) -> bool {
@@ -235,6 +237,15 @@ fn show_image(
             d.zoom_img = Some(img);
         }
     }
+    // Ctrl + / Ctrl - / Ctrl + 0 zoom the picture around its middle (the interface stays as it is
+    // while the viewer is open).
+    let keys = super::zoom::take_keys(ui.ctx());
+    if keys.reset {
+        d.zoom = None;
+    } else if keys.steps != 0 {
+        d.zoom = av::zoom_by(d.zoom, KEY_ZOOM.powi(keys.steps), area.center(), area, view.size(), img, one);
+        d.zoom_img = Some(img);
+    }
     if bg.dragged() {
         match &mut d.zoom {
             Some(z) => z.pan(bg.drag_delta(), view.size(), img),
@@ -332,25 +343,30 @@ fn bottom_bar(ui: &Ui, d: &mut ViewerDlg, p: &egui::Painter, g: &Geom, img: Opti
         let g = p.layout_no_wrap(text, FontId::proportional(13.0), Color32::from_gray(200));
         p.galley(pos2(screen.right() - 22.0 - g.size().x, cy - g.size().y / 2.0), g, Color32::WHITE);
     }
-    let hint = p.layout_no_wrap(
-        hint_text(d.zoom.is_some(), d.entries.len()).into(),
-        FontId::proportional(12.0),
-        Color32::from_gray(130),
-    );
-    if screen.left() + 22.0 + hint.size().x + 16.0 < screen.center().x - total / 2.0 {
+    let room = screen.center().x - total / 2.0 - screen.left() - 22.0 - 16.0;
+    let hint = hints(d.zoom.is_some(), d.entries.len())
+        .iter()
+        .map(|t| p.layout_no_wrap((*t).into(), FontId::proportional(12.0), Color32::from_gray(130)))
+        .find(|g| g.size().x < room);
+    if let Some(hint) = hint {
         p.galley(pos2(screen.left() + 22.0, cy - hint.size().y / 2.0), hint, Color32::WHITE);
     }
 }
 
-/// The bottom-left hint: dragging moves the picture only when it is zoomed in; at fit a sideways
-/// drag goes to the previous / next picture (when there is one).
-fn hint_text(zoomed: bool, pictures: usize) -> &'static str {
+/// The bottom-left hint, longest first: the bar shows the first one that fits beside the chips.
+/// Dragging moves the picture only when it is zoomed in; at fit a sideways drag goes to the
+/// previous / next picture (when there is one).
+fn hints(zoomed: bool, pictures: usize) -> &'static [&'static str] {
     if zoomed {
-        "Drag to move · scroll to zoom · double-click: fit"
+        &["Drag to move · scroll to zoom · double-click: fit", "Drag to move · scroll to zoom"]
     } else if pictures > 1 {
-        "Scroll or double-click to zoom · drag sideways for the next picture"
+        &[
+            "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture",
+            "Scroll, Ctrl + / - or double-click to zoom",
+            "Scroll or Ctrl + / - to zoom",
+        ]
     } else {
-        "Scroll or double-click to zoom"
+        &["Scroll, Ctrl + / - or double-click to zoom", "Scroll or Ctrl + / - to zoom"]
     }
 }
 
@@ -376,14 +392,14 @@ fn round_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str, pal: &
 
 #[cfg(test)]
 mod tests {
-    use super::hint_text;
+    use super::hints;
 
     #[test]
     fn hint_mentions_dragging_to_move_only_when_zoomed() {
-        assert!(hint_text(true, 3).starts_with("Drag to move"));
-        assert!(hint_text(true, 1).starts_with("Drag to move"));
-        assert!(!hint_text(false, 3).contains("move"));
-        assert!(hint_text(false, 3).contains("drag sideways"));
-        assert!(!hint_text(false, 1).contains("drag"));
+        assert!(hints(true, 3).iter().all(|h| h.starts_with("Drag to move")));
+        assert!(hints(true, 1).iter().all(|h| h.starts_with("Drag to move")));
+        assert!(hints(false, 3).iter().all(|h| !h.contains("move")));
+        assert!(hints(false, 3)[0].contains("drag sideways"));
+        assert!(hints(false, 1).iter().all(|h| !h.contains("drag")));
     }
 }

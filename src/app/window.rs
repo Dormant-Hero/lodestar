@@ -74,98 +74,29 @@ impl App {
             log::error!("loading library: {e:#}");
             vec![]
         });
-        let themes = ThemeManager::new(paths.themes_dir());
-        let (desktop_theme, desktop_problem) =
-            themes.load_with_scheme(&config.desktop_theme, config.desktop_color_scheme.as_deref());
-        let (controller_theme, controller_problem) =
-            themes.load_with_scheme(&config.controller.theme, config.controller.color_scheme.as_deref());
-        let (bg_tx, bg_rx) = unbounded();
         let mode = opts.force_mode.unwrap_or(match config.start_mode {
             StartMode::Desktop => Mode::Desktop,
             StartMode::Controller => Mode::Controller,
         });
-        ctx.set_zoom_factor(config.ui_scale.clamp(0.5, 3.0));
-        let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
-        addons.set_no_launch(opts.screenshot.is_some());
         if opts.screenshot.is_some() {
             // Screenshot runs never go online: every HTTP client refuses internet hosts (local
             // mock servers still work), and nothing queues metadata lookups.
             crate::art::net::set_local_only();
             crate::metadata::wikipedia::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        addons.refresh();
         crate::launch::detached::trim_left_logs(paths.cache_dir.join("logs"));
-        let mut st = AppState {
-            addons,
-            images: ImageCache::new(&ctx, paths.thumbs_dir()),
-            launcher: Launcher::new(&ctx),
-            input: InputHub::new(&ctx, &config.controller),
-            metadata: MetadataFetcher::new(&ctx, paths.art_dir(), &config.metadata),
-            achievements: crate::achievements::Hub::new(&ctx, paths.cache_dir.join("achievements")),
-            achievements_fake_for: None,
-            achievements_published: false,
-            art: crate::art::ArtService::new(
-                &ctx,
-                paths.art_dir(),
-                paths.cache_dir.join("art-thumbs"),
-                &config.metadata,
-            ),
-            art_state: Default::default(),
-            auto_art: crate::art_app::AutoArt::new(opts.screenshot.is_none()),
-            igdb_backfill: crate::igdb::Backfill { enabled: opts.screenshot.is_none(), ..Default::default() },
-            wiki_backfill: crate::metadata::wikipedia::Backfill {
-                enabled: opts.screenshot.is_none(),
-                ..Default::default()
-            },
-            lookups: Default::default(),
-            import_state: Default::default(),
-            merge_suggestions: vec![],
-            library: Library::default(),
-            excl: Default::default(),
-            fonts: FontRegistry::new(),
-            themes,
-            desktop_theme,
-            controller_theme,
-            mode,
-            scan: ScanStatus::default(),
-            toasts: vec![],
-            ctx: ctx.clone(),
-            bg_tx,
-            bg_rx,
-            pending_mode: None,
-            quit: false,
-            minimized_for_game: false,
-            game_ended_at: None,
-            style_generation: 1,
-            scan_count: 0,
-            rescan_queued: false,
-            force_windowed: opts.windowed,
-            no_minimize: opts.no_minimize,
-            no_launch: opts.screenshot.is_some(),
-            window_restorable: !is_wayland(|k| std::env::var_os(k)),
-            launch_undo: Default::default(),
-            rescan_at: None,
-            failed_launches: Default::default(),
-            non_play_sessions: Default::default(),
-            edit_bg: Default::default(),
-            steam_names: Default::default(),
-            switch_prompt: None,
-            switch: Default::default(),
-            game_opts: Default::default(),
-            running: Default::default(),
-            shell: Default::default(),
-            romm: Default::default(),
-            update: Default::default(),
-            welcome: Default::default(),
-            autostart: crate::autostart_app::AutostartState::new(
-                crate::autostart::dir(),
-                crate::autostart::in_test_home(),
-            ),
-            secrets: Default::default(),
-            paths,
-            config,
-            db,
-        };
+        let autostart =
+            crate::autostart_app::AutostartState::new(crate::autostart::dir(), crate::autostart::in_test_home());
+        let (mut st, theme_problem) = AppState::new(&ctx, paths, config, db, mode, autostart);
+        let scripted = opts.screenshot.is_some();
+        st.addons.set_no_launch(scripted);
+        st.auto_art = crate::art_app::AutoArt::new(!scripted);
+        st.igdb_backfill.enabled = !scripted;
+        st.wiki_backfill.enabled = !scripted;
+        st.force_windowed = opts.windowed;
+        st.no_minimize = opts.no_minimize;
+        st.no_launch = scripted;
+        st.window_restorable = !is_wayland(|k| std::env::var_os(k));
         let had_games = !games.is_empty();
         st.set_games(games);
         // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
@@ -185,12 +116,7 @@ impl App {
         st.refresh_autostart(&opts);
         // A theme named in the config that isn't there (deleted, typo): say so once, for the
         // mode it shows in first (the other one's message would be a stale toast by then).
-        let problem = if mode == Mode::Controller {
-            controller_problem.or(desktop_problem)
-        } else {
-            desktop_problem.or(controller_problem)
-        };
-        if let Some(p) = problem {
+        if let Some(p) = theme_problem {
             st.notify_error(p);
         }
         if mode == Mode::Controller && st.wants_fullscreen() {
@@ -203,7 +129,6 @@ impl App {
         // games: shown as running again, their sessions recorded when they end.
         st.adopt_running_games();
         log::info!("startup: {} games loaded in {:?}", st.library.games.len(), t0.elapsed());
-        let scripted = opts.screenshot.is_some();
         let controller = ControllerUi::new().with_saved_sort(&st.config.controller);
         App {
             st,

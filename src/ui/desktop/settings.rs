@@ -63,7 +63,10 @@ impl Tab {
 
 pub(crate) struct SettingsDlg {
     pub tab: Tab,
+    /// General → UI scale while its slider is dragged (applied when it is let go); otherwise
+    /// the setting, which Ctrl + / Ctrl - and Ctrl + wheel change too.
     ui_scale: f32,
+    scale_drag: bool,
     /// Libraries: text in each path list's add field.
     pub(super) new_path: std::collections::HashMap<super::libraries::PathTarget, String>,
     pub(super) new_ignore: String,
@@ -99,7 +102,8 @@ impl SettingsDlg {
     pub fn new(tab: Tab) -> SettingsDlg {
         SettingsDlg {
             tab,
-            ui_scale: 0.0,
+            ui_scale: 1.0,
+            scale_drag: false,
             new_path: Default::default(),
             new_ignore: String::new(),
             pick: None,
@@ -123,9 +127,6 @@ impl DesktopUi {
     /// Returns false when the dialog should close.
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context, st: &mut AppState, d: &mut SettingsDlg) -> bool {
         let pal = self.pal;
-        if d.ui_scale == 0.0 {
-            d.ui_scale = st.config.ui_scale;
-        }
         let mut keep = true;
         let mut changed = false;
         if super::libraries::poll_pick(st, d) {

@@ -696,7 +696,7 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            ctx.run_ui(input, |eui| ui.show(eui, &mut st)).textures_delta.clear();
             let resolved = ui.ambient.picture.as_ref().and_then(|(_, _, p)| p.clone());
             assert_eq!(resolved, Some(dir.join("images/bg.png")));
         }
@@ -723,7 +723,8 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 800.0))),
                     ..Default::default()
                 };
-                let out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+                let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+                out.textures_delta.clear();
                 meshes = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Mesh(_))).count();
             }
             assert!(meshes >= 2, "{view:?}: {meshes}");

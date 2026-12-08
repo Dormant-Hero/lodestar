@@ -26,11 +26,13 @@ fn draw(head: &Head, memory: &mut Memory, frames: Vec<Vec<Event>>) -> f32 {
     for events in frames {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 400.0));
         let input = RawInput { screen_rect: Some(screen), events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             ui.set_width(WIDTH);
             show(ui, head, memory, &pal);
             height = ui.min_rect().height();
-        });
+        })
+        .textures_delta
+        .clear();
     }
     height
 }
@@ -41,10 +43,11 @@ fn painted(head: &Head) -> Vec<(String, Rect)> {
     let pal = Pal::from_palette(&crate::theme::Palette::default());
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 400.0));
     let input = RawInput { screen_rect: Some(screen), ..Default::default() };
-    let out = ctx.run_ui(input, |ui| {
+    let mut out = ctx.run_ui(input, |ui| {
         ui.set_width(WIDTH);
         show(ui, head, &mut Memory::default(), &pal);
     });
+    out.textures_delta.clear();
     out.shapes
         .iter()
         .filter_map(|c| match &c.shape {
@@ -115,10 +118,12 @@ fn escape_left(memory: &mut Memory, ctx: &egui::Context, events: Vec<Event>) -> 
     let pal = Pal::from_palette(&crate::theme::Palette::default());
     let mut left = false;
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 400.0));
-    let _ = ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+    ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
         show(ui, &head(None), memory, &pal);
         left = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Key { key: Key::Escape, .. })));
-    });
+    })
+    .textures_delta
+    .clear();
     left
 }
 

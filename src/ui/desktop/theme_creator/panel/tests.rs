@@ -5,12 +5,14 @@ fn rows_height(src: &str) -> f32 {
     let f = ThemeFile::parse(src).unwrap();
     let ctx = egui::Context::default();
     let mut height = 0.0;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    ctx.run_ui(Default::default(), |ui| {
         let (mut toggle, mut select) = (None, None);
         let top = ui.min_rect().bottom();
         nested_rows(ui, &f.games.elements[0], &ElPath::top(0), None, 1, &Pal::default(), &mut toggle, &mut select);
         height = ui.min_rect().bottom() - top;
-    });
+    })
+    .textures_delta
+    .clear();
     height
 }
 

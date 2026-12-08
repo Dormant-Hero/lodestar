@@ -44,14 +44,16 @@ fn choices(rows: &[Row], out: &mut Vec<String>) {
 fn widths(texts: &[String], size: f32) -> Vec<f32> {
     let ctx = egui::Context::default();
     let mut out = Vec::new();
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         out = ui.ctx().fonts_mut(|f| {
             texts
                 .iter()
                 .map(|t| f.layout_no_wrap(t.clone(), egui::FontId::proportional(size), egui::Color32::WHITE).size().x)
                 .collect()
         });
-    });
+    })
+    .textures_delta
+    .clear();
     out
 }
 

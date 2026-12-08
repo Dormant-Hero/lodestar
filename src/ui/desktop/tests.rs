@@ -122,7 +122,9 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
             ..Default::default()
         };
-        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        texts(&out.shapes)
     };
     for _ in 0..3 {
         frame(&mut ui);
@@ -1071,7 +1073,7 @@ fn a_sidebar_pick_starts_at_the_top_when_the_chip_bar_comes_or_goes() {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+            ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
         }
     };
     for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
@@ -1306,7 +1308,9 @@ fn a_long_collection_name_is_shortened_in_the_status_bar() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 373.0))),
             ..Default::default()
         };
-        ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        out.shapes
     };
     for _ in 0..3 {
         frame(&mut ui);
@@ -1340,7 +1344,9 @@ fn an_empty_collection_offers_all_games() {
             events,
             ..Default::default()
         };
-        texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes)
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        texts(&out.shapes)
     };
     for _ in 0..3 {
         frame(&mut ui, vec![]);
@@ -1382,7 +1388,9 @@ fn group_and_show_move_into_the_more_menu_on_a_short_bar() {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0))),
                 ..Default::default()
             };
-            shown = texts(&ctx.run_ui(input, |eui| ui.show(eui, &mut st)).shapes);
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shown = texts(&out.shapes);
         }
         shown.into_iter().map(|(_, g)| g.text().to_owned()).collect::<Vec<_>>()
     };
@@ -1407,7 +1415,7 @@ fn esc_in_the_search_box_clears_it() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
     };
     let key =
         |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
@@ -1442,7 +1450,7 @@ fn the_search_popup_closes_on_enter() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |eui| ui.show(eui, st));
+        ctx.run_ui(input, |eui| ui.show(eui, st)).textures_delta.clear();
     };
     // Popups are areas in the foreground.
     let popups =
@@ -1470,7 +1478,7 @@ fn the_search_popup_closes_on_enter() {
 }
 
 /// The meshes drawn in a frame: (bounds, has a texture, vertex count). Console icons are
-/// textured; a ★ is an untextured fan of 11 vertices.
+/// textured; a ★ is an untextured mesh of 21 vertices (a fan with a soft edge).
 fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Rect, bool, usize)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Rect, bool, usize)>) {
         match shape {
@@ -1550,7 +1558,7 @@ fn a_favourites_star_never_moves_the_console_icon() {
                     .map(|m| m.0)
                     .min_by(|a, b| a.left().total_cmp(&b.left()))
             };
-            (*r, g.elided, on_row(true, None).filter(|m| m.width() < 20.0), on_row(false, Some(11)))
+            (*r, g.elided, on_row(true, None).filter(|m| m.width() < 20.0), on_row(false, Some(21)))
         };
         let plain = row("Advance Wars");
         let icon_x = plain.2.unwrap_or_else(|| panic!("{view:?}: a console icon")).center().x;
@@ -1573,5 +1581,249 @@ fn a_favourites_star_never_moves_the_console_icon() {
                 assert!(elided, "the long name is shortened to fit before the star and icon");
             }
         }
+    }
+}
+
+/// Ctrl + / Ctrl - / Ctrl + 0 and Ctrl + wheel change the UI scale setting and show the level,
+/// except over the covers (Ctrl + wheel resizes them) and while the cover viewer is open.
+#[test]
+fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
+    use egui::{Event, Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let cover = dir.path().join("cover.png");
+    image::RgbImage::new(1200, 1800).save(&cover).unwrap();
+    let mut games: Vec<Game> =
+        (1..=12).map(|i| Game { installed: true, ..fake_game(i, &format!("Game {i}"), Source::Steam) }).collect();
+    games[0].art.cover = Some(cover);
+    let broken = dir.path().join("broken.png");
+    std::fs::write(&broken, b"not a picture").unwrap();
+    games[1].art.cover = Some(broken);
+    st.library = Library::new(games);
+    st.config.desktop.view = DesktopView::Grid;
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    let mut time = 0.0;
+    let mut frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<Event>| {
+        time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        texts(&out.shapes).into_iter().map(|(_, g)| g).collect::<Vec<_>>()
+    };
+    let note = |shown: &[std::sync::Arc<egui::Galley>]| {
+        shown.iter().find(|g| g.text().starts_with("Zoom ")).map(|g| (g.text().to_string(), g.rows.len()))
+    };
+    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    let ctrl_wheel = |at: egui::Pos2| {
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::COMMAND,
+            },
+        ]
+    };
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    frame(&mut ui, &mut st, vec![key(Key::Plus)]);
+    assert_eq!(st.config.ui_scale, 1.1);
+    // (A new note is laid out unseen in its first frame.)
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert_eq!(note(&shown), Some(("Zoom 110 %".to_string(), 1)));
+    assert_eq!(ctx.zoom_factor(), 1.1, "the interface follows the setting");
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, vec![key(Key::Minus)]);
+    }
+    assert_eq!(st.config.ui_scale, 0.8);
+    frame(&mut ui, &mut st, vec![]);
+    // A wider note after a narrower one stays on one line.
+    frame(&mut ui, &mut st, vec![key(Key::Plus), key(Key::Plus)]);
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert_eq!(note(&shown), Some(("Zoom 100 %".to_string(), 1)));
+    frame(&mut ui, &mut st, vec![key(Key::Minus), key(Key::Minus)]);
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    assert_eq!(st.config.ui_scale, 1.0);
+    frame(&mut ui, &mut st, vec![]);
+    // The status bar: one notch is one step.
+    frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(700.0, 790.0)));
+    assert_eq!(st.config.ui_scale, 1.1);
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    frame(&mut ui, &mut st, vec![]);
+    // Over the covers it is the covers' size.
+    let width = st.config.desktop.cover_width;
+    for _ in 0..3 {
+        frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(600.0, 300.0)));
+    }
+    for _ in 0..10 {
+        frame(&mut ui, &mut st, vec![]);
+    }
+    assert_eq!(st.config.ui_scale, 1.0, "the interface stays");
+    assert!(st.config.desktop.cover_width > width, "the covers grow");
+    // The cover viewer zooms its picture: the interface stays as it is.
+    let g = st.library.games[0].clone();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    assert!(ui.dlg.viewer.is_some());
+    // The viewer's own level, bottom right: "Fit · 37 %" at fit.
+    let level = |shown: &[std::sync::Arc<egui::Galley>]| {
+        shown.iter().map(|g| g.text()).find(|t| t.ends_with(" %") && !t.starts_with("Zoom ")).map(str::to_string)
+    };
+    let mut fit = None;
+    for _ in 0..300 {
+        fit = level(&frame(&mut ui, &mut st, vec![]));
+        if fit.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let fit = fit.expect("the picture's size is read");
+    assert!(fit.starts_with("Fit"), "{fit}");
+    let steps = [
+        ("Ctrl +", vec![key(Key::Plus)]),
+        ("Ctrl + wheel over the picture", ctrl_wheel(egui::pos2(700.0, 400.0))),
+        ("Ctrl + wheel over the bottom bar", ctrl_wheel(egui::pos2(700.0, 790.0))),
+        ("Ctrl -", vec![key(Key::Minus)]),
+    ];
+    let mut before = fit.clone();
+    for (what, events) in steps {
+        frame(&mut ui, &mut st, events);
+        let now = level(&frame(&mut ui, &mut st, vec![])).unwrap();
+        assert!(!now.starts_with("Fit") && now != before, "{what} zooms the picture: {before} to {now}");
+        before = now;
+        assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "{what}: the interface stays");
+    }
+    frame(&mut ui, &mut st, vec![key(Key::Num0)]);
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert_eq!(level(&shown), Some(fit), "Ctrl + 0 fits the picture again");
+    assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0));
+    // A picture that can't be shown doesn't zoom, and the interface stays as it is too.
+    let g = st.library.games.iter().find(|g| g.display_name() == "Game 2").unwrap().clone();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    for events in [vec![key(Key::Plus)], vec![key(Key::Minus)], vec![key(Key::Plus)], vec![]] {
+        frame(&mut ui, &mut st, events);
+    }
+    assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "with a picture that can't be shown");
+}
+
+/// The cover viewer's hint names every way to zoom the picture, and still fits beside the chips
+/// of all five kinds of art in a window of the default size.
+#[test]
+fn the_cover_viewers_hint_fits_beside_every_kind_of_art() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let art = |name: &str| {
+        let pic = dir.path().join(format!("{name}.png"));
+        image::RgbImage::new(64, 64).save(&pic).unwrap();
+        Some(pic)
+    };
+    let mut g = fake_game(1, "Game 1", Source::Steam);
+    g.art = crate::model::Art {
+        cover: art("cover"),
+        hero: art("hero"),
+        logo: art("logo"),
+        icon: art("icon"),
+        banner: art("banner"),
+    };
+    st.library = Library::new(vec![g.clone()]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    let mut time = 0.0;
+    // The default window at 100 %, a 1200 px window (or the default one at about 130 %), and a
+    // narrow one: each still says how to zoom, in as many words as fit.
+    for (width, hint) in [
+        (
+            crate::main_window::DEFAULT.x,
+            "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture",
+        ),
+        (1200.0, "Scroll, Ctrl + / - or double-click to zoom"),
+        (800.0, "Scroll or Ctrl + / - to zoom"),
+    ] {
+        let mut shown = vec![];
+        for _ in 0..3 {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shown = texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>();
+        }
+        assert!(shown.iter().any(|t| t == "Banner"), "the five chips: {shown:?}");
+        assert!(shown.iter().any(|t| t == hint), "{width} px: {shown:?}");
+    }
+}
+
+/// Settings → General's UI scale slider shows what the zoom keys set while Settings is open,
+/// inside the main window and in its own.
+#[test]
+fn the_scale_slider_follows_the_zoom_keys() {
+    use egui::{Event, Key, Modifiers};
+    for own_windows in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.desktop.own_windows = own_windows;
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::General));
+        let mut time = 0.0;
+        let mut frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<Event>| {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+            out.textures_delta.clear();
+            texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
+        };
+        let plus = Event::Key {
+            key: Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        // Down the page to Interface.
+        let scroll = || {
+            vec![
+                Event::PointerMoved(egui::pos2(700.0, 800.0)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -5.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        // The slider's value, drawn after its label.
+        let value = |shown: &[String]| shown.iter().position(|t| t == "UI scale").map(|i| shown[i + 1].clone());
+        let mut shown = vec![];
+        for _ in 0..40 {
+            shown = frame(&mut ui, &mut st, scroll());
+            if value(&shown).is_some() {
+                break;
+            }
+        }
+        assert_eq!(value(&shown).as_deref(), Some("1.00"), "own windows {own_windows}: {shown:?}");
+        frame(&mut ui, &mut st, vec![plus.clone()]);
+        frame(&mut ui, &mut st, vec![plus]);
+        let shown = frame(&mut ui, &mut st, vec![]);
+        assert_eq!(st.config.ui_scale, 1.2);
+        assert_eq!(value(&shown).as_deref(), Some("1.20"), "own windows {own_windows}");
     }
 }

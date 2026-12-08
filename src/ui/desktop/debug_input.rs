@@ -57,19 +57,27 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         }
         return;
     }
-    // "wheel:x:y:dy" (points): the mouse wheel over x, y (negative dy scrolls down).
+    // "wheel:x:y:dy[:ctrl][:lines]" (points): the mouse wheel over x, y (negative dy scrolls
+    // down), with Ctrl held, in lines (a mouse's notches) instead of points (a touchpad).
     if let Some(rest) = k.strip_prefix("wheel:") {
-        let v: Vec<f32> = rest.split(':').filter_map(|n| n.parse().ok()).collect();
+        let mut parts = rest.split(':');
+        let v: Vec<f32> = parts.by_ref().take(3).filter_map(|n| n.parse().ok()).collect();
+        let flags: Vec<&str> = parts.collect();
         if let [x, y, dy] = v[..] {
+            let mods = if flags.contains(&"ctrl") { Modifiers::COMMAND } else { Modifiers::NONE };
+            let unit = if flags.contains(&"lines") { egui::MouseWheelUnit::Line } else { egui::MouseWheelUnit::Point };
             let mut q = DEBUG_POINTER.lock().unwrap_or_else(|e| e.into_inner());
-            q.push_back(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+            q.push_back(vec![egui::Event::ModifiersChanged(mods), egui::Event::PointerMoved(egui::pos2(x, y))]);
             q.push_back(vec![egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
+                unit,
                 delta: egui::vec2(0.0, dy),
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
-                modifiers: Modifiers::NONE,
+                modifiers: mods,
             }]);
+            if !mods.is_none() {
+                q.push_back(vec![egui::Event::ModifiersChanged(Modifiers::NONE)]);
+            }
         }
         return;
     }
@@ -146,6 +154,10 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         "f" => Key::F,
         "a" => Key::A,
         "tab" => Key::Tab,
+        "plus" => Key::Plus,
+        "minus" => Key::Minus,
+        "equals" => Key::Equals,
+        "0" => Key::Num0,
         _ => return,
     };
     ctx.input_mut(|i| {

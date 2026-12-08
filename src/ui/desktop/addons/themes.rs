@@ -1166,7 +1166,8 @@ mod tests {
             events,
             ..Default::default()
         };
-        let out = ctx.run_ui(input, |ui| report_window(&ui.ctx().clone(), st, t, &Pal::default()));
+        let mut out = ctx.run_ui(input, |ui| report_window(&ui.ctx().clone(), st, t, &Pal::default()));
+        out.textures_delta.clear();
         out.shapes.iter().find_map(|c| match &c.shape {
             egui::Shape::Text(x) if x.galley.job.text == find => Some(x.pos + x.galley.rect.center().to_vec2()),
             _ => None,

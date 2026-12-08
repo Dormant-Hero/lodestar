@@ -1520,11 +1520,13 @@ mod tests {
                 ..Default::default()
             };
             let ctx = self.st.ctx().clone();
-            ctx.run_ui(input, |eui| {
+            let mut out = ctx.run_ui(input, |eui| {
                 // As the app does every frame: pictures decoded in the background show up.
                 self.st.images.begin_frame();
                 self.ui.show(eui, &mut self.st)
-            })
+            });
+            out.textures_delta.clear();
+            out
         }
 
         /// The game's name in title-sized text (the hero's; the games list's rows are far

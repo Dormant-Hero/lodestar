@@ -135,9 +135,11 @@ mod tests {
     fn draw(st: &mut AppState, d: &mut SettingsDlg) {
         let ctx = st.ctx().clone();
         let pal = Pal::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
             page(ui, st, d, &pal);
-        });
+        })
+        .textures_delta
+        .clear();
     }
 
     /// Opening the page must not send the saved key to SteamGridDB: only an edit or Check does.

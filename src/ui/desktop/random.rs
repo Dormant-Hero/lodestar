@@ -1,6 +1,7 @@
 //! The quick presets' extra narrowing (Recent, Most played) and the random game button with
 //! its "Pick another" toast.
 
+use super::undo::toast_frame;
 use super::*;
 use crate::library::Library;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -87,32 +88,23 @@ impl DesktopUi {
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, y])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(pal.surface_alt)
-                    .stroke(egui::Stroke::new(1.0, pal.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(14, 8))
-                    .shadow(ui.visuals().popup_shadow)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (ir, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                            crate::ui::widgets::paint_icon(ui.painter(), ir, crate::ui::widgets::Icon::Dice, pal.dim);
-                            ui.label(egui::RichText::new(format!("Picked “{name}”")).color(pal.text));
-                            ui.add_space(8.0);
-                            again = ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("Pick another").color(pal.selection).strong(),
-                                    )
+                toast_frame(ui, &pal).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (ir, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        crate::ui::widgets::paint_icon(ui.painter(), ir, crate::ui::widgets::Icon::Dice, pal.dim);
+                        ui.label(egui::RichText::new(format!("Picked “{name}”")).color(pal.text));
+                        ui.add_space(8.0);
+                        again = ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("Pick another").color(pal.selection).strong())
                                     .frame(false),
-                                )
-                                .on_hover_text("Ctrl+R")
-                                .clicked();
-                            close =
-                                crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Close, false, 20.0, "")
-                                    .clicked();
-                        });
+                            )
+                            .on_hover_text("Ctrl+R")
+                            .clicked();
+                        close = crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Close, false, 20.0, "")
+                            .clicked();
                     });
+                });
             });
         if again {
             self.push(Action::RandomGame);

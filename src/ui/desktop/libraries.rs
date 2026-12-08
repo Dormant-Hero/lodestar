@@ -891,9 +891,10 @@ mod tests {
         for _ in 0..2 {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 300.0));
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-            let out = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 paths_block(ui, &mut st, &mut d, PathTarget::EpicDirs, &pal);
             });
+            out.textures_delta.clear();
             fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
                 match s {
                     egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),

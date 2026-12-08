@@ -173,7 +173,7 @@ mod tests {
             ..Default::default()
         };
         let pal = super::Pal::default();
-        let _ = ctx.run_ui(input, |ui| super::show(&ui.ctx().clone(), st, &pal));
+        ctx.run_ui(input, |ui| super::show(&ui.ctx().clone(), st, &pal)).textures_delta.clear();
     }
 
     fn click(at: egui::Pos2) -> [Vec<Event>; 3] {

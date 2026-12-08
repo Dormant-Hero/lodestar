@@ -57,8 +57,10 @@ impl AppState {
         let file = self.paths.config_file();
         let saved = file.exists();
         if !saved && had_games {
-            // config.toml is gone but the library isn't: not a new install.
+            // config.toml is gone but the library isn't: not a new install, so neither the step
+            // nor the menu button's switch to controller mode that only a new install gets.
             self.config.welcome_pending = false;
+            self.config.controller.guide_opens_controller_mode = false;
             return;
         }
         self.welcome.open = true;
@@ -128,6 +130,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let st = start(tmp.path());
         assert!(st.welcome.open);
+        assert!(st.config.controller.guide_opens_controller_mode, "a new install");
         assert!(st.paths.config_file().exists(), "pending flag kept for the next start");
         drop(st);
         // Closed without an answer (the first scan found games meanwhile): shown again.
@@ -157,6 +160,7 @@ mod tests {
         let st = start(tmp.path());
         assert!(!st.welcome.open, "a library whose config.toml went missing");
         assert!(!st.config.welcome_pending);
+        assert!(!st.config.controller.guide_opens_controller_mode, "kept as settings from before had it");
     }
 
     #[test]

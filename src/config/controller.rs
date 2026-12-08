@@ -21,9 +21,11 @@ pub struct ControllerConfig {
     pub repeat_interval_ms: u64,
     /// Show the quit option in the quick menu (disable for kiosk setups).
     pub allow_quit: bool,
-    /// The menu button in desktop mode switches to controller mode. Off by default: on the
-    /// desktop the button may be meant for Steam. (In controller mode the menu button always
-    /// opens and closes the quick menu; this switch doesn't apply there.)
+    /// The menu button in desktop mode switches to controller mode. On for a new install
+    /// (`Config::load` without a config file); settings from before it was on there read a
+    /// missing line as off and keep it, since on their desktop the button may be meant for
+    /// Steam. (In controller mode the menu button always opens and closes the quick menu; this
+    /// switch doesn't apply there.)
     pub guide_opens_controller_mode: bool,
     /// Which controller's labels button prompts show. `auto` follows the pad last used.
     pub button_prompts: ButtonPrompts,

@@ -228,31 +228,56 @@ pub fn soft_shadow(painter: &Painter, rect: Rect, radius: u8, blur: u8, offset_y
     painter.add(s.as_shape(rect, radius));
 }
 
+/// The ten corners of a five-pointed star centred at `c` with outer radius `r`: the points and
+/// the inner corners in turn, clockwise on screen from the top point.
+fn star_points(c: Pos2, r: f32) -> [Pos2; 10] {
+    std::array::from_fn(|k| {
+        let rad = if k % 2 == 0 { r } else { r * 0.45 };
+        let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+        c + vec2(a.cos(), a.sin()) * rad
+    })
+}
+
 /// Five-pointed star (filled) centred at `c` with outer radius `r`.
 pub fn star(painter: &Painter, c: Pos2, r: f32, fill: Color32) {
+    painter.add(Shape::mesh(star_mesh(c, r, fill, 1.0 / painter.pixels_per_point())));
+}
+
+/// The star as a fan from its centre with a soft edge `feather` wide (one physical pixel), the
+/// way egui smooths its own shapes: each corner has an opaque vertex half the feather inside
+/// the outline and a transparent one half outside, both on the corner's miter so every edge
+/// fades evenly, the sharp points and the inner corners included. Half-covered pixels sit on
+/// the outline, so the star keeps its size.
+fn star_mesh(c: Pos2, r: f32, fill: Color32, feather: f32) -> Mesh {
+    let pts = star_points(c, r);
+    // Outward normal of the edge from `a` to `b` (the corners run clockwise on screen).
+    let normal = |a: Pos2, b: Pos2| {
+        let d = (b - a).normalized();
+        vec2(d.y, -d.x)
+    };
     let mut m = Mesh::default();
     m.colored_vertex(c, fill);
     for k in 0..10 {
-        let rad = if k % 2 == 0 { r } else { r * 0.45 };
-        let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
-        m.colored_vertex(c + vec2(a.cos(), a.sin()) * rad, fill);
+        let (prev, p, next) = (pts[(k + 9) % 10], pts[k], pts[(k + 1) % 10]);
+        let (n0, n1) = (normal(prev, p), normal(p, next));
+        // The offset that moves both edges by one unit.
+        let miter = (n0 + n1) / (1.0 + n0.dot(n1));
+        m.colored_vertex(p - miter * feather / 2.0, fill);
+        m.colored_vertex(p + miter * feather / 2.0, Color32::TRANSPARENT);
     }
     for k in 0..10u32 {
-        m.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
+        let (inner, outer) = (1 + 2 * k, 2 + 2 * k);
+        let (next_inner, next_outer) = (1 + 2 * ((k + 1) % 10), 2 + 2 * ((k + 1) % 10));
+        m.add_triangle(0, inner, next_inner);
+        m.add_triangle(inner, outer, next_outer);
+        m.add_triangle(inner, next_outer, next_inner);
     }
-    painter.add(Shape::mesh(m));
+    m
 }
 
 /// Star outline.
 pub fn star_outline(painter: &Painter, c: Pos2, r: f32, stroke: Stroke) {
-    let pts: Vec<Pos2> = (0..10)
-        .map(|k| {
-            let rad = if k % 2 == 0 { r } else { r * 0.45 };
-            let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
-            c + vec2(a.cos(), a.sin()) * rad
-        })
-        .collect();
-    painter.add(Shape::closed_line(pts, stroke));
+    painter.add(Shape::closed_line(star_points(c, r).to_vec(), stroke));
 }
 
 /// Filled right-pointing triangle (play symbol) inside `rect`.
@@ -722,6 +747,32 @@ pub fn wrapped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_star_fades_out_over_one_pixel_centred_on_its_outline() {
+        let (c, r, feather) = (pos2(40.0, 30.0), 7.5, 1.0 / 1.5);
+        let fill = Color32::from_rgb(250, 200, 60);
+        let m = star_mesh(c, r, fill, feather);
+        let pts = star_points(c, r);
+        assert_eq!((m.vertices.len(), m.indices.len()), (21, 90));
+        assert_eq!(m.vertices[0].color, fill);
+        // Distance from `q` to the line through `a` and `b`.
+        let to_line = |q: Pos2, a: Pos2, b: Pos2| {
+            let d = (b - a).normalized();
+            (q - a).x * d.y - (q - a).y * d.x
+        };
+        for k in 0..10 {
+            let (inner, outer) = (m.vertices[1 + 2 * k], m.vertices[2 + 2 * k]);
+            assert_eq!((inner.color, outer.color), (fill, Color32::TRANSPARENT), "corner {k}");
+            let (prev, p, next) = (pts[(k + 9) % 10], pts[k], pts[(k + 1) % 10]);
+            for (a, b) in [(prev, p), (p, next)] {
+                // Outside the edge is positive: half the feather out, half in.
+                assert!((to_line(outer.pos, a, b) - feather / 2.0).abs() < 1e-4, "corner {k}");
+                assert!((to_line(inner.pos, a, b) + feather / 2.0).abs() < 1e-4, "corner {k}");
+            }
+            assert!(outer.pos.distance(c) > p.distance(c) && inner.pos.distance(c) < p.distance(c), "corner {k}");
+        }
+    }
 
     #[test]
     fn cover_uv_crops_the_long_side() {

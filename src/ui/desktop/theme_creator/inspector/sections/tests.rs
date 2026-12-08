@@ -41,7 +41,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
     let (fonts, values, groups) = (vec!["regular".to_string()], HashMap::new(), HashMap::new());
     let (mut bind, mut pick) = (None, None);
     let mut keys = vec![];
-    let out = ctx.run_ui(Default::default(), |ui| {
+    let mut out = ctx.run_ui(Default::default(), |ui| {
         let mut p = Panel {
             pal: &pal,
             palette: &palette,
@@ -74,6 +74,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
         row::section(ui, &mut p, &open.title, open.rows, &shown, &base);
         keys = p.drawn;
     });
+    out.textures_delta.clear();
     let texts = out
         .shapes
         .iter()
