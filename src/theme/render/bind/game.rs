@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// The field a `game.*` name reads; `consoleart.<kind>` reads the game's console's art.
 pub(super) fn field(name: &str) -> Option<(Field, &str)> {
     if let Some(kind) = name.strip_prefix("consoleart.") {
-        return Some((Field::new(|b, kind, _, out| b.console_art_value(kind, true, out)), kind));
+        return Some((Field::path(|b, kind, _, out| b.console_art_value(kind, true, out)), kind));
     }
     match name {
         "genre" | "genres" => {

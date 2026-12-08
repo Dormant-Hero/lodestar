@@ -1,4 +1,4 @@
-//! `art.*`: the selected game's pictures.
+//! `art.*`: the selected game's pictures (stored paths).
 
 use super::*;
 
@@ -9,9 +9,11 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         "logo" => |b, _, _, out| picture(b, out, |a| &a.logo),
         "icon" => |b, _, _, out| picture(b, out, |a| &a.icon),
         "banner" => |b, _, _, out| picture(b, out, |a| &a.banner),
-        _ => return None,
+        // Gives nothing, but names a stored path all the same: a picture entry that is only
+        // `{art.…}` is never a file of the theme's folder.
+        _ => |_, _, _, _| {},
     };
-    Some((Field::new(write), ""))
+    Some((Field::path(write), ""))
 }
 
 fn picture(b: &Binder, out: &mut String, sel: fn(&Art) -> &Option<std::path::PathBuf>) {

@@ -6,6 +6,13 @@ use crate::theme::render::bind::{Binder, Field, Form};
 #[derive(Debug)]
 pub(crate) struct Template {
     parts: Box<[Part]>,
+    /// Holds a binding (`{`), so what it gives changes with the game.
+    bound: bool,
+    /// Nothing but spaces: names no picture.
+    blank: bool,
+    /// As a picture entry: one stored-path binding and nothing else (`video:` allowed in front),
+    /// so its value is used as Lodestar stored it.
+    stored: bool,
     /// Names the game's background (`{art.hero}`), so a picture from it takes the game's
     /// background placement.
     binds_hero: bool,
@@ -82,7 +89,7 @@ fn indexed(key: &str) -> (&str, Option<usize>) {
 }
 
 impl Template {
-    pub(super) fn compile(text: &str) -> Template {
+    pub(crate) fn compile(text: &str) -> Template {
         let parts = pieces(text)
             .map(|p| match p {
                 Piece::Text(t) => Part::Text(t.into()),
@@ -91,6 +98,9 @@ impl Template {
             .collect();
         Template {
             parts,
+            bound: text.contains('{'),
+            blank: text.trim().is_empty(),
+            stored: stored_path(text),
             binds_hero: text.contains("{art.hero}"),
             console_art: text.contains("{collection.art.") || text.contains("{game.consoleart."),
         }
@@ -114,11 +124,38 @@ impl Template {
         }
     }
 
+    pub(crate) fn bound(&self) -> bool {
+        self.bound
+    }
+
+    pub(crate) fn blank(&self) -> bool {
+        self.blank
+    }
+
+    pub(crate) fn stored(&self) -> bool {
+        self.stored
+    }
+
     pub(crate) fn binds_hero(&self) -> bool {
         self.binds_hero
     }
 
     pub(crate) fn console_art(&self) -> bool {
         self.console_art
+    }
+}
+
+/// A picture entry that is exactly one stored-path binding: the text between its braces has no
+/// `{`, `|` or space and names a stored field (any name under `art.`, `collection.art.` and
+/// `game.consoleart.`; `collection.cover`, `.hero`, `.logo`, `.banner`, `.icon`).
+fn stored_path(text: &str) -> bool {
+    let t = text.trim();
+    let t = t.strip_prefix("video:").unwrap_or(t);
+    let mut p = pieces(t);
+    match (p.next(), p.next()) {
+        (Some(Piece::Bind(inner)), None) if t.starts_with('{') && t.ends_with('}') => {
+            !inner.contains(['{', '|', ' ']) && inner.contains('.') && Field::of(inner).0.is_stored()
+        }
+        _ => false,
     }
 }

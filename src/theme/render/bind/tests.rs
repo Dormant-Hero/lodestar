@@ -436,7 +436,45 @@ fn every_key_finds_its_field() {
     assert_eq!(arg("collection.art.hero"), Some("hero"));
     assert_eq!(arg("game.consoleart.mark"), Some("mark"));
     assert_eq!(arg("game.name"), Some(""));
-    for key in ["", "game", "game.", "game.nmae", "nothing.name", "art", "collection.art", "Game.name", " game.name"] {
+    for key in ["", "game", "game.", "game.nmae", "nothing.name", "collection.art", "Game.name", " game.name"] {
         assert!(field(key).is_none(), "{key:?}");
+    }
+    // Any name under `art.` is a stored path, one Lodestar doesn't know giving nothing.
+    let g = Game { art: Art { cover: Some("/c.jpg".into()), ..Default::default() }, ..Game::blank("x") };
+    assert_eq!(Binder::default().with_game(Some(&g)).resolve("{art}{art.}{art.nothing}{art.cover}", false), "/c.jpg");
+}
+
+#[test]
+fn only_one_whole_stored_binding_is_a_stored_path() {
+    let stored = |e: &str| crate::theme::render::expr::template(e).stored();
+    for e in [
+        "{art.cover}",
+        " {art.hero} ",
+        "video:{art.video}",
+        "{collection.hero}",
+        "{collection.art.card}",
+        "{game.consoleart.mark}",
+        "{art.foo}",
+        "{art.}",
+        "{collection.art.}",
+    ] {
+        assert!(stored(e), "{e}");
+    }
+    for e in [
+        "x{art.cover}",
+        "{art.cover}.png",
+        "{collection.name}",
+        "{game.name}",
+        "{art.cover | x}",
+        "{ art.cover }",
+        "{art.my cover}",
+        "{art}",
+        "{collection.}",
+        "{art.hero}{art.cover}",
+        "bg.png",
+        "/abs.png",
+        "",
+    ] {
+        assert!(!stored(e), "{e}");
     }
 }

@@ -22,6 +22,11 @@ pub(crate) use template::Template;
 
 /// The compiled form of a template text.
 pub(super) fn template(text: &str) -> Arc<Template> {
+    // An image with no picture entry asks for "" (`Chain::split`); it isn't worth a lookup.
+    static EMPTY: std::sync::LazyLock<Arc<Template>> = std::sync::LazyLock::new(|| Arc::new(Template::compile("")));
+    if text.is_empty() {
+        return EMPTY.clone();
+    }
     store::STORE.template(text)
 }
 

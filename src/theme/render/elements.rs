@@ -48,12 +48,12 @@ impl Renderer {
         let mut cands = std::mem::take(&mut self.candidates);
         let mut found = None;
         for entry in std::iter::once(tpl).chain(fallbacks.iter().map(String::as_str)) {
-            let stored = crate::theme::paths::is_stored_binding(entry);
+            let t = super::expr::template(entry);
             cands.clear();
-            b.path_candidates(entry, &mut cands);
+            b.candidates(&t, &mut cands);
             found = cands
                 .iter()
-                .filter_map(|c| self.candidate_path(theme, stored, c))
+                .filter_map(|c| self.candidate_path(theme, t.stored(), c))
                 .find(|p| !images.is_failed_adjusted(p, size, adjust));
             if found.is_some() {
                 break;
@@ -84,7 +84,8 @@ impl Renderer {
         let adjust = picture_adjust(common);
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
-        let bound = path.contains('{') || fallbacks.iter().any(|p| p.contains('{'));
+        let bound =
+            std::iter::once(path).chain(fallbacks.iter().map(String::as_str)).any(|p| super::expr::template(p).bound());
         let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
         let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));

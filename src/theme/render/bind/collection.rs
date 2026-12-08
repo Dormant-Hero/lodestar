@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 /// The field a `collection.*` name reads; `art.<kind>` reads the collection's console art.
 pub(super) fn field(name: &str) -> Option<(Field, &str)> {
     if let Some(kind) = name.strip_prefix("art.") {
-        return Some((Field::new(|b, kind, _, out| b.console_art_value(kind, false, out)), kind));
+        return Some((Field::path(|b, kind, _, out| b.console_art_value(kind, false, out)), kind));
     }
     let write: Write = match name {
         "cover" => |b, _, _, out| picture(b, out, |a| &a.cover),
@@ -33,7 +33,8 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         },
         _ => return None,
     };
-    Some((Field::new(write), ""))
+    let stored = matches!(name, "cover" | "hero" | "logo" | "banner" | "icon");
+    Some((if stored { Field::path(write) } else { Field::new(write) }, ""))
 }
 
 /// One of the pictures of the collection's representative game.

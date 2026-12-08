@@ -40,6 +40,10 @@ type Namespace = fn(&str) -> Option<(Field, &str)>;
 pub(crate) struct Field {
     write: Write,
     items: Option<Items>,
+    /// The value is a path Lodestar stored (a game's art, a collection's pictures, console art),
+    /// which may lie anywhere on the disk; a picture entry that is only this binding is used as
+    /// stored, any other is a file of the theme's folder.
+    stored: bool,
 }
 
 impl Field {
@@ -47,12 +51,21 @@ impl Field {
     pub(super) const NONE: Field = Field::new(|_, _, _, _| {});
 
     const fn new(write: Write) -> Field {
-        Field { write, items: None }
+        Field { write, items: None, stored: false }
     }
 
     /// A value that is a list: written as text (`"Puzzle, FPS"`) and read item by item.
     const fn list(write: Write, items: Items) -> Field {
-        Field { write, items: Some(items) }
+        Field { write, items: Some(items), stored: false }
+    }
+
+    /// A path Lodestar stored (`stored`).
+    const fn path(write: Write) -> Field {
+        Field { write, items: None, stored: true }
+    }
+
+    pub(super) fn is_stored(self) -> bool {
+        self.stored
     }
 
     /// The field `key` names and its argument; an unknown key's field writes nothing.
@@ -155,16 +168,20 @@ impl<'a> Binder<'a> {
 
     /// Candidate strings for an image path: the resolved template (nothing for an empty one).
     pub fn path_candidates(&self, tpl: &str, out: &mut Vec<String>) {
-        if tpl.trim().is_empty() {
+        self.candidates(&expr::template(tpl), out);
+    }
+
+    /// `path_candidates` of a compiled picture entry.
+    pub(super) fn candidates(&self, t: &expr::Template, out: &mut Vec<String>) {
+        if t.blank() {
             return;
         }
-        let t = expr::template(tpl);
-        let mut s = String::with_capacity(tpl.len() + 16);
+        let mut s = String::new();
         t.write(self, Form::Path, &mut s);
         out.push(s);
         // A theme's own console picture that is missing falls back to Lodestar's.
         if self.collection_art.is_some() && t.console_art() {
-            let mut s = String::with_capacity(tpl.len() + 16);
+            let mut s = String::new();
             t.write(&Binder { collection_art: None, ..*self }, Form::Path, &mut s);
             if out.last() != Some(&s) {
                 out.push(s);

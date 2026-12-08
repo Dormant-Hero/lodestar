@@ -128,7 +128,7 @@ fn eval(w: &World, state: &str, usage: &str, input: &str) -> String {
             let mut cands = vec![];
             b.path_candidates(input, &mut cands);
             let background = b.game.and_then(|g| g.art.background()).cloned().unwrap_or_default();
-            let stored = crate::theme::paths::is_stored_binding(input);
+            let stored = crate::theme::render::expr::template(input).stored();
             let crop = b.image_crop(input, &[], &background).is_some();
             let mut s = format!("stored={} crop={}", u8::from(stored), u8::from(crop));
             for c in cands {
