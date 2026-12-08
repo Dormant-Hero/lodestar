@@ -1611,7 +1611,10 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
         };
         let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
         out.textures_delta.clear();
-        texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
+        texts(&out.shapes).into_iter().map(|(_, g)| g).collect::<Vec<_>>()
+    };
+    let note = |shown: &[std::sync::Arc<egui::Galley>]| {
+        shown.iter().find(|g| g.text().starts_with("Zoom ")).map(|g| (g.text().to_string(), g.rows.len()))
     };
     let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
     let ctrl_wheel = |at: egui::Pos2| {
@@ -1633,12 +1636,18 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     assert_eq!(st.config.ui_scale, 1.1);
     // (A new note is laid out unseen in its first frame.)
     let shown = frame(&mut ui, &mut st, vec![]);
-    assert!(shown.iter().any(|t| t == "Zoom 110 %"), "{shown:?}");
+    assert_eq!(note(&shown), Some(("Zoom 110 %".to_string(), 1)));
     assert_eq!(ctx.zoom_factor(), 1.1, "the interface follows the setting");
     for _ in 0..3 {
         frame(&mut ui, &mut st, vec![key(Key::Minus)]);
     }
     assert_eq!(st.config.ui_scale, 0.8);
+    frame(&mut ui, &mut st, vec![]);
+    // A wider note after a narrower one stays on one line.
+    frame(&mut ui, &mut st, vec![key(Key::Plus), key(Key::Plus)]);
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert_eq!(note(&shown), Some(("Zoom 100 %".to_string(), 1)));
+    frame(&mut ui, &mut st, vec![key(Key::Minus), key(Key::Minus)]);
     frame(&mut ui, &mut st, vec![key(Key::Num0)]);
     assert_eq!(st.config.ui_scale, 1.0);
     frame(&mut ui, &mut st, vec![]);

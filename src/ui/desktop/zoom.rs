@@ -148,7 +148,9 @@ impl DesktopUi {
             .order(egui::Order::Tooltip)
             .interactable(false)
             .show(ctx, |ui| {
-                toast_frame(ui, &pal).show(ui, |ui| ui.label(egui::RichText::new(text).color(pal.text)));
+                // Never wrapped: the area keeps the width of the last, possibly narrower, note.
+                toast_frame(ui, &pal)
+                    .show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(text).color(pal.text)).extend()));
             });
     }
 }
