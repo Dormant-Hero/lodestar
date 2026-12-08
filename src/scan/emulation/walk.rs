@@ -878,24 +878,38 @@ pub fn is_disc(c: &Candidate) -> bool {
     c.folder_game || DISC_EXTS.contains(&names::ext(&file_name(&c.rom)).as_str())
 }
 
-/// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" +
-/// "(Disc 2)" … with the same title and the same release (region, version …). Other tags may
-/// differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" + "(Arcade Mode) (Disc 2)") as long as
-/// the disc numbers do; else only discs with all the same tags. The discs are in one folder, or
-/// each in a folder of its own next to the others. A sheet whose files are all missing joins
-/// the game of its title and release (in its folder, else the only one in a folder below it)
-/// instead of being a broken game of its own.
+/// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" (or the
+/// one file without a disc number) + "(Disc 2)" … with the same title and the same release
+/// (region, version …). Other tags may differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" +
+/// "(Arcade Mode) (Disc 2)") as long as the disc numbers do; else only discs with all the same
+/// tags. The discs are in one folder, or each in a folder of its own next to the others. A
+/// sheet whose files are all missing joins the game of its title and release (in its folder,
+/// else the only one in a folder below it) instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
     let key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_release_key(&g.name_src));
     let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
+    let mut untagged: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
-        if !g.unresolved && names::ext(&file_name(&g.rom)) != "m3u" && names::disc(&g.name_src).is_some() {
-            loose.entry(key(g)).or_default().push(i);
+        if !g.unresolved && names::ext(&file_name(&g.rom)) != "m3u" {
+            match names::disc(&g.name_src) {
+                Some(_) => loose.entry(key(g)).or_default().push(i),
+                None if !g.folder_game => untagged.entry(key(g)).or_default().push(i),
+                None => {}
+            }
+        }
+    }
+    // Disc 1 is often named without its number ("Game (USA).iso" + "Game (USA) (Disc 2).iso").
+    let disc_no = |g: &Candidate| names::disc(&g.name_src).unwrap_or(1);
+    for (k, idx) in loose.iter_mut() {
+        if let Some([first]) = untagged.get(k).map(Vec::as_slice)
+            && !idx.iter().any(|&i| disc_no(&games[i]) == 1)
+        {
+            idx.push(*first);
         }
     }
     let mut sets: Vec<Vec<usize>> = vec![];
     for idx in loose.into_values().filter(|v| v.len() > 1) {
-        let mut nums: Vec<u32> = idx.iter().map(|&i| names::disc(&games[i].name_src).unwrap_or(0)).collect();
+        let mut nums: Vec<u32> = idx.iter().map(|&i| disc_no(&games[i])).collect();
         nums.sort_unstable();
         nums.dedup();
         if nums.len() == idx.len() {
@@ -910,7 +924,7 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
     }
     let mut drop = vec![false; games.len()];
     for mut idx in sets {
-        idx.sort_by_key(|&i| names::disc(&games[i].name_src).unwrap_or(99));
+        idx.sort_by_key(|&i| disc_no(&games[i]));
         for &i in &idx[1..] {
             join(games, idx[0], i);
             drop[i] = true;

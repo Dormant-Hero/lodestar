@@ -1492,6 +1492,15 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
     assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Ask(vec![(1, x(1).into()), (2, x(2).into())]));
 
+    // Disc 1 named without its number is the first disc.
+    let re = |s: &str| games.join(format!("gc/Resident Evil 4 (USA){s}.iso")).to_string_lossy().into_owned();
+    for s in ["", " (Disc 2)"] {
+        write_file(Path::new(&re(s)), b"iso");
+    }
+    let e = emu_ref("nintendo_gamecube", &re(""), &[&re(" (Disc 2)")]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(vec![re("").into(), re(" (Disc 2)").into()]));
+
     // A game kept with its own playlist starts that, as it is.
     let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";
     let e = emu_ref("sony_playstation", own, &[&ff(1, "cue"), &ff(2, "cue")]);

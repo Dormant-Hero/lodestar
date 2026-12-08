@@ -1726,6 +1726,27 @@ fn a_file_two_discs_list_is_listed_once() {
 }
 
 #[test]
+fn disc_one_named_without_its_number_leads_its_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gc = tmp.path().join("gc");
+    for (name, disc) in
+        [("Resident Evil 4 (USA)", 0), ("Resident Evil 4 (USA) (Disc 2)", 1), ("Resident Evil (USA)", 0)]
+    {
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(if name.contains('4') { b"G4BE08" } else { b"GBIE08" });
+        h[6] = disc;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&gc.join(format!("{name}.iso")), &h);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&gc)).unwrap();
+    assert_eq!(games.len(), 2, "{:?}", summary(&games));
+    let re4 = games.iter().find_map(|g| g.emu.as_ref().filter(|e| e.files.len() == 1)).expect("one game of two discs");
+    assert_eq!(re4.rom, gc.join("Resident Evil 4 (USA).iso"));
+    assert_eq!(re4.files, [gc.join("Resident Evil 4 (USA) (Disc 2).iso")]);
+}
+
+#[test]
 fn disc_sets_in_folders_of_their_own_are_one_game() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("roms/psx");

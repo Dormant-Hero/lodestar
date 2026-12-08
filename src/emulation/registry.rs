@@ -947,7 +947,7 @@ fn pick_file(profile: &Profile, cands: Vec<&PathBuf>) -> Option<PathBuf> {
 }
 
 /// The files Play may start ([`startable`]) by disc, lowest disc first: the disc number in the
-/// file's name (or its folder's), a file without one going with the ROM's disc (or the first). A
+/// file's name (or its folder's), a file without one going with the ROM's disc (else disc 1). A
 /// cue sheet, m3u or gdi on disk none of whose files is there is left out.
 fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
     use crate::scan::emulation::names;
@@ -971,16 +971,16 @@ fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
             None => loose.push(f),
         }
     }
-    discs.sort_by_key(|(n, _)| *n);
-    let home = number(&e.rom).and_then(|n| discs.iter().position(|(d, _)| *d == n)).unwrap_or(0);
-    match discs.get_mut(home) {
+    let home = number(&e.rom).unwrap_or(1);
+    match discs.iter_mut().find(|(d, _)| *d == home) {
         Some((_, v)) => {
             loose.append(v);
             *v = loose;
         }
-        None if !loose.is_empty() => discs.push((number(&e.rom).unwrap_or(1), loose)),
+        None if !loose.is_empty() => discs.push((home, loose)),
         None => {}
     }
+    discs.sort_by_key(|(n, _)| *n);
     discs
 }
 
