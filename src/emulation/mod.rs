@@ -7,7 +7,7 @@
 //!   building a game's launch command from it (`spec_for`, used by `launch::resolve`).
 //! * `options` — emulator switches and extra arguments (per emulator, console, game, action).
 //! * `bios` — which BIOS files a console needs, finding / checking / copying them.
-//! * `discs` — games of several discs: a playlist Lodestar writes, else Play asks for a disc.
+//! * `discs`: games of several discs: a playlist Lodestar writes, else Play asks for a disc.
 //! * `program_check` — does a program picked for an emulator look like it (a warning only).
 //! * `report` — `lodestar --emulation-report`.
 //! * `roms` — several ROMs per game and "Choose what to play" (Play's choices).
