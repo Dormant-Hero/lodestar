@@ -230,3 +230,19 @@ fn grids_without_definitions_in_a_stack_size_to_their_content() {
     assert_eq!(find(&stack, "t2").rect, Rect::new(0.0, 42.0, 100.0, 27.0));
     assert_eq!(find(&stack, "stack").rect.h, 84.0);
 }
+
+#[test]
+fn text_specs_space_lines_singly_by_default() {
+    assert_eq!(TextSpec::default().line_spacing, 1.0);
+    assert_eq!(TextSpec::default().letter_spacing, 0.0);
+}
+
+#[test]
+fn rough_measures_as_before_at_the_default_text_keys() {
+    let plain = TextSpec { text: "x".repeat(10), size: 20.0, ..TextSpec::default() };
+    assert_eq!(Rough.measure(&plain, INF), [10.0 * 20.0 * 0.52, 20.0 * 1.33]);
+    let spaced = TextSpec { letter_spacing: 0.1, line_spacing: 2.0, ..plain.clone() };
+    assert_eq!(Rough.measure(&spaced, INF), [10.0 * (20.0 * 0.52 + 2.0), 20.0 * 1.33 * 2.0]);
+    let upper = TextSpec { case: crate::theme::Case::Upper, ..plain.clone() };
+    assert_eq!(Rough.measure(&upper, INF)[0], 10.0 * 20.0 * 0.56);
+}

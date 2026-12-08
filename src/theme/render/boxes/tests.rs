@@ -1,0 +1,390 @@
+use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    /// The last arrangement made on this thread: every node with an `id`, its rect (part
+    /// coordinates) and whether it takes no space.
+    static ARRANGED: RefCell<Vec<(String, Rect, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn record(root: &BoxNode) {
+    let mut out = vec![];
+    engine::walk(root, &mut |n, _| {
+        if let Some(el) = n.data.el.filter(|e| !e.common().id.is_empty()) {
+            out.push((el.common().id.clone(), egui_rect(n.rect), n.vis == Vis::Collapsed));
+        }
+    });
+    ARRANGED.with(|a| *a.borrow_mut() = out);
+}
+
+/// The rect element `id` was arranged in, the last time this thread laid a part out.
+pub(super) fn rect_of(id: &str) -> Rect {
+    ARRANGED.with(|a| a.borrow().iter().find(|(i, ..)| i == id).map(|(_, r, _)| *r)).unwrap_or_else(|| panic!("{id}"))
+}
+
+/// Element `id` takes no space.
+pub(super) fn collapsed(id: &str) -> bool {
+    ARRANGED.with(|a| a.borrow().iter().find(|(i, ..)| i == id).map(|(.., c)| *c)).unwrap_or_else(|| panic!("{id}"))
+}
+
+/// A theme with desktop parts, drawn headless one frame at a time.
+pub(super) struct Harness {
+    pub theme: Theme,
+    pub ctx: egui::Context,
+    pub images: ImageCache,
+    pub fonts: FontRegistry,
+    pub r: Renderer,
+    pub part: DeskPart,
+    pub game: Game,
+    /// The time of the next frame, seconds.
+    pub time: f64,
+    _dir: tempfile::TempDir,
+}
+
+impl Harness {
+    pub fn new(src: &str) -> Harness {
+        Harness::with_files(src, &[])
+    }
+
+    /// A theme whose folder holds `pictures` (relative path, width, height).
+    pub fn with_files(src: &str, pictures: &[(&str, u32, u32)]) -> Harness {
+        Harness::from_file(ThemeFile::parse(src).unwrap(), pictures)
+    }
+
+    /// A theme made of `file`, its folder holding `pictures` (relative path, width, height).
+    pub fn from_file(file: ThemeFile, pictures: &[(&str, u32, u32)]) -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("theme");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, w, h) in pictures {
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            image::RgbImage::from_pixel(*w, *h, image::Rgb([200, 40, 40])).save(&path).unwrap();
+        }
+        let theme = Theme::new("boxes", file, Some(crate::theme::paths::ThemeFolder::open(folder)));
+        let ctx = egui::Context::default();
+        let images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let game = Game { id: 7, ..Game::blank("Celeste") };
+        Harness {
+            theme,
+            ctx,
+            images,
+            fonts: FontRegistry::new(),
+            r: Renderer::new(),
+            part: DeskPart::Page,
+            game,
+            time: 0.0,
+            _dir: dir,
+        }
+    }
+
+    /// Draw the part in a `size` window, one frame.
+    pub fn draw(&mut self, size: Vec2) -> egui::FullOutput {
+        let part = self.part;
+        let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).expect("the theme has the part");
+        self.draw_view(size, &prepared, Some(part), ViewKind::Games)
+    }
+
+    pub fn draw_view(
+        &mut self,
+        size: Vec2,
+        prepared: &Prepared,
+        desk: Option<DeskPart>,
+        kind: ViewKind,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            time: Some(self.time),
+            predicted_dt: 1.0 / 60.0,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        self.time += 1.0 / 60.0;
+        self.images.begin_frame();
+        let scene = Scene {
+            kind,
+            game: Some(&self.game),
+            collection: None,
+            items: Items::Games { games: &[], indices: &[] },
+            selected: 0,
+            list_id: 1,
+            hints: &[],
+            prompts: Default::default(),
+            opacity: 1.0,
+            interactive: false,
+            extra: SceneExtra { desk, ..Default::default() },
+        };
+        let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let screen = ui.max_rect();
+            r.draw(ui, screen, theme, prepared, fonts, images, &scene);
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    /// Draw until `done` holds, at most `frames` frames (pictures decode on other threads).
+    pub fn draw_until(&mut self, size: Vec2, frames: usize, done: &dyn Fn(&Harness) -> bool) {
+        for _ in 0..frames {
+            self.draw(size);
+            if done(self) {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("not done after {frames} frames");
+    }
+}
+
+/// The filled rects a frame painted, in paint order.
+pub(super) fn filled(out: &egui::FullOutput) -> Vec<(Rect, Color32)> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => Some((r.rect, r.fill)),
+            _ => None,
+        })
+        .collect()
+}
+
+const PAGE: &str = "[[desktop.views.page.elements]]\n";
+
+fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+#[test]
+fn a_parts_elements_fill_it_unless_they_set_a_size_or_alignment() {
+    let src = format!(
+        "{PAGE}type = \"rect\"\nid = \"fill\"\ncolor = \"#ff0000\"\n\
+         {PAGE}type = \"rect\"\nid = \"corner\"\ncolor = \"#00ff00\"\nwidth = 100\nheight = 40\n\
+         halign = \"right\"\nvalign = \"bottom\"\nmargin = [0, 0, 10, 20]\n\
+         {PAGE}type = \"rect\"\nid = \"band\"\ncolor = \"#0000ff\"\nheight = 50\nvalign = \"top\"\n\
+         {PAGE}type = \"rect\"\nid = \"middle\"\ncolor = \"#ffffff\"\nwidth = 60\nheight = 30\n\
+         min = [80, 0]\nmax = [200, 20]\n"
+    );
+    let mut h = Harness::new(&src);
+    for (w, ht) in [(1600.0, 900.0), (900.0, 600.0), (2000.0, 1100.0)] {
+        let out = h.draw(vec2(w, ht));
+        assert_eq!(rect_of("fill"), r(0.0, 0.0, w, ht));
+        assert_eq!(rect_of("corner"), r(w - 110.0, ht - 60.0, 100.0, 40.0));
+        assert_eq!(rect_of("band"), r(0.0, 0.0, w, 50.0));
+        // `min` and `max` win over the size; a stretched element they stop is centred.
+        assert_eq!(rect_of("middle"), r((w - 80.0) / 2.0, (ht - 20.0) / 2.0, 80.0, 20.0));
+        let painted = filled(&out);
+        let red = Color32::from_rgb(255, 0, 0);
+        assert!(painted.contains(&(r(0.0, 0.0, w, ht), red)), "{painted:?}");
+        assert!(painted.contains(&(r(w - 110.0, ht - 60.0, 100.0, 40.0), Color32::from_rgb(0, 255, 0))));
+    }
+}
+
+#[test]
+fn each_leaf_kind_takes_the_size_it_measures() {
+    let top_left = "halign = \"left\"\nvalign = \"top\"\n";
+    let src = format!(
+        "{PAGE}type = \"text\"\nid = \"text\"\ntext = \"Hello\"\npadding = [4, 2, 30, 30]\n\
+         style = {{ font_size = 20 }}\n{top_left}\
+         {PAGE}type = \"datetime\"\nid = \"date\"\nvalue = \"Never\"\nstyle = {{ font_size = 20 }}\n{top_left}\
+         {PAGE}type = \"rating\"\nid = \"stars\"\nheight = 16\n{top_left}\
+         {PAGE}type = \"rating\"\nid = \"wide-stars\"\nwidth = 50\n{top_left}\
+         {PAGE}type = \"rect\"\nid = \"rect\"\nwidth = 30\nheight = 10\n{top_left}\
+         {PAGE}type = \"slot\"\nid = \"slot\"\nslot = \"play\"\nwidth = 120\nheight = 30\n{top_left}\
+         {PAGE}type = \"badges\"\nid = \"badges\"\nwidth = 60\nheight = 20\n{top_left}\
+         {PAGE}type = \"image\"\nid = \"nothing\"\npath = \"missing.png\"\n{top_left}"
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(1200.0, 800.0));
+    let style = TextStyle::default();
+    let measured = |text: &str| {
+        let mut size = Vec2::ZERO;
+        h.ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                size = layout(
+                    ui.painter(),
+                    text,
+                    egui::FontFamily::Proportional,
+                    20.0,
+                    Color32::WHITE,
+                    &style,
+                    None,
+                    Some(1),
+                )
+                .size();
+            })
+            .textures_delta
+            .clear();
+        size + vec2(0.5, 1.0 / 64.0)
+    };
+    let hello = measured("Hello");
+    assert_eq!(
+        rect_of("text").size(),
+        hello + vec2(8.0, 4.0),
+        "the left padding on both sides, the top above and below"
+    );
+    assert_eq!(rect_of("date").size(), measured("Never"), "a date is measured as the text it shows");
+    assert_eq!(rect_of("stars").size(), vec2(80.0, 16.0));
+    assert_eq!(rect_of("wide-stars").size(), vec2(50.0, 10.0));
+    assert_eq!(rect_of("rect").size(), vec2(30.0, 10.0));
+    assert_eq!(rect_of("slot").size(), vec2(120.0, 30.0));
+    assert_eq!(rect_of("badges").size(), vec2(60.0, 20.0));
+    assert_eq!(rect_of("nothing").size(), Vec2::ZERO, "a picture without a file has no size of its own");
+}
+
+#[test]
+fn point_lengths_become_fractions_that_give_the_points_back() {
+    let mut misses = 0;
+    for height in (0..1000).map(|i| 1.0 + i as f32 * 1.37) {
+        let s = points::unit(height);
+        assert!(s >= height / 1.5 && s <= height * 1.5, "{height}: {s}");
+        for pt in (4..=1600).map(|q| q as f32 * 0.25) {
+            if pt / s * s != pt || height / s * s != height {
+                misses += 1;
+            }
+        }
+    }
+    assert_eq!(misses, 0);
+}
+
+#[test]
+fn a_placed_copy_fills_its_rect_with_its_lengths_as_fractions() {
+    let src = format!(
+        "{PAGE}type = \"text\"\nid = \"t\"\ntext = \"x\"\npos = [5, 6]\nsize = [7, 8]\npadding = [3, 4, 5, 6]\n\
+         corner_radius = 9\nstyle = {{ font_size = 18 }}\n"
+    );
+    let file = ThemeFile::parse(&src).unwrap();
+    let el = &file.desktop.views.get(DeskPart::Page).unwrap().elements[0];
+    let rect = r(10.0, 20.0, 300.3, 37.3);
+    let (placed, frame) = points::place(el, rect);
+    let Element::Text { common, style, .. } = &placed else { panic!() };
+    assert_eq!(frame, r(10.0, 20.0, 32.0, 32.0));
+    assert_eq!((common.pos, common.origin), ([0.0, 0.0], [0.0, 0.0]));
+    assert_eq!([common.size[0] * 32.0, common.size[1] * 32.0], [300.3, 37.3]);
+    assert_eq!(style.font_size.get() * 32.0, 18.0);
+    assert_eq!(common.padding.as_ref().unwrap().to_array().map(|v| v * 32.0), [3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(common.radius().unwrap() * 32.0, 9.0);
+}
+
+#[test]
+fn a_leaf_with_no_room_is_not_drawn() {
+    let src = format!(
+        "{PAGE}type = \"rect\"\nid = \"r\"\ncolor = \"#ff0000\"\n\
+         {PAGE}type = \"rating\"\nid = \"stars\"\n\
+         {PAGE}type = \"image\"\nid = \"i\"\npath = \"a.png\"\nwidth = 50\n"
+    );
+    let mut h = Harness::with_files(&src, &[("a.png", 10, 10)]);
+    for height in [0.0, 0.5] {
+        let out = h.draw(vec2(800.0, height));
+        assert_eq!(rect_of("r").height(), height);
+        assert!(out.shapes.iter().all(|s| !s.shape.visual_bounding_rect().any_nan()));
+        assert!(filled(&out).is_empty(), "nothing is drawn in less than a point");
+        assert!(h.r.states.is_empty(), "the picture wasn't drawn either");
+    }
+}
+
+/// The state keys of the two pictures in the box of `PICTURES`.
+fn picture_keys(part: DeskPart) -> [usize; 2] {
+    let b = child_key(part_key(part), 0);
+    [child_key(b, 0), child_key(b, 1)]
+}
+
+const PICTURES: &str = "[[desktop.views.page.elements]]\ntype = \"box\"\nid = \"b\"\n\
+    [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"a\"\npath = \"a.png\"\nfade_ms = 300\n\
+    width = 100\nheight = 50\nhalign = \"left\"\n\
+    [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"b2\"\npath = \"b.png\"\nfade_ms = 300\n\
+    width = 100\nheight = 50\nhalign = \"right\"\n";
+
+#[test]
+fn two_pictures_in_one_box_fade_on_their_own() {
+    let mut h = Harness::with_files(PICTURES, &[("a.png", 40, 20), ("b.png", 20, 40)]);
+    let keys = picture_keys(DeskPart::Page);
+    let size = vec2(800.0, 400.0);
+    let ready = |h: &Harness, k: usize| h.r.states.get(&(ViewKind::Games, k)).and_then(|s| s.fade.ready_at);
+    h.draw_until(size, 100_000, &|h| keys.iter().all(|&k| ready(h, k).is_some()));
+    let started = keys.map(|k| ready(&h, k).unwrap());
+    let shown = |h: &Harness, k: usize| h.r.states[&(ViewKind::Games, k)].fade.cur.clone().unwrap();
+    assert!(shown(&h, keys[0]).ends_with("a.png") && shown(&h, keys[1]).ends_with("b.png"));
+    for _ in 0..40 {
+        h.draw(size);
+    }
+    assert_eq!(keys.map(|k| ready(&h, k).unwrap()), started, "neither fade started again");
+    assert!(!h.draw(size).viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero(), "both fades finished");
+}
+
+#[test]
+fn a_part_and_a_controller_view_keep_their_own_states() {
+    let src = format!(
+        "{PICTURES}[[games.elements]]\ntype = \"image\"\npath = \"a.png\"\nsize = [0.5, 0.5]\n\
+         [[desktop.views.panel.elements]]\ntype = \"image\"\npath = \"b.png\"\n"
+    );
+    let mut h = Harness::with_files(&src, &[("a.png", 40, 20), ("b.png", 20, 40)]);
+    let size = vec2(800.0, 400.0);
+    let games = h.r.prepare(&h.theme, ViewKind::Games, None, None).unwrap();
+    let panel = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Panel), None, None).unwrap();
+    for _ in 0..3 {
+        h.draw(size);
+        h.draw_view(size, &games, None, ViewKind::Games);
+        h.draw_view(size, &panel, Some(DeskPart::Panel), ViewKind::Games);
+    }
+    let mut keys: Vec<usize> = h.r.states.keys().map(|(_, k)| *k).collect();
+    keys.sort();
+    let mut want = vec![0, picture_keys(DeskPart::Page)[0], picture_keys(DeskPart::Page)[1]];
+    want.push(child_key(part_key(DeskPart::Panel), 0));
+    want.sort();
+    assert_eq!(keys, want, "one state each: the view's element 0, and the parts' pictures");
+}
+
+#[test]
+fn boxes_32_deep_lay_out_on_a_small_stack() {
+    // A file nests boxes at most 31 deep; the creator's model can go one further.
+    let src = format!("{PAGE}type = \"rect\"\nid = \"leaf\"\ncolor = \"#ff0000\"\n");
+    let mut file = ThemeFile::parse(&src).unwrap();
+    let view = file.desktop.views.get_mut(DeskPart::Page).unwrap();
+    let mut el = view.elements.remove(0);
+    for _ in 0..32 {
+        let common = Common { padding: Some(Sides::all(1.0)), ..Common::default() };
+        el = Element::Box { keys: BoxKeys::default(), common, children: vec![el] };
+    }
+    view.elements.push(el);
+    let draw = move || {
+        let mut h = Harness::from_file(file, &[]);
+        let out = h.draw(vec2(400.0, 300.0));
+        (rect_of("leaf"), filled(&out).len())
+    };
+    let small = std::thread::Builder::new().stack_size(256 * 1024).spawn(draw.clone()).unwrap().join().unwrap();
+    assert_eq!(small, (r(32.0, 32.0, 336.0, 236.0), 1));
+    assert_eq!(draw(), small);
+}
+
+#[test]
+fn elements_of_a_box_paint_by_z_then_in_file_order() {
+    let src = format!(
+        "{PAGE}type = \"rect\"\ncolor = \"#010000\"\nz = 2\n\
+         {PAGE}type = \"rect\"\ncolor = \"#020000\"\n\
+         {PAGE}type = \"box\"\nz = 1\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#030000\"\nz = 5\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#040000\"\n\
+         {PAGE}type = \"rect\"\ncolor = \"#050000\"\n"
+    );
+    let mut h = Harness::new(&src);
+    let reds: Vec<u8> = filled(&h.draw(vec2(100.0, 100.0))).iter().map(|(_, c)| c.r()).collect();
+    assert_eq!(reds, [2, 5, 4, 3, 1]);
+}
+
+#[test]
+fn kinds_a_part_doesnt_take_take_no_space_and_draw_nothing() {
+    // The loader leaves such a part out, but the creator's model can hold one (a pasted
+    // element) while it is open.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"#ff0000\"\n\
+         [[games.elements]]\ntype = \"helpbar\"\nid = \"bar\"\n"
+    );
+    let mut file = ThemeFile::parse(&src).unwrap();
+    let bar = file.games.elements[0].clone();
+    if let Element::Box { children, .. } = &mut file.desktop.views.get_mut(DeskPart::Page).unwrap().elements[0] {
+        children.insert(0, bar);
+    }
+    let mut h = Harness::from_file(file, &[]);
+    let out = h.draw(vec2(100.0, 100.0));
+    assert!(collapsed("bar"));
+    assert_eq!(filled(&out).len(), 1, "only the rect is drawn");
+}

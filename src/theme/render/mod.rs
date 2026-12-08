@@ -13,12 +13,14 @@
 //! cross-fades and text auto-scroll request repaints only while they move.
 
 pub mod bind;
+mod boxes;
 pub mod draw;
 mod elements;
 pub mod gradient;
 mod items;
 mod lists;
 mod motion;
+mod points;
 mod prefetch;
 mod prepare;
 mod rows;
@@ -580,14 +582,18 @@ impl Renderer {
         if let Some(bg) = &prepared.view.background {
             f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
-        let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
-        for &i in &prepared.order {
-            let el = &prepared.view.elements[i];
-            let visible = f.base.visible(el.common());
-            self.draw_fx(&mut f, i, el, prepared.focus == Some(i) && !rail_focused, visible);
-        }
-        if self.fx_states.len() > 4096 {
-            self.fx_states.clear();
+        if let Some(part) = scene.extra.desk {
+            self.draw_part(&mut f, &prepared.view, part, screen);
+        } else {
+            let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
+            for &i in &prepared.order {
+                let el = &prepared.view.elements[i];
+                let visible = f.base.visible(el.common());
+                self.draw_fx(&mut f, i, el, prepared.focus == Some(i) && !rail_focused, visible);
+            }
+            if self.fx_states.len() > 4096 {
+                self.fx_states.clear();
+            }
         }
         self.prefetch_neighbours(&mut f, prepared);
         // Mouse
@@ -825,22 +831,12 @@ impl Renderer {
         if *clock && !self.opts.show_clock {
             return;
         }
-        let text = if *clock {
-            let now = crate::model::now_unix();
+        let now = crate::model::now_unix();
+        if *clock {
             let secs_left = 60 - now.rem_euclid(60);
             f.painter.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
-            let fmt = if format == "%d %b %Y" { "%H:%M" } else { format.as_str() };
-            bind::format_date(now, fmt)
-        } else {
-            let raw = f.base.resolve(value, true);
-            match raw.trim().parse::<i64>() {
-                Ok(ts) if ts > 0 => bind::format_date(ts, format),
-                _ => {
-                    // Not a timestamp: show the text form ("Never", "Today" …).
-                    f.base.resolve(value, false).trim().to_string()
-                }
-            }
-        };
+        }
+        let text = datetime_text(&f.base, value, *clock, format, now);
         if !text.is_empty() {
             self.draw_text(
                 f,
@@ -854,6 +850,19 @@ impl Renderer {
                 false,
             );
         }
+    }
+}
+
+/// What a date element shows at `now`: the clock, its value as a date, or the value's own
+/// words when it isn't a timestamp ("Never", "Today" …).
+fn datetime_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
+    if clock {
+        let fmt = if format == "%d %b %Y" { "%H:%M" } else { format };
+        return bind::format_date(now, fmt);
+    }
+    match b.resolve(value, true).trim().parse::<i64>() {
+        Ok(ts) if ts > 0 => bind::format_date(ts, format),
+        _ => b.resolve(value, false).trim().to_string(),
     }
 }
 

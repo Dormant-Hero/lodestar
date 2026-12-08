@@ -106,7 +106,7 @@ pub(crate) enum Panel {
 }
 
 /// Text to measure.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextSpec {
     pub text: String,
     /// px
@@ -114,6 +114,29 @@ pub(crate) struct TextSpec {
     pub bold: bool,
     pub wrap: bool,
     pub max_lines: Option<u32>,
+    /// The theme's font name (None: its regular font).
+    pub family: Option<String>,
+    /// Extra room after each letter, in font sizes.
+    pub letter_spacing: f32,
+    /// Line height multiplier.
+    pub line_spacing: f32,
+    pub case: crate::theme::Case,
+}
+
+impl Default for TextSpec {
+    fn default() -> Self {
+        TextSpec {
+            text: String::new(),
+            size: 0.0,
+            bold: false,
+            wrap: false,
+            max_lines: None,
+            family: None,
+            letter_spacing: 0.0,
+            line_spacing: 1.0,
+            case: crate::theme::Case::None,
+        }
+    }
 }
 
 /// What a leaf measures as.
@@ -137,16 +160,18 @@ pub(crate) trait Measurer {
     fn measure(&mut self, t: &TextSpec, max_w: f32) -> [f32; 2];
 }
 
-/// Rough metrics (average glyph width 0.52 em, line height 1.33 em) for tests.
+/// Rough metrics (average glyph width 0.52 em, 0.56 for bold or capitals, line height 1.33 em)
+/// for tests.
 #[cfg(test)]
 pub(crate) struct Rough;
 
 #[cfg(test)]
 impl Measurer for Rough {
     fn measure(&mut self, t: &TextSpec, max_w: f32) -> [f32; 2] {
-        let per = t.size * if t.bold { 0.56 } else { 0.52 };
+        let wide = t.bold || t.case == crate::theme::Case::Upper;
+        let per = t.size * if wide { 0.56 } else { 0.52 } + t.letter_spacing * t.size;
         let one = t.text.chars().count() as f32 * per;
-        let line_h = t.size * 1.33;
+        let line_h = t.size * 1.33 * t.line_spacing;
         if t.text.is_empty() {
             return [0.0, line_h];
         }
