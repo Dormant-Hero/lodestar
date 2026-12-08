@@ -361,7 +361,7 @@ impl<'a> Walker<'a> {
             self.walk_dir(&d, plat, depth + 1, console_dir);
             // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the
             // folder, unless the folder is named only for a disc ("CD1").
-            let disc_only = names::disc(&n).is_none() && names::disc_folder(&n).is_some();
+            let disc_only = names::is_disc_tag(n.trim());
             if self.out.len() == before + 1
                 && !disc_only
                 && !self.out[before].folder_game
@@ -630,7 +630,15 @@ impl<'a> Walker<'a> {
         if dir != console_dir
             && let Some(folder) = dir.file_name().map(|f| f.to_string_lossy())
         {
-            if generic_stem(&stem) {
+            if names::is_disc_tag(folder.trim()) && names::disc(&stem).is_none() {
+                // "Game (USA)/CD2/game.cue": disc 2 of the game the folder above names.
+                let n = names::disc_folder(&folder).unwrap_or(1);
+                let title = match dir.parent().filter(|up| *up != console_dir).map(file_name) {
+                    Some(up) if generic_stem(&stem) || names::key(&up) == names::key(&stem) => up,
+                    _ => stem,
+                };
+                stem = format!("{title} (Disc {n})");
+            } else if generic_stem(&stem) {
                 stem = folder.into_owned();
             } else if let Some(n) = names::disc_only(&stem) {
                 stem = format!("{folder} (Disc {n})");

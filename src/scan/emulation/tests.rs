@@ -1838,6 +1838,17 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
             write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
         }
     }
+    // The same, each disc's files named without the disc number.
+    for (title, file, folder, serial) in [
+        ("Vagrant Story (USA)", "vagrant story", "Disc ", "SLUS_990.0"),
+        ("Valkyrie Profile (USA)", "Valkyrie Profile", "CD", "SLUS_990.1"),
+    ] {
+        for d in 1..=2 {
+            let dir = psx.join(title).join(format!("{folder}{d}"));
+            write_file(&dir.join(format!("{file}.bin")), ps1_disc(&format!("{serial}{d}"), file));
+            write_file(&dir.join(format!("{file}.cue")), cue_text(&[&format!("{file}.bin")]));
+        }
+    }
     let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
     let games = scan_env(&c, &Env::default()).unwrap();
     let names = summary(&games);
@@ -1845,6 +1856,13 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
         let set: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with(title)).collect();
         assert_eq!(set.len(), 1, "{names:?}");
         assert_eq!(set[0].emu.as_ref().unwrap().files.len(), files, "{names:?}");
+    }
+    for title in ["Vagrant Story (USA)", "Valkyrie Profile (USA)"] {
+        let set: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains(title)).collect();
+        assert_eq!(set.len(), 1, "{names:?}");
+        assert!(set[0].source_id.contains("1/"), "disc 1 leads: {}", set[0].source_id);
+        assert_eq!(set[0].name, title.trim_end_matches(" (USA)"));
+        assert_eq!(set[0].emu.as_ref().unwrap().files.len(), 3, "{names:?}");
     }
     let ff: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Final Fantasy VII")).collect();
     assert_eq!(ff.len(), 1, "{names:?}");
