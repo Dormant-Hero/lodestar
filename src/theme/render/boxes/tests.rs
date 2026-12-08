@@ -841,3 +841,82 @@ fn box_text_is_measured_as_it_is_drawn() {
     let wrapped = drawn.iter().find(|g| g.job.text.starts_with("A longer")).unwrap();
     assert_eq!(wrapped.rows.len(), 2);
 }
+
+#[test]
+fn a_box_paints_its_shadow_background_and_border_then_its_children() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"overlay\"\nwidth = 200\nheight = 100\nhalign = \"left\"\nvalign = \"top\"\n\
+         background = \"#102030\"\ncorner_radius = [8, 9, 10, 11]\nborder_color = \"#ffffff\"\nborder_width = 2\n\
+         shadow = {{ color = \"#00000080\", blur = 12, offset = [3, 4], spread = 1 }}\n{}",
+        child("inside", "color = \"#ff0000\"\nwidth = 20\nheight = 20")
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(400.0, 300.0));
+    let rects: Vec<&egui::epaint::RectShape> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects.len(), 4, "{rects:?}");
+    let corners = egui::CornerRadius { nw: 8, ne: 9, se: 10, sw: 11 };
+    assert!(rects[0].blur_width > 0.0, "the shadow first");
+    assert_eq!(rects[0].rect.center(), pos2(103.0, 54.0), "moved by its offset");
+    assert_eq!(
+        (rects[1].rect, rects[1].fill, rects[1].corner_radius),
+        (r(0.0, 0.0, 200.0, 100.0), Color32::from_rgb(16, 32, 48), corners)
+    );
+    assert_eq!((rects[2].stroke.width, rects[2].stroke.color, rects[2].corner_radius), (2.0, Color32::WHITE, corners));
+    assert_eq!(rects[3].fill, Color32::from_rgb(255, 0, 0), "then what is inside");
+}
+
+#[test]
+fn a_box_with_sides_of_their_own_widths_draws_an_edge_strip_each() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nwidth = 100\nheight = 50\nhalign = \"left\"\nvalign = \"top\"\n\
+         border_color = \"#00ff00\"\nborder_width = [1, 2, 3, 4]\n\
+         {PAGE}type = \"box\"\nbackground = {{ angle = 90, stops = [[\"#000000\", 0], [\"#ff0000\", 0.5], [\"#ffffff\", 1]] }}\n"
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(400.0, 300.0));
+    let green = Color32::from_rgb(0, 255, 0);
+    let strips: Vec<Rect> = filled(&out).into_iter().filter(|(_, c)| *c == green).map(|(r, _)| r).collect();
+    assert_eq!(
+        strips,
+        [r(0.0, 0.0, 1.0, 50.0), r(0.0, 0.0, 100.0, 2.0), r(97.0, 0.0, 3.0, 50.0), r(0.0, 46.0, 100.0, 4.0)]
+    );
+    assert!(out.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Mesh(_))), "a gradient background");
+}
+
+#[test]
+fn a_clipping_box_cuts_what_is_in_it_to_its_rect() {
+    let boxed = |clip: bool| {
+        format!(
+            "{PAGE}type = \"box\"\nlayout = \"overlay\"\nclip = {clip}\nwidth = 100\nheight = 50\nhalign = \"left\"\n\
+             valign = \"top\"\nmargin = [10, 10, 0, 0]\n{}",
+            child("wide", "color = \"#ff0000\"\nwidth = 300\nheight = 30\nhalign = \"left\"")
+        )
+    };
+    let clip_of = |src: &str| {
+        let mut h = Harness::new(src);
+        let out = h.draw(vec2(400.0, 300.0));
+        let red = out.shapes.iter().find(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == Color32::RED));
+        red.unwrap().clip_rect
+    };
+    assert_eq!(clip_of(&boxed(true)), r(10.0, 10.0, 100.0, 50.0));
+    assert_eq!(clip_of(&boxed(false)), r(0.0, 0.0, 400.0, 300.0), "without clip it overflows its box");
+}
+
+#[test]
+fn opacity_on_a_box_fades_it_and_everything_in_it() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"overlay\"\nopacity = 0.5\nbackground = \"#0000ff\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"overlay\"\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\ncolor = \"#ff0000\"\nwidth = 10\nheight = 10\n"
+    );
+    let mut h = Harness::new(&src);
+    let fills: Vec<Color32> = filled(&h.draw(vec2(100.0, 100.0))).into_iter().map(|(_, c)| c).collect();
+    assert_eq!(fills, [Color32::BLUE.gamma_multiply(0.5), Color32::RED.gamma_multiply(0.5)]);
+}

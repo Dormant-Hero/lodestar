@@ -9,13 +9,29 @@
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
-/// A leaf to draw: its placed copy (`points::place`), where its corner is in the part and the
-/// side of the frame it is drawn in.
+/// Something a part paints, in paint order.
 pub(super) struct Piece {
-    key: usize,
-    el: Element,
-    min: Pos2,
-    side: f32,
+    /// Where it is in the part (points).
+    rect: engine::Rect,
+    /// What a box above it cuts it to, when one clips (part coordinates).
+    clip: Option<engine::Rect>,
+    /// The opacity of the boxes it is in.
+    alpha: f32,
+    what: What,
+}
+
+enum What {
+    /// A leaf's placed copy (`points::place`) and its state key.
+    Leaf { key: usize, el: Box<Element> },
+    /// A box's own look. The pieces after it, up to `end`, are inside it.
+    Box { common: Box<Common>, look: Look, end: usize },
+}
+
+/// What a box draws behind its children.
+struct Look {
+    background: Option<Brush>,
+    border: Option<(Color32, [f32; 4])>,
+    shadow: Option<Shadow>,
 }
 
 /// What a node of a part's layout tree stands for: its element (None for the part itself), the
@@ -41,9 +57,7 @@ impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
         let mut pieces = self.arrange_part(f, view, part, rect.size());
-        for p in &mut pieces {
-            self.paint_piece(f, p, rect.min.to_vec2());
-        }
+        self.paint_pieces(f, &mut pieces, rect.min.to_vec2());
     }
 
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
@@ -55,7 +69,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        pieces(&root, &mut out);
+        pieces(&root, None, 1.0, &mut out);
         out
     }
 
@@ -117,40 +131,136 @@ impl Renderer {
         Some([size.x, size.y])
     }
 
-    fn paint_piece(&mut self, f: &mut Frame, p: &mut Piece, at: Vec2) {
-        if !f.base.visible(p.el.common()) {
-            return;
+    /// Paint `pieces` with the part's corner at `at`. A box that doesn't show (`visible`,
+    /// its conditions, opacity 0) hides what is in it.
+    fn paint_pieces(&mut self, f: &mut Frame, pieces: &mut [Piece], at: Vec2) {
+        let base = f.painter.clone();
+        let mut i = 0;
+        while i < pieces.len() {
+            let p = &mut pieces[i];
+            let mut painter = match p.clip {
+                Some(c) => base.with_clip_rect(in_frame(c, at)),
+                None => base.clone(),
+            };
+            painter.multiply_opacity(p.alpha);
+            match &mut p.what {
+                What::Box { common, look, end } => {
+                    if !f.base.visible(common) {
+                        i = *end;
+                        continue;
+                    }
+                    let rect = in_frame(p.rect, at);
+                    self.paint_box(&painter, rect, common, look);
+                }
+                What::Leaf { key, el } => {
+                    if f.base.visible(el.common()) {
+                        let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
+                        el.common_mut().pos = pos;
+                        let screen = std::mem::replace(&mut f.screen, frame);
+                        f.painter = painter;
+                        self.draw_element(f, *key, el, false);
+                        f.screen = screen;
+                    }
+                }
+            }
+            i += 1;
         }
-        let (frame, pos) = points::frame(p.min + at, p.side);
-        p.el.common_mut().pos = pos;
-        let screen = std::mem::replace(&mut f.screen, frame);
-        self.draw_element(f, p.key, &p.el, false);
-        f.screen = screen;
+        f.painter = base;
+    }
+
+    /// A box's shadow, background (with its corners) and border, in that order.
+    fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) {
+        let radii = common.corner_radius.as_ref().map_or([0.0; 4], |c| {
+            [&c.top_left, &c.top_right, &c.bottom_right, &c.bottom_left].map(|r| finite(r.get()).max(0.0))
+        });
+        let [nw, ne, se, sw] = radii.map(|r| r.round().clamp(0.0, 255.0) as u8);
+        let corners = egui::CornerRadius { nw, ne, sw, se };
+        if let Some(s) = &look.shadow {
+            let px = |r: &Option<Ref<f32>>| r.as_ref().map_or(0.0, |r| finite(r.get()));
+            let offset = s.offset.as_ref().map_or([0.0; 2], |o| [o[0].get(), o[1].get()].map(finite));
+            let shadow = egui::epaint::Shadow {
+                offset: offset.map(|v| v.round().clamp(-128.0, 127.0) as i8),
+                blur: px(&s.blur).round().clamp(0.0, 255.0) as u8,
+                spread: px(&s.spread).round().clamp(0.0, 255.0) as u8,
+                color: s.color.as_ref().map_or(Shadow::TEXT_COLOR, Ref::get).to_egui(),
+            };
+            painter.add(shadow.as_shape(rect, corners));
+        }
+        match &look.background {
+            Some(Brush::Solid(c)) => {
+                painter.rect_filled(rect, corners, c.get().to_egui());
+            }
+            Some(Brush::Gradient(g)) => self.gradients.paint(painter, rect, radii, g, 1.0),
+            None => {}
+        }
+        if let Some((color, [l, t, r, b])) = look.border {
+            if l == t && t == r && r == b {
+                painter.rect_stroke(rect, corners, Stroke::new(l, color), StrokeKind::Inside);
+            } else {
+                // Sides of their own widths: an edge strip each (square corners).
+                let (x0, y0, x1, y1) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+                for strip in [
+                    Rect::from_min_max(pos2(x0, y0), pos2(x0 + l, y1)),
+                    Rect::from_min_max(pos2(x0, y0), pos2(x1, y0 + t)),
+                    Rect::from_min_max(pos2(x1 - r, y0), pos2(x1, y1)),
+                    Rect::from_min_max(pos2(x0, y1 - b), pos2(x1, y1)),
+                ] {
+                    if strip.width() > 0.0 && strip.height() > 0.0 {
+                        painter.rect_filled(strip, 0.0, color);
+                    }
+                }
+            }
+        }
     }
 }
 
-/// The leaves of a laid-out tree in paint order: within a box, by `z`, file order among equals
-/// (as a view's own elements, `Prepared::order`). A leaf under one point either way is left
-/// out: there is nothing to see.
-fn pieces(n: &BoxNode, out: &mut Vec<Piece>) {
+/// A part rect, in the frame where the part's corner is at `at`.
+fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
+    Rect::from_min_size(pos2(r.x, r.y) + at, vec2(r.w, r.h))
+}
+
+/// What a laid-out tree paints, in order: a box, then what is in it; within a box by `z`, file
+/// order among equals (as a view's own elements, `Prepared::order`). `clip` and `alpha` are what
+/// the boxes above cut to and fade by. A leaf under one point either way is left out: there is
+/// nothing to see.
+fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Piece>) {
     if n.vis == Vis::Collapsed {
         return;
     }
+    let children = |clip, alpha, out: &mut Vec<Piece>| {
+        let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
+        let mut kids: Vec<&BoxNode> = n.children.iter().collect();
+        kids.sort_by_key(|k| k.data.index);
+        kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
+        for k in kids {
+            pieces(k, clip, alpha, out);
+        }
+    };
     match n.data.el {
-        None | Some(Element::Box { .. } | Element::Scroll { .. }) => {
-            let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
-            let mut kids: Vec<&BoxNode> = n.children.iter().collect();
-            kids.sort_by_key(|k| k.data.index);
-            kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
-            for k in kids {
-                pieces(k, out);
+        None => children(clip, alpha, out),
+        Some(Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. }) => {
+            let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
+            let at = out.len();
+            let border = keys.border_color.as_ref().map(|c| (c.get().to_egui(), sides(keys.border_width.as_ref())));
+            let look = Look { background: keys.background.clone(), border, shadow: keys.shadow.clone() };
+            out.push(Piece {
+                rect: n.rect,
+                clip,
+                alpha,
+                what: What::Box { common: Box::new(common.clone()), look, end: 0 },
+            });
+            let inner = if keys.clip { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
+            children(inner, alpha, out);
+            let end = out.len();
+            if let What::Box { end: e, .. } = &mut out[at].what {
+                *e = end;
             }
         }
         Some(el) => {
             let r = n.rect;
             if r.w >= 1.0 && r.h >= 1.0 {
                 let el = points::place(el, [r.w, r.h], n.scale);
-                out.push(Piece { key: n.data.key, el, min: pos2(r.x, r.y), side: points::unit(r.h) });
+                out.push(Piece { rect: r, clip, alpha, what: What::Leaf { key: n.data.key, el: Box::new(el) } });
             }
         }
     }
