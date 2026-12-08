@@ -5,266 +5,306 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-impl Binder<'_> {
-    /// `game.*`: the selected game's facts.
-    pub(super) fn game_value(&self, key: &str, raw: bool, out: &mut String) {
-        let g = self.game;
-        let flag = |b: bool, out: &mut String| {
-            if b {
-                out.push_str("true");
-            }
-        };
-        match key {
-            "game.name" => {
-                if let Some(g) = g {
-                    out.push_str(g.display_name());
-                }
-            }
-            "game.description" => {
-                if let Some(g) = g
-                    && let Some(d) = g.meta.description.as_deref()
-                {
-                    out.push_str(d.trim());
-                    // Wikipedia's text is CC BY-SA: it is credited wherever it is shown.
-                    if g.meta.wikipedia.is_some() {
-                        out.push_str(crate::metadata::wikipedia::CREDIT_LINE);
-                    }
-                }
-            }
-            "game.developer" => out.push_str(g.and_then(|g| g.meta.developer.as_deref()).unwrap_or("")),
-            "game.publisher" => out.push_str(g.and_then(|g| g.meta.publisher.as_deref()).unwrap_or("")),
-            "game.genre" | "game.genres" => {
-                if let Some(g) = g {
-                    out.push_str(&g.meta.genres.join(", "));
-                }
-            }
-            // Up to three genres separated by "|": each becomes its own pill in `chips` text.
-            "game.genrelist" => {
-                if let Some(g) = g {
-                    for (i, genre) in g.meta.genres.iter().filter(|s| !s.trim().is_empty()).take(3).enumerate() {
-                        if i > 0 {
-                            out.push('|');
-                        }
-                        out.push_str(genre.trim());
-                    }
-                }
-            }
-            "game.criticscore" | "game.communityscore" => {
-                let v = g
-                    .and_then(|g| if key == "game.criticscore" { g.meta.critic_score } else { g.meta.community_score });
-                if let Some(v) = v {
-                    let _ = write!(out, "{}", v.min(100));
-                }
-            }
-            "game.year" => {
-                if let Some(y) = g.and_then(|g| g.meta.release_year) {
-                    let _ = write!(out, "{y}");
-                }
-            }
-            "game.playtime" => {
-                if let Some(g) = g {
-                    if raw {
-                        let _ = write!(out, "{}", g.playtime_secs);
-                    } else {
-                        out.push_str(&format_playtime(g.playtime_secs));
-                    }
-                }
-            }
-            "game.played" => flag(g.is_some_and(|g| g.playtime_secs > 0 || g.last_played.is_some()), out),
-            "game.lastplayed" => {
-                if let Some(g) = g {
-                    if raw {
-                        if let Some(t) = g.last_played {
-                            let _ = write!(out, "{t}");
-                        }
-                    } else {
-                        out.push_str(&format_last_played(g.last_played));
-                    }
-                }
-            }
-            "game.added" => {
-                if let Some(g) = g {
-                    if raw {
-                        let _ = write!(out, "{}", g.added);
-                    } else {
-                        out.push_str(&format_last_played(Some(g.added)));
-                    }
-                }
-            }
-            // "1", "1-4", "1+"; empty when unknown.
-            "game.players" => {
-                if let Some(p) = g.and_then(|g| {
-                    g.meta.players.clone().or_else(|| crate::model::players_from_features(&g.meta.features))
-                }) {
-                    out.push_str(&p);
-                }
-            }
-            "game.playcount" => {
-                if let Some(g) = g {
-                    let _ = write!(out, "{}", g.play_count);
-                }
-            }
-            "game.source" => {
-                if let Some(g) = g {
-                    out.push_str(&source_text(g));
-                }
-            }
-            "game.sourcekey" => out.push_str(g.map(|g| g.source.key()).unwrap_or("")),
-            "game.rating" => {
-                // Star rating, else the 0..100 user score from Edit Game Details.
-                if let Some(r) = g.and_then(|g| g.user_rating) {
-                    let _ = write!(out, "{}", r.min(5) as f32 / 5.0);
-                } else if let Some(s) = g.and_then(|g| g.edits.user_score) {
-                    let _ = write!(out, "{}", s.min(100) as f32 / 100.0);
-                }
-            }
-            "game.completion" => {
-                if let Some(c) = g.and_then(|g| g.completion()) {
-                    out.push_str(c.label());
-                }
-            }
-            "game.completionkey" => {
-                if let Some(c) = g.and_then(|g| g.completion()) {
-                    out.push_str(completion_key(c));
-                }
-            }
-            "game.score" => {
-                if let Some(s) = g.and_then(|g| g.edits.user_score) {
-                    let _ = write!(out, "{}", s.min(100));
-                }
-            }
-            "game.favorite" => flag(g.is_some_and(|g| g.favorite), out),
-            "game.installed" => flag(g.is_some_and(|g| g.installed), out),
-            "game.status" => {
-                if let Some(g) = g {
-                    out.push_str(if g.installed { "Installed" } else { "Not installed" });
-                }
-            }
-            // As people read it ("Windows", "Sony PlayStation 2"); raw (and in picture paths:
-            // theme files are named after it) as stored ("windows").
-            "game.platform" => {
-                let p = g.and_then(|g| g.platform.as_deref()).unwrap_or("");
-                out.push_str(if raw { p } else { crate::emulation::platforms::display_name(p) })
-            }
-            "game.tags" => {
-                if let Some(g) = g {
-                    out.push_str(&g.tags.join(", "));
-                }
-            }
-            "game.size" => {
-                if let Some(b) = g.and_then(|g| g.size_bytes) {
-                    out.push_str(&format_size(b));
-                }
-            }
-            "game.id" => {
-                if let Some(g) = g {
-                    let _ = write!(out, "{}", g.id);
-                }
-            }
-            "game.letter" => {
-                if let Some(c) = g.and_then(|g| crate::names::first_letter(&g.sort_name)) {
-                    out.push(c);
-                }
-            }
-            _ => self.game_label_value(key, out),
-        }
+/// The field a `game.*` name reads; `consoleart.<kind>` reads the game's console's art.
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    if let Some(kind) = name.strip_prefix("consoleart.") {
+        return Some((Field::new(|b, kind, _, out| b.console_art_value(kind, true, out)), kind));
     }
-
-    /// `game.*` labels in words: scores, play time, last played, favourite, controller /
-    /// Steam Deck / ProtonDB ratings.
-    pub(super) fn game_label_value(&self, key: &str, out: &mut String) {
-        let g = self.game;
-        match key {
-            "game.achievements"
-            | "game.achievementsunlocked"
-            | "game.achievementstotal"
-            | "game.achievementspercent"
-            | "game.achievementslabel" => {
-                if let Some((n, total)) = g.and_then(|g| achievements_of(g.id, self.page)) {
-                    achievements_value(key, n, total, out);
+    let write: Write = match name {
+        "name" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                out.push_str(g.display_name());
+            }
+        },
+        "description" => |b, _, _, out| {
+            if let Some(g) = b.game
+                && let Some(d) = g.meta.description.as_deref()
+            {
+                out.push_str(d.trim());
+                // Wikipedia's text is CC BY-SA: it is credited wherever it is shown.
+                if g.meta.wikipedia.is_some() {
+                    out.push_str(crate::metadata::wikipedia::CREDIT_LINE);
                 }
             }
-            // The best known score in words: critics, else players, else the user's own.
-            "game.scorelabel" => {
-                if let Some(g) = g {
-                    if let Some(v) = g.meta.critic_score {
-                        let _ = write!(out, "Critics {}", v.min(100));
-                    } else if let Some(v) = g.meta.community_score {
-                        let _ = write!(out, "Players {}", v.min(100));
-                    } else if let Some(v) = g.edits.user_score {
-                        let _ = write!(out, "Your score {}", v.min(100));
+        },
+        "developer" => |b, _, _, out| out.push_str(b.game.and_then(|g| g.meta.developer.as_deref()).unwrap_or("")),
+        "publisher" => |b, _, _, out| out.push_str(b.game.and_then(|g| g.meta.publisher.as_deref()).unwrap_or("")),
+        "genre" | "genres" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                out.push_str(&g.meta.genres.join(", "));
+            }
+        },
+        // Up to three genres separated by "|": each becomes its own pill in `chips` text.
+        "genrelist" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                for (i, genre) in g.meta.genres.iter().filter(|s| !s.trim().is_empty()).take(3).enumerate() {
+                    if i > 0 {
+                        out.push('|');
                     }
+                    out.push_str(genre.trim());
                 }
             }
-            "game.playtimelabel" => {
-                if let Some(g) = g.filter(|g| g.playtime_secs > 0) {
+        },
+        "criticscore" => |b, _, _, out| {
+            if let Some(v) = b.game.and_then(|g| g.meta.critic_score) {
+                let _ = write!(out, "{}", v.min(100));
+            }
+        },
+        "communityscore" => |b, _, _, out| {
+            if let Some(v) = b.game.and_then(|g| g.meta.community_score) {
+                let _ = write!(out, "{}", v.min(100));
+            }
+        },
+        "year" => |b, _, _, out| {
+            if let Some(y) = b.game.and_then(|g| g.meta.release_year) {
+                let _ = write!(out, "{y}");
+            }
+        },
+        "playtime" => |b, _, form, out| {
+            if let Some(g) = b.game {
+                if form == Form::Raw {
+                    let _ = write!(out, "{}", g.playtime_secs);
+                } else {
                     out.push_str(&format_playtime(g.playtime_secs));
-                    out.push_str(" played");
                 }
             }
-            "game.lastplayedlabel" => {
-                if let Some(t) = g.and_then(|g| g.last_played) {
-                    out.push_str("Last played ");
-                    let s = format_last_played(Some(t));
-                    // "Last played Today" reads oddly capitalised.
-                    if matches!(s.as_str(), "Today" | "Yesterday") || s.ends_with("ago") {
-                        out.push_str(&s.to_lowercase());
-                    } else {
-                        out.push_str(&s);
+        },
+        "played" => |b, _, _, out| flag(b.game.is_some_and(|g| g.playtime_secs > 0 || g.last_played.is_some()), out),
+        "lastplayed" => |b, _, form, out| {
+            if let Some(g) = b.game {
+                if form == Form::Raw {
+                    if let Some(t) = g.last_played {
+                        let _ = write!(out, "{t}");
                     }
+                } else {
+                    out.push_str(&format_last_played(g.last_played));
                 }
             }
-            "game.favoritelabel" => {
-                if g.is_some_and(|g| g.favorite) {
-                    out.push_str("★ Favourite");
+        },
+        "added" => |b, _, form, out| {
+            if let Some(g) = b.game {
+                if form == Form::Raw {
+                    let _ = write!(out, "{}", g.added);
+                } else {
+                    out.push_str(&format_last_played(Some(g.added)));
                 }
             }
-            "game.controller" | "game.controllerlabel" | "game.controllershort" => {
-                if let Some(c) = g.and_then(|g| g.controller()) {
-                    out.push_str(match (key, c) {
-                        ("game.controller", ControllerSupport::Full) => "full",
-                        ("game.controller", ControllerSupport::Partial) => "partial",
-                        ("game.controller", ControllerSupport::None) => "none",
-                        ("game.controllershort", ControllerSupport::Full) => "Full support",
-                        ("game.controllershort", ControllerSupport::Partial) => "Partial support",
-                        ("game.controllershort", ControllerSupport::None) => "No support",
-                        _ => c.label(),
-                    });
-                }
+        },
+        // "1", "1-4", "1+"; empty when unknown.
+        "players" => |b, _, _, out| {
+            if let Some(p) = b
+                .game
+                .and_then(|g| g.meta.players.clone().or_else(|| crate::model::players_from_features(&g.meta.features)))
+            {
+                out.push_str(&p);
             }
-            "game.deck" | "game.decklabel" | "game.deckshort" => {
-                if let Some(d) = g.and_then(|g| g.meta.deck) {
-                    out.push_str(match (key, d) {
-                        ("game.deck", DeckRating::Verified) => "verified",
-                        ("game.deck", DeckRating::Playable) => "playable",
-                        ("game.deck", DeckRating::Unsupported) => "unsupported",
-                        ("game.decklabel", DeckRating::Verified) => "Deck Verified",
-                        ("game.decklabel", DeckRating::Playable) => "Deck Playable",
-                        ("game.decklabel", DeckRating::Unsupported) => "Deck Unsupported",
-                        (_, DeckRating::Verified) => "Verified",
-                        (_, DeckRating::Playable) => "Playable",
-                        (_, DeckRating::Unsupported) => "Unsupported",
-                    });
-                }
+        },
+        "playcount" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                let _ = write!(out, "{}", g.play_count);
             }
-            // ProtonDB tier: "gold" / "ProtonDB Gold" / "Gold"; empty when unknown.
-            "game.protondb" | "game.protondblabel" | "game.protondbshort" => {
-                if let Some((t, label)) = g
-                    .and_then(|g| g.meta.protondb.as_deref())
-                    .and_then(|t| Some((t, crate::metadata::protondb::tier_label(t)?)))
-                {
-                    match key {
-                        "game.protondb" => out.push_str(&t.trim().to_ascii_lowercase()),
-                        "game.protondblabel" => {
-                            out.push_str("ProtonDB ");
-                            out.push_str(label);
-                        }
-                        _ => out.push_str(label),
-                    }
-                }
+        },
+        "source" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                out.push_str(&source_text(g));
             }
-            _ => {}
+        },
+        "sourcekey" => |b, _, _, out| out.push_str(b.game.map(|g| g.source.key()).unwrap_or("")),
+        // Star rating, else the 0..100 user score from Edit Game Details.
+        "rating" => |b, _, _, out| {
+            if let Some(r) = b.game.and_then(|g| g.user_rating) {
+                let _ = write!(out, "{}", r.min(5) as f32 / 5.0);
+            } else if let Some(s) = b.game.and_then(|g| g.edits.user_score) {
+                let _ = write!(out, "{}", s.min(100) as f32 / 100.0);
+            }
+        },
+        "completion" => |b, _, _, out| {
+            if let Some(c) = b.game.and_then(|g| g.completion()) {
+                out.push_str(c.label());
+            }
+        },
+        "completionkey" => |b, _, _, out| {
+            if let Some(c) = b.game.and_then(|g| g.completion()) {
+                out.push_str(completion_key(c));
+            }
+        },
+        "score" => |b, _, _, out| {
+            if let Some(s) = b.game.and_then(|g| g.edits.user_score) {
+                let _ = write!(out, "{}", s.min(100));
+            }
+        },
+        "favorite" => |b, _, _, out| flag(b.game.is_some_and(|g| g.favorite), out),
+        "installed" => |b, _, _, out| flag(b.game.is_some_and(|g| g.installed), out),
+        "status" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                out.push_str(if g.installed { "Installed" } else { "Not installed" });
+            }
+        },
+        // As people read it ("Windows", "Sony PlayStation 2"); in machine form and in picture
+        // paths (theme files are named after it) as stored ("windows").
+        "platform" => |b, _, form, out| {
+            let p = b.game.and_then(|g| g.platform.as_deref()).unwrap_or("");
+            out.push_str(if form == Form::Text { crate::emulation::platforms::display_name(p) } else { p })
+        },
+        "tags" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                out.push_str(&g.tags.join(", "));
+            }
+        },
+        "size" => |b, _, _, out| {
+            if let Some(n) = b.game.and_then(|g| g.size_bytes) {
+                out.push_str(&format_size(n));
+            }
+        },
+        "id" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                let _ = write!(out, "{}", g.id);
+            }
+        },
+        "letter" => |b, _, _, out| {
+            if let Some(c) = b.game.and_then(|g| crate::names::first_letter(&g.sort_name)) {
+                out.push(c);
+            }
+        },
+        _ => return label_field(name),
+    };
+    Some((Field::new(write), ""))
+}
+
+/// `game.*` labels in words: scores, play time, last played, favourite, controller / Steam
+/// Deck / ProtonDB ratings, achievements.
+fn label_field(name: &str) -> Option<(Field, &str)> {
+    use ControllerSupport as C;
+    use DeckRating as D;
+    let write: Write = match name {
+        "achievements" => |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{n} / {total}")),
+        "achievementsunlocked" => |b, _, _, out| achievements(b, out, |n, _, out| write!(out, "{n}")),
+        "achievementstotal" => |b, _, _, out| achievements(b, out, |_, total, out| write!(out, "{total}")),
+        "achievementspercent" => {
+            |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{}", n as f32 / total.max(1) as f32))
         }
+        "achievementslabel" => {
+            |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{n} of {total} achievements"))
+        }
+        // The best known score in words: critics, else players, else the user's own.
+        "scorelabel" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                if let Some(v) = g.meta.critic_score {
+                    let _ = write!(out, "Critics {}", v.min(100));
+                } else if let Some(v) = g.meta.community_score {
+                    let _ = write!(out, "Players {}", v.min(100));
+                } else if let Some(v) = g.edits.user_score {
+                    let _ = write!(out, "Your score {}", v.min(100));
+                }
+            }
+        },
+        "playtimelabel" => |b, _, _, out| {
+            if let Some(g) = b.game.filter(|g| g.playtime_secs > 0) {
+                out.push_str(&format_playtime(g.playtime_secs));
+                out.push_str(" played");
+            }
+        },
+        "lastplayedlabel" => |b, _, _, out| {
+            if let Some(t) = b.game.and_then(|g| g.last_played) {
+                out.push_str("Last played ");
+                let s = format_last_played(Some(t));
+                // "Last played Today" reads oddly capitalised.
+                if matches!(s.as_str(), "Today" | "Yesterday") || s.ends_with("ago") {
+                    out.push_str(&s.to_lowercase());
+                } else {
+                    out.push_str(&s);
+                }
+            }
+        },
+        "favoritelabel" => |b, _, _, out| {
+            if b.game.is_some_and(|g| g.favorite) {
+                out.push_str("★ Favourite");
+            }
+        },
+        "controller" => |b, _, _, out| {
+            controller(b, out, |c| match c {
+                C::Full => "full",
+                C::Partial => "partial",
+                C::None => "none",
+            })
+        },
+        "controllerlabel" => |b, _, _, out| controller(b, out, C::label),
+        "controllershort" => |b, _, _, out| {
+            controller(b, out, |c| match c {
+                C::Full => "Full support",
+                C::Partial => "Partial support",
+                C::None => "No support",
+            })
+        },
+        "deck" => |b, _, _, out| {
+            deck(b, out, |d| match d {
+                D::Verified => "verified",
+                D::Playable => "playable",
+                D::Unsupported => "unsupported",
+            })
+        },
+        "decklabel" => |b, _, _, out| {
+            deck(b, out, |d| match d {
+                D::Verified => "Deck Verified",
+                D::Playable => "Deck Playable",
+                D::Unsupported => "Deck Unsupported",
+            })
+        },
+        "deckshort" => |b, _, _, out| {
+            deck(b, out, |d| match d {
+                D::Verified => "Verified",
+                D::Playable => "Playable",
+                D::Unsupported => "Unsupported",
+            })
+        },
+        // ProtonDB tier: "gold" / "ProtonDB Gold" / "Gold"; empty when unknown.
+        "protondb" => |b, _, _, out| protondb(b, out, |tier, _, out| out.push_str(&tier.trim().to_ascii_lowercase())),
+        "protondblabel" => |b, _, _, out| {
+            protondb(b, out, |_, label, out| {
+                out.push_str("ProtonDB ");
+                out.push_str(label);
+            })
+        },
+        "protondbshort" => |b, _, _, out| protondb(b, out, |_, label, out| out.push_str(label)),
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
+}
+
+fn flag(b: bool, out: &mut String) {
+    if b {
+        out.push_str("true");
+    }
+}
+
+fn controller(b: &Binder, out: &mut String, words: fn(ControllerSupport) -> &'static str) {
+    if let Some(c) = b.game.and_then(|g| g.controller()) {
+        out.push_str(words(c));
+    }
+}
+
+fn deck(b: &Binder, out: &mut String, words: fn(DeckRating) -> &'static str) {
+    if let Some(d) = b.game.and_then(|g| g.meta.deck) {
+        out.push_str(words(d));
+    }
+}
+
+/// The game's ProtonDB tier as stored and in words.
+fn protondb(b: &Binder, out: &mut String, write: fn(&str, &str, &mut String)) {
+    if let Some((tier, label)) = b
+        .game
+        .and_then(|g| g.meta.protondb.as_deref())
+        .and_then(|t| Some((t, crate::metadata::protondb::tier_label(t)?)))
+    {
+        write(tier, label, out);
+    }
+}
+
+/// One `{game.achievements…}` binding from (unlocked, total): "12 / 40", "12", "40", "0.3",
+/// "12 of 40 achievements".
+fn achievements(b: &Binder, out: &mut String, write: fn(u32, u32, &mut String) -> std::fmt::Result) {
+    if let Some((unlocked, total)) = b.game.and_then(|g| achievements_of(g.id, b.page)) {
+        let _ = write(unlocked.min(total), total, out);
     }
 }
 
@@ -374,16 +414,4 @@ pub fn set_library_achievements(counts: Counts) {
 fn achievements_of(id: GameId, page: bool) -> Option<(u32, u32)> {
     let own = page.then(|| ACHIEVEMENTS.read().get(&id).copied()).flatten();
     own.or_else(|| LIBRARY.read().get(&id).copied()).filter(|&(_, t)| t > 0)
-}
-
-/// One `{game.achievements…}` binding: "12 / 40", "12", "40", "0.3", "12 of 40 achievements".
-fn achievements_value(key: &str, unlocked: u32, total: u32, out: &mut String) {
-    let n = unlocked.min(total);
-    let _ = match key {
-        "game.achievements" => write!(out, "{n} / {total}"),
-        "game.achievementsunlocked" => write!(out, "{n}"),
-        "game.achievementstotal" => write!(out, "{total}"),
-        "game.achievementspercent" => write!(out, "{}", n as f32 / total.max(1) as f32),
-        _ => write!(out, "{n} of {total} achievements"),
-    };
 }

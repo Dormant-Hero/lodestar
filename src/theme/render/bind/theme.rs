@@ -2,12 +2,14 @@
 
 use super::*;
 
-impl Binder<'_> {
-    pub(super) fn theme_value(&self, key: &str, out: &mut String) {
-        if key == "theme.dir"
-            && let Some(d) = self.theme_dir
-        {
-            out.push_str(&d.to_string_lossy());
-        }
-    }
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    let write: Write = match name {
+        "dir" => |b, _, _, out| {
+            if let Some(d) = b.theme_dir {
+                out.push_str(&d.to_string_lossy());
+            }
+        },
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
 }

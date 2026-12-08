@@ -346,3 +346,97 @@ fn dates() {
     assert_eq!(format_date(0, "100%%"), "100%");
     assert_eq!(format_size(500), "500 B");
 }
+
+#[test]
+fn every_key_finds_its_field() {
+    let keys = [
+        "game.name",
+        "game.description",
+        "game.developer",
+        "game.publisher",
+        "game.genre",
+        "game.genres",
+        "game.genrelist",
+        "game.criticscore",
+        "game.communityscore",
+        "game.year",
+        "game.playtime",
+        "game.played",
+        "game.lastplayed",
+        "game.added",
+        "game.players",
+        "game.playcount",
+        "game.source",
+        "game.sourcekey",
+        "game.rating",
+        "game.completion",
+        "game.completionkey",
+        "game.score",
+        "game.favorite",
+        "game.installed",
+        "game.status",
+        "game.platform",
+        "game.tags",
+        "game.size",
+        "game.id",
+        "game.letter",
+        "game.achievements",
+        "game.achievementsunlocked",
+        "game.achievementstotal",
+        "game.achievementspercent",
+        "game.achievementslabel",
+        "game.scorelabel",
+        "game.playtimelabel",
+        "game.lastplayedlabel",
+        "game.favoritelabel",
+        "game.controller",
+        "game.controllerlabel",
+        "game.controllershort",
+        "game.deck",
+        "game.decklabel",
+        "game.deckshort",
+        "game.protondb",
+        "game.protondblabel",
+        "game.protondbshort",
+        "game.consoleart.card",
+        "game.consoleart.hero",
+        "game.consoleart.mark",
+        "game.consoleart.device",
+        "collection.cover",
+        "collection.hero",
+        "collection.logo",
+        "collection.banner",
+        "collection.icon",
+        "collection.name",
+        "collection.key",
+        "collection.count",
+        "collection.countlabel",
+        "collection.art.card",
+        "collection.art.hero",
+        "collection.art.mark",
+        "collection.art.device",
+        "art.cover",
+        "art.hero",
+        "art.logo",
+        "art.icon",
+        "art.banner",
+        "item.focused",
+        "list.index",
+        "list.count",
+        "list.countlabel",
+        "section.name",
+        "system.battery",
+        "system.charging",
+        "theme.dir",
+    ];
+    for key in keys {
+        assert!(field(key).is_some(), "{key}");
+    }
+    let arg = |key| field(key).map(|(_, arg)| arg);
+    assert_eq!(arg("collection.art.hero"), Some("hero"));
+    assert_eq!(arg("game.consoleart.mark"), Some("mark"));
+    assert_eq!(arg("game.name"), Some(""));
+    for key in ["", "game", "game.", "game.nmae", "nothing.name", "art", "collection.art", "Game.name", " game.name"] {
+        assert!(field(key).is_none(), "{key:?}");
+    }
+}

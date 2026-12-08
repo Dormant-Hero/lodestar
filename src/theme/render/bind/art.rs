@@ -2,21 +2,20 @@
 
 use super::*;
 
-impl Binder<'_> {
-    pub(super) fn art_value(&self, key: &str, out: &mut String) {
-        let g = self.game;
-        let art = |sel: fn(&Art) -> &Option<std::path::PathBuf>, out: &mut String| {
-            if let Some(p) = g.and_then(|g| sel(&g.art).as_ref()) {
-                out.push_str(&p.to_string_lossy());
-            }
-        };
-        match key {
-            "art.cover" => art(|a| &a.cover, out),
-            "art.hero" => art(|a| &a.hero, out),
-            "art.logo" => art(|a| &a.logo, out),
-            "art.icon" => art(|a| &a.icon, out),
-            "art.banner" => art(|a| &a.banner, out),
-            _ => {}
-        }
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    let write: Write = match name {
+        "cover" => |b, _, _, out| picture(b, out, |a| &a.cover),
+        "hero" => |b, _, _, out| picture(b, out, |a| &a.hero),
+        "logo" => |b, _, _, out| picture(b, out, |a| &a.logo),
+        "icon" => |b, _, _, out| picture(b, out, |a| &a.icon),
+        "banner" => |b, _, _, out| picture(b, out, |a| &a.banner),
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
+}
+
+fn picture(b: &Binder, out: &mut String, sel: fn(&Art) -> &Option<std::path::PathBuf>) {
+    if let Some(p) = b.game.and_then(|g| sel(&g.art).as_ref()) {
+        out.push_str(&p.to_string_lossy());
     }
 }

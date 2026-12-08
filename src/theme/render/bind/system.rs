@@ -3,19 +3,22 @@
 use super::*;
 use std::fmt::Write as _;
 
-impl Binder<'_> {
-    pub(super) fn system_value(&self, key: &str, out: &mut String) {
-        match key {
-            // "82%" on machines with a battery (handhelds, laptops), "" otherwise.
-            "system.battery" => {
-                if let Some((pct, _)) = battery() {
-                    let _ = write!(out, "{pct}%");
-                }
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    let write: Write = match name {
+        // "82%" on machines with a battery (handhelds, laptops), "" otherwise.
+        "battery" => |_, _, _, out| {
+            if let Some((pct, _)) = battery() {
+                let _ = write!(out, "{pct}%");
             }
-            "system.charging" if battery().is_some_and(|(_, c)| c) => out.push_str("true"),
-            _ => {}
-        }
-    }
+        },
+        "charging" => |_, _, _, out| {
+            if battery().is_some_and(|(_, c)| c) {
+                out.push_str("true");
+            }
+        },
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
 }
 
 /// Battery charge (percent, charging) of the first system battery, read from

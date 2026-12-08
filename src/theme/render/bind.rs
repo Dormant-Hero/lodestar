@@ -19,6 +19,62 @@ use crate::model::*;
 use std::borrow::Cow;
 use std::path::Path;
 
+/// How a value is written: as people read it ("3 days ago"), in machine form (unix seconds;
+/// conditions, progress fills and dates read this), or as part of a picture's path (as people
+/// read it, except values that name files, such as `{game.platform}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    Text,
+    Raw,
+    Path,
+}
+
+type Write = fn(&Binder, &str, Form, &mut String);
+type Namespace = fn(&str) -> Option<(Field, &str)>;
+
+/// What a binding key reads: found once by `field`, then called for every value written.
+#[derive(Clone, Copy)]
+pub(crate) struct Field {
+    write: Write,
+}
+
+impl Field {
+    /// An unknown key: writes nothing.
+    const NONE: Field = Field { write: |_, _, _, _| {} };
+
+    const fn new(write: Write) -> Field {
+        Field { write }
+    }
+
+    /// Write the value for `b`; `arg` is what `field` left of the key (`hero` in
+    /// `collection.art.hero`).
+    fn write(self, b: &Binder, arg: &str, form: Form, out: &mut String) {
+        (self.write)(b, arg, form, out)
+    }
+}
+
+/// Each binding namespace lives in its own file; the first word of a key names it. A
+/// namespace's `field(name)` returns the field and what is left of the name as its argument
+/// (for `collection.art.hero`: the console-art field and "hero"); a later stage adds a namespace
+/// with one file and one row here.
+const NAMESPACES: &[(&str, Namespace)] = &[
+    ("art", art::field),
+    ("collection", collection::field),
+    ("game", game::field),
+    ("item", item::field),
+    ("list", list::field),
+    ("section", section::field),
+    ("system", system::field),
+    ("theme", theme::field),
+];
+
+/// The field a key names and its argument. The key splits at its first `.` into namespace and
+/// name; a key without a dot is a namespace with the name "". None for an unknown key.
+fn field(key: &str) -> Option<(Field, &str)> {
+    let (namespace, name) = key.split_once('.').unwrap_or((key, ""));
+    NAMESPACES.iter().find(|(n, _)| *n == namespace).and_then(|(_, field)| field(name))
+}
+
 /// One entry of the collections view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollectionItem {
@@ -62,29 +118,9 @@ impl<'a> Binder<'a> {
     }
 
     /// Value of one binding key. `raw` = machine form (DateTime elements want unix seconds).
-    /// Value of one binding key. `raw` = machine form (DateTime elements want unix seconds).
     pub fn value(&self, key: &str, raw: bool, out: &mut String) {
-        if let Some(kind) = key.strip_prefix("collection.art.") {
-            self.console_art_value(kind, false, out);
-        } else if let Some(kind) = key.strip_prefix("game.consoleart.") {
-            self.console_art_value(kind, true, out);
-        } else if key.starts_with("game.") {
-            self.game_value(key, raw, out);
-        } else if key.starts_with("collection.") {
-            self.collection_value(key, out);
-        } else if key.starts_with("art.") {
-            self.art_value(key, out);
-        } else if key.starts_with("list.") {
-            self.list_value(key, out);
-        } else if key.starts_with("item.") {
-            self.item_value(key, out);
-        } else if key.starts_with("section.") {
-            self.section_value(key, out);
-        } else if key.starts_with("system.") {
-            self.system_value(key, out);
-        } else if key.starts_with("theme.") {
-            self.theme_value(key, out);
-        }
+        let (field, arg) = field(key).unwrap_or((Field::NONE, ""));
+        field.write(self, arg, if raw { Form::Raw } else { Form::Text }, out);
     }
 
     /// Resolve every `{key}` in `tpl`. Text without braces is returned borrowed.
@@ -106,11 +142,13 @@ impl<'a> Binder<'a> {
             let after = &rest[open + 1..];
             match after.find('}') {
                 Some(close) => {
-                    let key = after[..close].trim();
-                    match key {
-                        "game.platform" if path => self.value(key, true, out),
-                        _ => self.value(key, raw, out),
-                    }
+                    let (field, arg) = field(after[..close].trim()).unwrap_or((Field::NONE, ""));
+                    let form = match (path, raw) {
+                        (true, _) => Form::Path,
+                        (false, true) => Form::Raw,
+                        (false, false) => Form::Text,
+                    };
+                    field.write(self, arg, form, out);
                     rest = &after[close + 1..];
                 }
                 None => {

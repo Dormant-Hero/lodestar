@@ -4,6 +4,45 @@
 use super::*;
 use std::fmt::Write as _;
 
+/// The field a `collection.*` name reads; `art.<kind>` reads the collection's console art.
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    if let Some(kind) = name.strip_prefix("art.") {
+        return Some((Field::new(|b, kind, _, out| b.console_art_value(kind, false, out)), kind));
+    }
+    let write: Write = match name {
+        "cover" => |b, _, _, out| picture(b, out, |a| &a.cover),
+        "hero" => |b, _, _, out| picture(b, out, |a| &a.hero),
+        "logo" => |b, _, _, out| picture(b, out, |a| &a.logo),
+        "banner" => |b, _, _, out| picture(b, out, |a| &a.banner),
+        "icon" => |b, _, _, out| picture(b, out, |a| &a.icon),
+        "name" => |b, _, _, out| out.push_str(b.collection.map(|c| c.name.as_str()).unwrap_or("")),
+        "key" => |b, _, _, out| {
+            if let Some(c) = b.collection {
+                out.push_str(&c.collection.key());
+            }
+        },
+        "count" => |b, _, _, out| {
+            if let Some(c) = b.collection {
+                let _ = write!(out, "{}", c.count);
+            }
+        },
+        "countlabel" => |b, _, _, out| {
+            if let Some(c) = b.collection {
+                let _ = write!(out, "{} game{}", c.count, if c.count == 1 { "" } else { "s" });
+            }
+        },
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
+}
+
+/// One of the pictures of the collection's representative game.
+fn picture(b: &Binder, out: &mut String, sel: fn(&Art) -> &Option<std::path::PathBuf>) {
+    if let Some(p) = b.collection.and_then(|c| sel(&c.art).as_ref()) {
+        out.push_str(&p.to_string_lossy());
+    }
+}
+
 impl Binder<'_> {
     /// `collection.art.*` / `game.consoleart.*` (`kind`: card, hero, mark, device): the theme's
     /// own picture for the collection (or the game's console) when it has one, else Lodestar's.
@@ -25,43 +64,6 @@ impl Binder<'_> {
         }
         if let Some(p) = key.and_then(|k| console_art::path(k, art_kind)) {
             out.push_str(&p.to_string_lossy());
-        }
-    }
-
-    /// `collection.*`: the collection entry being drawn.
-    pub(super) fn collection_value(&self, key: &str, out: &mut String) {
-        match key {
-            "collection.cover" | "collection.hero" | "collection.logo" | "collection.banner" | "collection.icon" => {
-                if let Some(c) = self.collection {
-                    let p = match key {
-                        "collection.cover" => &c.art.cover,
-                        "collection.hero" => &c.art.hero,
-                        "collection.logo" => &c.art.logo,
-                        "collection.banner" => &c.art.banner,
-                        _ => &c.art.icon,
-                    };
-                    if let Some(p) = p {
-                        out.push_str(&p.to_string_lossy());
-                    }
-                }
-            }
-            "collection.name" => out.push_str(self.collection.map(|c| c.name.as_str()).unwrap_or("")),
-            "collection.key" => {
-                if let Some(c) = self.collection {
-                    out.push_str(&c.collection.key());
-                }
-            }
-            "collection.count" => {
-                if let Some(c) = self.collection {
-                    let _ = write!(out, "{}", c.count);
-                }
-            }
-            "collection.countlabel" => {
-                if let Some(c) = self.collection {
-                    let _ = write!(out, "{} game{}", c.count, if c.count == 1 { "" } else { "s" });
-                }
-            }
-            _ => {}
         }
     }
 }

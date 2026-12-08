@@ -2,10 +2,10 @@
 
 use super::*;
 
-impl Binder<'_> {
-    pub(super) fn section_value(&self, key: &str, out: &mut String) {
-        if key == "section.name" {
-            out.push_str(self.section.unwrap_or(""));
-        }
-    }
+pub(super) fn field(name: &str) -> Option<(Field, &str)> {
+    let write: Write = match name {
+        "name" => |b, _, _, out| out.push_str(b.section.unwrap_or("")),
+        _ => return None,
+    };
+    Some((Field::new(write), ""))
 }
