@@ -1512,16 +1512,21 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     );
 
     // A game kept with its own playlist starts that, as it is.
-    let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";
-    let e = emu_ref("sony_playstation", own, &[&ff(1, "cue"), &ff(2, "cue")]);
-    assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
+    let own = games.join("ps1/Final Fantasy VII (USA).m3u").to_string_lossy().into_owned();
+    write_file(Path::new(&own), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
+    let e = emu_ref("sony_playstation", &own, &[&ff(1, "cue"), &ff(2, "cue")]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &own);
     let xenosaga = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
     assert_eq!(play_file_with(&reg, &game(&xenosaga)), Some((x(1).into(), false)));
     // Also where the emulator lists .m3u after its disc images.
-    let bk = |d: u32| format!("/mnt/space1/games/gc/Baten Kaitos (USA) (Disc {d}).iso");
-    let own = "/mnt/space1/games/gc/Baten Kaitos (USA).m3u";
-    let e = emu_ref("nintendo_gamecube", own, &[&bk(1), &bk(2)]);
-    assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
+    let bk = |d: u32| games.join(format!("gc/Baten Kaitos (USA) (Disc {d}).iso")).to_string_lossy().into_owned();
+    let own = games.join("gc/Baten Kaitos (USA).m3u").to_string_lossy().into_owned();
+    for d in 1..=2 {
+        write_file(Path::new(&bk(d)), b"iso");
+    }
+    write_file(Path::new(&own), format!("{}\n{}\n", bk(1), bk(2)));
+    let e = emu_ref("nintendo_gamecube", &own, &[&bk(1), &bk(2)]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &own);
 }
 
 /// RetroArch cores read Lodestar's playlist only where RetroArch keeps saves in its own folders:
