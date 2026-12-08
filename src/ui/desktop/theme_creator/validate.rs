@@ -349,6 +349,11 @@ fn wants_of(widget: &Widget) -> Option<Wants> {
 /// Whether the theme's palette has an entry `name` of the kind `wants`: the line saying what
 /// is wrong when it hasn't.
 fn named(file: &ThemeFile, name: &str, wants: Wants) -> Option<String> {
+    named_then(file, name, wants, unfilled(wants))
+}
+
+/// `named`, ending with what is done instead (`then`).
+fn named_then(file: &ThemeFile, name: &str, wants: Wants, then: &str) -> Option<String> {
     let name = name.split('/').next().unwrap_or(name);
     let colour = palette_slot(&file.palette, name).is_some()
         || matches!(file.palette.extra.get(name), Some(PaletteValue::Color(_)));
@@ -361,13 +366,13 @@ fn named(file: &ThemeFile, name: &str, wants: Wants) -> Option<String> {
         return None;
     }
     if !other {
-        return Some(format!("names “@{name}”, which the theme's [palette] hasn't got: {}", unfilled(wants)));
+        return Some(format!("names “@{name}”, which the theme's [palette] hasn't got: {then}"));
     }
     let (has, needed) = match wants {
         Wants::Colour => ("a number", "a colour"),
         Wants::Number => ("a colour", "a number"),
     };
-    Some(format!("names “@{name}”, {has} in the theme's [palette], where {needed} is needed: {}", unfilled(wants)))
+    Some(format!("names “@{name}”, {has} in the theme's [palette], where {needed} is needed: {then}"))
 }
 
 /// The value `v` is of a kind a key edited with `widget` can hold.
@@ -492,7 +497,8 @@ fn box_size_lines(file: &ThemeFile, listed: &mut Listed) {
             let mut names = vec![];
             words_in(t.get(key), &mut names);
             for name in names {
-                if let Some(line) = named(file, &name, Wants::Number) {
+                // Laid out as if the size weren't set: a width of 0 would hide the element.
+                if let Some(line) = named_then(file, &name, Wants::Number, "it is sized as if it weren't set") {
                     listed.add(Level::Warning, || Finding {
                         level: Level::Warning,
                         text: format!("{place}.{key} {line}."),
@@ -1100,6 +1106,7 @@ id = "shelf"
         let sizes: Vec<&Finding> = found.iter().filter(|f| f.text.contains("names “@")).collect();
         assert_eq!(sizes.len(), 1, "{found:#?}");
         assert!(sizes[0].text.starts_with("[desktop.views.panel] b.height names “@nope”"), "{}", sizes[0].text);
+        assert!(sizes[0].text.ends_with(": it is sized as if it weren't set."), "{}", sizes[0].text);
     }
 
     #[test]
