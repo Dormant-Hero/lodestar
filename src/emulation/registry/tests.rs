@@ -1529,6 +1529,20 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     assert_eq!(command(&reg, &e, true).1.last().unwrap(), &own);
 }
 
+#[test]
+fn a_disc_whose_cue_is_gone_since_the_scan_starts_from_its_bin() {
+    use crate::emulation::discs::{self, Plan};
+    let (t, reg) = user_machine();
+    let dir = t.path().join("games/ps1");
+    cue_discs(&dir, "Final Fantasy VII (USA)", 1..=2);
+    let ff = |d: u32, ext: &str| dir.join(format!("Final Fantasy VII (USA) (Disc {d}).{ext}"));
+    std::fs::remove_file(ff(2, "cue")).unwrap();
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let e = emu_ref("sony_playstation", &s(ff(1, "cue")), &[&s(ff(1, "bin")), &s(ff(2, "cue")), &s(ff(2, "bin"))]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(vec![ff(1, "cue"), ff(2, "bin")]));
+}
+
 /// RetroArch cores read Lodestar's playlist only where RetroArch keeps saves in its own folders:
 /// next to the playlist they would not be found.
 #[test]

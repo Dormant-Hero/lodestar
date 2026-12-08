@@ -932,8 +932,10 @@ pub fn disc_files(profile: &Profile, e: &EmuRef) -> Vec<(u32, PathBuf)> {
 }
 
 /// The file of `cands` the profile opens first in its extension order, else one of the tracks
-/// their sheets list.
+/// their sheets list. A file that is gone since the scan only when none of them is there.
 fn pick_file(profile: &Profile, cands: Vec<&PathBuf>) -> Option<PathBuf> {
+    let here: Vec<&PathBuf> = cands.iter().copied().filter(|p| on_disk(p)).collect();
+    let cands = if here.is_empty() { cands } else { here };
     let pick = |c: &[&PathBuf]| -> Option<PathBuf> {
         profile.extensions.iter().find_map(|x| c.iter().find(|p| ext_of(p) == *x).map(|p| (*p).clone()))
     };
