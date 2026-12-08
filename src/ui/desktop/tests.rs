@@ -1713,3 +1713,66 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     }
     assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "with a picture that can't be shown");
 }
+
+/// Settings → General's UI scale slider shows what the zoom keys set while Settings is open,
+/// inside the main window and in its own.
+#[test]
+fn the_scale_slider_follows_the_zoom_keys() {
+    use egui::{Event, Key, Modifiers};
+    for own_windows in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.desktop.own_windows = own_windows;
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::General));
+        let mut time = 0.0;
+        let mut frame = |ui: &mut DesktopUi, st: &mut AppState, events: Vec<Event>| {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+            out.textures_delta.clear();
+            texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
+        };
+        let plus = Event::Key {
+            key: Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        // Down the page to Interface.
+        let scroll = || {
+            vec![
+                Event::PointerMoved(egui::pos2(700.0, 800.0)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -5.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        // The slider's value, drawn after its label.
+        let value = |shown: &[String]| shown.iter().position(|t| t == "UI scale").map(|i| shown[i + 1].clone());
+        let mut shown = vec![];
+        for _ in 0..40 {
+            shown = frame(&mut ui, &mut st, scroll());
+            if value(&shown).is_some() {
+                break;
+            }
+        }
+        assert_eq!(value(&shown).as_deref(), Some("1.00"), "own windows {own_windows}: {shown:?}");
+        frame(&mut ui, &mut st, vec![plus.clone()]);
+        frame(&mut ui, &mut st, vec![plus]);
+        let shown = frame(&mut ui, &mut st, vec![]);
+        assert_eq!(st.config.ui_scale, 1.2);
+        assert_eq!(value(&shown).as_deref(), Some("1.20"), "own windows {own_windows}");
+    }
+}
