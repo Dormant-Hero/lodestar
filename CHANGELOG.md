@@ -1,5 +1,24 @@
 # Lodestar changelog
 
+## 0.18.8 — 8 December 2026
+
+### Desktop
+- **Ctrl + mouse wheel, Ctrl + and Ctrl - make the whole desktop interface bigger or smaller**, as in a web
+  browser, and Ctrl + 0 goes back to normal size. A small note shows the new size for a moment, and Lodestar keeps
+  it as your UI scale (Settings → General). Over the covers, Ctrl + mouse wheel still changes the cover size.
+- In the cover viewer, Ctrl + and Ctrl - zoom the picture instead of the whole window, and Ctrl + 0 fits it again.
+- The favourite star has smooth edges, like the rest of the interface.
+
+### Controller
+- **On a new install, the button that opens Lodestar's menu also switches desktop mode to controller mode.** That
+  is Home, or the button combination you choose the first time you press Home. That first question has a line to
+  turn the switch off, and Settings → Controller has it too. Existing settings are not changed.
+
+### Fixes
+- A theme whose conditions contain an accented letter or a symbol (a game name such as Pokémon Snap, or ★) no
+  longer makes Lodestar crash.
+- Lodestar's screenshots show again in software centres and app catalogues.
+
 ## 0.18.7 — 4 December 2026
 
 ### Epic Games Launcher

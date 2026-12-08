@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.8" date="2026-12-08" type="stable">
+      <description>
+        <p>Ctrl + mouse wheel, Ctrl + and Ctrl - zoom the whole desktop interface and keep the new size, while the
+          cover viewer zooms only its picture. The favourite star has smooth edges, and on a new install the
+          controller's menu button switches the desktop to controller mode. A theme condition with an accented
+          letter or a symbol no longer makes Lodestar crash.</p>
+      </description>
+    </release>
     <release version="0.18.7" date="2026-12-04" type="stable">
       <description>
         <p>Games installed with Epic's new Epic Games Launcher for Linux appear in your library under Epic Games and
