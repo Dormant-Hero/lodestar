@@ -122,10 +122,34 @@ pub fn unknown_in(text: &str) -> Vec<String> {
         let after = &rest[open + 1..];
         let Some(close) = after.find('}') else { break };
         let key = after[..close].trim();
-        if !key.is_empty() && find(key).is_none() && !key.starts_with("game.genres") && !out.iter().any(|k| k == key) {
+        // `{game.tags[0]}`: an item of a known value.
+        let named = key
+            .strip_suffix(']')
+            .and_then(|k| k.rsplit_once('['))
+            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            .map_or(key, |(k, _)| k);
+        if !key.is_empty()
+            && find(named).is_none()
+            && !named.starts_with("game.genres")
+            && !out.iter().any(|k| k == key)
+        {
             out.push(key.to_string());
         }
         rest = &after[close + 1..];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unknown_in;
+
+    #[test]
+    fn an_item_of_a_known_value_is_no_typo() {
+        assert!(unknown_in("{game.tags[0]} {game.name[2]} {game.genres[1]} {game.genres}").is_empty());
+        assert_eq!(
+            unknown_in("{game.nmae[0]} {game.tags[x]} {game.nmae}"),
+            ["game.nmae[0]", "game.tags[x]", "game.nmae"]
+        );
+    }
 }
