@@ -1415,6 +1415,26 @@ fn a_file_the_user_chose_starts_until_it_is_gone() {
     assert_eq!(last(&g), d1.to_string_lossy());
 }
 
+/// A cue sheet with one of its files missing doesn't load in the emulator: Play says which.
+/// A user's playlist missing a disc still starts, as it is.
+#[test]
+fn a_sheet_missing_some_of_its_files_says_which() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (cue, t1) = (tmp.path().join("Wipeout XL (USA).cue"), tmp.path().join("Wipeout XL (USA) (Track 01).bin"));
+    write_file(
+        &cue,
+        "FILE \"Wipeout XL (USA) (Track 01).bin\" BINARY\nFILE \"Wipeout XL (USA) (Track 02).bin\" BINARY\n",
+    );
+    write_file(&t1, b"data");
+    let e = EmuRef { platform: "sony_playstation".into(), rom: cue, files: vec![t1.clone()], ..Default::default() };
+    let why = unplayable_ref(&e).expect("a reason");
+    assert!(why.starts_with("Its .cue file lists \"Wipeout XL (USA) (Track 02).bin\", which isn't there."), "{why}");
+    let m3u = tmp.path().join("Wipeout XL (USA).m3u");
+    write_file(&m3u, "Wipeout XL (USA) (Track 01).bin\nWipeout XL (USA) (Disc 2).cue\n");
+    let e = EmuRef { platform: "sony_playstation".into(), rom: m3u, files: vec![t1], ..Default::default() };
+    assert_eq!(unplayable_ref(&e), None);
+}
+
 /// A game the scan found only DLC of doesn't start, saying why, until the user chooses a file.
 #[test]
 fn only_add_ons_start_once_the_user_chooses_one() {

@@ -191,8 +191,8 @@ struct FsFacts {
     is_dir: Option<bool>,
     /// Folder games: (pattern list, file found).
     folder_launch: Option<(Vec<String>, Option<PathBuf>)>,
-    /// Cue sheet / m3u: the files it lists.
-    tracks: Option<Vec<PathBuf>>,
+    /// Cue sheet / m3u: the names it lists, each with the file found for it.
+    sheet: Option<Vec<(String, Option<PathBuf>)>>,
     /// Wii U game folders: what keeps Cemu from opening it (Some(None) = nothing).
     wiiu: Option<Option<String>>,
     /// A file's size (0: not there).
@@ -224,8 +224,8 @@ fn rewarm_facts() {
         if let Some((pats, _)) = &f.folder_launch {
             n.folder_launch = Some((pats.clone(), find_folder_launch(&p, pats)));
         }
-        if f.tracks.is_some() {
-            n.tracks = Some(read_tracks(&p));
+        if f.sheet.is_some() {
+            n.sheet = Some(crate::scan::emulation::walk::sheet_files(&p));
         }
         if f.wiiu.is_some() {
             n.wiiu = Some(wiiu_problem_uncached(&p));
@@ -476,16 +476,17 @@ fn find_folder_launch(dir: &Path, patterns: &[String]) -> Option<PathBuf> {
 
 /// The files a cue sheet / m3u / gdi lists (cached).
 pub fn tracks(sheet: &Path) -> Vec<PathBuf> {
-    if let Some(t) = with_facts(sheet, |f| f.tracks.clone()) {
-        return t;
-    }
-    let out = read_tracks(sheet);
-    with_facts(sheet, |f| f.tracks = Some(out.clone()));
-    out
+    sheet_listing(sheet).into_iter().filter_map(|(_, p)| p).collect()
 }
 
-fn read_tracks(sheet: &Path) -> Vec<PathBuf> {
-    crate::scan::emulation::walk::sheet_files(sheet).into_iter().filter_map(|(_, p)| p).collect()
+/// What a cue sheet / m3u lists ([`crate::scan::emulation::walk::sheet_files`]), cached.
+fn sheet_listing(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
+    if let Some(t) = with_facts(sheet, |f| f.sheet.clone()) {
+        return t;
+    }
+    let out = crate::scan::emulation::walk::sheet_files(sheet);
+    with_facts(sheet, |f| f.sheet = Some(out.clone()));
+    out
 }
 
 /// Why Cemu can't open a Wii U game folder (None: it can). Cemu opens an NUS folder by its
@@ -571,14 +572,26 @@ pub fn only_add_ons(e: &EmuRef) -> bool {
     e.dlc.contains(&e.rom) || e.updates.contains(&e.rom)
 }
 
-/// A playlist or cue sheet started alone whose files are all missing: what it lists.
+/// A playlist or sheet Play would start that can't load: what it lists that isn't there. A
+/// playlist or sheet started alone whose files are all missing, or a cue / gdi sheet with some
+/// of its files missing (an emulator refuses those). One whose files the scan found elsewhere
+/// starts from those.
 fn sheet_problem(e: &EmuRef) -> Option<String> {
     let ext = ext_of(&e.rom);
-    if !["cue", "gdi", "m3u"].contains(&ext.as_str()) || !e.files.is_empty() || !tracks(&e.rom).is_empty() {
+    if !["cue", "gdi", "m3u"].contains(&ext.as_str()) {
         return None;
     }
-    let names: Vec<String> =
-        crate::scan::emulation::walk::sheet_files(&e.rom).into_iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    let listed = sheet_listing(&e.rom);
+    let found = listed.iter().filter(|(_, f)| f.is_some()).count();
+    let problem = match (found, ext.as_str()) {
+        (0, _) => e.files.is_empty(),
+        (_, "m3u") => false,
+        _ => found < listed.len(),
+    };
+    if !problem {
+        return None;
+    }
+    let names: Vec<String> = listed.into_iter().filter(|(_, f)| f.is_none()).map(|(n, _)| format!("\"{n}\"")).collect();
     let (first, rest) = names.split_first()?;
     let what = match rest.len() {
         0 => format!("{first}, which isn't there"),
