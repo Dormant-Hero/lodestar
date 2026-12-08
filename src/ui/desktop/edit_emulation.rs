@@ -900,11 +900,13 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
             ..Default::default()
         };
-        let out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             let size_of = |f: &PathBuf| Some(OnDisk::of(f));
             let pal = super::Pal::default();
             super::scanned_files(ui, &mut start, &g, e, files, "ROM files", &size_of, home, false, &pal);
         });
+        // No painter takes the font atlas here.
+        out.textures_delta.clear();
         out.shapes
             .iter()
             .filter(|c| matches!(&c.shape, egui::Shape::Text(text) if text.galley.text() == "Start this file"))
