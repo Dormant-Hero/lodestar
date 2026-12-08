@@ -231,17 +231,22 @@ pub fn is_disc_tag(tag: &str) -> bool {
     disc_tag(tag).is_some()
 }
 
-/// What grouping discs compares: the title plus every tag except the disc tag.
-pub fn disc_group_key(name: &str) -> String {
-    let (title, tags) = split_tags(name);
-    let mut title = title;
-    // Unbracketed " CD2" / "_Disc2".
+/// [`split_tags`], with a disc number written after the title ("Game - Disc 1", "Game CD2")
+/// cut off the title.
+fn split_disc_tags(name: &str) -> (String, Vec<String>) {
+    let (mut title, tags) = split_tags(name);
     if disc(name).is_some() && !tags.iter().any(|t| is_disc_tag(t)) {
         let lower = title.to_ascii_lowercase();
         if let Some(i) = ["disc", "disk", "cd"].iter().filter_map(|k| lower.rfind(k)).max() {
             title.truncate(i);
         }
     }
+    (title, tags)
+}
+
+/// What grouping discs compares: the title plus every tag except the disc tag.
+pub fn disc_group_key(name: &str) -> String {
+    let (title, tags) = split_disc_tags(name);
     let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t)).map(String::as_str).collect();
     format!("{}|{}", key(&title), rest.join("|").to_lowercase())
 }
@@ -251,14 +256,7 @@ pub fn disc_group_key(name: &str) -> String {
 /// Turismo Mode) (Disc 1)" and "Gran Turismo 2 (Arcade Mode) (Disc 2)" share it; "(USA)" and
 /// "(Europe)" discs don't.
 pub fn disc_release_key(name: &str) -> String {
-    let (title, tags) = split_tags(name);
-    let mut title = title;
-    if disc(name).is_some() && !tags.iter().any(|t| is_disc_tag(t)) {
-        let lower = title.to_ascii_lowercase();
-        if let Some(i) = ["disc", "disk", "cd"].iter().filter_map(|k| lower.rfind(k)).max() {
-            title.truncate(i);
-        }
-    }
+    let (title, tags) = split_disc_tags(name);
     let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t) && release_tag(t)).map(String::as_str).collect();
     format!("{}|{}", key(&title), rest.join("|").to_lowercase())
 }
@@ -352,8 +350,7 @@ fn bare_title(name: &str) -> String {
     if !s.contains(' ') && s.contains('_') {
         s = s.replace('_', " ");
     }
-    let (title, tags) = split_tags(&s);
-    let mut title = title;
+    let (mut title, tags) = split_disc_tags(&s);
     // GoodTools release number "1636 - Name (U)" (only with a GoodTools region code, so
     // "1943 - The Battle of Midway" keeps its number).
     let goodtools = tags.iter().any(|t| SHORT_REGIONS.iter().any(|(c, _)| c == t && c.len() <= 3));
@@ -549,6 +546,8 @@ mod tests {
             "The Legend of Zelda: Twilight Princess"
         );
         assert_eq!(t("Grand Theft Auto - San Andreas (USA) (v3.00)"), "Grand Theft Auto: San Andreas");
+        assert_eq!(t("Thousand Arms (USA) - Disc 1"), "Thousand Arms");
+        assert_eq!(t("Wing Commander IV CD2"), "Wing Commander IV");
         assert_eq!(t("Pokemon - Red Version (USA, Europe) (SGB Enhanced)"), "Pokémon Red Version");
         assert_eq!(
             t("Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced)"),
