@@ -1,9 +1,12 @@
 //! A desktop part measures its lengths in points; the element drawers take them as fractions
 //! of the frame they draw in (`Frame::screen`). A leaf placed in a box is drawn as a copy whose
-//! lengths are fractions of a frame made for it: a square at the leaf's corner whose side is a
-//! power of two near the leaf's height. Dividing by a power of two and multiplying back is
-//! exact, so the drawn font size is the measured one to the bit, and the copy's box is its
-//! rect exactly.
+//! lengths are fractions of a square frame made for it, whose side is a power of two near the
+//! leaf's height. Dividing by a power of two and multiplying back is exact, so the drawn font
+//! size is the measured one to the bit and the copy's box is the size it was laid out at.
+//!
+//! The frame's corner sits on a multiple of its side, so its far corner is exact too (an egui
+//! `Rect` keeps two corners, and a side measured between two rounded corners isn't the side it
+//! was made with); the copy's `pos` puts it where it belongs inside the frame.
 //!
 //! The patterns below name every field of the kinds a desktop part takes, so a key added to
 //! one of them doesn't build until it is converted here or left as it is on purpose.
@@ -15,19 +18,26 @@ pub(super) fn unit(height: f32) -> f32 {
     2f32.powi(height.max(1.0).log2().round() as i32)
 }
 
-/// The copy of `el` drawn in `rect` (points), and the frame to draw it in: the copy's box is
-/// `rect`, and its point lengths, times `scale` (what the viewboxes above it scale it by), are
-/// fractions of the frame's side.
-pub(super) fn place(el: &Element, rect: Rect, scale: f32) -> (Element, Rect) {
-    let s = unit(rect.height());
+/// The copy of `el` drawn at a size of `w` × `h` points in a frame of side `unit(h)`: its point
+/// lengths, times `scale` (what the viewboxes above it scale it by), are fractions of the side.
+/// Its `pos` is set where it is drawn (`frame`).
+pub(super) fn place(el: &Element, [w, h]: [f32; 2], scale: f32) -> Element {
+    let s = unit(h);
     let mut out = el.clone();
-    let k = scale / s;
     let c = out.common_mut();
-    c.pos = [0.0, 0.0];
     c.origin = [0.0, 0.0];
-    c.size = [rect.width() / s, rect.height() / s];
-    convert(&mut out, k);
-    (out, Rect::from_min_size(rect.min, vec2(s, s)))
+    c.size = [w / s, h / s];
+    convert(&mut out, scale / s);
+    out
+}
+
+/// The frame of side `s` a copy whose corner is at `min` is drawn in, and the copy's `pos` in
+/// it.
+pub(super) fn frame(min: Pos2, s: f32) -> (Rect, [f32; 2]) {
+    // Towards 0, so the corner is 0 or within a side of `min`, and `min - corner` is exact.
+    let corner = vec2((min.x / s).trunc() * s, (min.y / s).trunc() * s);
+    let frame = Rect::from_min_size(corner.to_pos2(), vec2(s, s));
+    (frame, [(min.x - corner.x) / s, (min.y - corner.y) / s])
 }
 
 /// Every length of a desktop leaf other than its position and size, times `k`.

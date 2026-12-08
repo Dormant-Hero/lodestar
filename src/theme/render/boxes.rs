@@ -9,12 +9,13 @@
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
-/// A leaf to draw: its placed copy and the frame it is drawn in (`points::place`), in part
-/// coordinates.
+/// A leaf to draw: its placed copy (`points::place`), where its corner is in the part and the
+/// side of the frame it is drawn in.
 pub(super) struct Piece {
     key: usize,
     el: Element,
-    frame: Rect,
+    min: Pos2,
+    side: f32,
 }
 
 /// What a node of a part's layout tree stands for: its element (None for the part itself), the
@@ -39,8 +40,8 @@ fn part_key(part: DeskPart) -> usize {
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
-        let pieces = self.arrange_part(f, view, part, rect.size());
-        for p in &pieces {
+        let mut pieces = self.arrange_part(f, view, part, rect.size());
+        for p in &mut pieces {
             self.paint_piece(f, p, rect.min.to_vec2());
         }
     }
@@ -116,11 +117,13 @@ impl Renderer {
         Some([size.x, size.y])
     }
 
-    fn paint_piece(&mut self, f: &mut Frame, p: &Piece, at: Vec2) {
+    fn paint_piece(&mut self, f: &mut Frame, p: &mut Piece, at: Vec2) {
         if !f.base.visible(p.el.common()) {
             return;
         }
-        let screen = std::mem::replace(&mut f.screen, p.frame.translate(at));
+        let (frame, pos) = points::frame(p.min + at, p.side);
+        p.el.common_mut().pos = pos;
+        let screen = std::mem::replace(&mut f.screen, frame);
         self.draw_element(f, p.key, &p.el, false);
         f.screen = screen;
     }
@@ -144,17 +147,13 @@ fn pieces(n: &BoxNode, out: &mut Vec<Piece>) {
             }
         }
         Some(el) => {
-            let rect = egui_rect(n.rect);
-            if rect.width() >= 1.0 && rect.height() >= 1.0 {
-                let (el, frame) = points::place(el, rect, n.scale);
-                out.push(Piece { key: n.data.key, el, frame });
+            let r = n.rect;
+            if r.w >= 1.0 && r.h >= 1.0 {
+                let el = points::place(el, [r.w, r.h], n.scale);
+                out.push(Piece { key: n.data.key, el, min: pos2(r.x, r.y), side: points::unit(r.h) });
             }
         }
     }
-}
-
-fn egui_rect(r: engine::Rect) -> Rect {
-    Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
 }
 
 /// The engine panel for a box's `layout`, with its `gap`. A dock box lays its `fill` child out
@@ -314,6 +313,7 @@ fn text_spec(text: &str, style: &TextStyle, wrap: bool, max_lines: Option<u32>) 
         letter_spacing: style.letter_spacing.get(),
         line_spacing: style.line_spacing.get(),
         case: style.case,
+        align: style.align,
     }
 }
 
@@ -326,7 +326,7 @@ fn scale(fit: Fit) -> Scale {
 }
 
 /// Measures a text as `draw_text` lays it out: the same `draw::layout` with the same style
-/// keys, font size floor and line cut. Like the controller stack's `measure_text`, it adds
+/// keys (alignment too: it can change a galley's width), font size floor and line cut. Like the controller stack's `measure_text`, it adds
 /// half a point to the width and 1/64 point to the height, so the copy drawn in the measured
 /// box neither wraps nor loses a row that the measurement didn't.
 struct TextMeasurer<'a> {
@@ -341,12 +341,16 @@ impl Measurer for TextMeasurer<'_> {
             letter_spacing: Ref::new(t.letter_spacing),
             line_spacing: Ref::new(t.line_spacing),
             case: t.case,
+            align: t.align,
             ..TextStyle::default()
         };
         let family = self.fonts.family(self.theme, t.family.as_deref());
         let wrap_width = max_w.is_finite().then_some(max_w);
         let g = layout(self.painter, &t.text, family, t.size.max(4.0), Color32::WHITE, &style, wrap_width, t.max_lines);
-        [g.size().x + 0.5, g.size().y + 1.0 / 64.0]
+        let size = [g.size().x + 0.5, g.size().y + 1.0 / 64.0];
+        #[cfg(test)]
+        tests::measured(g);
+        size
     }
 }
 

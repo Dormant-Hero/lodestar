@@ -7,6 +7,19 @@ thread_local! {
     static ARRANGED: RefCell<Vec<(String, engine::Rect, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// Every text measured on this thread since the last `take_measured`.
+    static MEASURED: RefCell<Vec<Arc<egui::Galley>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn measured(g: Arc<egui::Galley>) {
+    MEASURED.with(|m| m.borrow_mut().push(g));
+}
+
+fn take_measured() -> Vec<Arc<egui::Galley>> {
+    MEASURED.with(|m| std::mem::take(&mut *m.borrow_mut()))
+}
+
 pub(super) fn record(root: &BoxNode) {
     let mut out = vec![];
     engine::walk(root, &mut |n, _| {
@@ -15,6 +28,10 @@ pub(super) fn record(root: &BoxNode) {
         }
     });
     ARRANGED.with(|a| *a.borrow_mut() = out);
+}
+
+fn egui_rect(r: engine::Rect) -> Rect {
+    Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
 }
 
 /// The rect element `id` was arranged in, the last time this thread laid a part out.
@@ -105,6 +122,7 @@ impl Harness {
         };
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
+        self.fonts.ensure(&self.ctx, &[&self.theme]);
         let scene = Scene {
             kind,
             game: Some(&self.game),
@@ -252,20 +270,26 @@ fn point_lengths_become_fractions_that_give_the_points_back() {
 #[test]
 fn a_placed_copy_fills_its_rect_with_its_lengths_as_fractions() {
     let src = format!(
-        "{PAGE}type = \"text\"\nid = \"t\"\ntext = \"x\"\npos = [5, 6]\nsize = [7, 8]\npadding = [3, 4, 5, 6]\n\
-         corner_radius = 9\nstyle = {{ font_size = 18 }}\n"
+        "{PAGE}type = \"text\"\nid = \"t\"\ntext = \"x\"\npos = [5, 6]\nsize = [7, 8]\norigin = [0.5, 0.5]\n\
+         padding = [3, 4, 5, 6]\ncorner_radius = 9\nstyle = {{ font_size = 18 }}\n"
     );
     let file = ThemeFile::parse(&src).unwrap();
     let el = &file.desktop.views.get(DeskPart::Page).unwrap().elements[0];
-    let rect = r(10.0, 20.0, 300.3, 37.3);
-    let (placed, frame) = points::place(el, rect, 1.0);
+    let placed = points::place(el, [300.3, 37.3], 1.0);
     let Element::Text { common, style, .. } = &placed else { panic!() };
-    assert_eq!(frame, r(10.0, 20.0, 32.0, 32.0));
-    assert_eq!((common.pos, common.origin), ([0.0, 0.0], [0.0, 0.0]));
+    assert_eq!(common.origin, [0.0, 0.0]);
     assert_eq!([common.size[0] * 32.0, common.size[1] * 32.0], [300.3, 37.3]);
     assert_eq!(style.font_size.get() * 32.0, 18.0);
     assert_eq!(common.padding.as_ref().unwrap().to_array().map(|v| v * 32.0), [3.0, 4.0, 5.0, 6.0]);
     assert_eq!(common.radius().unwrap() * 32.0, 9.0);
+    // Wherever the copy goes, its frame's side is exact and `pos` puts it at its place.
+    for min in [pos2(10.0, 20.0), pos2(1234.567, 987.654_3), pos2(-3.3, 0.1), pos2(4095.9, 2047.99)] {
+        for s in [1.0, 32.0, 256.0] {
+            let (frame, pos) = points::frame(min, s);
+            assert_eq!((frame.width(), frame.height()), (s, s), "{min:?} {s}");
+            assert_eq!(frame.min + vec2(pos[0] * s, pos[1] * s), min, "{min:?} {s}");
+        }
+    }
 }
 
 #[test]
@@ -710,7 +734,7 @@ fn every_point_length_of_a_placed_leaf_is_converted() {
         "transitions.appear.duration_ms",
         "transitions.appear.delay_ms",
     ];
-    // Set by the placing itself.
+    // Set by the placing itself (`pos` where the copy is drawn).
     const PLACED: &[&str] = &["pos", "size", "origin"];
     let rect = r(0.0, 0.0, 200.0, 32.0);
     let k = 1.0 / points::unit(rect.height());
@@ -721,7 +745,7 @@ fn every_point_length_of_a_placed_leaf_is_converted() {
             |n: &crate::theme::Note| matches!(n.kind, crate::theme::model::notes::NoteKind::LaterVersion { .. });
         assert!(notes.iter().all(later), "{kind}: every key reads: {notes:?}");
         let el = &file.desktop.views.get(DeskPart::Page).expect(kind).elements[0];
-        let (placed, _) = points::place(el, rect, 1.0);
+        let placed = points::place(el, [rect.width(), rect.height()], 1.0);
         let (mut before, mut after) = (vec![], vec![]);
         numbers(&toml::Value::Table(el.to_table().unwrap()), "", &mut before);
         numbers(&toml::Value::Table(placed.to_table().unwrap()), "", &mut after);
@@ -744,4 +768,76 @@ fn every_point_length_of_a_placed_leaf_is_converted() {
     for listed in LENGTHS.iter().chain(NOT_LENGTHS).chain(PLACED) {
         assert!(seen.contains(*listed), "the maximal elements don't set {listed}");
     }
+}
+
+/// The galley was cut short, with a "…".
+fn cut(g: &egui::Galley) -> bool {
+    g.rows.last().and_then(|r| r.glyphs.last()).is_some_and(|glyph| glyph.chr == '…')
+}
+
+#[test]
+fn box_text_is_measured_as_it_is_drawn() {
+    let texts: [(&str, &str); 7] = [
+        ("Measured", ""),
+        ("Spaced out", "style = { font_size = 20, letter_spacing = 0.15 }"),
+        ("upper case", "style = { font_size = 20, case = \"upper\" }"),
+        ("Centred", "style = { font_size = 20, align = \"center\" }"),
+        ("Padded", "padding = [6.5, 4.25, 50, 50]"),
+        ("A longer line of text that wraps onto a second line", "overflow = \"wrap\""),
+        (
+            "Cut after two lines, however long the text goes on and on and on and on and on and on, it stops there",
+            "overflow = \"wrap\"\nmax_lines = 2",
+        ),
+    ];
+    let mut src = format!(
+        "[fonts]\nregular = \"builtin:titillium-web\"\n{PAGE}type = \"box\"\nlayout = \"grid\"\n\
+         row_sizes = [\"*\", \"*\", \"*\", \"*\", \"*\", \"*\", \"*\"]\ncolumn_sizes = [\"*\", \"*\", \"*\"]\n"
+    );
+    for (row, (text, keys)) in texts.iter().enumerate() {
+        let style = if keys.contains("style") { "" } else { "style = { font_size = 20 }" };
+        for (col, place) in [(0, ""), (1, "halign = \"left\"\nvalign = \"top\"")] {
+            src += &format!(
+                "[[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{text}\"\ncell = [{row}, {col}]\n\
+                 {keys}\n{style}\n{place}\n"
+            );
+        }
+    }
+    let mut h = Harness::new(&src);
+    h.ctx.set_pixels_per_point(1.25);
+    let size = vec2(1100.0, 900.0);
+    h.draw_until(size, 100_000, &|h| h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional);
+    h.draw(size);
+    take_measured();
+    let out = h.draw(size);
+    let measured = take_measured();
+    let drawn: Vec<Arc<egui::Galley>> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn.len(), 14);
+    let family = h.fonts.family(&h.theme, None);
+    let mut odd_sizes = 0;
+    for g in &drawn {
+        let font = &g.job.sections[0].format.font_id;
+        assert_eq!(font.family, family, "drawn in the theme's font");
+        let same = measured.iter().find(|m| m.job.text == g.job.text && m.job.sections[0].format.font_id == *font);
+        let m = same.unwrap_or_else(|| {
+            let all: Vec<_> = measured.iter().map(|m| (&m.job.text, &m.job.sections[0].format.font_id)).collect();
+            panic!("{:?} {font:?} was never measured: {all:?}", g.job.text)
+        });
+        assert_eq!((m.size(), m.rows.len()), (g.size(), g.rows.len()), "{:?}", g.job.text);
+        assert_eq!(cut(m), cut(g), "{:?}", g.job.text);
+        odd_sizes += usize::from(g.size().x.fract() != 0.0);
+    }
+    assert!(odd_sizes > 0, "some texts are drawn at sizes between whole points");
+    let upper = drawn.iter().find(|g| g.job.text == "UPPER CASE");
+    assert!(upper.is_some(), "drawn in capitals");
+    let short = drawn.iter().find(|g| g.job.text.starts_with("Cut after")).unwrap();
+    assert_eq!((short.rows.len(), cut(short)), (2, true));
+    let wrapped = drawn.iter().find(|g| g.job.text.starts_with("A longer")).unwrap();
+    assert_eq!(wrapped.rows.len(), 2);
 }

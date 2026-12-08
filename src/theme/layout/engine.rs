@@ -121,6 +121,9 @@ pub(crate) struct TextSpec {
     /// Line height multiplier.
     pub line_spacing: f32,
     pub case: crate::theme::Case,
+    /// Where the lines sit across the text's box: a centred or right-aligned text's rows sit on
+    /// whole pixels from the middle or the right, which can change its measured width.
+    pub align: crate::theme::Align,
 }
 
 impl Default for TextSpec {
@@ -135,6 +138,7 @@ impl Default for TextSpec {
             letter_spacing: 0.0,
             line_spacing: 1.0,
             case: crate::theme::Case::None,
+            align: crate::theme::Align::Left,
         }
     }
 }
