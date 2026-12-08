@@ -1,16 +1,24 @@
-//! Theme text compiled once: templates (`"{game.name} ({game.year})"`) are read into parts when
-//! they are first met and kept by their text, so drawing only looks them up and writes them.
+//! Theme text compiled once: templates (`"{game.name} ({game.year})"`) and conditions
+//! (`"{game.favorite} && {art.logo}"`) are read when they are first met and kept by their text,
+//! so drawing only looks them up and evaluates them.
 
+mod cond;
 mod lex;
 mod store;
 mod template;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cond::Cond;
 use std::sync::Arc;
 pub(crate) use template::Template;
 
 /// The compiled form of a template text.
 pub(super) fn template(text: &str) -> Arc<Template> {
     store::STORE.template(text)
+}
+
+/// The compiled form of a condition.
+pub(super) fn condition(text: &str) -> Arc<Cond> {
+    store::STORE.condition(text)
 }

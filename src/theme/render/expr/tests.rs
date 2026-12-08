@@ -50,3 +50,79 @@ fn a_template_compiled_once_writes_each_time() {
     g.play_count = 3;
     assert_eq!(write(&g), "Portal 2 (3)");
 }
+
+/// A game for condition tests: favourite, installed, played twice, no logo.
+fn cond_game() -> Game {
+    Game { favorite: true, play_count: 2, ..Game::blank("Portal 2") }
+}
+
+fn holds(text: &str) -> bool {
+    let g = cond_game();
+    Binder::default().with_game(Some(&g)).condition(text)
+}
+
+#[test]
+fn and_binds_tighter_than_or() {
+    // {art.logo} is empty, the others hold.
+    assert!(holds("{game.favorite} || {art.logo} && {art.logo}"));
+    assert!(!holds("{art.logo} || {game.favorite} && {art.logo}"));
+    assert!(holds("{art.logo} && {art.logo} || {game.favorite}"));
+    assert!(!holds("{game.favorite} && {art.logo} || {art.logo}"));
+}
+
+#[test]
+fn conditions_read_as_before() {
+    let cases = [
+        ("{game.favorite}", true),
+        ("!{game.favorite}", false),
+        ("!{art.logo}", true),
+        // `!` turns around one bare term; `!!x` tests the text "!x", which is never empty.
+        ("!!{art.logo}", false),
+        ("{game.playcount} == 2", true),
+        ("{game.playcount} == 2.0", true),
+        ("{game.playcount} >= 3", false),
+        ("{game.playcount} => 1", false),
+        ("{game.name} == portal 2", true),
+        ("{game.name} == 'Portal 2'", true),
+        ("{game.favorite} == TRUE", true),
+        ("{art.logo} == false", true),
+        ("{game.name} > 1", false),
+        // `!` before a comparison is part of the text: "!Portal 2".
+        ("!{game.name} == Portal 2", false),
+        ("!{game.name} != Portal 2", true),
+        // `&&` and `||` split inside braces and inside quotes too.
+        ("{game.name && x}", true),
+        ("{game.name} == 'Portal && 2'", false),
+        ("{game.favorite} ||| {art.logo}", true),
+        ("", false),
+        ("{game.favorite} &&", false),
+        // An unclosed quote is text.
+        ("{game.name} == \"Portal 2", false),
+        // A bare quoted term tests what is inside the quotes.
+        ("'{art.logo}'", false),
+        ("!'{art.logo}'", true),
+        ("{game.name} == Baldur's Gate", false),
+    ];
+    for (text, want) in cases {
+        assert_eq!(holds(text), want, "{text:?}");
+    }
+}
+
+#[test]
+fn accented_letters_and_symbols_never_break_a_condition() {
+    let cases = [
+        ("é", true),
+        ("!★", false),
+        ("Pokémon == {game.name}", false),
+        ("Portal 2 == {game.name}", true),
+        ("{game.name} != Pokémon", true),
+        ("★ && {game.favorite}", true),
+        ("{game.favorite} && Ō", true),
+        ("é == É", false),
+        ("★ > 1", false),
+        ("{★} == {é}", true),
+    ];
+    for (text, want) in cases {
+        assert_eq!(holds(text), want, "{text:?}");
+    }
+}

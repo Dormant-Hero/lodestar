@@ -2,6 +2,7 @@
 //! each is compiled once; the creator prepares its preview again on every edit, so new texts
 //! keep arriving, and the store is cleared when it grows past its bound.
 
+use super::cond::Cond;
 use super::template::Template;
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -21,13 +22,14 @@ pub(super) struct Store {
 #[derive(Default)]
 struct Maps {
     templates: HashMap<Box<str>, Arc<Template>>,
+    conds: HashMap<Box<str>, Arc<Cond>>,
     /// Bytes of text held as keys.
     bytes: usize,
 }
 
 impl Maps {
     fn len(&self) -> usize {
-        self.templates.len()
+        self.templates.len() + self.conds.len()
     }
 }
 
@@ -50,12 +52,28 @@ impl Kept for Template {
     }
 }
 
+impl Kept for Cond {
+    fn compile(text: &str) -> Self {
+        Cond::compile(text)
+    }
+    fn map(maps: &Maps) -> &HashMap<Box<str>, Arc<Self>> {
+        &maps.conds
+    }
+    fn map_mut(maps: &mut Maps) -> &mut HashMap<Box<str>, Arc<Self>> {
+        &mut maps.conds
+    }
+}
+
 impl Store {
     pub(super) fn new(max_entries: usize, max_bytes: usize) -> Store {
         Store { max_entries, max_bytes, maps: RwLock::default(), clears: AtomicU64::new(0) }
     }
 
     pub(super) fn template(&self, text: &str) -> Arc<Template> {
+        self.get(text)
+    }
+
+    pub(super) fn condition(&self, text: &str) -> Arc<Cond> {
         self.get(text)
     }
 

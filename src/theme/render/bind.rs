@@ -202,79 +202,8 @@ impl<'a> Binder<'a> {
     /// `<=`, `>`, `>=` compare numbers (false when a side isn't one); `&&` and `||` combine
     /// (`&&` first, no brackets).
     pub fn condition(&self, expr: &str) -> bool {
-        if !expr.contains("||") && !expr.contains("&&") {
-            return self.term(expr);
-        }
-        expr.split("||").any(|any| any.split("&&").all(|t| self.term(t)))
+        expr::condition(expr).eval(self)
     }
-
-    fn term(&self, t: &str) -> bool {
-        let t = t.trim();
-        const OPS: [&str; 6] = ["==", "!=", ">=", "<=", ">", "<"];
-        // The first operator outside a binding.
-        let mut found: Option<(usize, &str)> = None;
-        let mut depth = 0i32;
-        let b = t.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            match b[i] {
-                b'{' => depth += 1,
-                b'}' => depth -= 1,
-                _ if depth <= 0 && t.is_char_boundary(i) => {
-                    if let Some(op) = OPS.iter().find(|op| t[i..].starts_with(**op)) {
-                        found = Some((i, op));
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        let Some((at, op)) = found else {
-            return match t.strip_prefix('!') {
-                Some(rest) => !self.truthy(rest),
-                None => self.truthy(t),
-            };
-        };
-        let side = |s: &str| {
-            let s = s.trim();
-            let s = s
-                .strip_prefix('"')
-                .and_then(|x| x.strip_suffix('"'))
-                .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-                .unwrap_or(s);
-            self.resolve(s, true).trim().to_string()
-        };
-        let (l, r) = (side(&t[..at]), side(&t[at + op.len()..]));
-        // Flags resolve to "true" / "": against `true` / `false` they compare as truth values
-        // (`{game.installed} == false`, Playnite's "IsInstalled = False" trigger).
-        let is_bool = |s: &str| s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("false");
-        if matches!(op, "==" | "!=") && (is_bool(&l) || is_bool(&r)) {
-            let truth = |s: &str| !s.is_empty() && !s.eq_ignore_ascii_case("false");
-            return (truth(&l) == truth(&r)) == (op == "==");
-        }
-        let nums = (l.parse::<f64>().ok(), r.parse::<f64>().ok());
-        match (op, nums) {
-            ("==", (Some(a), Some(b))) => a == b,
-            ("!=", (Some(a), Some(b))) => a != b,
-            ("==", _) => same_text(&l, &r),
-            ("!=", _) => !same_text(&l, &r),
-            (">=", (Some(a), Some(b))) => a >= b,
-            ("<=", (Some(a), Some(b))) => a <= b,
-            (">", (Some(a), Some(b))) => a > b,
-            ("<", (Some(a), Some(b))) => a < b,
-            _ => false,
-        }
-    }
-
-    fn truthy(&self, t: &str) -> bool {
-        !self.resolve(t.trim(), true).trim().is_empty()
-    }
-}
-
-/// Text comparison of conditions: equal ignoring case.
-fn same_text(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
 }
 
 #[cfg(test)]
