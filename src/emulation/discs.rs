@@ -44,8 +44,7 @@ const PLAYLIST_CORES: &[&str] = &[
 
 pub fn plan(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Plan {
     let discs = registry::disc_files(profile, e);
-    let own_playlist = discs.first().is_some_and(|(_, p)| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("m3u")));
-    if discs.len() < 2 || own_playlist {
+    if discs.len() < 2 || registry::own_playlist(profile, e).is_some() {
         return Plan::One;
     }
     if reads_playlists(reg, emu, profile) {

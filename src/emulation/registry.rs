@@ -904,13 +904,22 @@ pub fn choose_for(reg: &Registry, game: Option<&Game>, e: &EmuRef) -> Option<(Em
 // ---------------------------------------------------------------------------------------------
 
 /// The file an emulator is started with: folder games → the profile's file inside the folder;
-/// multi-file games → the first of the files Play may start ([`startable`]) of its first disc
-/// (+ the tracks of a cue sheet) whose type the profile opens, in the profile's extension order.
+/// a game kept with its own playlist → that, when the profile opens one; multi-file games → the
+/// first of the files Play may start ([`startable`]) of its first disc (+ the tracks of a cue
+/// sheet) whose type the profile opens, in the profile's extension order.
 pub fn launch_file(profile: &Profile, e: &EmuRef) -> PathBuf {
     if (!profile.folder_launch.is_empty() || platform_has_folder_games(&e.platform)) && is_dir(&e.rom) {
         return folder_launch_file(&e.rom, &profile.folder_launch).unwrap_or_else(|| e.rom.clone());
     }
+    if let Some(own) = own_playlist(profile, e) {
+        return own.clone();
+    }
     by_disc(e).into_iter().next().and_then(|(_, files)| pick_file(profile, files)).unwrap_or_else(|| e.rom.clone())
+}
+
+/// The game's own .m3u, when the profile opens one.
+pub fn own_playlist<'a>(profile: &Profile, e: &'a EmuRef) -> Option<&'a PathBuf> {
+    profile.accepts_ext("m3u").then(|| startable(e).into_iter().find(|p| ext_of(p) == "m3u")).flatten()
 }
 
 /// For each disc of a multi-disc game, lowest first, the file the profile starts it from (one

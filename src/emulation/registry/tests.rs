@@ -1472,6 +1472,11 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";
     let e = emu_ref("sony_playstation", own, &[&ff(1, "cue"), &ff(2, "cue")]);
     assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
+    // Also where the emulator lists .m3u after its disc images.
+    let bk = |d: u32| format!("/mnt/space1/games/gc/Baten Kaitos (USA) (Disc {d}).iso");
+    let own = "/mnt/space1/games/gc/Baten Kaitos (USA).m3u";
+    let e = emu_ref("nintendo_gamecube", own, &[&bk(1), &bk(2)]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
 }
 
 /// RetroArch cores read Lodestar's playlist only where RetroArch keeps saves in its own folders:
