@@ -359,9 +359,9 @@ fn hint_text(zoomed: bool, pictures: usize) -> &'static str {
     if zoomed {
         "Drag to move · scroll to zoom · double-click: fit"
     } else if pictures > 1 {
-        "Scroll or double-click to zoom · drag sideways for the next picture"
+        "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture"
     } else {
-        "Scroll or double-click to zoom"
+        "Scroll, Ctrl + / - or double-click to zoom"
     }
 }
 

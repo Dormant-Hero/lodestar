@@ -1714,6 +1714,45 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "with a picture that can't be shown");
 }
 
+/// The cover viewer's hint names every way to zoom the picture, and still fits beside the chips
+/// of all five kinds of art in a window of the default size.
+#[test]
+fn the_cover_viewers_hint_fits_beside_every_kind_of_art() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let art = |name: &str| {
+        let pic = dir.path().join(format!("{name}.png"));
+        image::RgbImage::new(64, 64).save(&pic).unwrap();
+        Some(pic)
+    };
+    let mut g = fake_game(1, "Game 1", Source::Steam);
+    g.art = crate::model::Art {
+        cover: art("cover"),
+        hero: art("hero"),
+        logo: art("logo"),
+        icon: art("icon"),
+        banner: art("banner"),
+    };
+    st.library = Library::new(vec![g.clone()]);
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    let mut shown = vec![];
+    for i in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, crate::main_window::DEFAULT)),
+            time: Some(i as f64 * 0.05),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>();
+    }
+    assert!(shown.iter().any(|t| t == "Banner"), "the five chips: {shown:?}");
+    let hint = "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture";
+    assert!(shown.iter().any(|t| t == hint), "{shown:?}");
+}
+
 /// Settings → General's UI scale slider shows what the zoom keys set while Settings is open,
 /// inside the main window and in its own.
 #[test]
