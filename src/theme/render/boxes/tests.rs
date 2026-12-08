@@ -993,3 +993,49 @@ fn in_a_tile_hidden_and_empty_elements_keep_their_space() {
     assert_eq!(rect_of("logo").height(), 0.0, "a picture takes only the room it is given");
     assert_eq!(arranged("last").y, 24.0 + line + 4.0 + 4.0);
 }
+
+/// A grid box of a label (`w` wide) and a value, its first column `first`.
+fn fact(id: &str, first: &str, w: u32) -> String {
+    format!(
+        "[[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"grid\"\nheight = 20\n\
+         column_sizes = [{first}, \"*\"]\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nwidth = {w}\ncell = [0, 0]\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nid = \"{id}\"\ncell = [0, 1]\n"
+    )
+}
+
+/// Where the value of each fact starts.
+fn values_at(src: &str, ids: &[&str]) -> Vec<f32> {
+    let mut h = Harness::new(src);
+    h.draw(vec2(400.0, 300.0));
+    ids.iter().map(|id| rect_of(id).min.x).collect()
+}
+
+#[test]
+fn grid_tracks_that_share_a_name_line_up() {
+    let label = "{ size = \"auto\", share = \"label\" }";
+    let facts = [fact("a", label, 40), fact("b", label, 80), fact("c", label, 60)].concat();
+    let src = format!("{PAGE}type = \"box\"\n{facts}");
+    assert_eq!(values_at(&src, &["a", "b", "c"]), [80.0, 80.0, 80.0], "every label column as wide as the widest");
+    let unshared = [fact("a", "\"auto\"", 40), fact("b", "\"auto\"", 80)].concat();
+    assert_eq!(values_at(&format!("{PAGE}type = \"box\"\n{unshared}"), &["a", "b"]), [40.0, 80.0]);
+    let alone = fact("a", label, 40);
+    assert_eq!(
+        values_at(&format!("{PAGE}type = \"box\"\n{alone}"), &["a"]),
+        [40.0],
+        "a share in one grid changes nothing"
+    );
+}
+
+#[test]
+fn a_shared_track_may_be_a_share_of_the_room_or_held_by_a_max() {
+    // A "*" column of half the width and an automatic one line up at the wider: half.
+    let facts = [
+        fact("a", "{ size = \"*\", share = \"s\" }", 10),
+        fact("b", "{ size = \"auto\", share = \"s\" }", 40),
+        fact("c", "{ size = \"auto\", share = \"s\", max = 50 }", 40),
+    ]
+    .concat();
+    let src = format!("{PAGE}type = \"box\"\n{facts}");
+    assert_eq!(values_at(&src, &["a", "b", "c"]), [200.0, 200.0, 200.0], "a `max` below the shared width gives way");
+}

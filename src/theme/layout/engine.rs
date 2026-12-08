@@ -268,6 +268,8 @@ pub(crate) struct Node<T> {
     pub scale: f32,
     /// Grid: the Auto column / row sizes found while measuring.
     grid_auto: (Vec<f32>, Vec<f32>),
+    /// Grid: the column and row sizes it was arranged with.
+    tracks: (Vec<f32>, Vec<f32>),
 }
 
 impl<T: Default> Default for Node<T> {
@@ -308,7 +310,13 @@ impl<T> Node<T> {
             slot: Rect::default(),
             scale: 1.0,
             grid_auto: (vec![], vec![]),
+            tracks: (vec![], vec![]),
         }
+    }
+
+    /// A grid's column and row sizes as arranged (stars and fixed sizes are only known then).
+    pub fn tracks(&self) -> (&[f32], &[f32]) {
+        (&self.tracks.0, &self.tracks.1)
     }
 
     /// (min, max) for one axis after Width / Height (WPF MinMax).
@@ -1026,6 +1034,7 @@ fn arrange_override<T>(n: &mut Node<T>, r: Rect, m: &mut dyn Measurer) {
                 );
                 arrange(ch, slot, m);
             }
+            n.tracks = (wc, wr);
         }
     }
 }

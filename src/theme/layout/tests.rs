@@ -307,3 +307,17 @@ fn a_grid_puts_gaps_between_its_tracks() {
     assert_eq!(find(&grid, "wide").rect, Rect::new(0.0, 34.0, 220.0, 10.0), "a span takes the gap between");
     assert_eq!(find(&grid, "grid").rect.h, 44.0);
 }
+
+#[test]
+fn a_grid_reads_out_the_track_sizes_it_was_arranged_with() {
+    let mut grid = node("grid");
+    grid.panel = Panel::Grid {
+        rows: vec![],
+        cols: vec![Def::new(Len::Px(100.0)), Def::new(Len::Auto), Def::new(Len::Star(1.0)), Def::new(Len::Star(3.0))],
+    };
+    let mut a = fixed("a", 50.0, 10.0);
+    a.col = 1;
+    grid.children = vec![a];
+    layout(&mut grid, &mut Rough);
+    assert_eq!(grid.tracks(), (&[100.0, 50.0, 442.5, 1327.5][..], &[1080.0][..]));
+}

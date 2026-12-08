@@ -66,6 +66,7 @@ impl Renderer {
         root.children = self.nodes(f, part, &view.elements, key);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
         engine::layout(&mut root, [size.x, size.y], &mut m);
+        line_up_shares(&mut root, [size.x, size.y], &mut m);
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
@@ -306,6 +307,57 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
             }
         }
     }
+}
+
+/// The grid tracks of `n` that name a share: (axis, 0 for columns, the share's name, the track).
+fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<(usize, &'v str, usize)> {
+    let Some(Element::Box { keys, .. } | Element::Scroll { keys, .. }) = n.data.el else {
+        return vec![];
+    };
+    if keys.layout != BoxLayout::Grid {
+        return vec![];
+    }
+    let named = |axis: usize, tracks: &'v [Track]| {
+        tracks.iter().enumerate().filter_map(move |(i, t)| match t {
+            Track::Limited(LimitedTrack { share: Some(name), .. }) => Some((axis, name.as_str(), i)),
+            _ => None,
+        })
+    };
+    named(0, &keys.column_sizes).chain(named(1, &keys.row_sizes)).collect()
+}
+
+/// `share`: the tracks of the part's grids that name the same share take the widest of them as
+/// arranged, which one more layout lines up. A part that names none is laid out once.
+fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
+    let mut widest: HashMap<(usize, &str), f32> = HashMap::new();
+    engine::walk(root, &mut |n, _| {
+        for (axis, name, i) in shared_tracks(n) {
+            let arranged = if axis == 0 { n.tracks().0 } else { n.tracks().1 };
+            if let Some(&w) = arranged.get(i) {
+                let at = widest.entry((axis, name)).or_insert(0.0);
+                *at = at.max(w);
+            }
+        }
+    });
+    if widest.is_empty() {
+        return;
+    }
+    fn raise(n: &mut BoxNode, widest: &HashMap<(usize, &str), f32>) {
+        let shared = shared_tracks(n);
+        if let Panel::Grid { rows, cols } = &mut n.panel {
+            for (axis, name, i) in shared {
+                let track = if axis == 0 { cols.get_mut(i) } else { rows.get_mut(i) };
+                if let (Some(t), Some(&w)) = (track, widest.get(&(axis, name))) {
+                    t.min = t.min.max(w);
+                }
+            }
+        }
+        for ch in &mut n.children {
+            raise(ch, widest);
+        }
+    }
+    raise(root, &widest);
+    engine::layout(root, size, m);
 }
 
 /// The engine panel for a box's `layout`, with its `gap`. A dock box lays its `fill` child out
