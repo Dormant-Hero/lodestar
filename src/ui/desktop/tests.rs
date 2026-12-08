@@ -1592,7 +1592,7 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
     let cover = dir.path().join("cover.png");
-    std::fs::write(&cover, b"not decoded in this test").unwrap();
+    image::RgbImage::new(1200, 1800).save(&cover).unwrap();
     let mut games: Vec<Game> =
         (1..=12).map(|i| Game { installed: true, ..fake_game(i, &format!("Game {i}"), Source::Steam) }).collect();
     games[0].art.cover = Some(cover);
@@ -1670,8 +1670,36 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     let g = st.library.games[0].clone();
     ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
     assert!(ui.dlg.viewer.is_some());
-    frame(&mut ui, &mut st, vec![key(Key::Plus)]);
-    frame(&mut ui, &mut st, ctrl_wheel(egui::pos2(700.0, 790.0)));
+    // The viewer's own level, bottom right: "Fit · 37 %" at fit.
+    let level = |shown: &[std::sync::Arc<egui::Galley>]| {
+        shown.iter().map(|g| g.text()).find(|t| t.ends_with(" %") && !t.starts_with("Zoom ")).map(str::to_string)
+    };
+    let mut fit = None;
+    for _ in 0..300 {
+        fit = level(&frame(&mut ui, &mut st, vec![]));
+        if fit.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let fit = fit.expect("the picture's size is read");
+    assert!(fit.starts_with("Fit"), "{fit}");
+    let steps = [
+        ("Ctrl +", vec![key(Key::Plus)]),
+        ("Ctrl + wheel over the picture", ctrl_wheel(egui::pos2(700.0, 400.0))),
+        ("Ctrl + wheel over the bottom bar", ctrl_wheel(egui::pos2(700.0, 790.0))),
+        ("Ctrl -", vec![key(Key::Minus)]),
+    ];
+    let mut before = fit.clone();
+    for (what, events) in steps {
+        frame(&mut ui, &mut st, events);
+        let now = level(&frame(&mut ui, &mut st, vec![])).unwrap();
+        assert!(!now.starts_with("Fit") && now != before, "{what} zooms the picture: {before} to {now}");
+        before = now;
+        assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "{what}: the interface stays");
+    }
     frame(&mut ui, &mut st, vec![key(Key::Num0)]);
-    assert_eq!(st.config.ui_scale, 1.0);
+    let shown = frame(&mut ui, &mut st, vec![]);
+    assert_eq!(level(&shown), Some(fit), "Ctrl + 0 fits the picture again");
+    assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0));
 }
