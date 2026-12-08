@@ -1535,21 +1535,35 @@ fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
     for (dir, rom) in [(&sw, "Pokemon Sword [DLC Included].xci"), (&psx, &format!("{tales}.cue"))] {
         let games = preview_folder(&c, &folder(dir)).unwrap();
         assert_eq!(games.len(), 1, "{rom}");
-        assert_eq!(games[0].emu.as_ref().unwrap().rom, dir.join(rom));
+        let e = games[0].emu.as_ref().unwrap();
+        assert_eq!(e.rom, dir.join(rom));
+        assert_eq!(crate::emulation::registry::unplayable_ref(e), None, "{rom} is the game");
     }
 }
 
+/// Files only named like add-ons, without their game: one entry per title, which Play doesn't
+/// start by itself. A DLC its title id gives away isn't listed at all.
 #[test]
-fn a_file_only_named_like_an_add_on_without_its_game_is_listed() {
+fn add_ons_only_named_so_without_their_game_are_one_entry_play_does_not_start() {
     let tmp = tempfile::tempdir().unwrap();
     let sw = tmp.path().join("switch");
-    // A translation kept patched in, and a DLC its title id gives away, both without a game.
     write_file(&sw.join("Famicom Detective Club [Patch].nsp"), [1u8; 0x200]);
     write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023001].nsp"), nsp("0100152000023001"));
+    for dlc in ["Expansion Pass", "Side Order", "Costume Pack 1", "Costume Pack 2", "Music Pack"] {
+        write_file(&sw.join(format!("Splatoon 3 DLC/Splatoon 3 [DLC {dlc}].nsp")), [2u8; 0x200]);
+    }
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&sw)).unwrap();
-    assert_eq!(games.len(), 1);
-    assert_eq!(games[0].emu.as_ref().unwrap().rom, sw.join("Famicom Detective Club [Patch].nsp"));
+    assert_eq!(summary(&games), [("Famicom Detective Club".to_string(), 0), ("Splatoon 3".to_string(), 4)]);
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert_eq!(e.dlc.len() + e.updates.len(), 1 + e.files.len());
+        let why = crate::emulation::registry::unplayable_ref(e).expect("Play says why");
+        assert!(why.starts_with("Only DLC or updates of this game were found"), "{why}");
+    }
+    // The entries an older scan listed for each DLC hand over to the one entry.
+    let splatoon = games.iter().find(|g| g.name == "Splatoon 3").unwrap();
+    assert_eq!(splatoon.absorbs.len(), 4);
 }
 
 #[test]

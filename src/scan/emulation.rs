@@ -278,8 +278,9 @@ fn scan_roots(
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
-/// hidden and listed with their game. One known only by its name whose game isn't there is
-/// listed as a game: the name may be wrong, and a game must not go missing for it.
+/// hidden and listed with their game. Those known only by their names whose game isn't there
+/// are listed as one entry per title, so they don't go missing if a name is wrong; Play doesn't
+/// start them until the user chooses a file.
 fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     let (addons, mut games): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.role.is_some());
     let mut named_only = vec![];
@@ -306,15 +307,7 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
         match base {
             // An older scan may have listed the add-on as a game of its own (a PS Vita update or
             // DLC archive, before its param.sfo was read): that entry hands over to its game.
-            Some(g) => {
-                let role = a.role.unwrap_or(Role::Dlc);
-                g.addons.extend(std::iter::once(&a.rom).chain(&a.files).map(|f| (f.clone(), role)));
-                g.addons.extend(a.addons);
-                g.files.push(a.rom.clone());
-                g.files.extend(a.files);
-                g.copies.push((a.root, a.rom));
-                g.copies.extend(a.copies);
-            }
+            Some(g) => add_on_to(g, a),
             // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
             // and how a Vita game folder is copied out of a Vita with its update installed)
             // carries the update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
@@ -325,21 +318,40 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 g.probe.role = None;
                 games.push(g);
             }
-            // Only its name says it is an add-on: better listed as a game than left out.
+            // Only its name says it is an add-on: listed with the others of its title.
             None if a.probe.role.is_none() => {
-                log::info!(
-                    "emulation: {} is named like an update / DLC, but has no game; listed as one",
-                    a.rom.display()
-                );
-                let mut g = a;
-                g.role = None;
-                named_only.push(g);
+                log::info!("emulation: {} is named like an update / DLC, but has no game", a.rom.display());
+                let same = |g: &&mut Candidate| {
+                    g.platform.id == a.platform.id && names::key(&g.name_src) == names::key(&a.name_src)
+                };
+                match named_only.iter_mut().find(|g| same(g)) {
+                    Some(g) => add_on_to(g, a),
+                    None => {
+                        let role = a.role.unwrap_or(Role::Dlc);
+                        let mut g = a;
+                        let own: Vec<_> = std::iter::once(&g.rom).chain(&g.files).map(|f| (f.clone(), role)).collect();
+                        g.addons.extend(own);
+                        g.role = None;
+                        named_only.push(g);
+                    }
+                }
             }
             None => log::info!("emulation: {} is an update / DLC without its game", a.rom.display()),
         }
     }
     games.extend(named_only);
     games
+}
+
+/// Add-on `a` goes with game `g`; the library entry an older scan made for `a` hands over.
+fn add_on_to(g: &mut Candidate, a: Candidate) {
+    let role = a.role.unwrap_or(Role::Dlc);
+    g.addons.extend(std::iter::once(&a.rom).chain(&a.files).map(|f| (f.clone(), role)));
+    g.addons.extend(a.addons);
+    g.files.push(a.rom.clone());
+    g.files.extend(a.files);
+    g.copies.push((a.root, a.rom));
+    g.copies.extend(a.copies);
 }
 
 /// A PS4 or PS Vita folder marked as an update ("gp") that is a whole game: its eboot.bin and

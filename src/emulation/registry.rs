@@ -367,6 +367,8 @@ pub fn unplayable_for(reg: &Registry, emu: Option<&Emulator>, e: &EmuRef) -> Opt
 /// nothing published yet: by the files alone). Cached; the disk is read once per game.
 pub fn unplayable_with(reg: Option<&Registry>, game: &Game) -> Option<String> {
     let e = game.emu.as_ref()?;
+    let chosen = game.edits.start_file.is_some().then(|| super::roms::with_start_file(game, e.clone()));
+    let e = chosen.as_ref().unwrap_or(e);
     let why = unplayable_ref(e)?;
     let Some(reg) = reg else { return Some(why) };
     let emu = choose_for(reg, Some(game), e).map(|(x, _)| x);
@@ -550,11 +552,23 @@ pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
     if let Some(why) = sheet_problem(e) {
         return Some(why);
     }
+    if only_add_ons(e) {
+        return Some(
+            "Only DLC or updates of this game were found: its game file isn't in your ROM folders. Add it and scan \
+             again, or choose the file to start in Edit → Installation."
+                .into(),
+        );
+    }
     match e.platform.as_str() {
         "nintendo_wiiu" => wiiu_problem(&e.rom),
         "sony_vita" if is_dir(&e.rom) => vita_problem(e, vita_finds(current().as_deref().map(|r| &r.config))),
         _ => None,
     }
+}
+
+/// The scan found the game's add-ons only (named like them, its game not there).
+pub fn only_add_ons(e: &EmuRef) -> bool {
+    e.dlc.contains(&e.rom) || e.updates.contains(&e.rom)
 }
 
 /// A playlist or cue sheet started alone whose files are all missing: what it lists.
@@ -1503,6 +1517,9 @@ pub fn play_file_now(game: &Game) -> Option<(PathBuf, bool)> {
 fn play_file_with(reg: &Registry, game: &Game) -> Option<(PathBuf, bool)> {
     let e = super::roms::with_start_file(game, game.emu.clone()?);
     let (emu, prof) = choose_for(reg, Some(game), &e)?;
+    if unplayable_for(reg, Some(&emu), &e).is_some() {
+        return None;
+    }
     let all_discs = matches!(super::discs::plan(reg, &emu, &prof, &e), super::discs::Plan::Playlist(_));
     Some((launch_file(&prof, &e), all_discs))
 }

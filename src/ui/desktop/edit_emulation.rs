@@ -334,7 +334,7 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
                 });
             });
         }
-        if scanned && files.len() > 1 {
+        if scanned && (files.len() > 1 || crate::emulation::registry::only_add_ons(emu)) {
             let lab = if several { "" } else { label };
             scanned_files(ui, &mut e.start_file, g, emu, &files, lab, &size_of, &home, several, pal);
             continue;
@@ -427,14 +427,15 @@ fn scanned_files(
     let (extras, main): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| addon(&roles[i]));
     let fold_id = egui::Id::NULL.with(("ls_emu_addons_open", g.id));
     let open = ui.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(extras.len() <= 4);
-    // Neither an add-on, nor a sheet whose files are missing, nor a track a cue or gdi lists.
+    // Neither an add-on (unless the game has nothing else), nor a sheet whose files are missing,
+    // nor a track a cue or gdi lists.
     let tracks: Vec<PathBuf> = files
         .iter()
         .filter(|f| !f.extension().is_some_and(|x| x.eq_ignore_ascii_case("m3u")))
         .flat_map(|f| crate::emulation::registry::tracks(f))
         .collect();
     let startable = |i: usize| {
-        !addon(&roles[i])
+        (main.is_empty() || !addon(&roles[i]))
             && !tracks.contains(&files[i])
             && !matches!(size_of(&files[i]), Some(OnDisk::ListsMissing(..)))
     };
@@ -889,26 +890,9 @@ mod tests {
     use crate::test_support::write_file;
     use std::path::PathBuf;
 
-    /// Every file Play could start offers "Start this file", without the pointer on it (the
-    /// keyboard and the pad reach it too); the bins a cue lists don't.
-    #[test]
-    fn files_play_could_start_offer_start_this_file() {
-        use crate::model::{EmuRef, Source};
-        let t = tempfile::tempdir().unwrap();
-        let mut files = vec![];
-        for d in 1..=3 {
-            let name = format!("Game (USA) (Disc {d})");
-            write_file(&t.path().join(format!("{name}.bin")), b"data");
-            write_file(&t.path().join(format!("{name}.cue")), format!("FILE \"{name}.bin\" BINARY\n").as_bytes());
-            files.extend([t.path().join(format!("{name}.cue")), t.path().join(format!("{name}.bin"))]);
-        }
-        let e = EmuRef {
-            platform: "sony_playstation".into(),
-            rom: files[0].clone(),
-            files: files[1..].to_vec(),
-            ..Default::default()
-        };
-        let mut g = crate::ui::desktop::tests::fake_game(1, "Game", Source::Emulator);
+    /// How many "Start this file" buttons the ROM files list of `e` shows.
+    fn start_offers(e: &crate::model::EmuRef, files: &[PathBuf], home: &std::path::Path) -> usize {
+        let mut g = crate::ui::desktop::tests::fake_game(1, "Game", crate::model::Source::Emulator);
         g.emu = Some(e.clone());
         let ctx = egui::Context::default();
         let mut start = None;
@@ -919,15 +903,58 @@ mod tests {
         let out = ctx.run_ui(input, |ui| {
             let size_of = |f: &PathBuf| Some(OnDisk::of(f));
             let pal = super::Pal::default();
-            super::scanned_files(ui, &mut start, &g, &e, &files, "ROM files", &size_of, t.path(), false, &pal);
+            super::scanned_files(ui, &mut start, &g, e, files, "ROM files", &size_of, home, false, &pal);
         });
-        let mut offers = 0;
-        for c in &out.shapes {
-            if let egui::Shape::Text(text) = &c.shape {
-                offers += usize::from(text.galley.text() == "Start this file");
-            }
+        out.shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::Text(text) if text.galley.text() == "Start this file"))
+            .count()
+    }
+
+    /// Every file Play could start offers "Start this file", without the pointer on it (the
+    /// keyboard and the pad reach it too); the bins a cue lists don't.
+    #[test]
+    fn files_play_could_start_offer_start_this_file() {
+        let t = tempfile::tempdir().unwrap();
+        let mut files = vec![];
+        for d in 1..=3 {
+            let name = format!("Game (USA) (Disc {d})");
+            write_file(&t.path().join(format!("{name}.bin")), b"data");
+            write_file(&t.path().join(format!("{name}.cue")), format!("FILE \"{name}.bin\" BINARY\n").as_bytes());
+            files.extend([t.path().join(format!("{name}.cue")), t.path().join(format!("{name}.bin"))]);
         }
-        assert_eq!(offers, 3, "the three cues, none of the bins");
+        let e = crate::model::EmuRef {
+            platform: "sony_playstation".into(),
+            rom: files[0].clone(),
+            files: files[1..].to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(start_offers(&e, &files, t.path()), 3, "the three cues, none of the bins");
+    }
+
+    /// A game the scan found only DLC of: each can be chosen, as Play starts none by itself.
+    #[test]
+    fn a_game_of_add_ons_only_offers_each_to_start() {
+        let t = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = ["A", "B"].iter().map(|n| t.path().join(format!("Game [DLC {n}].nsp"))).collect();
+        for f in &files {
+            write_file(f, b"dlc");
+        }
+        let mut e = crate::model::EmuRef {
+            platform: "nintendo_switch".into(),
+            rom: files[0].clone(),
+            files: files[1..].to_vec(),
+            dlc: files.clone(),
+            ..Default::default()
+        };
+        assert_eq!(start_offers(&e, &files, t.path()), 2);
+        // With the game there, only the game is (no emulator here, so none is marked "Starts").
+        let game = t.path().join("Game.xci");
+        write_file(&game, b"game");
+        e.rom = game.clone();
+        e.files = files.clone();
+        let all: Vec<PathBuf> = std::iter::once(game).chain(files).collect();
+        assert_eq!(start_offers(&e, &all, t.path()), 1);
     }
 
     #[test]

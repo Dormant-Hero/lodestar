@@ -1415,6 +1415,32 @@ fn a_file_the_user_chose_starts_until_it_is_gone() {
     assert_eq!(last(&g), d1.to_string_lossy());
 }
 
+/// A game the scan found only DLC of doesn't start, saying why, until the user chooses a file.
+#[test]
+fn only_add_ons_start_once_the_user_chooses_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("switch");
+    let (a, b) = (dir.join("Splatoon 3 [DLC Side Order].nsp"), dir.join("Splatoon 3 [DLC Expansion Pass].nsp"));
+    write_file(&a, b"dlc");
+    write_file(&b, b"dlc");
+    let reg = reg_of(vec![emu("ryujinx", "ryujinx", bin("/usr/bin/ryujinx"))]);
+    let mut g = Game::blank("Splatoon 3");
+    g.emu = Some(EmuRef {
+        platform: "nintendo_switch".into(),
+        rom: a.clone(),
+        files: vec![b.clone()],
+        dlc: vec![a.clone(), b.clone()],
+        ..Default::default()
+    });
+    let e = g.emu.clone().unwrap();
+    assert!(spec_with(&reg, &g, &e, None).is_none());
+    assert!(unplayable_with(Some(&reg), &g).is_some_and(|why| why.starts_with("Only DLC")));
+    assert_eq!(play_file_with(&reg, &g), None, "no file is marked as the one Play starts");
+    g.edits.start_file = Some(b.to_string_lossy().into_owned());
+    assert_eq!(unplayable_with(Some(&reg), &g), None);
+    assert_eq!(argv(spec_with(&reg, &g, &e, None)).1.last().cloned().unwrap(), b.to_string_lossy());
+}
+
 /// The user's own m3u starts with an emulator that opens one; one that doesn't starts disc 1.
 #[test]
 fn an_m3u_starts_only_with_emulators_that_open_one() {
