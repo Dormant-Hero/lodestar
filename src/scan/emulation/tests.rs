@@ -1450,9 +1450,9 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
     let sw = tmp.path().join("switch");
     // The base game has no title id in its name or a header Lodestar reads; its DLC sit in a
     // sub-folder and spell the title without the dot.
-    let mut xci = vec![0u8; 0x200];
-    xci[0x100..0x104].copy_from_slice(b"HEAD");
-    write_file(&sw.join("Super Smash Bros. Ultimate.xci"), &xci);
+    let mut xci_head = vec![0u8; 0x200];
+    xci_head[0x100..0x104].copy_from_slice(b"HEAD");
+    write_file(&sw.join("Super Smash Bros. Ultimate.xci"), &xci_head);
     for (n, id) in [
         ("[DLC Aeriths Outfit] [01006A800016F045]", "01006A800016F045"),
         ("[DLC Akira Outfit and Wig] [01006A800016F031][v0]", "01006A800016F031"),
@@ -1476,6 +1476,14 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
     let oe = old.emu.as_mut().unwrap();
     (oe.dlc, oe.updates) = (vec![], vec![]);
     assert_eq!(play_file(vec![ryujinx()], &old), xci);
+    // The emulation report's example game: the game, not an update only its title id tells.
+    let report = tmp.path().join("report");
+    write_file(
+        &report.join("Updates/Super Smash Bros Ultimate [01006A800016E800][v1966080].nsp"),
+        nsp("01006A800016E800"),
+    );
+    write_file(&report.join("Super Smash Bros. Ultimate.xci"), &xci_head);
+    assert_eq!(first_game_in(&report, "nintendo_switch").unwrap().rom, report.join("Super Smash Bros. Ultimate.xci"));
 }
 
 /// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.

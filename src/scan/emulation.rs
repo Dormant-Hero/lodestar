@@ -92,7 +92,11 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
     let mut update = None;
-    for c in w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)) {
+    let addon = |c: &Candidate| {
+        c.role.is_some()
+            || c.rom.file_name().is_some_and(|n| names::addon_by_name(c.platform.id, &n.to_string_lossy()).is_some())
+    };
+    for c in w.out.into_iter().filter(|c| !addon(c) || merged_game(c)) {
         let archive = c.platform.id == "sony_vita" && !c.folder_game;
         let probe = match c.probe.serial {
             None if archive => identify::vita_archive_probe(&c.rom).unwrap_or(c.probe),
