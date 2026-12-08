@@ -1,5 +1,5 @@
 # Test fixture: every element kind with every text the renderer reads as a template, a chips
-# text or a condition, each text used by no other test ("e0-…"), in stacks, item templates and
+# text or a condition, each text used by no other test ("fixture-…"), in stacks, item templates and
 # a desktop page's box. Every condition holds for the test games, so every text is drawn
 # (theme::render::expr::draw_tests).
 [theme]
@@ -10,26 +10,26 @@ type = "carousel"
 name = "strip"
 pos = [0.0, 0.3]
 size = [1.0, 0.4]
-item_image = ["{collection.cover} e0-carousel-image", "{collection.art.card} e0-carousel-fallback"]
-item_text = "{collection.name} e0-carousel-text"
-visible_if = "{collection.count} > 0 && {collection.name} != e0-carousel-cond"
-item_subtext = "{collection.countlabel} e0-carousel-subtext"
-item_caption = "{collection.name} e0-carousel-caption"
+item_image = ["{collection.cover} fixture-carousel-image", "{collection.art.card} fixture-carousel-fallback"]
+item_text = "{collection.name} fixture-carousel-text"
+visible_if = "{collection.count} > 0 && {collection.name} != fixture-carousel-cond"
+item_subtext = "{collection.countlabel} fixture-carousel-subtext"
+item_caption = "{collection.name} fixture-carousel-caption"
 
 [[collections.elements]]
 type = "text"
 name = "title"
 size = [0.5, 0.1]
-text = "{collection.name} e0-collections-text"
-hidden_if = "{collection.key} == e0-collections-hidden"
+text = "{collection.name} fixture-collections-text"
+hidden_if = "{collection.key} == fixture-collections-hidden"
 
 [[games.elements]]
 type = "image"
 name = "hero"
 size = [1.0, 1.0]
-path = ["video:{art.hero} e0-video", "{art.hero} e0-image-path", "{art.cover} e0-image-fallback"]
-fallback_text = "{game.name} e0-image-fallback-text"
-visible_if = "({game.installed} || {game.favorite}) && !(e0-image-cond == x)"
+path = ["video:{art.hero} fixture-video", "{art.hero} fixture-image-path", "{art.cover} fixture-image-fallback"]
+fallback_text = "{game.name} fixture-image-fallback-text"
+visible_if = "({game.installed} || {game.favorite}) && !(fixture-image-cond == x)"
 
 [[games.elements]]
 type = "grid"
@@ -38,18 +38,18 @@ pos = [0.0, 0.3]
 size = [1.0, 0.7]
 columns = 4
 show_labels = true
-item_image = "{art.cover} e0-grid-image"
-item_text = "{game.name} e0-grid-text"
-item_subtext = "{game.year} e0-grid-subtext"
-item_caption = "{game.playtimelabel} e0-grid-caption"
-tiles = { background_image = "{art.banner} e0-tile-background", selector_image = "{art.logo} e0-tile-selector" }
+item_image = "{art.cover} fixture-grid-image"
+item_text = "{game.name} fixture-grid-text"
+item_subtext = "{game.year} fixture-grid-subtext"
+item_caption = "{game.playtimelabel} fixture-grid-caption"
+tiles = { background_image = "{art.banner} fixture-tile-background", selector_image = "{art.logo} fixture-tile-selector" }
 
 [[games.elements.item_elements]]
 type = "text"
 name = "badge"
 size = [0.2, 0.2]
-text = "{game.sourcekey} e0-item-text"
-visible_if = "{item.focused} || !({game.genres} contains e0-item-cond)"
+text = "{game.sourcekey} fixture-item-text"
+visible_if = "{item.focused} || !({game.genres} contains fixture-item-cond)"
 
 [[games.elements]]
 type = "text"
@@ -57,95 +57,95 @@ name = "chips"
 pos = [0.0, 0.2]
 size = [0.6, 0.05]
 chips = true
-text = "{game.genrelist} | {game.controllershort} | e0-chips"
-visible_if = "{game.genres[0]} != e0-chips-cond"
+text = "{game.genrelist} | {game.controllershort} | fixture-chips"
+visible_if = "{game.genres[0]} != fixture-chips-cond"
 
 [[games.elements]]
 type = "rect"
 name = "bar"
 pos = [0.0, 0.25]
 size = [0.3, 0.01]
-fill = "{game.achievementspercent}e0-fill"
+fill = "{game.achievementspercent}fixture-fill"
 
 [[games.elements]]
 type = "rating"
 name = "stars"
 pos = [0.5, 0.25]
 size = [0.2, 0.04]
-value = "{game.rating}e0-rating"
-filled_path = "{theme.dir}/e0-filled.png"
-unfilled_path = "{theme.dir}/e0-unfilled.png"
+value = "{game.rating}fixture-rating"
+filled_path = "{theme.dir}/fixture-filled.png"
+unfilled_path = "{theme.dir}/fixture-unfilled.png"
 
 [[games.elements]]
 type = "datetime"
 name = "played"
 pos = [0.7, 0.25]
 size = [0.2, 0.04]
-value = "{game.lastplayed}e0-date"
+value = "{game.lastplayed}fixture-date"
 
 [[games.elements]]
 type = "stack"
 name = "column"
 pos = [0.6, 0.0]
 size = [0.4, 0.2]
-hidden_if = "{game.sourcekey} in [e0-stack-cond, x]"
+hidden_if = "{game.sourcekey} in [fixture-stack-cond, x]"
 
 [[games.elements.children]]
 type = "text"
 name = "line"
-text = "{game.developer} e0-stack-text"
-visible_if = "'e0 && stack' != {game.name}"
+text = "{game.developer} fixture-stack-text"
+visible_if = "'fixture && stack' != {game.name}"
 
 [[games.elements.children]]
 type = "image"
 name = "logo"
 size = [0.1, 0.05]
-path = "{art.logo} e0-stack-image"
-fallback_text = "{game.name} e0-stack-fallback"
+path = "{art.logo} fixture-stack-image"
+fallback_text = "{game.name} fixture-stack-fallback"
 
 [[games.elements.children]]
 type = "text"
 name = "pills"
 chips = true
-text = "{game.year} | e0-stack-chips"
+text = "{game.year} | fixture-stack-chips"
 
 [[games.elements.children]]
 type = "datetime"
 name = "added"
-value = "{game.added}e0-stack-date"
+value = "{game.added}fixture-stack-date"
 
 [[details.elements]]
 type = "textlist"
 name = "list"
 size = [0.5, 1.0]
-item_text = "{game.name} e0-textlist-text"
-selector_image = "{theme.dir}/e0-selector.png"
-visible_if = "{game.name} e0-textlist-cond"
+item_text = "{game.name} fixture-textlist-text"
+selector_image = "{theme.dir}/fixture-selector.png"
+visible_if = "{game.name} fixture-textlist-cond"
 
 [[details.elements]]
 type = "text"
 name = "about"
 pos = [0.5, 0.0]
 size = [0.5, 0.5]
-text = "{game.description} e0-details-text"
+text = "{game.description} fixture-details-text"
 
 [home]
 [[home.elements]]
 type = "rows"
 name = "rows"
 size = [1.0, 1.0]
-title = "{collection.name} e0-rows-title"
-item_image = ["{art.cover} e0-rows-image", "{art.banner} e0-rows-fallback"]
-item_text = "{game.name} e0-rows-text"
-item_subtext = "{game.year} e0-rows-subtext"
+title = "{collection.name} fixture-rows-title"
+item_image = ["{art.cover} fixture-rows-image", "{art.banner} fixture-rows-fallback"]
+item_text = "{game.name} fixture-rows-text"
+item_subtext = "{game.year} fixture-rows-subtext"
 
 [[desktop.views.page.elements]]
 type = "box"
 name = "panel"
 size = [0.3, 0.3]
-visible_if = "!({game.name} contains e0-box-cond)"
+visible_if = "!({game.name} contains fixture-box-cond)"
 
 [[desktop.views.page.elements.children]]
 type = "text"
 name = "inside"
-text = "{game.publisher} e0-box-text"
+text = "{game.publisher} fixture-box-text"
