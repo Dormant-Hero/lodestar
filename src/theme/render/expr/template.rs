@@ -25,6 +25,55 @@ struct Binding {
     field: Field,
     /// What the field's key left over (`hero` in `collection.art.hero`).
     arg: Box<str>,
+    /// `{game.genres[1]}`: one item of a list, counted from 0.
+    index: Option<usize>,
+}
+
+impl Binding {
+    fn compile(key: &str) -> Binding {
+        let (key, index) = indexed(key);
+        let (field, arg) = Field::of(key);
+        Binding { field, arg: arg.into(), index }
+    }
+
+    fn write(&self, b: &Binder, form: Form, out: &mut String) {
+        let mut item = |n: usize| {
+            let mut i = 0;
+            self.field.items(b, &self.arg, &mut |x| {
+                if i == n {
+                    out.push_str(x);
+                }
+                i += 1;
+            })
+        };
+        match self.index {
+            Some(n) => {
+                // A value that isn't a list is one item.
+                if item(n).is_none() && n == 0 {
+                    self.field.write(b, &self.arg, form, out);
+                }
+            }
+            // A picture is named after one item, the first.
+            None if form == Form::Path => {
+                if item(0).is_none() {
+                    self.field.write(b, &self.arg, form, out);
+                }
+            }
+            None => self.field.write(b, &self.arg, form, out),
+        }
+    }
+}
+
+/// A key and its `[n]`, if it ends in one. An index too big to count is past any list's end.
+fn indexed(key: &str) -> (&str, Option<usize>) {
+    if let Some(open) = key.rfind('[')
+        && let Some(digits) = key[open + 1..].strip_suffix(']')
+        && !digits.is_empty()
+        && digits.bytes().all(|c| c.is_ascii_digit())
+    {
+        return (&key[..open], Some(digits.parse().unwrap_or(usize::MAX)));
+    }
+    (key, None)
 }
 
 impl Template {
@@ -32,10 +81,7 @@ impl Template {
         let parts = pieces(text)
             .map(|p| match p {
                 Piece::Text(t) => Part::Text(t.into()),
-                Piece::Bind(key) => {
-                    let (field, arg) = Field::of(key.trim());
-                    Part::Bind(Binding { field, arg: arg.into() })
-                }
+                Piece::Bind(key) => Part::Bind(Binding::compile(key.trim())),
             })
             .collect();
         Template {
@@ -49,7 +95,7 @@ impl Template {
         for p in &self.parts {
             match p {
                 Part::Text(t) => out.push_str(t),
-                Part::Bind(x) => x.field.write(b, &x.arg, form, out),
+                Part::Bind(x) => x.write(b, form, out),
             }
         }
     }

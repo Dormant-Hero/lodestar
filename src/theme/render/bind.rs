@@ -31,20 +31,28 @@ pub(crate) enum Form {
 }
 
 type Write = fn(&Binder, &str, Form, &mut String);
+/// Calls the function with each item of a value that is a list (genres, tags).
+type Items = fn(&Binder, &str, &mut dyn FnMut(&str));
 type Namespace = fn(&str) -> Option<(Field, &str)>;
 
 /// What a binding key reads: found once by `field`, then called for every value written.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Field {
     write: Write,
+    items: Option<Items>,
 }
 
 impl Field {
     /// An unknown key: writes nothing.
-    const NONE: Field = Field { write: |_, _, _, _| {} };
+    const NONE: Field = Field::new(|_, _, _, _| {});
 
     const fn new(write: Write) -> Field {
-        Field { write }
+        Field { write, items: None }
+    }
+
+    /// A value that is a list: written as text (`"Puzzle, FPS"`) and read item by item.
+    const fn list(write: Write, items: Items) -> Field {
+        Field { write, items: Some(items) }
     }
 
     /// The field `key` names and its argument; an unknown key's field writes nothing.
@@ -56,6 +64,12 @@ impl Field {
     /// `collection.art.hero`).
     pub(super) fn write(self, b: &Binder, arg: &str, form: Form, out: &mut String) {
         (self.write)(b, arg, form, out)
+    }
+
+    /// Calls `f` with each item of a list value; None for a value that isn't a list.
+    pub(super) fn items(self, b: &Binder, arg: &str, f: &mut dyn FnMut(&str)) -> Option<()> {
+        (self.items?)(b, arg, f);
+        Some(())
     }
 }
 

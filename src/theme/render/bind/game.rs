@@ -10,6 +10,17 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
     if let Some(kind) = name.strip_prefix("consoleart.") {
         return Some((Field::new(|b, kind, _, out| b.console_art_value(kind, true, out)), kind));
     }
+    match name {
+        "genre" | "genres" => {
+            let items: Items = |b, _, f| b.game.iter().flat_map(|g| &g.meta.genres).for_each(|x| f(x));
+            return Some((Field::list(|b, _, _, out| joined(b.game.map(|g| &g.meta.genres[..]), out), items), ""));
+        }
+        "tags" => {
+            let items: Items = |b, _, f| b.game.iter().flat_map(|g| &g.tags).for_each(|x| f(x));
+            return Some((Field::list(|b, _, _, out| joined(b.game.map(|g| &g.tags[..]), out), items), ""));
+        }
+        _ => {}
+    }
     let write: Write = match name {
         "name" => |b, _, _, out| {
             if let Some(g) = b.game {
@@ -29,11 +40,6 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         },
         "developer" => |b, _, _, out| out.push_str(b.game.and_then(|g| g.meta.developer.as_deref()).unwrap_or("")),
         "publisher" => |b, _, _, out| out.push_str(b.game.and_then(|g| g.meta.publisher.as_deref()).unwrap_or("")),
-        "genre" | "genres" => |b, _, _, out| {
-            if let Some(g) = b.game {
-                out.push_str(&g.meta.genres.join(", "));
-            }
-        },
         // Up to three genres separated by "|": each becomes its own pill in `chips` text.
         "genrelist" => |b, _, _, out| {
             if let Some(g) = b.game {
@@ -145,11 +151,6 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         "platform" => |b, _, form, out| {
             let p = b.game.and_then(|g| g.platform.as_deref()).unwrap_or("");
             out.push_str(if form == Form::Text { crate::emulation::platforms::display_name(p) } else { p })
-        },
-        "tags" => |b, _, _, out| {
-            if let Some(g) = b.game {
-                out.push_str(&g.tags.join(", "));
-            }
         },
         "size" => |b, _, _, out| {
             if let Some(n) = b.game.and_then(|g| g.size_bytes) {
@@ -269,6 +270,16 @@ fn label_field(name: &str) -> Option<(Field, &str)> {
         _ => return None,
     };
     Some((Field::new(write), ""))
+}
+
+/// A list as text: its items joined by ", ".
+fn joined(items: Option<&[String]>, out: &mut String) {
+    for (i, x) in items.unwrap_or_default().iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(x);
+    }
 }
 
 fn flag(b: bool, out: &mut String) {

@@ -126,3 +126,31 @@ fn accented_letters_and_symbols_never_break_a_condition() {
         assert_eq!(holds(text), want, "{text:?}");
     }
 }
+
+#[test]
+fn lists_give_an_item_by_index_and_their_first_in_a_path() {
+    let g = Game {
+        meta: crate::model::Metadata { genres: vec!["Puzzle".into(), "FPS".into()], ..Default::default() },
+        tags: vec!["RPG".into()],
+        ..Game::blank("Portal 2")
+    };
+    let b = Binder::default().with_game(Some(&g));
+    let text = |t: &str| b.resolve(t, false).into_owned();
+    assert_eq!(text("{game.genres}"), "Puzzle, FPS");
+    assert_eq!(text("{game.genre}"), "Puzzle, FPS");
+    assert_eq!(text("{game.genres[0]}|{game.genres[1]}|{game.genres[2]}"), "Puzzle|FPS|");
+    assert_eq!(text("{game.tags[0]} {game.tags[1]}"), "RPG ");
+    assert_eq!(text("{game.genres[18446744073709551616]}"), "", "past what an index can count: past the end");
+    // Anything else is one item.
+    assert_eq!(text("{game.name[0]}|{game.name[1]}"), "Portal 2|");
+    // Not an index: an unknown key, as before.
+    assert_eq!(text("{game.genres[x]}{game.genres[]}{game.genres[-1]}"), "");
+    let mut paths = vec![];
+    b.path_candidates("covers/{game.genres}.png", &mut paths);
+    b.path_candidates("{game.tags}", &mut paths);
+    b.path_candidates("{game.genres[1]}", &mut paths);
+    assert_eq!(paths, ["covers/Puzzle.png", "RPG", "FPS"]);
+    let none = Game::blank("x");
+    let b = Binder::default().with_game(Some(&none));
+    assert_eq!(b.resolve("{game.genres}{game.genres[0]}", false), "");
+}

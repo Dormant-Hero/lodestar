@@ -1465,13 +1465,13 @@ S3	text	{game.name|upper}
 S4	text	{game.name|upper}	
 S5	text	{game.name|upper}	
 S0	text	{game.genres[0]}	
-S1	text	{game.genres[0]}	
+S1	text	{game.genres[0]}	Puzzle
 S2	text	{game.genres[0]}	
 S3	text	{game.genres[0]}	
 S4	text	{game.genres[0]}	
 S5	text	{game.genres[0]}	
 S0	text	{game.genres[1]}	
-S1	text	{game.genres[1]}	
+S1	text	{game.genres[1]}	FPS
 S2	text	{game.genres[1]}	
 S3	text	{game.genres[1]}	
 S4	text	{game.genres[1]}	
@@ -1483,15 +1483,15 @@ S3	text	{game.genres[2]}
 S4	text	{game.genres[2]}	
 S5	text	{game.genres[2]}	
 S0	text	{game.tags[0]}	
-S1	text	{game.tags[0]}	
+S1	text	{game.tags[0]}	RPG
 S2	text	{game.tags[0]}	
 S3	text	{game.tags[0]}	
 S4	text	{game.tags[0]}	
 S5	text	{game.tags[0]}	
 S0	text	{game.name[0]}	
-S1	text	{game.name[0]}	
-S2	text	{game.name[0]}	
-S3	text	{game.name[0]}	
+S1	text	{game.name[0]}	Portal 2
+S2	text	{game.name[0]}	Bare
+S3	text	{game.name[0]}	Okami
 S4	text	{game.name[0]}	
 S5	text	{game.name[0]}	
 S0	text	{game.name[1]}	
@@ -1513,7 +1513,7 @@ S3	text	{a|default:x\\|y}
 S4	text	{a|default:x\\|y}	
 S5	text	{a|default:x\\|y}	
 S0	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
-S1	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S1	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ Puzzle.png
 S2	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
 S3	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
 S4	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
@@ -1597,25 +1597,25 @@ S3	text	Pokémon {game.name}	Pokémon Okami
 S4	text	Pokémon {game.name}	Pokémon 
 S5	text	Pokémon {game.name}	Pokémon 
 S0	path	{game.genres}	stored=0 crop=0 ⟂ 
-S1	path	{game.genres}	stored=0 crop=0 ⟂ Puzzle, FPS
+S1	path	{game.genres}	stored=0 crop=0 ⟂ Puzzle
 S2	path	{game.genres}	stored=0 crop=0 ⟂ 
 S3	path	{game.genres}	stored=0 crop=0 ⟂ 
 S4	path	{game.genres}	stored=0 crop=0 ⟂ 
 S5	path	{game.genres}	stored=0 crop=0 ⟂ 
 S0	path	{game.tags}	stored=0 crop=0 ⟂ 
-S1	path	{game.tags}	stored=0 crop=0 ⟂ RPG, Co-op
+S1	path	{game.tags}	stored=0 crop=0 ⟂ RPG
 S2	path	{game.tags}	stored=0 crop=0 ⟂ 
 S3	path	{game.tags}	stored=0 crop=0 ⟂ 
 S4	path	{game.tags}	stored=0 crop=0 ⟂ 
 S5	path	{game.tags}	stored=0 crop=0 ⟂ 
 S0	path	{game.genre}	stored=0 crop=0 ⟂ 
-S1	path	{game.genre}	stored=0 crop=0 ⟂ Puzzle, FPS
+S1	path	{game.genre}	stored=0 crop=0 ⟂ Puzzle
 S2	path	{game.genre}	stored=0 crop=0 ⟂ 
 S3	path	{game.genre}	stored=0 crop=0 ⟂ 
 S4	path	{game.genre}	stored=0 crop=0 ⟂ 
 S5	path	{game.genre}	stored=0 crop=0 ⟂ 
 S0	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
-S1	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/Puzzle, FPS.png
+S1	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/Puzzle.png
 S2	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
 S3	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
 S4	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
