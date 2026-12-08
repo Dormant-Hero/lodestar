@@ -16,7 +16,7 @@ mod walk;
 
 use crate::theme::{Element, View};
 pub(crate) use chips::Chips;
-pub(crate) use cond::Cond;
+pub(crate) use cond::{Check as ConditionCheck, Cond};
 use std::sync::Arc;
 pub(crate) use template::Template;
 
@@ -71,4 +71,9 @@ pub(crate) fn draw_time_compiles() -> u64 {
 #[cfg(test)]
 pub(crate) fn store_clears() -> u64 {
     store::STORE.clears()
+}
+
+/// What may be wrong with a condition, for the creator's Check page: read without keeping it.
+pub(crate) fn condition_problem(text: &str) -> Option<ConditionCheck> {
+    cond::check(text)
 }

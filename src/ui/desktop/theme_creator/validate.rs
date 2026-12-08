@@ -718,6 +718,21 @@ fn check_with<'a>(
                         );
                     }
                 }
+                for (cond, never) in [(&c.visible_if, "shows"), (&c.hidden_if, "hides")] {
+                    use crate::theme::render::expr::{ConditionCheck, condition_problem};
+                    let Some(check) = cond.as_deref().and_then(condition_problem) else { continue };
+                    let text = match check {
+                        ConditionCheck::Unreadable(why) => format!(
+                            "{} ({vname}) has a condition Lodestar can't read, so it never {never}: {why}.",
+                            label(e)
+                        ),
+                        ConditionCheck::TextBang { term, fix } => format!(
+                            "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”.",
+                            label(e)
+                        ),
+                    };
+                    add(Level::Warning, text, at.clone());
+                }
                 if let Some(d) = folder {
                     for f in files(e) {
                         if let Some(why) = file_problem(d, f) {
@@ -1129,5 +1144,107 @@ id = "shelf"
         // Once every line is a problem, a later one is only counted: the first ones stay.
         assert_eq!(texts, (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
         assert!(more.is_some_and(|f| f.text.starts_with("…and 1001 more notes")));
+    }
+}
+
+#[cfg(test)]
+mod condition_tests {
+    use super::{Level, check};
+    use crate::theme::ThemeFile;
+
+    /// The Check page's lines about conditions for a games-view text with `key = cond`.
+    fn lines(key: &str, cond: &str) -> Vec<(Level, String)> {
+        let src = format!(
+            "[[games.elements]]\ntype = \"grid\"\nname = \"list\"\n\
+             [[games.elements]]\ntype = \"text\"\nname = \"Title\"\ntext = \"x\"\n{key} = {}\n",
+            toml::Value::String(cond.into())
+        );
+        let file = ThemeFile::parse(&src).unwrap();
+        check(&file, None)
+            .into_iter()
+            .filter(|f| f.text.contains("condition") || f.text.contains("“!”"))
+            .map(|f| {
+                assert!(f.at.is_some(), "Show goes to the element: {f:?}");
+                (f.level, f.text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_condition_lodestar_cant_read_is_a_warning() {
+        let deep = format!("{}{{game.name}}{}", "(".repeat(33), ")".repeat(33));
+        for (cond, why) in [
+            (deep.as_str(), "brackets nest more than 32 deep"),
+            ("({game.favorite} && {art.logo}", "a bracket isn't closed"),
+            ("({game.favorite}) {art.logo}", "something other than && or || follows a closing bracket"),
+        ] {
+            assert_eq!(
+                lines("visible_if", cond),
+                [(
+                    Level::Warning,
+                    format!("“Title” (Games) has a condition Lodestar can't read, so it never shows: {why}.")
+                )]
+            );
+            assert_eq!(
+                lines("hidden_if", cond),
+                [(
+                    Level::Warning,
+                    format!("“Title” (Games) has a condition Lodestar can't read, so it never hides: {why}.")
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_not_read_as_text_is_a_warning_with_the_fix() {
+        let line = |term: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”."
+                ),
+            )]
+        };
+        assert_eq!(
+            lines("visible_if", "!{game.name} == Portal"),
+            line("!{game.name} == Portal", "{game.name} != Portal")
+        );
+        assert_eq!(
+            lines("hidden_if", "!{game.name} != Portal"),
+            line("!{game.name} != Portal", "{game.name} == Portal")
+        );
+        assert_eq!(
+            lines("visible_if", "{art.logo} && !{game.playcount} > 3"),
+            line("!{game.playcount} > 3", "!({game.playcount} > 3)")
+        );
+        assert_eq!(
+            lines("visible_if", "!{game.genres} contains RPG"),
+            line("!{game.genres} contains RPG", "!({game.genres} contains RPG)")
+        );
+        assert_eq!(
+            lines("visible_if", "!{game.sourcekey} in [steam, gog]"),
+            line("!{game.sourcekey} in [steam, gog]", "!({game.sourcekey} in [steam, gog])")
+        );
+    }
+
+    #[test]
+    fn conditions_that_read_well_say_nothing() {
+        for cond in [
+            "{game.name} == Baldur's Gate",
+            "{game.name} == \"x",
+            "!{game.favorite}",
+            "!({game.favorite} && {art.logo})",
+            "{game.genres} contains RPG || ({game.year} > 2000)",
+            "!{game.favorite} && {art.logo}",
+        ] {
+            assert_eq!(lines("visible_if", cond), [], "{cond}");
+        }
+        for (key, file) in crate::theme::builtin::all() {
+            let found = check(&file, None);
+            assert!(
+                !found.iter().any(|f| f.text.contains("can't read, so it never") || f.text.contains("“!”")),
+                "{key}: {found:?}"
+            );
+        }
     }
 }

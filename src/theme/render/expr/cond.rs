@@ -87,7 +87,7 @@ impl Op {
 
 impl Cond {
     pub(super) fn compile(text: &str) -> Cond {
-        let cond = Cond(Parser { text, at: 0, depth: 0 }.any(false));
+        let cond = Cond(Parser::new(text).any(false));
         if let Err(p) = cond.0 {
             let shown: String = text.chars().take(80).collect();
             log::warn!("a theme condition can't be read, so it is false ({}): {shown}", p.reason());
@@ -110,12 +110,71 @@ struct Parser<'a> {
     at: usize,
     /// Groups open around the term being read.
     depth: usize,
+    /// The first term with a `!` that is read as text, and how to write what was meant.
+    text_bang: Option<(String, String)>,
+}
+
+/// What may be wrong with a condition, for the creator's Check page.
+pub(crate) enum Check {
+    /// It can't be read (so it is false); the reason in words.
+    Unreadable(&'static str),
+    /// A term starts with `!` before a comparison, where it is read as text, not as "not": the
+    /// term and the way to write what was meant.
+    TextBang { term: String, fix: String },
+}
+
+/// Reads `text` as a condition (without keeping it) and says what is wrong with it, if anything.
+pub(crate) fn check(text: &str) -> Option<Check> {
+    let mut p = Parser::new(text);
+    match p.any(false) {
+        Err(problem) => Some(Check::Unreadable(problem.reason())),
+        Ok(_) => p.text_bang.map(|(term, fix)| Check::TextBang { term, fix }),
+    }
+}
+
+/// For a term `!…` whose rest is a comparison, `contains` or `in` (where the `!` is read as text):
+/// the way to write the test turned around. `==` and `!=` swap; anything else goes in `!(…)`.
+fn bang_fix(term: &str, in_group: bool) -> Option<String> {
+    let rest = term.trim().strip_prefix('!')?.trim_start();
+    let (node, _) = simple(rest, in_group);
+    let first = first_op(rest);
+    match node {
+        Node::Compare { op, .. } if matches!(op, Op::Eq | Op::Ne) && first.is_some_and(|(_, o, _)| o == op) => {
+            let (at, _, len) = first?;
+            let swapped = if op == Op::Eq { "!=" } else { "==" };
+            Some(format!("{}{swapped}{}", &rest[..at], &rest[at + len..]))
+        }
+        Node::Compare { .. } | Node::Contains { .. } | Node::In { .. } => Some(format!("!({rest})")),
+        _ => None,
+    }
+}
+
+/// Where the first operator outside braces is, which it is and its length.
+fn first_op(text: &str) -> Option<(usize, Op, usize)> {
+    let mut depth = 0i32;
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth <= 0 => {
+                if let Some((op, len)) = Op::at(&text[i..]) {
+                    return Some((i, op, len));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Where a side ends: what may follow it (after spaces), with the brace depth there.
 type Ends<'e> = &'e dyn Fn(&str, i32) -> bool;
 
 impl<'a> Parser<'a> {
+    fn new(text: &'a str) -> Parser<'a> {
+        Parser { text, at: 0, depth: 0, text_bang: None }
+    }
+
     fn rest(&self) -> &'a str {
         &self.text[self.at..]
     }
@@ -162,6 +221,12 @@ impl<'a> Parser<'a> {
             return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
         }
         let (node, len) = simple(rest, in_group);
+        if self.text_bang.is_none()
+            && rest.starts_with('!')
+            && let Some(fix) = bang_fix(&rest[..len], in_group)
+        {
+            self.text_bang = Some((rest[..len].trim().to_string(), fix));
+        }
         self.at += len;
         Ok(node)
     }
