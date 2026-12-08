@@ -13,11 +13,12 @@ pub(super) fn unit(height: f32) -> f32 {
 }
 
 /// The copy of `el` drawn in `rect` (points), and the frame to draw it in: the copy's box is
-/// `rect`, and its point lengths are fractions of the frame's side.
-pub(super) fn place(el: &Element, rect: Rect) -> (Element, Rect) {
+/// `rect`, and its point lengths, times `scale` (what the viewboxes above it scale it by), are
+/// fractions of the frame's side.
+pub(super) fn place(el: &Element, rect: Rect, scale: f32) -> (Element, Rect) {
     let s = unit(rect.height());
     let mut out = el.clone();
-    let of_s = |r: &mut Ref<f32>| r.set(r.get() / s);
+    let of_s = |r: &mut Ref<f32>| r.set(r.get() * scale / s);
     let c = out.common_mut();
     c.pos = [0.0, 0.0];
     c.origin = [0.0, 0.0];

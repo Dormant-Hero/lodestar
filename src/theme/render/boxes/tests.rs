@@ -4,14 +4,14 @@ use std::cell::RefCell;
 thread_local! {
     /// The last arrangement made on this thread: every node with an `id`, its rect (part
     /// coordinates) and whether it takes no space.
-    static ARRANGED: RefCell<Vec<(String, Rect, bool)>> = const { RefCell::new(Vec::new()) };
+    static ARRANGED: RefCell<Vec<(String, engine::Rect, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(super) fn record(root: &BoxNode) {
     let mut out = vec![];
     engine::walk(root, &mut |n, _| {
         if let Some(el) = n.data.el.filter(|e| !e.common().id.is_empty()) {
-            out.push((el.common().id.clone(), egui_rect(n.rect), n.vis == Vis::Collapsed));
+            out.push((el.common().id.clone(), n.rect, n.vis == Vis::Collapsed));
         }
     });
     ARRANGED.with(|a| *a.borrow_mut() = out);
@@ -19,6 +19,11 @@ pub(super) fn record(root: &BoxNode) {
 
 /// The rect element `id` was arranged in, the last time this thread laid a part out.
 pub(super) fn rect_of(id: &str) -> Rect {
+    egui_rect(arranged(id))
+}
+
+/// The engine's own rect of `id` (its size as laid out, before it becomes a min and a max).
+pub(super) fn arranged(id: &str) -> engine::Rect {
     ARRANGED.with(|a| a.borrow().iter().find(|(i, ..)| i == id).map(|(_, r, _)| *r)).unwrap_or_else(|| panic!("{id}"))
 }
 
@@ -253,7 +258,7 @@ fn a_placed_copy_fills_its_rect_with_its_lengths_as_fractions() {
     let file = ThemeFile::parse(&src).unwrap();
     let el = &file.desktop.views.get(DeskPart::Page).unwrap().elements[0];
     let rect = r(10.0, 20.0, 300.3, 37.3);
-    let (placed, frame) = points::place(el, rect);
+    let (placed, frame) = points::place(el, rect, 1.0);
     let Element::Text { common, style, .. } = &placed else { panic!() };
     assert_eq!(frame, r(10.0, 20.0, 32.0, 32.0));
     assert_eq!((common.pos, common.origin), ([0.0, 0.0], [0.0, 0.0]));
@@ -448,4 +453,152 @@ fn a_dock_pins_children_to_its_edges_and_fills_the_rest() {
     // A child that names no edge is pinned left.
     let [a, b, _] = dock("", "", "dock = \"fill\"");
     assert_eq!((a, b), (r(0.0, 140.0, 40.0, 20.0), r(40.0, 135.0, 60.0, 30.0)));
+}
+
+/// A child of the box above it in a test theme.
+fn child(id: &str, keys: &str) -> String {
+    format!("[[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"{id}\"\n{keys}\n")
+}
+
+#[test]
+fn a_grid_sizes_fixed_automatic_and_shared_tracks_within_their_limits() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nid = \"grid\"\nlayout = \"grid\"\nrow_sizes = [\"auto\", \"*\"]\n\
+         column_sizes = [100, \"auto\", \"*\", {{ size = \"2*\", min = 150, max = 400 }}]\n{}{}{}{}{}{}",
+        child("a", "width = 50\nheight = 20\ncell = [0, 1]\nhalign = \"left\"\nvalign = \"top\""),
+        child("all", "cell = [1, 0, 1, 4]"),
+        child("star", "cell = [0, 2]"),
+        child("two", "cell = [0, 3]"),
+        child("first", ""),
+        child("past", "cell = [5, 9]"),
+    );
+    let mut h = Harness::new(&src);
+    // (width, the "*" column's x and width, the "2*" column's x and width)
+    for (w, star, two) in [
+        (600.0, (150.0, 150.0), (300.0, 300.0)),
+        (900.0, (150.0, 350.0), (500.0, 400.0)),
+        (300.0, (150.0, 0.0), (150.0, 150.0)),
+    ] {
+        h.draw(vec2(w, 500.0));
+        assert_eq!(rect_of("a"), r(100.0, 0.0, 50.0, 20.0), "{w}");
+        assert_eq!(rect_of("all"), r(0.0, 20.0, w, 480.0), "a span takes every track it names");
+        assert_eq!(
+            rect_of("star"),
+            r(star.0, 0.0, star.1, 20.0),
+            "{w}: the rest after the fixed and automatic columns"
+        );
+        assert_eq!(rect_of("two"), r(two.0, 0.0, two.1, 20.0), "{w}: twice the share, within its limits");
+        assert_eq!(rect_of("first"), r(0.0, 0.0, 100.0, 20.0), "no cell: the first row and column");
+        assert_eq!(rect_of("past"), r(two.0, 20.0, two.1, 480.0), "a cell past the tracks: the last ones");
+    }
+}
+
+#[test]
+fn equal_shares_split_evenly() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"grid\"\ncolumn_sizes = [\"*\", \"*\", \"*\"]\n{}{}{}",
+        child("a", "cell = [0, 0]"),
+        child("b", "cell = [0, 1]"),
+        child("c", "cell = [0, 2]"),
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(1000.0, 100.0));
+    let w = ["a", "b", "c"].map(|id| arranged(id).w);
+    assert_eq!((w[0], w[1]), (w[1], w[2]));
+    assert!((w.iter().sum::<f32>() - 1000.0).abs() < 1e-3, "{w:?}");
+}
+
+#[test]
+fn a_stretched_part_stopped_by_max_is_centred() {
+    let src = format!("{PAGE}type = \"box\"\nid = \"b\"\nlayout = \"overlay\"\nmax = [200, 100]\n");
+    let mut h = Harness::new(&src);
+    h.draw(vec2(600.0, 400.0));
+    assert_eq!(rect_of("b"), r(200.0, 150.0, 200.0, 100.0));
+}
+
+#[test]
+fn a_wrap_starts_a_new_line_where_the_next_part_wont_fit() {
+    let kids: String = (0..5).map(|i| child(&format!("k{i}"), "width = 60\nheight = 20")).collect();
+    let src = format!("{PAGE}type = \"box\"\nlayout = \"wrap\"\ndirection = \"horizontal\"\ngap = 10\n{kids}");
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!(rect_of("k3"), r(210.0, 0.0, 60.0, 20.0));
+    assert_eq!(rect_of("k4"), r(0.0, 30.0, 60.0, 20.0));
+    h.draw(vec2(200.0, 200.0));
+    assert_eq!(rect_of("k2"), r(140.0, 0.0, 60.0, 20.0));
+    assert_eq!(rect_of("k3"), r(0.0, 30.0, 60.0, 20.0));
+}
+
+#[test]
+fn a_canvas_places_its_parts_at_their_position_from_its_content_edge() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"canvas\"\npadding = 5\n{}{}",
+        child("a", "pos = [10, 20]\nsize = [30, 40]"),
+        child("b", "pos = [100, 0]\nsize = [30, 40]\nwidth = 70"),
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(400.0, 300.0));
+    assert_eq!(rect_of("a"), r(15.0, 25.0, 30.0, 40.0));
+    assert_eq!(rect_of("b"), r(105.0, 5.0, 70.0, 40.0), "`width` wins over `size`");
+}
+
+#[test]
+fn a_viewbox_scales_its_part_and_its_text_to_fit() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"viewbox\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inside\"\nlayout = \"overlay\"\n\
+         width = 400\nheight = 200\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"Hi\"\n\
+         style = {{ font_size = 20 }}\n"
+    );
+    let mut h = Harness::new(&src);
+    let font = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.font_id.size),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let out = h.draw(vec2(800.0, 800.0));
+    assert_eq!(rect_of("inside"), r(0.0, 200.0, 800.0, 400.0));
+    assert_eq!(font(&out), 40.0);
+    let out = h.draw(vec2(400.0, 100.0));
+    assert_eq!(rect_of("inside"), r(100.0, 0.0, 200.0, 100.0));
+    assert_eq!(font(&out), 10.0);
+}
+
+#[test]
+fn a_size_names_a_palette_number_and_one_it_cant_read_is_automatic() {
+    let src = format!(
+        "[palette]\ngap = 48\n{PAGE}type = \"box\"\nlayout = \"stack\"\ndirection = \"horizontal\"\n\
+         row_sizes = [\"@gap\"]\n{}{}{}{}",
+        child("named", "width = \"@gap\"\nheight = \"@gap\"\nvalign = \"top\""),
+        child("nope", "width = \"@nope\"\nheight = 10\nvalign = \"top\""),
+        child("data", "width = \"{game.playtime}\"\nheight = 10\nvalign = \"top\""),
+        child("odd", "width = \"3x\"\nheight = 10\nvalign = \"top\""),
+    );
+    let mut h = Harness::new(&src);
+    h.game.playtime_secs = 3600;
+    h.draw(vec2(400.0, 100.0));
+    assert_eq!(rect_of("named").size(), vec2(48.0, 48.0));
+    for id in ["nope", "data", "odd"] {
+        assert_eq!(rect_of(id).size(), vec2(0.0, 10.0), "{id}: as wide as its content, as if unset");
+    }
+}
+
+#[test]
+fn a_track_size_names_a_palette_number() {
+    let src = format!(
+        "[palette]\nside = 120\n{PAGE}type = \"box\"\nlayout = \"grid\"\ncolumn_sizes = [\"@side\", \"@nope\", \"*\"]\n{}{}{}",
+        child("a", "cell = [0, 0]"),
+        child("b", "cell = [0, 1]\nwidth = 30"),
+        child("c", "cell = [0, 2]"),
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(400.0, 100.0));
+    assert_eq!(rect_of("a").width(), 120.0);
+    assert_eq!(rect_of("b").min.x, 120.0);
+    assert_eq!(rect_of("c"), r(150.0, 0.0, 250.0, 100.0), "the unknown name sized as `auto`");
 }

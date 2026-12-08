@@ -7,7 +7,7 @@
 //! box).
 
 use super::*;
-use crate::theme::layout::{self as engine, Al, Content, Measurer, Node, Panel, Scale, TextSpec, Vis};
+use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
 /// A leaf to draw: its placed copy and the frame it is drawn in (`points::place`), in part
 /// coordinates.
@@ -68,13 +68,15 @@ impl Renderer {
             n.vis = Vis::Collapsed;
             return n;
         }
-        place_keys(&mut n, el.common());
+        let (binder, theme) = (f.base, f.theme);
+        let sizes = Sizes { binder: &binder, palette: &theme.file.palette };
+        place_keys(&mut n, el.common(), &sizes);
         match el {
             Element::Box { keys, common, children } | Element::Scroll { keys, common, children } => {
                 n.padding = sides(common.padding.as_ref());
                 n.border = sides(keys.border_width.as_ref());
                 n.children = self.nodes(f, part, children, key);
-                lay_out_as(&mut n, keys);
+                lay_out_as(&mut n, keys, &sizes);
             }
             Element::Text { common, text, style, overflow, max_lines, .. } => {
                 let t = f.base.resolve(text, false);
@@ -144,7 +146,7 @@ fn pieces(n: &BoxNode, out: &mut Vec<Piece>) {
         Some(el) => {
             let rect = egui_rect(n.rect);
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
-                let (el, frame) = points::place(el, rect);
+                let (el, frame) = points::place(el, rect, n.scale);
                 out.push(Piece { key: n.data.key, el, frame });
             }
         }
@@ -158,12 +160,39 @@ fn egui_rect(r: engine::Rect) -> Rect {
 /// The engine panel for a box's `layout`, with its `gap`. A dock box lays its `fill` child out
 /// last, and when no child says `fill` the last child takes the rest; a child that names no
 /// edge is pinned left.
-fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys) {
+fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
     let g = keys.gap.as_ref().map_or(0.0, |g| finite(g.get()).max(0.0));
     n.gap = [g, g];
     let horizontal = keys.direction == Some(Direction::Horizontal);
     n.panel = match keys.layout {
         BoxLayout::Stack => Panel::Stack { horizontal },
+        BoxLayout::Wrap => Panel::Wrap { horizontal },
+        BoxLayout::Overlay => Panel::Single,
+        BoxLayout::Viewbox => Panel::Viewbox { stretch: Scale::Uniform },
+        BoxLayout::Canvas => {
+            // Children sit at their `pos`, `size` giving the room they take where no `width` /
+            // `height` does, in points from the box's content edge.
+            for ch in &mut n.children {
+                let Some(c) = ch.data.el.map(Element::common) else { continue };
+                ch.canvas = [Some(finite(c.pos[0])), Some(finite(c.pos[1])), None, None];
+                for (axis, v) in c.size.into_iter().enumerate() {
+                    let side = if axis == 0 { &mut ch.width } else { &mut ch.height };
+                    if side.is_none() && v.is_finite() && v > 0.0 {
+                        *side = Some(v);
+                    }
+                }
+            }
+            Panel::Canvas
+        }
+        BoxLayout::Grid => {
+            for ch in &mut n.children {
+                let cell = ch.data.el.and_then(|e| e.common().cell.as_deref()).unwrap_or_default();
+                let at = |i: usize, unset: u32| cell.get(i).copied().unwrap_or(unset) as usize;
+                (ch.row, ch.col, ch.row_span, ch.col_span) = (at(0, 0), at(1, 0), at(2, 1), at(3, 1));
+            }
+            let defs = |tracks: &[Track]| tracks.iter().map(|t| sizes.track(t)).collect();
+            Panel::Grid { rows: defs(&keys.row_sizes), cols: defs(&keys.column_sizes) }
+        }
         BoxLayout::Dock => {
             for ch in &mut n.children {
                 ch.dock = match ch.data.el.and_then(|e| e.common().dock) {
@@ -180,15 +209,14 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys) {
             }
             Panel::Dock { fill_last: true }
         }
-        _ => Panel::Single,
     };
 }
 
 /// The keys that place an element in its box.
-fn place_keys(n: &mut BoxNode, c: &Common) {
+fn place_keys(n: &mut BoxNode, c: &Common, sizes: &Sizes) {
     n.margin = sides(c.margin.as_ref());
-    n.width = c.width.as_ref().and_then(points_of);
-    n.height = c.height.as_ref().and_then(points_of);
+    n.width = c.width.as_ref().and_then(|l| sizes.points(l));
+    n.height = c.height.as_ref().and_then(|l| sizes.points(l));
     if let Some(m) = &c.min {
         n.min = m.each_ref().map(|v| finite(v.get()).max(0.0));
     }
@@ -209,11 +237,52 @@ fn place_keys(n: &mut BoxNode, c: &Common) {
     };
 }
 
-/// A size given as a number of points.
-fn points_of(l: &Length) -> Option<f32> {
-    match l {
-        Length::Fixed(v) if v.is_finite() && *v >= 0.0 => Some(*v),
-        _ => None,
+/// Reads box and track sizes: numbers, `[palette]` numbers and `{ui.…}` settings. A size it
+/// can't read (a name the palette hasn't got, an unreadable word, any other binding) is laid
+/// out as `auto`, as if it weren't set: a width of 0 would hide the element.
+struct Sizes<'s> {
+    binder: &'s Binder<'s>,
+    palette: &'s Palette,
+}
+
+impl Sizes<'_> {
+    fn len(&self, l: &Length) -> Len {
+        let from = |v: Option<f32>| v.filter(|v| v.is_finite() && *v >= 0.0).map_or(Len::Auto, Len::Px);
+        match l.size() {
+            Some(Size::Points(v)) => Len::Px(v),
+            Some(Size::Share(w)) => Len::Star(w),
+            Some(Size::Named(name)) => from(self.palette.number_named(name)),
+            Some(Size::Setting(tpl)) => {
+                let v = self.binder.resolve(tpl, true);
+                match Size::read(&v) {
+                    Some(Size::Share(w)) => Len::Star(w),
+                    Some(_) => Len::Auto,
+                    None => from(v.trim().parse().ok()),
+                }
+            }
+            Some(Size::Auto) | None => Len::Auto,
+        }
+    }
+
+    /// An element's `width` / `height` in points; None for `auto` and shares (it then takes
+    /// the room it is given).
+    fn points(&self, l: &Length) -> Option<f32> {
+        match self.len(l) {
+            Len::Px(v) => Some(v),
+            Len::Auto | Len::Star(_) => None,
+        }
+    }
+
+    fn track(&self, t: &Track) -> Def {
+        match t {
+            Track::Size(l) => Def::new(self.len(l)),
+            Track::Limited(LimitedTrack { size, min, max, .. }) => {
+                let mut d = Def::new(self.len(size));
+                d.min = min.map_or(0.0, |v| finite(v).max(0.0));
+                d.max = max.filter(|v| !v.is_nan()).map_or(f32::INFINITY, |v| v.max(0.0));
+                d
+            }
+        }
     }
 }
 
