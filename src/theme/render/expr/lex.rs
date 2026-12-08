@@ -1,5 +1,12 @@
 //! The tokenizer of theme text. It moves by whole characters, so no text can make it cut inside
 //! one.
+//!
+//! A binding runs from `{` to the first `}` after it. Inside it, the key may be followed by
+//! filters, each after a single `|` (`{game.name|upper}`, `{x|default:none}`); in a filter `\|`,
+//! `\}` and `\\` stand for `|`, `}` and `\`, and the binding ends at the first `}` that isn't
+//! escaped. A `{` that no `}` closes starts literal text that runs to the end.
+
+use std::borrow::Cow;
 
 /// A piece of a template: literal text, or the text between a binding's braces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,8 +15,7 @@ pub(super) enum Piece<'a> {
     Bind(&'a str),
 }
 
-/// The pieces of a template. A binding runs from `{` to the first `}` after it; a `{` with no
-/// `}` after it starts literal text that runs to the end.
+/// The pieces of a template.
 pub(super) fn pieces(text: &str) -> Pieces<'_> {
     Pieces { rest: text }
 }
@@ -27,10 +33,10 @@ impl<'a> Iterator for Pieces<'a> {
         }
         let rest = self.rest;
         match rest.find('{') {
-            Some(0) => match rest[1..].find('}') {
-                Some(close) => {
-                    self.rest = &rest[close + 2..];
-                    Some(Piece::Bind(&rest[1..close + 1]))
+            Some(0) => match binding_len(rest) {
+                Some(len) => {
+                    self.rest = &rest[len..];
+                    Some(Piece::Bind(&rest[1..len - 1]))
                 }
                 None => {
                     self.rest = "";
@@ -47,4 +53,93 @@ impl<'a> Iterator for Pieces<'a> {
             }
         }
     }
+}
+
+/// The length of the binding `text` starts with (`{` to its closing `}`), None when no `}`
+/// closes it.
+fn binding_len(text: &str) -> Option<usize> {
+    let mut filters = false;
+    let mut chars = text.char_indices().skip(1);
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '}' => return Some(i + 1),
+            '|' => filters = true,
+            '\\' if filters => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A binding's text split into its key and its filters' text (after the first `|`, if any).
+pub(super) fn key_and_filters(binding: &str) -> (&str, Option<&str>) {
+    match binding.split_once('|') {
+        Some((key, filters)) => (key.trim(), Some(filters)),
+        None => (binding.trim(), None),
+    }
+}
+
+/// The filters of a binding (the text after its first `|`) as (name, argument) pairs:
+/// `default:x\|y` is the filter `default` with the argument `x|y`.
+pub(super) fn filters(text: &str) -> impl Iterator<Item = (&str, Cow<'_, str>)> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let t = rest?;
+        let mut end = t.len();
+        let mut chars = t.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '|' => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = t.get(end + 1..).filter(|_| end < t.len());
+        let one = &t[..end];
+        let (name, arg) = one.split_once(':').unwrap_or((one, ""));
+        Some((name.trim(), unescape(arg)))
+    })
+}
+
+fn unescape(text: &str) -> Cow<'_, str> {
+    if !text.contains('\\') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            c => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// The parts of a `chips` text: split at each `|` outside bindings.
+pub(super) fn chip_parts(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let t = rest?;
+        let mut i = 0;
+        while let Some(c) = t[i..].chars().next() {
+            match c {
+                '|' => {
+                    rest = Some(&t[i + 1..]);
+                    return Some(&t[..i]);
+                }
+                '{' => i += binding_len(&t[i..]).unwrap_or(1),
+                c => i += c.len_utf8(),
+            }
+        }
+        rest = None;
+        Some(t)
+    })
 }

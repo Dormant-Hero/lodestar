@@ -1446,18 +1446,18 @@ S2	cond	(((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))
 S3	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
 S4	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
 S5	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
-S0	chips	{a|b}	{a[-] ⟂ b}[-]
-S1	chips	{a|b}	{a[-] ⟂ b}[-]
-S2	chips	{a|b}	{a[-] ⟂ b}[-]
-S3	chips	{a|b}	{a[-] ⟂ b}[-]
-S4	chips	{a|b}	{a[-] ⟂ b}[-]
-S5	chips	{a|b}	{a[-] ⟂ b}[-]
-S0	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
-S1	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
-S2	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
-S3	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
-S4	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
-S5	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S0	chips	{a|b}	
+S1	chips	{a|b}	
+S2	chips	{a|b}	
+S3	chips	{a|b}	
+S4	chips	{a|b}	
+S5	chips	{a|b}	
+S0	chips	{game.name|upper}	
+S1	chips	{game.name|upper}	
+S2	chips	{game.name|upper}	
+S3	chips	{game.name|upper}	
+S4	chips	{game.name|upper}	
+S5	chips	{game.name|upper}	
 S0	text	{game.name|upper}	
 S1	text	{game.name|upper}	
 S2	text	{game.name|upper}	

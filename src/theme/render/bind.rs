@@ -44,7 +44,7 @@ pub(crate) struct Field {
 
 impl Field {
     /// An unknown key: writes nothing.
-    const NONE: Field = Field::new(|_, _, _, _| {});
+    pub(super) const NONE: Field = Field::new(|_, _, _, _| {});
 
     const fn new(write: Write) -> Field {
         Field { write, items: None }

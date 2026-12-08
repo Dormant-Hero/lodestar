@@ -24,3 +24,8 @@ pub(super) fn template(text: &str) -> Arc<Template> {
 pub(super) fn condition(text: &str) -> Arc<Cond> {
     store::STORE.condition(text)
 }
+
+/// The parts of a `chips` text, split at each `|` outside bindings.
+pub(super) fn chip_texts(text: &str) -> impl Iterator<Item = &str> {
+    lex::chip_parts(text)
+}

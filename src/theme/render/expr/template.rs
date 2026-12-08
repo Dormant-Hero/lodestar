@@ -1,6 +1,6 @@
 //! A template: literal text and bindings, with each binding's field found once.
 
-use super::lex::{Piece, pieces};
+use super::lex::{Piece, filters, key_and_filters, pieces};
 use crate::theme::render::bind::{Binder, Field, Form};
 
 #[derive(Debug)]
@@ -30,9 +30,14 @@ struct Binding {
 }
 
 impl Binding {
-    fn compile(key: &str) -> Binding {
+    fn compile(text: &str) -> Binding {
+        let (key, filtered) = key_and_filters(text);
         let (key, index) = indexed(key);
-        let (field, arg) = Field::of(key);
+        // No filter does anything yet: a binding with one writes nothing.
+        let (field, arg) = match filtered.and_then(|f| filters(f).next()) {
+            Some(_) => (Field::NONE, ""),
+            None => Field::of(key),
+        };
         Binding { field, arg: arg.into(), index }
     }
 
@@ -81,7 +86,7 @@ impl Template {
         let parts = pieces(text)
             .map(|p| match p {
                 Piece::Text(t) => Part::Text(t.into()),
-                Piece::Bind(key) => Part::Bind(Binding::compile(key.trim())),
+                Piece::Bind(text) => Part::Bind(Binding::compile(text)),
             })
             .collect();
         Template {

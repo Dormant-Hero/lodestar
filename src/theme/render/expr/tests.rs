@@ -302,3 +302,51 @@ fn deep_brackets_never_overflow_the_stack() {
     let too_deep = Some(super::cond::Problem::TooDeep);
     assert_eq!(result, (false, false, (too_deep, too_deep)));
 }
+
+#[test]
+fn filters_follow_a_single_bar_inside_braces() {
+    use super::lex::{filters, key_and_filters};
+    let read = |binding: &str| {
+        let (key, f) = key_and_filters(binding);
+        (key.to_string(), f.map(|f| filters(f).map(|(n, a)| (n.to_string(), a.into_owned())).collect::<Vec<_>>()))
+    };
+    let one = |n: &str, a: &str| Some(vec![(n.to_string(), a.to_string())]);
+    assert_eq!(read("game.name"), ("game.name".into(), None));
+    assert_eq!(read("game.name|upper"), ("game.name".into(), one("upper", "")));
+    assert_eq!(read(" game.name | upper "), ("game.name".into(), one("upper", "")));
+    assert_eq!(read("a|default:x\\|y"), ("a".into(), one("default", "x|y")));
+    assert_eq!(read("a|default:\\}\\\\"), ("a".into(), one("default", "}\\")));
+    let two = Some(vec![("upper".to_string(), String::new()), ("cut".to_string(), "3".to_string())]);
+    assert_eq!(read("a|upper|cut:3"), ("a".into(), two));
+    // The binding ends at the first `}` a filter doesn't escape.
+    use Piece::{Bind, Text};
+    assert_eq!(pieces("{a|default:x\\}y}z").collect::<Vec<_>>(), [Bind("a|default:x\\}y"), Text("z")]);
+    assert_eq!(pieces("{a\\}b").collect::<Vec<_>>(), [Bind("a\\"), Text("b")], "no escapes in a key");
+    assert_eq!(pieces("{a|x\\}").collect::<Vec<_>>(), [Text("{a|x\\}")]);
+    // A filter that doesn't exist yet gives nothing.
+    let g = Game::blank("Portal 2");
+    let b = Binder::default().with_game(Some(&g));
+    assert_eq!(b.resolve("[{game.name|upper}] {game.name}", false), "[] Portal 2");
+}
+
+#[test]
+fn a_bar_is_text_in_text_fields_a_split_in_chips_and_or_doubled() {
+    let g = Game {
+        meta: crate::model::Metadata { genres: vec!["Puzzle".into(), "FPS".into()], ..Default::default() },
+        favorite: true,
+        ..Game::blank("Portal 2")
+    };
+    let b = Binder::default().with_game(Some(&g));
+    assert_eq!(b.resolve("{game.name} | {game.name}", false), "Portal 2 | Portal 2");
+    assert!(b.condition("{art.logo} || {game.favorite}"));
+    assert!(!b.condition("{art.logo} || {art.logo}"));
+    assert!(b.condition("{art.logo} | {art.logo}"), "one | is text: \" | \" isn't empty");
+    let chips =
+        |t: &str| crate::theme::render::stack::chip_parts(&b, t).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    assert_eq!(chips("{game.name} | {game.favoritelabel}"), ["Portal 2", "★ Favourite"]);
+    assert_eq!(chips("{game.genrelist}"), ["Puzzle", "FPS"]);
+    assert_eq!(chips("a || b"), ["a", "b"]);
+    assert!(chips("{a|b}").is_empty());
+    assert_eq!(chips("{game.name|upper} | x"), ["x"]);
+    assert_eq!(chips("a {b | c"), ["a {b", "c"], "an unclosed brace is text, split as before");
+}

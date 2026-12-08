@@ -49,7 +49,7 @@ pub(super) struct StackLayout {
 /// binding drops its chip; a binding giving several values gives one pill each).
 pub(super) fn chip_parts(b: &Binder, text: &str) -> Vec<(String, Option<ChipIcon>)> {
     let game = b.game;
-    text.split('|')
+    super::expr::chip_texts(text)
         .flat_map(|p| {
             let p = p.trim();
             // Achievements get a bar under their text (how far along, page or library count).
