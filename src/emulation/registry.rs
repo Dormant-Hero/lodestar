@@ -913,6 +913,15 @@ pub fn launch_file(profile: &Profile, e: &EmuRef) -> PathBuf {
     by_disc(e).into_iter().next().and_then(|(_, files)| pick_file(profile, files)).unwrap_or_else(|| e.rom.clone())
 }
 
+/// For each disc of a multi-disc game, lowest first, the file the profile starts it from (one
+/// entry for a game of one disc, none for a folder game).
+pub fn disc_files(profile: &Profile, e: &EmuRef) -> Vec<(u32, PathBuf)> {
+    if is_dir(&e.rom) {
+        return vec![];
+    }
+    by_disc(e).into_iter().filter_map(|(n, files)| pick_file(profile, files).map(|p| (n, p))).collect()
+}
+
 /// The file of `cands` the profile opens first in its extension order, else one of the tracks
 /// their sheets list.
 fn pick_file(profile: &Profile, cands: Vec<&PathBuf>) -> Option<PathBuf> {
@@ -1164,7 +1173,13 @@ pub fn build(
     {
         words.push("{rom}".into());
     }
-    let launch = launch_file(profile, e);
+    let playlist = match super::discs::plan(reg, emu, profile, e) {
+        super::discs::Plan::Playlist(files) => super::discs::write_playlist(e, &files)
+            .map_err(|err| log::warn!("emulation: no playlist for {}: {err}", e.rom.display()))
+            .ok(),
+        _ => None,
+    };
+    let launch = playlist.clone().unwrap_or_else(|| launch_file(profile, e));
     if let Some(why) = vita_update_archive(reg, emu, e, &launch) {
         return Err(why);
     }
@@ -1283,6 +1298,10 @@ pub fn build(
             let mut a = vec!["run".to_string()];
             if let Some(dir) = needs_filesystem(reg, emu, profile, e) {
                 a.push(format!("--filesystem={}", dir.display()));
+            }
+            let root = super::discs::playlist_root();
+            if playlist.is_some() && !detect::fs_covers(&detect::flatpak_access(&reg.home, app_id), &reg.home, &root) {
+                a.push(format!("--filesystem={}:ro", root.display()));
             }
             let command = match version {
                 Some(v) => Some(flatpak_command_of(&v.path)),

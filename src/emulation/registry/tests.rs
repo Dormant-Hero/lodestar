@@ -1384,15 +1384,16 @@ fn labels_of_remembered_folders_are_known_without_a_scan() {
 #[test]
 fn a_file_the_user_chose_starts_until_it_is_gone() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("gc");
+    let dir = tmp.path().join("ps2");
     let (d1, d2) = (dir.join("Game (USA) (Disc 1).iso"), dir.join("Game (USA) (Disc 2).iso"));
     write_file(&d1, b"disc one");
     write_file(&d2, b"disc two");
-    let reg = reg_of(vec![emu("dolphin", "dolphin", bin("/usr/bin/dolphin-emu"))]);
+    // PCSX2 opens no playlist: Play starts disc 1 unless told otherwise.
+    let reg = reg_of(vec![emu("pcsx2", "pcsx2", bin("/usr/bin/pcsx2-qt"))]);
     let mut g = Game::blank("Game");
     g.install_dir = Some(dir.clone());
     g.emu = Some(EmuRef {
-        platform: "nintendo_gamecube".into(),
+        platform: "sony_playstation2".into(),
         rom: d1.clone(),
         files: vec![d2.clone()],
         ..Default::default()
@@ -1437,4 +1438,63 @@ fn an_m3u_starts_only_with_emulators_that_open_one() {
     };
     assert_eq!(started(emu("flycast", "flycast", bin("/usr/bin/flycast"))), files[0].to_string_lossy());
     assert_eq!(started(retroarch(&["flycast"])), m3u.to_string_lossy());
+}
+
+#[test]
+fn every_disc_is_reached_through_a_playlist_or_play_asks() {
+    use crate::emulation::discs::{self, Plan};
+    let (_t, reg) = user_machine();
+    let ff = |d: u32, ext: &str| format!("/mnt/space1/games/ps1/Final Fantasy VII (USA) (Disc {d}).{ext}");
+    let mut e = emu_ref("sony_playstation", &ff(1, "cue"), &[&ff(1, "bin"), &ff(2, "cue"), &ff(2, "bin")]);
+    e.files.extend([PathBuf::from(ff(3, "cue")), PathBuf::from(ff(3, "bin"))]);
+    let (program, args) = command(&reg, &e, true);
+    assert_eq!(program, "flatpak");
+    let root = discs::playlist_root();
+    assert!(args.contains(&format!("--filesystem={}:ro", root.display())), "{args:?}");
+    let m3u = PathBuf::from(args.last().unwrap());
+    assert!(m3u.starts_with(&root));
+    assert_eq!(m3u.file_name().unwrap(), "Final Fantasy VII (USA) (Disc 1).m3u", "named like disc 1 (its saves)");
+    let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+    assert_eq!(text(&m3u), format!("{}\n{}\n{}\n", ff(1, "cue"), ff(2, "cue"), ff(3, "cue")));
+    // The set changes: the playlist follows.
+    e.files.truncate(3);
+    assert_eq!(PathBuf::from(command(&reg, &e, true).1.last().unwrap()), m3u);
+    assert_eq!(text(&m3u), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
+
+    // PCSX2 opens no playlist: Play starts disc 1 and asks.
+    let x = |d: u32| format!("/mnt/space1/games/ps2/Xenosaga Episode II (USA) (Disc {d}).iso");
+    let e = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &x(1));
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Ask(vec![(1, x(1).into()), (2, x(2).into())]));
+
+    // A game kept with its own playlist starts that, as it is.
+    let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";
+    let e = emu_ref("sony_playstation", own, &[&ff(1, "cue"), &ff(2, "cue")]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
+}
+
+/// RetroArch cores read Lodestar's playlist only where RetroArch keeps saves in its own folders:
+/// next to the playlist they would not be found.
+#[test]
+fn retroarch_gets_a_playlist_only_when_it_keeps_saves_in_its_own_folders() {
+    use crate::emulation::discs::{self, Plan};
+    let cfg = |text: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        write_file(&tmp.path().join(".config/retroarch/retroarch.cfg"), text);
+        let reg = Registry {
+            emulators: vec![retroarch(&["mednafen_psx_hw"])],
+            config: EmulationConfig::default(),
+            home: tmp.path().into(),
+        };
+        let e = emu_ref("sony_playstation", "/g/X (USA) (Disc 1).cue", &["/g/X (USA) (Disc 2).cue"]);
+        let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+        matches!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(_))
+    };
+    let own =
+        "savefile_directory = \"~/.config/retroarch/saves\"\nsavestate_directory = \"~/.config/retroarch/states\"\n";
+    assert!(cfg(own));
+    assert!(!cfg("savefile_directory = \"default\"\n"));
+    assert!(!cfg(&format!("{own}savefiles_in_content_dir = \"true\"\n")));
+    assert!(!cfg(&format!("{own}sort_savefiles_by_content_enable = \"true\"\n")));
 }
