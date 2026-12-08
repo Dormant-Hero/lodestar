@@ -31,7 +31,7 @@ mod video;
 
 pub use bind::{Binder, CollectionItem};
 pub use rows::{pick_rows, rail_entries};
-pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
+pub use scene::{DeskScene, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
 pub use prepare::*;
 
@@ -140,6 +140,8 @@ impl FadeState {
 
 #[derive(Default)]
 struct ElemState {
+    /// The egui frame it was last used in (`Renderer::state`).
+    used: u64,
     list_id: u64,
     init: bool,
     /// Carousel: animated index. Grid/list: animated top row.
@@ -200,8 +202,10 @@ pub struct Renderer {
     steps: Vec<Step>,
     /// Desktop parts as laid out, by what they depend on (boxes.rs), most recently used last.
     arranged: Vec<(u64, Vec<boxes::Piece>)>,
-    /// The egui frame the gradient cache last stepped in.
-    gradient_frame: Option<u64>,
+    /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
+    /// sweep) last ran in.
+    frame_nr: u64,
+    upkept: Option<u64>,
 }
 
 /// The user's look switches. All on = the theme exactly as designed.
@@ -472,7 +476,8 @@ impl Renderer {
             fx_states: HashMap::new(),
             steps: Vec::new(),
             arranged: Vec::new(),
-            gradient_frame: None,
+            frame_nr: 0,
+            upkept: None,
         }
     }
 
@@ -565,12 +570,13 @@ impl Renderer {
                 ui.ctx().request_repaint();
             }
         }
-        // Once per egui frame however often it draws (the desktop draws several parts a frame),
-        // so a mesh drawn this frame is still there for the next draw.
-        let egui_frame = ui.ctx().cumulative_frame_nr();
-        if self.gradient_frame != Some(egui_frame) {
-            self.gradient_frame = Some(egui_frame);
+        self.frame_nr = ui.ctx().cumulative_frame_nr();
+        // Once per egui frame however often it draws (the desktop draws several parts a frame,
+        // a tile per game), so what one draw used this frame is still there for the next.
+        if self.upkept != Some(self.frame_nr) {
+            self.upkept = Some(self.frame_nr);
             self.gradients.next_frame();
+            self.sweep_states();
         }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
@@ -611,8 +617,8 @@ impl Renderer {
         if let Some(bg) = &prepared.view.background {
             f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
-        if let Some(part) = scene.extra.desk {
-            self.draw_part(&mut f, &prepared.view, part, screen);
+        if let Some(desk) = scene.extra.desk {
+            self.draw_part(&mut f, &prepared.view, desk, screen);
         } else {
             let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
             for &i in &prepared.order {
@@ -664,7 +670,18 @@ impl Renderer {
     }
 
     fn state(&mut self, kind: ViewKind, i: usize) -> &mut ElemState {
-        self.states.entry((kind, i)).or_default()
+        let st = self.states.entry((kind, i)).or_default();
+        st.used = self.frame_nr;
+        st
+    }
+
+    /// Past 4,096 element states (a thousand tiles of a few pictures each), forget the ones not
+    /// used for 300 frames. Clearing them all would restart every visible picture's fade.
+    fn sweep_states(&mut self) {
+        if self.states.len() > 4096 {
+            let now = self.frame_nr;
+            self.states.retain(|_, st| now.saturating_sub(st.used) < 300);
+        }
     }
 
     /// Element box. A zero size component is "auto": from the aspect ratio of `natural`

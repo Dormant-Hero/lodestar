@@ -98,6 +98,8 @@ pub(crate) struct Harness {
     pub fonts: FontRegistry,
     pub r: Renderer,
     pub part: DeskPart,
+    /// The item a repeated part is drawn for.
+    pub item: Option<u64>,
     pub game: Game,
     /// The time of the next frame, seconds.
     pub time: f64,
@@ -142,6 +144,7 @@ impl Harness {
             fonts: FontRegistry::new(),
             r: Renderer::new(),
             part: DeskPart::Page,
+            item: None,
             game,
             time: 0.0,
             last_output: Output::default(),
@@ -183,7 +186,7 @@ impl Harness {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk, ..Default::default() },
+            extra: SceneExtra { desk: desk.map(|part| DeskScene { part, item: self.item }), ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut said = Output::default();
@@ -192,6 +195,44 @@ impl Harness {
             said = r.draw(ui, screen, theme, prepared, fonts, images, &scene);
         });
         self.last_output = said;
+        out.textures_delta.clear();
+        out
+    }
+
+    /// Draw the part once per game in one frame, as tiles of `tile` size side by side (the
+    /// item being each game's id).
+    pub fn draw_items(&mut self, tile: Vec2, games: &[Game]) -> egui::FullOutput {
+        let part = self.part;
+        let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).unwrap();
+        let input = egui::RawInput {
+            time: Some(self.time),
+            predicted_dt: 1.0 / 60.0,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+            ..Default::default()
+        };
+        self.time += 1.0 / 60.0;
+        self.images.begin_frame();
+        self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            for (i, g) in games.iter().enumerate() {
+                let scene = Scene {
+                    kind: ViewKind::Games,
+                    game: Some(g),
+                    collection: None,
+                    items: Items::Games { games: &[], indices: &[] },
+                    selected: 0,
+                    list_id: 1,
+                    hints: &[],
+                    prompts: Default::default(),
+                    opacity: 1.0,
+                    interactive: false,
+                    extra: SceneExtra { desk: Some(DeskScene { part, item: Some(g.id as u64) }), ..Default::default() },
+                };
+                let at = pos2((i % 10) as f32 * tile.x, (i / 10 % 10) as f32 * tile.y);
+                r.draw(ui, Rect::from_min_size(at, tile), theme, &prepared, fonts, images, &scene);
+            }
+        });
         out.textures_delta.clear();
         out
     }
@@ -1247,7 +1288,7 @@ fn big_page_timings() {
         prompts: Default::default(),
         opacity: 1.0,
         interactive: false,
-        extra: SceneExtra { desk: Some(DeskPart::Page), ..Default::default() },
+        extra: SceneExtra { desk: Some(DeskScene { part: DeskPart::Page, item: None }), ..Default::default() },
     };
     let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
     let mut key = std::time::Duration::ZERO;
@@ -1314,7 +1355,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: Some(desk), ..Default::default() },
+            extra: SceneExtra { desk: Some(DeskScene { part: desk, item: None }), ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
         let mut out = h.ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
@@ -1332,3 +1373,5 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
     assert!(first_mesh[0].is_some());
     assert_eq!(first_mesh[0], first_mesh[1], "the page's mesh was kept, not made again");
 }
+
+mod tiles;

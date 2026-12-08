@@ -88,14 +88,22 @@ pub struct SceneExtra<'a> {
     /// Name of the open rail section, for `{section.name}`.
     pub section: Option<&'a str>,
     /// Drawing a part of the desktop window, not the controller screen `Scene::kind`.
-    pub desk: Option<DeskPart>,
+    pub desk: Option<DeskScene>,
+}
+
+/// A desktop part being drawn, and for a tile, a list row or a group header, the item it is
+/// drawn for (a stable key, such as the game's id): each item's pictures fade on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeskScene {
+    pub part: DeskPart,
+    pub item: Option<u64>,
 }
 
 impl Scene<'_> {
     /// Which view is drawn.
     pub fn view_ref(&self) -> ViewRef {
         match self.extra.desk {
-            Some(part) => ViewRef::Desktop(part),
+            Some(desk) => ViewRef::Desktop(desk.part),
             None => ViewRef::Controller(self.kind),
         }
     }

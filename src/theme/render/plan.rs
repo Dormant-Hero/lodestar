@@ -52,8 +52,10 @@ impl Renderer {
         close(steps, start, pieces.len());
     }
 
-    /// Paint `pieces` (a `Step::Paint` range, whose boxes show) with the part's corner at `at`.
-    pub(super) fn paint_range(&mut self, f: &mut Frame, pieces: &mut [Piece], at: Vec2) {
+    /// Paint `pieces` (a `Step::Paint` range, whose boxes show) with the part's corner at `at`,
+    /// for `item` when a repeated part is drawn for one: its leaves keep their state under the
+    /// item, so a fade on one tile never restarts another's.
+    pub(super) fn paint_range(&mut self, f: &mut Frame, pieces: &mut [Piece], at: Vec2, item: Option<u64>) {
         let base = f.painter.clone();
         for p in pieces {
             let mut painter = match p.clip {
@@ -69,7 +71,8 @@ impl Renderer {
                         el.common_mut().pos = pos;
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
-                        self.draw_element(f, *key, el, false);
+                        let key = item.map_or(*key, |id| child_key(*key, id as usize));
+                        self.draw_element(f, key, el, false);
                         f.screen = screen;
                     }
                 }

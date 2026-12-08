@@ -73,7 +73,8 @@ fn part_key(part: DeskPart) -> usize {
 
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
-    pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
+    pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
+        let part = desk.part;
         #[cfg(test)]
         tests::drawn_with(self.opts);
         let size = rect.size();
@@ -87,7 +88,7 @@ impl Renderer {
         self.plan(f, &pieces, at, &mut steps);
         for step in &steps {
             match step {
-                Step::Paint(range) => self.paint_range(f, &mut pieces[range.clone()], at),
+                Step::Paint(range) => self.paint_range(f, &mut pieces[range.clone()], at, desk.item),
                 Step::Slot { piece, rect, clip } => {
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
