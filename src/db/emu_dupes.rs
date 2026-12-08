@@ -25,11 +25,18 @@ pub(super) fn fold(conn: &Connection, games: &[&ScannedGame], ok: &HashSet<Sourc
     if !ok.contains(&Source::Emulator) {
         return Ok(0);
     }
-    let reported: HashSet<&str> =
-        games.iter().filter(|g| g.source == Source::Emulator).map(|g| g.source_id.as_str()).collect();
+    let emulated = || games.iter().filter(|g| g.source == Source::Emulator);
+    let reported: HashSet<&str> = emulated().map(|g| g.source_id.as_str()).collect();
+    // Rows a scanned game takes over (a disc of its set, a cue's bin) go to that game, not to
+    // another game whose file has the same name and size.
+    let absorbed: HashSet<&str> = emulated()
+        .flat_map(|g| &g.absorbs)
+        .filter(|(src, _)| *src == Source::Emulator)
+        .map(|(_, sid)| sid.as_str())
+        .collect();
     // Scanned games by identity (None when two of them share it: ambiguous, left alone).
     let mut by_key: HashMap<Key, Option<&str>> = HashMap::new();
-    for g in games.iter().filter(|g| g.source == Source::Emulator) {
+    for g in emulated() {
         let Some(k) = g.emu.as_ref().and_then(|e| key_of(e, g.size_bytes.map(|v| v.min(i64::MAX as u64) as i64)))
         else {
             continue;
@@ -42,7 +49,7 @@ pub(super) fn fold(conn: &Connection, games: &[&ScannedGame], ok: &HashSet<Sourc
     };
     let mut folded = 0;
     for (id, sid, emu, size) in rows {
-        if reported.contains(sid.as_str()) {
+        if reported.contains(sid.as_str()) || absorbed.contains(sid.as_str()) {
             continue;
         }
         let Some(e) = emu.and_then(|j| serde_json::from_str::<EmuRef>(&j).ok()) else { continue };
