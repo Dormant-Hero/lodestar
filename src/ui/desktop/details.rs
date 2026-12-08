@@ -617,11 +617,10 @@ impl DesktopUi {
             PlayState::NotInstalled => paint_icon(p, ir, Icon::Close, fg),
         }
         p.galley(pos2(ir.right() + 12.0, main_rect.center().y - gal.size().y / 2.0), gal, fg);
+        if state == PlayState::Play {
+            super::emulation_ui::choose::note_button(ui.ctx(), g.id, main_rect.left_bottom() + vec2(0.0, 4.0));
+        }
         if resp.clicked() {
-            // "Choose what to play" opens under the button.
-            if state == PlayState::Play {
-                super::emulation_ui::choose::set_anchor(ui.ctx(), main_rect.left_bottom() + vec2(0.0, 4.0));
-            }
             self.push(match state {
                 PlayState::Running | PlayState::Starting => Action::Stop(g.id),
                 // Open in Steam / the Epic launcher is Install too: `install_game` opens it.

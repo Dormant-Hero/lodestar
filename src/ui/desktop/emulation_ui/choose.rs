@@ -25,24 +25,30 @@ fn state_id() -> egui::Id {
     egui::Id::unique("ls_play_chooser")
 }
 
-fn anchor_id() -> egui::Id {
-    egui::Id::unique("ls_play_anchor")
+fn button_id() -> egui::Id {
+    egui::Id::unique("ls_play_button")
 }
 
 fn always_id(id: GameId) -> egui::Id {
     egui::Id::NULL.with(("ls_play_choose_always", id))
 }
 
-/// The Play button was clicked: the list opens under it (`pos` = its bottom-left corner).
-pub(crate) fn set_anchor(ctx: &egui::Context, pos: Pos2) {
-    ctx.data_mut(|d| d.insert_temp(anchor_id(), pos));
+/// The game page shows `id`'s Play button this frame (`pos` = its bottom-left corner): the list
+/// opens under it, however Play was pressed (mouse, keyboard or pad).
+pub(crate) fn note_button(ctx: &egui::Context, id: GameId, pos: Pos2) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(button_id(), (id, pos, pass)));
 }
 
 /// Play for `id` from anywhere on the desktop: starts it, or opens the list when Play has to ask.
 pub(crate) fn play(ctx: &egui::Context, st: &mut AppState, id: GameId) {
-    let anchor = ctx.data_mut(|d| d.remove_temp::<Pos2>(anchor_id()));
+    let now = ctx.cumulative_pass_nr();
+    let button = ctx
+        .data(|d| d.get_temp::<(GameId, Pos2, u64)>(button_id()))
+        .filter(|(game, _, pass)| *game == id && pass + 1 >= now)
+        .map(|(_, pos, _)| pos);
     if let Some(entries) = st.play_or_choose(id) {
-        let pos = anchor.or_else(|| ctx.pointer_latest_pos()).unwrap_or_else(|| ctx.content_rect().center());
+        let pos = button.or_else(|| ctx.pointer_latest_pos()).unwrap_or_else(|| ctx.content_rect().center());
         let pass = ctx.cumulative_pass_nr();
         ctx.data_mut(|d| {
             d.remove::<bool>(always_id(id));
