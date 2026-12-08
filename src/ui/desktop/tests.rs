@@ -1737,20 +1737,32 @@ fn the_cover_viewers_hint_fits_beside_every_kind_of_art() {
     let ctx = st.ctx().clone();
     let mut ui = DesktopUi::new();
     ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
-    let mut shown = vec![];
-    for i in 0..3 {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, crate::main_window::DEFAULT)),
-            time: Some(i as f64 * 0.05),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
-        out.textures_delta.clear();
-        shown = texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>();
+    let mut time = 0.0;
+    // The default window at 100 %, a 1200 px window (or the default one at about 130 %), and a
+    // narrow one: each still says how to zoom, in as many words as fit.
+    for (width, hint) in [
+        (
+            crate::main_window::DEFAULT.x,
+            "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture",
+        ),
+        (1200.0, "Scroll, Ctrl + / - or double-click to zoom"),
+        (800.0, "Scroll or Ctrl + / - to zoom"),
+    ] {
+        let mut shown = vec![];
+        for _ in 0..3 {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shown = texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>();
+        }
+        assert!(shown.iter().any(|t| t == "Banner"), "the five chips: {shown:?}");
+        assert!(shown.iter().any(|t| t == hint), "{width} px: {shown:?}");
     }
-    assert!(shown.iter().any(|t| t == "Banner"), "the five chips: {shown:?}");
-    let hint = "Scroll, Ctrl + / - or double-click to zoom · drag sideways for the next picture";
-    assert!(shown.iter().any(|t| t == hint), "{shown:?}");
 }
 
 /// Settings → General's UI scale slider shows what the zoom keys set while Settings is open,
