@@ -110,8 +110,8 @@ struct Parser<'a> {
     at: usize,
     /// Groups open around the term being read.
     depth: usize,
-    /// The first term whose `!` doesn't turn its test around, and how to write what was meant.
-    text_bang: Option<Check>,
+    /// The terms whose `!` doesn't turn their test around, and how to write what was meant.
+    bangs: Vec<Check>,
 }
 
 /// What may be wrong with a condition, for the creator's Check page.
@@ -126,12 +126,12 @@ pub(crate) enum Check {
     BangList { term: String, word: &'static str, fix: String },
 }
 
-/// Reads `text` as a condition (without keeping it) and says what is wrong with it, if anything.
-pub(crate) fn check(text: &str) -> Option<Check> {
+/// Reads `text` as a condition (without keeping it) and says what is wrong with it.
+pub(crate) fn check(text: &str) -> Vec<Check> {
     let mut p = Parser::new(text);
     match p.any(false) {
-        Err(problem) => Some(Check::Unreadable(problem.reason())),
-        Ok(_) => p.text_bang,
+        Err(problem) => vec![Check::Unreadable(problem.reason())],
+        Ok(_) => p.bangs,
     }
 }
 
@@ -179,7 +179,7 @@ type Ends<'e> = &'e dyn Fn(&str, i32) -> bool;
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Parser<'a> {
-        Parser { text, at: 0, depth: 0, text_bang: None }
+        Parser { text, at: 0, depth: 0, bangs: vec![] }
     }
 
     fn rest(&self) -> &'a str {
@@ -228,14 +228,13 @@ impl<'a> Parser<'a> {
             return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
         }
         let (node, len) = simple(rest, in_group);
-        if self.text_bang.is_none()
-            && rest.starts_with('!')
+        if rest.starts_with('!')
             && let Some((fix, word)) = bang_fix(&rest[..len], in_group)
         {
             let term = rest[..len].trim().to_string();
             // Read as text, the whole term is turned around (`!` before text that is never
             // empty) unless an operator later on still makes it a comparison.
-            self.text_bang = Some(match (word, &node) {
+            self.bangs.push(match (word, &node) {
                 (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix },
                 _ => Check::TextBang { term, fix },
             });

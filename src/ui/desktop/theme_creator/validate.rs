@@ -719,23 +719,24 @@ fn check_with<'a>(
                     }
                 }
                 for (cond, never) in [(&c.visible_if, "shows"), (&c.hidden_if, "hides")] {
-                    use crate::theme::render::expr::{ConditionCheck, condition_problem};
-                    let Some(check) = cond.as_deref().and_then(condition_problem) else { continue };
-                    let text = match check {
-                        ConditionCheck::Unreadable(why) => format!(
-                            "{} ({vname}) has a condition Lodestar can't read, so it never {never}: {why}.",
-                            label(e)
-                        ),
-                        ConditionCheck::TextBang { term, fix } => format!(
-                            "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”.",
-                            label(e)
-                        ),
-                        ConditionCheck::BangList { term, word, fix } => format!(
-                            "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”.",
-                            label(e)
-                        ),
-                    };
-                    add(Level::Warning, text, at.clone());
+                    use crate::theme::render::expr::{ConditionCheck, condition_problems};
+                    for check in cond.as_deref().map(condition_problems).unwrap_or_default() {
+                        let text = match check {
+                            ConditionCheck::Unreadable(why) => format!(
+                                "{} ({vname}) has a condition Lodestar can't read, so it never {never}: {why}.",
+                                label(e)
+                            ),
+                            ConditionCheck::TextBang { term, fix } => format!(
+                                "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”.",
+                                label(e)
+                            ),
+                            ConditionCheck::BangList { term, word, fix } => format!(
+                                "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”.",
+                                label(e)
+                            ),
+                        };
+                        add(Level::Warning, text, at.clone());
+                    }
                 }
                 if let Some(d) = folder {
                     for f in files(e) {
@@ -1220,6 +1221,15 @@ mod condition_tests {
         assert_eq!(
             lines("visible_if", "{art.logo} && !{game.playcount} > 3"),
             line("!{game.playcount} > 3", "!({game.playcount} > 3)")
+        );
+        // Each such term has its own line.
+        assert_eq!(
+            lines("visible_if", "!{game.name} == Portal || !{game.year} == 2011"),
+            [
+                line("!{game.name} == Portal", "{game.name} != Portal"),
+                line("!{game.year} == 2011", "{game.year} != 2011")
+            ]
+            .concat()
         );
         // An operator after `contains` still makes a comparison.
         assert_eq!(

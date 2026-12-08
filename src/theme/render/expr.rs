@@ -74,6 +74,6 @@ pub(crate) fn store_clears() -> u64 {
 }
 
 /// What may be wrong with a condition, for the creator's Check page: read without keeping it.
-pub(crate) fn condition_problem(text: &str) -> Option<ConditionCheck> {
+pub(crate) fn condition_problems(text: &str) -> Vec<ConditionCheck> {
     cond::check(text)
 }
