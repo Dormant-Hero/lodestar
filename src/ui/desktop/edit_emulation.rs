@@ -185,18 +185,19 @@ pub(super) fn section(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, id: Optio
             ui.label(RichText::new("Looking for emulators…").size(12.5).color(pal.dim));
         }
     });
+    let mut pending = g.clone();
+    pending.edits.emulator = e.emulator.clone();
+    pending.edits.start_file = e.start_file.clone();
     // The game's own files can't be started (a Wii U folder Cemu can't open, a PS Vita archive
-    // Vita3K takes for an update): say why.
-    let unplayable =
-        crate::emulation::registry::unplayable_now(&g).or_else(|| crate::emulation::registry::archive_problem_now(&g));
+    // Vita3K takes for an update, only DLC found and no file chosen yet): say why.
+    let unplayable = crate::emulation::registry::unplayable_now(&pending)
+        .or_else(|| crate::emulation::registry::archive_problem_now(&g));
     if let Some(why) = &unplayable {
         field(ui, "", pal, |ui| {
             ui.add(egui::Label::new(RichText::new(why).size(12.0).color(pal.danger)).wrap());
         });
     }
     // The emulator picked (here or for the console) isn't allowed to run yet: say so, offer it.
-    let mut pending = g.clone();
-    pending.edits.emulator = e.emulator.clone();
     if unplayable.is_none()
         && let Some(b) = crate::emulation::registry::blocked_choice_now(&pending)
     {
@@ -440,7 +441,7 @@ fn scanned_files(
             && !matches!(size_of(&files[i]), Some(OnDisk::ListsMissing(..)))
     };
     let mut shown_discs: Vec<u32> = vec![];
-    let mut first = true;
+    let mut first = !main.is_empty();
     let mut row = |ui: &mut Ui, i: usize, start: &mut Option<String>| {
         let f = &files[i];
         let tag = match roles[i] {
@@ -512,9 +513,13 @@ fn scanned_files(
         .filter(|(n, _, _)| *n > 0)
         .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
         .collect();
-    field(ui, "", pal, |ui| {
-        ui.label(RichText::new(what.join(" and ")).size(12.0).color(pal.dim))
-            .on_hover_text("Play never starts these: the emulator uses them with the game");
+    let (lab, hover) = if main.is_empty() {
+        (label, "The game itself isn't here: Play starts one of these only once you choose it")
+    } else {
+        ("", "Play never starts these: the emulator uses them with the game")
+    };
+    field(ui, lab, pal, |ui| {
+        ui.label(RichText::new(what.join(" and ")).size(12.0).color(pal.dim)).on_hover_text(hover);
         if ui.small_button(if open { "Hide" } else { "Show" }).clicked() {
             ui.data_mut(|d| d.insert_temp(fold_id, !open));
         }
@@ -892,6 +897,11 @@ mod tests {
 
     /// How many "Start this file" buttons the ROM files list of `e` shows.
     fn start_offers(e: &crate::model::EmuRef, files: &[PathBuf], home: &std::path::Path) -> usize {
+        texts(e, files, home).iter().filter(|t| *t == "Start this file").count()
+    }
+
+    /// The texts the ROM files list of `e` shows.
+    fn texts(e: &crate::model::EmuRef, files: &[PathBuf], home: &std::path::Path) -> Vec<String> {
         let mut g = crate::ui::desktop::tests::fake_game(1, "Game", crate::model::Source::Emulator);
         g.emu = Some(e.clone());
         let ctx = egui::Context::default();
@@ -909,8 +919,11 @@ mod tests {
         out.textures_delta.clear();
         out.shapes
             .iter()
-            .filter(|c| matches!(&c.shape, egui::Shape::Text(text) if text.galley.text() == "Start this file"))
-            .count()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every file Play could start offers "Start this file", without the pointer on it (the
@@ -950,6 +963,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(start_offers(&e, &files, t.path()), 2);
+        // Many are folded into one row, which then carries the list's label.
+        let many: Vec<PathBuf> = (0..5).map(|n| t.path().join(format!("Game [DLC {n}].nsp"))).collect();
+        let folded =
+            crate::model::EmuRef { rom: many[0].clone(), files: many[1..].to_vec(), dlc: many.clone(), ..e.clone() };
+        let shown = texts(&folded, &many, t.path());
+        assert!(shown.contains(&"5 DLC".to_string()) && shown.contains(&"ROM files".to_string()), "{shown:?}");
         // With the game there, only the game is (no emulator here, so none is marked "Starts").
         let game = t.path().join("Game.xci");
         write_file(&game, b"game");
