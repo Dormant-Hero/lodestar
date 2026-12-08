@@ -560,7 +560,7 @@ impl<'a> Binder<'a> {
             match b[i] {
                 b'{' => depth += 1,
                 b'}' => depth -= 1,
-                _ if depth <= 0 => {
+                _ if depth <= 0 && t.is_char_boundary(i) => {
                     if let Some(op) = OPS.iter().find(|op| t[i..].starts_with(**op)) {
                         found = Some((i, op));
                         break;
@@ -1093,6 +1093,16 @@ mod tests {
         assert_eq!(b.resolve("broken {game.name", false), "broken {game.name");
         let empty = Binder::default();
         assert_eq!(empty.resolve("{game.name}", false), "");
+    }
+
+    #[test]
+    fn a_condition_with_accented_letters_or_symbols_is_read() {
+        let g = Game::blank("Pokémon Snap");
+        let b = Binder { game: Some(&g), ..Default::default() };
+        assert!(b.condition("Pokémon Snap == {game.name}"));
+        assert!(!b.condition("Pokémon Stadium == {game.name}"));
+        assert!(b.condition("{game.name} != Pokémon Stadium && ★"));
+        assert!(b.condition("é"), "plain text is true");
     }
 
     #[test]
