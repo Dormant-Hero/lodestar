@@ -1,7 +1,8 @@
-//! Theme text compiled once: templates (`"{game.name} ({game.year})"`) and conditions
-//! (`"{game.favorite} && {art.logo}"`) are read when they are first met and kept by their text,
+//! Theme text compiled once: templates (`"{game.name} ({game.year})"`), conditions
+//! (`"{game.favorite} && {art.logo}"`) and chips texts are read when they are first met and kept by their text,
 //! so drawing only looks them up and evaluates them.
 
+mod chips;
 mod cond;
 #[cfg(test)]
 mod draw_tests;
@@ -11,6 +12,7 @@ mod template;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use chips::Chips;
 pub(crate) use cond::Cond;
 use std::sync::Arc;
 pub(crate) use template::Template;
@@ -25,7 +27,7 @@ pub(super) fn condition(text: &str) -> Arc<Cond> {
     store::STORE.condition(text)
 }
 
-/// The parts of a `chips` text, split at each `|` outside bindings.
-pub(super) fn chip_texts(text: &str) -> impl Iterator<Item = &str> {
-    lex::chip_parts(text)
+/// The compiled form of a `chips` text.
+pub(super) fn chips(text: &str) -> Arc<Chips> {
+    store::STORE.chips(text)
 }

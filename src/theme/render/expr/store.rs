@@ -2,6 +2,7 @@
 //! each is compiled once; the creator prepares its preview again on every edit, so new texts
 //! keep arriving, and the store is cleared when it grows past its bound.
 
+use super::chips::Chips;
 use super::cond::Cond;
 use super::template::Template;
 use parking_lot::RwLock;
@@ -23,13 +24,14 @@ pub(super) struct Store {
 struct Maps {
     templates: HashMap<Box<str>, Arc<Template>>,
     conds: HashMap<Box<str>, Arc<Cond>>,
+    chips: HashMap<Box<str>, Arc<Chips>>,
     /// Bytes of text held as keys.
     bytes: usize,
 }
 
 impl Maps {
     fn len(&self) -> usize {
-        self.templates.len() + self.conds.len()
+        self.templates.len() + self.conds.len() + self.chips.len()
     }
 }
 
@@ -64,6 +66,18 @@ impl Kept for Cond {
     }
 }
 
+impl Kept for Chips {
+    fn compile(text: &str) -> Self {
+        Chips::compile(text)
+    }
+    fn map(maps: &Maps) -> &HashMap<Box<str>, Arc<Self>> {
+        &maps.chips
+    }
+    fn map_mut(maps: &mut Maps) -> &mut HashMap<Box<str>, Arc<Self>> {
+        &mut maps.chips
+    }
+}
+
 impl Store {
     pub(super) fn new(max_entries: usize, max_bytes: usize) -> Store {
         Store { max_entries, max_bytes, maps: RwLock::default(), clears: AtomicU64::new(0) }
@@ -74,6 +88,10 @@ impl Store {
     }
 
     pub(super) fn condition(&self, text: &str) -> Arc<Cond> {
+        self.get(text)
+    }
+
+    pub(super) fn chips(&self, text: &str) -> Arc<Chips> {
         self.get(text)
     }
 

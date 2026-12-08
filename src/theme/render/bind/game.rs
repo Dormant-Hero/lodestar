@@ -181,9 +181,11 @@ fn label_field(name: &str) -> Option<(Field, &str)> {
         "achievements" => |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{n} / {total}")),
         "achievementsunlocked" => |b, _, _, out| achievements(b, out, |n, _, out| write!(out, "{n}")),
         "achievementstotal" => |b, _, _, out| achievements(b, out, |_, total, out| write!(out, "{total}")),
-        "achievementspercent" => {
-            |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{}", n as f32 / total.max(1) as f32))
-        }
+        "achievementspercent" => |b, _, _, out| {
+            if let Some(done) = achievements_done(b) {
+                let _ = write!(out, "{done}");
+            }
+        },
         "achievementslabel" => {
             |b, _, _, out| achievements(b, out, |n, total, out| write!(out, "{n} of {total} achievements"))
         }
@@ -280,6 +282,12 @@ fn joined(items: Option<&[String]>, out: &mut String) {
         }
         out.push_str(x);
     }
+}
+
+/// How far along the game's achievements are (0..1).
+pub(super) fn achievements_done(b: &Binder) -> Option<f32> {
+    let (unlocked, total) = b.game.and_then(|g| achievements_of(g.id, b.page))?;
+    Some(unlocked.min(total) as f32 / total.max(1) as f32)
 }
 
 fn flag(b: bool, out: &mut String) {

@@ -18,27 +18,6 @@ pub(super) fn progress_room(px: f32) -> (f32, f32) {
     ((px * 0.15).max(2.0).round(), (px * 0.2).round())
 }
 
-impl ChipIcon {
-    /// The icon for a chip template part: game.controller* bindings get the gamepad, game.deck*
-    /// the Steam Deck mark (coloured by the rating).
-    pub(super) fn of(template: &str, game: Option<&Game>) -> Option<ChipIcon> {
-        if !template.contains('{') {
-            return None;
-        }
-        if template.contains("game.controller") {
-            Some(ChipIcon::Gamepad)
-        } else if template.contains("game.deck") {
-            game.and_then(|g| g.meta.deck).map(ChipIcon::Deck)
-        } else if template.contains("game.protondb") {
-            game.and_then(|g| g.meta.protondb.as_deref())
-                .and_then(crate::metadata::protondb::tier_rgb)
-                .map(ChipIcon::ProtonDb)
-        } else {
-            None
-        }
-    }
-}
-
 impl Renderer {
     /// First usable image among `tpl` + `fallbacks` for this binder.
     pub(super) fn pick_image(

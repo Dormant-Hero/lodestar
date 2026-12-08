@@ -209,6 +209,11 @@ impl<'a> Binder<'a> {
         true
     }
 
+    /// How far along the game's achievements are (0..1), as `{game.achievementspercent}` gives.
+    pub(super) fn achievements_done(&self) -> Option<f32> {
+        game::achievements_done(self)
+    }
+
     /// A `visible_if` / `hidden_if` condition (its rules: `expr/cond.rs`). One that can't be
     /// read is false.
     pub fn condition(&self, expr: &str) -> bool {

@@ -350,3 +350,41 @@ fn a_bar_is_text_in_text_fields_a_split_in_chips_and_or_doubled() {
     assert_eq!(chips("{game.name|upper} | x"), ["x"]);
     assert_eq!(chips("a {b | c"), ["a {b", "c"], "an unclosed brace is text, split as before");
 }
+
+#[test]
+fn chips_take_their_icon_from_the_part_and_its_look_from_the_game() {
+    use crate::model::{ControllerSupport, DeckRating};
+    use crate::theme::render::elements::ChipIcon;
+    let mut g = Game {
+        id: 912_345,
+        meta: crate::model::Metadata {
+            controller: Some(ControllerSupport::Full),
+            deck: Some(DeckRating::Playable),
+            protondb: Some("gold".into()),
+            ..Default::default()
+        },
+        ..Game::blank("Portal 2")
+    };
+    let text =
+        "{game.controllershort} | {game.deckshort} | {game.protondbshort} | {game.achievements} | game.controller";
+    let chips = |g: &Game, page: bool| {
+        crate::theme::render::stack::chip_parts(&Binder { game: Some(g), page, ..Default::default() }, text)
+    };
+    let gold = crate::metadata::protondb::tier_rgb("gold").map(ChipIcon::ProtonDb);
+    assert_eq!(
+        chips(&g, true),
+        [
+            ("Full support".to_string(), Some(ChipIcon::Gamepad)),
+            ("Playable".to_string(), Some(ChipIcon::Deck(DeckRating::Playable))),
+            ("Gold".to_string(), gold),
+            ("game.controller".to_string(), None),
+        ]
+    );
+    // Achievements: the page's own answer on a game's page; lists show only the library's count.
+    crate::theme::render::bind::set_achievements(g.id, Some((3, 12)));
+    assert_eq!(chips(&g, true)[3], ("3 / 12".to_string(), Some(ChipIcon::Progress(0.25))));
+    assert_eq!(chips(&g, false).len(), 4, "not in the library's counts: no chip");
+    crate::theme::render::bind::set_achievements(g.id, None);
+    g.meta.deck = None;
+    assert_eq!(chips(&g, true).len(), 3, "no rating: its chip is left out");
+}
