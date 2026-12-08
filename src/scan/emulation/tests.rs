@@ -1609,9 +1609,25 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
         h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
         write_file(&gc.join(&stem).join(format!("{stem}.iso")), &h);
     }
+    // Folders named only for the disc, in the game's folder.
+    for (title, folder, serial, discs) in
+        [("Final Fantasy IX (USA)", "CD", "SLUS_012.5", 4), ("Xenogears (USA)", "Disc ", "SLUS_006.6", 2)]
+    {
+        for d in 1..=discs {
+            let stem = format!("{title} (Disc {d})");
+            let dir = psx.join(title).join(format!("{folder}{d}"));
+            write_file(&dir.join(format!("{stem}.bin")), ps1_disc(&format!("{serial}{d}"), &stem));
+            write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+        }
+    }
     let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
     let games = scan_env(&c, &Env::default()).unwrap();
     let names = summary(&games);
+    for (title, files) in [("Final Fantasy IX", 7), ("Xenogears", 3)] {
+        let set: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with(title)).collect();
+        assert_eq!(set.len(), 1, "{names:?}");
+        assert_eq!(set[0].emu.as_ref().unwrap().files.len(), files, "{names:?}");
+    }
     let ff: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Final Fantasy VII")).collect();
     assert_eq!(ff.len(), 1, "{names:?}");
     let e = ff[0].emu.as_ref().unwrap();

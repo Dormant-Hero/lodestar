@@ -946,7 +946,7 @@ fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
         let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
         name(Some(p))
             .and_then(|n| names::disc(names::stem(&n)))
-            .or_else(|| name(p.parent()).and_then(|n| names::disc(&n)))
+            .or_else(|| name(p.parent()).and_then(|n| names::disc_folder(&n)))
     };
     let usable =
         |p: &&PathBuf| !["cue", "gdi", "m3u"].contains(&ext_of(p).as_str()) || !on_disk(p) || !tracks(p).is_empty();

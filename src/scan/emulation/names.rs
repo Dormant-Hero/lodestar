@@ -193,6 +193,12 @@ pub fn disc(name: &str) -> Option<u32> {
     None
 }
 
+/// Disc number of a folder holding one disc: named like a disc ("Game (Disc 2)") or only the
+/// disc ("Disc 2", "CD2").
+pub fn disc_folder(name: &str) -> Option<u32> {
+    disc(name).or_else(|| disc_tag(name.trim()))
+}
+
 fn disc_tag(tag: &str) -> Option<u32> {
     let lower = tag.to_ascii_lowercase();
     let rest = ["disc", "disk", "cd", "side"].iter().find_map(|kw| lower.strip_prefix(kw))?.trim_start();
@@ -548,6 +554,11 @@ mod tests {
         assert_eq!(disc("Game (Disc 1 of 3) (USA)"), Some(1));
         assert_eq!(disc("Game CD2"), Some(2));
         assert_eq!(disc("Persona 2 - Eternal Punishment (USA)"), None);
+        for (folder, n) in [("CD1", Some(1)), ("Disc 2", Some(2)), ("disk3", Some(3)), ("Game (Disc 2)", Some(2))] {
+            assert_eq!(disc_folder(folder), n, "{folder}");
+        }
+        assert_eq!(disc_folder("Discworld (USA)"), None);
+        assert_eq!(disc_folder("CDs"), None);
         assert_eq!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (USA) (Disc 3)"));
         assert_ne!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (Europe) (Disc 2)"));
         assert_eq!(switch_title_id("Pokemon Sword[0100abf008968000][US][v0]").as_deref(), Some("0100ABF008968000"));

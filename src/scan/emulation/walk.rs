@@ -356,8 +356,11 @@ impl<'a> Walker<'a> {
             }
             let before = self.out.len();
             self.walk_dir(&d, plat, depth + 1, console_dir);
-            // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the folder.
+            // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the
+            // folder, unless the folder is named only for a disc ("CD1").
+            let disc_only = names::disc(&n).is_none() && names::disc_folder(&n).is_some();
             if self.out.len() == before + 1
+                && !disc_only
                 && !self.out[before].folder_game
                 && self.out[before].rom.parent() == Some(d.as_path())
             {
@@ -927,7 +930,7 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
 fn set_dir(g: &Candidate) -> &Path {
     let dir = g.rom.parent().unwrap_or(Path::new("/"));
     match dir.parent() {
-        Some(up) if g.nested && !g.folder_game && names::disc(&file_name(dir)).is_some() => up,
+        Some(up) if g.nested && !g.folder_game && names::disc_folder(&file_name(dir)).is_some() => up,
         _ => dir,
     }
 }
