@@ -1487,6 +1487,25 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
 }
 
 #[test]
+fn a_switch_game_of_several_files_starts_its_own_title_id_else_its_largest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    let base = sw.join("Celeste [01002B30028F6000][v0].nsp");
+    let (big, small) = (sw.join("Celeste (Trimmed).xci"), sw.join("Celeste (Copy).xci"));
+    write_file(&base, nsp("01002B30028F6000"));
+    write_file(&big, vec![1u8; 8192]);
+    write_file(&small, [2u8; 16]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let mut g = preview_folder(&c, &folder(&sw)).unwrap().swap_remove(0);
+    let e = g.emu.as_mut().unwrap();
+    (e.rom, e.files) = (big.clone(), vec![base.clone()]);
+    assert_eq!(play_file(vec![ryujinx()], &g), base, "its own title id, though smaller");
+    let e = g.emu.as_mut().unwrap();
+    (e.rom, e.files) = (small, vec![big.clone()]);
+    assert_eq!(play_file(vec![ryujinx()], &g), big, "else the largest file");
+}
+
+#[test]
 fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
     let tmp = tempfile::tempdir().unwrap();
     let sw = tmp.path().join("switch");
