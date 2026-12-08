@@ -5,6 +5,7 @@
 use super::chips::Chips;
 use super::cond::Cond;
 use super::template::Template;
+use super::walk::Use;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +19,26 @@ pub(super) struct Store {
     max_bytes: usize,
     maps: RwLock<Maps>,
     clears: AtomicU64,
+    /// Texts compiled while drawing rather than when their view was prepared (tests only).
+    /// Taken for the whole of each lookup, so lookups and prepares never interleave.
+    #[cfg(test)]
+    drawn: parking_lot::Mutex<std::collections::HashSet<String>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DRAW_TIME_COMPILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Texts this thread found at draw time that no prepare had compiled (tests only).
+#[cfg(test)]
+pub(super) fn draw_time_compiles() -> u64 {
+    DRAW_TIME_COMPILES.get()
+}
+
+#[cfg(test)]
+fn mark_key<T>(text: &str) -> String {
+    format!("{}\u{0}{text}", std::any::type_name::<T>())
 }
 
 #[derive(Default)]
@@ -80,7 +101,14 @@ impl Kept for Chips {
 
 impl Store {
     pub(super) fn new(max_entries: usize, max_bytes: usize) -> Store {
-        Store { max_entries, max_bytes, maps: RwLock::default(), clears: AtomicU64::new(0) }
+        Store {
+            max_entries,
+            max_bytes,
+            maps: RwLock::default(),
+            clears: AtomicU64::new(0),
+            #[cfg(test)]
+            drawn: Default::default(),
+        }
     }
 
     pub(super) fn template(&self, text: &str) -> Arc<Template> {
@@ -95,13 +123,45 @@ impl Store {
         self.get(text)
     }
 
-    /// The compiled form of `text`, compiled now if the store doesn't hold it. The lock is never
-    /// held while compiling or while the caller uses the result.
+    /// The compiled form of `text` for drawing, compiled now if no prepare compiled it. The
+    /// lock is never held while compiling or while the caller uses the result.
     fn get<T: Kept>(&self, text: &str) -> Arc<T> {
+        #[cfg(test)]
+        let mut drawn = self.drawn.lock();
         if let Some(v) = T::map(&self.maps.read()).get(text) {
+            #[cfg(test)]
+            if drawn.contains(&mark_key::<T>(text)) {
+                DRAW_TIME_COMPILES.set(DRAW_TIME_COMPILES.get() + 1);
+            }
             return v.clone();
         }
-        self.insert(text, Arc::new(T::compile(text)))
+        let v = self.insert(text, Arc::new(T::compile(text)));
+        #[cfg(test)]
+        {
+            drawn.insert(mark_key::<T>(text));
+            DRAW_TIME_COMPILES.set(DRAW_TIME_COMPILES.get() + 1);
+        }
+        v
+    }
+
+    /// Compile `text` ahead of drawing, if the store doesn't hold it yet.
+    fn prepare<T: Kept>(&self, text: &str) {
+        #[cfg(test)]
+        let mut drawn = self.drawn.lock();
+        #[cfg(test)]
+        drawn.remove(&mark_key::<T>(text));
+        if !T::map(&self.maps.read()).contains_key(text) {
+            self.insert(text, Arc::new(T::compile(text)));
+        }
+    }
+
+    /// Compile one of a view's texts ahead of drawing.
+    pub(super) fn prepare_text(&self, text: &str, how: Use) {
+        match how {
+            Use::Template => self.prepare::<Template>(text),
+            Use::Chips => self.prepare::<Chips>(text),
+            Use::Condition => self.prepare::<Cond>(text),
+        }
     }
 
     /// Keep `value` for `text`, unless another thread kept one first: that one is returned and
@@ -121,7 +181,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    fn clears(&self) -> u64 {
+    pub(super) fn clears(&self) -> u64 {
         self.clears.load(Ordering::Relaxed)
     }
 

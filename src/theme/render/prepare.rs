@@ -5,6 +5,7 @@ use super::*;
 
 impl Prepared {
     pub fn from_view(view: View, display_name: Option<String>) -> Prepared {
+        super::expr::prepare_view(&view);
         let mut order: Vec<usize> = (0..view.elements.len()).collect();
         order.sort_by(|&a, &b| {
             view.elements[a].common().z.partial_cmp(&view.elements[b].common().z).unwrap_or(std::cmp::Ordering::Equal)
