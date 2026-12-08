@@ -1,6 +1,7 @@
 //! Settings → General: start-up, updates, scripts around games, what happens while playing, store clients.
 
 use super::*;
+use crate::ui::desktop::zoom::{SCALE_MAX, SCALE_MIN};
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let mut ch = false;
@@ -59,7 +60,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         if !d.scale_drag {
             d.ui_scale = c.ui_scale;
         }
-        use crate::ui::desktop::zoom::{SCALE_MAX, SCALE_MIN};
         let r = ui
             .add(egui::Slider::new(&mut d.ui_scale, SCALE_MIN..=SCALE_MAX).step_by(0.05).fixed_decimals(2).suffix("×"));
         d.scale_drag = r.dragged();
