@@ -193,3 +193,6 @@ fn shadow_lengths(s: Option<&mut Shadow>, k: f32) {
     };
     blur.iter_mut().chain(spread.iter_mut()).chain(offset.iter_mut().flatten()).for_each(len);
 }
+
+#[cfg(test)]
+mod tests;
