@@ -1486,6 +1486,23 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
     assert_eq!(first_game_in(&report, "nintendo_switch").unwrap().rom, report.join("Super Smash Bros. Ultimate.xci"));
 }
 
+#[test]
+fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Pokemon Sword [DLC Included].xci"), [1u8; 0x200]);
+    let psx = tmp.path().join("psx");
+    let tales = "Tales of Destiny II (Japan) (En) (Patch Applied)";
+    write_file(&psx.join(format!("{tales}.bin")), ps1_disc("SLPS_014.00", tales));
+    write_file(&psx.join(format!("{tales}.cue")), cue_text(&[&format!("{tales}.bin")]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    for (dir, rom) in [(&sw, "Pokemon Sword [DLC Included].xci"), (&psx, &format!("{tales}.cue"))] {
+        let games = preview_folder(&c, &folder(dir)).unwrap();
+        assert_eq!(games.len(), 1, "{rom}");
+        assert_eq!(games[0].emu.as_ref().unwrap().rom, dir.join(rom));
+    }
+}
+
 /// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.
 fn ps1_disc(serial_file: &str, tag: &str) -> Vec<u8> {
     let mut bin = raw_bin(&iso(&[("SYSTEM.CNF", format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n").as_bytes())]));

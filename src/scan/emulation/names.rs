@@ -442,11 +442,18 @@ pub fn switch_title_id(name: &str) -> Option<String> {
 }
 
 /// An update / DLC by its name: `(Update)`, `[UPD]`, `(Patch)`, `[Update v1.2]` / `(DLC)`,
-/// `[DLC]`, `[DLC Challenger Pack 2]`.
+/// `[DLC]`, `[DLC Challenger Pack 2]`. A game that has them in it is not one: `[DLC Included]`,
+/// `(Patch Applied)`, `(DLC Unlocked)`, `[Update Merged]`.
 pub fn addon_tag(name: &str) -> Option<super::Role> {
+    const IN_THE_GAME: &[&str] =
+        &["included", "include", "includes", "incl", "applied", "unlocked", "merged", "integrated", "installed"];
     for t in split_tags(name).1 {
         let l = t.to_ascii_lowercase();
-        let word = l.split_whitespace().next().unwrap_or("");
+        let mut words = l.split(|c: char| !c.is_alphanumeric() && c != '-');
+        let word = words.next().unwrap_or("");
+        if words.any(|w| IN_THE_GAME.contains(&w)) {
+            continue;
+        }
         if ["update", "upd", "patch"].contains(&word) {
             return Some(super::Role::Update);
         }
@@ -570,6 +577,15 @@ mod tests {
         assert_eq!(addon_tag("Smash [DLC Challenger Pack 2] [01006A800016F003]"), Some(super::super::Role::Dlc));
         assert_eq!(addon_tag("Game [Update v1.0.2]"), Some(super::super::Role::Update));
         assert_eq!(addon_tag("Update Hero (USA)"), None);
+        for game in [
+            "Pokemon Sword [DLC Included]",
+            "Tales of Destiny II (Japan) (En) (Patch Applied)",
+            "Game (DLC Unlocked)",
+            "Game [Update Merged] [v131072]",
+            "Game (USA) (Update + DLC included)",
+        ] {
+            assert_eq!(addon_tag(game), None, "{game}");
+        }
         assert!(status_penalty("Game (USA) (Beta)") >= 20);
         assert_eq!(status_penalty("Game (USA)"), 0);
         assert!(region_rank("A (USA)") < region_rank("A (Japan)"));
