@@ -34,13 +34,15 @@ struct Look {
     shadow: Option<Shadow>,
 }
 
-/// What a node of a part's layout tree stands for: its element (None for the part itself), the
-/// state key its fade and text scroll are kept under, and its place among its box's children
-/// in the file (which paints first among equals, whatever order the layout takes them in).
+/// What a node of a part's layout tree stands for: its element (None for the part itself and
+/// a scroll box's content), the state key its fade and text scroll are kept under, its place
+/// among its box's children in the file (which paints first among equals, whatever order the
+/// layout takes them in), and the box keys its children are laid out by.
 struct Info<'v> {
     el: Option<&'v Element>,
     key: usize,
     index: usize,
+    lays_out: Option<&'v BoxKeys>,
 }
 
 type BoxNode<'v> = Node<Info<'v>>;
@@ -74,7 +76,7 @@ impl Renderer {
 
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
         let key = part_key(part);
-        let mut root = Node::new(Info { el: None, key, index: 0 });
+        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None });
         let mut b = Build { part, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
@@ -111,7 +113,7 @@ impl Renderer {
 
     fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
         let part = b.part;
-        let mut n = Node::new(Info { el: Some(el), key, index });
+        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None });
         let c = el.common();
         // Item data never changes a repeated part's layout: there only `visible = false` takes
         // an element out, and its conditions are checked when it is painted.
@@ -125,11 +127,24 @@ impl Renderer {
         let sizes = Sizes { binder: &binder, palette: &theme.file.palette };
         place_keys(&mut n, c, &sizes);
         match el {
-            Element::Box { keys, common, children } | Element::Scroll { keys, common, children } => {
+            Element::Box { keys, common, children } => {
                 n.padding = sides(common.padding.as_ref());
                 n.border = sides(keys.border_width.as_ref());
+                n.data.lays_out = Some(keys);
                 n.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut n, keys, &sizes);
+            }
+            Element::Scroll { keys, common, children } => {
+                n.padding = sides(common.padding.as_ref());
+                n.border = sides(keys.border_width.as_ref());
+                // Its content is laid out as a box's children are, measured at its full length
+                // along `direction`, and shown from its start (scrolling it is still to come).
+                let mut content = Node::new(Info { el: None, key, index: 0, lays_out: Some(keys) });
+                content.children = self.box_children(f, b, keys, children, key);
+                lay_out_as(&mut content, keys, &sizes);
+                let horizontal = keys.direction == Some(Direction::Horizontal);
+                n.panel = Panel::Scroll { horizontal, vertical: !horizontal };
+                n.children = vec![content];
             }
             _ => self.leaf(f, &mut n, el, repeated),
         }
@@ -361,7 +376,9 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
                 alpha,
                 what: What::Box { common: Box::new(common.clone()), look, end: 0 },
             });
-            let inner = if keys.clip { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
+            // A scroll box always cuts its content to its rect.
+            let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
+            let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
             children(inner, alpha, out);
             let end = out.len();
             if let What::Box { end: e, .. } = &mut out[at].what {
@@ -380,7 +397,7 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
 
 /// The grid tracks of `n` that name a share: (axis, 0 for columns, the share's name, the track).
 fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<(usize, &'v str, usize)> {
-    let Some(Element::Box { keys, .. } | Element::Scroll { keys, .. }) = n.data.el else {
+    let Some(keys) = n.data.lays_out else {
         return vec![];
     };
     if keys.layout != BoxLayout::Grid {

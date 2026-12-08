@@ -1154,3 +1154,28 @@ fn in_a_tile_repeat_and_order_follow_no_data() {
     assert_eq!((count_of("k"), rect_of("list").height()), (0, 40.0), "no copies, its own rect kept");
     assert!(rect_of("a").min.y < rect_of("b").min.y, "file order");
 }
+
+#[test]
+fn a_scroll_box_lays_its_content_out_at_full_length_and_cuts_it_to_its_rect() {
+    let rows: String = (0..20).map(|i| child(&format!("row{i}"), "height = 30\ncolor = \"#ff0000\"")).collect();
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"dock\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"side\"\ndock = \"right\"\nwidth = 50\n\
+         color = \"#00ff00\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"scroll\"\nid = \"list\"\ngap = 2\n{}",
+        rows.replace("elements.children]]", "elements.children.children]]")
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(300.0, 200.0));
+    assert_eq!(rect_of("list"), r(0.0, 0.0, 250.0, 200.0));
+    assert_eq!(rect_of("row19"), r(0.0, 19.0 * 32.0, 250.0, 30.0), "laid out at its full length");
+    assert_eq!(rect_of("side"), r(250.0, 0.0, 50.0, 200.0), "its neighbour is unaffected");
+    let clips: Vec<Rect> = out
+        .shapes
+        .iter()
+        .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == Color32::RED))
+        .map(|s| s.clip_rect)
+        .collect();
+    assert_eq!(clips.len(), 20);
+    assert!(clips.iter().all(|c| *c == r(0.0, 0.0, 250.0, 200.0)), "cut to the scroll box");
+}
