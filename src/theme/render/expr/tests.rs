@@ -154,3 +154,151 @@ fn lists_give_an_item_by_index_and_their_first_in_a_path() {
     let b = Binder::default().with_game(Some(&none));
     assert_eq!(b.resolve("{game.genres}{game.genres[0]}", false), "");
 }
+
+fn genre_game() -> Game {
+    Game {
+        meta: crate::model::Metadata { genres: vec!["Puzzle".into(), "FPS".into()], ..Default::default() },
+        tags: vec!["RPG".into()],
+        play_count: 2,
+        favorite: true,
+        source: crate::model::Source::Steam,
+        ..Game::blank("Baldur's Gate")
+    }
+}
+
+fn holds_for(g: &Game, text: &str) -> bool {
+    Binder::default().with_game(Some(g)).condition(text)
+}
+
+#[test]
+fn brackets_group_and_turn_around() {
+    let g = genre_game();
+    let cases = [
+        ("({game.favorite} || {art.logo}) && {art.logo}", false),
+        ("{game.favorite} || {art.logo} && {art.logo}", true),
+        ("({art.logo})", false),
+        ("!({art.logo} || {game.installed})", false),
+        ("! ({art.logo} && {game.installed})", true),
+        ("!(({game.favorite}))", false),
+        ("(({game.playcount} > 1) && ({game.name} == \"Baldur's Gate\"))", true),
+        ("()", false),
+        ("!()", true),
+        // Outside a group `)` is text.
+        ("{game.name} == Gate)", false),
+        ("{art.logo})", true),
+    ];
+    for (text, want) in cases {
+        assert_eq!(holds_for(&g, text), want, "{text:?}");
+    }
+}
+
+#[test]
+fn lists_are_tested_with_contains_and_in() {
+    let g = genre_game();
+    let cases = [
+        // A list holds an item equal to the side (as `==` compares: ignoring case).
+        ("{game.genres} contains Puzzle", true),
+        ("{game.genres} contains puzzle", true),
+        ("{game.genres} contains Puz", false),
+        ("{game.genre} contains FPS", true),
+        ("{game.tags} contains 'RPG'", true),
+        ("{game.tags} contains RPG && {game.favorite}", true),
+        // Text holds the side somewhere, ignoring case.
+        ("{game.name} contains GATE", true),
+        ("{game.name} contains Portal", false),
+        ("{game.genres[1]} contains p", true),
+        // `in` compares the value with each item as `==` does: text, numbers, truth values.
+        ("{game.sourcekey} in [steam, gog]", true),
+        ("{game.sourcekey} in [gog, 'epic']", false),
+        ("{game.playcount} in [1, 2.0]", true),
+        ("{game.favorite} in [true]", true),
+        ("{art.logo} in [false]", true),
+        ("{game.sourcekey} in [' steam ', x]", true),
+        ("{game.name} in [\"Baldur's Gate\"]", true),
+        // Otherwise the term reads as text, as it always did: these are non-empty, so they hold.
+        ("{game.genres} CONTAINS Nothing", true),
+        ("{game.genres} containsx Nothing", true),
+        ("{game.genres}contains Nothing", true),
+        ("!{game.genres} contains Puzzle", false),
+        ("{game.sourcekey} in gog", true),
+        ("{game.sourcekey} in []", true),
+        ("{game.sourcekey} in [gog] x", true),
+        ("{game.sourcekey} in [gog", true),
+        ("{game.genres} contains", true),
+        ("x{game.genres} contains Nothing", true),
+        ("{game.genres||x} contains Nothing", true),
+    ];
+    for (text, want) in cases {
+        assert_eq!(holds_for(&g, text), want, "{text:?}");
+    }
+}
+
+#[test]
+fn quoted_text_may_hold_operators_and_apostrophes_stay_text() {
+    let mut g = genre_game();
+    let cases = [
+        ("{game.name} == Baldur's Gate", true),
+        ("'Baldur's Gate' == {game.name}", true),
+        ("{game.name} != Tom Clancy's", true),
+        ("{game.name} == '{game.name}'", true),
+        ("{game.sourcekey} in ['a, b', steam]", true),
+    ];
+    for (text, want) in cases {
+        assert_eq!(holds_for(&g, text), want, "{text:?}");
+    }
+    g.name = "a||b".into();
+    assert!(holds_for(&g, "{game.name} == \"a||b\""));
+    assert!(holds_for(&g, "({game.name} == 'a||b')"));
+    g.name = "x)".into();
+    assert!(holds_for(&g, "({game.name} == \"x)\")"));
+    g.name = "1 == 2".into();
+    assert!(holds_for(&g, "{game.name} == '1 == 2'"));
+    assert!(holds_for(&g, "\"{game.name}\" == '1 == 2'"));
+    g.name = "a, b".into();
+    assert!(holds_for(&g, "{game.name} in ['a, b']"));
+    // A quote that doesn't close where the side ends is text, as before.
+    g.name = "\"x".into();
+    assert!(holds_for(&g, "{game.name} == \"x"));
+}
+
+#[test]
+fn a_bracket_problem_makes_the_condition_false() {
+    let g = genre_game();
+    let deep = |n: usize| format!("{}{{game.favorite}}{}", "(".repeat(n), ")".repeat(n));
+    let negated = |n: usize| format!("{}{{art.logo}}{}", "!(".repeat(n), ")".repeat(n));
+    assert!(holds_for(&g, &deep(32)));
+    assert!(!holds_for(&g, &deep(33)));
+    assert!(holds_for(&g, &negated(31)), "31 turns: not empty");
+    assert!(!holds_for(&g, &negated(33)));
+    for text in [
+        "({game.favorite}",
+        "(({game.favorite})",
+        "({game.favorite}) x",
+        "({game.favorite}) == true",
+        "!({game.favorite}",
+    ] {
+        assert!(!holds_for(&g, text), "{text:?}");
+    }
+}
+
+/// Brackets are counted as they are read and never deeper than the limit, so even a
+/// condition the model would refuse can't overflow a small stack.
+#[test]
+fn deep_brackets_never_overflow_the_stack() {
+    let result = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let g = genre_game();
+            let b = Binder::default().with_game(Some(&g));
+            let deep = format!("{}{{game.favorite}}{}", "(".repeat(5000), ")".repeat(5000));
+            let negated = format!("{}{{game.favorite}}{}", "!(".repeat(5000), ")".repeat(5000));
+            let problems =
+                (super::cond::Cond::compile(&deep).problem(), super::cond::Cond::compile(&negated).problem());
+            (b.condition(&deep), b.condition(&negated), problems)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let too_deep = Some(super::cond::Problem::TooDeep);
+    assert_eq!(result, (false, false, (too_deep, too_deep)));
+}

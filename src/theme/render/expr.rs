@@ -3,6 +3,8 @@
 //! so drawing only looks them up and evaluates them.
 
 mod cond;
+#[cfg(test)]
+mod draw_tests;
 mod lex;
 mod store;
 mod template;

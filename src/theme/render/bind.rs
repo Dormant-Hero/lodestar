@@ -209,12 +209,8 @@ impl<'a> Binder<'a> {
         true
     }
 
-    /// A `visible_if` / `hidden_if` condition. A binding is true when it resolves to something
-    /// non-empty ("{art.logo}", "{game.favorite}"); `!` negates one; `a == b`, `a != b` compare
-    /// (as numbers when both are numbers, else as trimmed text ignoring case; a side may be a
-    /// binding or a literal, quotes optional; against `true` / `false` as truth values), `<`,
-    /// `<=`, `>`, `>=` compare numbers (false when a side isn't one); `&&` and `||` combine
-    /// (`&&` first, no brackets).
+    /// A `visible_if` / `hidden_if` condition (its rules: `expr/cond.rs`). One that can't be
+    /// read is false.
     pub fn condition(&self, expr: &str) -> bool {
         expr::condition(expr).eval(self)
     }

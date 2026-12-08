@@ -100,6 +100,15 @@ impl Template {
         }
     }
 
+    /// Calls `f` with each item when the template is one binding of a list value (no index);
+    /// None otherwise.
+    pub(super) fn each_item(&self, b: &Binder, f: &mut dyn FnMut(&str)) -> Option<()> {
+        match &*self.parts {
+            [Part::Bind(x)] if x.index.is_none() => x.field.items(b, &x.arg, f),
+            _ => None,
+        }
+    }
+
     pub(crate) fn binds_hero(&self) -> bool {
         self.binds_hero
     }

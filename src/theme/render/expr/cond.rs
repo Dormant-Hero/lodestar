@@ -1,15 +1,50 @@
-//! Conditions (`visible_if`, `hidden_if`): terms joined by `&&` and `||`, `&&` binding tighter.
-//! A term is a comparison of two sides (`{game.playcount} > 3`) or one side that holds when it
-//! isn't empty (`{art.logo}`, `!{game.favorite}`). Sides are templates read in machine form.
+//! Conditions (`visible_if`, `hidden_if`): terms joined by `&&` and `||`, `&&` binding tighter,
+//! grouped in brackets (`(…)`, `!(…)` turns a group around). A term compares two sides
+//! (`{game.playcount} > 3`), tests a list (`{game.genres} contains RPG`, `{game.sourcekey} in
+//! [steam, gog]`), or is one side that holds when it isn't empty (`{art.logo}`, `!{game.favorite}`).
+//! Sides are templates read in machine form.
+//!
+//! Reading rules, which keep every condition written before brackets existed reading as it did:
+//! - `&&` and `||` split wherever they stand, inside braces too; only a quoted side protects them.
+//! - Operators, `contains`, `in`, `)`, `,` and `]` count only outside braces, with braces counted
+//!   as they come (an unclosed `{` hides everything after it).
+//! - A side is quoted when it starts with `"` or `'` and a later same quote is followed only by
+//!   spaces up to where the side ends; the quotes are dropped and bindings inside still resolve.
+//!   Any other quote is text (`Baldur's Gate`).
+//! - `contains` and `in` (lower case, whole words) are operators only right after a single
+//!   binding; `in` also needs a bracketed list. Otherwise the term reads as it did before.
+//! - `)` outside a group is text. A condition with a bracket problem can't be read: it is false.
 
 use super::template::Template;
 use crate::theme::render::bind::{Binder, Form};
 
-pub(crate) struct Cond(Node);
+/// Brackets nest at most this deep.
+pub(crate) const MAX_DEPTH: usize = 32;
+
+pub(crate) struct Cond(Result<Node, Problem>);
+
+/// Why a condition can't be read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Problem {
+    TooDeep,
+    Unclosed,
+    AfterBracket,
+}
+
+impl Problem {
+    fn reason(self) -> &'static str {
+        match self {
+            Problem::TooDeep => "brackets nest more than 32 deep",
+            Problem::Unclosed => "a bracket isn't closed",
+            Problem::AfterBracket => "something other than && or || follows a closing bracket",
+        }
+    }
+}
 
 enum Node {
     Any(Vec<Node>),
     All(Vec<Node>),
+    Not(Box<Node>),
     /// Holds when the side isn't empty; `not` turns it around.
     Bare {
         not: bool,
@@ -19,6 +54,15 @@ enum Node {
         left: Template,
         op: Op,
         right: Template,
+    },
+    /// An item of a list equals the right side; for a value that isn't a list, the text holds it.
+    Contains {
+        left: Template,
+        right: Template,
+    },
+    In {
+        left: Template,
+        items: Vec<Template>,
     },
 }
 
@@ -43,18 +87,33 @@ impl Op {
 
 impl Cond {
     pub(super) fn compile(text: &str) -> Cond {
-        Cond(Parser { text, at: 0 }.any())
+        let cond = Cond(Parser { text, at: 0, depth: 0 }.any(false));
+        if let Err(p) = cond.0 {
+            let shown: String = text.chars().take(80).collect();
+            log::warn!("a theme condition can't be read, so it is false ({}): {shown}", p.reason());
+        }
+        cond
+    }
+
+    #[cfg(test)]
+    pub(super) fn problem(&self) -> Option<Problem> {
+        self.0.as_ref().err().copied()
     }
 
     pub(crate) fn eval(&self, b: &Binder) -> bool {
-        self.0.eval(b)
+        self.0.as_ref().is_ok_and(|n| n.eval(b))
     }
 }
 
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    /// Groups open around the term being read.
+    depth: usize,
 }
+
+/// Where a side ends: what may follow it (after spaces), with the brace depth there.
+type Ends<'e> = &'e dyn Fn(&str, i32) -> bool;
 
 impl<'a> Parser<'a> {
     fn rest(&self) -> &'a str {
@@ -69,68 +128,251 @@ impl<'a> Parser<'a> {
         found
     }
 
-    fn any(&mut self) -> Node {
-        let mut terms = vec![self.all()];
-        while self.eat("||") {
-            terms.push(self.all());
-        }
-        if terms.len() == 1 { terms.remove(0) } else { Node::Any(terms) }
-    }
-
-    fn all(&mut self) -> Node {
-        let mut terms = vec![self.term()];
-        while self.eat("&&") {
-            terms.push(self.term());
-        }
-        if terms.len() == 1 { terms.remove(0) } else { Node::All(terms) }
-    }
-
-    /// One term: the text up to the next `&&` or `||` (wherever it stands, inside braces too).
-    /// Its first operator outside braces makes it a comparison; braces are counted as they
-    /// come, so an unclosed `{` hides every operator after it.
-    fn term(&mut self) -> Node {
+    fn skip_spaces(&mut self) {
         let rest = self.rest();
-        let mut end = rest.len();
-        let mut op = None;
-        let mut depth = 0i32;
-        for (i, c) in rest.char_indices() {
-            let here = &rest[i..];
-            if here.starts_with("&&") || here.starts_with("||") {
-                end = i;
-                break;
-            }
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ if depth <= 0 && op.is_none() => op = Op::at(here).map(|(op, len)| (i, op, len)),
-                _ => {}
-            }
+        self.at += rest.len() - rest.trim_start().len();
+    }
+
+    fn any(&mut self, in_group: bool) -> Result<Node, Problem> {
+        let mut terms = vec![self.all(in_group)?];
+        while self.eat("||") {
+            terms.push(self.all(in_group)?);
         }
-        self.at += end;
-        match op {
-            Some((i, op, len)) => Node::Compare { left: side(&rest[..i]), op, right: side(&rest[i + len..end]) },
-            None => {
-                let t = rest[..end].trim();
-                let (not, t) = match t.strip_prefix('!') {
-                    Some(t) => (true, t),
-                    None => (false, t),
-                };
-                let t = t.trim();
-                Node::Bare { not, side: Template::compile(unquote(t).unwrap_or(t)) }
-            }
+        Ok(if terms.len() == 1 { terms.remove(0) } else { Node::Any(terms) })
+    }
+
+    fn all(&mut self, in_group: bool) -> Result<Node, Problem> {
+        let mut terms = vec![self.term(in_group)?];
+        while self.eat("&&") {
+            terms.push(self.term(in_group)?);
+        }
+        Ok(if terms.len() == 1 { terms.remove(0) } else { Node::All(terms) })
+    }
+
+    fn term(&mut self, in_group: bool) -> Result<Node, Problem> {
+        self.skip_spaces();
+        let rest = self.rest();
+        if rest.starts_with('(') {
+            return self.group(1, in_group);
+        }
+        if let Some(after) = rest.strip_prefix('!')
+            && after.trim_start().starts_with('(')
+        {
+            let bang = rest.len() - after.trim_start().len();
+            return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
+        }
+        let (node, len) = simple(rest, in_group);
+        self.at += len;
+        Ok(node)
+    }
+
+    /// A group whose `(` ends `open` bytes from here.
+    fn group(&mut self, open: usize, in_group: bool) -> Result<Node, Problem> {
+        if self.depth == MAX_DEPTH {
+            return Err(Problem::TooDeep);
+        }
+        self.depth += 1;
+        self.at += open;
+        let inner = self.any(true)?;
+        if !self.eat(")") {
+            return Err(Problem::Unclosed);
+        }
+        self.depth -= 1;
+        self.skip_spaces();
+        let rest = self.rest();
+        if rest.is_empty() || rest.starts_with("&&") || rest.starts_with("||") || (in_group && rest.starts_with(')')) {
+            Ok(inner)
+        } else {
+            Err(Problem::AfterBracket)
         }
     }
 }
 
-/// A comparison's side: trimmed, one pair of outer quotes dropped.
-fn side(text: &str) -> Template {
-    let t = text.trim();
-    Template::compile(unquote(t).unwrap_or(t))
+/// The term `text` starts with (not a group), and how many bytes of `text` it takes.
+fn simple(text: &str, in_group: bool) -> (Node, usize) {
+    let term_end = |r: &str, depth: i32| {
+        r.is_empty() || r.starts_with("&&") || r.starts_with("||") || (in_group && depth <= 0 && r.starts_with(')'))
+    };
+    // A quoted side, then an operator or the end of the term.
+    if let Some((inner, len)) = quoted(text, 0, &|r, d| term_end(r, d) || (d <= 0 && Op::at(r).is_some())) {
+        let after = &text[len..];
+        let gap = after.len() - after.trim_start().len();
+        match Op::at(after.trim_start()) {
+            Some((op, op_len)) => {
+                let (right, end) = right_side(text, len + gap + op_len, in_group);
+                return (Node::Compare { left: Template::compile(inner), op, right }, end);
+            }
+            None => return (Node::Bare { not: false, side: Template::compile(inner) }, len + gap),
+        }
+    }
+    if let Some(after) = text.strip_prefix('!') {
+        let lead = after.len() - after.trim_start().len();
+        if let Some((inner, len)) = quoted(&after[lead..], 0, &term_end) {
+            let taken = 1 + lead + len;
+            let gap = text[taken..].len() - text[taken..].trim_start().len();
+            return (Node::Bare { not: true, side: Template::compile(inner) }, taken + gap);
+        }
+    }
+    if let Some(found) = list_test(text, in_group) {
+        return found;
+    }
+    // The first operator outside braces before the end of the term makes a comparison.
+    let mut depth = 0i32;
+    let mut end = text.len();
+    let mut op = None;
+    for (i, c) in text.char_indices() {
+        let here = &text[i..];
+        if here.starts_with("&&") || here.starts_with("||") || (in_group && depth <= 0 && c == ')') {
+            end = i;
+            break;
+        }
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth <= 0 && op.is_none() => op = Op::at(here).map(|(op, len)| (i, op, len)),
+            _ => {}
+        }
+    }
+    match op {
+        Some((i, op, len)) => {
+            let (right, end) = right_side(text, i + len, in_group);
+            (Node::Compare { left: side(&text[..i]), op, right }, end)
+        }
+        None => {
+            let t = text[..end].trim();
+            let (not, t) = match t.strip_prefix('!') {
+                Some(t) => (true, t),
+                None => (false, t),
+            };
+            (Node::Bare { not, side: Template::compile(t.trim()) }, end)
+        }
+    }
 }
 
-/// The text inside one pair of matching outer quotes (`"…"` or `'…'`).
-fn unquote(t: &str) -> Option<&str> {
-    t.strip_prefix('"').and_then(|x| x.strip_suffix('"')).or_else(|| t.strip_prefix('\'')?.strip_suffix('\''))
+/// A comparison's right side, from `start` in the term `text`, and where the term ends.
+fn right_side(text: &str, start: usize, in_group: bool) -> (Template, usize) {
+    let depth = brace_depth(&text[..start]);
+    let term_end = |r: &str, d: i32| {
+        r.is_empty() || r.starts_with("&&") || r.starts_with("||") || (in_group && d <= 0 && r.starts_with(')'))
+    };
+    let after = &text[start..];
+    let lead = after.len() - after.trim_start().len();
+    if let Some((inner, len)) = quoted(&after[lead..], depth, &term_end) {
+        let taken = start + lead + len;
+        let gap = text[taken..].len() - text[taken..].trim_start().len();
+        return (Template::compile(inner), taken + gap);
+    }
+    let mut d = depth;
+    let mut end = text.len();
+    for (i, c) in after.char_indices() {
+        if term_end(&after[i..], d) {
+            end = start + i;
+            break;
+        }
+        match c {
+            '{' => d += 1,
+            '}' => d -= 1,
+            _ => {}
+        }
+    }
+    (side(&text[start..end]), end)
+}
+
+/// `{x} contains y` or `{x} in [a, b]` at the start of `text`, and the bytes it takes; None
+/// when the term isn't one (it then reads as a comparison or a bare term).
+fn list_test(text: &str, in_group: bool) -> Option<(Node, usize)> {
+    let close = text.strip_prefix('{')?.find('}')? + 1;
+    // One binding, and `&&` / `||` end the term even inside braces.
+    let inner = &text[1..close];
+    if inner.contains('{') || inner.contains("&&") || inner.contains("||") {
+        return None;
+    }
+    let left = Template::compile(&text[..=close]);
+    let after = &text[close + 1..];
+    let word = after.trim_start();
+    if word.len() == after.len() {
+        return None;
+    }
+    // Where the text after `w` and its space starts.
+    let past =
+        |w: &str| word.strip_prefix(w).filter(|r| r.starts_with(char::is_whitespace)).map(|r| text.len() - r.len());
+    if let Some(start) = past("contains") {
+        let (right, end) = right_side(text, start, in_group);
+        return (!text[start..end].trim().is_empty()).then_some((Node::Contains { left, right }, end));
+    }
+    let list = text[past("in")?..].trim_start().strip_prefix('[')?;
+    let open = text.len() - list.len();
+    let mut at = open;
+    let mut depth = 0;
+    let mut items = vec![];
+    loop {
+        let (item, next) = list_item(text, at, &mut depth, in_group)?;
+        items.push(Template::compile(item));
+        at = next + 1;
+        if text[next..].starts_with(']') {
+            break;
+        }
+    }
+    if text[open..at - 1].trim().is_empty() {
+        return None;
+    }
+    let tail = &text[at..];
+    let r = tail.trim_start();
+    let ends = r.is_empty() || r.starts_with("&&") || r.starts_with("||") || (in_group && r.starts_with(')'));
+    ends.then(|| (Node::In { left, items }, text.len() - r.len()))
+}
+
+/// One item of an `in` list starting at `at`: its text and where the `,` or `]` after it is.
+/// None when the list ends first (the term then isn't a list test).
+fn list_item<'t>(text: &'t str, at: usize, depth: &mut i32, in_group: bool) -> Option<(&'t str, usize)> {
+    let item_end = |r: &str, d: i32| d <= 0 && (r.starts_with(',') || r.starts_with(']'));
+    let rest = &text[at..];
+    let lead = rest.len() - rest.trim_start().len();
+    if let Some((inner, len)) = quoted(&rest[lead..], *depth, &item_end) {
+        let tail = &rest[lead + len..];
+        return Some((inner, text.len() - tail.trim_start().len()));
+    }
+    for (i, c) in rest.char_indices() {
+        let here = &rest[i..];
+        if here.starts_with("&&") || here.starts_with("||") || (in_group && *depth <= 0 && c == ')') {
+            return None;
+        }
+        if item_end(here, *depth) {
+            return Some((rest[..i].trim(), at + i));
+        }
+        match c {
+            '{' => *depth += 1,
+            '}' => *depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A side quoted at the start of `text`: the text inside the quotes and the bytes up to and
+/// including the closing quote. The closing quote is the first later same quote after which
+/// `ends` holds (given the rest after spaces and the brace depth, counted from `depth`).
+fn quoted<'t>(text: &'t str, depth: i32, ends: Ends) -> Option<(&'t str, usize)> {
+    let q = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut d = depth;
+    for (i, c) in text.char_indices().skip(1) {
+        match c {
+            '{' => d += 1,
+            '}' => d -= 1,
+            _ if c == q && ends(text[i + 1..].trim_start(), d) => return Some((&text[1..i], i + 1)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn brace_depth(text: &str) -> i32 {
+    text.chars().map(|c| i32::from(c == '{') - i32::from(c == '}')).sum()
+}
+
+/// A comparison's side that isn't quoted (`quoted` reads those), trimmed.
+fn side(text: &str) -> Template {
+    Template::compile(text.trim())
 }
 
 impl Node {
@@ -138,8 +380,21 @@ impl Node {
         match self {
             Node::Any(terms) => terms.iter().any(|t| t.eval(b)),
             Node::All(terms) => terms.iter().all(|t| t.eval(b)),
+            Node::Not(n) => !n.eval(b),
             Node::Bare { not, side } => !value(side, b).is_empty() != *not,
             Node::Compare { left, op, right } => compare(&value(left, b), *op, &value(right, b)),
+            Node::Contains { left, right } => {
+                let r = value(right, b);
+                let mut found = false;
+                match left.each_item(b, &mut |x| found |= compare(x.trim(), Op::Eq, &r)) {
+                    Some(()) => found,
+                    None => value(left, b).to_ascii_lowercase().contains(&r.to_ascii_lowercase()),
+                }
+            }
+            Node::In { left, items } => {
+                let l = value(left, b);
+                items.iter().any(|x| compare(&l, Op::Eq, &value(x, b)))
+            }
         }
     }
 }

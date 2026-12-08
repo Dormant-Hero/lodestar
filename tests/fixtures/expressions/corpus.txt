@@ -1248,138 +1248,138 @@ S2	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
 S3	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
 S4	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ $ART/hero/sony_playstation2.svg/x
 S5	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ $ART/hero/all.svg/x
-S0	cond	({game.favorite})	true
+S0	cond	({game.favorite})	false
 S1	cond	({game.favorite})	true
-S2	cond	({game.favorite})	true
-S3	cond	({game.favorite})	true
-S4	cond	({game.favorite})	true
-S5	cond	({game.favorite})	true
-S0	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S2	cond	({game.favorite})	false
+S3	cond	({game.favorite})	false
+S4	cond	({game.favorite})	false
+S5	cond	({game.favorite})	false
+S0	cond	({game.favorite} || {game.installed}) && {art.logo}	false
 S1	cond	({game.favorite} || {game.installed}) && {art.logo}	true
-S2	cond	({game.favorite} || {game.installed}) && {art.logo}	true
-S3	cond	({game.favorite} || {game.installed}) && {art.logo}	true
-S4	cond	({game.favorite} || {game.installed}) && {art.logo}	true
-S5	cond	({game.favorite} || {game.installed}) && {art.logo}	true
-S0	cond	({game.nothing})	true
-S1	cond	({game.nothing})	true
-S2	cond	({game.nothing})	true
-S3	cond	({game.nothing})	true
-S4	cond	({game.nothing})	true
-S5	cond	({game.nothing})	true
-S0	cond	()	true
-S1	cond	()	true
-S2	cond	()	true
-S3	cond	()	true
-S4	cond	()	true
-S5	cond	()	true
-S0	cond	(x	true
-S1	cond	(x	true
-S2	cond	(x	true
-S3	cond	(x	true
-S4	cond	(x	true
-S5	cond	(x	true
+S2	cond	({game.favorite} || {game.installed}) && {art.logo}	false
+S3	cond	({game.favorite} || {game.installed}) && {art.logo}	false
+S4	cond	({game.favorite} || {game.installed}) && {art.logo}	false
+S5	cond	({game.favorite} || {game.installed}) && {art.logo}	false
+S0	cond	({game.nothing})	false
+S1	cond	({game.nothing})	false
+S2	cond	({game.nothing})	false
+S3	cond	({game.nothing})	false
+S4	cond	({game.nothing})	false
+S5	cond	({game.nothing})	false
+S0	cond	()	false
+S1	cond	()	false
+S2	cond	()	false
+S3	cond	()	false
+S4	cond	()	false
+S5	cond	()	false
+S0	cond	(x	false
+S1	cond	(x	false
+S2	cond	(x	false
+S3	cond	(x	false
+S4	cond	(x	false
+S5	cond	(x	false
 S0	cond	({game.name} == Portal 2)	false
-S1	cond	({game.name} == Portal 2)	false
+S1	cond	({game.name} == Portal 2)	true
 S2	cond	({game.name} == Portal 2)	false
 S3	cond	({game.name} == Portal 2)	false
 S4	cond	({game.name} == Portal 2)	false
 S5	cond	({game.name} == Portal 2)	false
-S0	cond	!({game.favorite})	false
+S0	cond	!({game.favorite})	true
 S1	cond	!({game.favorite})	false
-S2	cond	!({game.favorite})	false
-S3	cond	!({game.favorite})	false
-S4	cond	!({game.favorite})	false
-S5	cond	!({game.favorite})	false
-S0	cond	! ({game.favorite} && {game.installed})	false
+S2	cond	!({game.favorite})	true
+S3	cond	!({game.favorite})	true
+S4	cond	!({game.favorite})	true
+S5	cond	!({game.favorite})	true
+S0	cond	! ({game.favorite} && {game.installed})	true
 S1	cond	! ({game.favorite} && {game.installed})	false
-S2	cond	! ({game.favorite} && {game.installed})	false
-S3	cond	! ({game.favorite} && {game.installed})	false
-S4	cond	! ({game.favorite} && {game.installed})	false
-S5	cond	! ({game.favorite} && {game.installed})	false
-S0	cond	!()	false
-S1	cond	!()	false
-S2	cond	!()	false
-S3	cond	!()	false
-S4	cond	!()	false
-S5	cond	!()	false
-S0	cond	{game.genres} contains Puzzle	true
+S2	cond	! ({game.favorite} && {game.installed})	true
+S3	cond	! ({game.favorite} && {game.installed})	true
+S4	cond	! ({game.favorite} && {game.installed})	true
+S5	cond	! ({game.favorite} && {game.installed})	true
+S0	cond	!()	true
+S1	cond	!()	true
+S2	cond	!()	true
+S3	cond	!()	true
+S4	cond	!()	true
+S5	cond	!()	true
+S0	cond	{game.genres} contains Puzzle	false
 S1	cond	{game.genres} contains Puzzle	true
-S2	cond	{game.genres} contains Puzzle	true
-S3	cond	{game.genres} contains Puzzle	true
-S4	cond	{game.genres} contains Puzzle	true
-S5	cond	{game.genres} contains Puzzle	true
-S0	cond	{game.genres} contains puzzle	true
+S2	cond	{game.genres} contains Puzzle	false
+S3	cond	{game.genres} contains Puzzle	false
+S4	cond	{game.genres} contains Puzzle	false
+S5	cond	{game.genres} contains Puzzle	false
+S0	cond	{game.genres} contains puzzle	false
 S1	cond	{game.genres} contains puzzle	true
-S2	cond	{game.genres} contains puzzle	true
-S3	cond	{game.genres} contains puzzle	true
-S4	cond	{game.genres} contains puzzle	true
-S5	cond	{game.genres} contains puzzle	true
-S0	cond	{game.genres} contains Puz	true
-S1	cond	{game.genres} contains Puz	true
-S2	cond	{game.genres} contains Puz	true
-S3	cond	{game.genres} contains Puz	true
-S4	cond	{game.genres} contains Puz	true
-S5	cond	{game.genres} contains Puz	true
-S0	cond	{game.name} contains port	true
+S2	cond	{game.genres} contains puzzle	false
+S3	cond	{game.genres} contains puzzle	false
+S4	cond	{game.genres} contains puzzle	false
+S5	cond	{game.genres} contains puzzle	false
+S0	cond	{game.genres} contains Puz	false
+S1	cond	{game.genres} contains Puz	false
+S2	cond	{game.genres} contains Puz	false
+S3	cond	{game.genres} contains Puz	false
+S4	cond	{game.genres} contains Puz	false
+S5	cond	{game.genres} contains Puz	false
+S0	cond	{game.name} contains port	false
 S1	cond	{game.name} contains port	true
-S2	cond	{game.name} contains port	true
-S3	cond	{game.name} contains port	true
-S4	cond	{game.name} contains port	true
-S5	cond	{game.name} contains port	true
-S0	cond	{game.sourcekey} in [steam, gog]	true
+S2	cond	{game.name} contains port	false
+S3	cond	{game.name} contains port	false
+S4	cond	{game.name} contains port	false
+S5	cond	{game.name} contains port	false
+S0	cond	{game.sourcekey} in [steam, gog]	false
 S1	cond	{game.sourcekey} in [steam, gog]	true
-S2	cond	{game.sourcekey} in [steam, gog]	true
-S3	cond	{game.sourcekey} in [steam, gog]	true
-S4	cond	{game.sourcekey} in [steam, gog]	true
-S5	cond	{game.sourcekey} in [steam, gog]	true
-S0	cond	{game.sourcekey} in [gog]	true
-S1	cond	{game.sourcekey} in [gog]	true
-S2	cond	{game.sourcekey} in [gog]	true
-S3	cond	{game.sourcekey} in [gog]	true
-S4	cond	{game.sourcekey} in [gog]	true
-S5	cond	{game.sourcekey} in [gog]	true
-S0	cond	{game.playcount} in [1, 2]	true
+S2	cond	{game.sourcekey} in [steam, gog]	false
+S3	cond	{game.sourcekey} in [steam, gog]	false
+S4	cond	{game.sourcekey} in [steam, gog]	false
+S5	cond	{game.sourcekey} in [steam, gog]	false
+S0	cond	{game.sourcekey} in [gog]	false
+S1	cond	{game.sourcekey} in [gog]	false
+S2	cond	{game.sourcekey} in [gog]	false
+S3	cond	{game.sourcekey} in [gog]	false
+S4	cond	{game.sourcekey} in [gog]	false
+S5	cond	{game.sourcekey} in [gog]	false
+S0	cond	{game.playcount} in [1, 2]	false
 S1	cond	{game.playcount} in [1, 2]	true
-S2	cond	{game.playcount} in [1, 2]	true
-S3	cond	{game.playcount} in [1, 2]	true
-S4	cond	{game.playcount} in [1, 2]	true
-S5	cond	{game.playcount} in [1, 2]	true
-S0	cond	{game.favorite} in [true]	true
+S2	cond	{game.playcount} in [1, 2]	false
+S3	cond	{game.playcount} in [1, 2]	false
+S4	cond	{game.playcount} in [1, 2]	false
+S5	cond	{game.playcount} in [1, 2]	false
+S0	cond	{game.favorite} in [true]	false
 S1	cond	{game.favorite} in [true]	true
-S2	cond	{game.favorite} in [true]	true
-S3	cond	{game.favorite} in [true]	true
-S4	cond	{game.favorite} in [true]	true
-S5	cond	{game.favorite} in [true]	true
-S0	cond	{game.tags} contains RPG	true
+S2	cond	{game.favorite} in [true]	false
+S3	cond	{game.favorite} in [true]	false
+S4	cond	{game.favorite} in [true]	false
+S5	cond	{game.favorite} in [true]	false
+S0	cond	{game.tags} contains RPG	false
 S1	cond	{game.tags} contains RPG	true
-S2	cond	{game.tags} contains RPG	true
-S3	cond	{game.tags} contains RPG	true
-S4	cond	{game.tags} contains RPG	true
-S5	cond	{game.tags} contains RPG	true
-S0	cond	{game.genres[0]} contains Puz	true
+S2	cond	{game.tags} contains RPG	false
+S3	cond	{game.tags} contains RPG	false
+S4	cond	{game.tags} contains RPG	false
+S5	cond	{game.tags} contains RPG	false
+S0	cond	{game.genres[0]} contains Puz	false
 S1	cond	{game.genres[0]} contains Puz	true
-S2	cond	{game.genres[0]} contains Puz	true
-S3	cond	{game.genres[0]} contains Puz	true
-S4	cond	{game.genres[0]} contains Puz	true
-S5	cond	{game.genres[0]} contains Puz	true
-S0	cond	{game.name} == "a || b"	true
-S1	cond	{game.name} == "a || b"	true
-S2	cond	{game.name} == "a || b"	true
-S3	cond	{game.name} == "a || b"	true
-S4	cond	{game.name} == "a || b"	true
-S5	cond	{game.name} == "a || b"	true
+S2	cond	{game.genres[0]} contains Puz	false
+S3	cond	{game.genres[0]} contains Puz	false
+S4	cond	{game.genres[0]} contains Puz	false
+S5	cond	{game.genres[0]} contains Puz	false
+S0	cond	{game.name} == "a || b"	false
+S1	cond	{game.name} == "a || b"	false
+S2	cond	{game.name} == "a || b"	false
+S3	cond	{game.name} == "a || b"	false
+S4	cond	{game.name} == "a || b"	false
+S5	cond	{game.name} == "a || b"	false
 S0	cond	{game.name} == "x)"	false
 S1	cond	{game.name} == "x)"	false
 S2	cond	{game.name} == "x)"	false
 S3	cond	{game.name} == "x)"	false
 S4	cond	{game.name} == "x)"	false
 S5	cond	{game.name} == "x)"	false
-S0	cond	{game.sourcekey} in ['a, b', steam]	true
+S0	cond	{game.sourcekey} in ['a, b', steam]	false
 S1	cond	{game.sourcekey} in ['a, b', steam]	true
-S2	cond	{game.sourcekey} in ['a, b', steam]	true
-S3	cond	{game.sourcekey} in ['a, b', steam]	true
-S4	cond	{game.sourcekey} in ['a, b', steam]	true
-S5	cond	{game.sourcekey} in ['a, b', steam]	true
+S2	cond	{game.sourcekey} in ['a, b', steam]	false
+S3	cond	{game.sourcekey} in ['a, b', steam]	false
+S4	cond	{game.sourcekey} in ['a, b', steam]	false
+S5	cond	{game.sourcekey} in ['a, b', steam]	false
 S0	cond	"{game.favorite} && x" == y	false
 S1	cond	"{game.favorite} && x" == y	false
 S2	cond	"{game.favorite} && x" == y	false
@@ -1416,36 +1416,36 @@ S2	cond	""	false
 S3	cond	""	false
 S4	cond	""	false
 S5	cond	""	false
-S0	cond	(({game.favorite})	true
-S1	cond	(({game.favorite})	true
-S2	cond	(({game.favorite})	true
-S3	cond	(({game.favorite})	true
-S4	cond	(({game.favorite})	true
-S5	cond	(({game.favorite})	true
-S0	cond	({game.favorite}) x	true
-S1	cond	({game.favorite}) x	true
-S2	cond	({game.favorite}) x	true
-S3	cond	({game.favorite}) x	true
-S4	cond	({game.favorite}) x	true
-S5	cond	({game.favorite}) x	true
-S0	cond	({game.favorite}) == true	true
-S1	cond	({game.favorite}) == true	true
-S2	cond	({game.favorite}) == true	true
-S3	cond	({game.favorite}) == true	true
-S4	cond	({game.favorite}) == true	true
-S5	cond	({game.favorite}) == true	true
-S0	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S1	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S2	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S3	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S4	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S5	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
-S0	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S0	cond	(({game.favorite})	false
+S1	cond	(({game.favorite})	false
+S2	cond	(({game.favorite})	false
+S3	cond	(({game.favorite})	false
+S4	cond	(({game.favorite})	false
+S5	cond	(({game.favorite})	false
+S0	cond	({game.favorite}) x	false
+S1	cond	({game.favorite}) x	false
+S2	cond	({game.favorite}) x	false
+S3	cond	({game.favorite}) x	false
+S4	cond	({game.favorite}) x	false
+S5	cond	({game.favorite}) x	false
+S0	cond	({game.favorite}) == true	false
+S1	cond	({game.favorite}) == true	false
+S2	cond	({game.favorite}) == true	false
+S3	cond	({game.favorite}) == true	false
+S4	cond	({game.favorite}) == true	false
+S5	cond	({game.favorite}) == true	false
+S0	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S1	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S2	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S3	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S4	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S5	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	false
+S0	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
 S1	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
-S2	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
-S3	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
-S4	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
-S5	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S2	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
+S3	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
+S4	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
+S5	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	false
 S0	chips	{a|b}	{a[-] ⟂ b}[-]
 S1	chips	{a|b}	{a[-] ⟂ b}[-]
 S2	chips	{a|b}	{a[-] ⟂ b}[-]
