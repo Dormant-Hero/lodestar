@@ -45,6 +45,18 @@ struct Info<'v> {
 
 type BoxNode<'v> = Node<Info<'v>>;
 
+/// A repeated box lays out at most this many copies of its children.
+const COPIES: usize = 500;
+/// A part lays out at most this many elements, repeated copies counted.
+const NODES: usize = 5_000;
+
+/// What building a part's layout tree goes by.
+struct Build {
+    part: DeskPart,
+    /// Elements it may still lay out (`NODES`).
+    left: usize,
+}
+
 /// The state key of a part's root. Hashed from the part with the top bit set (`child_key`), so
 /// no key under it meets a controller view's element index or another part's key.
 fn part_key(part: DeskPart) -> usize {
@@ -63,7 +75,9 @@ impl Renderer {
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
         let key = part_key(part);
         let mut root = Node::new(Info { el: None, key, index: 0 });
-        root.children = self.nodes(f, part, &view.elements, key);
+        let mut b = Build { part, left: NODES };
+        let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
+        root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
         engine::layout(&mut root, [size.x, size.y], &mut m);
         line_up_shares(&mut root, [size.x, size.y], &mut m);
@@ -74,11 +88,29 @@ impl Renderer {
         out
     }
 
-    fn nodes<'v>(&mut self, f: &mut Frame, part: DeskPart, els: &'v [Element], parent: usize) -> Vec<BoxNode<'v>> {
-        els.iter().enumerate().map(|(i, e)| self.node(f, part, e, child_key(parent, i), i)).collect()
+    /// The nodes of `els` (each with its place in the file), keyed by `key_of` that place, their
+    /// paint order after `first`; as many as the part may still lay out.
+    fn nodes<'v>(
+        &mut self,
+        f: &mut Frame,
+        b: &mut Build,
+        els: &[(usize, &'v Element)],
+        key_of: impl Fn(usize) -> usize,
+        first: usize,
+    ) -> Vec<BoxNode<'v>> {
+        let mut out = Vec::with_capacity(els.len().min(b.left));
+        for &(i, e) in els {
+            if b.left == 0 {
+                break;
+            }
+            b.left -= 1;
+            out.push(self.node(f, b, e, key_of(i), first + i));
+        }
+        out
     }
 
-    fn node<'v>(&mut self, f: &mut Frame, part: DeskPart, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
+    fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
+        let part = b.part;
         let mut n = Node::new(Info { el: Some(el), key, index });
         let c = el.common();
         // Item data never changes a repeated part's layout: there only `visible = false` takes
@@ -96,12 +128,49 @@ impl Renderer {
             Element::Box { keys, common, children } | Element::Scroll { keys, common, children } => {
                 n.padding = sides(common.padding.as_ref());
                 n.border = sides(keys.border_width.as_ref());
-                n.children = self.nodes(f, part, children, key);
+                n.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut n, keys, &sizes);
             }
             _ => self.leaf(f, &mut n, el, repeated),
         }
         n
+    }
+
+    /// A box's children: `order`'s ids first, the rest in file order; laid out once per item of
+    /// `repeat`'s value, each copy's state keys under the box's key and the copy's number. In a
+    /// repeated part a `repeat` box keeps its own rect and lays out no copies, and `order` is
+    /// left alone (both follow item data).
+    fn box_children<'v>(
+        &mut self,
+        f: &mut Frame,
+        b: &mut Build,
+        keys: &BoxKeys,
+        children: &'v [Element],
+        key: usize,
+    ) -> Vec<BoxNode<'v>> {
+        let repeated = repeats(b.part);
+        let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
+        if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
+            let first = items(&f.base, order);
+            // A stable sort: the ids named first in their order, the rest as the file has them.
+            kids.sort_by_key(|(_, e)| first.iter().position(|id| *id == e.common().id).unwrap_or(first.len()));
+        }
+        let Some(repeat) = &keys.repeat else {
+            return self.nodes(f, b, &kids, |i| child_key(key, i), 0);
+        };
+        if repeated {
+            return vec![];
+        }
+        let copies = copies(&f.base, repeat).min(COPIES);
+        let mut out = vec![];
+        for copy in 0..copies {
+            if b.left == 0 {
+                break;
+            }
+            let root = child_key(key, copy);
+            out.extend(self.nodes(f, b, &kids, |i| child_key(root, i), copy * children.len()));
+        }
+        out
     }
 
     /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture
@@ -413,6 +482,23 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
             Panel::Dock { fill_last: true }
         }
     };
+}
+
+/// The items of a list value. Every value is text for now: a text is one item, or none when
+/// empty.
+fn items(b: &Binder, value: &str) -> Vec<String> {
+    let v = b.resolve(value, false);
+    let v = v.trim();
+    if v.is_empty() { vec![] } else { vec![v.to_string()] }
+}
+
+/// How many copies `repeat`'s value asks for.
+fn copies(b: &Binder, repeat: &str) -> usize {
+    #[cfg(test)]
+    if let Some(n) = tests::forced_copies() {
+        return n;
+    }
+    items(b, repeat).len()
 }
 
 /// A tile, a row or a group header: one part drawn for many items, laid out once for all.

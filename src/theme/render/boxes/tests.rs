@@ -20,6 +20,25 @@ fn take_measured() -> Vec<Arc<egui::Galley>> {
     MEASURED.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
 
+thread_local! {
+    /// Copies every `repeat` box lays out on this thread (None: as its value says). Values are
+    /// text until list values come, which give one copy or none.
+    static COPIES_FORCED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn forced_copies() -> Option<usize> {
+    COPIES_FORCED.with(std::cell::Cell::get)
+}
+
+fn force_copies(n: usize) {
+    COPIES_FORCED.with(|c| c.set(Some(n)));
+}
+
+/// How many nodes with `id` the last arrangement laid out.
+fn count_of(id: &str) -> usize {
+    ARRANGED.with(|a| a.borrow().iter().filter(|(i, _, collapsed)| i == id && !collapsed).count())
+}
+
 pub(super) fn record(root: &BoxNode) {
     let mut out = vec![];
     engine::walk(root, &mut |n, _| {
@@ -1038,4 +1057,100 @@ fn a_shared_track_may_be_a_share_of_the_room_or_held_by_a_max() {
     .concat();
     let src = format!("{PAGE}type = \"box\"\n{facts}");
     assert_eq!(values_at(&src, &["a", "b", "c"]), [200.0, 200.0, 200.0], "a `max` below the shared width gives way");
+}
+
+/// Every arranged node with `id`, in tree order.
+fn all_of(id: &str) -> Vec<engine::Rect> {
+    ARRANGED.with(|a| a.borrow().iter().filter(|(i, ..)| i == id).map(|(_, r, _)| *r).collect())
+}
+
+#[test]
+fn a_repeated_wrap_box_wraps_its_copies() {
+    force_copies(12);
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"wrap\"\ndirection = \"horizontal\"\nrepeat = \"{{game.genres}}\"\n{}",
+        child("chip", "width = 50\nheight = 20")
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    let chips = all_of("chip");
+    assert_eq!(chips.len(), 12);
+    assert_eq!((chips[5].x, chips[5].y, chips[6].x, chips[6].y), (250.0, 0.0, 0.0, 20.0), "six to a line");
+    h.draw(vec2(220.0, 200.0));
+    let chips = all_of("chip");
+    assert_eq!((chips[4].y, chips[3].x), (20.0, 150.0), "four to a line");
+}
+
+#[test]
+fn each_copy_keeps_its_own_state() {
+    force_copies(2);
+    let src = PICTURES.replace("id = \"b\"\nlayout = \"overlay\"", "id = \"b\"\nlayout = \"overlay\"\nrepeat = \"x\"");
+    let mut h = Harness::with_files(&src, &[("a.png", 40, 20), ("b.png", 20, 40)]);
+    let b = child_key(part_key(DeskPart::Page), 0);
+    let keys = [child_key(child_key(b, 0), 0), child_key(child_key(b, 1), 0)];
+    let ready = |h: &Harness, k: usize| h.r.states.get(&(ViewKind::Games, k)).and_then(|s| s.fade.ready_at);
+    h.draw_until(vec2(800.0, 400.0), 100_000, &|h| keys.iter().all(|&k| ready(h, k).is_some()));
+    assert_eq!(h.r.states.len(), 4, "two pictures in each of two copies");
+}
+
+#[test]
+fn a_repeated_box_lays_out_at_most_500_copies_and_a_part_5000_elements() {
+    force_copies(600);
+    let src = format!("{PAGE}type = \"box\"\nrepeat = \"x\"\n{}", child("k", "height = 1"));
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!(count_of("k"), 500);
+    // A repeat in a repeat: 500 copies of a box of 500 copies stop at 5,000 elements.
+    let src = format!(
+        "{PAGE}type = \"box\"\nrepeat = \"x\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inner\"\nrepeat = \"x\"\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nid = \"k\"\n"
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    let laid_out = ARRANGED.with(|a| a.borrow().len());
+    assert_eq!((count_of("inner"), count_of("k")), (10, 4_989), "{laid_out}");
+}
+
+#[test]
+fn an_empty_repeat_value_lays_out_no_copies() {
+    let src = format!("{PAGE}type = \"box\"\nrepeat = \"{{game.developer}}\"\n{}", child("k", "height = 10"));
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!(count_of("k"), 0);
+    h.game.meta.developer = Some("Maddy".into());
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!(count_of("k"), 1, "a text value is one item");
+}
+
+#[test]
+fn order_lays_the_children_it_names_out_first() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\norder = \"{{game.name}}\"\n{}{}{}",
+        child("a", "height = 10\ncolor = \"#010000\""),
+        child("b", "height = 10\ncolor = \"#020000\""),
+        child("Celeste", "height = 10\ncolor = \"#030000\""),
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(300.0, 200.0));
+    assert_eq!([rect_of("Celeste").min.y, rect_of("a").min.y, rect_of("b").min.y], [0.0, 10.0, 20.0]);
+    let reds: Vec<u8> = filled(&out).iter().map(|(_, c)| c.r()).collect();
+    assert_eq!(reds, [1, 2, 3], "painted in file order still");
+}
+
+#[test]
+fn in_a_tile_repeat_and_order_follow_no_data() {
+    force_copies(3);
+    let src = concat!(
+        "[[desktop.views.tile.elements]]\ntype = \"box\"\nid = \"list\"\nrepeat = \"x\"\nheight = 40\n",
+        "order = \"b\"\n[[desktop.views.tile.elements.children]]\ntype = \"rect\"\nid = \"k\"\n",
+        "[[desktop.views.tile.elements]]\ntype = \"box\"\nvalign = \"bottom\"\norder = \"b\"\n",
+        "[[desktop.views.tile.elements.children]]\ntype = \"rect\"\nid = \"a\"\nheight = 10\n",
+        "[[desktop.views.tile.elements.children]]\ntype = \"rect\"\nid = \"b\"\nheight = 10\n"
+    );
+    let mut h = Harness::new(src);
+    h.part = DeskPart::Tile;
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!((count_of("k"), rect_of("list").height()), (0, 40.0), "no copies, its own rect kept");
+    assert!(rect_of("a").min.y < rect_of("b").min.y, "file order");
 }
