@@ -357,7 +357,7 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// `{game.source}`: the library a game comes from — for emulated games their console
+/// `{game.source}`: the library a game comes from, and for emulated games their console
 /// ("PlayStation 2", "GameCube") instead of "Emulators".
 pub fn source_text(g: &Game) -> Cow<'static, str> {
     let Some(p) = g.emu.as_ref().and_then(|e| crate::emulation::platforms::by_id(&e.platform)) else {
