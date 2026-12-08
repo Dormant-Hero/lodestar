@@ -110,8 +110,8 @@ struct Parser<'a> {
     at: usize,
     /// Groups open around the term being read.
     depth: usize,
-    /// The first term with a `!` that is read as text, and how to write what was meant.
-    text_bang: Option<(String, String)>,
+    /// The first term whose `!` doesn't turn its test around, and how to write what was meant.
+    text_bang: Option<Check>,
 }
 
 /// What may be wrong with a condition, for the creator's Check page.
@@ -121,6 +121,9 @@ pub(crate) enum Check {
     /// A term starts with `!` before a comparison, where it is read as text, not as "not": the
     /// term and the way to write what was meant.
     TextBang { term: String, fix: String },
+    /// A term `!{a} contains b` or `!{a} in [...]`: the `!` turns around the whole term read as
+    /// text (`word` included), which is never empty, so the term never holds.
+    BangList { term: String, word: &'static str, fix: String },
 }
 
 /// Reads `text` as a condition (without keeping it) and says what is wrong with it, if anything.
@@ -128,23 +131,27 @@ pub(crate) fn check(text: &str) -> Option<Check> {
     let mut p = Parser::new(text);
     match p.any(false) {
         Err(problem) => Some(Check::Unreadable(problem.reason())),
-        Ok(_) => p.text_bang.map(|(term, fix)| Check::TextBang { term, fix }),
+        Ok(_) => p.text_bang,
     }
 }
 
-/// For a term `!…` whose rest is a comparison, `contains` or `in` (where the `!` is read as text):
-/// the way to write the test turned around. `==` and `!=` swap; anything else goes in `!(…)`.
-fn bang_fix(term: &str, in_group: bool) -> Option<String> {
+/// For a term `!…` whose rest is a comparison, `contains` or `in` (where the `!` doesn't turn
+/// that test around): the way to write the test turned around, and the word of a list test.
+/// `==` and `!=` swap; anything else goes in `!(…)`.
+fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>)> {
     let rest = term.trim().strip_prefix('!')?.trim_start();
     let (node, _) = simple(rest, in_group);
     let first = first_op(rest);
+    let bracketed = format!("!({rest})");
     match node {
         Node::Compare { op, .. } if matches!(op, Op::Eq | Op::Ne) && first.is_some_and(|(_, o, _)| o == op) => {
             let (at, _, len) = first?;
             let swapped = if op == Op::Eq { "!=" } else { "==" };
-            Some(format!("{}{swapped}{}", &rest[..at], &rest[at + len..]))
+            Some((format!("{}{swapped}{}", &rest[..at], &rest[at + len..]), None))
         }
-        Node::Compare { .. } | Node::Contains { .. } | Node::In { .. } => Some(format!("!({rest})")),
+        Node::Compare { .. } => Some((bracketed, None)),
+        Node::Contains { .. } => Some((bracketed, Some("contains"))),
+        Node::In { .. } => Some((bracketed, Some("in"))),
         _ => None,
     }
 }
@@ -223,9 +230,15 @@ impl<'a> Parser<'a> {
         let (node, len) = simple(rest, in_group);
         if self.text_bang.is_none()
             && rest.starts_with('!')
-            && let Some(fix) = bang_fix(&rest[..len], in_group)
+            && let Some((fix, word)) = bang_fix(&rest[..len], in_group)
         {
-            self.text_bang = Some((rest[..len].trim().to_string(), fix));
+            let term = rest[..len].trim().to_string();
+            // Read as text, the whole term is turned around (`!` before text that is never
+            // empty) unless an operator later on still makes it a comparison.
+            self.text_bang = Some(match (word, &node) {
+                (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix },
+                _ => Check::TextBang { term, fix },
+            });
         }
         self.at += len;
         Ok(node)

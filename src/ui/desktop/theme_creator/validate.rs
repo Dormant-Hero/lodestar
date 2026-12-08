@@ -730,6 +730,10 @@ fn check_with<'a>(
                             "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”.",
                             label(e)
                         ),
+                        ConditionCheck::BangList { term, word, fix } => format!(
+                            "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”.",
+                            label(e)
+                        ),
                     };
                     add(Level::Warning, text, at.clone());
                 }
@@ -1217,14 +1221,40 @@ mod condition_tests {
             lines("visible_if", "{art.logo} && !{game.playcount} > 3"),
             line("!{game.playcount} > 3", "!({game.playcount} > 3)")
         );
+        // An operator after `contains` still makes a comparison.
+        assert_eq!(
+            lines("visible_if", "!{game.genres} contains RPG == x"),
+            line("!{game.genres} contains RPG == x", "!({game.genres} contains RPG == x)")
+        );
+    }
+
+    #[test]
+    fn a_list_test_after_a_not_is_a_warning_with_the_fix() {
+        let line = |term: &str, word: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”."
+                ),
+            )]
+        };
         assert_eq!(
             lines("visible_if", "!{game.genres} contains RPG"),
-            line("!{game.genres} contains RPG", "!({game.genres} contains RPG)")
+            line("!{game.genres} contains RPG", "contains", "!({game.genres} contains RPG)")
         );
         assert_eq!(
             lines("visible_if", "!{game.sourcekey} in [steam, gog]"),
-            line("!{game.sourcekey} in [steam, gog]", "!({game.sourcekey} in [steam, gog])")
+            line("!{game.sourcekey} in [steam, gog]", "in", "!({game.sourcekey} in [steam, gog])")
         );
+        // What the line says: the term never holds, whatever the game.
+        let g = crate::model::Game {
+            meta: crate::model::Metadata { genres: vec!["Puzzle".into()], ..Default::default() },
+            ..crate::model::Game::blank("Portal 2")
+        };
+        let b = crate::theme::render::Binder::default().with_game(Some(&g));
+        for cond in ["!{game.genres} contains RPG", "!{game.genres} contains Puzzle", "!{game.name} in [Portal 2]"] {
+            assert!(!b.condition(cond), "{cond}");
+        }
     }
 
     #[test]
