@@ -84,8 +84,7 @@ impl App {
             StartMode::Desktop => Mode::Desktop,
             StartMode::Controller => Mode::Controller,
         });
-        ctx.set_zoom_factor(config.ui_scale.clamp(0.5, 3.0));
-        crate::ui::desktop::zoom::turn_off_egui_zoom(&ctx);
+        crate::ui::desktop::zoom::set_up(&ctx, config.ui_scale);
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         addons.set_no_launch(opts.screenshot.is_some());
         if opts.screenshot.is_some() {

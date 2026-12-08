@@ -42,8 +42,9 @@ pub(super) fn take_keys(ctx: &egui::Context) -> ZoomKeys {
     })
 }
 
-/// Turn off egui's own Ctrl + / Ctrl - / Ctrl + 0 (once, at start-up).
-pub(crate) fn turn_off_egui_zoom(ctx: &egui::Context) {
+/// At start-up: the interface at the saved scale, and egui's own Ctrl + / Ctrl - / Ctrl + 0 off.
+pub(crate) fn set_up(ctx: &egui::Context, ui_scale: f32) {
+    ctx.set_zoom_factor(ui_scale.clamp(0.5, 3.0));
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 
@@ -254,7 +255,7 @@ mod tests {
         frame(&ctx, vec![], |_| {});
         assert!(ctx.zoom_factor() > 1.05, "egui's own zoom, as it was");
         let ctx = egui::Context::default();
-        turn_off_egui_zoom(&ctx);
+        set_up(&ctx, 1.0);
         for key in [Key::Plus, Key::Equals, Key::Minus, Key::Num0] {
             frame(&ctx, vec![ctrl_key(key)], |_| {});
             frame(&ctx, vec![], |_| {});

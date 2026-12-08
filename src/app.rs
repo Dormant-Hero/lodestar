@@ -1138,6 +1138,7 @@ impl AppState {
         let mut config = Config::default();
         config.metadata.steam_store = false;
         config.metadata.steamgriddb_key = None;
+        crate::ui::desktop::zoom::set_up(&ctx, config.ui_scale);
         let db = Db::open(&paths.db_file()).unwrap();
         let games = db.load_all().unwrap();
         let themes = ThemeManager::new(paths.themes_dir());

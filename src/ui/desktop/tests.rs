@@ -1596,6 +1596,9 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     let mut games: Vec<Game> =
         (1..=12).map(|i| Game { installed: true, ..fake_game(i, &format!("Game {i}"), Source::Steam) }).collect();
     games[0].art.cover = Some(cover);
+    let broken = dir.path().join("broken.png");
+    std::fs::write(&broken, b"not a picture").unwrap();
+    games[1].art.cover = Some(broken);
     st.library = Library::new(games);
     st.config.desktop.view = DesktopView::Grid;
     let ctx = st.ctx().clone();
@@ -1702,4 +1705,11 @@ fn zoom_keys_and_ctrl_wheel_change_the_ui_scale() {
     let shown = frame(&mut ui, &mut st, vec![]);
     assert_eq!(level(&shown), Some(fit), "Ctrl + 0 fits the picture again");
     assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0));
+    // A picture that can't be shown doesn't zoom, and the interface stays as it is too.
+    let g = st.library.games.iter().find(|g| g.display_name() == "Game 2").unwrap().clone();
+    ui.dlg.viewer = viewer::ViewerDlg::open(&ctx, &g, crate::art::ArtSlot::Cover);
+    for events in [vec![key(Key::Plus)], vec![key(Key::Minus)], vec![key(Key::Plus)], vec![]] {
+        frame(&mut ui, &mut st, events);
+    }
+    assert_eq!((st.config.ui_scale, ctx.zoom_factor()), (1.0, 1.0), "with a picture that can't be shown");
 }
