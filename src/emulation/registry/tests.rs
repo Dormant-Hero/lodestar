@@ -1500,6 +1500,16 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     let e = emu_ref("nintendo_gamecube", &re(""), &[&re(" (Disc 2)")]);
     let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
     assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(vec![re("").into(), re(" (Disc 2)").into()]));
+    // A USB loader's folder: game.iso and disc2.iso.
+    let tos = |f: &str| games.join("gc/Tales of Symphonia [GQSE01]").join(f).to_string_lossy().into_owned();
+    for f in ["game.iso", "disc2.iso"] {
+        write_file(Path::new(&tos(f)), b"iso");
+    }
+    let e = emu_ref("nintendo_gamecube", &tos("game.iso"), &[&tos("disc2.iso")]);
+    assert_eq!(
+        discs::plan(&reg, &emu, &prof, &e),
+        Plan::Playlist(vec![tos("game.iso").into(), tos("disc2.iso").into()])
+    );
 
     // A game kept with its own playlist starts that, as it is.
     let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";

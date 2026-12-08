@@ -1747,6 +1747,24 @@ fn disc_one_named_without_its_number_leads_its_set() {
 }
 
 #[test]
+fn a_game_kept_as_game_iso_and_disc2_iso_is_one_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gc/Tales of Symphonia [GQSE01]");
+    for (file, disc) in [("game.iso", 0), ("disc2.iso", 1)] {
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(b"GQSE01");
+        h[6] = disc;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&dir.join(file), &h);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&tmp.path().join("gc"))).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!((&e.rom, &e.files), (&dir.join("game.iso"), &vec![dir.join("disc2.iso")]));
+}
+
+#[test]
 fn disc_sets_in_folders_of_their_own_are_one_game() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("roms/psx");

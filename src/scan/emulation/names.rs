@@ -190,7 +190,18 @@ pub fn disc(name: &str) -> Option<u32> {
             }
         }
     }
-    None
+    disc_only(name)
+}
+
+/// A name that is only a disc: "disc2", "Disc 2", "CD1" (USB loaders keep a GameCube game's
+/// second disc as `disc2.iso` next to `game.iso`).
+pub fn disc_only(name: &str) -> Option<u32> {
+    let lower = name.trim().to_ascii_lowercase();
+    let rest = ["disc", "disk", "cd"].iter().find_map(|kw| lower.strip_prefix(kw))?.trim_start();
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
 }
 
 /// Disc number of a folder holding one disc: named like a disc ("Game (Disc 2)") or only the
@@ -561,6 +572,9 @@ mod tests {
         assert_eq!(disc("Game (Disc 1 of 3) (USA)"), Some(1));
         assert_eq!(disc("Game CD2"), Some(2));
         assert_eq!(disc("Persona 2 - Eternal Punishment (USA)"), None);
+        assert_eq!(disc("disc2"), Some(2));
+        assert_eq!(disc("Discworld"), None);
+        assert_eq!(disc("CDs"), None);
         for (folder, n) in [("CD1", Some(1)), ("Disc 2", Some(2)), ("disk3", Some(3)), ("Game (Disc 2)", Some(2))] {
             assert_eq!(disc_folder(folder), n, "{folder}");
         }

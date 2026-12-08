@@ -626,12 +626,15 @@ impl<'a> Walker<'a> {
         let mut rom_names = vec![lead.name.clone()];
         rom_names.extend(children.iter().map(|c| file_name(c)));
         let mut stem = names::stem(&lead.name).to_string();
-        // "eboot.bin", "default.xbe", "game.iso": the folder says what it is.
-        if generic_stem(&stem)
-            && dir != console_dir
-            && let Some(folder) = dir.file_name()
+        // "eboot.bin", "default.xbe", "game.iso" (and its "disc2.iso"): the folder says what it is.
+        if dir != console_dir
+            && let Some(folder) = dir.file_name().map(|f| f.to_string_lossy())
         {
-            stem = folder.to_string_lossy().into_owned();
+            if generic_stem(&stem) {
+                stem = folder.into_owned();
+            } else if let Some(n) = names::disc_only(&stem) {
+                stem = format!("{folder} (Disc {n})");
+            }
         }
         Candidate {
             root: self.root_idx,
