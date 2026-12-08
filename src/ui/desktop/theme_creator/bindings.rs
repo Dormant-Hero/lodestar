@@ -32,13 +32,17 @@ pub const ALL: &[Binding] = &[
     b("Game", "game.publisher", "Publisher", Text),
     b("Game", "game.genre", "Genres (comma separated)", Text),
     b("Game", "game.genrelist", "Genres (one pill each)", Text),
+    b("Game", "game.genres", "Genres (a list: [0] is the first)", Text),
     b("Game", "game.year", "Release year", Text),
     b("Game", "game.platform", "Platform", Text),
     b("Game", "game.source", "Store / library", Text),
+    b("Game", "game.sourcekey", "Store / library key (steam, gog …)", Text),
     b("Game", "game.tags", "Tags", Text),
     b("Game", "game.letter", "First letter", Text),
     b("Game", "game.size", "Install size", Text),
     b("Game", "game.status", "Install status", Text),
+    b("Game", "game.players", "Number of players", Text),
+    b("Game", "game.id", "Lodestar's number for the game", Text),
     b("Play", "game.playtimelabel", "Play time (“12h 30m played”)", Text),
     b("Play", "game.playtime", "Play time", Text),
     b("Play", "game.lastplayedlabel", "Last played (“Last played today”)", Text),
@@ -67,6 +71,9 @@ pub const ALL: &[Binding] = &[
     b("Controller", "game.deck", "Steam Deck rating (verified / playable / unsupported)", Flag),
     b("Controller", "game.decklabel", "Steam Deck rating (“Deck Verified”)", Text),
     b("Controller", "game.deckshort", "Steam Deck rating (“Verified”)", Text),
+    b("Controller", "game.protondb", "ProtonDB tier (platinum / gold …)", Flag),
+    b("Controller", "game.protondblabel", "ProtonDB tier (“ProtonDB Gold”)", Text),
+    b("Controller", "game.protondbshort", "ProtonDB tier (“Gold”)", Text),
     b("Game art", "art.cover", "Cover", Picture),
     b("Game art", "art.hero", "Background", Picture),
     b("Game art", "art.logo", "Logo", Picture),
@@ -128,11 +135,7 @@ pub fn unknown_in(text: &str) -> Vec<String> {
             .and_then(|k| k.rsplit_once('['))
             .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
             .map_or(key, |(k, _)| k);
-        if !key.is_empty()
-            && find(named).is_none()
-            && !named.starts_with("game.genres")
-            && !out.iter().any(|k| k == key)
-        {
+        if !key.is_empty() && find(named).is_none() && !out.iter().any(|k| k == key) {
             out.push(key.to_string());
         }
         rest = &after[close + 1..];
@@ -151,5 +154,12 @@ mod tests {
             unknown_in("{game.nmae[0]} {game.tags[x]} {game.nmae}"),
             ["game.nmae[0]", "game.tags[x]", "game.nmae"]
         );
+    }
+
+    #[test]
+    fn every_value_a_theme_can_bind_is_known() {
+        for key in crate::theme::render::bind::KEYS {
+            assert!(super::find(key).is_some(), "{key}");
+        }
     }
 }
