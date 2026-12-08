@@ -1503,6 +1503,19 @@ fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
     }
 }
 
+#[test]
+fn a_file_only_named_like_an_add_on_without_its_game_is_listed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    // A translation kept patched in, and a DLC its title id gives away, both without a game.
+    write_file(&sw.join("Famicom Detective Club [Patch].nsp"), [1u8; 0x200]);
+    write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023001].nsp"), nsp("0100152000023001"));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].emu.as_ref().unwrap().rom, sw.join("Famicom Detective Club [Patch].nsp"));
+}
+
 /// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.
 fn ps1_disc(serial_file: &str, tag: &str) -> Vec<u8> {
     let mut bin = raw_bin(&iso(&[("SYSTEM.CNF", format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n").as_bytes())]));

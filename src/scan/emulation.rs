@@ -271,9 +271,11 @@ fn scan_roots(
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
-/// hidden and listed with their game.
+/// hidden and listed with their game. One known only by its name whose game isn't there is
+/// listed as a game: the name may be wrong, and a game must not go missing for it.
 fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     let (addons, mut games): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.role.is_some());
+    let mut named_only = vec![];
     for a in addons {
         let id = a.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
         let base = games.iter_mut().find(|g| {
@@ -316,9 +318,20 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 g.probe.role = None;
                 games.push(g);
             }
+            // Only its name says it is an add-on: better listed as a game than left out.
+            None if a.probe.role.is_none() => {
+                log::info!(
+                    "emulation: {} is named like an update / DLC, but has no game; listed as one",
+                    a.rom.display()
+                );
+                let mut g = a;
+                g.role = None;
+                named_only.push(g);
+            }
             None => log::info!("emulation: {} is an update / DLC without its game", a.rom.display()),
         }
     }
+    games.extend(named_only);
     games
 }
 
