@@ -1678,6 +1678,37 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
 }
 
 #[test]
+fn a_second_copy_of_a_discs_cue_keeps_the_other_discs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("psx/Parasite Eve (USA)");
+    for d in 1..=2 {
+        let stem = format!("Parasite Eve (USA) (Disc {d})");
+        write_file(&dir.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_006.{}", 61 + d), &stem));
+        write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let copy = dir.join("Parasite Eve (USA) (Disc 1) - Copy.cue");
+    write_file(&copy, cue_text(&["Parasite Eve (USA) (Disc 1).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&tmp.path().join("psx"))).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(e.rom, dir.join("Parasite Eve (USA) (Disc 1).cue"), "the whole set leads");
+    let mut files = e.files.clone();
+    files.sort();
+    let at = |n: &str| dir.join(n);
+    assert_eq!(
+        files,
+        [
+            at("Parasite Eve (USA) (Disc 1) - Copy.cue"),
+            at("Parasite Eve (USA) (Disc 1).bin"),
+            at("Parasite Eve (USA) (Disc 2).bin"),
+            at("Parasite Eve (USA) (Disc 2).cue"),
+        ]
+    );
+    assert!(games[0].absorbs.iter().any(|(_, id)| id.ends_with("Parasite Eve (USA) (Disc 1) - Copy.cue")));
+}
+
+#[test]
 fn disc_sets_in_folders_of_their_own_are_one_game() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("roms/psx");

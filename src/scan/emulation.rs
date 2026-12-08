@@ -488,7 +488,9 @@ fn same_file_key(c: &Candidate) -> Option<SameFile> {
 }
 
 /// The same ROM twice on one console (same CRC, or for a PS Vita archive the same title id,
-/// category and size): one game, the other copy kept as an alternate.
+/// category and size): one game, the other copy kept as an alternate with all its files. The
+/// copy with more files leads (a disc set over a second cue of its first disc), then the one
+/// less deep, then one with a region in its name.
 fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
     let mut seen: HashMap<SameFile, usize> = HashMap::new();
@@ -499,13 +501,18 @@ fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
         };
         match seen.get(&key) {
             Some(&i) => {
-                let better = |x: &Candidate| (x.nested, !names::has_region_tag(&x.name_src));
-                if better(&c) < better(&out[i]) {
-                    let old = std::mem::replace(&mut out[i], c);
-                    out[i].files.push(old.rom);
-                } else {
-                    out[i].files.push(c.rom);
+                let better =
+                    |x: &Candidate| (std::cmp::Reverse(x.files.len()), x.nested, !names::has_region_tag(&x.name_src));
+                let copy = if better(&c) < better(&out[i]) { std::mem::replace(&mut out[i], c) } else { c };
+                let g = &mut out[i];
+                for f in std::iter::once(&copy.rom).chain(&copy.files) {
+                    if *f != g.rom && !g.files.contains(f) {
+                        g.files.push(f.clone());
+                    }
                 }
+                g.addons.extend(copy.addons);
+                g.copies.push((copy.root, copy.rom));
+                g.copies.extend(copy.copies);
             }
             None => {
                 seen.insert(key, out.len());
