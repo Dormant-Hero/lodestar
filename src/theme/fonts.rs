@@ -110,6 +110,8 @@ pub struct FontRegistry {
     dirty: bool,
     /// A family name we registered, used to notice if someone else replaced egui's fonts.
     marker: Option<FontFamily>,
+    /// Goes up whenever the fonts text is drawn in change (`generation`).
+    generation: u64,
 }
 
 impl Default for FontRegistry {
@@ -128,6 +130,7 @@ impl Default for FontRegistry {
             last_sig: vec![],
             dirty: false,
             marker: None,
+            generation: 0,
         }
     }
 }
@@ -142,12 +145,14 @@ impl FontRegistry {
         // Families registered last pass are active now.
         if let Some(p) = self.pending.take() {
             self.active = p;
+            self.generation += 1;
         }
         // Someone else replaced egui's font definitions: register ours again.
         if let Some(m) = &self.marker {
             let present = ctx.fonts(|f| f.definitions().families.contains_key(m));
             if !present {
                 self.active.clear();
+                self.generation += 1;
                 self.dirty = true;
             }
         }
@@ -173,6 +178,19 @@ impl FontRegistry {
             self.dirty = false;
             self.rebuild(ctx);
         }
+    }
+
+    /// A number that changes whenever the fonts egui draws text in change (a theme's font became
+    /// active, a fallback arrived): text measured before it may measure differently now.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Every font asked for has arrived and is active in egui (tests wait for this before they
+    /// count layouts).
+    #[cfg(test)]
+    pub fn settled(&self) -> bool {
+        self.pending.is_none() && !self.dirty && self.requested.iter().all(|k| self.ready.contains_key(k))
     }
 
     /// Make sure glyphs of `text` can be drawn: loads the CJK fallback font (once, in the

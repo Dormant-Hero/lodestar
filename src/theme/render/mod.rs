@@ -198,6 +198,10 @@ pub struct Renderer {
     fx_states: HashMap<(ViewKind, usize), FxState>,
     /// The paint steps of the last desktop part drawn (plan.rs), kept to reuse the buffer.
     steps: Vec<Step>,
+    /// Desktop parts as laid out, by what they depend on (boxes.rs), most recently used last.
+    arranged: Vec<(u64, Vec<boxes::Piece>)>,
+    /// The egui frame the gradient cache last stepped in.
+    gradient_frame: Option<u64>,
 }
 
 /// The user's look switches. All on = the theme exactly as designed.
@@ -467,6 +471,8 @@ impl Renderer {
             gradients: Default::default(),
             fx_states: HashMap::new(),
             steps: Vec::new(),
+            arranged: Vec::new(),
+            gradient_frame: None,
         }
     }
 
@@ -479,6 +485,7 @@ impl Renderer {
             self.states.clear();
             self.row_states.clear();
             self.fx_states.clear();
+            self.arranged.clear();
             self.videos.stop_all();
         }
     }
@@ -558,7 +565,13 @@ impl Renderer {
                 ui.ctx().request_repaint();
             }
         }
-        self.gradients.next_frame();
+        // Once per egui frame however often it draws (the desktop draws several parts a frame),
+        // so a mesh drawn this frame is still there for the next draw.
+        let egui_frame = ui.ctx().cumulative_frame_nr();
+        if self.gradient_frame != Some(egui_frame) {
+            self.gradient_frame = Some(egui_frame);
+            self.gradients.next_frame();
+        }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
         painter.multiply_opacity(scene.opacity.clamp(0.0, 1.0));

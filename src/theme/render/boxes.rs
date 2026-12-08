@@ -47,6 +47,10 @@ struct Info<'v> {
 
 type BoxNode<'v> = Node<Info<'v>>;
 
+/// Arrangements a renderer keeps: a size each for a few parts (a slider dragging the tile size
+/// makes a new one each step).
+const KEPT: usize = 32;
+
 /// A repeated box lays out at most this many copies of its children.
 const COPIES: usize = 500;
 /// A part lays out at most this many elements, repeated copies counted.
@@ -72,7 +76,12 @@ impl Renderer {
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
         #[cfg(test)]
         tests::drawn_with(self.opts);
-        let mut pieces = self.arrange_part(f, view, part, rect.size());
+        let size = rect.size();
+        let key = self.arrangement_key(f, view, part, size);
+        let mut pieces = match self.arranged.iter().position(|(k, _)| *k == key) {
+            Some(i) => self.arranged.remove(i).1,
+            None => self.arrange_part(f, view, part, size),
+        };
         let at = rect.min.to_vec2();
         let mut steps = std::mem::take(&mut self.steps);
         self.plan(f, &pieces, at, &mut steps);
@@ -89,9 +98,79 @@ impl Renderer {
             }
         }
         self.steps = steps;
+        // Most recently used last.
+        self.arranged.push((key, pieces));
+        if self.arranged.len() > KEPT {
+            self.arranged.remove(0);
+        }
+    }
+
+    /// What an arrangement of `part` depends on: the view, the size, the UI scale, the fonts, and
+    /// for a part drawn once, the data its layout reads (`hash_layout_data`). There is no signal
+    /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
+    /// layout.
+    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let view_at = view as *const View as usize;
+        (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
+        self.hash_layout_data(f, repeats(part), &view.elements, &mut h);
+        h.finish()
+    }
+
+    /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
+    /// once, the conditions, texts, list values and picture sizes of the data shown. (A
+    /// repeated part's layout reads no item data.)
+    fn hash_layout_data(&mut self, f: &mut Frame, repeated: bool, els: &[Element], h: &mut impl Hasher) {
+        let b = f.base;
+        let setting = |l: &Length, h: &mut dyn Hasher| {
+            if let Some(Size::Setting(tpl)) = l.size() {
+                h.write(b.resolve(tpl, true).as_bytes());
+            }
+        };
+        for el in els {
+            let c = el.common();
+            if !repeated {
+                let shows = takes_space(&b, c);
+                shows.hash(h);
+                if !shows {
+                    continue;
+                }
+            }
+            for l in [&c.width, &c.height].into_iter().flatten() {
+                setting(l, h);
+            }
+            match el {
+                Element::Box { keys, children, .. } | Element::Scroll { keys, children, .. } => {
+                    for t in keys.row_sizes.iter().chain(&keys.column_sizes) {
+                        let (Track::Size(l) | Track::Limited(LimitedTrack { size: l, .. })) = t;
+                        setting(l, h);
+                    }
+                    if !repeated {
+                        keys.order.as_deref().map(|o| items(&b, o)).hash(h);
+                        keys.repeat.as_deref().map(|r| copies(&b, r)).hash(h);
+                    }
+                    self.hash_layout_data(f, repeated, children, h);
+                }
+                _ if repeated => {}
+                Element::Text { text, .. } if text.contains('{') => b.resolve(text, false).hash(h),
+                Element::DateTime { value, clock, format, .. } if *clock || value.contains('{') => {
+                    datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
+                }
+                Element::Image { .. } => {
+                    let sizes = Sizes { binder: &b, palette: &f.theme.file.palette };
+                    let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
+                    if !(fixed(&c.width) && fixed(&c.height)) {
+                        self.natural_size(f, el).map(|s| s.map(|s| s.map(f32::to_bits))).hash(h);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
+        #[cfg(test)]
+        tests::laid_out();
         let key = part_key(part);
         let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None });
         let mut b = Build { part, left: NODES };

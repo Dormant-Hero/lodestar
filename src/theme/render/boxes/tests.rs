@@ -31,6 +31,19 @@ thread_local! {
     static DRAWN_WITH: std::cell::Cell<Option<ViewOpts>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    /// Arrangements made on this thread.
+    static LAID_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn laid_out() {
+    LAID_OUT.with(|n| n.set(n.get() + 1));
+}
+
+fn layouts() -> usize {
+    LAID_OUT.with(std::cell::Cell::get)
+}
+
 pub(super) fn drawn_with(opts: ViewOpts) {
     DRAWN_WITH.with(|d| d.set(Some(opts)));
 }
@@ -181,6 +194,20 @@ impl Harness {
         self.last_output = said;
         out.textures_delta.clear();
         out
+    }
+
+    /// Load every font the theme and egui ask for, so no font arriving later lays a part out
+    /// again while a test counts layouts.
+    pub fn settle_fonts(&mut self) {
+        for _ in 0..100_000 {
+            self.fonts.ensure(&self.ctx, &[&self.theme]);
+            self.ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+            if self.fonts.settled() {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("the fonts never arrived");
     }
 
     /// Draw until `done` holds, at most `frames` frames (pictures decode on other threads).
@@ -844,7 +871,7 @@ fn box_text_is_measured_as_it_is_drawn() {
     h.ctx.set_pixels_per_point(1.25);
     let size = vec2(1100.0, 900.0);
     h.draw_until(size, 100_000, &|h| h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional);
-    h.draw(size);
+    h.r.arranged.clear();
     take_measured();
     let out = h.draw(size);
     let measured = take_measured();
@@ -1245,4 +1272,246 @@ fn a_part_is_drawn_with_the_desktops_options_not_the_controllers() {
     h.r.opts = ViewOpts::default();
     let normal = h.draw_view(size, &games, None, ViewKind::Games);
     assert_eq!(font(&big), font(&normal).map(|s| s * 2.0));
+}
+
+/// Layouts made while `f` runs.
+fn layouts_in(f: impl FnOnce()) -> usize {
+    let before = layouts();
+    f();
+    layouts() - before
+}
+
+#[test]
+fn a_part_is_laid_out_again_only_when_what_it_depends_on_changes() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\nhalign = \"left\"\n\
+         style = {{ font_size = 20 }}\n"
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    let size = vec2(400.0, 300.0);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0, "a repaint with nothing changed");
+    // The pointer resting on it (a hover repaint) changes nothing it depends on.
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 1, "a new size");
+    h.game.playtime_secs = 99;
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 0, "data the layout doesn't read");
+    h.game.name = "Celeste Classic".into();
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 1, "the shown game's name");
+    // egui settles a new scale over its next frames.
+    h.ctx.set_pixels_per_point(1.5);
+    let n = layouts_in(|| (0..3).for_each(|_| drop(h.draw(vec2(500.0, 300.0)))));
+    assert!(n >= 1, "a new scale");
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 0);
+}
+
+#[test]
+fn a_theme_font_arriving_lays_the_part_out_once_more() {
+    let src = format!(
+        "[fonts]\nregular = \"builtin:titillium-web\"\n{PAGE}type = \"text\"\ntext = \"Hello\"\nhalign = \"left\"\n"
+    );
+    let mut h = Harness::new(&src);
+    let size = vec2(400.0, 300.0);
+    let n = layouts_in(|| {
+        h.draw_until(size, 100_000, &|h| h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional)
+    });
+    let made = n + layouts_in(|| drop(h.draw(size)));
+    assert!(made >= 2, "once in the default font, again in the theme's: {made}");
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
+}
+
+#[test]
+fn a_self_sizing_picture_arriving_lays_the_part_out_once_more() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"canvas\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"logo\"\npath = \"logo.png\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"image\"\npath = \"cover.png\"\nwidth = 50\nheight = 70\n"
+    );
+    let mut h = Harness::with_files(&src, &[("logo.png", 2000, 500), ("cover.png", 300, 420)]);
+    h.settle_fonts();
+    let size = vec2(1400.0, 900.0);
+    let n = layouts_in(|| h.draw_until(size, 100_000, &|_| rect_of("logo").width() > 0.0));
+    assert_eq!(n, 2, "before and after the logo, none for the cover in its reserved box");
+    assert_eq!(rect_of("logo").size(), vec2(1024.0, 256.0), "at its medium size class");
+    for _ in 0..30 {
+        h.draw(size);
+    }
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
+}
+
+#[test]
+fn the_33rd_arrangement_drops_the_oldest() {
+    let mut h = Harness::new(&format!("{PAGE}type = \"rect\"\n"));
+    h.settle_fonts();
+    let size = |i: usize| vec2(100.0 + i as f32, 100.0);
+    for i in 0..33 {
+        h.draw(size(i));
+    }
+    assert_eq!(layouts_in(|| drop(h.draw(size(32)))), 0);
+    assert_eq!(layouts_in(|| drop(h.draw(size(1)))), 0, "the second is kept");
+    assert_eq!(layouts_in(|| drop(h.draw(size(0)))), 1, "the first went");
+}
+
+#[test]
+fn a_part_at_rest_asks_for_no_frames() {
+    let src = format!("{PAGE}type = \"box\"\nbackground = \"#202020\"\n{}", child("r", "width = 10\nheight = 10"));
+    let mut h = Harness::new(&src);
+    for _ in 0..3 {
+        h.draw(vec2(300.0, 200.0));
+    }
+    let out = h.draw(vec2(300.0, 200.0));
+    assert!(!h.last_output.animating);
+    assert!(out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::from_secs(1));
+}
+
+/// A page of about 300 elements: rows of label / value facts, a wrap of chips and a few
+/// pictures.
+fn big_page() -> String {
+    let mut src = format!("{PAGE}type = \"box\"\nlayout = \"stack\"\ngap = 4\n");
+    for i in 0..60 {
+        src += &format!(
+            "[[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"grid\"\n\
+             column_sizes = [{{ size = \"auto\", share = \"label\" }}, \"*\", \"auto\"]\n\
+             [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"Label {i}\"\ncell = [0, 0]\n\
+             [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"{{game.name}} {i}\"\ncell = [0, 1]\n\
+             overflow = \"wrap\"\n\
+             [[desktop.views.page.elements.children.children]]\ntype = \"rating\"\nheight = 12\ncell = [0, 2]\n\
+             [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nheight = 1\ncell = [0, 0, 1, 3]\n\
+             valign = \"bottom\"\n"
+        );
+    }
+    src
+}
+
+#[test]
+fn a_big_page_lays_out_quickly_and_once() {
+    let mut h = Harness::new(&big_page());
+    h.settle_fonts();
+    let size = vec2(1200.0, 900.0);
+    let start = std::time::Instant::now();
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
+    let first = start.elapsed();
+    assert_eq!(ARRANGED.with(|a| a.borrow().len()), 0, "nothing in it has an id");
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
+    // A generous bound, only to catch a layout gone quadratic; the numbers are measured by
+    // `big_page_timings`.
+    assert!(first < std::time::Duration::from_secs(5), "{first:?}");
+}
+
+#[test]
+#[ignore = "prints timings; run on a quiet machine with --ignored --nocapture"]
+fn big_page_timings() {
+    let mut h = Harness::new(&big_page());
+    let size = vec2(1200.0, 900.0);
+    h.draw(size);
+    let runs = 50;
+    let t = std::time::Instant::now();
+    for i in 0..runs {
+        h.draw(vec2(1200.0 + i as f32, 900.0));
+    }
+    let laid_out = t.elapsed() / runs;
+    let t = std::time::Instant::now();
+    for _ in 0..runs {
+        h.draw(size);
+    }
+    let cached = t.elapsed() / runs;
+    // The key alone: what every frame pays on a part that is already laid out.
+    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
+    let scene = Scene {
+        kind: ViewKind::Games,
+        game: Some(&h.game),
+        collection: None,
+        items: Items::Games { games: &[], indices: &[] },
+        selected: 0,
+        list_id: 1,
+        hints: &[],
+        prompts: Default::default(),
+        opacity: 1.0,
+        interactive: false,
+        extra: SceneExtra { desk: Some(DeskPart::Page), ..Default::default() },
+    };
+    let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
+    let mut key = std::time::Duration::ZERO;
+    h.ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            let mut f = Frame {
+                painter: ui.painter().clone(),
+                screen: ui.max_rect(),
+                bounds: ui.max_rect(),
+                letterbox: None,
+                theme,
+                fonts,
+                images,
+                scene: &scene,
+                base: Binder { game: scene.game, page: true, ..Binder::default() },
+                now: 0.0,
+                dt: 0.0,
+                ppp: 1.0,
+                out: Output::default(),
+                hits: vec![],
+                row_hits: vec![],
+                rail_hits: vec![],
+                view_bg: None,
+                ts: 1.0,
+                frame: 0,
+                bar_buttons: None,
+                bar_drawn: false,
+            };
+            let t = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(r.arrangement_key(&mut f, &prepared.view, DeskPart::Page, size));
+            }
+            key = t.elapsed() / runs;
+        })
+        .textures_delta
+        .clear();
+    println!("300-element page: frame with a new layout {laid_out:?}, cached frame {cached:?}, its key {key:?}");
+}
+
+#[test]
+fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
+    // The page's gradient is drawn first; three draws of a panel of 100 other gradients follow
+    // in the same frame. The page's mesh must still be there for the next frame.
+    let grad = "background = { angle = 90, stops = [[\"#000000\", 0], [\"#ff0000\", 0.5], [\"#ffffff\", 1]] }";
+    let mut src =
+        format!("{PAGE}type = \"box\"\n{grad}\n[[desktop.views.panel.elements]]\ntype = \"box\"\nlayout = \"wrap\"\n");
+    for _ in 0..100 {
+        src += &format!("[[desktop.views.panel.elements.children]]\ntype = \"box\"\nwidth = 30\nheight = 30\n{grad}\n");
+    }
+    let mut h = Harness::new(&src);
+    let page = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
+    let panel = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Panel), None, None).unwrap();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 600.0));
+    let mut first_mesh = vec![];
+    for _ in 0..2 {
+        let scene = |desk| Scene {
+            kind: ViewKind::Games,
+            game: None,
+            collection: None,
+            items: Items::Games { games: &[], indices: &[] },
+            selected: 0,
+            list_id: 1,
+            hints: &[],
+            prompts: Default::default(),
+            opacity: 1.0,
+            interactive: false,
+            extra: SceneExtra { desk: Some(desk), ..Default::default() },
+        };
+        let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
+        let mut out = h.ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            r.draw(ui, screen, theme, &page, fonts, images, &scene(DeskPart::Page));
+            for _ in 0..3 {
+                r.draw(ui, screen, theme, &panel, fonts, images, &scene(DeskPart::Panel));
+            }
+        });
+        out.textures_delta.clear();
+        first_mesh.push(out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) => Some(Arc::as_ptr(m) as usize),
+            _ => None,
+        }));
+    }
+    assert!(first_mesh[0].is_some());
+    assert_eq!(first_mesh[0], first_mesh[1], "the page's mesh was kept, not made again");
 }
