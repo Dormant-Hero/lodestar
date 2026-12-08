@@ -79,13 +79,18 @@ impl Renderer {
 
     fn node<'v>(&mut self, f: &mut Frame, part: DeskPart, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
         let mut n = Node::new(Info { el: Some(el), key, index });
-        if !allow::allowed(ViewRef::Desktop(part), el.kind()) {
+        let c = el.common();
+        // Item data never changes a repeated part's layout: there only `visible = false` takes
+        // an element out, and its conditions are checked when it is painted.
+        let repeated = repeats(part);
+        let shows = if repeated { c.visible } else { takes_space(&f.base, c) };
+        if !shows || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
             n.vis = Vis::Collapsed;
             return n;
         }
         let (binder, theme) = (f.base, f.theme);
         let sizes = Sizes { binder: &binder, palette: &theme.file.palette };
-        place_keys(&mut n, el.common(), &sizes);
+        place_keys(&mut n, c, &sizes);
         match el {
             Element::Box { keys, common, children } | Element::Scroll { keys, common, children } => {
                 n.padding = sides(common.padding.as_ref());
@@ -93,18 +98,56 @@ impl Renderer {
                 n.children = self.nodes(f, part, children, key);
                 lay_out_as(&mut n, keys, &sizes);
             }
+            _ => self.leaf(f, &mut n, el, repeated),
+        }
+        n
+    }
+
+    /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture
+    /// without a file takes no space, unless its box is reserved (a fixed `width` and
+    /// `height`). In a repeated part they keep their space, a text with a binding is as tall as
+    /// its lines whatever it says, and a picture takes the room it is given.
+    fn leaf(&mut self, f: &mut Frame, n: &mut BoxNode, el: &Element, repeated: bool) {
+        let reserved = n.width.is_some() && n.height.is_some();
+        let collapse_when = |empty: bool, n: &mut BoxNode| {
+            if empty && !repeated && !reserved {
+                n.vis = Vis::Collapsed;
+            }
+        };
+        match el {
             Element::Text { common, text, style, overflow, max_lines, .. } => {
-                let t = f.base.resolve(text, false);
-                n.content = Content::Text(text_spec(t.trim_end(), style, overflow.wraps(), *max_lines));
                 n.padding = text_padding(common);
+                let spec = text_spec("", style, overflow.wraps(), *max_lines);
+                if repeated && text.contains('{') {
+                    n.content = Content::Fixed([0.0, lines_height(&spec)]);
+                    return;
+                }
+                let t = f.base.resolve(text, false);
+                collapse_when(t.trim().is_empty(), n);
+                n.content = Content::Text(TextSpec { text: t.trim_end().to_string(), ..spec });
             }
             Element::DateTime { common, value, style, clock, format, .. } => {
-                let t = datetime_text(&f.base, value, *clock, format, crate::model::now_unix());
-                n.content = Content::Text(text_spec(&t, style, false, Some(1)));
                 n.padding = text_padding(common);
+                let spec = text_spec("", style, false, Some(1));
+                if repeated && !*clock && value.contains('{') {
+                    n.content = Content::Fixed([0.0, lines_height(&spec)]);
+                    return;
+                }
+                let t = datetime_text(&f.base, value, *clock, format, crate::model::now_unix());
+                collapse_when(t.is_empty(), n);
+                n.content = Content::Text(TextSpec { text: t, ..spec });
             }
-            Element::Image { fit, .. } => {
-                let natural = if n.width.is_some() && n.height.is_some() { None } else { self.natural_size(f, el) };
+            Element::Image { common, fit, fallback_text, .. } => {
+                let natural = if reserved || repeated {
+                    None
+                } else {
+                    let picture = self.natural_size(f, el);
+                    // A stand-in or a fallback text still shows something there.
+                    let stands_in =
+                        common.placeholder || fallback_text.as_deref().is_some_and(|t| !t.trim().is_empty());
+                    collapse_when(picture.is_none() && !stands_in, n);
+                    picture.flatten()
+                };
                 n.content = Content::Image { natural, stretch: scale(*fit) };
             }
             Element::Rating { .. } => {
@@ -113,13 +156,12 @@ impl Renderer {
             }
             _ => n.content = Content::Fixed([n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)]),
         }
-        n
     }
 
     /// A picture's own size: its texture at the medium size class (what a self-sizing picture
-    /// is laid out at, whatever size class its drawn copy asks for), in points. None until
-    /// that texture is ready.
-    fn natural_size(&mut self, f: &mut Frame, el: &Element) -> Option<[f32; 2]> {
+    /// is laid out at, whatever size class its drawn copy asks for), in points; `Some(None)`
+    /// while that texture loads, None when the picture has no file.
+    fn natural_size(&mut self, f: &mut Frame, el: &Element) -> Option<Option<[f32; 2]>> {
         let Element::Image { common, path, .. } = el else {
             return None;
         };
@@ -127,8 +169,8 @@ impl Renderer {
         let adjust = picture_adjust(common);
         let b = f.base;
         let file = self.pick_image_adjusted(f.theme, f.images, &b, first, rest, ImgSize::Medium, adjust)?;
-        let size = f.images.get_adjusted(&file, ImgSize::Medium, adjust)?.size_vec2() / f.ppp;
-        Some([size.x, size.y])
+        let size = f.images.get_adjusted(&file, ImgSize::Medium, adjust).map(|t| t.size_vec2() / f.ppp);
+        Some(size.map(|s| [s.x, s.y]))
     }
 
     /// Paint `pieces` with the part's corner at `at`. A box that doesn't show (`visible`,
@@ -319,6 +361,27 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
             Panel::Dock { fill_last: true }
         }
     };
+}
+
+/// A tile, a row or a group header: one part drawn for many items, laid out once for all.
+fn repeats(part: DeskPart) -> bool {
+    matches!(part, DeskPart::Tile | DeskPart::Row | DeskPart::Group)
+}
+
+/// The layout half of `Binder::visible`: an element takes space unless `visible = false` or its
+/// `visible_if` / `hidden_if` say no. Opacity never takes an element out (it is paint only, so
+/// fading one in never moves the others).
+fn takes_space(b: &Binder, c: &Common) -> bool {
+    c.visible
+        && c.visible_if.as_deref().is_none_or(|v| b.condition(v))
+        && !c.hidden_if.as_deref().is_some_and(|h| b.condition(h))
+}
+
+/// The height a text of `spec`'s style takes over its lines, whatever it says: its line count
+/// (`max_lines`, else one) at its line height, with the measurer's slack.
+fn lines_height(spec: &TextSpec) -> f32 {
+    let lines = spec.max_lines.unwrap_or(1).max(1) as f32;
+    lines * line_height(spec.size.max(4.0), spec.line_spacing) + 1.0 / 64.0
 }
 
 /// The keys that place an element in its box.

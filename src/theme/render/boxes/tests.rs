@@ -920,3 +920,76 @@ fn opacity_on_a_box_fades_it_and_everything_in_it() {
     let fills: Vec<Color32> = filled(&h.draw(vec2(100.0, 100.0))).into_iter().map(|(_, c)| c).collect();
     assert_eq!(fills, [Color32::BLUE.gamma_multiply(0.5), Color32::RED.gamma_multiply(0.5)]);
 }
+
+/// A down stack of `kids` (`child` texts), 4 apart.
+fn stacked(table: &str, kids: &str) -> String {
+    format!("[[desktop.views.{table}.elements]]\ntype = \"box\"\ngap = 4\nvalign = \"top\"\n{kids}")
+}
+
+#[test]
+fn what_doesnt_show_takes_no_space_but_a_faded_out_element_does() {
+    let kid = |id: &str, keys: &str| {
+        format!("[[desktop.views.page.elements.children]]\nid = \"{id}\"\n{keys}\nheight = 20\n")
+    };
+    let src = stacked(
+        "page",
+        &[
+            kid("first", "type = \"rect\""),
+            kid("off", "type = \"rect\"\nvisible = false"),
+            kid("unless", "type = \"rect\"\nvisible_if = \"{game.favorite}\""),
+            kid("hidden", "type = \"rect\"\nhidden_if = \"{game.name}\""),
+            kid("empty", "type = \"text\"\ntext = \"{game.developer}\""),
+            kid("no-art", "type = \"image\"\npath = \"{art.logo}\""),
+            kid("faded", "type = \"rect\"\nopacity = 0"),
+            kid("reserved", "type = \"text\"\ntext = \"{game.developer}\"\nwidth = 50\nhalign = \"left\""),
+            kid("last", "type = \"rect\""),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(300.0, 400.0));
+    for gone in ["off", "unless", "hidden", "empty", "no-art"] {
+        assert!(collapsed(gone), "{gone}");
+    }
+    assert_eq!(rect_of("faded").min.y, 24.0, "right after the first: nothing between took space or a gap");
+    assert_eq!(rect_of("reserved"), r(0.0, 48.0, 50.0, 20.0), "a reserved box keeps its space with nothing to show");
+    assert_eq!(rect_of("last").min.y, 72.0);
+    assert!(texts_drawn(&out).is_empty(), "the reserved box draws nothing");
+}
+
+/// The texts a frame drew.
+fn texts_drawn(out: &egui::FullOutput) -> Vec<String> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn in_a_tile_hidden_and_empty_elements_keep_their_space() {
+    let kid = |id: &str, keys: &str| format!("[[desktop.views.tile.elements.children]]\nid = \"{id}\"\n{keys}\n");
+    let src = stacked(
+        "tile",
+        &[
+            kid("star", "type = \"rect\"\nheight = 20\nvisible_if = \"{game.favorite}\"\ncolor = \"#ffff00\""),
+            kid("off", "type = \"rect\"\nheight = 20\nvisible = false"),
+            kid("dev", "type = \"text\"\ntext = \"{game.developer}\"\nstyle = { font_size = 20 }"),
+            kid("logo", "type = \"image\"\npath = \"{art.logo}\""),
+            kid("last", "type = \"rect\"\nheight = 20"),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    h.part = DeskPart::Tile;
+    let out = h.draw(vec2(200.0, 300.0));
+    assert!(collapsed("off"), "`visible = false` isn't data: it still takes the element out");
+    assert_eq!(rect_of("star"), r(0.0, 0.0, 200.0, 20.0), "kept, though the game isn't a favourite");
+    assert!(!filled(&out).iter().any(|(_, c)| *c == Color32::from_rgb(255, 255, 0)), "and not drawn");
+    let line = line_height(20.0, TextStyle::default().line_spacing.get()) + 1.0 / 64.0;
+    assert_eq!(arranged("dev").h, line, "as tall as one line, though the game has no developer");
+    assert_eq!(rect_of("logo").height(), 0.0, "a picture takes only the room it is given");
+    assert_eq!(arranged("last").y, 24.0 + line + 4.0 + 4.0);
+}
