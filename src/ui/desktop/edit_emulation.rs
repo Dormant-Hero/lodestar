@@ -445,49 +445,51 @@ fn scanned_files(
         let lab = if std::mem::take(&mut first) { label } else { "" };
         let hover_id = egui::Id::NULL.with(("ls_emu_file_row", g.id, i));
         let hovered = ui.data(|d| d.get_temp::<bool>(hover_id)).unwrap_or(false);
-        let resp = ui.horizontal(|ui| {
-            field(ui, lab, pal, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let is_start = starts.as_ref() == Some(f);
-                    if is_start && chosen.is_some() {
-                        if ui
-                            .small_button("Automatic")
-                            .on_hover_text("Let Lodestar pick the file Play starts again")
-                            .clicked()
-                        {
-                            *start = None;
-                        }
-                        ui.label(RichText::new("Starts (your choice)").size(11.5).color(pal.accent));
-                    } else if is_start {
-                        ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
-                            .on_hover_text("Play starts this file");
-                    } else if hovered && startable(i) && ui.small_button("Start this file").clicked() {
-                        *start = Some(roms::stored(f, g.install_dir.as_deref()));
+        let mut rect = egui::Rect::NOTHING;
+        field(ui, lab, pal, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Clear of the scroll bar.
+                ui.add_space(14.0);
+                let is_start = starts.as_ref() == Some(f);
+                if is_start && chosen.is_some() {
+                    if ui
+                        .small_button("Automatic")
+                        .on_hover_text("Let Lodestar pick the file Play starts again")
+                        .clicked()
+                    {
+                        *start = None;
                     }
-                    if let Some(s) = size_of(f) {
-                        s.show(ui, pal);
-                    }
-                    if let Some(t) = &tag {
-                        ui.label(RichText::new(t).size(11.5).color(pal.dim));
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let missing = size_of(f) == Some(OnDisk::Missing);
-                        let color = if missing {
-                            pal.danger
-                        } else if several {
-                            pal.dim
-                        } else {
-                            pal.text
-                        };
-                        let name = super::add::short_path(f, home, 60);
-                        let shown = if several { format!("   {name}") } else { name };
-                        ui.add(egui::Label::new(RichText::new(shown).monospace().size(12.5).color(color)).truncate())
-                            .on_hover_text(f.display().to_string());
-                    });
+                    ui.label(RichText::new("Starts (your choice)").size(11.5).color(pal.accent));
+                } else if is_start {
+                    ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
+                        .on_hover_text("Play starts this file");
+                } else if hovered && startable(i) && ui.small_button("Start this file").clicked() {
+                    *start = Some(roms::stored(f, g.install_dir.as_deref()));
+                }
+                if let Some(s) = size_of(f) {
+                    s.show(ui, pal);
+                }
+                if let Some(t) = &tag {
+                    ui.label(RichText::new(t).size(11.5).color(pal.dim));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let missing = size_of(f) == Some(OnDisk::Missing);
+                    let color = if missing {
+                        pal.danger
+                    } else if several {
+                        pal.dim
+                    } else {
+                        pal.text
+                    };
+                    let name = super::add::short_path(f, home, 60);
+                    let shown = if several { format!("   {name}") } else { name };
+                    ui.add(egui::Label::new(RichText::new(shown).monospace().size(12.5).color(color)).truncate())
+                        .on_hover_text(f.display().to_string());
                 });
             });
+            rect = ui.min_rect();
         });
-        let now = ui.rect_contains_pointer(resp.response.rect);
+        let now = ui.rect_contains_pointer(rect);
         if now != hovered {
             ui.data_mut(|d| d.insert_temp(hover_id, now));
         }
