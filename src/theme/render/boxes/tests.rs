@@ -69,7 +69,7 @@ pub(super) fn collapsed(id: &str) -> bool {
 }
 
 /// A theme with desktop parts, drawn headless one frame at a time.
-pub(super) struct Harness {
+pub(crate) struct Harness {
     pub theme: Theme,
     pub ctx: egui::Context,
     pub images: ImageCache,
@@ -79,6 +79,8 @@ pub(super) struct Harness {
     pub game: Game,
     /// The time of the next frame, seconds.
     pub time: f64,
+    /// What the renderer said of the last frame.
+    pub last_output: Output,
     _dir: tempfile::TempDir,
 }
 
@@ -115,6 +117,7 @@ impl Harness {
             part: DeskPart::Page,
             game,
             time: 0.0,
+            last_output: Output::default(),
             _dir: dir,
         }
     }
@@ -156,10 +159,12 @@ impl Harness {
             extra: SceneExtra { desk, ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
             let screen = ui.max_rect();
-            r.draw(ui, screen, theme, prepared, fonts, images, &scene);
+            said = r.draw(ui, screen, theme, prepared, fonts, images, &scene);
         });
+        self.last_output = said;
         out.textures_delta.clear();
         out
     }
@@ -178,7 +183,7 @@ impl Harness {
 }
 
 /// The filled rects a frame painted, in paint order.
-pub(super) fn filled(out: &egui::FullOutput) -> Vec<(Rect, Color32)> {
+pub(crate) fn filled(out: &egui::FullOutput) -> Vec<(Rect, Color32)> {
     out.shapes
         .iter()
         .filter_map(|s| match &s.shape {

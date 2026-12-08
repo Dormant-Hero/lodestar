@@ -20,6 +20,7 @@ pub mod gradient;
 mod items;
 mod lists;
 mod motion;
+mod plan;
 mod points;
 mod prefetch;
 mod prepare;
@@ -44,6 +45,7 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2
 use elements::*;
 use lists::*;
 use motion::*;
+use plan::Step;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -65,6 +67,9 @@ pub struct Output {
     /// `rail` element: the section (index into `RailScene::shown`) under the pointer / clicked.
     pub rail_hovered: Option<usize>,
     pub rail_clicked: Option<usize>,
+    /// Desktop parts: where Lodestar draws its own controls, in paint order (the slot's name,
+    /// its rect and what it is cut to).
+    pub slots: Vec<(String, Rect, Rect)>,
 }
 
 /// A view ready to draw: overrides merged, elements in draw order.
@@ -191,6 +196,8 @@ pub struct Renderer {
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
     fx_states: HashMap<(ViewKind, usize), FxState>,
+    /// The paint steps of the last desktop part drawn (plan.rs), kept to reuse the buffer.
+    steps: Vec<Step>,
 }
 
 /// The user's look switches. All on = the theme exactly as designed.
@@ -452,6 +459,7 @@ impl Renderer {
             videos: Default::default(),
             gradients: Default::default(),
             fx_states: HashMap::new(),
+            steps: Vec::new(),
         }
     }
 

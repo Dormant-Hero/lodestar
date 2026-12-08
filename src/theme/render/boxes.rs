@@ -12,15 +12,15 @@ use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node
 /// Something a part paints, in paint order.
 pub(super) struct Piece {
     /// Where it is in the part (points).
-    rect: engine::Rect,
+    pub rect: engine::Rect,
     /// What a box above it cuts it to, when one clips (part coordinates).
-    clip: Option<engine::Rect>,
+    pub clip: Option<engine::Rect>,
     /// The opacity of the boxes it is in.
-    alpha: f32,
-    what: What,
+    pub alpha: f32,
+    pub what: What,
 }
 
-enum What {
+pub(super) enum What {
     /// A leaf's placed copy (`points::place`) and its state key.
     Leaf { key: usize, el: Box<Element> },
     /// A box's own look. The pieces after it, up to `end`, are inside it.
@@ -28,7 +28,7 @@ enum What {
 }
 
 /// What a box draws behind its children.
-struct Look {
+pub(super) struct Look {
     background: Option<Brush>,
     border: Option<(Color32, [f32; 4])>,
     shadow: Option<Shadow>,
@@ -71,7 +71,22 @@ impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, rect: Rect) {
         let mut pieces = self.arrange_part(f, view, part, rect.size());
-        self.paint_pieces(f, &mut pieces, rect.min.to_vec2());
+        let at = rect.min.to_vec2();
+        let mut steps = std::mem::take(&mut self.steps);
+        self.plan(f, &pieces, at, &mut steps);
+        for step in &steps {
+            match step {
+                Step::Paint(range) => self.paint_range(f, &mut pieces[range.clone()], at),
+                Step::Slot { piece, rect, clip } => {
+                    if let What::Leaf { el, .. } = &pieces[*piece].what
+                        && let Element::Slot { slot, .. } = &**el
+                    {
+                        f.out.slots.push((slot.clone(), *rect, *clip));
+                    }
+                }
+            }
+        }
+        self.steps = steps;
     }
 
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
@@ -258,45 +273,8 @@ impl Renderer {
         Some(size.map(|s| [s.x, s.y]))
     }
 
-    /// Paint `pieces` with the part's corner at `at`. A box that doesn't show (`visible`,
-    /// its conditions, opacity 0) hides what is in it.
-    fn paint_pieces(&mut self, f: &mut Frame, pieces: &mut [Piece], at: Vec2) {
-        let base = f.painter.clone();
-        let mut i = 0;
-        while i < pieces.len() {
-            let p = &mut pieces[i];
-            let mut painter = match p.clip {
-                Some(c) => base.with_clip_rect(in_frame(c, at)),
-                None => base.clone(),
-            };
-            painter.multiply_opacity(p.alpha);
-            match &mut p.what {
-                What::Box { common, look, end } => {
-                    if !f.base.visible(common) {
-                        i = *end;
-                        continue;
-                    }
-                    let rect = in_frame(p.rect, at);
-                    self.paint_box(&painter, rect, common, look);
-                }
-                What::Leaf { key, el } => {
-                    if f.base.visible(el.common()) {
-                        let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
-                        el.common_mut().pos = pos;
-                        let screen = std::mem::replace(&mut f.screen, frame);
-                        f.painter = painter;
-                        self.draw_element(f, *key, el, false);
-                        f.screen = screen;
-                    }
-                }
-            }
-            i += 1;
-        }
-        f.painter = base;
-    }
-
     /// A box's shadow, background (with its corners) and border, in that order.
-    fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) {
+    pub(super) fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) {
         let radii = common.corner_radius.as_ref().map_or([0.0; 4], |c| {
             [&c.top_left, &c.top_right, &c.bottom_right, &c.bottom_left].map(|r| finite(r.get()).max(0.0))
         });
@@ -342,7 +320,7 @@ impl Renderer {
 }
 
 /// A part rect, in the frame where the part's corner is at `at`.
-fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
+pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
     Rect::from_min_size(pos2(r.x, r.y) + at, vec2(r.w, r.h))
 }
 
@@ -683,4 +661,4 @@ impl Measurer for TextMeasurer<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
