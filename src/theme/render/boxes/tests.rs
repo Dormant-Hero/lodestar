@@ -237,6 +237,55 @@ impl Harness {
         out
     }
 
+    /// Run `f` with a frame of the page drawn at `ppp` points to a pixel, as `draw` makes one.
+    pub fn with_frame<T>(&mut self, ppp: f32, f: &mut dyn FnMut(&mut Renderer, &mut Frame) -> T) -> T {
+        let scene = Scene {
+            kind: ViewKind::Games,
+            game: Some(&self.game),
+            collection: None,
+            items: Items::Games { games: &[], indices: &[] },
+            selected: 0,
+            list_id: 1,
+            hints: &[],
+            prompts: Default::default(),
+            opacity: 1.0,
+            interactive: false,
+            extra: SceneExtra { desk: Some(DeskScene { part: DeskPart::Page, item: None }), ..Default::default() },
+        };
+        let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut result = None;
+        self.ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                let mut frame = Frame {
+                    painter: ui.painter().clone(),
+                    screen: ui.max_rect(),
+                    bounds: ui.max_rect(),
+                    letterbox: None,
+                    theme,
+                    fonts,
+                    images,
+                    scene: &scene,
+                    base: Binder { game: scene.game, page: true, ..Binder::default() },
+                    now: 0.0,
+                    dt: 0.0,
+                    ppp,
+                    out: Output::default(),
+                    hits: vec![],
+                    row_hits: vec![],
+                    rail_hits: vec![],
+                    view_bg: None,
+                    ts: 1.0,
+                    frame: 0,
+                    bar_buttons: None,
+                    bar_drawn: false,
+                };
+                result = Some(f(r, &mut frame));
+            })
+            .textures_delta
+            .clear();
+        result.expect("the frame ran")
+    }
+
     /// Load every font the theme and egui ask for, so no font arriving later lays a part out
     /// again while a test counts layouts.
     pub fn settle_fonts(&mut self) {
@@ -406,11 +455,11 @@ fn two_pictures_in_one_box_fade_on_their_own() {
 
 #[test]
 fn a_part_and_a_controller_view_keep_their_own_states() {
-    let src = format!(
-        "{PICTURES}[[games.elements]]\ntype = \"image\"\npath = \"a.png\"\nsize = [0.5, 0.5]\n\
-         [[desktop.views.panel.elements]]\ntype = \"image\"\npath = \"b.png\"\n"
-    );
-    let mut h = Harness::with_files(&src, &[("a.png", 40, 20), ("b.png", 20, 40)]);
+    // Element 0 of the page, of the panel and of a controller view is a picture each.
+    let src = "[[desktop.views.page.elements]]\ntype = \"image\"\npath = \"a.png\"\n\
+               [[desktop.views.panel.elements]]\ntype = \"image\"\npath = \"b.png\"\n\
+               [[games.elements]]\ntype = \"image\"\npath = \"c.png\"\nsize = [0.5, 0.5]\n";
+    let mut h = Harness::with_files(src, &[("a.png", 40, 20), ("b.png", 20, 40), ("c.png", 30, 30)]);
     let size = vec2(800.0, 400.0);
     let games = h.r.prepare(&h.theme, ViewKind::Games, None, None).unwrap();
     let panel = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Panel), None, None).unwrap();
@@ -419,12 +468,16 @@ fn a_part_and_a_controller_view_keep_their_own_states() {
         h.draw_view(size, &games, None, ViewKind::Games);
         h.draw_view(size, &panel, Some(DeskPart::Panel), ViewKind::Games);
     }
-    let mut keys: Vec<usize> = h.r.states.keys().map(|(_, k)| *k).collect();
-    keys.sort();
-    let mut want = vec![0, picture_keys(DeskPart::Page)[0], picture_keys(DeskPart::Page)[1]];
-    want.push(child_key(part_key(DeskPart::Panel), 0));
-    want.sort();
-    assert_eq!(keys, want, "one state each: the view's element 0, and the parts' pictures");
+    let mut shown: Vec<String> =
+        h.r.states
+            .values()
+            .filter_map(|s| s.fade.cur.as_ref())
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+    shown.sort();
+    assert_eq!(shown, ["a.png", "b.png", "c.png"], "one state each, none shared");
+    let desk: Vec<usize> = h.r.states.keys().map(|(_, k)| *k).filter(|k| *k != 0).collect();
+    assert!(desk.iter().all(|k| k.leading_ones() >= 1), "a part's keys never meet a view's element index");
 }
 
 #[test]
@@ -1166,6 +1219,17 @@ fn a_part_is_laid_out_again_only_when_what_it_depends_on_changes() {
 }
 
 #[test]
+fn the_ui_scale_is_part_of_what_an_arrangement_depends_on() {
+    // Text is laid out on whole pixels, so its measured size depends on the scale.
+    let mut h = Harness::new(&format!("{PAGE}type = \"text\"\ntext = \"Hello\"\n"));
+    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
+    let mut key =
+        |ppp| h.with_frame(ppp, &mut |r, f| r.arrangement_key(f, &prepared.view, DeskPart::Page, vec2(400.0, 300.0)));
+    assert_eq!(key(1.0), key(1.0));
+    assert_ne!(key(1.0), key(1.25));
+}
+
+#[test]
 fn a_theme_font_arriving_lays_the_part_out_once_more() {
     let src = format!(
         "[fonts]\nregular = \"builtin:titillium-web\"\n{PAGE}type = \"text\"\ntext = \"Hello\"\nhalign = \"left\"\n"
@@ -1277,54 +1341,13 @@ fn big_page_timings() {
     let cached = t.elapsed() / runs;
     // The key alone: what every frame pays on a part that is already laid out.
     let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
-    let scene = Scene {
-        kind: ViewKind::Games,
-        game: Some(&h.game),
-        collection: None,
-        items: Items::Games { games: &[], indices: &[] },
-        selected: 0,
-        list_id: 1,
-        hints: &[],
-        prompts: Default::default(),
-        opacity: 1.0,
-        interactive: false,
-        extra: SceneExtra { desk: Some(DeskScene { part: DeskPart::Page, item: None }), ..Default::default() },
-    };
-    let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
-    let mut key = std::time::Duration::ZERO;
-    h.ctx
-        .run_ui(egui::RawInput::default(), |ui| {
-            let mut f = Frame {
-                painter: ui.painter().clone(),
-                screen: ui.max_rect(),
-                bounds: ui.max_rect(),
-                letterbox: None,
-                theme,
-                fonts,
-                images,
-                scene: &scene,
-                base: Binder { game: scene.game, page: true, ..Binder::default() },
-                now: 0.0,
-                dt: 0.0,
-                ppp: 1.0,
-                out: Output::default(),
-                hits: vec![],
-                row_hits: vec![],
-                rail_hits: vec![],
-                view_bg: None,
-                ts: 1.0,
-                frame: 0,
-                bar_buttons: None,
-                bar_drawn: false,
-            };
-            let t = std::time::Instant::now();
-            for _ in 0..runs {
-                std::hint::black_box(r.arrangement_key(&mut f, &prepared.view, DeskPart::Page, size));
-            }
-            key = t.elapsed() / runs;
-        })
-        .textures_delta
-        .clear();
+    let key = h.with_frame(1.0, &mut |r, f| {
+        let t = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(r.arrangement_key(f, &prepared.view, DeskPart::Page, size));
+        }
+        t.elapsed() / runs
+    });
     println!("300-element page: frame with a new layout {laid_out:?}, cached frame {cached:?}, its key {key:?}");
 }
 

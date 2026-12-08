@@ -64,8 +64,17 @@ fn a_part_reports_each_slot_with_its_clip() {
 
 #[test]
 fn a_box_that_doesnt_show_leaves_out_its_slots_and_paint() {
-    let src = BUTTON.replace("layout = \"overlay\"\n", "layout = \"overlay\"\nvisible_if = \"{game.favorite}\"\n");
-    let mut h = Harness::new(&src);
-    let out = h.draw(vec2(400.0, 300.0));
-    assert!(h.r.steps.is_empty() && h.last_output.slots.is_empty() && filled(&out).is_empty());
+    // Faded out, it keeps its place in the layout, so it is the paint that leaves it out; in a
+    // tile, so is one its condition hides.
+    let faded = BUTTON.replace("layout = \"overlay\"\n", "layout = \"overlay\"\nopacity = 0\n");
+    let hidden = BUTTON
+        .replace("layout = \"overlay\"\n", "layout = \"overlay\"\nvisible_if = \"{game.favorite}\"\n")
+        .replace("desktop.views.page", "desktop.views.tile");
+    for (src, part) in [(faded, DeskPart::Page), (hidden, DeskPart::Tile)] {
+        let mut h = Harness::new(&src);
+        h.part = part;
+        let out = h.draw(vec2(400.0, 300.0));
+        assert!(h.r.steps.is_empty(), "{part:?}");
+        assert!(h.last_output.slots.is_empty() && filled(&out).is_empty(), "{part:?}");
+    }
 }

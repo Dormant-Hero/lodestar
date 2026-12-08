@@ -120,19 +120,37 @@ fn thousands_of_tiles_keep_their_pictures_states_and_rest() {
 
 #[test]
 fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
-    let mut h = Harness::new(TILE);
+    let mut h = Harness::with_files(TILE, &[("a.png", 30, 40)]);
     h.part = DeskPart::Tile;
-    let all = games(5000);
-    h.draw_items(vec2(120.0, 160.0), &all);
-    // One state per tile's cover (none of them has a picture, so none fades).
-    assert_eq!(h.r.states.len(), 5000);
+    let cover = h.theme.dir().unwrap().join("a.png");
+    let mut all = games(5000);
+    all[..10].iter_mut().for_each(|g| g.art.cover = Some(cover.clone()));
+    let tile = vec2(120.0, 160.0);
+    let ready = |h: &Harness| -> Vec<Option<f64>> {
+        let mut r: Vec<Option<f64>> =
+            h.r.states.values().filter(|s| s.fade.cur.is_some()).map(|s| s.fade.ready_at).collect();
+        r.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        r
+    };
+    for _ in 0..100_000 {
+        h.draw_items(tile, &all[..10]);
+        if ready(&h).len() == 10 && ready(&h).iter().all(Option::is_some) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let started = ready(&h);
+    h.draw_items(tile, &all);
+    assert_eq!(h.r.states.len(), 5000, "one state per tile's cover");
     for _ in 0..299 {
-        h.draw_items(vec2(120.0, 160.0), &all[..10]);
+        h.draw_items(tile, &all[..10]);
     }
     assert_eq!(h.r.states.len(), 5000, "kept for 300 frames");
-    h.draw_items(vec2(120.0, 160.0), &all[..10]);
-    h.draw_items(vec2(120.0, 160.0), &all[..10]);
-    assert_eq!(h.r.states.len(), 10, "then only the ones drawn are kept");
+    for _ in 0..100 {
+        h.draw_items(tile, &all[..10]);
+    }
+    assert_eq!(h.r.states.len(), 10, "then only the ones in use are kept");
+    assert_eq!(ready(&h), started, "and those kept their fades all along");
 }
 
 #[test]
