@@ -75,7 +75,11 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch = true;
         }
     });
-    hint_text(ui, "Ctrl + mouse wheel, or Ctrl with + and -, changes it too. Ctrl + 0 goes back to 1×.", pal);
+    hint_text(
+        ui,
+        "Ctrl with + and -, or Ctrl + mouse wheel away from the covers, changes it too. Ctrl + 0 goes back to 1×.",
+        pal,
+    );
     ch |= ui
         .checkbox(&mut st.config.desktop.own_windows, "Open settings and editors in their own windows")
         .on_hover_text(
