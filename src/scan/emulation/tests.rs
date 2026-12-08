@@ -1709,6 +1709,23 @@ fn a_second_copy_of_a_discs_cue_keeps_the_other_discs() {
 }
 
 #[test]
+fn a_file_two_discs_list_is_listed_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    for d in 1..=2 {
+        let stem = format!("Metal Gear Solid (USA) (Disc {d})");
+        write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_005.9{d}"), &stem));
+        // Disc 2's cue was copied from disc 1's and still names its bin.
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&["Metal Gear Solid (USA) (Disc 1).bin"]));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let files = &games[0].emu.as_ref().unwrap().files;
+    assert_eq!(files.len(), 3, "{files:?}");
+}
+
+#[test]
 fn disc_sets_in_folders_of_their_own_are_one_game() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("roms/psx");

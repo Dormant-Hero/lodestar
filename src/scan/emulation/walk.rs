@@ -966,8 +966,11 @@ fn join(games: &mut [Candidate], to: usize, i: usize) {
         (g.root, g.rom.clone(), g.files.clone(), g.size, g.copies.clone(), g.missing.clone())
     };
     let g = &mut games[to];
-    g.files.push(rom.clone());
-    g.files.extend(files);
+    for f in std::iter::once(rom.clone()).chain(files) {
+        if f != g.rom && !g.files.contains(&f) {
+            g.files.push(f);
+        }
+    }
     g.missing.extend(missing);
     g.size = g.size.zip(size).map(|(a, b)| a + b);
     g.copies.push((root, rom));
