@@ -238,6 +238,101 @@ pub struct AppState {
 const GAME_END_SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
 
 impl AppState {
+    /// The state before the first frame, its workers started. The window and the tests both start
+    /// here, so the context is set up the same way for both: the saved interface scale, and
+    /// egui's own zoom keys off (ui/desktop/zoom.rs). Automatic art, lookups and the window
+    /// options start off; the window turns on what it uses. The message is for a theme in the
+    /// config that couldn't be loaded, `mode`'s first.
+    pub(crate) fn new(
+        ctx: &egui::Context,
+        paths: Paths,
+        config: Config,
+        db: Db,
+        mode: Mode,
+        autostart: crate::autostart_app::AutostartState,
+    ) -> (AppState, Option<String>) {
+        crate::ui::desktop::zoom::set_up(ctx, config.ui_scale);
+        let themes = ThemeManager::new(paths.themes_dir());
+        let (desktop_theme, desktop_problem) =
+            themes.load_with_scheme(&config.desktop_theme, config.desktop_color_scheme.as_deref());
+        let (controller_theme, controller_problem) =
+            themes.load_with_scheme(&config.controller.theme, config.controller.color_scheme.as_deref());
+        let problem = if mode == Mode::Controller {
+            controller_problem.or(desktop_problem)
+        } else {
+            desktop_problem.or(controller_problem)
+        };
+        let (bg_tx, bg_rx) = unbounded();
+        let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
+        addons.refresh();
+        let st = AppState {
+            addons,
+            images: ImageCache::new(ctx, paths.thumbs_dir()),
+            launcher: Launcher::with_log_dir(ctx, paths.cache_dir.join("logs")),
+            input: InputHub::new(ctx, &config.controller),
+            metadata: MetadataFetcher::new(ctx, paths.art_dir(), &config.metadata),
+            achievements: crate::achievements::Hub::new(ctx, paths.cache_dir.join("achievements")),
+            achievements_fake_for: None,
+            achievements_published: false,
+            art: crate::art::ArtService::new(
+                ctx,
+                paths.art_dir(),
+                paths.cache_dir.join("art-thumbs"),
+                &config.metadata,
+            ),
+            art_state: Default::default(),
+            auto_art: Default::default(),
+            igdb_backfill: Default::default(),
+            wiki_backfill: Default::default(),
+            lookups: Default::default(),
+            import_state: Default::default(),
+            merge_suggestions: vec![],
+            library: Library::default(),
+            excl: Default::default(),
+            fonts: FontRegistry::new(),
+            themes,
+            desktop_theme,
+            controller_theme,
+            mode,
+            scan: ScanStatus::default(),
+            toasts: vec![],
+            ctx: ctx.clone(),
+            bg_tx,
+            bg_rx,
+            pending_mode: None,
+            quit: false,
+            minimized_for_game: false,
+            game_ended_at: None,
+            style_generation: 1,
+            scan_count: 0,
+            rescan_queued: false,
+            force_windowed: false,
+            no_minimize: false,
+            no_launch: false,
+            window_restorable: false,
+            launch_undo: Default::default(),
+            rescan_at: None,
+            failed_launches: Default::default(),
+            non_play_sessions: Default::default(),
+            edit_bg: Default::default(),
+            steam_names: Default::default(),
+            switch_prompt: None,
+            switch: Default::default(),
+            game_opts: Default::default(),
+            running: Default::default(),
+            shell: Default::default(),
+            romm: Default::default(),
+            update: Default::default(),
+            welcome: Default::default(),
+            autostart,
+            secrets: Default::default(),
+            paths,
+            config,
+            db,
+        };
+        (st, problem)
+    }
+
     // ----- game actions -----
 
     /// Play: the game's Play action when it has one, else its own launch.
@@ -1128,7 +1223,6 @@ impl AppState {
 impl AppState {
     /// A full state on a temporary root (no window, no scan). Spawns the usual worker threads.
     pub(crate) fn for_test(root: &std::path::Path) -> AppState {
-        let ctx = egui::Context::default();
         let paths = Paths {
             home: root.join("home"),
             config_dir: root.join("config"),
@@ -1138,80 +1232,12 @@ impl AppState {
         let mut config = Config::default();
         config.metadata.steam_store = false;
         config.metadata.steamgriddb_key = None;
-        crate::ui::desktop::zoom::set_up(&ctx, config.ui_scale);
         let db = Db::open(&paths.db_file()).unwrap();
-        let games = db.load_all().unwrap();
-        let themes = ThemeManager::new(paths.themes_dir());
-        let (desktop_theme, _) = themes.load_checked(&config.desktop_theme);
-        let (controller_theme, _) = themes.load_checked(&config.controller.theme);
-        let (bg_tx, bg_rx) = unbounded();
-        let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
-        addons.refresh();
-        let mut st = AppState {
-            addons,
-            images: ImageCache::new(&ctx, paths.thumbs_dir()),
-            launcher: Launcher::with_log_dir(&ctx, paths.cache_dir.join("logs")),
-            input: InputHub::new(&ctx, &config.controller),
-            metadata: MetadataFetcher::new(&ctx, paths.art_dir(), &config.metadata),
-            achievements: crate::achievements::Hub::new(&ctx, paths.cache_dir.join("achievements")),
-            achievements_fake_for: None,
-            achievements_published: false,
-            art: crate::art::ArtService::new(
-                &ctx,
-                paths.art_dir(),
-                paths.cache_dir.join("art-thumbs"),
-                &config.metadata,
-            ),
-            art_state: Default::default(),
-            auto_art: Default::default(),
-            igdb_backfill: Default::default(),
-            wiki_backfill: Default::default(),
-            lookups: Default::default(),
-            import_state: Default::default(),
-            merge_suggestions: vec![],
-            library: Library::default(),
-            excl: Default::default(),
-            fonts: FontRegistry::new(),
-            themes,
-            desktop_theme,
-            controller_theme,
-            mode: Mode::Desktop,
-            scan: ScanStatus::default(),
-            toasts: vec![],
-            ctx,
-            bg_tx,
-            bg_rx,
-            pending_mode: None,
-            quit: false,
-            minimized_for_game: false,
-            game_ended_at: None,
-            style_generation: 1,
-            scan_count: 0,
-            rescan_queued: false,
-            force_windowed: true,
-            no_minimize: true,
-            no_launch: false,
-            window_restorable: false,
-            launch_undo: Default::default(),
-            rescan_at: None,
-            failed_launches: Default::default(),
-            non_play_sessions: Default::default(),
-            edit_bg: Default::default(),
-            steam_names: Default::default(),
-            switch_prompt: None,
-            switch: Default::default(),
-            game_opts: Default::default(),
-            running: Default::default(),
-            shell: Default::default(),
-            romm: Default::default(),
-            update: Default::default(),
-            welcome: Default::default(),
-            autostart: crate::autostart_app::AutostartState::new(root.join("autostart"), false),
-            secrets: Default::default(),
-            paths,
-            config,
-            db,
-        };
+        let autostart = crate::autostart_app::AutostartState::new(root.join("autostart"), false);
+        let (mut st, _) = AppState::new(&egui::Context::default(), paths, config, db, Mode::Desktop, autostart);
+        st.force_windowed = true;
+        st.no_minimize = true;
+        let games = st.db.load_all().unwrap();
         st.set_games(games);
         st
     }
