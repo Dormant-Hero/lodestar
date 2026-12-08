@@ -49,8 +49,12 @@ pub(crate) fn set_up(ctx: &egui::Context, ui_scale: f32) {
 }
 
 /// `steps` tenths up (or down) from `scale`, the first step to the next tenth when it lies
-/// between two (1.25 → 1.3 or 1.2), within the slider's range.
+/// between two (1.25 → 1.3 or 1.2), within the slider's range. A scale set past the range in
+/// config.toml stays when the key points further out.
 pub(super) fn step(scale: f32, steps: i32) -> f32 {
+    if (steps > 0 && scale >= SCALE_MAX) || (steps < 0 && scale <= SCALE_MIN) {
+        return scale;
+    }
     let tenths = scale * 10.0;
     let from = match steps.signum() {
         1 => (tenths + 1e-3).floor(),
@@ -209,6 +213,12 @@ mod tests {
         assert_eq!((step(0.8, -1), step(0.75, -1), step(0.75, 1)), (0.75, 0.75, 0.8));
         assert_eq!((step(1.9, 1), step(2.0, 1), step(1.5, 9)), (2.0, 2.0, 2.0));
         assert_eq!(step(1.25, 0), 1.25);
+    }
+
+    #[test]
+    fn a_scale_past_the_range_only_moves_back_towards_it() {
+        assert_eq!((step(3.0, 1), step(3.0, -1)), (3.0, 2.0));
+        assert_eq!((step(0.6, -1), step(0.6, 1)), (0.6, 0.75));
     }
 
     fn wheel(dy: f32, unit: MouseWheelUnit, modifiers: Modifiers) -> Event {
