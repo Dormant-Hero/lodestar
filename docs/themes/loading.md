@@ -154,5 +154,6 @@ entry it came from. The patches of variants, screen shapes and console looks are
 and the elements a patch brings count for the screen it reaches, beside that screen's own. A gradient's stops
 and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` (its
 background layers and masks too) and the control looks included.
-Elements nest at most 31 deep. While drawing, text is at most 512 pixels tall, a tiled picture draws at most
-16,384 tiles (past them the tiles grow), and a drawing (SVG) is made at most 8,192 pixels a side and 64 MB.
+Elements nest at most 31 deep, and brackets in a `visible_if` or `hidden_if` at most 32. While drawing, text is
+at most 512 pixels tall, a tiled picture draws at most 16,384 tiles (past them the tiles grow), and a drawing
+(SVG) is made at most 8,192 pixels a side and 64 MB.
