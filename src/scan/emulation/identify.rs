@@ -112,7 +112,10 @@ impl HashCache {
             && e.mtime == mtime
         {
             self.hits += 1;
-            return e.probe.clone();
+            let mut probe = e.probe.clone();
+            let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+            title_id_role(&names::ext(&name), &mut probe);
+            return probe;
         }
         self.probed += 1;
         let probe = probe_file(path, size);
@@ -305,17 +308,7 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
     {
         p.title_id = Some(id);
     }
-    if matches!(ext.as_str(), "3ds" | "cci" | "cia")
-        && let Some(id) = p.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok())
-    {
-        p.role = names::three_ds_role(id);
-    }
-    if matches!(ext.as_str(), "nsp" | "nsz" | "xci" | "xcz")
-        && let Some(id) = &p.title_id
-        && let Ok(v) = u64::from_str_radix(id, 16)
-    {
-        p.role = names::switch_role(v);
-    }
+    title_id_role(&ext, &mut p);
     // A PS Vita archive is known by its title id; its CRC matches no database.
     let vita_app = vita_archive_ext(&ext) && p.serial.is_some();
     if size <= MAX_CRC && size > 0 && p.crc.is_none() && !vita_app && !COMPRESSED.contains(&ext.as_str()) {
@@ -324,6 +317,17 @@ pub fn probe_file(path: &Path, size: u64) -> Probe {
         p.crc_alt = alt;
     }
     p
+}
+
+/// What a Switch or 3DS file's title id makes it: the game, an update or DLC. Worked out again
+/// on every read, cached or not, so a cache written by an older version can't hide an add-on.
+fn title_id_role(ext: &str, p: &mut Probe) {
+    let Some(id) = p.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok()) else { return };
+    match ext {
+        "3ds" | "cci" | "cia" => p.role = names::three_ds_role(id),
+        "nsp" | "nsz" | "xci" | "xcz" => p.role = names::switch_role(id),
+        _ => {}
+    }
 }
 
 /// CRC32 of the whole file, plus the CRC without a copier / iNES header (or byte-swapped to

@@ -1516,6 +1516,34 @@ fn a_file_only_named_like_an_add_on_without_its_game_is_listed() {
     assert_eq!(games[0].emu.as_ref().unwrap().rom, sw.join("Famicom Detective Club [Patch].nsp"));
 }
 
+#[test]
+fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dlc = tmp.path().join("switch/Octopath Traveler II [0100A3501946F000][v0].nsp");
+    let cia = tmp.path().join("3ds/Pokemon X (USA) [0004008C00055D00].cia");
+    let game = tmp.path().join("switch/Octopath Traveler II [0100A3501946E000][v0].nsp");
+    for p in [&dlc, &cia, &game] {
+        write_file(p, [0u8; 16]);
+    }
+    // What an older version stored: the title id, but no role (or one read by 12 bits).
+    let entry = |id: &str| serde_json::json!({ "size": 16, "mtime": 7, "probe": { "title_id": id } });
+    let old = serde_json::json!({
+        "version": 2,
+        "files": {
+            dlc.to_string_lossy(): entry("0100A3501946F000"),
+            cia.to_string_lossy(): entry("0004008C00055D00"),
+            game.to_string_lossy(): entry("0100A3501946E000"),
+        }
+    });
+    let cache_file = tmp.path().join("hash-cache.json");
+    write_file(&cache_file, serde_json::to_vec(&old).unwrap());
+    let mut cache = identify::HashCache::load(Some(cache_file));
+    assert_eq!(cache.probe(&dlc, 16, 7).role, Some(Role::Dlc));
+    assert_eq!(cache.probe(&cia, 16, 7).role, Some(Role::Dlc));
+    assert_eq!(cache.probe(&game, 16, 7).role, None);
+    assert_eq!(cache.hits, 3);
+}
+
 /// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.
 fn ps1_disc(serial_file: &str, tag: &str) -> Vec<u8> {
     let mut bin = raw_bin(&iso(&[("SYSTEM.CNF", format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n").as_bytes())]));
