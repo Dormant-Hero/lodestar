@@ -1727,6 +1727,30 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
     assert!(why.contains("Brigandine (USA).bin"), "{why}");
 }
 
+/// Two whole copies of a disc (cue and bin each) are one game that keeps both copies' files.
+#[test]
+fn a_second_copy_of_a_disc_keeps_all_its_files_with_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    let stem = "Medievil (USA)";
+    for dir in [psx.clone(), psx.join("Backup")] {
+        write_file(&dir.join(format!("{stem}.bin")), ps1_disc("SCUS_942.27", stem));
+        write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(e.rom, psx.join(format!("{stem}.cue")));
+    let mut files = e.files.clone();
+    files.sort();
+    let backup = psx.join("Backup");
+    assert_eq!(
+        files,
+        [backup.join(format!("{stem}.bin")), backup.join(format!("{stem}.cue")), psx.join(format!("{stem}.bin"))]
+    );
+}
+
 #[test]
 fn a_second_copy_of_a_discs_cue_keeps_the_other_discs() {
     let tmp = tempfile::tempdir().unwrap();
