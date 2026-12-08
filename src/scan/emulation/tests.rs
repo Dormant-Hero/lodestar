@@ -1645,7 +1645,7 @@ fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
     let now = scan_env(&c, &Env::default()).unwrap();
     assert_eq!(now.len(), 1);
     let old: Vec<ScannedGame> = std::iter::once(&now[0].source_id)
-        .chain(now[0].absorbs.iter().map(|(_, s)| s))
+        .chain(now[0].absorbs.iter().map(|(_, s)| s).filter(|s| s.ends_with(".cue")))
         .map(|sid| {
             let mut g = now[0].clone();
             g.source_id = sid.clone();
@@ -1667,6 +1667,38 @@ fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
     let after = db.load_all().unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!((after[0].id, after[0].playtime_secs, after[0].favorite), (first, 1800, true));
+}
+
+/// A cue an older scan couldn't follow (its bin named another way) left the bin a game of its
+/// own, the one the user played: now the cue finds the bin, and the bin's entry hands over.
+#[test]
+fn a_bin_an_older_scan_listed_alone_hands_over_to_its_cue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    write_file(&psx.join("Bom Game (USA).bin"), ps1_disc("SLUS_001.01", "bom"));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let bin_alone = scan_env(&c, &Env::default()).unwrap();
+    write_file(&psx.join("Bom Game (USA).cue"), format!("\u{feff}{}", cue_text(&["bom game (usa).BIN"])));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1, "{:?}", summary(&now));
+    let mut cue_alone = now[0].clone();
+    cue_alone.absorbs.clear();
+    cue_alone.emu.as_mut().unwrap().files.clear();
+    let old: Vec<ScannedGame> = bin_alone.into_iter().chain([cue_alone]).collect();
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    assert_eq!(before.len(), 2);
+    let bin = before.iter().find(|g| g.source_id.ends_with(".bin")).unwrap().id;
+    db.add_playtime(bin, 120).unwrap();
+    db.set_favorite(bin, true).unwrap();
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1, "the bin's entry is gone");
+    assert_eq!(
+        (after[0].source_id.as_str(), after[0].playtime_secs, after[0].favorite),
+        ("f1/psx/Bom Game (USA).cue", 120, true)
+    );
 }
 
 fn emulator(id: &str, program: &str) -> crate::emulation::detect::Emulator {

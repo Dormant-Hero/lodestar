@@ -1068,12 +1068,9 @@ fn upsert_scanned(
 /// game now): the user's data moves to that game's row and the old row goes, so no
 /// "missing" ghost keeps the favourite, tags or collections.
 fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(Source, String)>) -> Result<()> {
-    let id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
-        Ok(conn
-            .query_row("SELECT id FROM games WHERE source = ?1 AND source_id = ?2", params![src.key(), sid], |r| {
-                r.get::<_, i64>(0)
-            })
-            .optional()?)
+    let mut id_of = conn.prepare_cached("SELECT id FROM games WHERE source = ?1 AND source_id = ?2")?;
+    let mut id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
+        Ok(id_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?)
     };
     for g in games.iter().filter(|g| !g.absorbs.is_empty()) {
         let Some(to) = id_of(g.source, &g.source_id)? else { continue };

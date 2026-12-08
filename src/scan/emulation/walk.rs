@@ -568,6 +568,8 @@ impl<'a> Walker<'a> {
                 let lead = &files[i];
                 let probe_path = data.clone().unwrap_or_else(|| lead.path.clone());
                 let mut c = self.candidate(dir, lead, children, Some(probe_path), plat, console_dir, &files);
+                // An older scan that didn't find them by these names listed them on their own.
+                c.copies = c.files.iter().map(|f| (self.root_idx, f.clone())).collect();
                 c.unresolved = unresolved;
                 found.push(c);
             }
