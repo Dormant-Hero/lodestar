@@ -87,9 +87,10 @@ Any other quote is an ordinary character, so `{game.name} == Baldur's Gate` need
 ### Mistakes
 
 - `!` before a comparison is part of the text, not "not": `!{game.name} == Portal` compares the name with a
-  "!" in front with "Portal". Write `{game.name} != Portal`, or `!({game.playcount} > 3)` for the other operators.
+  "!" in front with "Portal". Write `{game.name} != Portal`, or `!({game.playcount} > 3)` for the other
+  operators. The theme creator's Check page points these out.
 - A condition with a bracket that isn't closed, brackets nested more than 32 deep, or anything but `&&` or `||`
   after a closing bracket can't be read: it counts as false, so a `visible_if` element never shows and a
-  `hidden_if` element never hides.
+  `hidden_if` element never hides. The Check page names the element and the reason.
 - A condition may be at most 4 KB long; a longer one isn't read at all (the element is drawn as if it had
   none).
