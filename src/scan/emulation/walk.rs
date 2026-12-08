@@ -126,6 +126,8 @@ pub struct Candidate {
     /// A playlist or sheet none of whose files is there: it joins its game when the scan finds
     /// that, else it is listed with Play saying what is missing.
     pub unresolved: bool,
+    /// File names its sheets list that aren't in the sheet's folder.
+    pub missing: Vec<String>,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -245,6 +247,7 @@ impl<'a> Walker<'a> {
                 self.group(&root.path, files, None, &root.path.clone());
             }
         }
+        find_moved_files(&mut self.out);
         drop_listed_files(&mut self.out);
         // Discs in folders of their own ("Game (Disc 1)/Game (Disc 1).cue").
         merge_disc_sets(&mut self.out);
@@ -476,6 +479,7 @@ impl<'a> Walker<'a> {
             copies: vec![],
             addons: vec![],
             unresolved: false,
+            missing: vec![],
         })
     }
 
@@ -574,6 +578,9 @@ impl<'a> Walker<'a> {
                 // An older scan that didn't find them by these names listed them on their own.
                 c.copies = c.files.iter().map(|f| (self.root_idx, f.clone())).collect();
                 c.unresolved = unresolved;
+                if ext != "m3u" {
+                    c.missing = refs.missing.into_iter().filter(|n| !n.contains(['/', '\\'])).collect();
+                }
                 found.push(c);
             }
         }
@@ -614,13 +621,7 @@ impl<'a> Walker<'a> {
         console_dir: &Path,
         files: &[FileInfo],
     ) -> Candidate {
-        let info = |p: &Path| -> Option<FileInfo> {
-            files.iter().find(|f| f.path == p).cloned().or_else(|| {
-                let m = std::fs::metadata(p).ok()?;
-                let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64;
-                Some(FileInfo { path: p.to_path_buf(), name: file_name(p), size: m.len(), mtime })
-            })
-        };
+        let info = |p: &Path| files.iter().find(|f| f.path == p).cloned().or_else(|| file_info(p));
         let size: u64 = lead.size + children.iter().filter_map(|c| info(c)).map(|f| f.size).sum::<u64>();
         let mut rom_names = vec![lead.name.clone()];
         rom_names.extend(children.iter().map(|c| file_name(c)));
@@ -649,8 +650,15 @@ impl<'a> Walker<'a> {
             copies: vec![],
             addons: vec![],
             unresolved: false,
+            missing: vec![],
         }
     }
+}
+
+fn file_info(p: &Path) -> Option<FileInfo> {
+    let m = std::fs::metadata(p).ok()?;
+    let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64;
+    Some(FileInfo { path: p.to_path_buf(), name: file_name(p), size: m.len(), mtime })
 }
 
 /// One file name a playlist / sheet line gives, with what is needed to find it leniently.
@@ -953,16 +961,44 @@ fn set_dir(g: &Candidate) -> &Path {
 
 /// Game `i`'s files go to game `to`; the library entry an older scan made for `i` hands over.
 fn join(games: &mut [Candidate], to: usize, i: usize) {
-    let (root, rom, files, size, copies) = {
+    let (root, rom, files, size, copies, missing) = {
         let g = &games[i];
-        (g.root, g.rom.clone(), g.files.clone(), g.size, g.copies.clone())
+        (g.root, g.rom.clone(), g.files.clone(), g.size, g.copies.clone(), g.missing.clone())
     };
     let g = &mut games[to];
     g.files.push(rom.clone());
     g.files.extend(files);
+    g.missing.extend(missing);
     g.size = g.size.zip(size).map(|(a, b)| a + b);
     g.copies.push((root, rom));
     g.copies.extend(copies);
+}
+
+/// A file a sheet names that isn't in the sheet's folder: the one file of that name (in any
+/// case) found as a game of its own elsewhere in the console's folder. It goes with the
+/// sheet's game, and [`drop_listed_files`] then folds its entry in.
+fn find_moved_files(games: &mut [Candidate]) {
+    let mut by_name: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+    for g in games.iter().filter(|g| !g.folder_game && g.files.is_empty()) {
+        by_name.entry((g.console_dir.clone(), file_name(&g.rom).to_lowercase())).or_default().push(g.rom.clone());
+    }
+    for g in games.iter_mut() {
+        for name in std::mem::take(&mut g.missing) {
+            let Some([found]) = by_name.get(&(g.console_dir.clone(), name.to_lowercase())).map(Vec::as_slice) else {
+                continue;
+            };
+            if *found == g.rom || g.files.contains(found) {
+                continue;
+            }
+            let info = file_info(found);
+            if g.unresolved {
+                g.unresolved = false;
+                g.probe_file.clone_from(&info);
+            }
+            g.files.push(found.clone());
+            g.size = g.size.zip(info.map(|f| f.size)).map(|(a, b)| a + b);
+        }
+    }
 }
 
 /// A file another game lists (a bin its cue in another folder names) is not a game of its own.

@@ -1579,10 +1579,24 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
     for cue in ["Vagrant Story (USA)/Vagrant Story (USA).cue", "Vagrant Story (USA).cue"] {
         write_file(&psx.join(cue), cue_text(&["Vagrant Story (USA).bin"]));
     }
+    // A disc's bin moved to another folder; a lone cue whose bin is elsewhere, in other case.
+    let cc = |d: u32| format!("Chrono Cross (USA) (Disc {d})");
+    write_file(&psx.join(format!("{}.bin", cc(1))), ps1_disc("SLUS_010.41", &cc(1)));
+    write_file(&psx.join(format!("other/{}.bin", cc(2))), ps1_disc("SLUS_010.80", &cc(2)));
+    for d in 1..=2 {
+        write_file(&psx.join(format!("{}.cue", cc(d))), cue_text(&[&format!("{}.bin", cc(d))]));
+    }
+    write_file(&psx.join("bins/APE ESCAPE (USA).BIN"), ps1_disc("SCUS_944.23", "ape"));
+    write_file(&psx.join("Ape Escape (USA).cue"), cue_text(&["Ape Escape (USA).bin"]));
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&psx)).unwrap();
     let names = summary(&games);
-    assert_eq!(games.len(), 5, "{names:?}");
+    assert_eq!(games.len(), 7, "{names:?}");
+    let chrono = find(&games, "Chrono Cross").emu.as_ref().unwrap();
+    assert!(chrono.files.contains(&psx.join(format!("other/{}.bin", cc(2)))), "{:?}", chrono.files);
+    let ape = find(&games, "Ape Escape").emu.as_ref().unwrap();
+    assert_eq!(ape.files, vec![psx.join("bins/APE ESCAPE (USA).BIN")]);
+    assert_eq!(crate::emulation::registry::unplayable_ref(ape), None);
     let ff9 = find(&games, "Final Fantasy IX");
     assert!(ff9.emu.as_ref().unwrap().files.contains(&psx.join("Final Fantasy IX (USA) (Disc 2).cue")));
     let vs = find(&games, "Vagrant Story");
