@@ -286,7 +286,7 @@ fn picture_keys(part: DeskPart) -> [usize; 2] {
     [child_key(b, 0), child_key(b, 1)]
 }
 
-const PICTURES: &str = "[[desktop.views.page.elements]]\ntype = \"box\"\nid = \"b\"\n\
+const PICTURES: &str = "[[desktop.views.page.elements]]\ntype = \"box\"\nid = \"b\"\nlayout = \"overlay\"\n\
     [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"a\"\npath = \"a.png\"\nfade_ms = 300\n\
     width = 100\nheight = 50\nhalign = \"left\"\n\
     [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"b2\"\npath = \"b.png\"\nfade_ms = 300\n\
@@ -341,7 +341,8 @@ fn boxes_32_deep_lay_out_on_a_small_stack() {
     let mut el = view.elements.remove(0);
     for _ in 0..32 {
         let common = Common { padding: Some(Sides::all(1.0)), ..Common::default() };
-        el = Element::Box { keys: BoxKeys::default(), common, children: vec![el] };
+        let keys = BoxKeys { layout: BoxLayout::Overlay, ..BoxKeys::default() };
+        el = Element::Box { keys, common, children: vec![el] };
     }
     view.elements.push(el);
     let draw = move || {
@@ -359,7 +360,7 @@ fn elements_of_a_box_paint_by_z_then_in_file_order() {
     let src = format!(
         "{PAGE}type = \"rect\"\ncolor = \"#010000\"\nz = 2\n\
          {PAGE}type = \"rect\"\ncolor = \"#020000\"\n\
-         {PAGE}type = \"box\"\nz = 1\n\
+         {PAGE}type = \"box\"\nlayout = \"overlay\"\nz = 1\n\
          [[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#030000\"\nz = 5\n\
          [[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#040000\"\n\
          {PAGE}type = \"rect\"\ncolor = \"#050000\"\n"
@@ -374,7 +375,7 @@ fn kinds_a_part_doesnt_take_take_no_space_and_draw_nothing() {
     // The loader leaves such a part out, but the creator's model can hold one (a pasted
     // element) while it is open.
     let src = format!(
-        "{PAGE}type = \"box\"\nlayout = \"stack\"\n\
+        "{PAGE}type = \"box\"\nlayout = \"overlay\"\n\
          [[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"r\"\ncolor = \"#ff0000\"\n\
          [[games.elements]]\ntype = \"helpbar\"\nid = \"bar\"\n"
     );
@@ -387,4 +388,64 @@ fn kinds_a_part_doesnt_take_take_no_space_and_draw_nothing() {
     let out = h.draw(vec2(100.0, 100.0));
     assert!(collapsed("bar"));
     assert_eq!(filled(&out).len(), 1, "only the rect is drawn");
+}
+
+/// A box of three rects (`a` 40 × 20, `b` 60 × 30, `c` 20 × 10) with `keys`, aligned left / top.
+fn three(keys: &str, extra: [&str; 3]) -> String {
+    let child = |id: &str, w: u32, h: u32, more: &str| {
+        format!(
+            "[[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"{id}\"\nwidth = {w}\nheight = {h}\n{more}\n"
+        )
+    };
+    format!(
+        "{PAGE}type = \"box\"\nid = \"box\"\n{keys}\n{}{}{}",
+        child("a", 40, 20, extra[0]),
+        child("b", 60, 30, extra[1]),
+        child("c", 20, 10, extra[2])
+    )
+}
+
+#[test]
+fn a_stack_lines_its_children_up_with_gaps() {
+    let top_left = "halign = \"left\"\nvalign = \"top\"";
+    let mut h = Harness::new(&three(&format!("layout = \"stack\"\ngap = 5\n{top_left}"), [top_left; 3]));
+    h.draw(vec2(400.0, 300.0));
+    assert_eq!(rect_of("a"), r(0.0, 0.0, 40.0, 20.0), "unset direction: down");
+    assert_eq!(rect_of("b"), r(0.0, 25.0, 60.0, 30.0));
+    assert_eq!(rect_of("c"), r(0.0, 60.0, 20.0, 10.0));
+    assert_eq!(rect_of("box"), r(0.0, 0.0, 60.0, 70.0));
+    let mut h =
+        Harness::new(&three(&format!("layout = \"stack\"\ndirection = \"horizontal\"\ngap = 5\n{top_left}"), [""; 3]));
+    h.draw(vec2(400.0, 300.0));
+    assert_eq!(rect_of("a"), r(0.0, 5.0, 40.0, 20.0), "centred across, where a stretch stops");
+    assert_eq!(rect_of("b"), r(45.0, 0.0, 60.0, 30.0));
+    assert_eq!(rect_of("c"), r(110.0, 10.0, 20.0, 10.0));
+}
+
+#[test]
+fn a_dock_pins_children_to_its_edges_and_fills_the_rest() {
+    let size = vec2(400.0, 300.0);
+    let dock = |a: &str, b: &str, c: &str| {
+        let mut h = Harness::new(&three("layout = \"dock\"", [a, b, c]));
+        h.draw(size);
+        [rect_of("a"), rect_of("b"), rect_of("c")]
+    };
+    // Each edge, the last child filling what is left (each centred in its place, as its size
+    // stops it stretching).
+    let [a, b, c] = dock("dock = \"top\"", "dock = \"right\"", "dock = \"bottom\"");
+    assert_eq!(a, r(180.0, 0.0, 40.0, 20.0));
+    assert_eq!(b, r(340.0, 145.0, 60.0, 30.0));
+    assert_eq!(c, r(160.0, 155.0, 20.0, 10.0), "the last fills what is left, whatever edge it names");
+    let [a, b, c] = dock("dock = \"left\"", "dock = \"bottom\"", "dock = \"top\"");
+    assert_eq!(a, r(0.0, 140.0, 40.0, 20.0));
+    assert_eq!(b, r(190.0, 270.0, 60.0, 30.0));
+    assert_eq!(c, r(210.0, 130.0, 20.0, 10.0));
+    // `fill` is laid out last, wherever it is in the file; the others keep their edges.
+    let [a, b, c] = dock("dock = \"fill\"", "dock = \"top\"", "dock = \"right\"");
+    assert_eq!(b, r(170.0, 0.0, 60.0, 30.0));
+    assert_eq!(c, r(380.0, 160.0, 20.0, 10.0));
+    assert_eq!(a, r(170.0, 155.0, 40.0, 20.0));
+    // A child that names no edge is pinned left.
+    let [a, b, _] = dock("", "", "dock = \"fill\"");
+    assert_eq!((a, b), (r(0.0, 140.0, 40.0, 20.0), r(40.0, 135.0, 60.0, 30.0)));
 }

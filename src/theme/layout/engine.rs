@@ -245,6 +245,8 @@ pub(crate) struct Node<T> {
     pub canvas: [Option<f32>; 4],
     /// RenderTransform translation (px).
     pub translate: [f32; 2],
+    /// Room between neighbouring children (across, down) in a stack, a wrap and a grid.
+    pub gap: [f32; 2],
     pub children: Vec<Node<T>>,
     pub data: T,
 
@@ -293,6 +295,7 @@ impl<T> Node<T> {
             dock: Dock::Left,
             canvas: [None; 4],
             translate: [0.0, 0.0],
+            gap: [0.0, 0.0],
             children: vec![],
             data,
             desired: [0.0, 0.0],
@@ -320,6 +323,17 @@ impl<T> Node<T> {
         }
         t
     }
+}
+
+/// `v` plus `n` gaps of `g`; `v` itself when there is no gap, so a tree without gaps is laid out
+/// with the same arithmetic as before gaps existed.
+fn spaced(v: f32, g: f32, n: usize) -> f32 {
+    if g == 0.0 || n == 0 { v } else { v + g * n as f32 }
+}
+
+/// A child takes part in a gapped line: collapsed children take no gap either.
+fn in_line<T>(ch: &Node<T>, g: f32) -> bool {
+    g == 0.0 || ch.vis != Vis::Collapsed
 }
 
 /// Lay out `root` in a `size` area at the origin.
@@ -388,11 +402,18 @@ fn measure_override<T>(n: &mut Node<T>, c: [f32; 2], m: &mut dyn Measurer) -> [f
         Panel::Stack { horizontal } => {
             let along = if horizontal { 0 } else { 1 };
             let a = 1 - along; // the axis across
+            let g = n.gap[along];
             let mut offer = inner;
             offer[along] = INF;
             let mut d = [0.0f32; 2];
+            let mut placed = 0;
             for ch in n.children.iter_mut() {
                 measure(ch, offer, m);
+                if !in_line(ch, g) {
+                    continue;
+                }
+                d[along] = spaced(d[along], g, usize::from(placed > 0));
+                placed += 1;
                 d[along] += ch.desired[along];
                 d[a] = d[a].max(ch.desired[a]);
             }
@@ -403,21 +424,31 @@ fn measure_override<T>(n: &mut Node<T>, c: [f32; 2], m: &mut dyn Measurer) -> [f
             let a = 1 - along;
             let mut offer = inner;
             offer[along] = INF;
+            let (g, ga) = (n.gap[along], n.gap[a]);
             let (mut line, mut line_a, mut tot_a, mut max_along) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let (mut in_this, mut lines) = (0, 0);
             for ch in n.children.iter_mut() {
                 measure(ch, [inner[0], inner[1]], m);
+                if !in_line(ch, g.max(ga)) {
+                    continue;
+                }
                 let s = ch.desired;
-                if line > 0.0 && line + s[along] > inner[along] {
-                    tot_a += line_a;
+                let before = usize::from(in_this > 0);
+                if line > 0.0 && spaced(line, g, before) + s[along] > inner[along] {
+                    tot_a = spaced(tot_a, ga, usize::from(lines > 0)) + line_a;
+                    lines += 1;
                     max_along = max_along.max(line);
                     line = 0.0;
                     line_a = 0.0;
+                    in_this = 0;
                 }
+                line = spaced(line, g, usize::from(in_this > 0));
+                in_this += 1;
                 line += s[along];
                 line_a = line_a.max(s[a]);
             }
             let _ = offer;
-            tot_a += line_a;
+            tot_a = spaced(tot_a, ga, usize::from(lines > 0 && in_this > 0)) + line_a;
             max_along = max_along.max(line);
             let mut d = [0.0; 2];
             d[along] = max_along;
@@ -672,6 +703,11 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
     let rows = defs_or_one(rows);
     let cols = defs_or_one(cols);
     let (nr, nc) = (rows.len(), cols.len());
+    let [gc, gr] = n.gap;
+    // What the tracks share: the room less the gaps between them. A child spanning tracks
+    // also spans the gaps between those, and needs that much less from the tracks.
+    let c = [spaced(c[0], -gc, nc - 1), spaced(c[1], -gr, nr - 1)];
+    let across = |sum: f32, g: f32, r: &std::ops::Range<usize>| spaced(sum, g, r.len().saturating_sub(1));
     let mut auto_c = vec![0.0f32; nc];
     let mut auto_r = vec![0.0f32; nr];
     let star_c = vec![0.0f32; nc];
@@ -703,13 +739,14 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
             later.push(k);
             continue;
         }
-        let ow = px(&cols, cr.clone()).unwrap_or(INF);
-        let oh = px(&rows, rr.clone()).unwrap_or(INF);
+        let ow = px(&cols, cr.clone()).map_or(INF, |w| across(w, gc, &cr));
+        let oh = px(&rows, rr.clone()).map_or(INF, |h| across(h, gr, &rr));
         measure(ch, [ow, oh], m);
-        grow(&mut auto_c, &cols, cr.clone(), ch.desired[0], false);
-        grow(&mut auto_r, &rows, rr.clone(), ch.desired[1], false);
-        ent_c.push((cr, ch.desired[0]));
-        ent_r.push((rr, ch.desired[1]));
+        let need = [across(ch.desired[0], -gc, &cr), across(ch.desired[1], -gr, &rr)];
+        grow(&mut auto_c, &cols, cr.clone(), need[0], false);
+        grow(&mut auto_r, &rows, rr.clone(), need[1], false);
+        ent_c.push((cr, need[0]));
+        ent_r.push((rr, need[1]));
     }
     // Pass 2: stars share what is left; children in star cells get their share.
     let mut wc = resolve(&cols, &auto_c, &star_c, c[0]);
@@ -721,27 +758,28 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
         // In an unbounded direction stars are Auto: the child gets all it wants (a Grid
         // without row definitions in a vertical StackPanel sizes to its content).
         let ow = if star_is_auto[0] {
-            px(&cols, cr.clone()).unwrap_or(INF)
+            px(&cols, cr.clone()).map_or(INF, |w| across(w, gc, &cr))
         } else if spans_auto(&cols, cr.clone()) && !spans_star(&cols, cr.clone()) {
             INF
         } else {
-            wc[cr.clone()].iter().sum()
+            across(wc[cr.clone()].iter().sum(), gc, &cr)
         };
         let oh = if star_is_auto[1] {
-            px(&rows, rr.clone()).unwrap_or(INF)
+            px(&rows, rr.clone()).map_or(INF, |h| across(h, gr, &rr))
         } else if spans_auto(&rows, rr.clone()) && !spans_star(&rows, rr.clone()) {
             INF
         } else {
-            wr[rr.clone()].iter().sum()
+            across(wr[rr.clone()].iter().sum(), gr, &rr)
         };
         measure(ch, [ow, oh], m);
+        let need = [across(ch.desired[0], -gc, &cr), across(ch.desired[1], -gr, &rr)];
         let before_c = auto_c.clone();
         let before_r = auto_r.clone();
         grow(
             &mut auto_c,
             &cols,
             cr.clone(),
-            ch.desired[0]
+            need[0]
                 - wc[cr.clone()]
                     .iter()
                     .zip(&cols[cr.clone()])
@@ -754,7 +792,7 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
             &mut auto_r,
             &rows,
             rr.clone(),
-            ch.desired[1]
+            need[1]
                 - wr[rr.clone()]
                     .iter()
                     .zip(&rows[rr.clone()])
@@ -763,8 +801,8 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
                     .sum::<f32>(),
             false,
         );
-        ent_c.push((cr, ch.desired[0]));
-        ent_r.push((rr, ch.desired[1]));
+        ent_c.push((cr, need[0]));
+        ent_r.push((rr, need[1]));
         if before_c != auto_c || before_r != auto_r {
             wc = resolve(&cols, &auto_c, &star_c, c[0]);
             wr = resolve(&rows, &auto_r, &star_r, c[1]);
@@ -773,8 +811,8 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
     // Desired: definitions at their content size (stars at what their content needs).
     let dc = resolve(&cols, &auto_c, &star_mins(&cols, &ent_c, &auto_c), INF);
     let dr = resolve(&rows, &auto_r, &star_mins(&rows, &ent_r, &auto_r), INF);
-    let w: f32 = dc.iter().sum();
-    let h: f32 = dr.iter().sum();
+    let w = spaced(dc.iter().sum(), gc, nc - 1);
+    let h = spaced(dr.iter().sum(), gr, nr - 1);
     // Remember the Auto sizes for arrange.
     n.grid_auto = (auto_c, auto_r);
     [w, h]
@@ -843,8 +881,14 @@ fn arrange_override<T>(n: &mut Node<T>, r: Rect, m: &mut dyn Measurer) {
             }
         }
         Panel::Stack { horizontal } => {
+            let g = n.gap[if horizontal { 0 } else { 1 }];
             let mut at = if horizontal { inner.x } else { inner.y };
+            let mut placed = 0;
             for ch in n.children.iter_mut() {
+                if in_line(ch, g) {
+                    at = spaced(at, g, usize::from(placed > 0));
+                    placed += 1;
+                }
                 let slot = if horizontal {
                     Rect::new(at, inner.y, ch.desired[0], inner.h)
                 } else {
@@ -856,15 +900,24 @@ fn arrange_override<T>(n: &mut Node<T>, r: Rect, m: &mut dyn Measurer) {
         }
         Panel::Wrap { horizontal } => {
             let along = if horizontal { 0 } else { 1 };
+            let (g, ga) = (n.gap[along], n.gap[1 - along]);
             let (mut x, mut y, mut line_a) = (0.0f32, 0.0f32, 0.0f32);
+            let mut in_this = 0;
             let lim = if horizontal { inner.w } else { inner.h };
             for ch in n.children.iter_mut() {
+                if !in_line(ch, g.max(ga)) {
+                    arrange(ch, Rect::new(inner.x, inner.y, 0.0, 0.0), m);
+                    continue;
+                }
                 let s = ch.desired;
-                if x > 0.0 && x + s[along] > lim {
-                    y += line_a;
+                if x > 0.0 && spaced(x, g, usize::from(in_this > 0)) + s[along] > lim {
+                    y = spaced(y + line_a, ga, 1);
                     x = 0.0;
                     line_a = 0.0;
+                    in_this = 0;
                 }
+                x = spaced(x, g, usize::from(in_this > 0));
+                in_this += 1;
                 let slot = if horizontal {
                     Rect::new(inner.x + x, inner.y + y, s[0], s[1])
                 } else {
@@ -950,18 +1003,22 @@ fn arrange_override<T>(n: &mut Node<T>, r: Rect, m: &mut dyn Measurer) {
             auto_r.resize(rows.len(), 0.0);
             let zero_c = vec![0.0; cols.len()];
             let zero_r = vec![0.0; rows.len()];
-            let wc = resolve(&cols, &auto_c, &zero_c, inner.w.max(0.0));
-            let wr = resolve(&rows, &auto_r, &zero_r, inner.h.max(0.0));
-            let start = |sizes: &[f32], i: usize| -> f32 { sizes[..i].iter().sum() };
             let (nc, nr) = (cols.len(), rows.len());
+            let [gc, gr] = n.gap;
+            let wc = resolve(&cols, &auto_c, &zero_c, spaced(inner.w.max(0.0), -gc, nc - 1));
+            let wr = resolve(&rows, &auto_r, &zero_r, spaced(inner.h.max(0.0), -gr, nr - 1));
+            let start = |sizes: &[f32], g: f32, i: usize| -> f32 { spaced(sizes[..i].iter().sum(), g, i) };
+            let size = |sizes: &[f32], g: f32, r: std::ops::Range<usize>| -> f32 {
+                spaced(sizes[r.clone()].iter().sum(), g, r.len().saturating_sub(1))
+            };
             for ch in n.children.iter_mut() {
                 let cr = span(ch.col, ch.col_span, nc);
                 let rr = span(ch.row, ch.row_span, nr);
                 let slot = Rect::new(
-                    inner.x + start(&wc, cr.start),
-                    inner.y + start(&wr, rr.start),
-                    wc[cr].iter().sum(),
-                    wr[rr].iter().sum(),
+                    inner.x + start(&wc, gc, cr.start),
+                    inner.y + start(&wr, gr, rr.start),
+                    size(&wc, gc, cr),
+                    size(&wr, gr, rr),
                 );
                 arrange(ch, slot, m);
             }

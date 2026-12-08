@@ -246,3 +246,64 @@ fn rough_measures_as_before_at_the_default_text_keys() {
     let upper = TextSpec { case: crate::theme::Case::Upper, ..plain.clone() };
     assert_eq!(Rough.measure(&upper, INF)[0], 10.0 * 20.0 * 0.56);
 }
+
+#[test]
+fn a_gap_goes_between_the_children_a_stack_places() {
+    let mut stack = node("stack");
+    stack.panel = Panel::Stack { horizontal: false };
+    stack.gap = [0.0, 10.0];
+    stack.va = Al::Start;
+    let mut gone = fixed("gone", 50.0, 20.0);
+    gone.vis = Vis::Collapsed;
+    let mut hidden = fixed("hidden", 50.0, 20.0);
+    hidden.vis = Vis::Hidden;
+    stack.children = vec![gone, fixed("a", 50.0, 20.0), hidden, fixed("b", 50.0, 20.0)];
+    layout(&mut stack, &mut Rough);
+    assert_eq!(find(&stack, "a").rect.y, 0.0, "no gap before the first child it places");
+    assert_eq!(find(&stack, "hidden").rect.y, 30.0, "a hidden child keeps its place");
+    assert_eq!(find(&stack, "b").rect.y, 60.0);
+    assert_eq!(find(&stack, "stack").rect.h, 80.0, "no gap after the last");
+}
+
+#[test]
+fn a_wrap_puts_gaps_between_items_and_lines_but_not_at_line_ends() {
+    let mut wrap = node("wrap");
+    wrap.panel = Panel::Wrap { horizontal: true };
+    wrap.gap = [10.0, 5.0];
+    wrap.width = Some(100.0);
+    wrap.ha = Al::Start;
+    wrap.va = Al::Start;
+    let mut gone = fixed("gone", 30.0, 20.0);
+    gone.vis = Vis::Collapsed;
+    wrap.children = vec![fixed("a", 30.0, 20.0), gone, fixed("b", 30.0, 20.0), fixed("c", 30.0, 20.0)];
+    layout(&mut wrap, &mut Rough);
+    assert_eq!(find(&wrap, "b").rect, Rect::new(40.0, 0.0, 30.0, 20.0));
+    // 70 + 10 + 30 passes 100: the next line, one gap down.
+    assert_eq!(find(&wrap, "c").rect, Rect::new(0.0, 25.0, 30.0, 20.0));
+    assert_eq!(find(&wrap, "wrap").rect.h, 45.0);
+}
+
+#[test]
+fn a_grid_puts_gaps_between_its_tracks() {
+    let mut grid = node("grid");
+    grid.panel = Panel::Grid {
+        rows: vec![Def::new(Len::Auto), Def::new(Len::Auto)],
+        cols: vec![Def::new(Len::Star(1.0)), Def::new(Len::Star(1.0))],
+    };
+    grid.gap = [20.0, 4.0];
+    grid.width = Some(220.0);
+    grid.ha = Al::Start;
+    grid.va = Al::Start;
+    let a = fixed("a", 10.0, 30.0);
+    let mut b = fixed("b", 10.0, 30.0);
+    b.col = 1;
+    let mut wide = node("wide");
+    wide.content = Content::Fixed([0.0, 10.0]);
+    wide.row = 1;
+    wide.col_span = 2;
+    grid.children = vec![a, b, wide];
+    layout(&mut grid, &mut Rough);
+    assert_eq!(find(&grid, "b").rect.x, 120.0, "each column takes half of 200");
+    assert_eq!(find(&grid, "wide").rect, Rect::new(0.0, 34.0, 220.0, 10.0), "a span takes the gap between");
+    assert_eq!(find(&grid, "grid").rect.h, 44.0);
+}

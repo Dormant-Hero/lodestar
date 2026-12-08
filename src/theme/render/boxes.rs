@@ -7,7 +7,7 @@
 //! box).
 
 use super::*;
-use crate::theme::layout::{self as engine, Al, Content, Measurer, Node, Scale, TextSpec, Vis};
+use crate::theme::layout::{self as engine, Al, Content, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
 /// A leaf to draw: its placed copy and the frame it is drawn in (`points::place`), in part
 /// coordinates.
@@ -17,11 +17,13 @@ pub(super) struct Piece {
     frame: Rect,
 }
 
-/// What a node of a part's layout tree stands for: its element (None for the part itself) and
-/// the state key its fade and text scroll are kept under.
+/// What a node of a part's layout tree stands for: its element (None for the part itself), the
+/// state key its fade and text scroll are kept under, and its place among its box's children
+/// in the file (which paints first among equals, whatever order the layout takes them in).
 struct Info<'v> {
     el: Option<&'v Element>,
     key: usize,
+    index: usize,
 }
 
 type BoxNode<'v> = Node<Info<'v>>;
@@ -45,7 +47,7 @@ impl Renderer {
 
     fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
         let key = part_key(part);
-        let mut root = Node::new(Info { el: None, key });
+        let mut root = Node::new(Info { el: None, key, index: 0 });
         root.children = self.nodes(f, part, &view.elements, key);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
         engine::layout(&mut root, [size.x, size.y], &mut m);
@@ -57,11 +59,11 @@ impl Renderer {
     }
 
     fn nodes<'v>(&mut self, f: &mut Frame, part: DeskPart, els: &'v [Element], parent: usize) -> Vec<BoxNode<'v>> {
-        els.iter().enumerate().map(|(i, e)| self.node(f, part, e, child_key(parent, i))).collect()
+        els.iter().enumerate().map(|(i, e)| self.node(f, part, e, child_key(parent, i), i)).collect()
     }
 
-    fn node<'v>(&mut self, f: &mut Frame, part: DeskPart, el: &'v Element, key: usize) -> BoxNode<'v> {
-        let mut n = Node::new(Info { el: Some(el), key });
+    fn node<'v>(&mut self, f: &mut Frame, part: DeskPart, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
+        let mut n = Node::new(Info { el: Some(el), key, index });
         if !allow::allowed(ViewRef::Desktop(part), el.kind()) {
             n.vis = Vis::Collapsed;
             return n;
@@ -72,6 +74,7 @@ impl Renderer {
                 n.padding = sides(common.padding.as_ref());
                 n.border = sides(keys.border_width.as_ref());
                 n.children = self.nodes(f, part, children, key);
+                lay_out_as(&mut n, keys);
             }
             Element::Text { common, text, style, overflow, max_lines, .. } => {
                 let t = f.base.resolve(text, false);
@@ -132,6 +135,7 @@ fn pieces(n: &BoxNode, out: &mut Vec<Piece>) {
         None | Some(Element::Box { .. } | Element::Scroll { .. }) => {
             let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
             let mut kids: Vec<&BoxNode> = n.children.iter().collect();
+            kids.sort_by_key(|k| k.data.index);
             kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
             for k in kids {
                 pieces(k, out);
@@ -149,6 +153,35 @@ fn pieces(n: &BoxNode, out: &mut Vec<Piece>) {
 
 fn egui_rect(r: engine::Rect) -> Rect {
     Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
+}
+
+/// The engine panel for a box's `layout`, with its `gap`. A dock box lays its `fill` child out
+/// last, and when no child says `fill` the last child takes the rest; a child that names no
+/// edge is pinned left.
+fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys) {
+    let g = keys.gap.as_ref().map_or(0.0, |g| finite(g.get()).max(0.0));
+    n.gap = [g, g];
+    let horizontal = keys.direction == Some(Direction::Horizontal);
+    n.panel = match keys.layout {
+        BoxLayout::Stack => Panel::Stack { horizontal },
+        BoxLayout::Dock => {
+            for ch in &mut n.children {
+                ch.dock = match ch.data.el.and_then(|e| e.common().dock) {
+                    Some(Dock::Top) => engine::Dock::Top,
+                    Some(Dock::Right) => engine::Dock::Right,
+                    Some(Dock::Bottom) => engine::Dock::Bottom,
+                    Some(Dock::Left | Dock::Fill) | None => engine::Dock::Left,
+                };
+            }
+            let fills = |ch: &BoxNode| ch.data.el.is_some_and(|e| e.common().dock == Some(Dock::Fill));
+            if let Some(i) = n.children.iter().rposition(fills) {
+                let fill = n.children.remove(i);
+                n.children.push(fill);
+            }
+            Panel::Dock { fill_last: true }
+        }
+        _ => Panel::Single,
+    };
 }
 
 /// The keys that place an element in its box.
