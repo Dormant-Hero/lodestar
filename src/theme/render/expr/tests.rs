@@ -352,6 +352,64 @@ fn a_bar_is_text_in_text_fields_a_split_in_chips_and_or_doubled() {
 }
 
 #[test]
+fn a_chips_text_is_split_in_one_reading() {
+    use super::lex::{UNCLOSED_READS, chip_parts};
+    // The split read the slow way: from every `{` to its `}`, or one character on when none
+    // closes it.
+    fn slow(text: &str) -> Vec<&str> {
+        let mut parts = vec![];
+        let (mut start, mut i) = (0, 0);
+        while let Some(c) = text[i..].chars().next() {
+            match c {
+                '|' => {
+                    parts.push(&text[start..i]);
+                    start = i + 1;
+                    i += 1;
+                }
+                '{' => {
+                    let mut filters = false;
+                    let mut chars = text[i..].char_indices().skip(1);
+                    let mut len = 1;
+                    while let Some((at, c)) = chars.next() {
+                        match c {
+                            '}' => {
+                                len = at + 1;
+                                break;
+                            }
+                            '|' => filters = true,
+                            '\\' if filters => {
+                                chars.next();
+                            }
+                            _ => {}
+                        }
+                    }
+                    i += len;
+                }
+                c => i += c.len_utf8(),
+            }
+        }
+        parts.push(&text[start..]);
+        parts
+    }
+    // Every text of 1 to 7 of these characters splits the same either way.
+    let alphabet = ['{', '}', '|', '\\', 'é'];
+    let mut texts = vec![String::new()];
+    for _ in 0..7 {
+        texts = texts.iter().flat_map(|t| alphabet.map(|c| format!("{t}{c}"))).collect();
+        for t in &texts {
+            assert_eq!(chip_parts(t).collect::<Vec<_>>(), slow(t), "{t:?}");
+        }
+    }
+    // A text full of `{` that nothing closes is read to its end once, not once per `{`.
+    for text in ["{".repeat(65_000), "{|".repeat(32_000), "{a|\\}".repeat(10_000)] {
+        let before = UNCLOSED_READS.get();
+        let parts = chip_parts(&text).count();
+        assert_eq!(parts, text.matches('|').count() + 1);
+        assert_eq!(UNCLOSED_READS.get() - before, 1, "{}", &text[..8]);
+    }
+}
+
+#[test]
 fn chips_take_their_icon_from_the_part_and_its_look_from_the_game() {
     use crate::model::{ControllerSupport, DeckRating};
     use crate::theme::render::elements::ChipIcon;

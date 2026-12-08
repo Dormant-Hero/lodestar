@@ -70,7 +70,15 @@ fn binding_len(text: &str) -> Option<usize> {
             _ => {}
         }
     }
+    #[cfg(test)]
+    UNCLOSED_READS.set(UNCLOSED_READS.get() + 1);
     None
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bindings this thread read to the end of their text without finding their `}`.
+    pub(super) static UNCLOSED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A binding's text split into its key and its filters' text (after the first `|`, if any).
@@ -126,6 +134,10 @@ fn unescape(text: &str) -> Cow<'_, str> {
 /// The parts of a `chips` text: split at each `|` outside bindings.
 pub(super) fn chip_parts(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
+    // Once a `{` has no `}` to close it, a later `{` can only be closed by a `}` before the next
+    // `|`: past that `|` it reads on exactly as the unclosed one did. So the rest of the text is
+    // read once, not again to its end for every `{`.
+    let mut unclosed = false;
     std::iter::from_fn(move || {
         let t = rest?;
         let mut i = 0;
@@ -135,7 +147,20 @@ pub(super) fn chip_parts(text: &str) -> impl Iterator<Item = &str> {
                     rest = Some(&t[i + 1..]);
                     return Some(&t[..i]);
                 }
-                '{' => i += binding_len(&t[i..]).unwrap_or(1),
+                '{' if unclosed => {
+                    i = match t[i + 1..].find(['}', '|']) {
+                        Some(at) if t[i + 1 + at..].starts_with('}') => i + at + 2,
+                        Some(at) => i + 1 + at,
+                        None => t.len(),
+                    }
+                }
+                '{' => match binding_len(&t[i..]) {
+                    Some(len) => i += len,
+                    None => {
+                        unclosed = true;
+                        i += 1;
+                    }
+                },
                 c => i += c.len_utf8(),
             }
         }
