@@ -43,7 +43,9 @@ const PLAYLIST_CORES: &[&str] = &[
 ];
 
 pub fn plan(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Plan {
-    let discs = registry::disc_files(profile, e);
+    // A disc whose file is gone is left out: Dolphin refuses a playlist with a missing file.
+    let discs: Vec<(u32, PathBuf)> =
+        registry::disc_files(profile, e).into_iter().filter(|(_, p)| registry::on_disk(p)).collect();
     if discs.len() < 2 || registry::own_playlist(profile, e).is_some() {
         return Plan::One;
     }

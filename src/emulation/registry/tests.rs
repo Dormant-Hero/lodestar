@@ -1440,13 +1440,28 @@ fn an_m3u_starts_only_with_emulators_that_open_one() {
     assert_eq!(started(retroarch(&["flycast"])), m3u.to_string_lossy());
 }
 
+/// Cue sheets with their bins, on disk.
+fn cue_discs(dir: &Path, stem: &str, discs: std::ops::RangeInclusive<u32>) {
+    for d in discs {
+        let name = format!("{stem} (Disc {d})");
+        write_file(&dir.join(format!("{name}.bin")), b"data");
+        write_file(&dir.join(format!("{name}.cue")), format!("FILE \"{name}.bin\" BINARY\n").as_bytes());
+    }
+}
+
 #[test]
 fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     use crate::emulation::discs::{self, Plan};
-    let (_t, reg) = user_machine();
-    let ff = |d: u32, ext: &str| format!("/mnt/space1/games/ps1/Final Fantasy VII (USA) (Disc {d}).{ext}");
+    let (t, reg) = user_machine();
+    let games = t.path().join("games");
+    cue_discs(&games.join("ps1"), "Final Fantasy VII (USA)", 1..=3);
+    let ff = |d: u32, ext: &str| {
+        games.join(format!("ps1/Final Fantasy VII (USA) (Disc {d}).{ext}")).to_string_lossy().into_owned()
+    };
     let mut e = emu_ref("sony_playstation", &ff(1, "cue"), &[&ff(1, "bin"), &ff(2, "cue"), &ff(2, "bin")]);
     e.files.extend([PathBuf::from(ff(3, "cue")), PathBuf::from(ff(3, "bin"))]);
+    // A disc whose files are gone isn't listed (Dolphin starts no playlist with a missing file).
+    e.files.push(PathBuf::from(ff(4, "cue")));
     let (program, args) = command(&reg, &e, true);
     assert_eq!(program, "flatpak");
     let root = discs::playlist_root();
@@ -1458,11 +1473,17 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     assert_eq!(text(&m3u), format!("{}\n{}\n{}\n", ff(1, "cue"), ff(2, "cue"), ff(3, "cue")));
     // The set changes: the playlist follows.
     e.files.truncate(3);
+    let two = Plan::Playlist(vec![ff(1, "cue").into(), ff(2, "cue").into()]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), two);
     assert_eq!(PathBuf::from(command(&reg, &e, true).1.last().unwrap()), m3u);
     assert_eq!(text(&m3u), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
 
     // PCSX2 opens no playlist: Play starts disc 1 and asks.
-    let x = |d: u32| format!("/mnt/space1/games/ps2/Xenosaga Episode II (USA) (Disc {d}).iso");
+    let x = |d: u32| games.join(format!("ps2/Xenosaga Episode II (USA) (Disc {d}).iso")).to_string_lossy().into_owned();
+    for d in 1..=2 {
+        write_file(Path::new(&x(d)), b"iso");
+    }
     let e = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
     assert_eq!(command(&reg, &e, true).1.last().unwrap(), &x(1));
     let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
@@ -1492,7 +1513,9 @@ fn retroarch_gets_a_playlist_only_when_it_keeps_saves_in_its_own_folders() {
             config: EmulationConfig::default(),
             home: tmp.path().into(),
         };
-        let e = emu_ref("sony_playstation", "/g/X (USA) (Disc 1).cue", &["/g/X (USA) (Disc 2).cue"]);
+        cue_discs(&tmp.path().join("g"), "X (USA)", 1..=2);
+        let disc = |d: u32| tmp.path().join(format!("g/X (USA) (Disc {d}).cue")).to_string_lossy().into_owned();
+        let e = emu_ref("sony_playstation", &disc(1), &[&disc(2)]);
         let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
         matches!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(_))
     };
