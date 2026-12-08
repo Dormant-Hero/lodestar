@@ -1375,3 +1375,97 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 }
 
 mod tiles;
+
+/// A part made in code: `els` in the page.
+fn page_of(els: Vec<Element>) -> Harness {
+    let mut file = ThemeFile::parse(&format!("{PAGE}type = \"rect\"\n")).unwrap();
+    file.desktop.views.get_mut(DeskPart::Page).unwrap().elements = els;
+    Harness::from_file(file, &[])
+}
+
+fn rect_el(common: Common) -> Element {
+    Element::Rect {
+        common,
+        color: Brush::Solid(Ref::new(Color::WHITE)),
+        border_color: None,
+        border_width: Sides::default(),
+        fill: None,
+        track: None,
+        shadow: None,
+    }
+}
+
+#[test]
+fn hostile_sizes_neither_break_nor_stall_a_layout() {
+    // Not-finite and huge sizes everywhere a size goes.
+    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -5.0];
+    let mut kids = vec![];
+    for (i, v) in odd.iter().enumerate() {
+        let side = Sides::new([*v; 4]);
+        let common = Common {
+            id: format!("odd{i}"),
+            width: Some(Length::Fixed(*v)),
+            height: Some(Length::Fixed(*v)),
+            min: Some([Ref::new(*v), Ref::new(*v)]),
+            max: Some([Ref::new(*v), Ref::new(*v)]),
+            margin: Some(side.clone()),
+            padding: Some(side),
+            ..Common::default()
+        };
+        kids.push(rect_el(common));
+    }
+    let keys = BoxKeys { layout: BoxLayout::Stack, gap: Some(Ref::new(f32::NAN)), ..BoxKeys::default() };
+    let mut h = page_of(vec![Element::Box { keys, common: Common::default(), children: kids }]);
+    let out = h.draw(vec2(400.0, 300.0));
+    for i in 0..odd.len() {
+        let r = arranged(&format!("odd{i}"));
+        assert!([r.x, r.y, r.w, r.h].iter().all(|v| !v.is_nan()), "odd{i}: {r:?}");
+    }
+    assert!(out.shapes.iter().all(|s| !s.shape.visual_bounding_rect().any_nan()));
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(400.0, 0.0)))), 1, "a part with no height lays out too");
+}
+
+#[test]
+fn a_share_used_by_500_grids_lines_them_up_in_one_more_layout() {
+    let grid = |w: f32| {
+        let label = Common { width: Some(Length::Fixed(w)), ..Common::default() };
+        let track = Track::Limited(LimitedTrack {
+            size: Length::Word("auto".into()),
+            min: None,
+            max: None,
+            share: Some("label".into()),
+        });
+        let keys = BoxKeys {
+            layout: BoxLayout::Grid,
+            column_sizes: vec![track, Track::Size(Length::Word("*".into()))],
+            ..BoxKeys::default()
+        };
+        let value = Common { id: "value".into(), cell: Some(vec![0, 1]), ..Common::default() };
+        Element::Box { keys, common: Common::default(), children: vec![rect_el(label), rect_el(value)] }
+    };
+    let grids: Vec<Element> = (0..500).map(|i| grid(i as f32)).collect();
+    let mut h = page_of(vec![Element::Box { keys: BoxKeys::default(), common: Common::default(), children: grids }]);
+    h.settle_fonts();
+    let start = std::time::Instant::now();
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 1);
+    assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    let all = all_of("value");
+    assert_eq!(all.len(), 500);
+    assert!(all.iter().all(|r| r.x == 499.0), "every value column starts after the widest label");
+}
+
+#[test]
+fn a_64_kb_text_in_an_automatic_box_is_measured_once() {
+    let text = "word ".repeat(13_000);
+    let src = format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"long\"\ntext = \"{text}\"\noverflow = \"wrap\"\n"
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    let start = std::time::Instant::now();
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 1);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+    assert!(arranged("long").h > 600.0, "laid out at its full length: {:?}", arranged("long"));
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 0);
+}
