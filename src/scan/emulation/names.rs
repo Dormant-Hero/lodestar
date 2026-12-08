@@ -576,6 +576,20 @@ mod tests {
     }
 
     #[test]
+    fn switch_title_ids_by_their_last_13_bits() {
+        use super::super::Role;
+        assert_eq!(switch_role(0x0100_6A80_0016_E000), None);
+        assert_eq!(switch_role(0x0100_6A80_0016_E800), Some(Role::Update));
+        // DLC: the game's id + 0x1000 + n, so "…F000" and "…3000" are DLC, not games.
+        for dlc in [0x0100_6A80_0016_F000, 0x0100_6A80_0016_F045, 0x0100_57D0_0649_3000] {
+            assert_eq!(switch_role(dlc), Some(Role::Dlc), "{dlc:016X}");
+        }
+        assert_eq!(switch_base(0x0100_6A80_0016_F045), 0x0100_6A80_0016_E000);
+        assert_eq!(switch_base(0x0100_6A80_0016_E800), 0x0100_6A80_0016_E000);
+        assert_eq!(switch_base(0x0100_57D0_0649_3000), 0x0100_57D0_0649_2000);
+    }
+
+    #[test]
     fn keys_and_uninformative_names() {
         assert_eq!(key("Pokémon XD: Gale of Darkness (USA)"), key("Pokemon XD - Gale of Darkness (USA)"));
         assert_eq!(key("Legend of Zelda, The - Twilight Princess"), "the legend of zelda twilight princess");
