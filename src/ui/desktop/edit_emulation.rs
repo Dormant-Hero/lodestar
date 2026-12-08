@@ -420,7 +420,7 @@ fn scanned_files(
     use crate::emulation::roms::{self, FileRole};
     let mut pending = g.clone();
     pending.edits.start_file = start.clone();
-    let starts = crate::emulation::registry::play_file_now(&pending);
+    let (starts, all_discs) = crate::emulation::registry::play_file_now(&pending).unzip();
     let chosen = roms::start_file(&pending, emu);
     let roles: Vec<Option<FileRole>> = files.iter().map(|f| roms::file_role(emu, f)).collect();
     let addon = |r: &Option<FileRole>| matches!(r, Some(FileRole::Dlc | FileRole::Update));
@@ -466,6 +466,10 @@ fn scanned_files(
                         *start = None;
                     }
                     ui.label(RichText::new("Starts (your choice)").size(11.5).color(pal.accent));
+                } else if is_start && all_discs == Some(true) {
+                    ui.label(RichText::new("Starts (with all discs)").size(11.5).color(pal.accent)).on_hover_text(
+                        "Play starts the game with all its discs, so the emulator changes discs by itself",
+                    );
                 } else if is_start {
                     ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
                         .on_hover_text("Play starts this file");

@@ -1476,6 +1476,9 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     let two = Plan::Playlist(vec![ff(1, "cue").into(), ff(2, "cue").into()]);
     let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
     assert_eq!(discs::plan(&reg, &emu, &prof, &e), two);
+    // Edit > Installation says the first disc starts with all the others.
+    let game = |e: &EmuRef| Game { emu: Some(e.clone()), ..Game::blank("x") };
+    assert_eq!(play_file_with(&reg, &game(&e)), Some((ff(1, "cue").into(), true)));
     assert_eq!(PathBuf::from(command(&reg, &e, true).1.last().unwrap()), m3u);
     assert_eq!(text(&m3u), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
 
@@ -1493,6 +1496,8 @@ fn every_disc_is_reached_through_a_playlist_or_play_asks() {
     let own = "/mnt/space1/games/ps1/Final Fantasy VII (USA).m3u";
     let e = emu_ref("sony_playstation", own, &[&ff(1, "cue"), &ff(2, "cue")]);
     assert_eq!(command(&reg, &e, true).1.last().unwrap(), own);
+    let xenosaga = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
+    assert_eq!(play_file_with(&reg, &game(&xenosaga)), Some((x(1).into(), false)));
     // Also where the emulator lists .m3u after its disc images.
     let bk = |d: u32| format!("/mnt/space1/games/gc/Baten Kaitos (USA) (Disc {d}).iso");
     let own = "/mnt/space1/games/gc/Baten Kaitos (USA).m3u";

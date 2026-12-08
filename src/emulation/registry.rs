@@ -1491,13 +1491,18 @@ pub fn spec_with(reg: &Registry, game: &Game, e: &EmuRef, fullscreen: Option<boo
     build(reg, &emu, &prof, e, &BuildOpts { fullscreen, game: Some(game), action: None }).ok()
 }
 
-/// The file Play starts for the game's scanned ROM with the published registry (None: no
-/// emulator for it yet). Edit → Installation marks it in the ROM files list.
-pub fn play_file_now(game: &Game) -> Option<PathBuf> {
-    let reg = current()?;
+/// The file Play starts for the game's scanned ROM with the published registry, and whether
+/// it starts the game with all its discs (through a playlist); None: no emulator for it yet.
+/// Edit → Installation marks it in the ROM files list.
+pub fn play_file_now(game: &Game) -> Option<(PathBuf, bool)> {
+    play_file_with(&*current()?, game)
+}
+
+fn play_file_with(reg: &Registry, game: &Game) -> Option<(PathBuf, bool)> {
     let e = super::roms::with_start_file(game, game.emu.clone()?);
-    let (_, prof) = choose_for(&reg, Some(game), &e)?;
-    Some(launch_file(&prof, &e))
+    let (emu, prof) = choose_for(reg, Some(game), &e)?;
+    let all_discs = matches!(super::discs::plan(reg, &emu, &prof, &e), super::discs::Plan::Playlist(_));
+    Some((launch_file(&prof, &e), all_discs))
 }
 
 /// The emulator + profile an emulator action starts: its own choice, else the game's.
