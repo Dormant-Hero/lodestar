@@ -236,6 +236,13 @@ fn scan_roots(
             log::info!("emulation: {} is a {} game (found in a {} folder)", c.rom.display(), p.name, c.platform.name);
             c.platform = p;
         }
+        if c.role.is_none()
+            && c.platform.id == "nintendo_switch"
+            && c.probe.title_id.is_none()
+            && c.rom.file_name().is_some_and(|n| names::switch_update_version(names::stem(&n.to_string_lossy())))
+        {
+            c.role = Some(Role::Update);
+        }
     }
     let cands = same_file_once(cands, roots);
     let cands = installed_vita_copies(cands);

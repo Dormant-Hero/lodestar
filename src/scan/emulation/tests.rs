@@ -1506,6 +1506,23 @@ fn a_switch_game_of_several_files_starts_its_own_title_id_else_its_largest() {
 }
 
 #[test]
+fn a_switch_update_known_by_its_version_alone_goes_with_its_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Hollow Knight [v0].nsp"), [1u8; 64]);
+    write_file(&sw.join("Hollow Knight [v131072].nsp"), [2u8; 128]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(
+        (&e.rom, &e.updates),
+        (&sw.join("Hollow Knight [v0].nsp"), &vec![sw.join("Hollow Knight [v131072].nsp")])
+    );
+    assert_eq!(play_file(vec![ryujinx()], &games[0]), sw.join("Hollow Knight [v0].nsp"));
+}
+
+#[test]
 fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
     let tmp = tempfile::tempdir().unwrap();
     let sw = tmp.path().join("switch");

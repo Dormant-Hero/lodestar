@@ -499,16 +499,27 @@ pub fn three_ds_role(id: u64) -> Option<super::Role> {
     }
 }
 
-/// An update or DLC by its file name alone: its tags, or a Switch / 3DS title id in it.
+/// An update or DLC by its file name alone: its tags, a Switch / 3DS title id in it, or for a
+/// Switch file without one, an update's version ([`switch_update_version`]).
 pub fn addon_by_name(platform: &str, file_name: &str) -> Option<super::Role> {
     let stem = stem(file_name);
-    addon_tag(stem).or_else(|| {
-        let id = u64::from_str_radix(&switch_title_id(stem)?, 16).ok()?;
-        match platform {
-            "nintendo_switch" => switch_role(id),
-            "nintendo_3ds" => three_ds_role(id),
-            _ => None,
-        }
+    if let Some(role) = addon_tag(stem) {
+        return Some(role);
+    }
+    let id = switch_title_id(stem).and_then(|t| u64::from_str_radix(&t, 16).ok());
+    match (platform, id) {
+        ("nintendo_switch", Some(id)) => switch_role(id),
+        ("nintendo_switch", None) => switch_update_version(stem).then_some(super::Role::Update),
+        ("nintendo_3ds", Some(id)) => three_ds_role(id),
+        _ => None,
+    }
+}
+
+/// A Switch file's version tag is an update's: "[v131072]". The game itself is "[v0]"; every
+/// update's version is a multiple of 65536.
+pub fn switch_update_version(name: &str) -> bool {
+    split_tags(name).1.iter().any(|t| {
+        t.strip_prefix(['v', 'V']).and_then(|v| v.parse::<u64>().ok()).is_some_and(|v| v > 0 && v % 0x10000 == 0)
     })
 }
 
@@ -603,6 +614,16 @@ mod tests {
         assert!(status_penalty("Game (USA) (Beta)") >= 20);
         assert_eq!(status_penalty("Game (USA)"), 0);
         assert!(region_rank("A (USA)") < region_rank("A (Japan)"));
+    }
+
+    #[test]
+    fn switch_updates_by_their_version_without_a_title_id() {
+        use super::super::Role;
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight [v131072].nsp"), Some(Role::Update));
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight [v0].nsp"), None);
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight (v1).nsp"), None);
+        assert_eq!(addon_by_name("nintendo_switch", "Game [0100ABF008968000][v131072].xci"), None, "the game with it");
+        assert_eq!(addon_by_name("nintendo_gba", "Game [v131072].gba"), None);
     }
 
     #[test]
