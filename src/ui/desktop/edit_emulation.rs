@@ -402,8 +402,8 @@ fn rom_list(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, g: &Game, emu: &Emu
 }
 
 /// The scanned ROM's files, one row each: what each is (Disc 2, DLC, Update), which one Play
-/// starts, and "Start this file" on the row under the pointer (saved per game, with a way back
-/// to Automatic). Updates and DLC come last, folded into one row when there are many.
+/// starts, and "Start this file" on the others Play could start (saved per game, with a way
+/// back to Automatic). Updates and DLC come last, folded into one row when there are many.
 #[allow(clippy::too_many_arguments)]
 fn scanned_files(
     ui: &mut Ui,
@@ -427,8 +427,17 @@ fn scanned_files(
     let (extras, main): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| addon(&roles[i]));
     let fold_id = egui::Id::NULL.with(("ls_emu_addons_open", g.id));
     let open = ui.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(extras.len() <= 4);
-    // Neither an add-on nor a sheet whose files are missing.
-    let startable = |i: usize| !addon(&roles[i]) && !matches!(size_of(&files[i]), Some(OnDisk::ListsMissing(..)));
+    // Neither an add-on, nor a sheet whose files are missing, nor a track a cue or gdi lists.
+    let tracks: Vec<PathBuf> = files
+        .iter()
+        .filter(|f| !f.extension().is_some_and(|x| x.eq_ignore_ascii_case("m3u")))
+        .flat_map(|f| crate::emulation::registry::tracks(f))
+        .collect();
+    let startable = |i: usize| {
+        !addon(&roles[i])
+            && !tracks.contains(&files[i])
+            && !matches!(size_of(&files[i]), Some(OnDisk::ListsMissing(..)))
+    };
     let mut shown_discs: Vec<u32> = vec![];
     let mut first = true;
     let mut row = |ui: &mut Ui, i: usize, start: &mut Option<String>| {
@@ -443,9 +452,6 @@ fn scanned_files(
             None => None,
         };
         let lab = if std::mem::take(&mut first) { label } else { "" };
-        let hover_id = egui::Id::NULL.with(("ls_emu_file_row", g.id, i));
-        let hovered = ui.data(|d| d.get_temp::<bool>(hover_id)).unwrap_or(false);
-        let mut rect = egui::Rect::NOTHING;
         field(ui, lab, pal, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Clear of the scroll bar.
@@ -463,7 +469,7 @@ fn scanned_files(
                 } else if is_start {
                     ui.label(RichText::new("Starts").size(11.5).color(pal.accent))
                         .on_hover_text("Play starts this file");
-                } else if hovered && startable(i) && ui.small_button("Start this file").clicked() {
+                } else if startable(i) && ui.small_button("Start this file").clicked() {
                     *start = Some(roms::stored(f, g.install_dir.as_deref()));
                 }
                 if let Some(s) = size_of(f) {
@@ -487,12 +493,7 @@ fn scanned_files(
                         .on_hover_text(f.display().to_string());
                 });
             });
-            rect = ui.min_rect();
         });
-        let now = ui.rect_contains_pointer(rect);
-        if now != hovered {
-            ui.data_mut(|d| d.insert_temp(hover_id, now));
-        }
     };
     for &i in &main {
         row(ui, i, start);
@@ -882,6 +883,48 @@ pub(super) fn spec_text(spec: &crate::model::LaunchSpec) -> String {
 mod tests {
     use super::OnDisk;
     use crate::test_support::write_file;
+    use std::path::PathBuf;
+
+    /// Every file Play could start offers "Start this file", without the pointer on it (the
+    /// keyboard and the pad reach it too); the bins a cue lists don't.
+    #[test]
+    fn files_play_could_start_offer_start_this_file() {
+        use crate::model::{EmuRef, Source};
+        let t = tempfile::tempdir().unwrap();
+        let mut files = vec![];
+        for d in 1..=3 {
+            let name = format!("Game (USA) (Disc {d})");
+            write_file(&t.path().join(format!("{name}.bin")), b"data");
+            write_file(&t.path().join(format!("{name}.cue")), format!("FILE \"{name}.bin\" BINARY\n").as_bytes());
+            files.extend([t.path().join(format!("{name}.cue")), t.path().join(format!("{name}.bin"))]);
+        }
+        let e = EmuRef {
+            platform: "sony_playstation".into(),
+            rom: files[0].clone(),
+            files: files[1..].to_vec(),
+            ..Default::default()
+        };
+        let mut g = crate::ui::desktop::tests::fake_game(1, "Game", Source::Emulator);
+        g.emu = Some(e.clone());
+        let ctx = egui::Context::default();
+        let mut start = None;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| {
+            let size_of = |f: &PathBuf| Some(OnDisk::of(f));
+            let pal = super::Pal::default();
+            super::scanned_files(ui, &mut start, &g, &e, &files, "ROM files", &size_of, t.path(), false, &pal);
+        });
+        let mut offers = 0;
+        for c in &out.shapes {
+            if let egui::Shape::Text(text) = &c.shape {
+                offers += usize::from(text.galley.text() == "Start this file");
+            }
+        }
+        assert_eq!(offers, 3, "the three cues, none of the bins");
+    }
 
     #[test]
     fn a_cue_whose_bin_is_gone_says_so() {

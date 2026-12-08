@@ -473,7 +473,7 @@ fn find_folder_launch(dir: &Path, patterns: &[String]) -> Option<PathBuf> {
 }
 
 /// The files a cue sheet / m3u / gdi lists (cached).
-fn tracks(sheet: &Path) -> Vec<PathBuf> {
+pub fn tracks(sheet: &Path) -> Vec<PathBuf> {
     if let Some(t) = with_facts(sheet, |f| f.tracks.clone()) {
         return t;
     }
