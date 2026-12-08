@@ -3,6 +3,7 @@
 //! built-in themes' texts, texts in the shapes the Playnite importer writes, and the edge cases of
 //! the syntax. A row that panics reads `PANIC`.
 
+use super::system::battery;
 use super::*;
 use crate::library::{Collection, CollectionKind};
 use crate::theme::console_art::ArtKind;
