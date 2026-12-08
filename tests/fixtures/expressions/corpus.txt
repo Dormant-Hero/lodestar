@@ -1,0 +1,1640 @@
+# What every condition and binding text gives, per state (see bind/corpus_tests.rs).
+# state	use	input	expected
+S0	path	{collection.art.hero}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.hero}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.hero}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.hero}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.hero}	stored=1 crop=0 ⟂ $ART/hero/sony_playstation2.svg
+S5	path	{collection.art.hero}	stored=1 crop=0 ⟂ $ART/hero/all.svg
+S0	path	{collection.hero}	stored=1 crop=0 ⟂ 
+S1	path	{collection.hero}	stored=1 crop=0 ⟂ 
+S2	path	{collection.hero}	stored=1 crop=0 ⟂ 
+S3	path	{collection.hero}	stored=1 crop=0 ⟂ 
+S4	path	{collection.hero}	stored=1 crop=0 ⟂ /art/ps2-hero.jpg
+S5	path	{collection.hero}	stored=1 crop=0 ⟂ 
+S0	path	{collection.cover}	stored=1 crop=0 ⟂ 
+S1	path	{collection.cover}	stored=1 crop=0 ⟂ 
+S2	path	{collection.cover}	stored=1 crop=0 ⟂ 
+S3	path	{collection.cover}	stored=1 crop=0 ⟂ 
+S4	path	{collection.cover}	stored=1 crop=0 ⟂ /art/ps2-cover.jpg
+S5	path	{collection.cover}	stored=1 crop=0 ⟂ 
+S0	text	{collection.name}	
+S1	text	{collection.name}	
+S2	text	{collection.name}	
+S3	text	{collection.name}	
+S4	text	{collection.name}	PlayStation 2
+S5	text	{collection.name}	All games
+S0	text	{collection.countlabel}	
+S1	text	{collection.countlabel}	
+S2	text	{collection.countlabel}	
+S3	text	{collection.countlabel}	
+S4	text	{collection.countlabel}	12 games
+S5	text	{collection.countlabel}	40 games
+S0	text	{system.battery}	{battery}
+S1	text	{system.battery}	{battery}
+S2	text	{system.battery}	{battery}
+S3	text	{system.battery}	{battery}
+S4	text	{system.battery}	{battery}
+S5	text	{system.battery}	{battery}
+S0	cond	{system.battery}	battery?
+S1	cond	{system.battery}	battery?
+S2	cond	{system.battery}	battery?
+S3	cond	{system.battery}	battery?
+S4	cond	{system.battery}	battery?
+S5	cond	{system.battery}	battery?
+S0	path	{collection.art.card}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.card}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.card}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.card}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.card}	stored=1 crop=0 ⟂ $ART/card/sony_playstation2.svg
+S5	path	{collection.art.card}	stored=1 crop=0 ⟂ $OWN/art/all-card.png ⟂ $ART/card/all.svg
+S0	path	{art.hero}	stored=1 crop=0 ⟂ 
+S1	path	{art.hero}	stored=1 crop=1 ⟂ /art/hero.jpg
+S2	path	{art.hero}	stored=1 crop=0 ⟂ 
+S3	path	{art.hero}	stored=1 crop=0 ⟂ 
+S4	path	{art.hero}	stored=1 crop=0 ⟂ 
+S5	path	{art.hero}	stored=1 crop=0 ⟂ 
+S0	path	{collection.art.mark}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.mark}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.mark}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.mark}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.mark}	stored=1 crop=0 ⟂ $ART/mark/sony_playstation2.svg
+S5	path	{collection.art.mark}	stored=1 crop=0 ⟂ $ART/mark/all.svg
+S0	cond	{collection.art.mark}	false
+S1	cond	{collection.art.mark}	false
+S2	cond	{collection.art.mark}	false
+S3	cond	{collection.art.mark}	false
+S4	cond	{collection.art.mark}	true
+S5	cond	{collection.art.mark}	true
+S0	text	{list.countlabel}	
+S1	text	{list.countlabel}	
+S2	text	{list.countlabel}	
+S3	text	{list.countlabel}	
+S4	text	{list.countlabel}	12 games
+S5	text	{list.countlabel}	
+S0	path	{art.cover}	stored=1 crop=0 ⟂ 
+S1	path	{art.cover}	stored=1 crop=0 ⟂ /art/cover.jpg
+S2	path	{art.cover}	stored=1 crop=0 ⟂ 
+S3	path	{art.cover}	stored=1 crop=0 ⟂ 
+S4	path	{art.cover}	stored=1 crop=0 ⟂ 
+S5	path	{art.cover}	stored=1 crop=0 ⟂ 
+S0	text	{game.name}	
+S1	text	{game.name}	Portal 2
+S2	text	{game.name}	Bare
+S3	text	{game.name}	Okami
+S4	text	{game.name}	
+S5	text	{game.name}	
+S0	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ 
+S1	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ $ART/mark/pc_windows.svg
+S2	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ $ART/mark/manual.svg
+S3	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ $ART/mark/sony_playstation2.svg
+S4	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ 
+S5	path	{game.consoleart.mark}	stored=1 crop=0 ⟂ 
+S0	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	
+S1	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	★ Favourite[-] ⟂ 2011[-] ⟂ 3h 0m played[-] ⟂ Last played 9 Sep 2001[-] ⟂ Full support[pad]
+S2	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	
+S3	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	
+S4	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	
+S5	chips	{game.favoritelabel} | {game.year} | {game.playtimelabel} | {game.lastplayedlabel} | {game.controllershort}	
+S0	text	{collection.countlabel} available	 available
+S1	text	{collection.countlabel} available	 available
+S2	text	{collection.countlabel} available	 available
+S3	text	{collection.countlabel} available	 available
+S4	text	{collection.countlabel} available	12 games available
+S5	text	{collection.countlabel} available	40 games available
+S0	text	{list.index} / {list.count}	 / 
+S1	text	{list.index} / {list.count}	 / 
+S2	text	{list.index} / {list.count}	 / 
+S3	text	{list.index} / {list.count}	 / 
+S4	text	{list.index} / {list.count}	3 / 12
+S5	text	{list.index} / {list.count}	 / 
+S0	cond	{list.index}	false
+S1	cond	{list.index}	false
+S2	cond	{list.index}	false
+S3	cond	{list.index}	false
+S4	cond	{list.index}	true
+S5	cond	{list.index}	false
+S0	path	{art.banner}	stored=1 crop=0 ⟂ 
+S1	path	{art.banner}	stored=1 crop=0 ⟂ 
+S2	path	{art.banner}	stored=1 crop=0 ⟂ 
+S3	path	{art.banner}	stored=1 crop=0 ⟂ 
+S4	path	{art.banner}	stored=1 crop=0 ⟂ 
+S5	path	{art.banner}	stored=1 crop=0 ⟂ 
+S0	cond	{game.developer}	false
+S1	cond	{game.developer}	true
+S2	cond	{game.developer}	false
+S3	cond	{game.developer}	false
+S4	cond	{game.developer}	false
+S5	cond	{game.developer}	false
+S0	text	{game.developer}	
+S1	text	{game.developer}	Valve
+S2	text	{game.developer}	
+S3	text	{game.developer}	
+S4	text	{game.developer}	
+S5	text	{game.developer}	
+S0	cond	{game.publisher}	false
+S1	cond	{game.publisher}	true
+S2	cond	{game.publisher}	false
+S3	cond	{game.publisher}	false
+S4	cond	{game.publisher}	false
+S5	cond	{game.publisher}	false
+S0	text	{game.publisher}	
+S1	text	{game.publisher}	Valve
+S2	text	{game.publisher}	
+S3	text	{game.publisher}	
+S4	text	{game.publisher}	
+S5	text	{game.publisher}	
+S0	cond	{game.genre}	false
+S1	cond	{game.genre}	true
+S2	cond	{game.genre}	false
+S3	cond	{game.genre}	false
+S4	cond	{game.genre}	false
+S5	cond	{game.genre}	false
+S0	text	{game.genre}	
+S1	text	{game.genre}	Puzzle, FPS
+S2	text	{game.genre}	
+S3	text	{game.genre}	
+S4	text	{game.genre}	
+S5	text	{game.genre}	
+S0	cond	{game.year}	false
+S1	cond	{game.year}	true
+S2	cond	{game.year}	false
+S3	cond	{game.year}	false
+S4	cond	{game.year}	false
+S5	cond	{game.year}	false
+S0	text	{game.year}	
+S1	text	{game.year}	2011
+S2	text	{game.year}	
+S3	text	{game.year}	
+S4	text	{game.year}	
+S5	text	{game.year}	
+S0	cond	{game.playtime}	false
+S1	cond	{game.playtime}	true
+S2	cond	{game.playtime}	true
+S3	cond	{game.playtime}	true
+S4	cond	{game.playtime}	false
+S5	cond	{game.playtime}	false
+S0	text	{game.playtime}	
+S1	text	{game.playtime}	3h 0m
+S2	text	{game.playtime}	Never played
+S3	text	{game.playtime}	Never played
+S4	text	{game.playtime}	
+S5	text	{game.playtime}	
+S0	cond	{game.id}	false
+S1	cond	{game.id}	true
+S2	cond	{game.id}	true
+S3	cond	{game.id}	true
+S4	cond	{game.id}	false
+S5	cond	{game.id}	false
+S0	text	{game.lastplayed}	
+S1	text	{game.lastplayed}	9 Sep 2001
+S2	text	{game.lastplayed}	Never
+S3	text	{game.lastplayed}	Never
+S4	text	{game.lastplayed}	
+S5	text	{game.lastplayed}	
+S0	cond	{game.source}	false
+S1	cond	{game.source}	true
+S2	cond	{game.source}	true
+S3	cond	{game.source}	true
+S4	cond	{game.source}	false
+S5	cond	{game.source}	false
+S0	text	{game.source}	
+S1	text	{game.source}	Steam
+S2	text	{game.source}	Manual
+S3	text	{game.source}	PlayStation 2
+S4	text	{game.source}	
+S5	text	{game.source}	
+S0	cond	{game.controller}{game.deck}	false
+S1	cond	{game.controller}{game.deck}	true
+S2	cond	{game.controller}{game.deck}	false
+S3	cond	{game.controller}{game.deck}	false
+S4	cond	{game.controller}{game.deck}	false
+S5	cond	{game.controller}{game.deck}	false
+S0	chips	{game.controllershort} | {game.decklabel}	
+S1	chips	{game.controllershort} | {game.decklabel}	Full support[pad] ⟂ Deck Verified[deck:Verified]
+S2	chips	{game.controllershort} | {game.decklabel}	
+S3	chips	{game.controllershort} | {game.decklabel}	
+S4	chips	{game.controllershort} | {game.decklabel}	
+S5	chips	{game.controllershort} | {game.decklabel}	
+S0	cond	{game.completion}	false
+S1	cond	{game.completion}	true
+S2	cond	{game.completion}	false
+S3	cond	{game.completion}	false
+S4	cond	{game.completion}	false
+S5	cond	{game.completion}	false
+S0	text	{game.completion}	
+S1	text	{game.completion}	Beaten
+S2	text	{game.completion}	
+S3	text	{game.completion}	
+S4	text	{game.completion}	
+S5	text	{game.completion}	
+S0	raw	{game.rating}	
+S1	raw	{game.rating}	0.8
+S2	raw	{game.rating}	
+S3	raw	{game.rating}	
+S4	raw	{game.rating}	
+S5	raw	{game.rating}	
+S0	cond	{game.rating}	false
+S1	cond	{game.rating}	true
+S2	cond	{game.rating}	false
+S3	cond	{game.rating}	false
+S4	cond	{game.rating}	false
+S5	cond	{game.rating}	false
+S0	cond	{game.achievements} && !{game.rating}	false
+S1	cond	{game.achievements} && !{game.rating}	false
+S2	cond	{game.achievements} && !{game.rating}	false
+S3	cond	{game.achievements} && !{game.rating}	false
+S4	cond	{game.achievements} && !{game.rating}	false
+S5	cond	{game.achievements} && !{game.rating}	false
+S0	cond	{game.achievements}	false
+S1	cond	{game.achievements}	true
+S2	cond	{game.achievements}	false
+S3	cond	{game.achievements}	false
+S4	cond	{game.achievements}	false
+S5	cond	{game.achievements}	false
+S0	text	{game.achievementslabel}	
+S1	text	{game.achievementslabel}	12 of 40 achievements
+S2	text	{game.achievementslabel}	
+S3	text	{game.achievementslabel}	
+S4	text	{game.achievementslabel}	
+S5	text	{game.achievementslabel}	
+S0	raw	{game.achievementspercent}	
+S1	raw	{game.achievementspercent}	0.3
+S2	raw	{game.achievementspercent}	
+S3	raw	{game.achievementspercent}	
+S4	raw	{game.achievementspercent}	
+S5	raw	{game.achievementspercent}	
+S0	text	{game.description}	
+S1	text	{game.description}	A puzzle game.
+S2	text	{game.description}	
+S3	text	{game.description}	
+S4	text	{game.description}	
+S5	text	{game.description}	
+S0	path	{art.logo}	stored=1 crop=0 ⟂ 
+S1	path	{art.logo}	stored=1 crop=0 ⟂ /art/logo.png
+S2	path	{art.logo}	stored=1 crop=0 ⟂ 
+S3	path	{art.logo}	stored=1 crop=0 ⟂ 
+S4	path	{art.logo}	stored=1 crop=0 ⟂ 
+S5	path	{art.logo}	stored=1 crop=0 ⟂ 
+S0	cond	{art.logo}	false
+S1	cond	{art.logo}	true
+S2	cond	{art.logo}	false
+S3	cond	{art.logo}	false
+S4	cond	{art.logo}	false
+S5	cond	{art.logo}	false
+S0	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	
+S1	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	2011[-] ⟂ 12 of 40 achievements[bar:0.3] ⟂ Puzzle[-] ⟂ FPS[-] ⟂ Critics 95[-] ⟂ Steam[-] ⟂ 3h 0m played[-]
+S2	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	Manual[-]
+S3	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	PlayStation 2[-]
+S4	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	
+S5	chips	{game.year} | {game.achievementslabel} | {game.genrelist} | {game.scorelabel} | {game.source} | {game.playtimelabel}	
+S0	text	{section.name}	
+S1	text	{section.name}	
+S2	text	{section.name}	
+S3	text	{section.name}	
+S4	text	{section.name}	Platforms
+S5	text	{section.name}	
+S0	text	{collection.name} · {collection.countlabel}	 · 
+S1	text	{collection.name} · {collection.countlabel}	 · 
+S2	text	{collection.name} · {collection.countlabel}	 · 
+S3	text	{collection.name} · {collection.countlabel}	 · 
+S4	text	{collection.name} · {collection.countlabel}	PlayStation 2 · 12 games
+S5	text	{collection.name} · {collection.countlabel}	All games · 40 games
+S0	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S1	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S2	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S3	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S4	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S5	path	{collection.banner}	stored=1 crop=0 ⟂ 
+S0	text	{game.year}   {game.playtimelabel}	   
+S1	text	{game.year}   {game.playtimelabel}	2011   3h 0m played
+S2	text	{game.year}   {game.playtimelabel}	   
+S3	text	{game.year}   {game.playtimelabel}	   
+S4	text	{game.year}   {game.playtimelabel}	   
+S5	text	{game.year}   {game.playtimelabel}	   
+S0	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	
+S1	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	★ Favourite[-] ⟂ Steam[-] ⟂ Full controller support[pad] ⟂ 3h 0m played[-] ⟂ Last played 9 Sep 2001[-] ⟂ 2011[-] ⟂ 12 of 40 achievements[bar:0.3]
+S2	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	Manual[-]
+S3	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	PlayStation 2[-]
+S4	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	
+S5	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.year} | {game.achievementslabel}	
+S0	cond	{collection.art.hero}	false
+S1	cond	{collection.art.hero}	false
+S2	cond	{collection.art.hero}	false
+S3	cond	{collection.art.hero}	false
+S4	cond	{collection.art.hero}	true
+S5	cond	{collection.art.hero}	true
+S0	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ 
+S1	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ $ART/hero/pc_windows.svg
+S2	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ $ART/hero/manual.svg
+S3	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ $ART/hero/sony_playstation2.svg
+S4	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ 
+S5	path	{game.consoleart.hero}	stored=1 crop=0 ⟂ 
+S0	text	{list.index} of {list.count}	 of 
+S1	text	{list.index} of {list.count}	 of 
+S2	text	{list.index} of {list.count}	 of 
+S3	text	{list.index} of {list.count}	 of 
+S4	text	{list.index} of {list.count}	3 of 12
+S5	text	{list.index} of {list.count}	 of 
+S0	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	
+S1	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	2011[-] ⟂ 3h 0m played[-] ⟂ Full support[pad] ⟂ 12 of 40 achievements[bar:0.3]
+S2	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	
+S3	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	
+S4	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	
+S5	chips	{game.year} | {game.playtimelabel} | {game.controllershort} | {game.achievementslabel}	
+S0	path	{collection.art.device}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.device}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.device}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.device}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.device}	stored=1 crop=0 ⟂ $ART/device/sony_playstation2.svg
+S5	path	{collection.art.device}	stored=1 crop=0 ⟂ $ART/device/all.svg
+S0	text	{game.platform}	
+S1	text	{game.platform}	Windows
+S2	text	{game.platform}	
+S3	text	{game.platform}	Sony PlayStation 2
+S4	text	{game.platform}	
+S5	text	{game.platform}	
+S0	text	{game.playtimelabel}	
+S1	text	{game.playtimelabel}	3h 0m played
+S2	text	{game.playtimelabel}	
+S3	text	{game.playtimelabel}	
+S4	text	{game.playtimelabel}	
+S5	text	{game.playtimelabel}	
+S0	text	{game.lastplayedlabel}	
+S1	text	{game.lastplayedlabel}	Last played 9 Sep 2001
+S2	text	{game.lastplayedlabel}	
+S3	text	{game.lastplayedlabel}	
+S4	text	{game.lastplayedlabel}	
+S5	text	{game.lastplayedlabel}	
+S0	text	{game.controllerlabel}	
+S1	text	{game.controllerlabel}	Full controller support
+S2	text	{game.controllerlabel}	
+S3	text	{game.controllerlabel}	
+S4	text	{game.controllerlabel}	
+S5	text	{game.controllerlabel}	
+S0	path	{art.icon}	stored=1 crop=0 ⟂ 
+S1	path	{art.icon}	stored=1 crop=0 ⟂ 
+S2	path	{art.icon}	stored=1 crop=0 ⟂ 
+S3	path	{art.icon}	stored=1 crop=0 ⟂ 
+S4	path	{art.icon}	stored=1 crop=0 ⟂ 
+S5	path	{art.icon}	stored=1 crop=0 ⟂ 
+S0	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	
+S1	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	★ Favourite[-] ⟂ Steam[-] ⟂ Full controller support[pad] ⟂ 3h 0m played[-] ⟂ Last played 9 Sep 2001[-] ⟂ Puzzle, FPS[-]
+S2	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	Manual[-]
+S3	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	PlayStation 2[-]
+S4	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	
+S5	chips	{game.favoritelabel} | {game.source} | {game.controllerlabel} | {game.playtimelabel} | {game.lastplayedlabel} | {game.genre}	
+S0	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	
+S1	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	2011[-] ⟂ Puzzle[-] ⟂ FPS[-] ⟂ Steam[-] ⟂ 3h 0m played[-] ⟂ 12 of 40 achievements[bar:0.3]
+S2	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	Manual[-]
+S3	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	PlayStation 2[-]
+S4	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	
+S5	chips	{game.year} | {game.genrelist} | {game.source} | {game.playtimelabel} | {game.achievementslabel}	
+S0	text	▮ {system.battery}	▮ {battery}
+S1	text	▮ {system.battery}	▮ {battery}
+S2	text	▮ {system.battery}	▮ {battery}
+S3	text	▮ {system.battery}	▮ {battery}
+S4	text	▮ {system.battery}	▮ {battery}
+S5	text	▮ {system.battery}	▮ {battery}
+S0	cond	{collection.key} == all	false
+S1	cond	{collection.key} == all	false
+S2	cond	{collection.key} == all	false
+S3	cond	{collection.key} == all	false
+S4	cond	{collection.key} == all	false
+S5	cond	{collection.key} == all	true
+S0	cond	{collection.key} == recent	false
+S1	cond	{collection.key} == recent	false
+S2	cond	{collection.key} == recent	false
+S3	cond	{collection.key} == recent	false
+S4	cond	{collection.key} == recent	false
+S5	cond	{collection.key} == recent	false
+S0	cond	{collection.key} == favorites	false
+S1	cond	{collection.key} == favorites	false
+S2	cond	{collection.key} == favorites	false
+S3	cond	{collection.key} == favorites	false
+S4	cond	{collection.key} == favorites	false
+S5	cond	{collection.key} == favorites	false
+S0	cond	{collection.key} == installed	false
+S1	cond	{collection.key} == installed	false
+S2	cond	{collection.key} == installed	false
+S3	cond	{collection.key} == installed	false
+S4	cond	{collection.key} == installed	false
+S5	cond	{collection.key} == installed	false
+S0	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	true
+S1	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	true
+S2	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	true
+S3	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	true
+S4	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	true
+S5	cond	{collection.key} != all && {collection.key} != recent && {collection.key} != favorites && {collection.key} != installed	false
+S0	cond	!{game.installed} && !{art.logo} && !{game.favorite}	true
+S1	cond	!{game.installed} && !{art.logo} && !{game.favorite}	false
+S2	cond	!{game.installed} && !{art.logo} && !{game.favorite}	true
+S3	cond	!{game.installed} && !{art.logo} && !{game.favorite}	false
+S4	cond	!{game.installed} && !{art.logo} && !{game.favorite}	true
+S5	cond	!{game.installed} && !{art.logo} && !{game.favorite}	true
+S0	cond	{game.installed}{art.logo}	false
+S1	cond	{game.installed}{art.logo}	true
+S2	cond	{game.installed}{art.logo}	false
+S3	cond	{game.installed}{art.logo}	true
+S4	cond	{game.installed}{art.logo}	false
+S5	cond	{game.installed}{art.logo}	false
+S0	cond	{art.logo} || {game.favorite} == true	false
+S1	cond	{art.logo} || {game.favorite} == true	true
+S2	cond	{art.logo} || {game.favorite} == true	false
+S3	cond	{art.logo} || {game.favorite} == true	false
+S4	cond	{art.logo} || {game.favorite} == true	false
+S5	cond	{art.logo} || {game.favorite} == true	false
+S0	cond	{game.favorite} && {art.logo} || {game.installed}	false
+S1	cond	{game.favorite} && {art.logo} || {game.installed}	true
+S2	cond	{game.favorite} && {art.logo} || {game.installed}	false
+S3	cond	{game.favorite} && {art.logo} || {game.installed}	true
+S4	cond	{game.favorite} && {art.logo} || {game.installed}	false
+S5	cond	{game.favorite} && {art.logo} || {game.installed}	false
+S0	cond	{system.charging}	charging?
+S1	cond	{system.charging}	charging?
+S2	cond	{system.charging}	charging?
+S3	cond	{system.charging}	charging?
+S4	cond	{system.charging}	charging?
+S5	cond	{system.charging}	charging?
+S0	cond	{game.installed} == false	true
+S1	cond	{game.installed} == false	false
+S2	cond	{game.installed} == false	true
+S3	cond	{game.installed} == false	false
+S4	cond	{game.installed} == false	true
+S5	cond	{game.installed} == false	true
+S0	cond	{game.installed} == true	false
+S1	cond	{game.installed} == true	true
+S2	cond	{game.installed} == true	false
+S3	cond	{game.installed} == true	true
+S4	cond	{game.installed} == true	false
+S5	cond	{game.installed} == true	false
+S0	text	Played {game.playtime}	Played 
+S1	text	Played {game.playtime}	Played 3h 0m
+S2	text	Played {game.playtime}	Played Never played
+S3	text	Played {game.playtime}	Played Never played
+S4	text	Played {game.playtime}	Played 
+S5	text	Played {game.playtime}	Played 
+S0	text	{list.count} games	 games
+S1	text	{list.count} games	 games
+S2	text	{list.count} games	 games
+S3	text	{list.count} games	 games
+S4	text	{list.count} games	12 games
+S5	text	{list.count} games	 games
+S0	text	({game.year})	()
+S1	text	({game.year})	(2011)
+S2	text	({game.year})	()
+S3	text	({game.year})	()
+S4	text	({game.year})	()
+S5	text	({game.year})	()
+S0	text	{list.index} | {list.count}	 | 
+S1	text	{list.index} | {list.count}	 | 
+S2	text	{list.index} | {list.count}	 | 
+S3	text	{list.index} | {list.count}	 | 
+S4	text	{list.index} | {list.count}	3 | 12
+S5	text	{list.index} | {list.count}	 | 
+S0	chips	Played {game.playtime}	Played[-]
+S1	chips	Played {game.playtime}	Played 3h 0m[-]
+S2	chips	Played {game.playtime}	Played Never played[-]
+S3	chips	Played {game.playtime}	Played Never played[-]
+S4	chips	Played {game.playtime}	Played[-]
+S5	chips	Played {game.playtime}	Played[-]
+S0	chips	{list.count} games	games[-]
+S1	chips	{list.count} games	games[-]
+S2	chips	{list.count} games	games[-]
+S3	chips	{list.count} games	games[-]
+S4	chips	{list.count} games	12 games[-]
+S5	chips	{list.count} games	games[-]
+S0	chips	({game.year})	()[-]
+S1	chips	({game.year})	(2011)[-]
+S2	chips	({game.year})	()[-]
+S3	chips	({game.year})	()[-]
+S4	chips	({game.year})	()[-]
+S5	chips	({game.year})	()[-]
+S0	chips	{list.index} | {list.count}	
+S1	chips	{list.index} | {list.count}	
+S2	chips	{list.index} | {list.count}	
+S3	chips	{list.index} | {list.count}	
+S4	chips	{list.index} | {list.count}	3[-] ⟂ 12[-]
+S5	chips	{list.index} | {list.count}	
+S0	text	{game.name	{game.name
+S1	text	{game.name	{game.name
+S2	text	{game.name	{game.name
+S3	text	{game.name	{game.name
+S4	text	{game.name	{game.name
+S5	text	{game.name	{game.name
+S0	text	a {game.name	a {game.name
+S1	text	a {game.name	a {game.name
+S2	text	a {game.name	a {game.name
+S3	text	a {game.name	a {game.name
+S4	text	a {game.name	a {game.name
+S5	text	a {game.name	a {game.name
+S0	text	{}	
+S1	text	{}	
+S2	text	{}	
+S3	text	{}	
+S4	text	{}	
+S5	text	{}	
+S0	text	{{game.name}}	}
+S1	text	{{game.name}}	}
+S2	text	{{game.name}}	}
+S3	text	{{game.name}}	}
+S4	text	{{game.name}}	}
+S5	text	{{game.name}}	}
+S0	text	}{	}{
+S1	text	}{	}{
+S2	text	}{	}{
+S3	text	}{	}{
+S4	text	}{	}{
+S5	text	}{	}{
+S0	text	{game}	
+S1	text	{game}	
+S2	text	{game}	
+S3	text	{game}	
+S4	text	{game}	
+S5	text	{game}	
+S0	text	{game.}	
+S1	text	{game.}	
+S2	text	{game.}	
+S3	text	{game.}	
+S4	text	{game.}	
+S5	text	{game.}	
+S0	text	x{}y	xy
+S1	text	x{}y	xy
+S2	text	x{}y	xy
+S3	text	x{}y	xy
+S4	text	x{}y	xy
+S5	text	x{}y	xy
+S0	text	{ game.name }	
+S1	text	{ game.name }	Portal 2
+S2	text	{ game.name }	Bare
+S3	text	{ game.name }	Okami
+S4	text	{ game.name }	
+S5	text	{ game.name }	
+S0	text	{game.name}}	}
+S1	text	{game.name}}	Portal 2}
+S2	text	{game.name}}	Bare}
+S3	text	{game.name}}	Okami}
+S4	text	{game.name}}	}
+S5	text	{game.name}}	}
+S0	text	{{}}	}
+S1	text	{{}}	}
+S2	text	{{}}	}
+S3	text	{{}}	}
+S4	text	{{}}	}
+S5	text	{{}}	}
+S0	text	plain	plain
+S1	text	plain	plain
+S2	text	plain	plain
+S3	text	plain	plain
+S4	text	plain	plain
+S5	text	plain	plain
+S0	text		
+S1	text		
+S2	text		
+S3	text		
+S4	text		
+S5	text		
+S0	cond	{	true
+S1	cond	{	true
+S2	cond	{	true
+S3	cond	{	true
+S4	cond	{	true
+S5	cond	{	true
+S0	cond	{}	false
+S1	cond	{}	false
+S2	cond	{}	false
+S3	cond	{}	false
+S4	cond	{}	false
+S5	cond	{}	false
+S0	cond	{game}	false
+S1	cond	{game}	false
+S2	cond	{game}	false
+S3	cond	{game}	false
+S4	cond	{game}	false
+S5	cond	{game}	false
+S0	cond	{game.name	true
+S1	cond	{game.name	true
+S2	cond	{game.name	true
+S3	cond	{game.name	true
+S4	cond	{game.name	true
+S5	cond	{game.name	true
+S0	cond	{ game.name }	false
+S1	cond	{ game.name }	true
+S2	cond	{ game.name }	true
+S3	cond	{ game.name }	true
+S4	cond	{ game.name }	false
+S5	cond	{ game.name }	false
+S0	cond	!!{game.favorite}	false
+S1	cond	!!{game.favorite}	false
+S2	cond	!!{game.favorite}	false
+S3	cond	!!{game.favorite}	false
+S4	cond	!!{game.favorite}	false
+S5	cond	!!{game.favorite}	false
+S0	cond	!!{game.nothing}	false
+S1	cond	!!{game.nothing}	false
+S2	cond	!!{game.nothing}	false
+S3	cond	!!{game.nothing}	false
+S4	cond	!!{game.nothing}	false
+S5	cond	!!{game.nothing}	false
+S0	cond	!{game.favorite}	true
+S1	cond	!{game.favorite}	false
+S2	cond	!{game.favorite}	true
+S3	cond	!{game.favorite}	true
+S4	cond	!{game.favorite}	true
+S5	cond	!{game.favorite}	true
+S0	cond	! {game.favorite}	true
+S1	cond	! {game.favorite}	false
+S2	cond	! {game.favorite}	true
+S3	cond	! {game.favorite}	true
+S4	cond	! {game.favorite}	true
+S5	cond	! {game.favorite}	true
+S0	cond	!{game.nothing}	true
+S1	cond	!{game.nothing}	true
+S2	cond	!{game.nothing}	true
+S3	cond	!{game.nothing}	true
+S4	cond	!{game.nothing}	true
+S5	cond	!{game.nothing}	true
+S0	cond	{game.name} == "x	false
+S1	cond	{game.name} == "x	false
+S2	cond	{game.name} == "x	false
+S3	cond	{game.name} == "x	false
+S4	cond	{game.name} == "x	false
+S5	cond	{game.name} == "x	false
+S0	cond	{game.name} == "x && {game.favorite}	false
+S1	cond	{game.name} == "x && {game.favorite}	false
+S2	cond	{game.name} == "x && {game.favorite}	false
+S3	cond	{game.name} == "x && {game.favorite}	false
+S4	cond	{game.name} == "x && {game.favorite}	false
+S5	cond	{game.name} == "x && {game.favorite}	false
+S0	cond	"{game.name} == x	false
+S1	cond	"{game.name} == x	false
+S2	cond	"{game.name} == x	false
+S3	cond	"{game.name} == x	false
+S4	cond	"{game.name} == x	false
+S5	cond	"{game.name} == x	false
+S0	cond	{game.sourcekey} == "steam"	false
+S1	cond	{game.sourcekey} == "steam"	true
+S2	cond	{game.sourcekey} == "steam"	false
+S3	cond	{game.sourcekey} == "steam"	false
+S4	cond	{game.sourcekey} == "steam"	false
+S5	cond	{game.sourcekey} == "steam"	false
+S0	cond	{game.sourcekey} == 'steam'	false
+S1	cond	{game.sourcekey} == 'steam'	true
+S2	cond	{game.sourcekey} == 'steam'	false
+S3	cond	{game.sourcekey} == 'steam'	false
+S4	cond	{game.sourcekey} == 'steam'	false
+S5	cond	{game.sourcekey} == 'steam'	false
+S0	cond	{game.sourcekey} == "steam'	false
+S1	cond	{game.sourcekey} == "steam'	false
+S2	cond	{game.sourcekey} == "steam'	false
+S3	cond	{game.sourcekey} == "steam'	false
+S4	cond	{game.sourcekey} == "steam'	false
+S5	cond	{game.sourcekey} == "steam'	false
+S0	cond	"steam" == {game.sourcekey}	false
+S1	cond	"steam" == {game.sourcekey}	true
+S2	cond	"steam" == {game.sourcekey}	false
+S3	cond	"steam" == {game.sourcekey}	false
+S4	cond	"steam" == {game.sourcekey}	false
+S5	cond	"steam" == {game.sourcekey}	false
+S0	cond	{game.name} == "Portal 2	false
+S1	cond	{game.name} == "Portal 2	false
+S2	cond	{game.name} == "Portal 2	false
+S3	cond	{game.name} == "Portal 2	false
+S4	cond	{game.name} == "Portal 2	false
+S5	cond	{game.name} == "Portal 2	false
+S0	cond	{game.playcount} => 3	false
+S1	cond	{game.playcount} => 3	false
+S2	cond	{game.playcount} => 3	false
+S3	cond	{game.playcount} => 3	false
+S4	cond	{game.playcount} => 3	false
+S5	cond	{game.playcount} => 3	false
+S0	cond	{game.playcount} >= 1	false
+S1	cond	{game.playcount} >= 1	true
+S2	cond	{game.playcount} >= 1	false
+S3	cond	{game.playcount} >= 1	false
+S4	cond	{game.playcount} >= 1	false
+S5	cond	{game.playcount} >= 1	false
+S0	cond	{game.playcount} <= 1	false
+S1	cond	{game.playcount} <= 1	false
+S2	cond	{game.playcount} <= 1	true
+S3	cond	{game.playcount} <= 1	true
+S4	cond	{game.playcount} <= 1	false
+S5	cond	{game.playcount} <= 1	false
+S0	cond	{game.playcount} < 3	false
+S1	cond	{game.playcount} < 3	true
+S2	cond	{game.playcount} < 3	true
+S3	cond	{game.playcount} < 3	true
+S4	cond	{game.playcount} < 3	false
+S5	cond	{game.playcount} < 3	false
+S0	cond	{game.playcount} > 0	false
+S1	cond	{game.playcount} > 0	true
+S2	cond	{game.playcount} > 0	false
+S3	cond	{game.playcount} > 0	false
+S4	cond	{game.playcount} > 0	false
+S5	cond	{game.playcount} > 0	false
+S0	cond	{game.playcount} =< 3	false
+S1	cond	{game.playcount} =< 3	false
+S2	cond	{game.playcount} =< 3	false
+S3	cond	{game.playcount} =< 3	false
+S4	cond	{game.playcount} =< 3	false
+S5	cond	{game.playcount} =< 3	false
+S0	cond	{game.year} > 2000	false
+S1	cond	{game.year} > 2000	true
+S2	cond	{game.year} > 2000	false
+S3	cond	{game.year} > 2000	false
+S4	cond	{game.year} > 2000	false
+S5	cond	{game.year} > 2000	false
+S0	cond	{game.rating} >= 0.5	false
+S1	cond	{game.rating} >= 0.5	true
+S2	cond	{game.rating} >= 0.5	false
+S3	cond	{game.rating} >= 0.5	false
+S4	cond	{game.rating} >= 0.5	false
+S5	cond	{game.rating} >= 0.5	false
+S0	cond	{game.lastplayed} > 0	false
+S1	cond	{game.lastplayed} > 0	true
+S2	cond	{game.lastplayed} > 0	false
+S3	cond	{game.lastplayed} > 0	false
+S4	cond	{game.lastplayed} > 0	false
+S5	cond	{game.lastplayed} > 0	false
+S0	cond	{list.index} > 2	false
+S1	cond	{list.index} > 2	false
+S2	cond	{list.index} > 2	false
+S3	cond	{list.index} > 2	false
+S4	cond	{list.index} > 2	true
+S5	cond	{list.index} > 2	false
+S0	cond	{game.favorite} &&	false
+S1	cond	{game.favorite} &&	false
+S2	cond	{game.favorite} &&	false
+S3	cond	{game.favorite} &&	false
+S4	cond	{game.favorite} &&	false
+S5	cond	{game.favorite} &&	false
+S0	cond	||	false
+S1	cond	||	false
+S2	cond	||	false
+S3	cond	||	false
+S4	cond	||	false
+S5	cond	||	false
+S0	cond	&&	false
+S1	cond	&&	false
+S2	cond	&&	false
+S3	cond	&&	false
+S4	cond	&&	false
+S5	cond	&&	false
+S0	cond		false
+S1	cond		false
+S2	cond		false
+S3	cond		false
+S4	cond		false
+S5	cond		false
+S0	cond	   	false
+S1	cond	   	false
+S2	cond	   	false
+S3	cond	   	false
+S4	cond	   	false
+S5	cond	   	false
+S0	cond	&& {game.favorite}	false
+S1	cond	&& {game.favorite}	false
+S2	cond	&& {game.favorite}	false
+S3	cond	&& {game.favorite}	false
+S4	cond	&& {game.favorite}	false
+S5	cond	&& {game.favorite}	false
+S0	cond	{game.favorite} || 	false
+S1	cond	{game.favorite} || 	true
+S2	cond	{game.favorite} || 	false
+S3	cond	{game.favorite} || 	false
+S4	cond	{game.favorite} || 	false
+S5	cond	{game.favorite} || 	false
+S0	cond	!{game.favorite} == true	true
+S1	cond	!{game.favorite} == true	true
+S2	cond	!{game.favorite} == true	true
+S3	cond	!{game.favorite} == true	true
+S4	cond	!{game.favorite} == true	true
+S5	cond	!{game.favorite} == true	true
+S0	cond	!{game.name} == Portal 2	false
+S1	cond	!{game.name} == Portal 2	false
+S2	cond	!{game.name} == Portal 2	false
+S3	cond	!{game.name} == Portal 2	false
+S4	cond	!{game.name} == Portal 2	false
+S5	cond	!{game.name} == Portal 2	false
+S0	cond	!{game.playcount} > 3	false
+S1	cond	!{game.playcount} > 3	false
+S2	cond	!{game.playcount} > 3	false
+S3	cond	!{game.playcount} > 3	false
+S4	cond	!{game.playcount} > 3	false
+S5	cond	!{game.playcount} > 3	false
+S0	cond	{game.favorite} == TRUE	false
+S1	cond	{game.favorite} == TRUE	true
+S2	cond	{game.favorite} == TRUE	false
+S3	cond	{game.favorite} == TRUE	false
+S4	cond	{game.favorite} == TRUE	false
+S5	cond	{game.favorite} == TRUE	false
+S0	cond	{game.favorite} == False	true
+S1	cond	{game.favorite} == False	false
+S2	cond	{game.favorite} == False	true
+S3	cond	{game.favorite} == False	true
+S4	cond	{game.favorite} == False	true
+S5	cond	{game.favorite} == False	true
+S0	cond	{game.name} == true	false
+S1	cond	{game.name} == true	true
+S2	cond	{game.name} == true	true
+S3	cond	{game.name} == true	true
+S4	cond	{game.name} == true	false
+S5	cond	{game.name} == true	false
+S0	cond	{game.playcount} == 2.0	false
+S1	cond	{game.playcount} == 2.0	true
+S2	cond	{game.playcount} == 2.0	false
+S3	cond	{game.playcount} == 2.0	false
+S4	cond	{game.playcount} == 2.0	false
+S5	cond	{game.playcount} == 2.0	false
+S0	cond	{game.playcount} == 2	false
+S1	cond	{game.playcount} == 2	true
+S2	cond	{game.playcount} == 2	false
+S3	cond	{game.playcount} == 2	false
+S4	cond	{game.playcount} == 2	false
+S5	cond	{game.playcount} == 2	false
+S0	cond	inf == inf	true
+S1	cond	inf == inf	true
+S2	cond	inf == inf	true
+S3	cond	inf == inf	true
+S4	cond	inf == inf	true
+S5	cond	inf == inf	true
+S0	cond	NaN == NaN	false
+S1	cond	NaN == NaN	false
+S2	cond	NaN == NaN	false
+S3	cond	NaN == NaN	false
+S4	cond	NaN == NaN	false
+S5	cond	NaN == NaN	false
+S0	cond	1e3 == 1000	true
+S1	cond	1e3 == 1000	true
+S2	cond	1e3 == 1000	true
+S3	cond	1e3 == 1000	true
+S4	cond	1e3 == 1000	true
+S5	cond	1e3 == 1000	true
+S0	cond	{game.name} == PORTAL 2	false
+S1	cond	{game.name} == PORTAL 2	true
+S2	cond	{game.name} == PORTAL 2	false
+S3	cond	{game.name} == PORTAL 2	false
+S4	cond	{game.name} == PORTAL 2	false
+S5	cond	{game.name} == PORTAL 2	false
+S0	cond	0	true
+S1	cond	0	true
+S2	cond	0	true
+S3	cond	0	true
+S4	cond	0	true
+S5	cond	0	true
+S0	cond	false	true
+S1	cond	false	true
+S2	cond	false	true
+S3	cond	false	true
+S4	cond	false	true
+S5	cond	false	true
+S0	cond	{game.name} != portal 2	true
+S1	cond	{game.name} != portal 2	false
+S2	cond	{game.name} != portal 2	true
+S3	cond	{game.name} != portal 2	true
+S4	cond	{game.name} != portal 2	true
+S5	cond	{game.name} != portal 2	true
+S0	cond	{game.name} == pORTAL 2	false
+S1	cond	{game.name} == pORTAL 2	true
+S2	cond	{game.name} == pORTAL 2	false
+S3	cond	{game.name} == pORTAL 2	false
+S4	cond	{game.name} == pORTAL 2	false
+S5	cond	{game.name} == pORTAL 2	false
+S0	raw	{game.lastplayed}	
+S1	raw	{game.lastplayed}	1000000000
+S2	raw	{game.lastplayed}	
+S3	raw	{game.lastplayed}	
+S4	raw	{game.lastplayed}	
+S5	raw	{game.lastplayed}	
+S0	raw	{game.platform}	
+S1	raw	{game.platform}	windows
+S2	raw	{game.platform}	
+S3	raw	{game.platform}	sony_playstation2
+S4	raw	{game.platform}	
+S5	raw	{game.platform}	
+S0	path	{game.platform}	stored=0 crop=0 ⟂ 
+S1	path	{game.platform}	stored=0 crop=0 ⟂ windows
+S2	path	{game.platform}	stored=0 crop=0 ⟂ 
+S3	path	{game.platform}	stored=0 crop=0 ⟂ sony_playstation2
+S4	path	{game.platform}	stored=0 crop=0 ⟂ 
+S5	path	{game.platform}	stored=0 crop=0 ⟂ 
+S0	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/.png
+S1	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/windows.png
+S2	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/.png
+S3	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/sony_playstation2.png
+S4	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/.png
+S5	path	images/{game.platform}.png	stored=0 crop=0 ⟂ images/.png
+S0	cond	{game.platform} == windows	false
+S1	cond	{game.platform} == windows	true
+S2	cond	{game.platform} == windows	false
+S3	cond	{game.platform} == windows	false
+S4	cond	{game.platform} == windows	false
+S5	cond	{game.platform} == windows	false
+S0	cond	{game.platform} == Windows	false
+S1	cond	{game.platform} == Windows	true
+S2	cond	{game.platform} == Windows	false
+S3	cond	{game.platform} == Windows	false
+S4	cond	{game.platform} == Windows	false
+S5	cond	{game.platform} == Windows	false
+S0	text	{game.added}	
+S1	text	{game.added}	9 Sep 2001
+S2	text	{game.added}	1 Jan 1970
+S3	text	{game.added}	1 Jan 1970
+S4	text	{game.added}	
+S5	text	{game.added}	
+S0	raw	{game.added}	
+S1	raw	{game.added}	1000000000
+S2	raw	{game.added}	0
+S3	raw	{game.added}	0
+S4	raw	{game.added}	
+S5	raw	{game.added}	
+S0	chips	a || b	a[-] ⟂ b[-]
+S1	chips	a || b	a[-] ⟂ b[-]
+S2	chips	a || b	a[-] ⟂ b[-]
+S3	chips	a || b	a[-] ⟂ b[-]
+S4	chips	a || b	a[-] ⟂ b[-]
+S5	chips	a || b	a[-] ⟂ b[-]
+S0	chips	{game.genrelist}	
+S1	chips	{game.genrelist}	Puzzle[-] ⟂ FPS[-]
+S2	chips	{game.genrelist}	
+S3	chips	{game.genrelist}	
+S4	chips	{game.genrelist}	
+S5	chips	{game.genrelist}	
+S0	chips	game.achievements	game.achievements[-]
+S1	chips	game.achievements	game.achievements[bar:0.3]
+S2	chips	game.achievements	game.achievements[-]
+S3	chips	game.achievements	game.achievements[-]
+S4	chips	game.achievements	game.achievements[-]
+S5	chips	game.achievements	game.achievements[-]
+S0	chips	{game.achievements}	
+S1	chips	{game.achievements}	12 / 40[bar:0.3]
+S2	chips	{game.achievements}	
+S3	chips	{game.achievements}	
+S4	chips	{game.achievements}	
+S5	chips	{game.achievements}	
+S0	chips	 | {game.name} | 	
+S1	chips	 | {game.name} | 	Portal 2[-]
+S2	chips	 | {game.name} | 	Bare[-]
+S3	chips	 | {game.name} | 	Okami[-]
+S4	chips	 | {game.name} | 	
+S5	chips	 | {game.name} | 	
+S0	chips	{game.deck}	
+S1	chips	{game.deck}	verified[deck:Verified]
+S2	chips	{game.deck}	
+S3	chips	{game.deck}	
+S4	chips	{game.deck}	
+S5	chips	{game.deck}	
+S0	chips	{game.protondb}	
+S1	chips	{game.protondb}	gold[pdb:207,181,59]
+S2	chips	{game.protondb}	
+S3	chips	{game.protondb}	
+S4	chips	{game.protondb}	
+S5	chips	{game.protondb}	
+S0	chips	{game.controller}	
+S1	chips	{game.controller}	full[pad]
+S2	chips	{game.controller}	
+S3	chips	{game.controller}	
+S4	chips	{game.controller}	
+S5	chips	{game.controller}	
+S0	chips	game.controller	game.controller[-]
+S1	chips	game.controller	game.controller[-]
+S2	chips	game.controller	game.controller[-]
+S3	chips	game.controller	game.controller[-]
+S4	chips	game.controller	game.controller[-]
+S5	chips	game.controller	game.controller[-]
+S0	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	
+S1	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	12 of 40 achievements[bar:0.3] ⟂ Verified[deck:Verified] ⟂ Gold[pdb:207,181,59]
+S2	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	
+S3	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	
+S4	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	
+S5	chips	{game.achievementslabel} | {game.deckshort} | {game.protondbshort}	
+S0	cond	{a && b}	true
+S1	cond	{a && b}	true
+S2	cond	{a && b}	true
+S3	cond	{a && b}	true
+S4	cond	{a && b}	true
+S5	cond	{a && b}	true
+S0	cond	{a||b}	true
+S1	cond	{a||b}	true
+S2	cond	{a||b}	true
+S3	cond	{a||b}	true
+S4	cond	{a||b}	true
+S5	cond	{a||b}	true
+S0	cond	{game.name && x} == y	false
+S1	cond	{game.name && x} == y	false
+S2	cond	{game.name && x} == y	false
+S3	cond	{game.name && x} == y	false
+S4	cond	{game.name && x} == y	false
+S5	cond	{game.name && x} == y	false
+S0	cond	{game.name} == Baldur's Gate	false
+S1	cond	{game.name} == Baldur's Gate	false
+S2	cond	{game.name} == Baldur's Gate	false
+S3	cond	{game.name} == Baldur's Gate	false
+S4	cond	{game.name} == Baldur's Gate	false
+S5	cond	{game.name} == Baldur's Gate	false
+S0	cond	{game.name} != Tom Clancy's	true
+S1	cond	{game.name} != Tom Clancy's	true
+S2	cond	{game.name} != Tom Clancy's	true
+S3	cond	{game.name} != Tom Clancy's	true
+S4	cond	{game.name} != Tom Clancy's	true
+S5	cond	{game.name} != Tom Clancy's	true
+S0	cond	'Baldur's Gate' == {game.name}	false
+S1	cond	'Baldur's Gate' == {game.name}	false
+S2	cond	'Baldur's Gate' == {game.name}	false
+S3	cond	'Baldur's Gate' == {game.name}	false
+S4	cond	'Baldur's Gate' == {game.name}	false
+S5	cond	'Baldur's Gate' == {game.name}	false
+S0	text	Baldur's {game.name}	Baldur's 
+S1	text	Baldur's {game.name}	Baldur's Portal 2
+S2	text	Baldur's {game.name}	Baldur's Bare
+S3	text	Baldur's {game.name}	Baldur's Okami
+S4	text	Baldur's {game.name}	Baldur's 
+S5	text	Baldur's {game.name}	Baldur's 
+S0	cond	{game.name} == '{game.name}'	true
+S1	cond	{game.name} == '{game.name}'	true
+S2	cond	{game.name} == '{game.name}'	true
+S3	cond	{game.name} == '{game.name}'	true
+S4	cond	{game.name} == '{game.name}'	true
+S5	cond	{game.name} == '{game.name}'	true
+S0	cond	"{game.sourcekey}" == steam	false
+S1	cond	"{game.sourcekey}" == steam	true
+S2	cond	"{game.sourcekey}" == steam	false
+S3	cond	"{game.sourcekey}" == steam	false
+S4	cond	"{game.sourcekey}" == steam	false
+S5	cond	"{game.sourcekey}" == steam	false
+S0	cond	!{game.genres} contains Puzzle	false
+S1	cond	!{game.genres} contains Puzzle	false
+S2	cond	!{game.genres} contains Puzzle	false
+S3	cond	!{game.genres} contains Puzzle	false
+S4	cond	!{game.genres} contains Puzzle	false
+S5	cond	!{game.genres} contains Puzzle	false
+S0	cond	{game.sourcekey} in steam	true
+S1	cond	{game.sourcekey} in steam	true
+S2	cond	{game.sourcekey} in steam	true
+S3	cond	{game.sourcekey} in steam	true
+S4	cond	{game.sourcekey} in steam	true
+S5	cond	{game.sourcekey} in steam	true
+S0	cond	{game.sourcekey} in []	true
+S1	cond	{game.sourcekey} in []	true
+S2	cond	{game.sourcekey} in []	true
+S3	cond	{game.sourcekey} in []	true
+S4	cond	{game.sourcekey} in []	true
+S5	cond	{game.sourcekey} in []	true
+S0	cond	{game.genres} CONTAINS Puzzle	true
+S1	cond	{game.genres} CONTAINS Puzzle	true
+S2	cond	{game.genres} CONTAINS Puzzle	true
+S3	cond	{game.genres} CONTAINS Puzzle	true
+S4	cond	{game.genres} CONTAINS Puzzle	true
+S5	cond	{game.genres} CONTAINS Puzzle	true
+S0	cond	{game.genres} containsx Puzzle	true
+S1	cond	{game.genres} containsx Puzzle	true
+S2	cond	{game.genres} containsx Puzzle	true
+S3	cond	{game.genres} containsx Puzzle	true
+S4	cond	{game.genres} containsx Puzzle	true
+S5	cond	{game.genres} containsx Puzzle	true
+S0	cond	{game.genres}contains Puzzle	true
+S1	cond	{game.genres}contains Puzzle	true
+S2	cond	{game.genres}contains Puzzle	true
+S3	cond	{game.genres}contains Puzzle	true
+S4	cond	{game.genres}contains Puzzle	true
+S5	cond	{game.genres}contains Puzzle	true
+S0	cond	{game.favorite} ||| {art.logo}	true
+S1	cond	{game.favorite} ||| {art.logo}	true
+S2	cond	{game.favorite} ||| {art.logo}	true
+S3	cond	{game.favorite} ||| {art.logo}	true
+S4	cond	{game.favorite} ||| {art.logo}	true
+S5	cond	{game.favorite} ||| {art.logo}	true
+S0	cond	{game.favorite} &&& {art.logo}	false
+S1	cond	{game.favorite} &&& {art.logo}	true
+S2	cond	{game.favorite} &&& {art.logo}	false
+S3	cond	{game.favorite} &&& {art.logo}	false
+S4	cond	{game.favorite} &&& {art.logo}	false
+S5	cond	{game.favorite} &&& {art.logo}	false
+S0	cond	{game.nothing} ||| x	true
+S1	cond	{game.nothing} ||| x	true
+S2	cond	{game.nothing} ||| x	true
+S3	cond	{game.nothing} ||| x	true
+S4	cond	{game.nothing} ||| x	true
+S5	cond	{game.nothing} ||| x	true
+S0	cond	a &&&& b	false
+S1	cond	a &&&& b	false
+S2	cond	a &&&& b	false
+S3	cond	a &&&& b	false
+S4	cond	a &&&& b	false
+S5	cond	a &&&& b	false
+S0	path	{ art.cover }	stored=0 crop=0 ⟂ 
+S1	path	{ art.cover }	stored=0 crop=0 ⟂ /art/cover.jpg
+S2	path	{ art.cover }	stored=0 crop=0 ⟂ 
+S3	path	{ art.cover }	stored=0 crop=0 ⟂ 
+S4	path	{ art.cover }	stored=0 crop=0 ⟂ 
+S5	path	{ art.cover }	stored=0 crop=0 ⟂ 
+S0	path	{art.foo}	stored=1 crop=0 ⟂ 
+S1	path	{art.foo}	stored=1 crop=0 ⟂ 
+S2	path	{art.foo}	stored=1 crop=0 ⟂ 
+S3	path	{art.foo}	stored=1 crop=0 ⟂ 
+S4	path	{art.foo}	stored=1 crop=0 ⟂ 
+S5	path	{art.foo}	stored=1 crop=0 ⟂ 
+S0	path	video:{art.hero}	stored=1 crop=0 ⟂ video:
+S1	path	video:{art.hero}	stored=1 crop=1 ⟂ video:/art/hero.jpg
+S2	path	video:{art.hero}	stored=1 crop=0 ⟂ video:
+S3	path	video:{art.hero}	stored=1 crop=0 ⟂ video:
+S4	path	video:{art.hero}	stored=1 crop=0 ⟂ video:
+S5	path	video:{art.hero}	stored=1 crop=0 ⟂ video:
+S0	path	 {art.hero} 	stored=1 crop=0 ⟂   
+S1	path	 {art.hero} 	stored=1 crop=1 ⟂  /art/hero.jpg 
+S2	path	 {art.hero} 	stored=1 crop=0 ⟂   
+S3	path	 {art.hero} 	stored=1 crop=0 ⟂   
+S4	path	 {art.hero} 	stored=1 crop=0 ⟂   
+S5	path	 {art.hero} 	stored=1 crop=0 ⟂   
+S0	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S1	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S2	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S3	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S4	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S5	path	video:{art.video}	stored=1 crop=0 ⟂ video:
+S0	path	x{art.cover}	stored=0 crop=0 ⟂ x
+S1	path	x{art.cover}	stored=0 crop=0 ⟂ x/art/cover.jpg
+S2	path	x{art.cover}	stored=0 crop=0 ⟂ x
+S3	path	x{art.cover}	stored=0 crop=0 ⟂ x
+S4	path	x{art.cover}	stored=0 crop=0 ⟂ x
+S5	path	x{art.cover}	stored=0 crop=0 ⟂ x
+S0	path	{art.cover}.png	stored=0 crop=0 ⟂ .png
+S1	path	{art.cover}.png	stored=0 crop=0 ⟂ /art/cover.jpg.png
+S2	path	{art.cover}.png	stored=0 crop=0 ⟂ .png
+S3	path	{art.cover}.png	stored=0 crop=0 ⟂ .png
+S4	path	{art.cover}.png	stored=0 crop=0 ⟂ .png
+S5	path	{art.cover}.png	stored=0 crop=0 ⟂ .png
+S0	path	{collection.name}	stored=0 crop=0 ⟂ 
+S1	path	{collection.name}	stored=0 crop=0 ⟂ 
+S2	path	{collection.name}	stored=0 crop=0 ⟂ 
+S3	path	{collection.name}	stored=0 crop=0 ⟂ 
+S4	path	{collection.name}	stored=0 crop=0 ⟂ PlayStation 2
+S5	path	{collection.name}	stored=0 crop=0 ⟂ All games
+S0	path	{game.name}	stored=0 crop=0 ⟂ 
+S1	path	{game.name}	stored=0 crop=0 ⟂ Portal 2
+S2	path	{game.name}	stored=0 crop=0 ⟂ Bare
+S3	path	{game.name}	stored=0 crop=0 ⟂ Okami
+S4	path	{game.name}	stored=0 crop=0 ⟂ 
+S5	path	{game.name}	stored=0 crop=0 ⟂ 
+S0	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S1	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S2	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S3	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S4	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S5	path	{art.cover | x}	stored=0 crop=0 ⟂ 
+S0	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S1	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S2	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S3	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S4	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S5	path	bg.png	stored=0 crop=0 ⟂ bg.png
+S0	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S1	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S2	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S3	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S4	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S5	path	/abs.png	stored=0 crop=0 ⟂ /abs.png
+S0	path		stored=0 crop=0
+S1	path		stored=0 crop=0
+S2	path		stored=0 crop=0
+S3	path		stored=0 crop=0
+S4	path		stored=0 crop=0
+S5	path		stored=0 crop=0
+S0	path	{art}	stored=0 crop=0 ⟂ 
+S1	path	{art}	stored=0 crop=0 ⟂ 
+S2	path	{art}	stored=0 crop=0 ⟂ 
+S3	path	{art}	stored=0 crop=0 ⟂ 
+S4	path	{art}	stored=0 crop=0 ⟂ 
+S5	path	{art}	stored=0 crop=0 ⟂ 
+S0	path	{art.}	stored=1 crop=0 ⟂ 
+S1	path	{art.}	stored=1 crop=0 ⟂ 
+S2	path	{art.}	stored=1 crop=0 ⟂ 
+S3	path	{art.}	stored=1 crop=0 ⟂ 
+S4	path	{art.}	stored=1 crop=0 ⟂ 
+S5	path	{art.}	stored=1 crop=0 ⟂ 
+S0	path	{collection.}	stored=0 crop=0 ⟂ 
+S1	path	{collection.}	stored=0 crop=0 ⟂ 
+S2	path	{collection.}	stored=0 crop=0 ⟂ 
+S3	path	{collection.}	stored=0 crop=0 ⟂ 
+S4	path	{collection.}	stored=0 crop=0 ⟂ 
+S5	path	{collection.}	stored=0 crop=0 ⟂ 
+S0	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S5	path	{collection.art.}	stored=1 crop=0 ⟂ 
+S0	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S1	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S2	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S3	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S4	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S5	path	{collection.art.nope}	stored=1 crop=0 ⟂ 
+S0	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S1	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S2	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S3	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S4	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S5	path	{game.consoleart}	stored=0 crop=0 ⟂ 
+S0	path	{art.hero}{art.cover}	stored=0 crop=0 ⟂ 
+S1	path	{art.hero}{art.cover}	stored=0 crop=1 ⟂ /art/hero.jpg/art/cover.jpg
+S2	path	{art.hero}{art.cover}	stored=0 crop=0 ⟂ 
+S3	path	{art.hero}{art.cover}	stored=0 crop=0 ⟂ 
+S4	path	{art.hero}{art.cover}	stored=0 crop=0 ⟂ 
+S5	path	{art.hero}{art.cover}	stored=0 crop=0 ⟂ 
+S0	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
+S1	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
+S2	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
+S3	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ /x
+S4	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ $ART/hero/sony_playstation2.svg/x
+S5	path	{collection.art.hero}/x	stored=0 crop=0 ⟂ $ART/hero/all.svg/x
+S0	cond	({game.favorite})	true
+S1	cond	({game.favorite})	true
+S2	cond	({game.favorite})	true
+S3	cond	({game.favorite})	true
+S4	cond	({game.favorite})	true
+S5	cond	({game.favorite})	true
+S0	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S1	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S2	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S3	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S4	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S5	cond	({game.favorite} || {game.installed}) && {art.logo}	true
+S0	cond	({game.nothing})	true
+S1	cond	({game.nothing})	true
+S2	cond	({game.nothing})	true
+S3	cond	({game.nothing})	true
+S4	cond	({game.nothing})	true
+S5	cond	({game.nothing})	true
+S0	cond	()	true
+S1	cond	()	true
+S2	cond	()	true
+S3	cond	()	true
+S4	cond	()	true
+S5	cond	()	true
+S0	cond	(x	true
+S1	cond	(x	true
+S2	cond	(x	true
+S3	cond	(x	true
+S4	cond	(x	true
+S5	cond	(x	true
+S0	cond	({game.name} == Portal 2)	false
+S1	cond	({game.name} == Portal 2)	false
+S2	cond	({game.name} == Portal 2)	false
+S3	cond	({game.name} == Portal 2)	false
+S4	cond	({game.name} == Portal 2)	false
+S5	cond	({game.name} == Portal 2)	false
+S0	cond	!({game.favorite})	false
+S1	cond	!({game.favorite})	false
+S2	cond	!({game.favorite})	false
+S3	cond	!({game.favorite})	false
+S4	cond	!({game.favorite})	false
+S5	cond	!({game.favorite})	false
+S0	cond	! ({game.favorite} && {game.installed})	false
+S1	cond	! ({game.favorite} && {game.installed})	false
+S2	cond	! ({game.favorite} && {game.installed})	false
+S3	cond	! ({game.favorite} && {game.installed})	false
+S4	cond	! ({game.favorite} && {game.installed})	false
+S5	cond	! ({game.favorite} && {game.installed})	false
+S0	cond	!()	false
+S1	cond	!()	false
+S2	cond	!()	false
+S3	cond	!()	false
+S4	cond	!()	false
+S5	cond	!()	false
+S0	cond	{game.genres} contains Puzzle	true
+S1	cond	{game.genres} contains Puzzle	true
+S2	cond	{game.genres} contains Puzzle	true
+S3	cond	{game.genres} contains Puzzle	true
+S4	cond	{game.genres} contains Puzzle	true
+S5	cond	{game.genres} contains Puzzle	true
+S0	cond	{game.genres} contains puzzle	true
+S1	cond	{game.genres} contains puzzle	true
+S2	cond	{game.genres} contains puzzle	true
+S3	cond	{game.genres} contains puzzle	true
+S4	cond	{game.genres} contains puzzle	true
+S5	cond	{game.genres} contains puzzle	true
+S0	cond	{game.genres} contains Puz	true
+S1	cond	{game.genres} contains Puz	true
+S2	cond	{game.genres} contains Puz	true
+S3	cond	{game.genres} contains Puz	true
+S4	cond	{game.genres} contains Puz	true
+S5	cond	{game.genres} contains Puz	true
+S0	cond	{game.name} contains port	true
+S1	cond	{game.name} contains port	true
+S2	cond	{game.name} contains port	true
+S3	cond	{game.name} contains port	true
+S4	cond	{game.name} contains port	true
+S5	cond	{game.name} contains port	true
+S0	cond	{game.sourcekey} in [steam, gog]	true
+S1	cond	{game.sourcekey} in [steam, gog]	true
+S2	cond	{game.sourcekey} in [steam, gog]	true
+S3	cond	{game.sourcekey} in [steam, gog]	true
+S4	cond	{game.sourcekey} in [steam, gog]	true
+S5	cond	{game.sourcekey} in [steam, gog]	true
+S0	cond	{game.sourcekey} in [gog]	true
+S1	cond	{game.sourcekey} in [gog]	true
+S2	cond	{game.sourcekey} in [gog]	true
+S3	cond	{game.sourcekey} in [gog]	true
+S4	cond	{game.sourcekey} in [gog]	true
+S5	cond	{game.sourcekey} in [gog]	true
+S0	cond	{game.playcount} in [1, 2]	true
+S1	cond	{game.playcount} in [1, 2]	true
+S2	cond	{game.playcount} in [1, 2]	true
+S3	cond	{game.playcount} in [1, 2]	true
+S4	cond	{game.playcount} in [1, 2]	true
+S5	cond	{game.playcount} in [1, 2]	true
+S0	cond	{game.favorite} in [true]	true
+S1	cond	{game.favorite} in [true]	true
+S2	cond	{game.favorite} in [true]	true
+S3	cond	{game.favorite} in [true]	true
+S4	cond	{game.favorite} in [true]	true
+S5	cond	{game.favorite} in [true]	true
+S0	cond	{game.tags} contains RPG	true
+S1	cond	{game.tags} contains RPG	true
+S2	cond	{game.tags} contains RPG	true
+S3	cond	{game.tags} contains RPG	true
+S4	cond	{game.tags} contains RPG	true
+S5	cond	{game.tags} contains RPG	true
+S0	cond	{game.genres[0]} contains Puz	true
+S1	cond	{game.genres[0]} contains Puz	true
+S2	cond	{game.genres[0]} contains Puz	true
+S3	cond	{game.genres[0]} contains Puz	true
+S4	cond	{game.genres[0]} contains Puz	true
+S5	cond	{game.genres[0]} contains Puz	true
+S0	cond	{game.name} == "a || b"	true
+S1	cond	{game.name} == "a || b"	true
+S2	cond	{game.name} == "a || b"	true
+S3	cond	{game.name} == "a || b"	true
+S4	cond	{game.name} == "a || b"	true
+S5	cond	{game.name} == "a || b"	true
+S0	cond	{game.name} == "x)"	false
+S1	cond	{game.name} == "x)"	false
+S2	cond	{game.name} == "x)"	false
+S3	cond	{game.name} == "x)"	false
+S4	cond	{game.name} == "x)"	false
+S5	cond	{game.name} == "x)"	false
+S0	cond	{game.sourcekey} in ['a, b', steam]	true
+S1	cond	{game.sourcekey} in ['a, b', steam]	true
+S2	cond	{game.sourcekey} in ['a, b', steam]	true
+S3	cond	{game.sourcekey} in ['a, b', steam]	true
+S4	cond	{game.sourcekey} in ['a, b', steam]	true
+S5	cond	{game.sourcekey} in ['a, b', steam]	true
+S0	cond	"{game.favorite} && x" == y	false
+S1	cond	"{game.favorite} && x" == y	false
+S2	cond	"{game.favorite} && x" == y	false
+S3	cond	"{game.favorite} && x" == y	false
+S4	cond	"{game.favorite} && x" == y	false
+S5	cond	"{game.favorite} && x" == y	false
+S0	cond	{game.name} == "Portal 2 == x"	false
+S1	cond	{game.name} == "Portal 2 == x"	false
+S2	cond	{game.name} == "Portal 2 == x"	false
+S3	cond	{game.name} == "Portal 2 == x"	false
+S4	cond	{game.name} == "Portal 2 == x"	false
+S5	cond	{game.name} == "Portal 2 == x"	false
+S0	cond	'{art.logo}'	true
+S1	cond	'{art.logo}'	true
+S2	cond	'{art.logo}'	true
+S3	cond	'{art.logo}'	true
+S4	cond	'{art.logo}'	true
+S5	cond	'{art.logo}'	true
+S0	cond	"{game.nothing}"	true
+S1	cond	"{game.nothing}"	true
+S2	cond	"{game.nothing}"	true
+S3	cond	"{game.nothing}"	true
+S4	cond	"{game.nothing}"	true
+S5	cond	"{game.nothing}"	true
+S0	cond	!"{game.nothing}"	false
+S1	cond	!"{game.nothing}"	false
+S2	cond	!"{game.nothing}"	false
+S3	cond	!"{game.nothing}"	false
+S4	cond	!"{game.nothing}"	false
+S5	cond	!"{game.nothing}"	false
+S0	cond	""	true
+S1	cond	""	true
+S2	cond	""	true
+S3	cond	""	true
+S4	cond	""	true
+S5	cond	""	true
+S0	cond	(({game.favorite})	true
+S1	cond	(({game.favorite})	true
+S2	cond	(({game.favorite})	true
+S3	cond	(({game.favorite})	true
+S4	cond	(({game.favorite})	true
+S5	cond	(({game.favorite})	true
+S0	cond	({game.favorite}) x	true
+S1	cond	({game.favorite}) x	true
+S2	cond	({game.favorite}) x	true
+S3	cond	({game.favorite}) x	true
+S4	cond	({game.favorite}) x	true
+S5	cond	({game.favorite}) x	true
+S0	cond	({game.favorite}) == true	true
+S1	cond	({game.favorite}) == true	true
+S2	cond	({game.favorite}) == true	true
+S3	cond	({game.favorite}) == true	true
+S4	cond	({game.favorite}) == true	true
+S5	cond	({game.favorite}) == true	true
+S0	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S1	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S2	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S3	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S4	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S5	cond	((((((((((((((((((((((((((((((((({game.favorite})))))))))))))))))))))))))))))))))	true
+S0	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S1	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S2	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S3	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S4	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S5	cond	(((((((((((((((((((((((((((((((({game.favorite}))))))))))))))))))))))))))))))))	true
+S0	chips	{a|b}	{a[-] ⟂ b}[-]
+S1	chips	{a|b}	{a[-] ⟂ b}[-]
+S2	chips	{a|b}	{a[-] ⟂ b}[-]
+S3	chips	{a|b}	{a[-] ⟂ b}[-]
+S4	chips	{a|b}	{a[-] ⟂ b}[-]
+S5	chips	{a|b}	{a[-] ⟂ b}[-]
+S0	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S1	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S2	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S3	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S4	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S5	chips	{game.name|upper}	{game.name[-] ⟂ upper}[-]
+S0	text	{game.name|upper}	
+S1	text	{game.name|upper}	
+S2	text	{game.name|upper}	
+S3	text	{game.name|upper}	
+S4	text	{game.name|upper}	
+S5	text	{game.name|upper}	
+S0	text	{game.genres[0]}	
+S1	text	{game.genres[0]}	
+S2	text	{game.genres[0]}	
+S3	text	{game.genres[0]}	
+S4	text	{game.genres[0]}	
+S5	text	{game.genres[0]}	
+S0	text	{game.genres[1]}	
+S1	text	{game.genres[1]}	
+S2	text	{game.genres[1]}	
+S3	text	{game.genres[1]}	
+S4	text	{game.genres[1]}	
+S5	text	{game.genres[1]}	
+S0	text	{game.genres[2]}	
+S1	text	{game.genres[2]}	
+S2	text	{game.genres[2]}	
+S3	text	{game.genres[2]}	
+S4	text	{game.genres[2]}	
+S5	text	{game.genres[2]}	
+S0	text	{game.tags[0]}	
+S1	text	{game.tags[0]}	
+S2	text	{game.tags[0]}	
+S3	text	{game.tags[0]}	
+S4	text	{game.tags[0]}	
+S5	text	{game.tags[0]}	
+S0	text	{game.name[0]}	
+S1	text	{game.name[0]}	
+S2	text	{game.name[0]}	
+S3	text	{game.name[0]}	
+S4	text	{game.name[0]}	
+S5	text	{game.name[0]}	
+S0	text	{game.name[1]}	
+S1	text	{game.name[1]}	
+S2	text	{game.name[1]}	
+S3	text	{game.name[1]}	
+S4	text	{game.name[1]}	
+S5	text	{game.name[1]}	
+S0	text	{game.genres[18446744073709551616]}	
+S1	text	{game.genres[18446744073709551616]}	
+S2	text	{game.genres[18446744073709551616]}	
+S3	text	{game.genres[18446744073709551616]}	
+S4	text	{game.genres[18446744073709551616]}	
+S5	text	{game.genres[18446744073709551616]}	
+S0	text	{a|default:x\\|y}	
+S1	text	{a|default:x\\|y}	
+S2	text	{a|default:x\\|y}	
+S3	text	{a|default:x\\|y}	
+S4	text	{a|default:x\\|y}	
+S5	text	{a|default:x\\|y}	
+S0	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S1	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S2	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S3	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S4	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S5	path	{game.genres[0]}.png	stored=0 crop=0 ⟂ .png
+S0	cond	é	true
+S1	cond	é	true
+S2	cond	é	true
+S3	cond	é	true
+S4	cond	é	true
+S5	cond	é	true
+S0	cond	Ō	true
+S1	cond	Ō	true
+S2	cond	Ō	true
+S3	cond	Ō	true
+S4	cond	Ō	true
+S5	cond	Ō	true
+S0	cond	★	true
+S1	cond	★	true
+S2	cond	★	true
+S3	cond	★	true
+S4	cond	★	true
+S5	cond	★	true
+S0	cond	Pokémon == {game.name}	false
+S1	cond	Pokémon == {game.name}	false
+S2	cond	Pokémon == {game.name}	false
+S3	cond	Pokémon == {game.name}	false
+S4	cond	Pokémon == {game.name}	false
+S5	cond	Pokémon == {game.name}	false
+S0	cond	{game.name} == Pokémon	false
+S1	cond	{game.name} == Pokémon	false
+S2	cond	{game.name} == Pokémon	false
+S3	cond	{game.name} == Pokémon	false
+S4	cond	{game.name} == Pokémon	false
+S5	cond	{game.name} == Pokémon	false
+S0	cond	{game.favorite} && ★	false
+S1	cond	{game.favorite} && ★	true
+S2	cond	{game.favorite} && ★	false
+S3	cond	{game.favorite} && ★	false
+S4	cond	{game.favorite} && ★	false
+S5	cond	{game.favorite} && ★	false
+S0	cond	★ && {game.favorite}	false
+S1	cond	★ && {game.favorite}	true
+S2	cond	★ && {game.favorite}	false
+S3	cond	★ && {game.favorite}	false
+S4	cond	★ && {game.favorite}	false
+S5	cond	★ && {game.favorite}	false
+S0	cond	é == é	true
+S1	cond	é == é	true
+S2	cond	é == é	true
+S3	cond	é == é	true
+S4	cond	é == é	true
+S5	cond	é == é	true
+S0	cond	{game.name} != Ō	true
+S1	cond	{game.name} != Ō	true
+S2	cond	{game.name} != Ō	true
+S3	cond	{game.name} != Ō	true
+S4	cond	{game.name} != Ō	true
+S5	cond	{game.name} != Ō	true
+S0	cond	★ > 1	false
+S1	cond	★ > 1	false
+S2	cond	★ > 1	false
+S3	cond	★ > 1	false
+S4	cond	★ > 1	false
+S5	cond	★ > 1	false
+S0	cond	1 < ★	false
+S1	cond	1 < ★	false
+S2	cond	1 < ★	false
+S3	cond	1 < ★	false
+S4	cond	1 < ★	false
+S5	cond	1 < ★	false
+S0	cond	!é	false
+S1	cond	!é	false
+S2	cond	!é	false
+S3	cond	!é	false
+S4	cond	!é	false
+S5	cond	!é	false
+S0	text	Pokémon {game.name}	Pokémon 
+S1	text	Pokémon {game.name}	Pokémon Portal 2
+S2	text	Pokémon {game.name}	Pokémon Bare
+S3	text	Pokémon {game.name}	Pokémon Okami
+S4	text	Pokémon {game.name}	Pokémon 
+S5	text	Pokémon {game.name}	Pokémon 
+S0	path	{game.genres}	stored=0 crop=0 ⟂ 
+S1	path	{game.genres}	stored=0 crop=0 ⟂ Puzzle, FPS
+S2	path	{game.genres}	stored=0 crop=0 ⟂ 
+S3	path	{game.genres}	stored=0 crop=0 ⟂ 
+S4	path	{game.genres}	stored=0 crop=0 ⟂ 
+S5	path	{game.genres}	stored=0 crop=0 ⟂ 
+S0	path	{game.tags}	stored=0 crop=0 ⟂ 
+S1	path	{game.tags}	stored=0 crop=0 ⟂ RPG, Co-op
+S2	path	{game.tags}	stored=0 crop=0 ⟂ 
+S3	path	{game.tags}	stored=0 crop=0 ⟂ 
+S4	path	{game.tags}	stored=0 crop=0 ⟂ 
+S5	path	{game.tags}	stored=0 crop=0 ⟂ 
+S0	path	{game.genre}	stored=0 crop=0 ⟂ 
+S1	path	{game.genre}	stored=0 crop=0 ⟂ Puzzle, FPS
+S2	path	{game.genre}	stored=0 crop=0 ⟂ 
+S3	path	{game.genre}	stored=0 crop=0 ⟂ 
+S4	path	{game.genre}	stored=0 crop=0 ⟂ 
+S5	path	{game.genre}	stored=0 crop=0 ⟂ 
+S0	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
+S1	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/Puzzle, FPS.png
+S2	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
+S3	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
+S4	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
+S5	path	covers/{game.genres}.png	stored=0 crop=0 ⟂ covers/.png
+S0	text	{game.genres}	
+S1	text	{game.genres}	Puzzle, FPS
+S2	text	{game.genres}	
+S3	text	{game.genres}	
+S4	text	{game.genres}	
+S5	text	{game.genres}	
+S0	text	{game.tags}	
+S1	text	{game.tags}	RPG, Co-op
+S2	text	{game.tags}	
+S3	text	{game.tags}	
+S4	text	{game.tags}	
+S5	text	{game.tags}	
+S0	raw	{game.genres}	
+S1	raw	{game.genres}	Puzzle, FPS
+S2	raw	{game.genres}	
+S3	raw	{game.genres}	
+S4	raw	{game.genres}	
+S5	raw	{game.genres}	

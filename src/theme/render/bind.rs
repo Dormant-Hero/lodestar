@@ -905,6 +905,9 @@ fn achievements_value(key: &str, unlocked: u32, total: u32, out: &mut String) {
 }
 
 #[cfg(test)]
+mod corpus_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::library::{Collection, CollectionKind};
