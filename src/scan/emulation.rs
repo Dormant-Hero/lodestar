@@ -99,7 +99,8 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
             || (matches!(c.platform.id, "nintendo_switch" | "nintendo_3ds")
                 && c.probe_file.as_ref().is_some_and(|f| identify::probe_file(&f.path, f.size).role.is_some()))
     };
-    for c in w.out.into_iter().filter(|c| !addon(c) || merged_game(c)) {
+    // A sheet none of whose files was found isn't an example.
+    for c in w.out.into_iter().filter(|c| !c.unresolved && (!addon(c) || merged_game(c))) {
         let archive = c.platform.id == "sony_vita" && !c.folder_game;
         let probe = match c.probe.serial {
             None if archive => identify::vita_archive_probe(&c.rom).unwrap_or(c.probe),
@@ -108,6 +109,7 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
         let e = EmuRef {
             platform: c.platform.id.to_string(),
             rom: c.rom,
+            files: c.files,
             serial: probe.serial,
             category: probe.category,
             ..Default::default()

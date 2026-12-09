@@ -1664,6 +1664,26 @@ fn summary(games: &[ScannedGame]) -> Vec<(String, usize)> {
 }
 
 #[test]
+fn the_report_example_starts_with_the_files_a_scan_finds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    // The cue's bin is in another folder of the console, where a scan finds it too.
+    write_file(&psx.join("Breath of Fire III (USA)/bof3.cue"), cue_text(&["BOF3.BIN"]));
+    write_file(&psx.join("bins/BOF3.BIN"), ps1_disc("SLUS_004.22", "bof3"));
+    let e = first_game_in(&psx, "sony_playstation").unwrap();
+    assert_eq!(e.rom, psx.join("Breath of Fire III (USA)/bof3.cue"));
+    assert_eq!(e.files, [psx.join("bins/BOF3.BIN")]);
+    assert_eq!(crate::emulation::registry::unplayable_ref(&e), None);
+    // A stray cue whose file is nowhere is no example.
+    write_file(&psx.join("Extras/Crash Bandicoot (USA).cue"), cue_text(&["Crash Bandicoot (USA).bin"]));
+    write_file(&psx.join("Spyro the Dragon (USA).cue"), cue_text(&["Spyro the Dragon (USA).bin"]));
+    write_file(&psx.join("Spyro the Dragon (USA).bin"), ps1_disc("SCUS_942.28", "spyro"));
+    std::fs::remove_file(psx.join("bins/BOF3.BIN")).unwrap();
+    let e = first_game_in(&psx, "sony_playstation").unwrap();
+    assert_eq!(e.rom, psx.join("Spyro the Dragon (USA).cue"));
+}
+
+#[test]
 fn cue_sheets_find_their_files_leniently() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("psx");
