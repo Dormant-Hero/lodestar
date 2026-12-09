@@ -61,14 +61,28 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ui.add_space(4.0);
     ch |= crate::ui::desktop::sources_ui::meta_source_list(ui, st, pal);
     ui.add_space(4.0);
+    // Pointless while no source in the list can run; the reason is the step to take.
+    let m = &st.config.metadata;
+    let no_source = if m.meta_source_on(crate::metadata::MetaSource::Steam) {
+        None
+    } else if !m.steam_store {
+        Some("Needs the Steam store checkbox at the top of this page.")
+    } else {
+        Some("Switch a store on in Metadata sources first.")
+    };
     ch |= ui
-        .checkbox(&mut st.config.metadata.match_by_title, "Also match non-Steam games by exact title")
-        .on_hover_text(
-            "Games from other stores, launchers and folders are looked up in the sources above by \
-             their exact title too, so they get a description. Only one exact match counts, and \
-             a year in the name (or one the game already has) must agree. Off: a game's title is \
-             sent to a store only when you ask for it (Download metadata… in Edit Game Details).",
+        .add_enabled(
+            no_source.is_none(),
+            egui::Checkbox::new(&mut st.config.metadata.match_by_title, "Also match non-Steam games by exact title"),
         )
+        .on_hover_text(
+            "PC games from other stores, launchers and folders that lack details (a description, \
+             developer, genres or year) are looked up in the sources above by their exact title too. \
+             Only one exact match counts, and a year in the name (or one the game already has) must \
+             agree. Off: a game's title is sent to a store only when you ask for that game (Download \
+             metadata…, or a store picked under Metadata from in Edit Game Details).",
+        )
+        .on_disabled_hover_text(no_source.unwrap_or_default())
         .changed();
     ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);

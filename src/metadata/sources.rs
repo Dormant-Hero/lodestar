@@ -3,6 +3,18 @@
 //! (`MetaList`, saved as `MetadataConfig::meta_source_order` / `meta_sources_off`); the first
 //! that knows the game fills those fields. IGDB and Wikipedia aren't in the list: they keep their
 //! own switches and fill what the stores leave empty, as before.
+//!
+//! Which store is asked for a game, and how, follows these rules in this order (the code:
+//! `MetadataConfig::meta_source_on`, `Job::store_allowed`, `metadata::title_search`):
+//! 1. A store switched off in the list is never asked. Steam also needs the Steam store checkbox
+//!    (`steam_store`), which rules everything Steam: art, ProtonDB and the store page.
+//! 2. A store picked for the game in Edit Game Details (`UserEdits::metadata_source`) is the only
+//!    store asked for it.
+//! 3. A store that knows the game by id (a Steam game's appid) is asked by id, never by title.
+//! 4. Otherwise a store is asked for the game's exact title only when the user asked: the title
+//!    switch (`match_by_title`, PC games only), Download metadata… for that game, or a store
+//!    picked for that game. A title is never sent to a store unasked.
+//! 5. IGDB and Wikipedia come after the stores whatever the above says, under their own switches.
 
 use crate::config::{MetadataConfig, Named, SourceList};
 use serde::{Deserialize, Serialize};
