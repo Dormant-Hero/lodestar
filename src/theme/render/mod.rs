@@ -200,10 +200,11 @@ pub struct Renderer {
     fx_states: HashMap<(ViewKind, usize), FxState>,
     /// The paint steps of the last desktop part drawn (plan.rs), kept to reuse the buffer.
     steps: Vec<Step>,
-    /// Desktop parts as laid out, by what they depend on (boxes.rs), most recently used last.
-    arranged: Vec<(u64, Vec<boxes::Piece>)>,
+    /// Desktop parts as laid out, by what they depend on (boxes.rs), with the frame each was
+    /// last drawn in, most recently used last.
+    arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
-    /// sweep) last ran in.
+    /// sweep, kept arrangements) last ran in.
     frame_nr: u64,
     upkept: Option<u64>,
 }
@@ -574,9 +575,10 @@ impl Renderer {
         // Once per egui frame however often it draws (the desktop draws several parts a frame,
         // a tile per game), so what one draw used this frame is still there for the next.
         if self.upkept != Some(self.frame_nr) {
-            self.upkept = Some(self.frame_nr);
+            let last = self.upkept.replace(self.frame_nr);
             self.gradients.next_frame();
             self.sweep_states();
+            self.trim_arrangements(last);
         }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);

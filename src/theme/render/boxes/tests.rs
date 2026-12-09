@@ -237,6 +237,42 @@ impl Harness {
         out
     }
 
+    /// Draw each of `parts` across the whole screen of `size`, all in one frame, as a window
+    /// draws its parts.
+    pub fn draw_parts(&mut self, size: Vec2, parts: &[DeskPart]) {
+        let prepared: Vec<_> =
+            parts.iter().map(|p| self.r.prepare(&self.theme, ViewRef::Desktop(*p), None, None).unwrap()).collect();
+        let input = egui::RawInput {
+            time: Some(self.time),
+            predicted_dt: 1.0 / 60.0,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        self.time += 1.0 / 60.0;
+        self.images.begin_frame();
+        self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let (r, theme, fonts, images, game) = (&mut self.r, &self.theme, &self.fonts, &mut self.images, &self.game);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            for (part, prepared) in parts.iter().zip(&prepared) {
+                let scene = Scene {
+                    kind: ViewKind::Games,
+                    game: Some(game),
+                    collection: None,
+                    items: Items::Games { games: &[], indices: &[] },
+                    selected: 0,
+                    list_id: 1,
+                    hints: &[],
+                    prompts: Default::default(),
+                    opacity: 1.0,
+                    interactive: false,
+                    extra: SceneExtra { desk: Some(DeskScene { part: *part, item: None }), ..Default::default() },
+                };
+                r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene);
+            }
+        });
+        out.textures_delta.clear();
+    }
+
     /// Run `f` with a frame of the page drawn at `ppp` points to a pixel, as `draw` makes one.
     pub fn with_frame<T>(&mut self, ppp: f32, f: &mut dyn FnMut(&mut Renderer, &mut Frame) -> T) -> T {
         let scene = Scene {
@@ -1390,7 +1426,30 @@ fn big_parts_keep_fewer_arrangements() {
     }
     assert_eq!(layouts_in(|| drop(h.draw(size(1)))), 0, "the second is kept");
     assert_eq!(layouts_in(|| drop(h.draw(size(0)))), 1, "the first went to make room");
-    assert!(h.r.arranged.iter().map(|(_, p)| p.len()).sum::<usize>() <= PIECES);
+    assert_eq!(layouts_in(|| drop(h.draw(size(0)))), 0);
+    assert!(h.r.arranged.iter().map(|(.., p)| p.len()).sum::<usize>() <= PIECES, "past the bound only for a frame");
+}
+
+#[test]
+fn parts_drawn_together_keep_their_arrangements_however_much_they_hold() {
+    // Three parts of half the kept pieces each, drawn every frame: more than the bound between
+    // them, yet none may push out another that the same frame draws.
+    let parts = [DeskPart::Topbar, DeskPart::Strip, DeskPart::Panel];
+    let src: String =
+        parts.iter().map(|p| format!("[[desktop.views.{}.elements]]\ntype = \"rect\"\n", p.key())).collect();
+    let mut file = ThemeFile::parse(&src).unwrap();
+    for p in parts {
+        file.desktop.views.get_mut(p).unwrap().elements = (0..PIECES / 2).map(|_| rect_el(Common::default())).collect();
+    }
+    let mut h = Harness::from_file(file, &[]);
+    h.settle_fonts();
+    let size = vec2(1400.0, 900.0);
+    assert_eq!(layouts_in(|| h.draw_parts(size, &parts)), 3);
+    assert_eq!(layouts_in(|| h.draw_parts(size, &parts)), 0, "a still frame lays nothing out");
+    let resized = vec2(1200.0, 900.0);
+    h.draw_parts(resized, &parts);
+    assert_eq!(layouts_in(|| h.draw_parts(resized, &parts)), 0);
+    assert_eq!(h.r.arranged.len(), 3, "the arrangements no frame draws any more are let go");
 }
 
 #[test]
