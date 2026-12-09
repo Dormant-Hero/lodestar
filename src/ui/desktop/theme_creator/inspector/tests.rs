@@ -1079,3 +1079,16 @@ fn emptying_the_last_setting_of_a_group_leaves_the_group_open() {
     assert_eq!(d.insp.groups.get(&Group::WhenItShows), Some(&true));
     assert!(texts.iter().any(|(t, _)| t == "Hidden when"), "{texts:?}");
 }
+
+#[test]
+fn show_opens_the_closed_group_its_setting_is_in() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"({game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    d.insp.groups.insert(Group::WhenItShows, false);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("visible_if".into());
+    let texts = (0..4).map(|_| frames.seen(&mut d, vec![])).last().expect("a frame");
+    assert!(texts.iter().any(|(t, _)| t == "Shows when"), "{texts:?}");
+    assert_eq!(d.insp.reveal, None, "the row was scrolled to");
+    assert_eq!(d.insp.groups.get(&Group::WhenItShows), Some(&true), "and its group stays open");
+}

@@ -154,7 +154,8 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         let keys = drawn.iter().flat_map(|w| &w.keys);
         let (set, all) = (keys.clone().filter(|k| k.set).count(), keys.count());
         let top = ui.cursor().top();
-        if !group_heading(ui, p, group, kind.label, set, all) {
+        let revealing = p.reveal.is_some_and(|r| drawn.iter().any(|w| w.keys.iter().any(|k| overlaps(r, &k.key))));
+        if !group_heading(ui, p, group, kind.label, set, all, revealing) {
             continue;
         }
         let opened = p.toggled == Some((group, true));
@@ -219,14 +220,27 @@ fn not_here(ui: &mut Ui, p: &Panel, f: &Found) {
 
 /// A group's heading: the first two groups are always open; the others fold, saying how much
 /// of them is set while closed. Whether the group's rows are drawn: a click opens or closes
-/// it at once.
-fn group_heading(ui: &mut Ui, p: &mut Panel, group: Group, own: &'static str, set: usize, all: usize) -> bool {
+/// it at once, and a closed group holding the row to scroll to (`revealing`) opens.
+fn group_heading(
+    ui: &mut Ui,
+    p: &mut Panel,
+    group: Group,
+    own: &'static str,
+    set: usize,
+    all: usize,
+    revealing: bool,
+) -> bool {
     let title = group.title(own);
     if matches!(group, Group::Own | Group::Items) {
         heading(ui, title, p.pal);
         return true;
     }
-    let open = p.shows.everything || p.shows.found.is_some() || p.shows.groups.get(&group).copied().unwrap_or(set > 0);
+    let mut open =
+        p.shows.everything || p.shows.found.is_some() || p.shows.groups.get(&group).copied().unwrap_or(set > 0);
+    if revealing && !open && p.toggled.is_none() {
+        p.toggled = Some((group, true));
+        open = true;
+    }
     ui.add_space(6.0);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
     let chevron = if open { "▾" } else { "▸" };
