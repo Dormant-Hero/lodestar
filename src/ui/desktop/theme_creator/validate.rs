@@ -1243,6 +1243,11 @@ mod condition_tests {
             lines("visible_if", "!'a==b' == {game.name}"),
             line("!'a==b' == {game.name}", "'a==b' != {game.name}")
         );
+        // A `!` or `=` that ends the left side stays apart from the new `==`.
+        assert_eq!(
+            lines("visible_if", "!{game.name}!!=Portal"),
+            line("!{game.name}!!=Portal", "{game.name}! ==Portal")
+        );
         // Each `!` turns the test around once: the fix holds no `!` read as text.
         assert_eq!(
             lines("visible_if", "!! !{game.name} == Portal"),
@@ -1273,7 +1278,8 @@ mod condition_tests {
             play_count: plays,
             ..crate::model::Game::blank(name)
         };
-        let games = [game("Portal", "RPG", 5), game("a==b", "Puzzle", 0), game("x != y", "", 3)];
+        let games =
+            [game("Portal", "RPG", 5), game("a==b", "Puzzle", 0), game("x != y", "", 3), game("=Portal", "", 0)];
         // Each condition with a `!` that doesn't do what it seems to, and what its `!` marks
         // mean when read as "not".
         for (cond, means) in [
@@ -1285,6 +1291,8 @@ mod condition_tests {
             ("!{game.playcount} > 3", "!({game.playcount} > 3)"),
             ("!{game.genres} contains RPG", "!({game.genres} contains RPG)"),
             ("!{game.name} in [Portal, 'a==b']", "!({game.name} in [Portal, 'a==b'])"),
+            ("!{game.name}!!=Portal", "!({game.name}!!=Portal)"),
+            ("!{game.name}=!=Portal", "!({game.name}=!=Portal)"),
             ("!!{game.name} == Portal", "!(!({game.name} == Portal))"),
             ("!! !{game.name} != Portal", "!(!(!({game.name} != Portal)))"),
             ("!!{game.playcount} > 3", "!(!({game.playcount} > 3))"),

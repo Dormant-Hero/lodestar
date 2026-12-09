@@ -159,8 +159,14 @@ fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>,
     let fix = match (node, op_at) {
         _ if !turned => rest.to_string(),
         (Node::Compare { op: op @ (Op::Eq | Op::Ne), .. }, Some(at)) => {
-            let swapped = if op == Op::Eq { "!=" } else { "==" };
-            format!("{}{swapped}{}", &rest[..at.start], &rest[at.end..])
+            // A `!` or `=` right before a new `==` would read as `!=` or `==` one character early.
+            let (left, right) = (&rest[..at.start], &rest[at.end..]);
+            let swapped = match op {
+                Op::Eq => "!=",
+                _ if left.ends_with(['!', '=']) => " ==",
+                _ => "==",
+            };
+            format!("{left}{swapped}{right}")
         }
         _ => format!("!({rest})"),
     };
