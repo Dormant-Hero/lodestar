@@ -5,32 +5,9 @@
 use super::Pal;
 use super::dialogs::hint_text;
 use crate::app::AppState;
-use crate::art::sources::ordered_sources_for;
 use crate::art::{ArtList, SourceKind};
-use crate::config::MetadataConfig;
+use crate::config::{MetadataConfig, Named, SourceList};
 use egui::{RichText, Ui, vec2};
-
-/// Move `k` one place up (or down) in `list`'s priority order.
-pub(crate) fn move_source(cfg: &mut MetadataConfig, list: ArtList, k: SourceKind, up: bool) {
-    let mut order: Vec<SourceKind> = ordered_sources_for(cfg, list).into_iter().map(|(k, _)| k).collect();
-    let Some(i) = order.iter().position(|o| *o == k) else {
-        return;
-    };
-    let j = if up { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < order.len()) };
-    if let Some(j) = j {
-        order.swap(i, j);
-        *list.order_mut(cfg) = order.iter().map(|k| k.name().to_string()).collect();
-    }
-}
-
-pub(crate) fn set_source_enabled(cfg: &mut MetadataConfig, list: ArtList, k: SourceKind, on: bool) {
-    let mut off = list.off(cfg);
-    off.retain(|n| !n.eq_ignore_ascii_case(k.name()));
-    if !on {
-        off.push(k.name().to_string());
-    }
-    list.set_off(cfg, off);
-}
 
 /// Which list Settings → Metadata shows (kept while the dialog is open).
 fn list_id() -> egui::Id {
@@ -135,55 +112,99 @@ fn limits_lines(ui: &mut Ui, st: &AppState, pal: &Pal) {
     }
 }
 
-/// The rows of one list. True when something changed.
+/// The rows of one artwork list. True when something changed.
 fn source_rows(ui: &mut Ui, st: &mut AppState, list: ArtList, pal: &Pal) -> bool {
-    let mut ch = false;
     let infos = st.art.sources_for(list);
-    let rows = ordered_sources_for(&st.config.metadata, list);
+    let rows = list.ordered(&st.config.metadata);
+    let cfg = &st.config.metadata;
+    let attention = |k: SourceKind, on: bool| {
+        let rejected = infos
+            .iter()
+            .find(|s| s.kind == k)
+            .is_some_and(|s| s.reason.as_deref().is_some_and(|r| r.contains("rejected")));
+        if on && rejected {
+            Some(Attention { text: "Key rejected — check it below", color: pal.danger, key_section: Some(k) })
+        } else if on && !k.configured(cfg) {
+            Some(Attention { text: needs_short(k), color: pal.accent, key_section: Some(k) })
+        } else {
+            None
+        }
+    };
+    let Some(action) = ordered_rows(ui, pal, &rows, SourceKind::blurb, attention) else {
+        return false;
+    };
+    match action {
+        RowAction::Enable(k, on) => list.set_enabled(&mut st.config.metadata, k, on),
+        RowAction::Move(k, up) => list.move_source(&mut st.config.metadata, k, up),
+    }
+    true
+}
+
+/// Something to do before a source can be used, shown in its row instead of its blurb: a click
+/// opens that source's key section below.
+struct Attention {
+    text: &'static str,
+    color: egui::Color32,
+    key_section: Option<SourceKind>,
+}
+
+/// What the user did in a list of ordered rows.
+enum RowAction<K> {
+    Enable(K, bool),
+    /// Move the source up (true) or down.
+    Move(K, bool),
+}
+
+/// One row per source of `rows` (already in the user's order): a checkbox with its name, its
+/// `blurb` (or what needs `attention` first), and ↑ / ↓ to change the order.
+fn ordered_rows<K: Named>(
+    ui: &mut Ui,
+    pal: &Pal,
+    rows: &[(K, bool)],
+    blurb: impl Fn(K) -> &'static str,
+    attention: impl Fn(K, bool) -> Option<Attention>,
+) -> Option<RowAction<K>> {
     let n = rows.len();
-    let mut action: Option<(SourceKind, Option<bool>, Option<bool>)> = None;
+    let mut action = None;
     egui::Frame::new().fill(pal.surface).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         for (i, (k, on)) in rows.iter().copied().enumerate() {
-            let info = infos.iter().find(|s| s.kind == k);
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
                 let mut v = on;
                 ui.allocate_ui_with_layout(vec2(132.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_width(132.0);
-                    if ui.checkbox(&mut v, k.name()).on_hover_text(k.blurb()).changed() {
-                        action = Some((k, Some(v), None));
+                    if ui.checkbox(&mut v, k.name()).on_hover_text(blurb(k)).changed() {
+                        action = Some(RowAction::Enable(k, v));
                     }
                 });
                 let right = 2.0 * 26.0 + 8.0;
                 let w = (ui.available_width() - right).max(60.0);
-                let configured = k.configured(&st.config.metadata);
-                let rejected = info.is_some_and(|s| s.reason.as_deref().is_some_and(|r| r.contains("rejected")));
                 ui.allocate_ui_with_layout(vec2(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if on && (rejected || !configured) {
-                        let (text, color) = if rejected {
-                            ("Key rejected — check it below", pal.danger)
-                        } else {
-                            (needs_short(k), pal.accent)
-                        };
-                        let r = ui.add(
-                            egui::Label::new(RichText::new(text).size(12.0).color(color))
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        );
-                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            let mut s = egui::collapsing_header::CollapsingState::load_with_default_open(
-                                ui.ctx(),
-                                section_id(k),
-                                false,
+                    match attention(k, on) {
+                        Some(Attention { text, color, key_section }) => {
+                            let r = ui.add(
+                                egui::Label::new(RichText::new(text).size(12.0).color(color))
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
                             );
-                            s.set_open(true);
-                            s.store(ui.ctx());
-                            request_scroll(ui.ctx(), k);
+                            if let Some(k) = key_section
+                                && r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                            {
+                                let mut s = egui::collapsing_header::CollapsingState::load_with_default_open(
+                                    ui.ctx(),
+                                    section_id(k),
+                                    false,
+                                );
+                                s.set_open(true);
+                                s.store(ui.ctx());
+                                request_scroll(ui.ctx(), k);
+                            }
                         }
-                    } else {
-                        let c = if on { pal.dim } else { crate::ui::widgets::mix(pal.dim, pal.bg, 0.4) };
-                        ui.add(egui::Label::new(RichText::new(k.blurb()).size(12.0).color(c)).truncate());
+                        None => {
+                            let c = if on { pal.dim } else { crate::ui::widgets::mix(pal.dim, pal.bg, 0.4) };
+                            ui.add(egui::Label::new(RichText::new(blurb(k)).size(12.0).color(c)).truncate());
+                        }
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -192,29 +213,20 @@ fn source_rows(ui: &mut Ui, st: &mut AppState, list: ArtList, pal: &Pal) -> bool
                         .on_hover_text("Ask later")
                         .clicked()
                     {
-                        action = Some((k, None, Some(false)));
+                        action = Some(RowAction::Move(k, false));
                     }
                     if ui
                         .add_enabled(i > 0, egui::Button::new("↑").small().min_size(vec2(24.0, 22.0)))
                         .on_hover_text("Ask earlier")
                         .clicked()
                     {
-                        action = Some((k, None, Some(true)));
+                        action = Some(RowAction::Move(k, true));
                     }
                 });
             });
         }
     });
-    if let Some((k, enable, up)) = action {
-        if let Some(on) = enable {
-            set_source_enabled(&mut st.config.metadata, list, k, on);
-        }
-        if let Some(up) = up {
-            move_source(&mut st.config.metadata, list, k, up);
-        }
-        ch = true;
-    }
-    ch
+    action
 }
 
 fn needs_short(k: SourceKind) -> &'static str {
@@ -371,7 +383,7 @@ pub(super) fn keyed_sources(ui: &mut Ui, st: &mut AppState, show: &mut bool, pal
 mod tests {
     use super::*;
 
-    use crate::art::sources::ordered_sources;
+    use crate::art::sources::{ordered_sources, ordered_sources_for};
 
     #[test]
     fn reorder_and_switch_off() {
@@ -382,17 +394,17 @@ mod tests {
         };
         let default = names(&c);
         assert_eq!(default[0], "Steam");
-        move_source(&mut c, pc, SourceKind::Libretro, true);
+        pc.move_source(&mut c, SourceKind::Libretro, true);
         let moved = names(&c);
         let i = moved.iter().position(|n| *n == "libretro").unwrap();
         assert_eq!(moved[i + 1], "TheGamesDB");
-        move_source(&mut c, pc, SourceKind::Steam, true); // already first
+        pc.move_source(&mut c, SourceKind::Steam, true); // already first
         assert_eq!(names(&c)[0], "Steam");
-        set_source_enabled(&mut c, pc, SourceKind::Lutris, false);
-        set_source_enabled(&mut c, pc, SourceKind::Lutris, false);
+        pc.set_enabled(&mut c, SourceKind::Lutris, false);
+        pc.set_enabled(&mut c, SourceKind::Lutris, false);
         assert_eq!(c.sources_off, vec!["Lutris".to_string()]);
         assert!(ordered_sources(&c).contains(&(SourceKind::Lutris, false)));
-        set_source_enabled(&mut c, pc, SourceKind::Lutris, true);
+        pc.set_enabled(&mut c, SourceKind::Lutris, true);
         assert!(c.sources_off.is_empty());
         // The emulated games' list is untouched by all that.
         assert!(c.emu_source_order.is_empty() && c.emu_sources_off.is_none());
@@ -411,10 +423,10 @@ mod tests {
         let on: Vec<&str> = rows.iter().filter(|(_, on)| *on).map(|(k, _)| k.name()).collect();
         assert_eq!(on, ["libretro", "GameTDB", "SteamGridDB", "IGDB", "TheGamesDB"]);
         // Switching Steam on keeps the other defaults off.
-        set_source_enabled(&mut c, emu, SourceKind::Steam, true);
+        emu.set_enabled(&mut c, SourceKind::Steam, true);
         let off = c.emu_sources_off.clone().unwrap();
         assert_eq!(off, ["GOG", "PCGamingWiki", "Lutris"]);
-        move_source(&mut c, emu, SourceKind::Igdb, true);
+        emu.move_source(&mut c, SourceKind::Igdb, true);
         let names: Vec<&str> = ordered_sources_for(&c, emu).iter().map(|(k, _)| k.name()).collect();
         assert_eq!(&names[..4], ["libretro", "GameTDB", "IGDB", "SteamGridDB"]);
         // PC list unchanged.

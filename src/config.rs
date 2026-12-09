@@ -10,10 +10,12 @@ mod controller;
 mod desktop;
 mod emulation;
 mod menu_button;
+mod source_list;
 pub use controller::*;
 pub use desktop::*;
 pub use emulation::*;
 pub use menu_button::{MenuButton, MenuCombo, PadButton, SteamHome};
+pub use source_list::{Named, SourceList};
 
 /// Settings → Audio: navigation sounds / music.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

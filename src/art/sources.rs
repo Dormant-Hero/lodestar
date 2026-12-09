@@ -10,7 +10,7 @@
 
 use super::ArtSlot;
 use crate::art::net::encode;
-use crate::config::MetadataConfig;
+use crate::config::{MetadataConfig, Named, SourceList};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -169,28 +169,36 @@ impl ArtList {
             ArtList::Emulated => "Emulated games",
         }
     }
-    /// The built-in priority order of this list.
-    pub fn default_order(self) -> &'static [SourceKind] {
+}
+
+impl Named for SourceKind {
+    fn name(self) -> &'static str {
+        SourceKind::name(self)
+    }
+}
+
+impl SourceList for ArtList {
+    type Source = SourceKind;
+    fn default_order(self) -> &'static [SourceKind] {
         match self {
             ArtList::Pc => &PC_ORDER,
             ArtList::Emulated => &EMU_ORDER,
         }
     }
-    /// The user's order (names) of this list.
-    pub fn order(self, cfg: &MetadataConfig) -> &[String] {
+    fn order(self, cfg: &MetadataConfig) -> &[String] {
         match self {
             ArtList::Pc => &cfg.source_order,
             ArtList::Emulated => &cfg.emu_source_order,
         }
     }
-    pub fn order_mut(self, cfg: &mut MetadataConfig) -> &mut Vec<String> {
+    fn order_mut(self, cfg: &mut MetadataConfig) -> &mut Vec<String> {
         match self {
             ArtList::Pc => &mut cfg.source_order,
             ArtList::Emulated => &mut cfg.emu_source_order,
         }
     }
-    /// Names switched off in this list (the built-in choice when the user never changed it).
-    pub fn off(self, cfg: &MetadataConfig) -> Vec<String> {
+    /// The PC-only sources are off for emulated games until the user changes the list.
+    fn off(self, cfg: &MetadataConfig) -> Vec<String> {
         match self {
             ArtList::Pc => cfg.sources_off.clone(),
             ArtList::Emulated => match &cfg.emu_sources_off {
@@ -199,7 +207,7 @@ impl ArtList {
             },
         }
     }
-    pub fn set_off(self, cfg: &mut MetadataConfig, off: Vec<String>) {
+    fn set_off(self, cfg: &mut MetadataConfig, off: Vec<String>) {
         match self {
             ArtList::Pc => cfg.sources_off = off,
             ArtList::Emulated => cfg.emu_sources_off = Some(off),
@@ -256,27 +264,7 @@ pub fn ordered_sources(cfg: &MetadataConfig) -> Vec<(SourceKind, bool)> {
 
 /// Every source of `list` in the user's priority order, with whether it is switched on.
 pub fn ordered_sources_for(cfg: &MetadataConfig, list: ArtList) -> Vec<(SourceKind, bool)> {
-    let mut out: Vec<SourceKind> = vec![];
-    for n in list.order(cfg) {
-        if let Some(k) = SourceKind::from_name(n)
-            && !out.contains(&k)
-        {
-            out.push(k);
-        }
-    }
-    // Sources the list doesn't name (new ones, hand edits) follow in their built-in order.
-    for k in list.default_order() {
-        if !out.contains(k) {
-            out.push(*k);
-        }
-    }
-    let off = list.off(cfg);
-    out.into_iter()
-        .map(|k| {
-            let is_off = off.iter().any(|n| n.eq_ignore_ascii_case(k.name()));
-            (k, !is_off)
-        })
-        .collect()
+    list.ordered(cfg)
 }
 
 /// A real Steam store appid (non-Steam shortcuts have the top bit set).
