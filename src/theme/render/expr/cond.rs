@@ -15,6 +15,8 @@
 //!   binding; `in` also needs a bracketed list. Otherwise the term reads as it did before.
 //! - `)` outside a group is text. A condition with a bracket problem can't be read: it is false.
 
+use std::ops::Range;
+
 use super::template::Template;
 use crate::theme::render::bind::{Binder, Form};
 
@@ -140,38 +142,19 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
 /// `==` and `!=` swap; anything else goes in `!(…)`.
 fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>)> {
     let rest = term.trim().strip_prefix('!')?.trim_start();
-    let (node, _) = simple(rest, in_group);
-    let first = first_op(rest);
+    let (node, _, op_at) = simple(rest, in_group);
     let bracketed = format!("!({rest})");
     match node {
-        Node::Compare { op, .. } if matches!(op, Op::Eq | Op::Ne) && first.is_some_and(|(_, o, _)| o == op) => {
-            let (at, _, len) = first?;
+        Node::Compare { op: op @ (Op::Eq | Op::Ne), .. } => {
+            let at = op_at?;
             let swapped = if op == Op::Eq { "!=" } else { "==" };
-            Some((format!("{}{swapped}{}", &rest[..at], &rest[at + len..]), None))
+            Some((format!("{}{swapped}{}", &rest[..at.start], &rest[at.end..]), None))
         }
         Node::Compare { .. } => Some((bracketed, None)),
         Node::Contains { .. } => Some((bracketed, Some("contains"))),
         Node::In { .. } => Some((bracketed, Some("in"))),
         _ => None,
     }
-}
-
-/// Where the first operator outside braces is, which it is and its length.
-fn first_op(text: &str) -> Option<(usize, Op, usize)> {
-    let mut depth = 0i32;
-    for (i, c) in text.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ if depth <= 0 => {
-                if let Some((op, len)) = Op::at(&text[i..]) {
-                    return Some((i, op, len));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Where a side ends: what may follow it (after spaces), with the brace depth there.
@@ -227,7 +210,7 @@ impl<'a> Parser<'a> {
             let bang = rest.len() - after.trim_start().len();
             return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
         }
-        let (node, len) = simple(rest, in_group);
+        let (node, len, _) = simple(rest, in_group);
         if rest.starts_with('!')
             && let Some((fix, word)) = bang_fix(&rest[..len], in_group)
         {
@@ -265,8 +248,9 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// The term `text` starts with (not a group), and how many bytes of `text` it takes.
-fn simple(text: &str, in_group: bool) -> (Node, usize) {
+/// The term `text` starts with (not a group), how many bytes of `text` it takes, and where a
+/// comparison's operator is.
+fn simple(text: &str, in_group: bool) -> (Node, usize, Option<Range<usize>>) {
     let term_end = |r: &str, depth: i32| {
         r.is_empty() || r.starts_with("&&") || r.starts_with("||") || (in_group && depth <= 0 && r.starts_with(')'))
     };
@@ -276,10 +260,11 @@ fn simple(text: &str, in_group: bool) -> (Node, usize) {
         let gap = after.len() - after.trim_start().len();
         match Op::at(after.trim_start()) {
             Some((op, op_len)) => {
-                let (right, end) = right_side(text, len + gap + op_len, in_group);
-                return (Node::Compare { left: Template::compile(inner), op, right }, end);
+                let at = len + gap..len + gap + op_len;
+                let (right, end) = right_side(text, at.end, in_group);
+                return (Node::Compare { left: Template::compile(inner), op, right }, end, Some(at));
             }
-            None => return (Node::Bare { not: false, side: Template::compile(inner) }, len + gap),
+            None => return (Node::Bare { not: false, side: Template::compile(inner) }, len + gap, None),
         }
     }
     if let Some(after) = text.strip_prefix('!') {
@@ -287,11 +272,11 @@ fn simple(text: &str, in_group: bool) -> (Node, usize) {
         if let Some((inner, len)) = quoted(&after[lead..], 0, &term_end) {
             let taken = 1 + lead + len;
             let gap = text[taken..].len() - text[taken..].trim_start().len();
-            return (Node::Bare { not: true, side: Template::compile(inner) }, taken + gap);
+            return (Node::Bare { not: true, side: Template::compile(inner) }, taken + gap, None);
         }
     }
-    if let Some(found) = list_test(text, in_group) {
-        return found;
+    if let Some((node, len)) = list_test(text, in_group) {
+        return (node, len, None);
     }
     // The first operator outside braces before the end of the term makes a comparison.
     let mut depth = 0i32;
@@ -313,7 +298,7 @@ fn simple(text: &str, in_group: bool) -> (Node, usize) {
     match op {
         Some((i, op, len)) => {
             let (right, end) = right_side(text, i + len, in_group);
-            (Node::Compare { left: side(&text[..i]), op, right }, end)
+            (Node::Compare { left: side(&text[..i]), op, right }, end, Some(i..i + len))
         }
         None => {
             let t = text[..end].trim();
@@ -321,7 +306,7 @@ fn simple(text: &str, in_group: bool) -> (Node, usize) {
                 Some(t) => (true, t),
                 None => (false, t),
             };
-            (Node::Bare { not, side: Template::compile(t.trim()) }, end)
+            (Node::Bare { not, side: Template::compile(t.trim()) }, end, None)
         }
     }
 }

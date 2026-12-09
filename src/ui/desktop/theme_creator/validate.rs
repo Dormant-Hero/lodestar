@@ -1236,6 +1236,45 @@ mod condition_tests {
             lines("visible_if", "!{game.genres} contains RPG == x"),
             line("!{game.genres} contains RPG == x", "!({game.genres} contains RPG == x)")
         );
+        // The comparison's own operator is swapped, not the same one inside a quoted side.
+        assert_eq!(
+            lines("visible_if", "!'a==b' == {game.name}"),
+            line("!'a==b' == {game.name}", "'a==b' != {game.name}")
+        );
+    }
+
+    #[test]
+    fn every_fix_reads_as_the_marks_mean() {
+        use crate::theme::render::Binder;
+        use crate::theme::render::expr::{ConditionCheck, condition_problems};
+        let game = |name: &str, genre: &str, plays: u32| crate::model::Game {
+            meta: crate::model::Metadata { genres: vec![genre.into()], ..Default::default() },
+            play_count: plays,
+            ..crate::model::Game::blank(name)
+        };
+        let games = [game("Portal", "RPG", 5), game("a==b", "Puzzle", 0), game("x != y", "", 3)];
+        // Each condition with a `!` that doesn't do what it seems to, and what its `!` means
+        // when read as "not".
+        for (cond, means) in [
+            ("!{game.name} == Portal", "!({game.name} == Portal)"),
+            ("!{game.name} != Portal", "!({game.name} != Portal)"),
+            ("!'a==b' == {game.name}", "!('a==b' == {game.name})"),
+            ("!\"x != y\" != {game.name}", "!(\"x != y\" != {game.name})"),
+            ("!{game.name} == 'a==b'", "!({game.name} == 'a==b')"),
+            ("!{game.playcount} > 3", "!({game.playcount} > 3)"),
+            ("!{game.genres} contains RPG", "!({game.genres} contains RPG)"),
+            ("!{game.name} in [Portal, 'a==b']", "!({game.name} in [Portal, 'a==b'])"),
+        ] {
+            let fix = match &condition_problems(cond)[..] {
+                [ConditionCheck::TextBang { fix, .. } | ConditionCheck::BangList { fix, .. }] => fix.clone(),
+                _ => panic!("one line for {cond}"),
+            };
+            assert!(condition_problems(&fix).is_empty(), "{cond}: {fix}");
+            for g in &games {
+                let b = Binder::default().with_game(Some(g));
+                assert_eq!(b.condition(&fix), b.condition(means), "{cond}: {fix} for {}", g.name);
+            }
+        }
     }
 
     #[test]
