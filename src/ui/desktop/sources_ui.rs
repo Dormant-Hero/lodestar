@@ -66,6 +66,30 @@ pub(super) fn source_list(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ch
 }
 
+/// The metadata source list (Settings → Metadata → Metadata sources): the stores that supply
+/// descriptions, genres and companies, in the order they are asked. True when something changed.
+pub(super) fn meta_source_list(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
+    use crate::metadata::{MetaList, MetaSource};
+    let rows = MetaList.ordered(&st.config.metadata);
+    let steam_store = st.config.metadata.steam_store;
+    // Steam's row can't do anything while the Steam store switch above is off.
+    let attention = |k: MetaSource, on: bool| {
+        (on && k == MetaSource::Steam && !steam_store).then_some(Attention {
+            text: "Off: the Steam store is switched off above",
+            color: pal.dim,
+            key_section: None,
+        })
+    };
+    let Some(action) = ordered_rows(ui, pal, &rows, MetaSource::blurb, attention) else {
+        return false;
+    };
+    match action {
+        RowAction::Enable(k, on) => MetaList.set_enabled(&mut st.config.metadata, k, on),
+        RowAction::Move(k, up) => MetaList.move_source(&mut st.config.metadata, k, up),
+    }
+    true
+}
+
 /// An underlined tab (like Edit Game Details' tabs).
 fn list_tab(ui: &mut Ui, label: &str, active: bool, pal: &Pal) -> egui::Response {
     let gal = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.5), pal.text);

@@ -48,6 +48,11 @@ pub trait SourceList: Copy {
         out.into_iter().map(|k| (k, !off.iter().any(|n| n.eq_ignore_ascii_case(k.name())))).collect()
     }
 
+    /// Is `k` switched on?
+    fn is_on(self, cfg: &MetadataConfig, k: Self::Source) -> bool {
+        !self.off(cfg).iter().any(|n| n.eq_ignore_ascii_case(k.name()))
+    }
+
     /// Move `k` one place up (or down) in the priority order.
     fn move_source(self, cfg: &mut MetadataConfig, k: Self::Source, up: bool) {
         let mut order: Vec<Self::Source> = self.ordered(cfg).into_iter().map(|(k, _)| k).collect();

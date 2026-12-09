@@ -50,6 +50,17 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         });
     }
     ui.add_space(8.0);
+    heading(ui, "Metadata sources", pal);
+    hint_text(
+        ui,
+        "Where a game's description, genres, companies and release date come from, asked in this \
+         order: the first store that knows the game fills them. IGDB and Wikipedia (above) fill \
+         what the stores leave empty.",
+        pal,
+    );
+    ui.add_space(4.0);
+    ch |= crate::ui::desktop::sources_ui::meta_source_list(ui, st, pal);
+    ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);
     hint_text(
         ui,

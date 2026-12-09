@@ -198,7 +198,10 @@ impl<H: Http> Worker<H> {
         }
         let mut want = job.want;
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
-            self.steam(appid, &mut want, &mut res)?;
+            self.steam_art(appid, &mut want, &mut res)?;
+            if want.meta && cfg.meta_source_on(MetaSource::Steam) {
+                self.steam_meta(appid, &mut want, &mut res)?;
+            }
         }
         let key = sgdb_key(cfg).filter(|_| !self.sgdb_disabled).map(str::to_string);
         if let Some(key) = key
@@ -520,7 +523,8 @@ impl<H: Http> Worker<H> {
         }
     }
 
-    pub(super) fn steam(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+    /// The missing art slots from Steam's CDN (`<art_dir>/steam/<appid>/`).
+    pub(super) fn steam_art(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
         let dir = self.art_dir.join("steam").join(appid.to_string());
         let cdn = |f: &str| format!("{STEAM_CDN}/{appid}/{f}");
         if want.cover {
@@ -548,22 +552,26 @@ impl<H: Http> Worker<H> {
             res.art.banner = self.download(&cdn("header.jpg"), &dir, "header", Host::Cdn, None)?;
             want.banner &= res.art.banner.is_none();
         }
-        if want.meta {
-            let url = format!("{STEAM_STORE}?appids={appid}&l=english");
-            let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
-            match r.status {
-                200 => match parse::parse_appdetails(&r.body, appid) {
-                    AppDetails::Found(m) => res.meta = *m,
-                    AppDetails::NotFound => {}
-                    AppDetails::Invalid => {
-                        return Err(Transient("appdetails: unexpected response".into()));
-                    }
-                },
-                s if is_definitive(s) => {}
-                s => return Err(Transient(format!("appdetails: HTTP {s}"))),
-            }
-            want.meta = false;
+        Ok(())
+    }
+
+    /// The app's metadata from the store's `appdetails` page. A definitive answer (found or
+    /// not) settles `want.meta`; a transient one is returned.
+    pub(super) fn steam_meta(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+        let url = format!("{STEAM_STORE}?appids={appid}&l=english");
+        let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => match parse::parse_appdetails(&r.body, appid) {
+                AppDetails::Found(m) => res.meta = *m,
+                AppDetails::NotFound => {}
+                AppDetails::Invalid => {
+                    return Err(Transient("appdetails: unexpected response".into()));
+                }
+            },
+            s if is_definitive(s) => {}
+            s => return Err(Transient(format!("appdetails: HTTP {s}"))),
         }
+        want.meta = false;
         Ok(())
     }
 

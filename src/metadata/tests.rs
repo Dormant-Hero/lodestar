@@ -1,5 +1,6 @@
 use super::parse::*;
 use super::*;
+use crate::config::SourceList;
 use std::collections::HashMap;
 
 macro_rules! fixture {
@@ -386,6 +387,69 @@ fn steam_only_requests_missing() {
     let r = w.process(&job, &cfg(true, None)).unwrap();
     assert_eq!(r.art.logo, Some(tmp.path().join("steam/10/logo.png")));
     assert_eq!(w.http.calls.len(), 1);
+}
+
+/// Steam switched off in the metadata source list: a Steam game still gets its art and
+/// ProtonDB tier (the Steam store switch is on), but its store page isn't read; a job that
+/// wants only the description then has nothing to ask Steam for.
+#[test]
+fn the_steam_source_switch_stops_the_store_page_but_not_the_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = 1245620;
+    let http = FakeHttp::default()
+        .ok(&cdn(id, "library_600x900_2x.jpg"), JPEG)
+        .ok(&cdn(id, "library_hero.jpg"), JPEG)
+        .ok(&cdn(id, "logo.png"), PNG)
+        .ok(&cdn(id, "header.jpg"), JPEG)
+        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"));
+    let mut w = worker(http, tmp.path());
+    let mut off = cfg(true, None);
+    MetaList.set_enabled(&mut off, MetaSource::Steam, false);
+    assert!(!off.meta_source_on(MetaSource::Steam) && off.steam_store);
+    let r = w.process(&steam_job(id), &off).unwrap();
+    assert!(r.art.cover.is_some() && r.art.hero.is_some(), "art still comes from Steam");
+    assert_eq!(r.meta, Metadata::default(), "the store page wasn't read");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_STORE)), "{:?}", w.http.calls);
+    // Only the description missing: nothing to ask Steam (IGDB / Wikipedia may still fill it).
+    let mut meta_only = steam_job(id);
+    meta_only.want = Wanted { meta: true, ..Default::default() };
+    assert!(!eligible(&meta_only, &off));
+    assert!(eligible(&meta_only, &cfg(true, None)));
+    assert!(eligible(&steam_job(id), &off), "art is wanted");
+    // Switched on again: the page is read.
+    let r = w.process(&steam_job(id), &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+}
+
+/// The metadata source list: order and switches are kept by name, like the artwork lists;
+/// names Lodestar doesn't know are dropped when the settings are read.
+#[test]
+fn metadata_sources_order_and_switches() {
+    let mut c = MetadataConfig::default();
+    assert_eq!(MetaList.ordered(&c), [(MetaSource::Steam, true)]);
+    assert!(c.meta_source_on(MetaSource::Steam));
+    MetaList.set_enabled(&mut c, MetaSource::Steam, false);
+    assert_eq!(c.meta_sources_off, ["Steam"]);
+    assert!(!c.meta_source_on(MetaSource::Steam));
+    MetaList.set_enabled(&mut c, MetaSource::Steam, false);
+    assert_eq!(c.meta_sources_off, ["Steam"], "switched off once");
+    MetaList.move_source(&mut c, MetaSource::Steam, true); // already first
+    assert!(c.meta_source_order.is_empty());
+    // The Steam store switch still rules Steam as a whole.
+    MetaList.set_enabled(&mut c, MetaSource::Steam, true);
+    c.steam_store = false;
+    assert!(!c.meta_source_on(MetaSource::Steam));
+    // Saved and read back; unknown names (a removed source, hand edits) are dropped.
+    let text = toml::to_string_pretty(&crate::config::Config { metadata: c.clone(), ..Default::default() }).unwrap();
+    let back: crate::config::Config = toml::from_str(&text).unwrap();
+    assert_eq!(back.metadata, c);
+    let (lenient, problems) = crate::config::Config::parse_lenient(
+        "[metadata]\nmeta_source_order = [\"nonsense\", \"steam\"]\nmeta_sources_off = [\"GOG\"]\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(lenient.metadata.meta_source_order, ["steam"]);
+    assert!(lenient.metadata.meta_sources_off.is_empty());
+    assert_eq!(MetaList.ordered(&lenient.metadata), [(MetaSource::Steam, true)]);
 }
 
 #[test]

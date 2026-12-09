@@ -13,7 +13,8 @@
 //!
 //! Behaviour:
 //! - Steam games (when `steam_store`): missing art slots from the Steam CDN into
-//!   `<art_dir>/steam/<appid>/`, metadata from the store's `appdetails` API.
+//!   `<art_dir>/steam/<appid>/`, and metadata from the store's `appdetails` API while Steam is
+//!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources).
 //! - With a SteamGridDB key: non-Steam games are searched by name; Steam games whose art the CDN
 //!   lacks are looked up by appid. Files go to `<art_dir>/sgdb/<gameid>/`.
 //! - A `FetchResult` is sent for every definitive answer (success, 404, no match), possibly
@@ -43,9 +44,11 @@ pub(crate) mod fixture;
 mod lookup_app;
 pub mod parse;
 pub mod protondb;
+mod sources;
 pub mod wikipedia;
 mod worker;
 pub use lookup_app::Lookups;
+pub use sources::{MetaList, MetaSource};
 use worker::*;
 
 use crate::config::MetadataConfig;
@@ -607,7 +610,10 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
     if !w.any_art() && !w.meta && !w.protondb {
         return false;
     }
-    let steam = job.steam_appid.is_some() && cfg.steam_store;
+    // Steam's store page is only asked while Steam is on in the metadata source list.
+    let steam = job.steam_appid.is_some()
+        && cfg.steam_store
+        && (w.any_art() || w.protondb || (w.meta && cfg.meta_source_on(MetaSource::Steam)));
     let sgdb = sgdb_key(cfg).is_some() && (w.cover || w.hero || w.logo);
     steam || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
 }
