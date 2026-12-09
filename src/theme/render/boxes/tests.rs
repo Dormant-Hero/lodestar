@@ -1197,7 +1197,11 @@ fn a_part_is_laid_out_again_only_when_what_it_depends_on_changes() {
     let src = format!(
         "{PAGE}type = \"box\"\nvalign = \"top\"\n\
          [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\nhalign = \"left\"\n\
-         style = {{ font_size = 20 }}\n"
+         style = {{ font_size = 20 }}\n{}\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nrepeat = \"{{game.developer}}\"\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nheight = 10\n",
+        // Nothing of its own goes into the key but whether it shows.
+        child("star", "height = 10\nvisible_if = \"{game.favorite}\""),
     );
     let mut h = Harness::new(&src);
     h.settle_fonts();
@@ -1211,6 +1215,11 @@ fn a_part_is_laid_out_again_only_when_what_it_depends_on_changes() {
     assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 0, "data the layout doesn't read");
     h.game.name = "Celeste Classic".into();
     assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 1, "the shown game's name");
+    h.game.favorite = true;
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 1, "a condition that turned");
+    assert!(!collapsed("star"));
+    h.game.meta.developer = Some("Maddy".into());
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(500.0, 300.0)))), 1, "a repeat value that gained an item");
     // egui settles a new scale over its next frames.
     h.ctx.set_pixels_per_point(1.5);
     let n = layouts_in(|| (0..3).for_each(|_| drop(h.draw(vec2(500.0, 300.0)))));
