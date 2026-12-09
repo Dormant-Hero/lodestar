@@ -89,7 +89,7 @@ impl Op {
 
 impl Cond {
     pub(super) fn compile(text: &str) -> Cond {
-        let cond = Cond(Parser::new(text).any(false));
+        let cond = Cond(Parser::new(text, None).any(false));
         if let Err(p) = cond.0 {
             let shown: String = text.chars().take(80).collect();
             log::warn!("a theme condition can't be read, so it is false ({}): {shown}", p.reason());
@@ -112,8 +112,9 @@ struct Parser<'a> {
     at: usize,
     /// Groups open around the term being read.
     depth: usize,
-    /// The terms whose `!` doesn't turn their test around, and how to write what was meant.
-    bangs: Vec<Check>,
+    /// When checking: the terms whose `!` doesn't turn their test around, and how to write what
+    /// was meant.
+    bangs: Option<Vec<Check>>,
 }
 
 /// What may be wrong with a condition, for the creator's Check page.
@@ -135,10 +136,10 @@ pub(crate) enum Check {
 
 /// Reads `text` as a condition (without keeping it) and says what is wrong with it.
 pub(crate) fn check(text: &str) -> Vec<Check> {
-    let mut p = Parser::new(text);
+    let mut p = Parser::new(text, Some(vec![]));
     match p.any(false) {
         Err(problem) => vec![Check::Unreadable(problem.reason())],
-        Ok(_) => p.bangs,
+        Ok(_) => p.bangs.unwrap_or_default(),
     }
 }
 
@@ -156,7 +157,7 @@ fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>,
     let (node, _, op_at) = simple(rest, in_group);
     if rest.starts_with('(') || matches!(node, Node::Bare { .. }) {
         // A single `!` turns a value or a group around; a fix that can't be read helps no one.
-        if marks == 1 || (rest.starts_with('(') && Parser::new(rest).any(false).is_err()) {
+        if marks == 1 || (rest.starts_with('(') && Parser::new(rest, None).any(false).is_err()) {
             return None;
         }
         let fix = if marks % 2 == 0 { rest.to_string() } else { format!("!{rest}") };
@@ -189,8 +190,8 @@ fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>,
 type Ends<'e> = &'e dyn Fn(&str, i32) -> bool;
 
 impl<'a> Parser<'a> {
-    fn new(text: &'a str) -> Parser<'a> {
-        Parser { text, at: 0, depth: 0, bangs: vec![] }
+    fn new(text: &'a str, bangs: Option<Vec<Check>>) -> Parser<'a> {
+        Parser { text, at: 0, depth: 0, bangs }
     }
 
     fn rest(&self) -> &'a str {
@@ -239,13 +240,14 @@ impl<'a> Parser<'a> {
             return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
         }
         let (node, len, _) = simple(rest, in_group);
-        if rest.starts_with('!')
+        if let Some(bangs) = &mut self.bangs
+            && rest.starts_with('!')
             && let Some((fix, word, marks)) = bang_fix(&rest[..len], in_group)
         {
             let term = rest[..len].trim().to_string();
             // Read as text, the whole term is turned around (`!` before text that is never
             // empty) unless an operator later on still makes it a comparison.
-            self.bangs.push(match (word, &node) {
+            bangs.push(match (word, &node) {
                 (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix, marks },
                 (None, Node::Bare { .. }) => Check::NeverHolds { term, fix, marks },
                 _ => Check::TextBang { term, fix, marks },

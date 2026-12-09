@@ -294,13 +294,17 @@ fn deep_brackets_never_overflow_the_stack() {
             let negated = format!("{}{{game.favorite}}{}", "!(".repeat(5000), ")".repeat(5000));
             let problems =
                 (super::cond::Cond::compile(&deep).problem(), super::cond::Cond::compile(&negated).problem());
-            (b.condition(&deep), b.condition(&negated), problems)
+            // Several `!` before a bracket read the rest as text, however many follow, and the
+            // Check page reads it without going deeper either (both just under 4 KB).
+            let marked = ["!!(".repeat(1365), "!!!(".repeat(1023)]
+                .map(|c| (b.condition(&c), super::cond::Cond::compile(&c).problem(), super::cond::check(&c).len()));
+            (b.condition(&deep), b.condition(&negated), problems, marked)
         })
         .unwrap()
         .join()
         .unwrap();
     let too_deep = Some(super::cond::Problem::TooDeep);
-    assert_eq!(result, (false, false, (too_deep, too_deep)));
+    assert_eq!(result, (false, false, (too_deep, too_deep), [(false, None, 0), (false, None, 0)]));
 }
 
 #[test]
