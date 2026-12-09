@@ -129,6 +129,8 @@ pub(crate) struct EditDlg {
     launch_via: Option<String>,
     /// Emulated games: the RetroAchievements game id ("" = matched automatically).
     ra_game_id: String,
+    /// Metadata from: the store this game's details come from (None = automatic).
+    metadata_source: Option<crate::metadata::MetaSource>,
     /// Emulated games: emulator / profile choice (owned by `edit_emulation.rs`).
     pub(super) emu: super::edit_emulation::EmuEdit,
     /// Cloud games: Opens with / Full screen (owned by `add_cloud.rs`).
@@ -311,6 +313,7 @@ impl EditDlg {
             installs: g.installs.clone(),
             launch_via: e.launch_via.clone(),
             ra_game_id: opt_num(e.ra_game_id).unwrap_or_default(),
+            metadata_source: e.metadata_source,
             emu: super::edit_emulation::EmuEdit::from_game(g),
             cloud: super::add_cloud::CloudEdit::of(g),
             actions: e.actions.clone(),
@@ -576,6 +579,7 @@ impl EditDlg {
         e.installed = self.installed.over.then_some(self.installed.val);
         e.launch_via.clone_from(&self.launch_via);
         e.ra_game_id = parse_ra_id(&self.ra_game_id).ok().flatten();
+        e.metadata_source = self.metadata_source;
         // None = automatic (per console / ROM folder / first emulator found); the game's switches.
         self.emu.apply_to(&mut e);
         e.links = self
@@ -1173,6 +1177,23 @@ mod tests {
         d.release_date.text = "2008-12-11".into();
         d.release_date.touched();
         assert_eq!(d.build_edits(&g.edits).release_year, Some(2008));
+    }
+
+    /// Metadata from: the choice is read into the form, saved with the edits, and what Download
+    /// metadata… asks about carries it before Save.
+    #[test]
+    fn the_metadata_source_choice_travels_with_the_edits() {
+        use crate::metadata::MetaSource;
+        let mut g = Game { id: 3, source: Source::Gog, source_id: "9".into(), ..Game::blank("Prey") };
+        let d = EditDlg::from_game(&g, 0);
+        assert_eq!(d.metadata_source, None, "automatic by default");
+        assert_eq!(d.build_edits(&g.edits).metadata_source, None);
+        let mut d = EditDlg::from_game(&g, 0);
+        d.metadata_source = Some(MetaSource::Steam);
+        assert_eq!(d.build_edits(&g.edits).metadata_source, Some(MetaSource::Steam));
+        assert_eq!(d.typed_game(Some(&g)).edits.metadata_source, Some(MetaSource::Steam), "asked with the choice");
+        g.edits.metadata_source = Some(MetaSource::Steam);
+        assert_eq!(EditDlg::from_game(&g, 0).metadata_source, Some(MetaSource::Steam));
     }
 
     #[test]

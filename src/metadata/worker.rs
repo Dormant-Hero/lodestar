@@ -197,7 +197,7 @@ impl<H: Http> Worker<H> {
             return Ok(res);
         }
         let mut want = job.want;
-        let steam_meta = want.meta && cfg.meta_source_on(MetaSource::Steam);
+        let steam_meta = want.meta && job.store_allowed(cfg, MetaSource::Steam);
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
             self.steam_art(appid, &mut want, &mut res)?;
             if steam_meta {

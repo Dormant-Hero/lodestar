@@ -93,6 +93,7 @@ fn igdb_fills_metadata_of_a_non_steam_game() {
         wiki: Default::default(),
         lookup: None,
         pc_game: true,
+        source_pref: None,
     };
     let cfg = igdb_cfg(id, secret);
     assert!(eligible(&job, &cfg));
@@ -217,6 +218,7 @@ fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
         wiki: Default::default(),
         lookup: None,
         pc_game: true,
+        source_pref: None,
     };
     let cfg = igdb_cfg(id, secret);
     let mut w = worker(
@@ -261,6 +263,7 @@ fn steam_job(appid: u32) -> Job {
         wiki: Default::default(),
         lookup: None,
         pc_game: true,
+        source_pref: None,
     }
 }
 
@@ -472,6 +475,37 @@ fn non_steam_games_are_matched_by_exact_title_only_when_asked() {
     assert_eq!(r.lookup, Some(9));
 }
 
+/// A store picked for one game in Edit Game Details is asked for that game by exact title even
+/// with the title switch off (the user asked for this game), and no other store is.
+#[test]
+fn a_store_picked_for_the_game_is_asked_even_with_the_switch_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = Game { id: 6, source: Source::Gog, source_id: "4".into(), ..Game::blank("ELDEN RING") };
+    g.edits.metadata_source = Some(MetaSource::Steam);
+    let job = Job::from_game(&g);
+    assert_eq!(job.source_pref, Some(MetaSource::Steam));
+    let off = cfg(true, None);
+    assert!(!off.match_by_title && eligible(&job, &off));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &off).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    // The picked store switched off in Settings: nothing to ask (its row says so).
+    let mut no_steam = off.clone();
+    MetaList.set_enabled(&mut no_steam, MetaSource::Steam, false);
+    assert!(!eligible(&job, &no_steam));
+    // The choice is saved with the game's own edits and read back by its key.
+    let json = serde_json::to_string(&g.edits).unwrap();
+    assert!(json.contains(r#""metadata_source":"steam""#), "{json}");
+    let back: UserEdits = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.metadata_source, Some(MetaSource::Steam));
+    assert!(!serde_json::to_string(&UserEdits::default()).unwrap().contains("metadata_source"));
+}
+
 /// A same-titled game of another year is another game: "Prey (2006)" must not get the text of
 /// Steam's Prey (2017). The year comes from the name's bracket, else from what the game knows.
 #[test]
@@ -602,6 +636,7 @@ fn sgdb_job() -> Job {
         wiki: Default::default(),
         lookup: None,
         pc_game: true,
+        source_pref: None,
     }
 }
 
@@ -980,6 +1015,7 @@ fn metadata_addons_fill_gaps() {
         wiki: Default::default(),
         lookup: None,
         pc_game: true,
+        source_pref: None,
     };
     assert!(!eligible(&job, &cfg(true, None)) && addon_eligible(&job));
     let mut res = FetchResult::empty(&job);

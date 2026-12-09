@@ -600,6 +600,12 @@ pub struct UserEdits {
     /// touch it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ra_game_id: Option<u32>,
+    /// The store this game's description, genres and companies come from (Edit → General →
+    /// Metadata from): asked by exact title when it doesn't know the game by id. None =
+    /// automatic (its own store, then Settings → Metadata's list). Kept here so rescans never
+    /// touch it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_source: Option<crate::metadata::MetaSource>,
 }
 
 /// A hand-placed logo on the game page, relative to the header image so it survives window

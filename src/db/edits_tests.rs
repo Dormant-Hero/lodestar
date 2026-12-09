@@ -78,6 +78,10 @@ fn one_bad_edit_value_keeps_the_other_edits() {
     assert_eq!(g.edits.notes, "still here");
     assert_eq!((g.edits.completion, g.edits.user_score), (None, None));
     assert_eq!(g.edits.game_options.mangohud, Tri::On);
+    // A metadata source a newer build knows drops only that choice.
+    let g = raw(r#"{"notes":"n","metadata_source":"gog"}"#);
+    assert_eq!((g.edits.metadata_source, g.edits.notes.as_str()), (None, "n"));
+    assert_eq!(raw(r#"{"metadata_source":"steam"}"#).edits.metadata_source, Some(crate::metadata::MetaSource::Steam));
     // One action with a newer build's kind drops only that action.
     let g = raw(
         r#"{"notes":"n","actions":[{"name":"Setup","path":"/a"},{"name":"New","kind":"from_the_future"},{"name":"Docs","path":"/c"}]}"#,
