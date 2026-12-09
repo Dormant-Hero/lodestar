@@ -596,6 +596,12 @@ fn a_dock_pins_children_to_its_edges_and_fills_the_rest() {
     // A child that names no edge is pinned left.
     let [a, b, _] = dock("", "", "dock = \"fill\"");
     assert_eq!((a, b), (r(0.0, 140.0, 40.0, 20.0), r(40.0, 135.0, 60.0, 30.0)));
+    // Of two `fill` children the last fills; the other is pinned left.
+    let [a, _, c] = dock("dock = \"fill\"", "dock = \"top\"", "dock = \"fill\"");
+    assert_eq!((a, c), (r(0.0, 140.0, 40.0, 20.0), r(210.0, 160.0, 20.0, 10.0)));
+    // A last child that takes no space leaves the rest empty: the one before it keeps its edge.
+    let [_, b, _] = dock("", "", "visible = false");
+    assert_eq!(b, r(40.0, 135.0, 60.0, 30.0));
 }
 
 /// A child of the box above it in a test theme.

@@ -506,9 +506,9 @@ fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
     engine::layout(root, size, m);
 }
 
-/// The engine panel for a box's `layout`, with its `gap`. A dock box lays its `fill` child out
-/// last, and when no child says `fill` the last child takes the rest; a child that names no
-/// edge is pinned left.
+/// The engine panel for a box's `layout`, with its `gap`. A dock box lays its last `fill` child
+/// out last, and when no child says `fill` the last child takes the rest; a child that names no
+/// edge (or an earlier `fill`) is pinned left.
 fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
     let g = keys.gap.as_ref().map_or(0.0, |g| finite(g.get()).max(0.0));
     n.gap = [g, g];

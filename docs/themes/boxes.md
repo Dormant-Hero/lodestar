@@ -47,8 +47,9 @@ A track can be a table with limits: `{ size = "*", min = 200, max = 600 }`.
   column span]` places it; entries left out are 0, 0, 1 and 1, so a child without a `cell` is in the first row
   and column. A cell past the last track goes in the last one.
 - **`dock`**: each child pinned to an edge with `dock = "top"`, `"bottom"`, `"left"` or `"right"`, in file order,
-  and the child with `dock = "fill"` takes what is left, wherever it is in the file. When no child says `fill`
-  the last child takes the rest. A child that names no edge is pinned left.
+  and the child with `dock = "fill"` takes what is left, wherever it is in the file (of two, the last; the other
+  is pinned left). When no child says `fill` the last child takes the rest, even one that takes no space: then
+  the rest stays empty. A child that names no edge is pinned left.
 - **`overlay`**: on top of each other.
 - **`canvas`**: each child at its `pos`, in points from the box's inner edge (inside its padding and border), as
   big as its `size` where it has no `width` or `height`.
