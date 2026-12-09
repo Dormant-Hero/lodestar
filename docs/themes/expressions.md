@@ -56,11 +56,11 @@ visible_if = "{game.sourcekey} in [steam, gog, epic]"
 - **A value on its own** holds when it isn't empty. Flags such as `{game.favorite}` read "true" or nothing.
   `!` in front turns it around.
 - **Comparisons:** `==`, `!=`, `<`, `<=`, `>`, `>=`. Two numbers compare as numbers (`2 == 2.0`); other text
-  compares ignoring case. Against `true` or `false`, `==` and `!=` compare whether the value holds, so
-  `{game.installed} == false` holds for a game that isn't installed. `<`, `<=`, `>` and `>=` hold only between
-  numbers.
+  compares ignoring the case of A to Z (`É` and `é` differ). Against `true` or `false`, `==` and `!=` compare
+  whether the value holds, so `{game.installed} == false` holds for a game that isn't installed. `<`, `<=`, `>`
+  and `>=` hold only between numbers.
 - **`contains`:** on a list value, holds when one of its items equals the text after it (as `==` compares); on
-  any other value, when the value contains that text, ignoring case.
+  any other value, when the value contains that text, ignoring the case of A to Z.
 - **`in`:** holds when the value equals one of the items in the brackets, as `==` compares. Separate the items
   with commas. A list value is compared whole, as its items joined by commas, so
   `{game.genres} in [Puzzle, RPG]` doesn't hold for a game with both genres; to test for one genre or tag, use
