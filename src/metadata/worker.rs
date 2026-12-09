@@ -597,20 +597,25 @@ impl<H: Http> Worker<H> {
             s if is_definitive(s) => return Ok(None),
             s => return Err(Transient(format!("storesearch: HTTP {s}"))),
         };
-        let Some(appid) = exact_title(&job.name, &hits) else {
+        let Some(hit) = exact_title(&job.name, &hits) else {
             return Ok(None);
         };
-        let found = self.steam_meta(appid, want, res)?;
+        let hit = hit.clone();
+        let found = self.steam_meta(hit.appid, want, res)?;
+        // A hit titled with the game's own year ("DOOM (1993)") is that game, whatever date
+        // the store gives its re-release; otherwise the page's year has to agree with the
+        // year in the name, else the year the game already has.
         let year = parse::title_year(&job.name).or(job.wiki.year);
-        if let (Some(y), Some(got)) = (year, res.meta.release_year)
+        let dated = year.is_some() && parse::title_year(&hit.name) == year;
+        if let (false, Some(y), Some(got)) = (dated, year, res.meta.release_year)
             && (got - y).abs() > 1
         {
-            log::info!("Steam search: {} ({}): app {appid} is from {got}, not {y}; skipped", job.name, job.id);
+            log::info!("Steam search: {} ({}): app {} is from {got}, not {y}; skipped", job.name, job.id, hit.appid);
             res.meta = Metadata::default();
             want.meta = true;
             return Ok(None);
         }
-        Ok(found.then_some(appid))
+        Ok(found.then_some(hit.appid))
     }
 
     /// The community's top tags of an app (`parse_hover_tags`); none when the store has no

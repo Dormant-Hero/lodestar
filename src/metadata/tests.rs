@@ -704,6 +704,18 @@ fn a_same_titled_game_of_another_year_is_not_taken() {
     g.meta.release_year = None;
     let mut w = worker(http(), tmp.path());
     assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta.release_year, Some(2022));
+    // A hit titled with the game's own year is that game, whatever date Steam gives its
+    // re-release ("DOOM (1993)" came to Steam in 2007).
+    let doom = Game { id: 6, source: Source::Gog, source_id: "4".into(), ..Game::blank("Doom (1993)") };
+    let page = br#"{"2280":{"success":true,"data":{"short_description":"The classic.","release_date":{"date":"3 Aug, 2007"}}}}"#;
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("Doom (1993)"), &store_hits(&[(379720, "DOOM"), (2280, "DOOM (1993)")]))
+            .ok(&appdetails_route(2280), page),
+        tmp.path(),
+    );
+    let r = w.process(&Job::from_game(&doom), &on).unwrap();
+    assert_eq!((r.meta.description.as_deref(), r.meta.release_year), (Some("The classic."), Some(2007)));
 }
 
 /// Steam switched off in the metadata source list: a Steam game still gets its art and

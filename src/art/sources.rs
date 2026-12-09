@@ -318,17 +318,17 @@ pub fn confident_steam(name: &str, hits: &[StoreHit]) -> Option<u32> {
 /// is another game's text). A name with a bracket ("Doom (1993)") first looks for the one hit
 /// titled so, bracket included; otherwise the titles must match without brackets, and a second
 /// such hit ("DOOM" next to "DOOM (1993)") means no answer.
-pub fn exact_title(name: &str, hits: &[StoreHit]) -> Option<u32> {
+pub fn exact_title<'a>(name: &str, hits: &'a [StoreHit]) -> Option<&'a StoreHit> {
     let full = norm_name_full(name);
     if full != norm_name(name) {
         let mut with_bracket = hits.iter().filter(|h| norm_name_full(&h.name) == full);
         if let (Some(h), None) = (with_bracket.next(), with_bracket.next()) {
-            return Some(h.appid);
+            return Some(h);
         }
     }
     let mut same = hits.iter().filter(|h| same_name(name, &h.name));
     match (same.next(), same.next()) {
-        (Some(h), None) => Some(h.appid),
+        (Some(h), None) => Some(h),
         _ => None,
     }
 }
