@@ -1799,18 +1799,16 @@ fn big_page() -> String {
 }
 
 #[test]
-fn a_big_page_lays_out_quickly_and_once() {
+fn a_big_page_is_laid_out_once_and_measures_each_text_once_a_layout() {
     let mut h = Harness::new(&big_page());
     h.settle_fonts();
     let size = vec2(1200.0, 900.0);
-    let start = std::time::Instant::now();
+    take_measured();
     assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
-    let first = start.elapsed();
+    // The work a layout does is counted, not timed (`big_page_timings` prints the times).
+    assert_eq!(take_measured().len(), 2 * 120, "its 120 texts, in the two layouts its share takes");
     assert_eq!(ARRANGED.with(|a| a.borrow().len()), 0, "nothing in it has an id");
     assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
-    // A generous bound, only to catch a layout gone quadratic; the numbers are measured by
-    // `big_page_timings`.
-    assert!(first < std::time::Duration::from_secs(5), "{first:?}");
 }
 
 #[test]
@@ -1979,12 +1977,18 @@ fn a_share_used_by_500_grids_lines_them_up_in_one_more_layout() {
         let value = Common { id: "value".into(), cell: Some(vec![0, 1]), ..Common::default() };
         Element::Box { keys, common: Common::default(), children: vec![rect_el(label), rect_el(value)] }
     };
-    let grids: Vec<Element> = (0..500).map(|i| grid(i as f32)).collect();
-    let mut h = page_of(vec![Element::Box { keys: BoxKeys::default(), common: Common::default(), children: grids }]);
+    // A text beside them is measured once in each layout.
+    let counted = at(1, "text", "counted", "text = \"Counted\"");
+    let mut file = ThemeFile::parse(&format!("{PAGE}type = \"box\"\n{counted}")).unwrap();
+    let Element::Box { children, .. } = &mut file.desktop.views.get_mut(DeskPart::Page).unwrap().elements[0] else {
+        panic!("the page's element is a box");
+    };
+    children.extend((0..500).map(|i| grid(i as f32)));
+    let mut h = Harness::from_file(file, &[]);
     h.settle_fonts();
-    let start = std::time::Instant::now();
+    take_measured();
     assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 1);
-    assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    assert_eq!(take_measured().len(), 2, "one layout finds the widest label and one more lines them up");
     let all = all_of("value");
     assert_eq!(all.len(), 500);
     assert!(all.iter().all(|r| r.x == 499.0), "every value column starts after the widest label");
@@ -2000,9 +2004,10 @@ fn a_64_kb_text_in_an_automatic_box_is_measured_once() {
     );
     let mut h = Harness::new(&src);
     h.settle_fonts();
-    let start = std::time::Instant::now();
+    take_measured();
     assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 1);
-    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+    assert_eq!(take_measured().len(), 1);
     assert!(arranged("long").h > 600.0, "laid out at its full length: {:?}", arranged("long"));
     assert_eq!(layouts_in(|| drop(h.draw(vec2(800.0, 600.0)))), 0);
+    assert!(take_measured().is_empty(), "and not again on a still frame");
 }
