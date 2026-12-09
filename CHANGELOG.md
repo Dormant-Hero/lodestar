@@ -1,5 +1,24 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Metadata
+- **Settings → Metadata → Metadata sources** lists where a game's description, genres, companies and release date
+  come from, in the order they are asked, with a switch each. It holds Steam for now; more stores follow. Based
+  on patches by MagicOtto, made with Claude.
+- **Also match non-Steam games by exact title** (Settings → Metadata, off by default): games from other stores,
+  launchers and folders are looked up on the Steam store under their exact title too, so they get a description.
+  Only one exact match counts, and a year in the name ("Doom (1993)") or one the game already has must agree.
+  Nothing is sent for games you didn't ask about while it is off. Based on patches by MagicOtto, made with Claude.
+- **Metadata from**, in Edit Game Details → General: pick the store one game's details come from, or leave it
+  Automatic. Download metadata… follows the choice. Based on patches by MagicOtto, made with Claude.
+- Steam games get their play modes as Features (Single player, Co-operative, Split screen …) and the community's
+  top tags as Themes. Your own Tags are never changed. Based on patches by MagicOtto, made with Claude.
+
+### Fixes
+- The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
+  installed. Based on a patch by MagicOtto, made with Claude.
+
 ## 0.18.8 — 8 December 2026
 
 ### Desktop
