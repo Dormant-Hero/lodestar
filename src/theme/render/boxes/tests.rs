@@ -1380,6 +1380,20 @@ fn the_33rd_arrangement_drops_the_oldest() {
 }
 
 #[test]
+fn big_parts_keep_fewer_arrangements() {
+    // Three arrangements of this part fit in what is kept, four don't.
+    let mut h = page_of((0..PIECES / 3).map(|_| rect_el(Common::default())).collect());
+    h.settle_fonts();
+    let size = |i: usize| vec2(100.0 + i as f32, 100.0);
+    for i in 0..4 {
+        h.draw(size(i));
+    }
+    assert_eq!(layouts_in(|| drop(h.draw(size(1)))), 0, "the second is kept");
+    assert_eq!(layouts_in(|| drop(h.draw(size(0)))), 1, "the first went to make room");
+    assert!(h.r.arranged.iter().map(|(_, p)| p.len()).sum::<usize>() <= PIECES);
+}
+
+#[test]
 fn a_part_at_rest_asks_for_no_frames() {
     let src = format!("{PAGE}type = \"box\"\nbackground = \"#202020\"\n{}", child("r", "width = 10\nheight = 10"));
     let mut h = Harness::new(&src);

@@ -50,6 +50,9 @@ type BoxNode<'v> = Node<Info<'v>>;
 /// Arrangements a renderer keeps: a size each for a few parts (a slider dragging the tile size
 /// makes a new one each step).
 const KEPT: usize = 32;
+/// The pieces those arrangements hold at most (the newest is kept whatever it holds): each is
+/// a copy of an element, a few KB, so resizing a big part doesn't keep 32 copies of it.
+const PIECES: usize = 10_000;
 
 /// A repeated box lays out at most this many copies of its children.
 const COPIES: usize = 500;
@@ -104,7 +107,8 @@ impl Renderer {
         self.steps = steps;
         // Most recently used last.
         self.arranged.push((key, pieces));
-        if self.arranged.len() > KEPT {
+        let held = |kept: &[(u64, Vec<Piece>)]| kept.iter().map(|(_, p)| p.len()).sum::<usize>();
+        while self.arranged.len() > KEPT || (self.arranged.len() > 1 && held(&self.arranged) > PIECES) {
             self.arranged.remove(0);
         }
     }
