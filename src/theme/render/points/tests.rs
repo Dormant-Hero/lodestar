@@ -57,7 +57,8 @@ const MAXIMAL_COMMON: &str = "id = \"m\"\nname = \"n\"\npos = [1, 2]\nsize = [3,
     selected_border_width = 23\nselected_radius = 24\nselected_glow = { color = \"#ffffff\", blur = 25 }\n\
     brightness = 0.5\nsaturation = 0.7\nwidth = 26\nheight = 27\nmin = [28, 29]\nmax = [30, 31]\n\
     cell = [1, 2, 3, 4]\n\
-    transitions = { appear = { scale = 0.9, opacity = 0.5, translate = [0.15, 0.25], duration_ms = 300, delay_ms = 40 } }\n";
+    transitions = { appear = { scale = 0.9, opacity = 0.5, translate = [0.15, 0.25], \
+    duration_ms = 300, delay_ms = 40 } }\n";
 
 const MAXIMAL_STYLE: &str = "{ font_size = 32, line_spacing = 1.5, letter_spacing = 0.1, \
     shadow = { color = \"#000000\", blur = 33, offset = [34, 35] } }";

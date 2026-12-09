@@ -578,7 +578,8 @@ fn kinds_a_part_doesnt_take_take_no_space_and_draw_nothing() {
 fn three(keys: &str, extra: [&str; 3]) -> String {
     let child = |id: &str, w: u32, h: u32, more: &str| {
         format!(
-            "[[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"{id}\"\nwidth = {w}\nheight = {h}\n{more}\n"
+            "[[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"{id}\"\n\
+             width = {w}\nheight = {h}\n{more}\n"
         )
     };
     format!(
@@ -776,7 +777,8 @@ fn a_size_names_a_palette_number_and_one_it_cant_read_is_automatic() {
 #[test]
 fn a_track_size_names_a_palette_number() {
     let src = format!(
-        "[palette]\nside = 120\n{PAGE}type = \"box\"\nlayout = \"grid\"\ncolumn_sizes = [\"@side\", \"@nope\", \"*\"]\n{}{}{}",
+        "[palette]\nside = 120\n{PAGE}type = \"box\"\nlayout = \"grid\"\n\
+         column_sizes = [\"@side\", \"@nope\", \"*\"]\n{}{}{}",
         child("a", "cell = [0, 0]"),
         child("b", "cell = [0, 1]\nwidth = 30"),
         child("c", "cell = [0, 2]"),
@@ -895,7 +897,8 @@ fn a_box_with_sides_of_their_own_widths_draws_an_edge_strip_each() {
     let src = format!(
         "{PAGE}type = \"box\"\nwidth = 100\nheight = 50\nhalign = \"left\"\nvalign = \"top\"\n\
          border_color = \"#00ff00\"\nborder_width = [1, 2, 3, 4]\n\
-         {PAGE}type = \"box\"\nbackground = {{ angle = 90, stops = [[\"#000000\", 0], [\"#ff0000\", 0.5], [\"#ffffff\", 1]] }}\n"
+         {PAGE}type = \"box\"\n\
+         background = {{ angle = 90, stops = [[\"#000000\", 0], [\"#ff0000\", 0.5], [\"#ffffff\", 1]] }}\n"
     );
     let mut h = Harness::new(&src);
     let out = h.draw(vec2(400.0, 300.0));
@@ -932,7 +935,8 @@ fn opacity_on_a_box_fades_it_and_everything_in_it() {
     let src = format!(
         "{PAGE}type = \"box\"\nlayout = \"overlay\"\nopacity = 0.5\nbackground = \"#0000ff\"\n\
          [[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"overlay\"\n\
-         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\ncolor = \"#ff0000\"\nwidth = 10\nheight = 10\n"
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\ncolor = \"#ff0000\"\n\
+         width = 10\nheight = 10\n"
     );
     let mut h = Harness::new(&src);
     let fills: Vec<Color32> = filled(&h.draw(vec2(100.0, 100.0))).into_iter().map(|(_, c)| c).collect();
@@ -1248,7 +1252,8 @@ fn a_scroll_box_lays_its_content_out_at_full_length_and_cuts_it_to_its_rect() {
 fn a_horizontal_scroll_box_lays_its_content_out_at_full_width() {
     let cols: String = (0..20).map(|i| child(&format!("col{i}"), "width = 30")).collect();
     let src = format!(
-        "{PAGE}type = \"scroll\"\nid = \"strip\"\ndirection = \"horizontal\"\ngap = 2\nheight = 100\nvalign = \"top\"\n{cols}"
+        "{PAGE}type = \"scroll\"\nid = \"strip\"\ndirection = \"horizontal\"\n\
+         gap = 2\nheight = 100\nvalign = \"top\"\n{cols}"
     );
     let mut h = Harness::new(&src);
     h.draw(vec2(300.0, 200.0));
@@ -1283,7 +1288,8 @@ fn a_scroll_box_ends_where_its_content_does_along_its_direction() {
 fn a_part_is_drawn_with_the_desktops_options_not_the_controllers() {
     let src = format!(
         "{PAGE}type = \"box\"\nvalign = \"top\"\n\
-         [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\nstyle = {{ font_size = 20 }}\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\n\
+         style = {{ font_size = 20 }}\n\
          [[desktop.views.page.elements.children]]\ntype = \"datetime\"\nclock = true\nstyle = {{ font_size = 20 }}\n\
          [[desktop.views.page.elements.children]]\ntype = \"image\"\npath = [\"video:clip.mp4\", \"a.png\"]\n\
          width = 40\nheight = 20\n\
@@ -1511,7 +1517,8 @@ fn big_page() -> String {
             "[[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"grid\"\n\
              column_sizes = [{{ size = \"auto\", share = \"label\" }}, \"*\", \"auto\"]\n\
              [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"Label {i}\"\ncell = [0, 0]\n\
-             [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"{{game.name}} {i}\"\ncell = [0, 1]\n\
+             [[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"{{game.name}} {i}\"\n\
+             cell = [0, 1]\n\
              overflow = \"wrap\"\n\
              [[desktop.views.page.elements.children.children]]\ntype = \"rating\"\nheight = 12\ncell = [0, 2]\n\
              [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nheight = 1\ncell = [0, 0, 1, 3]\n\
@@ -1718,7 +1725,8 @@ fn a_64_kb_text_in_an_automatic_box_is_measured_once() {
     let text = "word ".repeat(13_000);
     let src = format!(
         "{PAGE}type = \"box\"\nvalign = \"top\"\n\
-         [[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"long\"\ntext = \"{text}\"\noverflow = \"wrap\"\n"
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"long\"\ntext = \"{text}\"\n\
+         overflow = \"wrap\"\n"
     );
     let mut h = Harness::new(&src);
     h.settle_fonts();
