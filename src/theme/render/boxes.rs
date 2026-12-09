@@ -70,6 +70,12 @@ struct Build {
     left: usize,
 }
 
+/// Whether a picture with no file shows something else in its place, as its drawing does: a
+/// placeholder for a game, or a fallback text that comes out with something in it.
+fn stands_in(b: &Binder, common: &Common, fallback_text: Option<&str>) -> bool {
+    common.placeholder && b.game.is_some() || fallback_text.is_some_and(|t| !b.resolve(t, false).trim().is_empty())
+}
+
 /// The state key of a part's root. Hashed from the part with the top bit set (`child_key`), so
 /// no key under it meets a controller view's element index or another part's key.
 fn part_key(part: DeskPart) -> usize {
@@ -174,11 +180,12 @@ impl Renderer {
                 Element::DateTime { value, clock, format, .. } if *clock || value.contains('{') => {
                     datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
                 }
-                Element::Image { .. } => {
+                Element::Image { fallback_text, .. } => {
                     let sizes = Sizes { binder: &b, palette: &f.theme.file.palette };
                     let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
                     if !(fixed(&c.width) && fixed(&c.height)) {
                         self.natural_size(f, el).map(|s| s.map(|s| s.map(f32::to_bits))).hash(h);
+                        stands_in(&b, c, fallback_text.as_deref()).hash(h);
                     }
                 }
                 _ => {}
@@ -341,10 +348,7 @@ impl Renderer {
                     None
                 } else {
                     let picture = self.natural_size(f, el);
-                    // A stand-in or a fallback text still shows something there.
-                    let stands_in =
-                        common.placeholder || fallback_text.as_deref().is_some_and(|t| !t.trim().is_empty());
-                    collapse_when(picture.is_none() && !stands_in, n);
+                    collapse_when(picture.is_none() && !stands_in(&f.base, common, fallback_text.as_deref()), n);
                     picture.flatten()
                 };
                 n.content = Content::Image { natural, stretch: scale(*fit) };

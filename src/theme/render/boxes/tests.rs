@@ -990,16 +990,54 @@ fn a_picture_with_a_stand_in_keeps_its_place_without_a_file() {
             kid("placeholder", "placeholder = true"),
             kid("fallback", "fallback_text = \"{game.name}\""),
             kid("blank", "fallback_text = \" \""),
+            kid("unknown", "fallback_text = \"{game.developer}\""),
             child("last", ""),
         ]
         .concat(),
     );
     let mut h = Harness::new(&src);
+    h.settle_fonts();
     h.draw(vec2(300.0, 400.0));
     assert_eq!(rect_of("placeholder").min.y, 0.0);
     assert_eq!(rect_of("fallback").min.y, 24.0, "a fallback text shows in its place");
     assert!(collapsed("blank"), "a fallback text with nothing in it shows nothing");
+    assert!(collapsed("unknown"), "nor does one that comes out empty for this game");
     assert_eq!(rect_of("last").min.y, 48.0);
+
+    h.game.meta.developer = Some("A Studio".into());
+    assert_eq!(layouts_in(|| drop(h.draw(vec2(300.0, 400.0)))), 1, "the text it comes out as is part of the key");
+    assert_eq!(rect_of("unknown").min.y, 48.0);
+    assert_eq!(rect_of("last").min.y, 72.0);
+}
+
+#[test]
+fn a_placeholder_keeps_its_place_only_when_there_is_a_game_to_draw_it_for() {
+    let src = stacked(
+        "page",
+        &[
+            "[[desktop.views.page.elements.children]]\nid = \"art\"\nplaceholder = true\nheight = 20\n\
+             type = \"image\"\npath = \"{art.logo}\"\n",
+            &child("last", ""),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
+    let size = vec2(300.0, 400.0);
+    let lay_out = |h: &mut Harness, game: bool| {
+        h.with_frame(1.0, &mut |r, f| {
+            if !game {
+                f.base.game = None;
+            }
+            r.arrange_part(f, &prepared.view, DeskPart::Page, size);
+            r.arrangement_key(f, &prepared.view, DeskPart::Page, size)
+        })
+    };
+    let with_game = lay_out(&mut h, true);
+    assert!(!collapsed("art"));
+    let without = lay_out(&mut h, false);
+    assert!(collapsed("art"), "with no game the placeholder draws nothing");
+    assert_ne!(with_game, without, "whether it stands in is part of the key");
 }
 
 /// The texts a frame drew.

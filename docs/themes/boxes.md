@@ -70,9 +70,9 @@ column_sizes = [{ size = "auto", share = "label" }, "*"]
 
 In the page, the panel, the top bar, the strip and the backdrop, an element takes no space when it has
 `visible = false`, when its `visible_if` says no or its `hidden_if` says yes, when it is a text that comes out
-empty, or when it is a picture with no file (unless it has a `placeholder` or a `fallback_text`, which still
-shows there). Its neighbours close up, gaps included. To keep the space anyway, give the element a fixed `width`
-and `height`: it then shows nothing where it would have been.
+empty, or when it is a picture with no file (unless something shows in its place: a `placeholder` while a game
+is shown, or a `fallback_text` that doesn't come out empty). Its neighbours close up, gaps included. To keep the
+space anyway, give the element a fixed `width` and `height`: it then shows nothing where it would have been.
 
 `opacity` never takes an element out. An element faded to 0 keeps its space, so fading one in or out never moves
 the others.
