@@ -1649,10 +1649,21 @@ fn cue_sheets_find_their_files_leniently() {
         write_file(&psx.join(&tracks[1]), format!("audio {d}"));
         write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&tracks[0], &tracks[1]]));
     }
+    // The cue names "(Track 1)" and "(Track 2)", the bins are "(Track 01)" and "(Track 02)".
+    let rr = "Ridge Racer Type 4 (USA)";
+    write_file(&psx.join(format!("{rr} (Track 01).bin")), ps1_disc("SLUS_007.97", rr));
+    write_file(&psx.join(format!("{rr} (Track 02).bin")), "audio");
+    write_file(
+        &psx.join(format!("{rr}.cue")),
+        cue_text(&[&format!("{rr} (Track 1).bin"), &format!("{rr} (Track 2).bin")]),
+    );
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&psx)).unwrap();
     let names = summary(&games);
-    assert_eq!(games.len(), 4, "{names:?}");
+    assert_eq!(games.len(), 5, "{names:?}");
+    let ridge = games.iter().filter_map(|g| g.emu.as_ref()).find(|e| e.rom == psx.join(format!("{rr}.cue"))).unwrap();
+    assert_eq!(ridge.files.len(), 2, "{names:?}");
+    assert_eq!(crate::emulation::registry::unplayable_ref(ridge), None);
     for g in &games {
         let e = g.emu.as_ref().unwrap();
         assert!(e.rom.extension().is_some_and(|x| x == "cue"), "{names:?}: {:?}", e.rom);

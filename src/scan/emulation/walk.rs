@@ -692,8 +692,8 @@ pub struct Refs {
 }
 
 /// The file of `names` (a folder's file names) a sheet's line names: the exact name, else the
-/// name in another case, else the one file that differs from it only by a "(Track 1)" tag,
-/// else, for the sheet's first file, the one file named like the sheet itself (a renamed bin
+/// name in another case, else the one file that differs from it only in its track tag
+/// ("(Track 1)" or none, "(Track 2)" or "(Track 02)"), else, for the sheet's first file, the one file named like the sheet itself (a renamed bin
 /// whose cue still names the old file: DuckStation finds it that way too).
 pub fn find_named(named: &str, sheet_stem: &str, first: bool, names: &[&str]) -> Option<usize> {
     if let Some(i) = names.iter().position(|n| *n == named) {
@@ -709,23 +709,22 @@ pub fn find_named(named: &str, sheet_stem: &str, first: bool, names: &[&str]) ->
         let first_hit = hits.next()?;
         hits.next().is_none().then_some(first_hit)
     };
-    let bare = without_first_track(names::stem(named));
-    if let Some(i) = only(&|n| without_first_track(names::stem(n)) == bare) {
+    let bare = track_key(names::stem(named));
+    if let Some(i) = only(&|n| track_key(names::stem(n)) == bare) {
         return Some(i);
     }
     let sheet = sheet_stem.to_lowercase();
     if first { only(&|n| names::stem(n).to_lowercase() == sheet) } else { None }
 }
 
-/// A file stem without a "(Track 1)" / "(Track 01)" tag at its end, lower-case.
-fn without_first_track(stem: &str) -> String {
+/// A file stem lower-case, with the track number of a "(Track N)" tag at its end written
+/// without leading zeros, and "(Track 1)" taken out (a one-track disc's bin often has none).
+fn track_key(stem: &str) -> String {
     let lower = stem.trim().to_lowercase();
-    for tag in ["(track 1)", "(track 01)"] {
-        if let Some(rest) = lower.strip_suffix(tag) {
-            return rest.trim_end().to_string();
-        }
-    }
-    lower
+    let Some((rest, tag)) = lower.rsplit_once("(track ") else { return lower };
+    let Some(n) = tag.strip_suffix(')').and_then(|n| n.parse::<u32>().ok()) else { return lower };
+    let rest = rest.trim_end();
+    if n == 1 { rest.to_string() } else { format!("{rest} (track {n})") }
 }
 
 /// `dir` joined with a sheet's relative path, "../" and "./" taken out (so the file is known by
