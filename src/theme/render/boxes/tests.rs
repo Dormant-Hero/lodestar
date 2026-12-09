@@ -807,6 +807,12 @@ fn a_track_size_names_a_palette_number() {
     assert_eq!(rect_of("c"), r(150.0, 0.0, 250.0, 100.0), "the unknown name sized as `auto`");
 }
 
+/// Text is drawn in the theme's own font, and no other font is still on its way: the host's
+/// symbol fonts load beside it, and each one arriving lays a part out once more.
+fn theme_font_in_use(h: &Harness) -> bool {
+    h.fonts.settled() && h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional
+}
+
 /// The galley was cut short, with a "…".
 fn cut(g: &egui::Galley) -> bool {
     g.rows.last().and_then(|r| r.glyphs.last()).is_some_and(|glyph| glyph.chr == '…')
@@ -842,7 +848,7 @@ fn box_text_is_measured_as_it_is_drawn() {
     let mut h = Harness::new(&src);
     h.ctx.set_pixels_per_point(1.25);
     let size = vec2(1100.0, 900.0);
-    h.draw_until(size, 100_000, &|h| h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional);
+    h.draw_until(size, 100_000, &theme_font_in_use);
     h.r.arranged.clear();
     take_measured();
     let out = h.draw(size);
@@ -1724,9 +1730,7 @@ fn a_theme_font_arriving_lays_the_part_out_once_more() {
     );
     let mut h = Harness::new(&src);
     let size = vec2(400.0, 300.0);
-    let n = layouts_in(|| {
-        h.draw_until(size, 100_000, &|h| h.fonts.family(&h.theme, None) != egui::FontFamily::Proportional)
-    });
+    let n = layouts_in(|| h.draw_until(size, 100_000, &theme_font_in_use));
     let made = n + layouts_in(|| drop(h.draw(size)));
     assert!(made >= 2, "once in the default font, again in the theme's: {made}");
     assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
