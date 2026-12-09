@@ -55,7 +55,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
-                conditions: &[],
+                condition: &|_| String::new(),
                 view: ViewKind::Games,
                 base: units::Base::new(parent, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
@@ -144,7 +144,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
-                conditions: &[],
+                condition: &|_| String::new(),
                 view: ViewKind::Games,
                 base: units::Base::new(Parent::Screen, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
@@ -1059,6 +1059,51 @@ fn a_condition_says_under_its_field_whether_it_holds_now() {
         !texts.iter().any(|t| t.starts_with("Now: (")),
         "the values aren't put in the condition's place: {texts:?}"
     );
+}
+
+/// A text shown by `condition`, its "Shows when" row scrolled to: the creator, its frames and
+/// what the settled panel shows.
+fn shown_when(condition: &str) -> (CreatorDlg, Frames, Vec<(String, egui::Pos2)>) {
+    let theme = format!("[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"{condition}\"\n");
+    let mut d = creator(&theme, Layer::Base);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("visible_if".into());
+    let settled = (0..4).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    (d, frames, settled)
+}
+
+fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+#[test]
+fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in() {
+    let now = |texts: &[(String, egui::Pos2)]| -> Vec<String> {
+        texts.iter().filter(|(t, _)| t.starts_with("Now:")).map(|(t, _)| t.clone()).collect()
+    };
+    let next_row = |texts: &[(String, egui::Pos2)]| texts.iter().find(|(t, _)| t == "Hidden when").expect("it").1.y;
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    assert_eq!(now(&settled), ["Now: false · {game.favorite} is empty"]);
+    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+        frames.frame(&mut d, events);
+    }
+    let end = key_press(egui::Key::End, egui::Modifiers::NONE);
+    let typed = frames.frame(&mut d, vec![end, egui::Event::Text(" && {game.name}".into())]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite} && {game.name}"));
+    assert_eq!(now(&typed), ["Now: false · {game.favorite} is empty · {game.name} is empty"], "as typed");
+    assert_eq!(next_row(&typed), next_row(&settled), "the rows under it stay where they are");
+
+    // A value put in from the values list.
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    for events in click_at(painted(&settled, "＋ Value", Some("{game.favorite}"))) {
+        frames.frame(&mut d, events);
+    }
+    let field = d.bind.take().expect("the list was asked for").id;
+    d.bind_pick = Some((field, "{game.played}".into()));
+    let picked = frames.frame(&mut d, vec![key_press(egui::Key::F20, egui::Modifiers::NONE)]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}{game.played}"));
+    assert_eq!(now(&picked), ["Now: false · {game.favorite} is empty · {game.played} is empty"], "as put in");
+    assert_eq!(next_row(&picked), next_row(&settled));
 }
 
 #[test]

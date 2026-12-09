@@ -47,7 +47,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
             palette: &palette,
             fonts: &fonts,
             values: &values,
-            conditions: &[],
+            condition: &|_| String::new(),
             view: crate::theme::ViewKind::Games,
             base: units::Base::new(Parent::Screen, open.at.starts_with("desktop"), 16.0 / 9.0),
             reading: units::Reading::Pixels,
