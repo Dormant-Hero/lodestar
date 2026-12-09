@@ -1624,16 +1624,23 @@ fn an_add_on_goes_with_the_game_in_its_folder_only_when_nothing_says_otherwise()
     write_file(&sw.join("Games/Updates/Pokemon Scarlet [0100A3D008C5C800][v196608].nsp"), nsp("0100A3D008C5C800"));
     write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey.xci"), [0u8; 0x400]);
     write_file(&sw.join("Super Mario Odyssey/v1.3.0.nsp"), nsp("0100000000010800"));
+    // Named only by their title ids: they name no other game either.
+    write_file(&sw.join("Hades/Hades.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Hades/0100535012974800.nsp"), nsp("0100535012974800"));
+    write_file(&sw.join("Hades/[0100535012974800][v65536].nsp"), nsp("0100535012974800"));
     let games = preview_folder(&c, &folder(&sw)).unwrap();
     assert_eq!(
         summary(&games),
         [
+            ("Hades".to_string(), 2),
             ("Metroid Dread".to_string(), 0),
             ("Pokémon Scarlet".to_string(), 0),
             ("Super Mario Odyssey".to_string(), 1),
             ("Zelda Tears of the Kingdom".to_string(), 0)
         ]
     );
+    let hades = games.iter().find(|g| g.name == "Hades").unwrap().emu.as_ref().unwrap();
+    assert_eq!(hades.updates.len(), 2);
     let gba = tmp.path().join("gba");
     write_file(&gba.join("Translations/Mother 3 (Japan) (Patch).gba"), [1u8; 0x200]);
     write_file(&gba.join("Translations/Tales of Phantasia (Japan).gba"), [2u8; 0x200]);

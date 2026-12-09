@@ -382,9 +382,13 @@ fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
     };
     let own_name = without_version_words(&a.name_src);
     let versionless = names::key(own_name);
-    let names_another = |g: &Candidate| {
-        !versionless.is_empty() && !names::uninformative(own_name) && versionless != names::key(&g.name_src)
-    };
+    // Tags and title ids alone ("[0100535012974800][v65536]", "0100535012974800") name no game.
+    let ids_only = names::split_tags(own_name)
+        .0
+        .split_whitespace()
+        .all(|w| w.len() == 16 && w.chars().all(|c| c.is_ascii_hexdigit()));
+    let names_another =
+        |g: &Candidate| !ids_only && !names::uninformative(own_name) && versionless != names::key(&g.name_src);
     let mut in_folder = games.iter().enumerate().filter(|(_, g)| own_folder(g)).map(|(i, _)| i);
     let by_folder = match (in_folder.next(), in_folder.next()) {
         (Some(i), None) if base_title(&games[i]).is_none() && !names_another(&games[i]) => Some(i),
