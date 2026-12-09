@@ -46,6 +46,7 @@
 //!   Games looked up before get one quiet Wikipedia-only background lookup each
 //!   (`MetadataFetcher::request_wikipedia_backfill`).
 
+pub mod backfill;
 pub(crate) mod fixture;
 mod lookup_app;
 pub mod parse;

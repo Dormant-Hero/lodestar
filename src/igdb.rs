@@ -469,28 +469,7 @@ pub fn headers<'a>(client_id: &'a str, token: &'a str) -> [(&'static str, String
     [("Client-ID", client_id.to_string()), ("Authorization", format!("Bearer {token}"))]
 }
 
-// ---------------------------------------------------------------------------------------------
-// Games looked up before IGDB was set up (AppState::queue_igdb_backfill)
-
-/// Which games had their IGDB-only background lookup for the current credentials (kept in the
-/// DB `kv` as JSON, so each game is asked once per Twitch app, ever).
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct BackfillDone {
-    /// `cache_key` of the credentials the list is for.
-    pub key: u64,
-    pub done: std::collections::HashSet<crate::model::GameId>,
-}
-
-/// The app side of the backfill: off in screenshot / test runs.
-#[derive(Debug, Default)]
-pub struct Backfill {
-    pub enabled: bool,
-    /// Loaded from the DB on first use.
-    pub state: Option<BackfillDone>,
-    /// Credentials the games were queued for this session.
-    pub queued_for: Option<u64>,
-}
-
+/// The DB `kv` key of the IGDB backfill's list (`metadata::backfill`, keyed by `cache_key`).
 pub const BACKFILL_KV: &str = "igdb_backfill";
 
 #[cfg(test)]
