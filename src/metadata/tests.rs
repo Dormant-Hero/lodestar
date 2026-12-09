@@ -92,6 +92,7 @@ fn igdb_fills_metadata_of_a_non_steam_game() {
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
     };
     let cfg = igdb_cfg(id, secret);
     assert!(eligible(&job, &cfg));
@@ -215,6 +216,7 @@ fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
     };
     let cfg = igdb_cfg(id, secret);
     let mut w = worker(
@@ -258,6 +260,7 @@ fn steam_job(appid: u32) -> Job {
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
     }
 }
 
@@ -389,6 +392,120 @@ fn steam_only_requests_missing() {
     assert_eq!(w.http.calls.len(), 1);
 }
 
+fn storesearch_route(name: &str) -> String {
+    crate::art::sources::storesearch_url(&search_name(name))
+}
+
+/// A `storesearch` answer with these (appid, title) apps.
+fn store_hits(items: &[(u32, &str)]) -> Vec<u8> {
+    let items: Vec<String> =
+        items.iter().map(|(id, n)| format!(r#"{{"id":{id},"type":"app","name":"{n}"}}"#)).collect();
+    format!(r#"{{"total":{},"items":[{}]}}"#, items.len(), items.join(",")).into_bytes()
+}
+
+fn appdetails_route(appid: u32) -> String {
+    format!("{STEAM_STORE}?appids={appid}&l=english")
+}
+
+/// A game Steam doesn't know by id is looked up there by its exact title only when the user
+/// switched that on (or asked for this lookup); the match fills metadata, never art or ProtonDB.
+#[test]
+fn non_steam_games_are_matched_by_exact_title_only_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 3, source: Source::Gog, source_id: "1".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::from_game(&g);
+    assert!(job.pc_game && job.steam_appid.is_none());
+    // Off by default: nothing to do for this game, and the worker sends nothing.
+    assert!(!cfg(true, None).match_by_title);
+    assert!(!eligible(&job, &cfg(true, None)));
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    assert!(eligible(&job, &on));
+    let http = FakeHttp::default()
+        .ok(
+            &storesearch_route("ELDEN RING"),
+            &store_hits(&[(1245620, "ELDEN RING"), (2622380, "ELDEN RING NIGHTREIGN")]),
+        )
+        .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+        .ok(&cdn(1245620, "library_600x900_2x.jpg"), JPEG);
+    let mut w = worker(http, tmp.path());
+    let r = w.process(&job, &cfg(true, None)).unwrap();
+    assert!(w.http.calls.is_empty(), "{:?}", w.http.calls);
+    assert_eq!(r.meta, Metadata::default());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert_eq!(r.meta.release_year, Some(2022));
+    assert!(r.art.cover.is_none() && r.meta.protondb.is_none(), "a title match fills metadata only");
+    assert_eq!(w.http.calls.len(), 2, "search, then the store page: {:?}", w.http.calls);
+    // Steam off in the source list: no search either.
+    let mut no_steam = on.clone();
+    MetaList.set_enabled(&mut no_steam, MetaSource::Steam, false);
+    assert!(!eligible(&job, &no_steam));
+    w.http.calls.clear();
+    w.process(&job, &no_steam).unwrap();
+    assert!(w.http.calls.is_empty());
+    // Two games of exactly that title: no answer, and no store page is read.
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING"), (7, "Elden Ring")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta, Metadata::default());
+    assert_eq!(w.http.calls.len(), 1);
+    // An emulated game is never searched (console titles aren't in the PC stores).
+    let emu = Game { source: Source::Emulator, ..Game::blank("ELDEN RING") };
+    let j = Job::from_game(&emu);
+    assert!(!j.pc_game && !eligible(&j, &on));
+    // Download metadata… searches by title even with the switch off: the user asked.
+    let lookup = Job::for_lookup(&g, lookup_req(None));
+    assert!(eligible(&lookup, &cfg(true, None)));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&lookup, &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert_eq!(r.lookup, Some(9));
+}
+
+/// A same-titled game of another year is another game: "Prey (2006)" must not get the text of
+/// Steam's Prey (2017). The year comes from the name's bracket, else from what the game knows.
+#[test]
+fn a_same_titled_game_of_another_year_is_not_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    // The fixture's app is from 2022; the search answers it for "Prey".
+    let http = || {
+        FakeHttp::default()
+            .ok(&storesearch_route("Prey"), &store_hits(&[(1245620, "Prey")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+    };
+    let g = Game { id: 4, source: Source::Gog, source_id: "2".into(), ..Game::blank("Prey (2006)") };
+    assert_eq!(title_year("Prey (2006)"), Some(2006));
+    assert_eq!(title_year("Prey"), None);
+    let mut w = worker(http(), tmp.path());
+    let r = w.process(&Job::from_game(&g), &on).unwrap();
+    assert_eq!(r.meta, Metadata::default(), "2022 is not 2006");
+    assert_eq!(w.http.calls.len(), 2, "the page was read to learn the year");
+    // The scanner knows the year (no bracket in the name): the same check.
+    let mut g = Game { id: 5, source: Source::Gog, source_id: "3".into(), ..Game::blank("Prey") };
+    g.meta.release_year = Some(2006);
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta, Metadata::default());
+    // A year off by one (a regional release) still counts; no year known: the title decides.
+    g.meta.release_year = Some(2021);
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta.release_year, Some(2022));
+    g.meta.release_year = None;
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta.release_year, Some(2022));
+}
+
 /// Steam switched off in the metadata source list: a Steam game still gets its art and
 /// ProtonDB tier (the Steam store switch is on), but its store page isn't read; a job that
 /// wants only the description then has nothing to ask Steam for.
@@ -484,6 +601,7 @@ fn sgdb_job() -> Job {
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
     }
 }
 
@@ -861,6 +979,7 @@ fn metadata_addons_fill_gaps() {
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
     };
     assert!(!eligible(&job, &cfg(true, None)) && addon_eligible(&job));
     let mut res = FetchResult::empty(&job);

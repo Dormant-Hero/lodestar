@@ -197,10 +197,21 @@ impl<H: Http> Worker<H> {
             return Ok(res);
         }
         let mut want = job.want;
+        let steam_meta = want.meta && cfg.meta_source_on(MetaSource::Steam);
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
             self.steam_art(appid, &mut want, &mut res)?;
-            if want.meta && cfg.meta_source_on(MetaSource::Steam) {
+            if steam_meta {
                 self.steam_meta(appid, &mut want, &mut res)?;
+            }
+        } else if steam_meta && title_search(job, cfg) {
+            // Not a Steam game (or not known as one): the store may have it under this title.
+            match self.steam_by_title(job, &mut want, &mut res) {
+                Ok(()) => {}
+                // Another source can still answer: don't fail the whole job on this.
+                Err(Transient(e)) if igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg) => {
+                    log::info!("Steam search: {} ({}): {e}", job.name, job.id);
+                }
+                Err(e) => return Err(e),
             }
         }
         let key = sgdb_key(cfg).filter(|_| !self.sgdb_disabled).map(str::to_string);
@@ -551,6 +562,33 @@ impl<H: Http> Worker<H> {
         if want.banner {
             res.art.banner = self.download(&cdn("header.jpg"), &dir, "header", Host::Cdn, None)?;
             want.banner &= res.art.banner.is_none();
+        }
+        Ok(())
+    }
+
+    /// The metadata of the one Steam app titled exactly like the game (`exact_title`), when the
+    /// release year agrees with the year the name carries (else the game's known year): a
+    /// same-titled game of another year ("Prey (2006)" and Steam's Prey of 2017) is left alone.
+    /// Metadata only: art and ProtonDB stay with games Steam knows by id.
+    fn steam_by_title(&mut self, job: &Job, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+        use crate::art::sources::{exact_title, parse_storesearch, storesearch_url};
+        let r = self.get(&storesearch_url(&parse::search_name(&job.name)), Host::Store, None, MAX_JSON_BYTES)?;
+        let hits = match r.status {
+            200 => parse_storesearch(&r.body).ok_or_else(|| Transient("storesearch: unexpected response".into()))?,
+            s if is_definitive(s) => return Ok(()),
+            s => return Err(Transient(format!("storesearch: HTTP {s}"))),
+        };
+        let Some(appid) = exact_title(&job.name, &hits) else {
+            return Ok(());
+        };
+        self.steam_meta(appid, want, res)?;
+        let year = parse::title_year(&job.name).or(job.wiki.year);
+        if let (Some(y), Some(got)) = (year, res.meta.release_year)
+            && (got - y).abs() > 1
+        {
+            log::info!("Steam search: {} ({}): app {appid} is from {got}, not {y}; skipped", job.name, job.id);
+            res.meta = Metadata::default();
+            want.meta = true;
         }
         Ok(())
     }

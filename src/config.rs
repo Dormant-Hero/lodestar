@@ -219,6 +219,10 @@ pub struct MetadataConfig {
     /// facts: `steam_store` still decides whether Steam is asked for anything at all.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub meta_sources_off: Vec<String>,
+    /// Also look games the stores don't know by id (non-Steam games) up in them by their exact
+    /// title. Off by default: a title is sent to a store only when the user asked for that game
+    /// (Download metadata…, a store picked in Edit Game Details) or switched this on.
+    pub match_by_title: bool,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -260,6 +264,7 @@ impl Default for MetadataConfig {
             steamgriddb_key: None,
             meta_source_order: vec![],
             meta_sources_off: vec![],
+            match_by_title: false,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -281,6 +286,7 @@ impl std::fmt::Debug for MetadataConfig {
             .field("steamgriddb_key", &set_or_none(&self.steamgriddb_key))
             .field("meta_source_order", &self.meta_source_order)
             .field("meta_sources_off", &self.meta_sources_off)
+            .field("match_by_title", &self.match_by_title)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)

@@ -60,6 +60,16 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     );
     ui.add_space(4.0);
     ch |= crate::ui::desktop::sources_ui::meta_source_list(ui, st, pal);
+    ui.add_space(4.0);
+    ch |= ui
+        .checkbox(&mut st.config.metadata.match_by_title, "Also match non-Steam games by exact title")
+        .on_hover_text(
+            "Games from other stores, launchers and folders are looked up in the sources above by \
+             their exact title too, so they get a description. Only one exact match counts, and \
+             a year in the name (or one the game already has) must agree. Off: a game's title is \
+             sent to a store only when you ask for it (Download metadata… in Edit Game Details).",
+        )
+        .changed();
     ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);
     hint_text(

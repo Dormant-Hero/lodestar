@@ -278,7 +278,16 @@ pub fn store_appid(appid: u32) -> Option<u32> {
 /// Name normalised for comparison: lowercase, ™®© dropped, `&` → "and", bracketed suffixes
 /// ("(2019)", "[GOG]") removed, punctuation → spaces, whitespace collapsed.
 pub fn norm_name(s: &str) -> String {
-    let s = crate::metadata::parse::search_name(s);
+    norm_chars(&crate::metadata::parse::search_name(s))
+}
+
+/// `norm_name` with a bracketed suffix kept ("doom 1993"): a title that names its year is
+/// compared with it.
+fn norm_name_full(s: &str) -> String {
+    norm_chars(&s.replace(['™', '®', '©'], ""))
+}
+
+fn norm_chars(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if c == '&' {
@@ -305,6 +314,25 @@ pub fn confident_steam(name: &str, hits: &[StoreHit]) -> Option<u32> {
     hits.iter().find(|h| same_name(name, &h.name)).map(|h| h.appid)
 }
 
+/// The one Steam app titled exactly `name` among search hits, for metadata (where a near miss
+/// is another game's text). A name with a bracket ("Doom (1993)") first looks for the one hit
+/// titled so, bracket included; otherwise the titles must match without brackets, and a second
+/// such hit ("DOOM" next to "DOOM (1993)") means no answer.
+pub fn exact_title(name: &str, hits: &[StoreHit]) -> Option<u32> {
+    let full = norm_name_full(name);
+    if full != norm_name(name) {
+        let mut with_bracket = hits.iter().filter(|h| norm_name_full(&h.name) == full);
+        if let (Some(h), None) = (with_bracket.next(), with_bracket.next()) {
+            return Some(h.appid);
+        }
+    }
+    let mut same = hits.iter().filter(|h| same_name(name, &h.name));
+    match (same.next(), same.next()) {
+        (Some(h), None) => Some(h.appid),
+        _ => None,
+    }
+}
+
 pub fn confident_sgdb(name: &str, games: &[SgdbGame]) -> Option<u64> {
     games.iter().find(|g| same_name(name, &g.name)).map(|g| g.id)
 }
@@ -322,7 +350,8 @@ pub fn storesearch_url(term: &str) -> String {
     format!("{STORE_SEARCH}?term={}&l=english&cc=US", encode(term.trim()))
 }
 
-/// `storesearch` → apps (DLC/bundles/etc. skipped). None = malformed.
+/// `storesearch` → the apps (bundles and packages are skipped; DLC count as apps in Steam's
+/// search, so only the title match keeps them out). None = malformed.
 pub fn parse_storesearch(body: &[u8]) -> Option<Vec<StoreHit>> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let items = v.get("items")?.as_array()?;

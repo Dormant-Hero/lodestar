@@ -306,6 +306,11 @@ pub fn encode_path_segment(s: &str) -> String {
     out
 }
 
+/// The year a name carries in its bracket ("Doom (1993)" → 1993).
+pub fn title_year(name: &str) -> Option<i32> {
+    super::wikipedia::split_title(name).1.and_then(parse_year)
+}
+
 /// Name as sent to SteamGridDB's search: trademark symbols and bracketed suffixes removed.
 pub fn search_name(name: &str) -> String {
     let mut s: String = name.chars().filter(|c| !matches!(c, '™' | '®' | '©')).collect();

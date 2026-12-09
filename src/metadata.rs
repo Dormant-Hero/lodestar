@@ -15,6 +15,9 @@
 //! - Steam games (when `steam_store`): missing art slots from the Steam CDN into
 //!   `<art_dir>/steam/<appid>/`, and metadata from the store's `appdetails` API while Steam is
 //!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources).
+//! - Other PC games are looked up on the Steam store by their exact title (one exact hit, a
+//!   year in the name or known for the game must agree) only with `match_by_title` on or for a
+//!   lookup the user asked for; such a match fills metadata, never art or ProtonDB.
 //! - With a SteamGridDB key: non-Steam games are searched by name; Steam games whose art the CDN
 //!   lacks are looked up by appid. Files go to `<art_dir>/sgdb/<gameid>/`.
 //! - A `FetchResult` is sent for every definitive answer (success, 404, no match), possibly
@@ -206,6 +209,9 @@ pub(crate) struct Job {
     pub wiki: WikiJob,
     /// A lookup the user asked for (see `LookupReq`).
     pub lookup: Option<LookupReq>,
+    /// A PC game (not emulated, a ROM or on a RomM server): the PC stores may be searched for
+    /// its title (`title_search`); console titles aren't in them.
+    pub pc_game: bool,
 }
 
 /// The Wikipedia side of a job.
@@ -255,6 +261,7 @@ impl Job {
             igdb_platform: crate::igdb::platform_of(g),
             wiki: WikiJob::of(g),
             lookup: None,
+            pc_game: g.emu.is_none() && !matches!(g.source, Source::Emulator | Source::Romm),
         }
     }
 
@@ -611,11 +618,18 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
         return false;
     }
     // Steam's store page is only asked while Steam is on in the metadata source list.
-    let steam = job.steam_appid.is_some()
-        && cfg.steam_store
-        && (w.any_art() || w.protondb || (w.meta && cfg.meta_source_on(MetaSource::Steam)));
+    let steam_meta = w.meta && cfg.meta_source_on(MetaSource::Steam);
+    let steam = job.steam_appid.is_some() && cfg.steam_store && (w.any_art() || w.protondb || steam_meta);
+    let steam_title = job.steam_appid.is_none() && steam_meta && title_search(job, cfg);
     let sgdb = sgdb_key(cfg).is_some() && (w.cover || w.hero || w.logo);
-    steam || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+    steam || steam_title || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+}
+
+/// May the stores be searched for this game's exact title (a game they don't know by id)?
+/// Only a PC game with a name, and only when the user switched title matching on or asked for
+/// this very lookup (Download metadata…): a title is never sent to a store unasked.
+fn title_search(job: &Job, cfg: &MetadataConfig) -> bool {
+    job.pc_game && !job.name.trim().is_empty() && (cfg.match_by_title || job.lookup.is_some())
 }
 
 /// Wikipedia is on and could supply this game's description.

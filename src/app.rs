@@ -1140,18 +1140,25 @@ impl AppState {
             return;
         }
         self.queue_protondb();
-        let want_steam = self.config.metadata.steam_store;
-        let want_sgdb = self.config.metadata.steamgriddb_key.as_deref().is_some_and(|k| !k.is_empty());
+        let m = &self.config.metadata;
+        let want_steam = m.steam_store;
+        // Non-Steam games are looked up on Steam by their exact title only when asked for.
+        let want_title = m.match_by_title && m.meta_source_on(crate::metadata::MetaSource::Steam);
+        let want_sgdb = m.steamgriddb_key.as_deref().is_some_and(|k| !k.is_empty());
         let want_addons = self.metadata.has_addon_sources();
-        let want_igdb = self.config.metadata.igdb_metadata && self.config.metadata.igdb_credentials().is_some();
-        let want_wiki = self.config.metadata.wikipedia && crate::metadata::wikipedia::allowed();
+        let want_igdb = m.igdb_metadata && m.igdb_credentials().is_some();
+        let want_wiki = m.wikipedia && crate::metadata::wikipedia::allowed();
         if !want_steam && !want_sgdb && !want_addons && !want_igdb && !want_wiki {
             return;
         }
         for g in &self.library.games {
             let needs = g.art.cover.is_none() || g.art.hero.is_none() || g.meta.description.is_none();
-            let eligible =
-                (g.source == Source::Steam && want_steam) || want_sgdb || want_addons || want_igdb || want_wiki;
+            let eligible = (g.source == Source::Steam && want_steam)
+                || want_title
+                || want_sgdb
+                || want_addons
+                || want_igdb
+                || want_wiki;
             if needs && eligible && matches!(self.db.fetched_at(g.id), Ok(None)) {
                 self.metadata.request(g);
             }

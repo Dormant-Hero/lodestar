@@ -163,6 +163,18 @@ fn names_match_only_when_normalised_equal() {
     assert_eq!(confident_steam("Elden Ring Nightreign", &hits), Some(2622380));
     assert_eq!(confident_steam("ELDEN", &hits), None);
     assert_eq!(confident_steam("Football Life 2026", &[]), None);
+    // For metadata the title must be exact and the only one; a bracket with the year decides.
+    let hit = |appid, name: &str| StoreHit { appid, name: name.to_string() };
+    assert_eq!(exact_title("Elden Ring", &hits), Some(1245620), "one exact hit among near ones");
+    let two = [hit(1, "Prey"), hit(2, "PREY")];
+    assert_eq!(exact_title("Prey", &two), None, "two games of that title");
+    assert_eq!(exact_title("Prey (2006)", &two), None);
+    let doom = [hit(379720, "DOOM"), hit(2280, "DOOM (1993)")];
+    assert_eq!(exact_title("Doom (1993)", &doom), Some(2280), "the year in the bracket picks");
+    assert_eq!(exact_title("DOOM", &doom), None, "without a year both are DOOM");
+    assert_eq!(exact_title("Doom (2016)", &doom), None, "no hit carries 2016, two are 'Doom'");
+    assert_eq!(exact_title("Half-Life (1998)", &[hit(70, "Half-Life")]), Some(70), "the year is checked later");
+    assert_eq!(exact_title("", &doom), None);
     let games = parse_sgdb_games(fixture!("sgdb_autocomplete.json")).unwrap();
     assert_eq!(confident_sgdb("RuneLite", &games), Some(5254936));
     assert_eq!(confident_sgdb("Rune", &games), None);
