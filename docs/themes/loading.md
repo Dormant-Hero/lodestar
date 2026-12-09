@@ -151,7 +151,8 @@ are.
 | one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
 
 A repeated box lays out at most 500 copies, and a desktop part at most 5,000 elements with the copies counted;
-past them, the rest isn't laid out.
+past them, the rest isn't laid out. A part takes out the pictures whose stand-in got no room, and is laid out
+again, at most 8 times over ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
 
 A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
 entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
