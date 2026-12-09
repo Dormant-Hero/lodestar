@@ -1535,6 +1535,18 @@ fn a_switch_update_known_by_its_version_alone_goes_with_its_game() {
         (&sw.join("Hollow Knight [v0].nsp"), &vec![sw.join("Hollow Knight [v131072].nsp")])
     );
     assert_eq!(play_file(vec![ryujinx()], &games[0]), sw.join("Hollow Knight [v0].nsp"));
+
+    // Named like the game beside it plus a version: its update, even when it is larger.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Celeste/Celeste.nsp"), [1u8; 64]);
+    write_file(&sw.join("Celeste/Celeste v1.4.nsp"), [2u8; 128]);
+    write_file(&sw.join("Celeste/Celeste 2.nsp"), [3u8; 64]);
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(summary(&games), [("Celeste".to_string(), 1), ("Celeste 2".to_string(), 0)]);
+    let celeste = games.iter().find(|g| g.name == "Celeste").unwrap();
+    assert_eq!(celeste.emu.as_ref().unwrap().updates, [sw.join("Celeste/Celeste v1.4.nsp")]);
+    assert_eq!(play_file(vec![ryujinx()], celeste), sw.join("Celeste/Celeste.nsp"));
 }
 
 #[test]

@@ -249,6 +249,7 @@ fn scan_roots(
             c.role = Some(Role::Update);
         }
     }
+    version_named_updates(&mut cands);
     let cands = same_file_once(cands, roots);
     let cands = installed_vita_copies(cands);
     let cands = attach_addons(cands);
@@ -283,6 +284,24 @@ fn scan_roots(
         out.push(g);
     }
     (out, per_root)
+}
+
+/// A Switch file named like the game next to it plus a version ("Celeste v1.4.nsp" beside
+/// "Celeste.nsp") is that game's update when neither has a title id.
+fn version_named_updates(cands: &mut [Candidate]) {
+    let plain = |c: &Candidate| c.platform.id == "nintendo_switch" && c.role.is_none() && c.probe.title_id.is_none();
+    let games: HashSet<(Option<PathBuf>, String)> = cands
+        .iter()
+        .filter(|c| plain(c))
+        .map(|c| (c.rom.parent().map(Path::to_path_buf), names::key(&c.name_src)))
+        .collect();
+    for c in cands.iter_mut().filter(|c| plain(c)) {
+        let base = without_version_words(&c.name_src);
+        let numbered = c.name_src.trim_start()[base.len()..].contains(|ch: char| ch.is_ascii_digit());
+        if numbered && !base.is_empty() && games.contains(&(c.rom.parent().map(Path::to_path_buf), names::key(base))) {
+            c.role = Some(Role::Update);
+        }
+    }
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
