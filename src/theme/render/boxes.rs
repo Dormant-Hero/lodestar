@@ -212,14 +212,14 @@ impl Renderer {
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
-        lay_out(&mut root, [size.x, size.y], &mut m);
+        lay_out_lined_up(&mut root, [size.x, size.y], &mut m);
         // Taking one picture out can leave another short of room (a row as tall as the first
         // was), so this goes on until a round takes none out.
         for _ in 0..CLOSE_UPS {
             if !close_up_stand_ins_without_room(&mut root) {
                 break;
             }
-            lay_out(&mut root, [size.x, size.y], &mut m);
+            lay_out_lined_up(&mut root, [size.x, size.y], &mut m);
         }
         #[cfg(test)]
         tests::record(&root);
@@ -520,7 +520,7 @@ fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<((usize, &'v str), usize, f32)> {
 /// share take the widest of them as arranged at their own sizes, which one more layout lines
 /// up. A part that names none is laid out once. Each call starts from the tracks' own sizes, so
 /// what has been taken out of the part since the last one no longer widens a share.
-fn lay_out(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
+fn lay_out_lined_up(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
     hold_shares(root, &HashMap::new());
     engine::layout(root, size, m);
     let mut widest: HashMap<(usize, &str), f32> = HashMap::new();
