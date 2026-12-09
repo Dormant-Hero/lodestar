@@ -1459,6 +1459,14 @@ fn only_add_ons_start_once_the_user_chooses_one() {
     g.edits.start_file = Some(b.to_string_lossy().into_owned());
     assert_eq!(unplayable_with(Some(&reg), &g), None);
     assert_eq!(argv(spec_with(&reg, &g, &e, None)).1.last().cloned().unwrap(), b.to_string_lossy());
+    // The game file found later: Play starts it, not the DLC chosen before.
+    let game = dir.join("Splatoon 3 (USA).xci");
+    write_file(&game, b"game");
+    g.emu = Some(EmuRef { rom: game.clone(), files: vec![a.clone(), b.clone()], ..e });
+    let e = g.emu.clone().unwrap();
+    assert_eq!(crate::emulation::roms::start_file(&g, &e), None);
+    assert_eq!(argv(spec_with(&reg, &g, &e, None)).1.last().cloned().unwrap(), game.to_string_lossy());
+    assert_eq!(play_file_with(&reg, &g).map(|(f, _)| f), Some(game));
 }
 
 /// The user's own m3u starts with an emulator that opens one; one that doesn't starts disc 1.

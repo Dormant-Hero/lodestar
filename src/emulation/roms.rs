@@ -198,11 +198,13 @@ pub fn file_role(e: &EmuRef, path: &Path) -> Option<FileRole> {
 }
 
 /// The file the user chose to start (Edit → Installation → "Start this file") when it is one
-/// of `e`'s files and still there.
+/// of `e`'s files and still there. A DLC or update counts only while the game has nothing
+/// else (once its game file is found, Play starts that).
 pub fn start_file(g: &Game, e: &EmuRef) -> Option<PathBuf> {
     let p = expand(g.edits.start_file.as_deref()?, g.install_dir.as_deref());
     let ours = p == e.rom || e.files.contains(&p);
-    (ours && super::registry::on_disk(&p)).then_some(p)
+    let add_on = e.dlc.contains(&p) || e.updates.contains(&p);
+    (ours && (!add_on || super::registry::only_add_ons(e)) && super::registry::on_disk(&p)).then_some(p)
 }
 
 /// `e` started from the file the user chose ([`start_file`]), else `e` as it is.
