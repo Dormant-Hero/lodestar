@@ -181,22 +181,28 @@ pub(crate) struct Worker<H: Http> {
 impl<H: Http> Worker<H> {
     pub(crate) fn process(&mut self, job: &Job, cfg: &MetadataConfig) -> R<FetchResult> {
         let mut res = FetchResult::empty(job);
-        if let Some(known) = &job.backfill {
-            // IGDB only, and only into what the game lacks (the DB merge lets new values win).
-            if let Some(m) = self.igdb(job, cfg)? {
-                res.meta.fill_from(&m);
+        let mut want = job.want;
+        // One source only, and only into what the game lacks (the DB merge lets new values win).
+        match job.only {
+            Some(OnlySource::Igdb) => {
+                if let Some(m) = self.igdb(job, cfg)? {
+                    res.meta.fill_from(&m);
+                }
+            }
+            Some(OnlySource::Wikipedia) => {
+                if let Some((text, url)) = self.wikipedia(job)? {
+                    res.meta.description = Some(text);
+                    res.meta.wikipedia = Some(url);
+                }
+            }
+            None => {}
+        }
+        if job.only.is_some() {
+            if let Some(known) = &job.known {
                 res.meta.keep_only_missing(known);
             }
             return Ok(res);
         }
-        if job.wiki.only {
-            if let Some((text, url)) = self.wikipedia(job)? {
-                res.meta.description = Some(text);
-                res.meta.wikipedia = Some(url);
-            }
-            return Ok(res);
-        }
-        let mut want = job.want;
         let steam_meta = want.meta && job.store_allowed(cfg, MetaSource::Steam);
         // The Steam app whose store page filled the metadata: its community tags are asked
         // last, so IGDB's themes come first when IGDB knows the game.

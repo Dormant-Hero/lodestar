@@ -1106,7 +1106,7 @@ impl AppState {
                 self.lookups.answered(r);
                 continue;
             }
-            if r.backfill {
+            if r.only == Some(crate::metadata::OnlySource::Igdb) {
                 self.igdb_backfill_done(r.id);
             }
             if r.wiki_backfill {

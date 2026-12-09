@@ -75,8 +75,8 @@ pub struct FetchResult {
     pub id: GameId,
     pub art: Art,
     pub meta: Metadata,
-    /// The answer of an IGDB-only background lookup (`MetadataFetcher::request_igdb_backfill`).
-    pub backfill: bool,
+    /// The answer of a one-source background lookup (`OnlySource`), which the app marks done.
+    pub only: Option<OnlySource>,
     /// Wikipedia was asked for this game (a Wikipedia-only background lookup,
     /// `request_wikipedia_backfill`, or a full lookup that reached it): it isn't asked again.
     pub wiki_backfill: bool,
@@ -96,8 +96,8 @@ impl FetchResult {
             id: job.id,
             art: Art::default(),
             meta: Metadata::default(),
-            backfill: job.backfill.is_some(),
-            wiki_backfill: job.wiki.only,
+            only: job.only,
+            wiki_backfill: job.only == Some(OnlySource::Wikipedia),
             lookup: job.lookup.as_ref().map(|l| l.token),
             candidates: vec![],
             error: None,
@@ -194,6 +194,17 @@ impl Wanted {
     }
 }
 
+/// A silent background lookup that asks one source only: for games looked up before that source
+/// was set up or switched on (`backfill::Backfill` queues each game once), it fills only what
+/// the game still lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlySource {
+    /// IGDB set up later (`MetadataFetcher::request_igdb_backfill`).
+    Igdb,
+    /// Wikipedia switched on, or "Wikipedia first" (`request_wikipedia_backfill`).
+    Wikipedia,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Job {
     pub id: GameId,
@@ -205,9 +216,11 @@ pub(crate) struct Job {
     /// The tier the game already shows: a background refresh that learns nothing new sends
     /// no result (no DB write).
     pub known_protondb: Option<String>,
-    /// An IGDB-only background lookup (IGDB set up after the game was looked up): only IGDB is
-    /// asked, and only what this (the game's metadata at queue time) lacks is sent back.
-    pub backfill: Option<Box<Metadata>>,
+    /// A one-source background lookup (see `OnlySource`).
+    pub only: Option<OnlySource>,
+    /// With `only` (IGDB): the game's metadata at queue time, so only what it lacks is sent back
+    /// (the DB merge lets new values win).
+    pub known: Option<Box<Metadata>>,
     /// IGDB platform id of a console game (emulated or a console platform): the IGDB name search
     /// only looks at games on it.
     pub igdb_platform: Option<u32>,
@@ -234,8 +247,6 @@ pub(crate) struct WikiJob {
     /// Release year and platform (tell same-named games apart).
     pub year: Option<i32>,
     pub platform: Option<String>,
-    /// A background lookup: only Wikipedia is asked.
-    pub only: bool,
 }
 
 impl WikiJob {
@@ -245,7 +256,6 @@ impl WikiJob {
             missing: g.meta.description.is_none(),
             year: g.meta.release_year,
             platform: crate::art::sources::art_platform(g).or_else(|| g.platform.clone()),
-            only: false,
         }
     }
 }
@@ -266,7 +276,8 @@ impl Job {
             want,
             protondb_max_age: protondb::MANUAL_SECS,
             known_protondb: g.meta.protondb.clone(),
-            backfill: None,
+            only: None,
+            known: None,
             igdb_platform: crate::igdb::platform_of(g),
             wiki: WikiJob::of(g),
             lookup: None,
@@ -301,7 +312,6 @@ impl Job {
             // Only the user's own year tells same-named articles apart: a year fetched before
             // may belong to the wrong game this lookup is meant to replace.
             year: g.edits.release_year.filter(|y| *y != CLEARED_YEAR),
-            only: false,
             ..j.wiki
         };
         j.lookup = Some(req);
@@ -317,7 +327,7 @@ impl Job {
             return None;
         }
         j.want = Wanted::default();
-        j.wiki.only = true;
+        j.only = Some(OnlySource::Wikipedia);
         Some(j)
     }
 
@@ -330,7 +340,8 @@ impl Job {
             return None;
         }
         j.want = Wanted { meta: w.meta, extra: w.extra, ..Wanted::default() };
-        j.backfill = Some(Box::new(g.meta.clone()));
+        j.only = Some(OnlySource::Igdb);
+        j.known = Some(Box::new(g.meta.clone()));
         Some(j)
     }
 
@@ -623,11 +634,10 @@ fn no_source_text(cfg: &MetadataConfig) -> String {
 }
 
 fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
-    if job.backfill.is_some() {
-        return igdb_wanted(job, cfg);
-    }
-    if job.wiki.only {
-        return wikipedia_wanted(job, cfg);
+    match job.only {
+        Some(OnlySource::Igdb) => return igdb_wanted(job, cfg),
+        Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
+        None => {}
     }
     let w = job.want;
     if !w.any_art() && !w.meta && !w.protondb {
@@ -636,9 +646,14 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
     // Steam's store page is only asked while Steam is on in the metadata source list.
     let steam_meta = w.meta && job.store_allowed(cfg, MetaSource::Steam);
     let steam = job.steam_appid.is_some() && cfg.steam_store && (w.any_art() || w.protondb || steam_meta);
-    let steam_title = job.steam_appid.is_none() && steam_meta && title_search(job, cfg);
     let sgdb = sgdb_key(cfg).is_some() && (w.cover || w.hero || w.logo);
-    steam || steam_title || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+    steam || title_wanted(job, cfg) || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+}
+
+/// Steam may be searched for this game's exact title: it misses metadata, Steam doesn't know
+/// it by id, Steam's store page is allowed for it, and a title search applies (`title_search`).
+fn title_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
+    job.want.meta && job.steam_appid.is_none() && job.store_allowed(cfg, MetaSource::Steam) && title_search(job, cfg)
 }
 
 /// May the stores be searched for this game's exact title (a game they don't know by id)?

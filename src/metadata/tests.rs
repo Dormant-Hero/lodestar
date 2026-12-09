@@ -88,7 +88,8 @@ fn igdb_fills_metadata_of_a_non_steam_game() {
         want: Wanted { meta: true, extra: true, ..Default::default() },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
@@ -190,7 +191,7 @@ fn igdb_backfill_asks_only_igdb_and_only_fills_gaps() {
     cfg.steam_store = true;
     assert!(eligible(&job, &cfg));
     let r = w.process(&job, &cfg).unwrap();
-    assert!(r.backfill);
+    assert_eq!(r.only, Some(OnlySource::Igdb));
     // The Steam store isn't asked again; what the game has is left out of the answer.
     assert!(w.http.calls.iter().all(|(u, _)| !u.contains("steampowered")), "{:?}", w.http.calls);
     assert_eq!((r.meta.description.as_ref(), r.meta.developer.as_ref()), (None, None));
@@ -216,7 +217,8 @@ fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
         want: Wanted { meta: true, ..Default::default() },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
@@ -261,7 +263,8 @@ fn steam_job(appid: u32) -> Job {
         want: Wanted { cover: true, hero: true, logo: true, banner: true, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
@@ -712,7 +715,8 @@ fn sgdb_job() -> Job {
         want: Wanted { cover: true, hero: true, logo: true, banner: true, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
@@ -1091,7 +1095,8 @@ fn metadata_addons_fill_gaps() {
         want: Wanted { cover: true, hero: true, logo: false, banner: false, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
@@ -1233,11 +1238,11 @@ fn wikipedia_backfill_asks_only_wikipedia_and_errors_retry() {
     let tmp = tempfile::tempdir().unwrap();
     let g = doom_game(Some(1993));
     let job = Job::wikipedia_backfill(&g, false).unwrap();
-    assert!(job.wiki.only && !job.want.meta);
+    assert!(job.only == Some(OnlySource::Wikipedia) && !job.want.meta);
     let url = wikipedia::search_url("DOOM");
     let mut w = worker(FakeHttp::default().ok(&url, fixture!("wikipedia_search_doom.json")), tmp.path());
     let r = w.process(&job, &wiki_cfg(true, false)).unwrap();
-    assert!(r.wiki_backfill && !r.backfill);
+    assert!(r.wiki_backfill && r.only == Some(OnlySource::Wikipedia));
     assert!(r.meta.wikipedia.is_some());
     assert_eq!(w.http.calls.len(), 1);
     // Off: nothing queued; a network error / 5xx → try again another time; 4xx → no match.
