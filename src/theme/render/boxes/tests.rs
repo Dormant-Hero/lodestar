@@ -915,6 +915,7 @@ fn what_doesnt_show_takes_no_space_but_a_faded_out_element_does() {
             kid("unless", "type = \"rect\"\nvisible_if = \"{game.favorite}\""),
             kid("hidden", "type = \"rect\"\nhidden_if = \"{game.name}\""),
             kid("empty", "type = \"text\"\ntext = \"{game.developer}\""),
+            kid("no-date", "type = \"datetime\"\nvalue = \"{game.lastplayedlabel}\""),
             kid("no-art", "type = \"image\"\npath = \"{art.logo}\""),
             kid("faded", "type = \"rect\"\nopacity = 0"),
             kid("reserved", "type = \"text\"\ntext = \"{game.developer}\"\nwidth = 50\nhalign = \"left\""),
@@ -924,7 +925,7 @@ fn what_doesnt_show_takes_no_space_but_a_faded_out_element_does() {
     );
     let mut h = Harness::new(&src);
     let out = h.draw(vec2(300.0, 400.0));
-    for gone in ["off", "unless", "hidden", "empty", "no-art"] {
+    for gone in ["off", "unless", "hidden", "empty", "no-date", "no-art"] {
         assert!(collapsed(gone), "{gone}");
     }
     assert_eq!(rect_of("faded").min.y, 24.0, "right after the first: nothing between took space or a gap");
