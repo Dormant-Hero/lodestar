@@ -1482,6 +1482,7 @@ fn switch_play_starts_the_game_never_its_dlc_or_update() {
         &report.join("Updates/Super Smash Bros Ultimate [01006A800016E800][v1966080].nsp"),
         nsp("01006A800016E800"),
     );
+    write_file(&report.join("more/ssbu-aerith.nsp"), nsp("01006A800016F045"));
     write_file(&report.join("Super Smash Bros. Ultimate.xci"), &xci_head);
     assert_eq!(first_game_in(&report, "nintendo_switch").unwrap().rom, report.join("Super Smash Bros. Ultimate.xci"));
 }

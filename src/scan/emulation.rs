@@ -79,8 +79,9 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
 }
 
 /// The first game a scan finds in `path` as a folder of `platform`'s games, updates and DLC left
-/// out (a game with its update merged in is a game): what is launched, its serial and category,
-/// for `--emulation-report`'s example. Hashes no ROM. A PS Vita archive's title id and category
+/// out (a game with its update merged in is a game; a Switch or 3DS file's header title id says
+/// what it is): what is launched, its serial and category, for `--emulation-report`'s example.
+/// Hashes no ROM. A PS Vita archive's title id and category
 /// decide how Vita3K starts it, so its param.sfo is read, one archive after another only until a
 /// game is found: an archive Vita3K takes for an update ("gp") is the example only when the
 /// folder has nothing else, and only when the scan lists it (its name doesn't say it is an
@@ -95,6 +96,8 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
     let addon = |c: &Candidate| {
         c.role.is_some()
             || c.rom.file_name().is_some_and(|n| names::addon_by_name(c.platform.id, &n.to_string_lossy()).is_some())
+            || (matches!(c.platform.id, "nintendo_switch" | "nintendo_3ds")
+                && c.probe_file.as_ref().is_some_and(|f| identify::probe_file(&f.path, f.size).role.is_some()))
     };
     for c in w.out.into_iter().filter(|c| !addon(c) || merged_game(c)) {
         let archive = c.platform.id == "sony_vita" && !c.folder_game;
