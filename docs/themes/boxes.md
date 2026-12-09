@@ -101,7 +101,8 @@ item when it has something in it and none when it is empty, so such a box shows 
 A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted.
 
 `order` names the ids of a box's children to lay out first, in that order; the others follow as the file has
-them. The children are still drawn in file order (and by `z`), whatever order they are laid out in.
+them. A value that is plain text names one id, whole: that child goes first, and `"b, a"` names a child whose
+id is `b, a`. The children are still drawn in file order (and by `z`), whatever order they are laid out in.
 
 ## Looks, clip and scroll
 
