@@ -1544,17 +1544,28 @@ fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
 /// Files only named like add-ons, without their game: one entry per title, which Play doesn't
 /// start by itself. A DLC its title id gives away isn't listed at all.
 #[test]
-fn add_ons_only_named_so_without_their_game_are_one_entry_play_does_not_start() {
+fn add_ons_without_their_game_are_one_entry_per_title_play_does_not_start() {
     let tmp = tempfile::tempdir().unwrap();
     let sw = tmp.path().join("switch");
     write_file(&sw.join("Famicom Detective Club [Patch].nsp"), [1u8; 0x200]);
+    // Known by their title ids: two DLC of one game, an update of another.
     write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023001].nsp"), nsp("0100152000023001"));
+    write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023002].nsp"), nsp("0100152000023002"));
+    write_file(&sw.join("Metroid Prime Remastered [010012101468C800][v65536].nsp"), nsp("010012101468C800"));
     for dlc in ["Expansion Pass", "Side Order", "Costume Pack 1", "Costume Pack 2", "Music Pack"] {
         write_file(&sw.join(format!("Splatoon 3 DLC/Splatoon 3 [DLC {dlc}].nsp")), [2u8; 0x200]);
     }
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&sw)).unwrap();
-    assert_eq!(summary(&games), [("Famicom Detective Club".to_string(), 0), ("Splatoon 3".to_string(), 4)]);
+    assert_eq!(
+        summary(&games),
+        [
+            ("Famicom Detective Club".to_string(), 0),
+            ("Mario Kart 8 Deluxe".to_string(), 1),
+            ("Metroid Prime Remastered".to_string(), 0),
+            ("Splatoon 3".to_string(), 4)
+        ]
+    );
     for g in &games {
         let e = g.emu.as_ref().unwrap();
         assert_eq!(e.dlc.len() + e.updates.len(), 1 + e.files.len());

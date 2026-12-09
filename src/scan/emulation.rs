@@ -278,12 +278,12 @@ fn scan_roots(
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
-/// hidden and listed with their game. Those known only by their names whose game isn't there
-/// are listed as one entry per title, so they don't go missing if a name is wrong; Play doesn't
-/// start them until the user chooses a file.
+/// hidden and listed with their game. Those known by a title id or by their name whose game
+/// isn't there are listed as one entry per title, so they don't go missing (or a name that is
+/// wrong hides a game); Play doesn't start them until the user chooses a file.
 fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     let (addons, mut games): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.role.is_some());
-    let mut named_only = vec![];
+    let mut without_game: Vec<Candidate> = vec![];
     for a in addons {
         let id = a.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
         let base = games.iter_mut().find(|g| {
@@ -318,13 +318,18 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 g.probe.role = None;
                 games.push(g);
             }
-            // Only its name says it is an add-on: listed with the others of its title.
-            None if a.probe.role.is_none() => {
-                log::info!("emulation: {} is named like an update / DLC, but has no game", a.rom.display());
+            // Known only by its name or by its title id: listed with the others of its title
+            // (by title id when both have one).
+            None if a.probe.role.is_none() || base_title(&a).is_some() => {
+                log::info!("emulation: {} is an update / DLC without its game", a.rom.display());
                 let same = |g: &&mut Candidate| {
-                    g.platform.id == a.platform.id && names::key(&g.name_src) == names::key(&a.name_src)
+                    g.platform.id == a.platform.id
+                        && match (base_title(g), base_title(&a)) {
+                            (Some(x), Some(y)) => x == y,
+                            _ => names::key(&g.name_src) == names::key(&a.name_src),
+                        }
                 };
-                match named_only.iter_mut().find(|g| same(g)) {
+                match without_game.iter_mut().find(|g| same(g)) {
                     Some(g) => add_on_to(g, a),
                     None => {
                         let role = a.role.unwrap_or(Role::Dlc);
@@ -332,15 +337,22 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                         let own: Vec<_> = std::iter::once(&g.rom).chain(&g.files).map(|f| (f.clone(), role)).collect();
                         g.addons.extend(own);
                         g.role = None;
-                        named_only.push(g);
+                        without_game.push(g);
                     }
                 }
             }
-            None => log::info!("emulation: {} is an update / DLC without its game", a.rom.display()),
+            None => log::info!("emulation: {} is an update without its game (left out)", a.rom.display()),
         }
     }
-    games.extend(named_only);
+    games.extend(without_game);
     games
+}
+
+/// The title an add-on belongs to by its title id: a Switch title's base program id, else the
+/// title id's low half (Wii U, 3DS).
+fn base_title(c: &Candidate) -> Option<u64> {
+    let id = u64::from_str_radix(c.probe.title_id.as_deref()?, 16).ok()?;
+    Some(if c.platform.id == "nintendo_switch" { names::switch_base(id) } else { id & 0xFFFF_FFFF })
 }
 
 /// Add-on `a` goes with game `g`; the library entry an older scan made for `a` hands over.
