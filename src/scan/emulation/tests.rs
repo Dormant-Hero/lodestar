@@ -1753,10 +1753,18 @@ fn cue_sheets_find_their_files_leniently() {
         &psx.join(format!("{rr}.cue")),
         cue_text(&[&format!("{rr} (Track 1).bin"), &format!("{rr} (Track 2).bin")]),
     );
+    // A tab after FILE, and an unquoted name.
+    let ape = "Ape Escape (USA)";
+    write_file(&psx.join(format!("{ape} (Track 1).bin")), ps1_disc("SCUS_944.23", ape));
+    write_file(&psx.join(format!("{ape} (Track 2).bin")), "audio");
+    write_file(
+        &psx.join(format!("{ape}.cue")),
+        format!("FILE\t\"{ape} (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE\t{ape} (Track 2).bin\tBINARY\n"),
+    );
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&psx)).unwrap();
     let names = summary(&games);
-    assert_eq!(games.len(), 5, "{names:?}");
+    assert_eq!(games.len(), 6, "{names:?}");
     let ridge = games.iter().filter_map(|g| g.emu.as_ref()).find(|e| e.rom == psx.join(format!("{rr}.cue"))).unwrap();
     assert_eq!(ridge.files.len(), 2, "{names:?}");
     // Grouped, but the cue's names aren't the files' own: Play says so or starts a corrected copy.
@@ -1775,6 +1783,7 @@ fn cue_sheets_find_their_files_leniently() {
     assert_eq!(n("Parasite Eve"), 3, "{names:?}");
     assert_eq!(n("Vagrant Story"), 1, "{names:?}");
     assert_eq!(n("Chrono Cross"), 5, "{names:?}");
+    assert_eq!(n("Ape Escape"), 2, "{names:?}");
 }
 
 #[test]

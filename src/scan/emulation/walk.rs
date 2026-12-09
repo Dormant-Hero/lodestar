@@ -782,6 +782,12 @@ pub fn sheet_files(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
     seen.into_inner()
 }
 
+/// What follows `FILE` on a cue sheet's line (after a space or a tab, as emulators read it).
+pub fn cue_file_line(line: &str) -> Option<&str> {
+    let rest = line.get(4..).filter(|_| line[..4].eq_ignore_ascii_case("FILE"))?;
+    rest.starts_with(char::is_whitespace).then(|| rest.trim_start())
+}
+
 /// Files a playlist / cue sheet lists (see [`Refs`]).
 fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&Named) -> Option<PathBuf>) -> Refs {
     let Ok(text) = crate::scan::util::read_text(path) else { return Refs::default() };
@@ -816,12 +822,11 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&Named) -> Option<PathBuf
             let mut files = 0;
             for l in text.lines().map(str::trim) {
                 let upper = l.to_ascii_uppercase();
-                if let Some(rest) = upper.strip_prefix("FILE ") {
-                    let raw = &l[l.len() - rest.len()..];
+                if let Some(raw) = cue_file_line(l) {
                     let name = if let Some(q) = raw.strip_prefix('"') {
                         q.split('"').next().unwrap_or("")
                     } else {
-                        raw.rsplit_once(' ').map(|(n, _)| n).unwrap_or(raw)
+                        raw.rsplit_once(char::is_whitespace).map(|(n, _)| n.trim_end()).unwrap_or(raw)
                     };
                     current = look(name, files == 0).map(|p| {
                         found.push((p, false));

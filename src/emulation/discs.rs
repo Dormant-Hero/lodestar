@@ -194,7 +194,7 @@ pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
     let mut out = String::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
         let t = line.trim();
-        match t.get(..5).filter(|w| w.eq_ignore_ascii_case("FILE ")).and_then(|_| files.next()) {
+        match crate::scan::emulation::walk::cue_file_line(t).and_then(|_| files.next()) {
             Some(Some(file)) => {
                 let kind = t.rsplit_once(char::is_whitespace).map(|(_, k)| k).filter(|k| !k.contains('"'));
                 out.push_str(&format!("FILE \"{}\" {}\n", file.display(), kind.unwrap_or("BINARY")));

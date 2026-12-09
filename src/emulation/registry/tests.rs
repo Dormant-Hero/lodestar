@@ -1634,7 +1634,7 @@ fn a_cue_listing_its_files_by_other_names_starts_corrected_or_says_which() {
     for b in &bins {
         write_file(b, b"bin");
     }
-    write_file(&cue, format!("FILE \"{rr} (Track 1).bin\" BINARY\nFILE \"{rr} (Track 2).bin\" BINARY\n"));
+    write_file(&cue, format!("FILE \"{rr} (Track 1).bin\" BINARY\nFILE\t\"{rr} (Track 2).bin\"\tBINARY\n"));
     let e =
         EmuRef { platform: "sony_playstation".into(), rom: cue.clone(), files: bins.to_vec(), ..Default::default() };
     assert_eq!(renamed_tracks(&cue).len(), 2);
