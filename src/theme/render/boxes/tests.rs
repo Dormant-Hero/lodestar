@@ -1093,6 +1093,25 @@ fn a_stand_in_with_no_room_to_show_in_takes_no_space() {
     h.draw(vec2(300.0, 400.0));
     assert_eq!(rect_of("fallback"), r(0.0, 10.0, 300.0, 390.0));
 
+    // In a canvas its `size` is its room, and the whole part is when it sits in the part itself.
+    let mut h = Harness::new(&format!(
+        "{PAGE}type = \"box\"\nlayout = \"canvas\"\n{}{}",
+        art("thin", "fallback_text = \"{game.name}\"\nsize = [5, 30]"),
+        art("fallback", "fallback_text = \"{game.name}\"\npos = [0, 40]\nsize = [50, 30]")
+    ));
+    h.settle_fonts();
+    h.draw(vec2(300.0, 400.0));
+    assert!(collapsed("thin"));
+    assert_eq!(rect_of("fallback"), r(0.0, 40.0, 50.0, 30.0));
+    let own = "[[desktop.views.page.elements]]\nid = \"own\"\ntype = \"image\"\npath = \"{art.logo}\"\n\
+               fallback_text = \"{game.name}\"\n";
+    let mut h = Harness::new(own);
+    h.settle_fonts();
+    h.draw(vec2(300.0, 400.0));
+    assert_eq!(rect_of("own"), r(0.0, 0.0, 300.0, 400.0));
+    h.draw(vec2(300.0, 5.0));
+    assert!(collapsed("own"));
+
     // A stack that runs across gives it no width, whatever its height.
     let mut h = Harness::new(&format!(
         "{PAGE}type = \"box\"\nlayout = \"stack\"\ndirection = \"horizontal\"\n{}",
@@ -1111,6 +1130,136 @@ fn a_stand_in_with_no_room_to_show_in_takes_no_space() {
     let without = lay_out_page(&mut h, false);
     assert!(collapsed("both"));
     assert_ne!(with_game, without, "the room it needs is part of the key");
+}
+
+/// An element of `kind`, `depth` boxes down in the page.
+fn at(depth: usize, kind: &str, id: &str, keys: &str) -> String {
+    format!("[[desktop.views.page.elements{}]]\ntype = \"{kind}\"\nid = \"{id}\"\n{keys}\n", ".children".repeat(depth))
+}
+
+/// A picture with no file and a fallback text, `depth` boxes down in the page.
+fn stand_in(depth: usize, id: &str, keys: &str) -> String {
+    at(depth, "image", id, &format!("path = \"{{art.logo}}\"\nfallback_text = \"{{game.name}}\"\n{keys}"))
+}
+
+/// A page of `kids` and a text in a down stack.
+fn down(kids: &str) -> Harness {
+    let text = at(1, "text", "counted", "text = \"Counted\"");
+    let mut h = Harness::new(&format!("{PAGE}type = \"box\"\nvalign = \"top\"\n{kids}{text}"));
+    h.settle_fonts();
+    h
+}
+
+/// Draws the page at 300 x 400: the frame, and how many times it was laid out to draw it (the
+/// text of `down` is measured once each time).
+fn draw_counted(h: &mut Harness) -> (egui::FullOutput, usize) {
+    take_measured();
+    let out = h.draw(vec2(300.0, 400.0));
+    (out, take_measured().len())
+}
+
+#[test]
+fn stand_ins_close_up_until_each_one_left_has_room() {
+    // `tall` has no width in a row, so it closes up; the row was as tall as it, and `wide`,
+    // stretched to that height, is then left with the 5 of `c`.
+    let tall = |depth| stand_in(depth, "tall", "height = 20");
+    let wide = stand_in(2, "wide", "width = 100");
+    let c = at(2, "rect", "c", "width = 10\nheight = 5");
+    let across = "direction = \"horizontal\"";
+    let rows = [
+        ("a row", [at(1, "box", "row", across), tall(2), wide.clone(), c.clone()].concat(), 3),
+        (
+            "a wrap",
+            [at(1, "box", "row", &format!("layout = \"wrap\"\n{across}")), tall(2), wide.clone(), c.clone()].concat(),
+            2,
+        ),
+        (
+            "a picture in a box of its own",
+            [at(1, "box", "row", across), at(2, "box", "own", ""), tall(3), wide.clone(), c.clone()].concat(),
+            3,
+        ),
+        (
+            "a hidden neighbour",
+            [at(1, "box", "row", across), at(2, "rect", "tall", "height = 20\nvisible = false"), wide, c].concat(),
+            2,
+        ),
+    ];
+    for (what, row, layouts) in rows {
+        let mut h = down(&[row, at(1, "rect", "below", "height = 10")].concat());
+        let (out, counted) = draw_counted(&mut h);
+        assert!(collapsed("tall") && collapsed("wide"), "{what}");
+        assert_eq!(rect_of("c").min.x, 0.0, "{what}: no hole where they were");
+        assert_eq!(rect_of("below").min.y, 5.0, "{what}: the row is as tall as what is left in it");
+        assert_eq!(texts_drawn(&out), ["Counted"], "{what}");
+        assert_eq!(counted, layouts, "{what}: laid out once more for each round that took a picture out");
+        assert_eq!(draw_counted(&mut h).1, 0, "{what}: a still frame lays nothing out");
+    }
+
+    // The same in a scroll box, and in every copy of a repeated row.
+    let row = |keys: &str| [at(2, "box", "row", keys), stand_in(3, "tall", "height = 20")].concat();
+    let rest = [stand_in(3, "wide", "width = 100"), at(3, "rect", "c", "width = 10\nheight = 5")].concat();
+    draw_counted(&mut down(&[at(1, "scroll", "scroll", ""), row(across), rest.clone()].concat()));
+    assert!(collapsed("tall") && collapsed("wide"));
+    assert_eq!(rect_of("scroll").height(), 5.0);
+    force_copies(3);
+    let repeated = row(&format!("{across}\nrepeat = \"{{game.name}}\""));
+    draw_counted(&mut down(&[at(1, "box", "outer", ""), repeated, rest].concat()));
+    assert_eq!((count_of("tall"), count_of("wide")), (0, 0));
+    assert_eq!(all_of("c").iter().map(|r| r.x).collect::<Vec<_>>(), [0.0, 10.0, 20.0]);
+}
+
+/// A grid of `n` pictures that each get their room from the one before: the odd ones have a
+/// height and the column of the one before, the even ones a width and the row of the one
+/// before, and the first has no width at all.
+fn chained(n: usize) -> String {
+    let auto = |tracks: usize| vec!["\"auto\""; tracks].join(", ");
+    let keys = format!("layout = \"grid\"\nrow_sizes = [{}]\ncolumn_sizes = [{}]", auto(n / 2 + 1), auto(n / 2 + 2));
+    let link = |i: usize| {
+        let (side, column) = if i.is_multiple_of(2) { ("height", i / 2) } else { ("width", i / 2 + 1) };
+        stand_in(2, &format!("p{}", i + 1), &format!("{side} = 20\ncell = [{}, {column}]", i / 2))
+    };
+    [at(1, "box", "grid", &keys), (0..n).map(link).collect()].concat()
+}
+
+#[test]
+fn a_chain_of_stand_ins_closes_up_a_round_each_and_at_most_eight() {
+    let (out, counted) = draw_counted(&mut down(&chained(3)));
+    assert!((1..=3).all(|i| collapsed(&format!("p{i}"))));
+    assert_eq!(rect_of("grid").height(), 0.0);
+    assert_eq!((texts_drawn(&out), counted), (vec!["Counted".to_string()], 4));
+
+    let mut h = down(&chained(CLOSE_UPS + 4));
+    let (out, counted) = draw_counted(&mut h);
+    assert_eq!(counted, 1 + CLOSE_UPS, "a longer chain is left as it is after eight rounds");
+    assert!((1..=CLOSE_UPS).all(|i| collapsed(&format!("p{i}"))));
+    assert_eq!(
+        arranged(&format!("p{}", CLOSE_UPS + 1)),
+        engine::Rect::new(0.0, 0.0, 0.0, 20.0),
+        "still in, and still short"
+    );
+    assert_eq!(texts_drawn(&out).len(), 4, "the three after it have their room and show");
+    assert_eq!(draw_counted(&mut h).1, 0);
+}
+
+#[test]
+fn a_stand_in_taken_out_stays_out_though_the_others_going_leaves_it_room() {
+    // The top row is 395 tall while `tall` is in it, which leaves `rest` 5; `tall` has no width.
+    // Both are short of room in the same round and both go.
+    let mut h = Harness::new(
+        &[
+            format!("{PAGE}type = \"box\"\nlayout = \"dock\"\n"),
+            at(1, "box", "row", "direction = \"horizontal\"\ndock = \"top\""),
+            stand_in(2, "tall", "height = 395"),
+            at(2, "rect", "c", "width = 10\nheight = 5"),
+            stand_in(1, "rest", "dock = \"fill\""),
+        ]
+        .concat(),
+    );
+    h.settle_fonts();
+    let out = h.draw(vec2(300.0, 400.0));
+    assert!(collapsed("tall") && collapsed("rest"));
+    assert_eq!(rect_of("row"), r(0.0, 0.0, 300.0, 5.0));
+    assert!(texts_drawn(&out).is_empty());
 }
 
 /// The texts a frame drew.

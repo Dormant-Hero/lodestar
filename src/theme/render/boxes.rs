@@ -62,6 +62,10 @@ const PIECES: usize = 10_000;
 const COPIES: usize = 500;
 /// A part lays out at most this many elements, repeated copies counted.
 const NODES: usize = 5_000;
+/// How often a part takes out the pictures left without room and is laid out again
+/// (`close_up_stand_ins_without_room`): more than a theme needs unless it chains them on
+/// purpose, and few enough that such a chain stays cheap.
+const CLOSE_UPS: usize = 8;
 /// The longest length or largest share a part lays out (points): far past any screen, and
 /// small enough that adding up thousands of them stays finite.
 const LONGEST: f32 = 1e6;
@@ -210,7 +214,12 @@ impl Renderer {
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
         engine::layout(&mut root, [size.x, size.y], &mut m);
         line_up_shares(&mut root, [size.x, size.y], &mut m);
-        if close_up_stand_ins_without_room(&mut root) {
+        // Taking one picture out can leave another short of room (a row as tall as the first
+        // was), so this goes on until a round takes none out.
+        for _ in 0..CLOSE_UPS {
+            if !close_up_stand_ins_without_room(&mut root) {
+                break;
+            }
             engine::layout(&mut root, [size.x, size.y], &mut m);
         }
         #[cfg(test)]
@@ -541,7 +550,7 @@ fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
 
 /// Takes out each picture kept for its stand-in that was laid out with too little room to draw
 /// it (one with no size of its own in a stack, say), so it shows nothing and takes no space.
-/// Whether it took any out.
+/// Whether it took any out: the part then has to be laid out again, and checked again.
 fn close_up_stand_ins_without_room(n: &mut BoxNode) -> bool {
     if n.vis == Vis::Collapsed {
         return false;

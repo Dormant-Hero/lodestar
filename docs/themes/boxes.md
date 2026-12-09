@@ -77,7 +77,9 @@ space anyway, give the element a fixed `width` and `height`: it then shows nothi
 A picture with no file has no size of its own, so its stand-in shows only where the picture is given room: a
 `height` in a stack that runs down the page, a `width` in one that runs across, a grid cell whose row and column
 aren't `"auto"`, or the rest of a dock. A placeholder needs 2 points each way and a fallback text 8; with less,
-the picture takes no space either.
+the picture takes no space either. Where its going leaves another such picture short of room (one stretched to
+the height of a row that only the first held open, say), that one goes too, and so on, up to 8 times over. A
+picture taken out stays out, even where the others' going would have left it room.
 
 `opacity` never takes an element out. An element faded to 0 keeps its space, so fading one in or out never moves
 the others.
