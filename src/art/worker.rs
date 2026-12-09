@@ -5,6 +5,7 @@
 use super::net::*;
 use super::sources::*;
 use super::*;
+use crate::config::SourceList;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,7 +263,7 @@ impl Engine {
         let cfg = self.cfg.lock().clone();
         let mut on = vec![];
         let mut off = vec![];
-        for (k, enabled) in ordered_sources_for(&cfg, list) {
+        for (k, enabled) in list.ordered(&cfg) {
             let reason = if !enabled {
                 Some("Switched off in Settings → Metadata".to_string())
             } else if !k.configured(&cfg) {

@@ -256,17 +256,6 @@ pub fn art_list(g: &crate::model::Game) -> ArtList {
     }
 }
 
-/// Every source of the PC list in the user's priority order, with whether it is switched on.
-#[cfg(test)]
-pub fn ordered_sources(cfg: &MetadataConfig) -> Vec<(SourceKind, bool)> {
-    ordered_sources_for(cfg, ArtList::Pc)
-}
-
-/// Every source of `list` in the user's priority order, with whether it is switched on.
-pub fn ordered_sources_for(cfg: &MetadataConfig, list: ArtList) -> Vec<(SourceKind, bool)> {
-    list.ordered(cfg)
-}
-
 /// A real Steam store appid (non-Steam shortcuts have the top bit set).
 pub fn store_appid(appid: u32) -> Option<u32> {
     (appid != 0 && appid & 0x8000_0000 == 0).then_some(appid)

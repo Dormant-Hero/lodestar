@@ -1227,7 +1227,7 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         assert_eq!(m.sources_off, ["Lutris"]);
         assert_eq!(m.emu_source_order, ["libretro", "GameTDB", "SteamGridDB"]);
         assert_eq!(m.emu_sources_off.as_deref(), Some(&["Steam".to_string()][..]));
-        let rows = crate::art::sources::ordered_sources_for(m, crate::art::ArtList::Emulated);
+        let rows = SourceList::ordered(crate::art::ArtList::Emulated, m);
         let names: Vec<&str> = rows.iter().map(|(k, _)| k.name()).collect();
         assert_eq!(&names[..4], ["libretro", "GameTDB", "SteamGridDB", "IGDB"], "no gap where it was");
         assert_eq!(rows.len(), crate::art::SourceKind::ALL.len());

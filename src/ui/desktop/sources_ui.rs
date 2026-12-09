@@ -231,6 +231,10 @@ fn ordered_rows<K: Named>(
                         }
                     }
                 });
+                // One source: nothing to order yet.
+                if n < 2 {
+                    return;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add_enabled(i + 1 < n, egui::Button::new("↓").small().min_size(vec2(24.0, 22.0)))
@@ -407,14 +411,12 @@ pub(super) fn keyed_sources(ui: &mut Ui, st: &mut AppState, show: &mut bool, pal
 mod tests {
     use super::*;
 
-    use crate::art::sources::{ordered_sources, ordered_sources_for};
-
     #[test]
     fn reorder_and_switch_off() {
         let mut c = MetadataConfig::default();
         let pc = ArtList::Pc;
         let names = |c: &MetadataConfig| -> Vec<&'static str> {
-            ordered_sources(c).into_iter().map(|(k, _)| k.name()).collect()
+            ArtList::Pc.ordered(c).into_iter().map(|(k, _)| k.name()).collect()
         };
         let default = names(&c);
         assert_eq!(default[0], "Steam");
@@ -427,7 +429,7 @@ mod tests {
         pc.set_enabled(&mut c, SourceKind::Lutris, false);
         pc.set_enabled(&mut c, SourceKind::Lutris, false);
         assert_eq!(c.sources_off, vec!["Lutris".to_string()]);
-        assert!(ordered_sources(&c).contains(&(SourceKind::Lutris, false)));
+        assert!(ArtList::Pc.ordered(&c).contains(&(SourceKind::Lutris, false)));
         pc.set_enabled(&mut c, SourceKind::Lutris, true);
         assert!(c.sources_off.is_empty());
         // The emulated games' list is untouched by all that.
@@ -438,7 +440,7 @@ mod tests {
     fn emulated_list_has_its_own_order_and_switches() {
         let mut c = MetadataConfig::default();
         let emu = ArtList::Emulated;
-        let rows = ordered_sources_for(&c, emu);
+        let rows = emu.ordered(&c);
         let names: Vec<&str> = rows.iter().map(|(k, _)| k.name()).collect();
         assert_eq!(
             names,
@@ -451,7 +453,7 @@ mod tests {
         let off = c.emu_sources_off.clone().unwrap();
         assert_eq!(off, ["GOG", "PCGamingWiki", "Lutris"]);
         emu.move_source(&mut c, SourceKind::Igdb, true);
-        let names: Vec<&str> = ordered_sources_for(&c, emu).iter().map(|(k, _)| k.name()).collect();
+        let names: Vec<&str> = emu.ordered(&c).iter().map(|(k, _)| k.name()).collect();
         assert_eq!(&names[..4], ["libretro", "GameTDB", "IGDB", "SteamGridDB"]);
         // PC list unchanged.
         assert!(c.source_order.is_empty() && c.sources_off.is_empty());
@@ -465,7 +467,7 @@ mod tests {
         );
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(lenient.metadata.emu_sources_off.is_none());
-        assert_eq!(ordered_sources_for(&lenient.metadata, emu)[0].0, SourceKind::Igdb);
+        assert_eq!(emu.ordered(&lenient.metadata)[0].0, SourceKind::Igdb);
         assert_eq!(lenient.metadata.sources_off, ["Lutris"]);
     }
 }

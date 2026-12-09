@@ -2,26 +2,22 @@
 
 ## Unreleased
 
-### Metadata
+### Metadata (based on patches by MagicOtto, made with Claude)
 - **Settings → Metadata → Metadata sources** lists where a game's description, genres, companies and release date
-  come from, in the order they are asked, with a switch each. It holds Steam for now; more stores follow. Based
-  on patches by MagicOtto, made with Claude.
+  come from, in the order they are asked, with a switch each. It holds Steam for now; more stores follow.
 - **Also match non-Steam games by exact title** (Settings → Metadata, off by default): PC games from other
   stores, launchers and folders that lack details (a description, developer, genres or year) are looked up on
   the Steam store under their exact title too. Only one exact match counts, and a year in the name ("Doom
   (1993)") or one the game already has must agree. Switching it on also goes through the games you already
-  have, once. While it is off, nothing is sent for games you didn't ask about. Based on patches by MagicOtto,
-  made with Claude.
+  have, once. While it is off, nothing is sent for games you didn't ask about.
 - **Metadata from**, in Edit Game Details → General: pick the store one game's details come from, or leave it
   Automatic. Save asks the picked store for what the game still lacks; Download metadata… replaces what it has.
-  Based on patches by MagicOtto, made with Claude.
 - Steam games get their play modes as Features (Single player, Co-operative, Split screen …) and, when IGDB
-  gives no themes, the community's top tags as Themes. Your own Tags are never changed. Based on patches by
-  MagicOtto, made with Claude.
+  gives no themes, the community's top tags as Themes. Your own Tags are never changed.
 
 ### Fixes
 - The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
-  installed. Based on a patch by MagicOtto, made with Claude.
+  installed (based on a patch by MagicOtto, made with Claude).
 
 ## 0.18.8 — 8 December 2026
 
