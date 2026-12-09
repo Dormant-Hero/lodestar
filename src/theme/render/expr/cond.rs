@@ -150,11 +150,15 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
 fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>, usize)> {
     let mut rest = term.trim();
     let mut marks = 0;
-    while let Some(after) = rest.strip_prefix('!') {
+    while let Some(after) = rest.strip_prefix('!').filter(|a| !a.starts_with('=')) {
         rest = after.trim_start();
         marks += 1;
     }
     let (node, _, op_at) = simple(rest, in_group);
+    // `! != x` and `!!` leave nothing for the marks to turn around: the `!` is the value.
+    if rest.is_empty() || op_at.as_ref().is_some_and(|at| rest[..at.start].trim().is_empty()) {
+        return None;
+    }
     if rest.starts_with('(') || matches!(node, Node::Bare { .. }) {
         // A single `!` turns a value or a group around; a fix that can't be read helps no one.
         if marks == 1 || (rest.starts_with('(') && Parser::new(rest, None).any(false).is_err()) {

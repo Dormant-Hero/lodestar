@@ -1396,6 +1396,14 @@ mod condition_tests {
     }
 
     #[test]
+    fn marks_with_nothing_to_turn_around_say_nothing() {
+        // The `!` of `!=` is the operator's, and a lone `!` is the value compared.
+        for cond in ["! != x", "!!=Portal", "!!== x", "!! == x", "!!", "! !"] {
+            assert_eq!(lines("visible_if", cond), [], "{cond}");
+        }
+    }
+
+    #[test]
     fn conditions_that_read_well_say_nothing() {
         for cond in [
             "{game.name} == Baldur's Gate",
