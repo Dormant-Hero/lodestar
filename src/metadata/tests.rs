@@ -150,6 +150,9 @@ fn igdb_fills_gaps_steam_left_by_appid() {
     assert_ne!(r.meta.developer.as_deref(), Some("Maddy Makes Games"));
     assert_eq!(r.meta.series.as_deref(), Some("Celeste"));
     assert_eq!(r.meta.critic_score, Some(92));
+    // IGDB's themes come first: Steam's community tags aren't even asked for then.
+    assert_eq!(r.meta.themes, ["Action"]);
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "{:?}", w.http.calls);
     crate::igdb::forget_token(id, secret);
 }
 
@@ -545,6 +548,43 @@ fn a_store_picked_for_the_game_is_asked_even_with_the_switch_off() {
     let back: UserEdits = serde_json::from_str(&json).unwrap();
     assert_eq!(back.metadata_source, Some(MetaSource::Steam));
     assert!(!serde_json::to_string(&UserEdits::default()).unwrap().contains("metadata_source"));
+}
+
+/// Rate limiting or server trouble on the title search, the matched page or the tags page
+/// fails the job (retried later, and the worker pauses), even when Wikipedia could still have
+/// answered: a swallowed 429 would record the game as looked up without its match.
+#[test]
+fn steam_trouble_on_a_title_search_fails_the_job_even_with_wikipedia_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 8, source: Source::Gog, source_id: "5".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::from_game(&g);
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    on.wikipedia = true;
+    assert!(wikipedia_wanted(&job, &on));
+    let search = storesearch_route("ELDEN RING");
+    let page = appdetails_route(1245620);
+    let tags = format!("{STEAM_HOVER}/1245620?l=english");
+    let mut w = worker(FakeHttp::default().status(&search, 429), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "429 on the search");
+    assert_eq!(w.http.calls.len(), 1, "Wikipedia isn't asked once the job is failing");
+    let mut w =
+        worker(FakeHttp::default().ok(&search, &store_hits(&[(1245620, "ELDEN RING")])).status(&page, 503), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "503 on the page");
+    let http = || {
+        FakeHttp::default()
+            .ok(&search, &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&page, fixture!("appdetails_1245620.json"))
+    };
+    let mut w = worker(http().status(&tags, 429), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "429 on the tags page");
+    let mut w = worker(http().net_err(&tags), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "network trouble on the tags page");
+    // No tags page for the app (4xx): the rest of the answer stands.
+    let mut w = worker(http().status(&tags, 404), tmp.path());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert!(r.meta.themes.is_empty());
 }
 
 /// A same-titled game of another year is another game: "Prey (2006)" must not get the text of

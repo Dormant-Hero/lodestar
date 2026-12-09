@@ -198,22 +198,21 @@ impl<H: Http> Worker<H> {
         }
         let mut want = job.want;
         let steam_meta = want.meta && job.store_allowed(cfg, MetaSource::Steam);
+        // The Steam app whose store page filled the metadata: its community tags are asked
+        // last, so IGDB's themes come first when IGDB knows the game.
+        let mut steam_page: Option<u32> = None;
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
             self.steam_art(appid, &mut want, &mut res)?;
             if steam_meta && self.steam_meta(appid, &mut want, &mut res)? {
-                res.meta.themes = self.steam_tags(appid);
+                steam_page = Some(appid);
             }
         } else if steam_meta && title_search(job, cfg) {
             // Not a Steam game (or not known as one): the store may have it under this title.
-            match self.steam_by_title(job, &mut want, &mut res) {
-                Ok(()) => {}
-                // Another source can still answer: don't fail the whole job on this.
-                Err(Transient(e)) if igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg) => {
-                    log::info!("Steam search: {} ({}): {e}", job.name, job.id);
-                }
-                Err(e) => return Err(e),
-            }
+            // Trouble there fails the job like trouble on a Steam game's page: retried later,
+            // and the worker pauses instead of running into Steam's rate limit.
+            steam_page = self.steam_by_title(job, &mut want, &mut res)?;
         }
+        let steam_asked = steam_page.is_some() || (job.steam_appid.is_some() && cfg.steam_store);
         let key = sgdb_key(cfg).filter(|_| !self.sgdb_disabled).map(str::to_string);
         if let Some(key) = key
             && (want.cover || want.hero || want.logo)
@@ -235,7 +234,7 @@ impl<H: Http> Worker<H> {
                 }
                 Ok(None) => {}
                 // Nothing else was asked: try the whole job again another time.
-                Err(e) if !(job.steam_appid.is_some() && cfg.steam_store) => return Err(e),
+                Err(e) if !steam_asked => return Err(e),
                 Err(Transient(e)) => log::info!("IGDB: {} ({}): {e}", job.name, job.id),
             }
         }
@@ -260,11 +259,16 @@ impl<H: Http> Worker<H> {
                     res.wiki_backfill = true;
                 }
                 // Nothing else was asked: try the whole job again another time.
-                Err(e) if !(job.steam_appid.is_some() && cfg.steam_store) && !igdb_wanted(job, cfg) => {
+                Err(e) if !steam_asked && !igdb_wanted(job, cfg) => {
                     return Err(e);
                 }
                 Err(Transient(e)) => log::info!("Wikipedia: {} ({}): {e}", job.name, job.id),
             }
+        }
+        if let Some(appid) = steam_page
+            && res.meta.themes.is_empty()
+        {
+            res.meta.themes = self.steam_tags(appid)?;
         }
         if let (Some(appid), true, true) = (job.steam_appid, cfg.steam_store, want.protondb) {
             res.meta.protondb = self.protondb(appid, job.protondb_max_age);
@@ -569,17 +573,18 @@ impl<H: Http> Worker<H> {
     /// The metadata of the one Steam app titled exactly like the game (`exact_title`), when the
     /// release year agrees with the year the name carries (else the game's known year): a
     /// same-titled game of another year ("Prey (2006)" and Steam's Prey of 2017) is left alone.
-    /// Metadata only: art and ProtonDB stay with games Steam knows by id.
-    fn steam_by_title(&mut self, job: &Job, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+    /// Metadata only: art and ProtonDB stay with games Steam knows by id. Returns the app whose
+    /// page was taken.
+    fn steam_by_title(&mut self, job: &Job, want: &mut Wanted, res: &mut FetchResult) -> R<Option<u32>> {
         use crate::art::sources::{exact_title, parse_storesearch, storesearch_url};
         let r = self.get(&storesearch_url(&parse::search_name(&job.name)), Host::Store, None, MAX_JSON_BYTES)?;
         let hits = match r.status {
             200 => parse_storesearch(&r.body).ok_or_else(|| Transient("storesearch: unexpected response".into()))?,
-            s if is_definitive(s) => return Ok(()),
+            s if is_definitive(s) => return Ok(None),
             s => return Err(Transient(format!("storesearch: HTTP {s}"))),
         };
         let Some(appid) = exact_title(&job.name, &hits) else {
-            return Ok(());
+            return Ok(None);
         };
         let found = self.steam_meta(appid, want, res)?;
         let year = parse::title_year(&job.name).or(job.wiki.year);
@@ -589,26 +594,21 @@ impl<H: Http> Worker<H> {
             log::info!("Steam search: {} ({}): app {appid} is from {got}, not {y}; skipped", job.name, job.id);
             res.meta = Metadata::default();
             want.meta = true;
-        } else if found {
-            res.meta.themes = self.steam_tags(appid);
+            return Ok(None);
         }
-        Ok(())
+        Ok(found.then_some(appid))
     }
 
-    /// The community's top tags of an app (`parse_hover_tags`). Best-effort: the page is meant
-    /// for the browser, so trouble reading it costs only the tags, never the job.
-    fn steam_tags(&mut self, appid: u32) -> Vec<String> {
+    /// The community's top tags of an app (`parse_hover_tags`); none when the store has no
+    /// such page. Rate limiting and server trouble are transient, as on the store's other
+    /// pages: the job is retried later and the worker pauses.
+    fn steam_tags(&mut self, appid: u32) -> R<Vec<String>> {
         let url = format!("{STEAM_HOVER}/{appid}?l=english");
-        match self.get(&url, Host::Store, None, MAX_JSON_BYTES) {
-            Ok(r) if r.status == 200 => parse::parse_hover_tags(&r.body),
-            Ok(r) => {
-                log::debug!("Steam tags of {appid}: HTTP {}", r.status);
-                vec![]
-            }
-            Err(Transient(e)) => {
-                log::info!("Steam tags of {appid}: {e}");
-                vec![]
-            }
+        let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => Ok(parse::parse_hover_tags(&r.body)),
+            s if is_definitive(s) => Ok(vec![]),
+            s => Err(Transient(format!("Steam tags: HTTP {s}"))),
         }
     }
 

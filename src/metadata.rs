@@ -15,9 +15,9 @@
 //! - Steam games (when `steam_store`): missing art slots from the Steam CDN into
 //!   `<art_dir>/steam/<appid>/`, and metadata from the store's `appdetails` API while Steam is
 //!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources). Its
-//!   categories become the game's features (modes, in IGDB's words) and the community's top
-//!   tags its themes (one more store request, best-effort). Fetched data only: the user's own
-//!   Tags are never written.
+//!   categories become the game's features (modes, in IGDB's words) and, when IGDB gave no
+//!   themes, the community's top tags its themes (one more store request). Fetched data only:
+//!   the user's own Tags are never written.
 //! - Other PC games are looked up on the Steam store by their exact title (one exact hit, a
 //!   year in the name or known for the game must agree) only with `match_by_title` on or for a
 //!   lookup the user asked for; such a match fills metadata, never art or ProtonDB.
