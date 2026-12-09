@@ -73,7 +73,7 @@ fn pictures_on_tiles_fade_on_their_own() {
         if keys.iter().all(|&k| ready(&h, k).is_some()) {
             break;
         }
-        std::thread::yield_now();
+        give_way();
     }
     let started = keys.map(|k| ready(&h, k).unwrap());
     let shown = |h: &Harness, k: usize| h.r.states[&(ViewKind::Games, k)].fade.cur.clone().unwrap();
@@ -106,7 +106,7 @@ fn thousands_of_tiles_keep_their_pictures_states_and_rest() {
         if settled(&h) {
             break;
         }
-        std::thread::yield_now();
+        give_way();
     }
     assert!(settled(&h), "{} states", h.r.states.len());
     let started: Vec<Option<f64>> = h.r.states.values().map(|s| s.fade.ready_at).collect();
@@ -137,7 +137,7 @@ fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
         if ready(&h).len() == 10 && ready(&h).iter().all(Option::is_some) {
             break;
         }
-        std::thread::yield_now();
+        give_way();
     }
     let started = ready(&h);
     h.draw_items(tile, &all);

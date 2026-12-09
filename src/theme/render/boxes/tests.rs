@@ -331,7 +331,7 @@ impl Harness {
             if self.fonts.settled() {
                 return;
             }
-            std::thread::yield_now();
+            give_way();
         }
         panic!("the fonts never arrived");
     }
@@ -343,10 +343,16 @@ impl Harness {
             if done(self) {
                 return;
             }
-            std::thread::yield_now();
+            give_way();
         }
         panic!("not done after {frames} frames");
     }
+}
+
+/// Between two tries of a wait for a font or a picture, which load on other threads: a sleep
+/// and not a yield, so a busy machine can't use the tries up before that thread gets a turn.
+pub(super) fn give_way() {
+    std::thread::sleep(std::time::Duration::from_millis(1));
 }
 
 /// The filled rects a frame painted, in paint order.
