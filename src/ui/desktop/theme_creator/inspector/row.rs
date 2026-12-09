@@ -158,6 +158,7 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             continue;
         }
         let opened = p.toggled == Some((group, true));
+        let edits = p.edits.len();
         for Walked { row, verdict, keys } in drawn {
             if let Widget::Table(_) = row.widget
                 && group == Group::Motion
@@ -182,6 +183,11 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             }
             one(ui, p, place, row, row.path, value, default, 0, verdict);
             extras(ui, p, kind, row.path, value);
+        }
+        // Open because something in it is set: an edit that unsets the last of it doesn't fold
+        // the group away under the pointer.
+        if p.edits.len() > edits && p.toggled.is_none() && !p.shows.groups.contains_key(&group) {
+            p.toggled = Some((group, true));
         }
         for f in elsewhere {
             not_here(ui, p, f);

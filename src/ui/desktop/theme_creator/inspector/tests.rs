@@ -1060,3 +1060,22 @@ fn a_condition_says_under_its_field_whether_it_holds_now() {
         "the values aren't put in the condition's place: {texts:?}"
     );
 }
+
+#[test]
+fn emptying_the_last_setting_of_a_group_leaves_the_group_open() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite} && x\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("visible_if".into());
+    let texts = (0..4).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    for events in click_at(painted(&texts, "{game.favorite} && x", None)) {
+        frames.frame(&mut d, events);
+    }
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let select_all = key(egui::Key::A, egui::Modifiers::COMMAND);
+    frames.frame(&mut d, vec![select_all, key(egui::Key::Backspace, egui::Modifiers::NONE)]);
+    assert_eq!(first(&d).common().visible_if, None, "the condition is taken out");
+    let texts = (0..3).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    assert_eq!(d.insp.groups.get(&Group::WhenItShows), Some(&true));
+    assert!(texts.iter().any(|(t, _)| t == "Hidden when"), "{texts:?}");
+}
