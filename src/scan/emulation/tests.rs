@@ -1709,7 +1709,8 @@ fn cue_sheets_find_their_files_leniently() {
     assert_eq!(games.len(), 5, "{names:?}");
     let ridge = games.iter().filter_map(|g| g.emu.as_ref()).find(|e| e.rom == psx.join(format!("{rr}.cue"))).unwrap();
     assert_eq!(ridge.files.len(), 2, "{names:?}");
-    assert_eq!(crate::emulation::registry::unplayable_ref(ridge), None);
+    // Grouped, but the cue's names aren't the files' own: Play says so or starts a corrected copy.
+    assert_eq!(crate::emulation::registry::renamed_tracks(&ridge.rom).len(), 2);
     for g in &games {
         let e = g.emu.as_ref().unwrap();
         assert!(e.rom.extension().is_some_and(|x| x == "cue"), "{names:?}: {:?}", e.rom);

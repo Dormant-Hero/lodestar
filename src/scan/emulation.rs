@@ -710,7 +710,7 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
     // A Wii U folder Cemu can't open, a PS Vita folder Vita3K hasn't installed: listed, but Play
     // explains instead of starting it.
     let launch =
-        if registry::unplayable_for(reg, chosen.as_ref().map(|(x, _)| x), &emu).is_some() { None } else { launch };
+        if registry::unplayable_for(reg, chosen.as_ref().map(|(x, p)| (x, p)), &emu).is_some() { None } else { launch };
     let mut g = ScannedGame::new(Source::Emulator, source_id(root, &c.rom), name);
     g.installed = true;
     g.install_dir = if c.folder_game { Some(c.rom.clone()) } else { c.rom.parent().map(Path::to_path_buf) };

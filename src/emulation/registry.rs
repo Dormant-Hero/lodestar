@@ -348,11 +348,14 @@ fn vita_merged_folder(e: &EmuRef, apps: Option<&Path>) -> Option<String> {
     ))
 }
 
-/// [`unplayable_ref`], knowing the emulator Play uses: a copy of a PS Vita game folder starts
-/// (by its title id) when that Vita3K has the game installed, wherever the copy is. Cheap
-/// (cached facts only).
-pub fn unplayable_for(reg: &Registry, emu: Option<&Emulator>, e: &EmuRef) -> Option<String> {
-    let why = unplayable_ref(e)?;
+/// [`unplayable_ref`], knowing the emulator and profile Play uses: a copy of a PS Vita game
+/// folder starts (by its title id) when that Vita3K has the game installed, wherever the copy
+/// is; a sheet that lists its files by other names can't be opened. Cheap (cached facts only).
+pub fn unplayable_for(reg: &Registry, chosen: Option<(&Emulator, &Profile)>, e: &EmuRef) -> Option<String> {
+    let Some(why) = unplayable_ref(e) else {
+        return chosen.and_then(|(_, profile)| renamed_track_problem(profile, e));
+    };
+    let emu = chosen.map(|(x, _)| x);
     let Some(vita3k) = emu.filter(|x| x.def == "vita3k" && e.platform == "sony_vita" && is_dir(&e.rom)) else {
         return Some(why);
     };
@@ -369,10 +372,9 @@ pub fn unplayable_with(reg: Option<&Registry>, game: &Game) -> Option<String> {
     let e = game.emu.as_ref()?;
     let chosen = game.edits.start_file.is_some().then(|| super::roms::with_start_file(game, e.clone()));
     let e = chosen.as_ref().unwrap_or(e);
-    let why = unplayable_ref(e)?;
-    let Some(reg) = reg else { return Some(why) };
-    let emu = choose_for(reg, Some(game), e).map(|(x, _)| x);
-    unplayable_for(reg, emu.as_ref(), e)
+    let Some(reg) = reg else { return unplayable_ref(e) };
+    let chosen = choose_for(reg, Some(game), e);
+    unplayable_for(reg, chosen.as_ref().map(|(x, p)| (x, p)), e)
 }
 
 /// [`unplayable_with`] against the published registry.
@@ -599,6 +601,43 @@ fn sheet_problem(e: &EmuRef) -> Option<String> {
     };
     Some(format!(
         "Its .{ext} file lists {what}. Put the missing file next to the .{ext} file, or correct its name in the .{ext} \
+         file, then scan again."
+    ))
+}
+
+/// The files a cue or gdi sheet lists by a name that isn't the file's own (found in another
+/// case, by another track tag or by the sheet's name): the name listed and the file. Emulators
+/// open a sheet's files by the names it lists.
+pub fn renamed_tracks(sheet: &Path) -> Vec<(String, PathBuf)> {
+    if !["cue", "gdi"].contains(&ext_of(sheet).as_str()) {
+        return vec![];
+    }
+    let dir = sheet.parent().unwrap_or(Path::new("/"));
+    let own = |name: &str| crate::scan::emulation::walk::joined(dir, &name.replace('\\', "/"));
+    sheet_listing(sheet)
+        .into_iter()
+        .filter_map(|(name, found)| found.filter(|f| *f != own(&name)).map(|f| (name, f)))
+        .collect()
+}
+
+/// Why the emulator can't open a sheet Play starts with this profile: it lists a file by another
+/// name than the file's own.
+fn renamed_track_problem(profile: &Profile, e: &EmuRef) -> Option<String> {
+    let (sheet, renamed) = disc_files(profile, e)
+        .into_iter()
+        .map(|(_, p)| (renamed_tracks(&p), p))
+        .find(|(r, _)| !r.is_empty())
+        .map(|(r, p)| (p, r))?;
+    let ext = ext_of(&sheet);
+    let (name, file) = &renamed[0];
+    let file = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (more, names) = match renamed.len() - 1 {
+        0 => (String::new(), "name"),
+        1 => (" (and 1 more name like it)".to_string(), "names"),
+        n => (format!(" (and {n} more names like it)"), "names"),
+    };
+    Some(format!(
+        "Its .{ext} file lists \"{name}\", but the file is named \"{file}\"{more}. Correct the {names} in the .{ext} \
          file, then scan again."
     ))
 }
@@ -1514,7 +1553,7 @@ pub fn build_spec(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef)
 pub fn spec_with(reg: &Registry, game: &Game, e: &EmuRef, fullscreen: Option<bool>) -> Option<LaunchSpec> {
     let e = &super::roms::with_start_file(game, super::roms::default_ref(game, e));
     let (emu, prof) = choose_for(reg, Some(game), e)?;
-    if unplayable_for(reg, Some(&emu), e).is_some() {
+    if unplayable_for(reg, Some((&emu, &prof)), e).is_some() {
         return None;
     }
     build(reg, &emu, &prof, e, &BuildOpts { fullscreen, game: Some(game), action: None }).ok()
@@ -1530,7 +1569,7 @@ pub fn play_file_now(game: &Game) -> Option<(PathBuf, bool)> {
 fn play_file_with(reg: &Registry, game: &Game) -> Option<(PathBuf, bool)> {
     let e = super::roms::with_start_file(game, game.emu.clone()?);
     let (emu, prof) = choose_for(reg, Some(game), &e)?;
-    if unplayable_for(reg, Some(&emu), &e).is_some() {
+    if unplayable_for(reg, Some((&emu, &prof)), &e).is_some() {
         return None;
     }
     let all_discs = matches!(super::discs::plan(reg, &emu, &prof, &e), super::discs::Plan::Playlist(_));
@@ -1585,7 +1624,7 @@ pub fn action_spec(
     let e = &super::roms::with_start_file(game, super::roms::rom_ref(game, base, a.rom.as_deref())?);
     let a = if a.kind == crate::model::ActionKind::Emulator { a.clone() } else { program_as_emulator(e, a)? };
     let choice = action_choice(reg, game, &a);
-    if let Some(why) = unplayable_for(reg, choice.as_ref().ok().map(|(x, _)| x), e) {
+    if let Some(why) = unplayable_for(reg, choice.as_ref().ok().map(|(x, p)| (x, p)), e) {
         return Err(why);
     }
     let (emu, prof) = choice?;

@@ -1623,3 +1623,38 @@ fn retroarch_gets_a_playlist_only_when_it_keeps_saves_in_its_own_folders() {
     assert!(!cfg(&format!("{own}savefiles_in_content_dir = \"true\"\n")));
     assert!(!cfg(&format!("{own}sort_savefiles_by_content_enable = \"true\"\n")));
 }
+
+#[test]
+fn a_cue_listing_its_files_by_other_names_says_which() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    let rr = "Ridge Racer Type 4 (USA)";
+    let cue = psx.join(format!("{rr}.cue"));
+    let bins = [psx.join(format!("{rr} (Track 01).bin")), psx.join(format!("{rr} (Track 02).bin"))];
+    for b in &bins {
+        write_file(b, b"bin");
+    }
+    write_file(&cue, format!("FILE \"{rr} (Track 1).bin\" BINARY\nFILE \"{rr} (Track 2).bin\" BINARY\n"));
+    let e =
+        EmuRef { platform: "sony_playstation".into(), rom: cue.clone(), files: bins.to_vec(), ..Default::default() };
+    assert_eq!(renamed_tracks(&cue).len(), 2);
+    // Mednafen opens a sheet's files by the names it lists only.
+    let reg = reg_of(vec![emu("mednafen", "mednafen", bin("/usr/bin/mednafen"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(unplayable_ref(&e), None, "the files are all there");
+    assert_eq!(
+        unplayable_for(&reg, Some((&x, &p)), &e).as_deref(),
+        Some(
+            "Its .cue file lists \"Ridge Racer Type 4 (USA) (Track 1).bin\", but the file is named \"Ridge Racer \
+             Type 4 (USA) (Track 01).bin\" (and 1 more name like it). Correct the names in the .cue file, then scan \
+             again."
+        )
+    );
+    // A cue whose names are the files' own starts as it is.
+    let tr = psx.join("Tomb Raider (USA).cue");
+    write_file(&psx.join("Tomb Raider (USA).bin"), b"bin");
+    write_file(&tr, "FILE \"Tomb Raider (USA).bin\" BINARY\n");
+    let e = EmuRef { rom: tr.clone(), files: vec![psx.join("Tomb Raider (USA).bin")], ..e };
+    assert!(renamed_tracks(&tr).is_empty());
+    assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
+}

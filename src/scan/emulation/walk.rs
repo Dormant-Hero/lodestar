@@ -729,7 +729,7 @@ fn track_key(stem: &str) -> String {
 
 /// `dir` joined with a sheet's relative path, "../" and "./" taken out (so the file is known by
 /// the same path as when its own folder is walked).
-fn joined(dir: &Path, rel: &str) -> PathBuf {
+pub fn joined(dir: &Path, rel: &str) -> PathBuf {
     let mut out = dir.to_path_buf();
     for part in Path::new(rel).components() {
         match part {
