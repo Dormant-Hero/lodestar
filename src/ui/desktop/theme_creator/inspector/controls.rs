@@ -65,6 +65,8 @@ pub struct Panel<'a> {
     pub shows: Shows<'a>,
     /// A group's heading was clicked: it is to be open (true) or closed.
     pub toggled: Option<(Group, bool)>,
+    /// The groups held open for this element with nothing set in them (`Memory::held`).
+    pub held: Vec<Group>,
     /// Where each value comes from, when the layers are known.
     pub marks: Option<Marks<'a>>,
     /// What there is to say about the element's keys.

@@ -469,6 +469,9 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
+    // A group is held open for one element: another selection, or none, lets go of it.
+    let selected = d.sel.as_ref().map(|p| (d.view, p));
+    d.insp.held.take_if(|(of, _)| Some((of.0, &of.1)) != selected);
     let Some(p) = d.sel.clone() else {
         let desktop_theme = &st.desktop_theme;
         let elsewhere = (desktop_theme.key != doc.key).then(|| match desktop_theme.file.theme.name.trim() {
@@ -652,6 +655,7 @@ fn settings(
             found: found.as_deref(),
         },
         toggled: None,
+        held: d.insp.held.take().map(|(_, groups)| groups).unwrap_or_default(),
         marks: Some(layers::Marks {
             layered: layers::Layered::Element(&tables),
             editing: layers::Source::of(&d.layer),
@@ -667,10 +671,11 @@ fn settings(
         gutter_unlinks: false,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
-    let (toggled, asked) = (panel.toggled, panel.asked());
+    let (toggled, held, asked) = (panel.toggled, std::mem::take(&mut panel.held), panel.asked());
     if let Some((group, open)) = toggled {
         d.insp.groups.insert(group, open);
     }
+    d.insp.held = (!held.is_empty()).then(|| ((d.view, p.clone()), held));
     let hidden = row::hidden(kind, place, &tables.shown, &tables.defaults, problems);
     all_settings(ui, d, kind, hidden, pal);
     if found.is_some() {

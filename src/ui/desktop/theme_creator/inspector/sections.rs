@@ -245,6 +245,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         drawn: vec![],
         shows: row::Shows { everything: true, all: true, groups: &d.insp.groups, found: found.as_deref() },
         toggled: None,
+        held: vec![],
         marks: Some(layers::Marks {
             layered: layers::Layered::Section { shown, defaults: base },
             editing: layers::Source::Base,

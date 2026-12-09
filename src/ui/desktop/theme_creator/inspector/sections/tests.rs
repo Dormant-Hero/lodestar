@@ -62,6 +62,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
             drawn: vec![],
             shows: Shows { everything: true, all: true, groups: &groups, found: None },
             toggled: None,
+            held: vec![],
             marks: None,
             problems: &[],
             flash: None,

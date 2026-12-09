@@ -37,7 +37,7 @@ pub struct Shows<'a> {
     /// Every setting drawn, not only those shown before "All settings" is opened.
     pub all: bool,
     /// The groups the author opened or closed; the others are open when the element sets
-    /// anything in them.
+    /// anything in them, or while the panel holds them open.
     pub groups: &'a HashMap<Group, bool>,
     /// What a search found: only these are drawn, in open groups.
     pub found: Option<&'a [Found]>,
@@ -159,7 +159,7 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             continue;
         }
         let opened = p.toggled == Some((group, true));
-        let edits = p.edits.len();
+        let (edits, reset) = (p.edits.len(), p.reset.is_some());
         for Walked { row, verdict, keys } in drawn {
             if let Widget::Table(_) = row.widget
                 && group == Group::Motion
@@ -185,10 +185,14 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             one(ui, p, place, row, row.path, value, default, 0, verdict);
             extras(ui, p, kind, row.path, value);
         }
-        // Open because something in it is set: an edit that unsets the last of it doesn't fold
-        // the group away under the pointer.
-        if p.edits.len() > edits && p.toggled.is_none() && !p.shows.groups.contains_key(&group) {
-            p.toggled = Some((group, true));
+        // A change that takes out the last setting of a group doesn't fold the group away
+        // under the pointer: it is held open until something in it is set again.
+        if p.edits.len() > edits || p.reset.is_some() != reset {
+            if !p.held.contains(&group) {
+                p.held.push(group);
+            }
+        } else if set > 0 {
+            p.held.retain(|held| *held != group);
         }
         for f in elsewhere {
             not_here(ui, p, f);
@@ -235,8 +239,9 @@ fn group_heading(
         heading(ui, title, p.pal);
         return true;
     }
-    let mut open =
-        p.shows.everything || p.shows.found.is_some() || p.shows.groups.get(&group).copied().unwrap_or(set > 0);
+    let mut open = p.shows.everything
+        || p.shows.found.is_some()
+        || p.shows.groups.get(&group).copied().unwrap_or_else(|| set > 0 || p.held.contains(&group));
     if revealing && !open && p.toggled.is_none() {
         p.toggled = Some((group, true));
         open = true;
