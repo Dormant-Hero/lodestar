@@ -176,7 +176,7 @@ impl FileRole {
 }
 
 /// What `path` is among `e`'s files: an update or DLC (as the scan found, else by its name), a
-/// numbered disc, or nothing to say.
+/// numbered disc (by its name or its folder's, as Play counts discs), or nothing to say.
 pub fn file_role(e: &EmuRef, path: &Path) -> Option<FileRole> {
     use crate::scan::emulation::{Role, names};
     let p = path.to_path_buf();
@@ -194,7 +194,7 @@ pub fn file_role(e: &EmuRef, path: &Path) -> Option<FileRole> {
             None => {}
         }
     }
-    names::disc(names::stem(&name)).map(FileRole::Disc)
+    names::disc_of(path).map(FileRole::Disc)
 }
 
 /// The file the user chose to start (Edit → Installation → "Start this file") when it is one

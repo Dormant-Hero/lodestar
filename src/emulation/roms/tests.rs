@@ -310,6 +310,21 @@ fn reordering_makes_another_rom_the_default() {
     assert_eq!(l[1].path, moved);
 }
 
+/// Discs kept in folders named "CD1" / "CD2" say which disc they are, as files named so do.
+#[test]
+fn discs_in_folders_of_their_own_are_tagged_by_the_folder() {
+    let dir = Path::new("/roms/psx/Parasite Eve (USA)");
+    let file = |d: u32, ext: &str| dir.join(format!("CD{d}/Parasite Eve.{ext}"));
+    let e = EmuRef {
+        platform: "sony_playstation".into(),
+        rom: file(1, "cue"),
+        files: vec![file(1, "bin"), file(2, "cue"), file(2, "bin")],
+        ..Default::default()
+    };
+    assert_eq!(file_role(&e, &file(1, "cue")), Some(FileRole::Disc(1)));
+    assert_eq!(file_role(&e, &file(2, "bin")), Some(FileRole::Disc(2)));
+}
+
 #[test]
 fn discs_an_emulator_cannot_swap_itself_are_chosen_when_playing() {
     use crate::emulation::registry::tests::{emu, reg_of};
