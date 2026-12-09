@@ -7,6 +7,14 @@ pub(super) const PLACEHOLDER_ROOM: f32 = 2.0;
 /// The least room, in points each way, a fallback text is drawn in.
 pub(super) const FALLBACK_ROOM: f32 = 8.0;
 
+/// Whether the box of `common`, drawn as `rect`, has `room` points each way. A side with a size
+/// is judged on that size and not on the rect's: a rect keeps two corners, and the side between
+/// them can come out a rounding step off the size it was made at, in one place and not the next.
+fn has_room(f: &Frame, common: &Common, rect: Rect, room: f32) -> bool {
+    let side = |made: f32, drawn: f32| if made > 0.0 { made } else { drawn };
+    side(common.size[0] * f.sw(), rect.width()) >= room && side(common.size[1] * f.sh(), rect.height()) >= room
+}
+
 /// Drawn icon in front of a chip (fonts lack these glyphs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ChipIcon {
@@ -248,7 +256,7 @@ impl Renderer {
     /// on one line (two for long names), centred like a logo would be.
     fn paint_fallback_text(f: &mut Frame, common: &Common, text: &str, style: Option<&TextStyle>) {
         let rect = Self::elem_rect(f, common, Vec2::ZERO);
-        if rect.width() < FALLBACK_ROOM || rect.height() < FALLBACK_ROOM {
+        if !has_room(f, common, rect, FALLBACK_ROOM) {
             return;
         }
         let sh = f.sh();
@@ -282,10 +290,11 @@ impl Renderer {
     /// a wash in its console's / store's colour with the console's outline, fading out where the
     /// image's mask would fade the picture.
     fn paint_placeholder(f: &mut Frame, common: &Common, g: &Game) {
-        let rect = f.bleed(Self::elem_rect(f, common, Vec2::ZERO));
-        if rect.width() < PLACEHOLDER_ROOM || rect.height() < PLACEHOLDER_ROOM {
+        let own = Self::elem_rect(f, common, Vec2::ZERO);
+        if !has_room(f, common, own, PLACEHOLDER_ROOM) {
             return;
         }
+        let rect = f.bleed(own);
         let tint = placeholder_tint(g);
         let a = common.opacity.get();
         let fades_left = common.mask.is_some_and(|m| m[0] > 0.0);

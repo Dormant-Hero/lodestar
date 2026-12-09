@@ -98,6 +98,8 @@ pub(crate) struct Harness {
     pub fonts: FontRegistry,
     pub r: Renderer,
     pub part: DeskPart,
+    /// Where in the window the part's corner is.
+    pub corner: Vec2,
     /// The item a repeated part is drawn for.
     pub item: Option<u64>,
     pub game: Game,
@@ -144,6 +146,7 @@ impl Harness {
             fonts: FontRegistry::new(),
             r: Renderer::new(),
             part: DeskPart::Page,
+            corner: Vec2::ZERO,
             item: None,
             game,
             time: 0.0,
@@ -189,9 +192,10 @@ impl Harness {
             extra: SceneExtra { desk: desk.map(|part| DeskScene { part, item: self.item }), ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let corner = self.corner;
         let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
-            let screen = ui.max_rect();
+            let screen = ui.max_rect().translate(corner);
             said = r.draw(ui, screen, theme, prepared, fonts, images, &scene);
         });
         self.last_output = said;
@@ -1136,6 +1140,48 @@ fn a_stand_in_with_no_room_to_show_in_takes_no_space() {
     let without = lay_out_page(&mut h, false);
     assert!(collapsed("both"));
     assert_ne!(with_game, without, "the room it needs is part of the key");
+}
+
+#[test]
+fn a_stand_in_is_drawn_wherever_it_sits_with_its_room_and_nowhere_without() {
+    // A rect keeps two corners, and at many of these places the side between them comes out a
+    // rounding step off the size the picture was laid out at.
+    let viewbox = format!("{PAGE}type = \"box\"\nlayout = \"viewbox\"\nhalign = \"left\"\nvalign = \"top\"\n");
+    let cases = [
+        ("fallback_text = \"{game.name}\"", 8.0, ["7.9999995", "8", "8.000001"]),
+        ("placeholder = true", 2.0, ["1.9999999", "2", "2.0000002"]),
+    ];
+    for (stand_in, room, sizes) in cases {
+        let art =
+            |depth, keys: &str| at(depth, "image", "pic", &format!("path = \"{{art.logo}}\"\n{stand_in}\n{keys}"));
+        let mut shapes = vec![];
+        for size in sizes {
+            shapes.push((size, art(0, &format!("height = {size}\nvalign = \"top\""))));
+            shapes.push((size, art(0, &format!("width = {size}\nhalign = \"left\""))));
+            let corner = "halign = \"left\"\nvalign = \"top\"";
+            shapes.push((size, art(0, &format!("width = {size}\nheight = {size}\n{corner}"))));
+        }
+        // Scaled to twice its size, which is the room it then has.
+        let half = art(1, &format!("width = {0}\nheight = {0}", room / 2.0));
+        shapes.push((sizes[1], format!("{viewbox}width = {room}\nheight = {room}\n{half}")));
+        for (size, src) in shapes {
+            let size: f32 = size.parse().unwrap();
+            let mut h = Harness::new(&src);
+            h.settle_fonts();
+            let made = layouts_in(|| {
+                for i in 0..1300 {
+                    let at = i as f32 * 0.1;
+                    h.corner = vec2(at, at);
+                    let out = h.draw(vec2(600.0, 600.0));
+                    let pic = arranged("pic");
+                    assert!(collapsed("pic") || pic.w.min(pic.h) == size, "{pic:?}: {src}");
+                    let drawn = out.shapes.iter().any(|s| !matches!(s.shape, egui::Shape::Noop));
+                    assert_eq!(drawn, size >= room, "at {at}: {src}");
+                }
+            });
+            assert_eq!(made, 1, "where a part is drawn is no part of its arrangement");
+        }
+    }
 }
 
 /// An element of `kind`, `depth` boxes down in the page.
