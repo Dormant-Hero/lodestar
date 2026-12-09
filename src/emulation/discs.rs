@@ -133,10 +133,16 @@ fn retroarch_keeps_saves(emu: &Emulator, home: &Path) -> bool {
     keeps
 }
 
+#[cfg(test)]
+thread_local! {
+    // Each test runs on a thread of its own: its playlists go when the test ends.
+    static TEST_ROOT: tempfile::TempDir = tempfile::tempdir().expect("a temp folder");
+}
+
 /// Where Lodestar keeps the playlists it writes.
 pub fn playlist_root() -> PathBuf {
     #[cfg(test)]
-    return std::env::temp_dir().join("lodestar-test-disc-sets");
+    return TEST_ROOT.with(|d| d.path().to_path_buf());
     #[cfg(not(test))]
     crate::config::Paths::detect().cache_dir.join("disc-sets")
 }
@@ -212,4 +218,21 @@ pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
         std::fs::write(path, text)
     })?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_tests_playlists_go_when_it_ends() {
+        let root = std::thread::spawn(|| {
+            let root = super::playlist_root();
+            std::fs::create_dir_all(root.join("game")).unwrap();
+            std::fs::write(root.join("game/Game.m3u"), "x").unwrap();
+            root
+        })
+        .join()
+        .unwrap();
+        assert!(!root.exists(), "{root:?}");
+        assert_ne!(super::playlist_root(), root);
+    }
 }
