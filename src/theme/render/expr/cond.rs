@@ -121,11 +121,12 @@ pub(crate) enum Check {
     /// It can't be read (so it is false); the reason in words.
     Unreadable(&'static str),
     /// A term starts with `!` before a comparison, where it is read as text, not as "not": the
-    /// term and the way to write what was meant.
-    TextBang { term: String, fix: String },
+    /// term and the way to write what was meant. `cancels`: an even number of `!`, which as
+    /// "not" would leave the test as it is.
+    TextBang { term: String, fix: String, cancels: bool },
     /// A term `!{a} contains b` or `!{a} in [...]`: the `!` turns around the whole term read as
     /// text (`word` included), which is never empty, so the term never holds.
-    BangList { term: String, word: &'static str, fix: String },
+    BangList { term: String, word: &'static str, fix: String, cancels: bool },
 }
 
 /// Reads `text` as a condition (without keeping it) and says what is wrong with it.
@@ -138,23 +139,32 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
 }
 
 /// For a term `!…` whose rest is a comparison, `contains` or `in` (where the `!` doesn't turn
-/// that test around): the way to write the test turned around, and the word of a list test.
-/// `==` and `!=` swap; anything else goes in `!(…)`.
-fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>)> {
-    let rest = term.trim().strip_prefix('!')?.trim_start();
-    let (node, _, op_at) = simple(rest, in_group);
-    let bracketed = format!("!({rest})");
-    match node {
-        Node::Compare { op: op @ (Op::Eq | Op::Ne), .. } => {
-            let at = op_at?;
-            let swapped = if op == Op::Eq { "!=" } else { "==" };
-            Some((format!("{}{swapped}{}", &rest[..at.start], &rest[at.end..]), None))
-        }
-        Node::Compare { .. } => Some((bracketed, None)),
-        Node::Contains { .. } => Some((bracketed, Some("contains"))),
-        Node::In { .. } => Some((bracketed, Some("in"))),
-        _ => None,
+/// that test around): the way to write the test turned around, the word of a list test, and
+/// whether the `!` marks cancel out. `==` and `!=` swap; anything else goes in `!(…)`. Each `!`
+/// turns the test around once, so `!!{a} == b` is written `{a} == b`.
+fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>, bool)> {
+    let mut rest = term.trim();
+    let mut turned = false;
+    while let Some(after) = rest.strip_prefix('!') {
+        rest = after.trim_start();
+        turned = !turned;
     }
+    let (node, _, op_at) = simple(rest, in_group);
+    let word = match node {
+        Node::Compare { .. } => None,
+        Node::Contains { .. } => Some("contains"),
+        Node::In { .. } => Some("in"),
+        _ => return None,
+    };
+    let fix = match (node, op_at) {
+        _ if !turned => rest.to_string(),
+        (Node::Compare { op: op @ (Op::Eq | Op::Ne), .. }, Some(at)) => {
+            let swapped = if op == Op::Eq { "!=" } else { "==" };
+            format!("{}{swapped}{}", &rest[..at.start], &rest[at.end..])
+        }
+        _ => format!("!({rest})"),
+    };
+    Some((fix, word, !turned))
 }
 
 /// Where a side ends: what may follow it (after spaces), with the brace depth there.
@@ -212,14 +222,14 @@ impl<'a> Parser<'a> {
         }
         let (node, len, _) = simple(rest, in_group);
         if rest.starts_with('!')
-            && let Some((fix, word)) = bang_fix(&rest[..len], in_group)
+            && let Some((fix, word, cancels)) = bang_fix(&rest[..len], in_group)
         {
             let term = rest[..len].trim().to_string();
             // Read as text, the whole term is turned around (`!` before text that is never
             // empty) unless an operator later on still makes it a comparison.
             self.bangs.push(match (word, &node) {
-                (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix },
-                _ => Check::TextBang { term, fix },
+                (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix, cancels },
+                _ => Check::TextBang { term, fix, cancels },
             });
         }
         self.at += len;

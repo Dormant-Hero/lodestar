@@ -726,13 +726,15 @@ fn check_with<'a>(
                                 "{} ({vname}) has a condition Lodestar can't read, so it never {never}: {why}.",
                                 label(e)
                             ),
-                            ConditionCheck::TextBang { term, fix } => format!(
-                                "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”.",
-                                label(e)
+                            ConditionCheck::TextBang { term, fix, cancels } => format!(
+                                "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. {}, write “{fix}”.",
+                                label(e),
+                                if cancels { "As the “!” marks cancel out" } else { "To turn the test around" }
                             ),
-                            ConditionCheck::BangList { term, word, fix } => format!(
-                                "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”.",
-                                label(e)
+                            ConditionCheck::BangList { term, word, fix, cancels } => format!(
+                                "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. {}, write “{fix}”.",
+                                label(e),
+                                if cancels { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
                         };
                         add(Level::Warning, text, at.clone());
@@ -1241,6 +1243,25 @@ mod condition_tests {
             lines("visible_if", "!'a==b' == {game.name}"),
             line("!'a==b' == {game.name}", "'a==b' != {game.name}")
         );
+        // Each `!` turns the test around once: the fix holds no `!` read as text.
+        assert_eq!(
+            lines("visible_if", "!! !{game.name} == Portal"),
+            line("!! !{game.name} == Portal", "{game.name} != Portal")
+        );
+        assert_eq!(
+            lines("visible_if", "!!{game.name} == Portal"),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!!{game.name} == Portal”, the “!” is read as text, not as “not”. As the “!” marks cancel out, write “{game.name} == Portal”.".to_string()
+            )]
+        );
+        assert_eq!(
+            lines("visible_if", "!!{game.genres} contains RPG"),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!!{game.genres} contains RPG”, “contains” is read as plain text because of the “!” in front, so the test never holds. As the “!” marks cancel out, write “{game.genres} contains RPG”.".to_string()
+            )]
+        );
     }
 
     #[test]
@@ -1253,8 +1274,8 @@ mod condition_tests {
             ..crate::model::Game::blank(name)
         };
         let games = [game("Portal", "RPG", 5), game("a==b", "Puzzle", 0), game("x != y", "", 3)];
-        // Each condition with a `!` that doesn't do what it seems to, and what its `!` means
-        // when read as "not".
+        // Each condition with a `!` that doesn't do what it seems to, and what its `!` marks
+        // mean when read as "not".
         for (cond, means) in [
             ("!{game.name} == Portal", "!({game.name} == Portal)"),
             ("!{game.name} != Portal", "!({game.name} != Portal)"),
@@ -1264,6 +1285,10 @@ mod condition_tests {
             ("!{game.playcount} > 3", "!({game.playcount} > 3)"),
             ("!{game.genres} contains RPG", "!({game.genres} contains RPG)"),
             ("!{game.name} in [Portal, 'a==b']", "!({game.name} in [Portal, 'a==b'])"),
+            ("!!{game.name} == Portal", "!(!({game.name} == Portal))"),
+            ("!! !{game.name} != Portal", "!(!(!({game.name} != Portal)))"),
+            ("!!{game.playcount} > 3", "!(!({game.playcount} > 3))"),
+            ("!!{game.genres} contains RPG", "!(!({game.genres} contains RPG))"),
         ] {
             let fix = match &condition_problems(cond)[..] {
                 [ConditionCheck::TextBang { fix, .. } | ConditionCheck::BangList { fix, .. }] => fix.clone(),
