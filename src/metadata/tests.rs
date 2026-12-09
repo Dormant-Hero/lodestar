@@ -291,6 +291,45 @@ fn appdetails_full() {
     assert_eq!(m.release_year, Some(2022));
 }
 
+/// Steam's categories become the game's features in IGDB's words (one vocabulary in the
+/// Features facet), and the hover page's community tags its themes, most voted first.
+#[test]
+fn steam_categories_become_features_and_community_tags_become_themes() {
+    let body = |cats: &[u64]| {
+        let cats: Vec<String> = cats.iter().map(|c| format!(r#"{{"id":{c},"description":"c{c}"}}"#)).collect();
+        format!(
+            r#"{{"10":{{"success":true,"data":{{"short_description":"A game.","categories":[{}]}}}}}}"#,
+            cats.join(",")
+        )
+    };
+    let features = |cats: &[u64]| match parse_appdetails(body(cats).as_bytes(), 10) {
+        AppDetails::Found(m) => (m.features.clone(), m.players.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(features(&[2, 22, 23]).0, ["Single player"], "achievements and cloud saves say nothing");
+    assert_eq!(
+        features(&[2, 1, 38, 39, 28]),
+        (
+            vec!["Single player".into(), "Multiplayer".into(), "Co-operative".into(), "Split screen".into()],
+            Some("1+".into())
+        )
+    );
+    assert_eq!(
+        features(&[20]),
+        (vec!["Multiplayer".into(), "Massively Multiplayer Online (MMO)".into()], Some("2+".into()))
+    );
+    assert_eq!(features(&[27]).0, ["Multiplayer"], "cross-platform multiplayer is multiplayer");
+    assert!(features(&[]).0.is_empty());
+    let tags = parse_hover_tags(fixture!("apphover_1245620.html"));
+    assert_eq!(tags.len(), STEAM_TAGS_MAX, "the top {STEAM_TAGS_MAX} of Steam's 20");
+    assert_eq!(&tags[..3], ["Souls-like", "Open World", "Dark Fantasy"]);
+    assert!(parse_hover_tags(b"<html>no tags</html>").is_empty());
+    assert_eq!(
+        parse_hover_tags(b"<div class=\"app_tag\">A &amp; B</div><div class=\"app_tag\">A &amp; B</div>"),
+        ["A & B"]
+    );
+}
+
 #[test]
 fn appdetails_about_fallback_and_html() {
     let AppDetails::Found(m) = parse_appdetails(fixture!("appdetails_about_only.json"), 440) else { panic!() };
@@ -362,9 +401,11 @@ fn steam_job_fills_missing_with_fallbacks() {
         .ok(&cdn(id, "library_hero.jpg"), JPEG)
         // logo.png -> 404 by default
         .ok(&cdn(id, "header.jpg"), b"<html>not an image</html>")
-        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"));
+        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"))
+        .ok(&format!("{STEAM_HOVER}/{id}?l=english"), fixture!("apphover_1245620.html"));
     let mut w = worker(http, tmp.path());
     let r = w.process(&steam_job(id), &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.themes[0], "Souls-like", "the community's tags are the themes");
     let dir = tmp.path().join("steam/1245620");
     assert_eq!(r.art.cover, Some(dir.join("library_600x900.jpg")));
     assert_eq!(r.art.hero, Some(dir.join("library_hero.jpg")));
@@ -439,7 +480,7 @@ fn non_steam_games_are_matched_by_exact_title_only_when_asked() {
     assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
     assert_eq!(r.meta.release_year, Some(2022));
     assert!(r.art.cover.is_none() && r.meta.protondb.is_none(), "a title match fills metadata only");
-    assert_eq!(w.http.calls.len(), 2, "search, then the store page: {:?}", w.http.calls);
+    assert_eq!(w.http.calls.len(), 3, "search, the store page, its tags: {:?}", w.http.calls);
     // Steam off in the source list: no search either.
     let mut no_steam = on.clone();
     MetaList.set_enabled(&mut no_steam, MetaSource::Steam, false);
@@ -525,7 +566,7 @@ fn a_same_titled_game_of_another_year_is_not_taken() {
     let mut w = worker(http(), tmp.path());
     let r = w.process(&Job::from_game(&g), &on).unwrap();
     assert_eq!(r.meta, Metadata::default(), "2022 is not 2006");
-    assert_eq!(w.http.calls.len(), 2, "the page was read to learn the year");
+    assert_eq!(w.http.calls.len(), 2, "the page was read to learn the year; no tags for a dropped match");
     // The scanner knows the year (no bracket in the name): the same check.
     let mut g = Game { id: 5, source: Source::Gog, source_id: "3".into(), ..Game::blank("Prey") };
     g.meta.release_year = Some(2006);

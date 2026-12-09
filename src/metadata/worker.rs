@@ -200,8 +200,8 @@ impl<H: Http> Worker<H> {
         let steam_meta = want.meta && job.store_allowed(cfg, MetaSource::Steam);
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
             self.steam_art(appid, &mut want, &mut res)?;
-            if steam_meta {
-                self.steam_meta(appid, &mut want, &mut res)?;
+            if steam_meta && self.steam_meta(appid, &mut want, &mut res)? {
+                res.meta.themes = self.steam_tags(appid);
             }
         } else if steam_meta && title_search(job, cfg) {
             // Not a Steam game (or not known as one): the store may have it under this title.
@@ -581,7 +581,7 @@ impl<H: Http> Worker<H> {
         let Some(appid) = exact_title(&job.name, &hits) else {
             return Ok(());
         };
-        self.steam_meta(appid, want, res)?;
+        let found = self.steam_meta(appid, want, res)?;
         let year = parse::title_year(&job.name).or(job.wiki.year);
         if let (Some(y), Some(got)) = (year, res.meta.release_year)
             && (got - y).abs() > 1
@@ -589,28 +589,51 @@ impl<H: Http> Worker<H> {
             log::info!("Steam search: {} ({}): app {appid} is from {got}, not {y}; skipped", job.name, job.id);
             res.meta = Metadata::default();
             want.meta = true;
+        } else if found {
+            res.meta.themes = self.steam_tags(appid);
         }
         Ok(())
     }
 
-    /// The app's metadata from the store's `appdetails` page. A definitive answer (found or
-    /// not) settles `want.meta`; a transient one is returned.
-    pub(super) fn steam_meta(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+    /// The community's top tags of an app (`parse_hover_tags`). Best-effort: the page is meant
+    /// for the browser, so trouble reading it costs only the tags, never the job.
+    fn steam_tags(&mut self, appid: u32) -> Vec<String> {
+        let url = format!("{STEAM_HOVER}/{appid}?l=english");
+        match self.get(&url, Host::Store, None, MAX_JSON_BYTES) {
+            Ok(r) if r.status == 200 => parse::parse_hover_tags(&r.body),
+            Ok(r) => {
+                log::debug!("Steam tags of {appid}: HTTP {}", r.status);
+                vec![]
+            }
+            Err(Transient(e)) => {
+                log::info!("Steam tags of {appid}: {e}");
+                vec![]
+            }
+        }
+    }
+
+    /// The app's metadata from the store's `appdetails` page (true when the store has the app;
+    /// the caller adds `steam_tags` once it keeps the answer). A definitive answer, found or
+    /// not, settles `want.meta`; a transient one is returned.
+    pub(super) fn steam_meta(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<bool> {
         let url = format!("{STEAM_STORE}?appids={appid}&l=english");
         let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
-        match r.status {
+        let found = match r.status {
             200 => match parse::parse_appdetails(&r.body, appid) {
-                AppDetails::Found(m) => res.meta = *m,
-                AppDetails::NotFound => {}
+                AppDetails::Found(m) => {
+                    res.meta = *m;
+                    true
+                }
+                AppDetails::NotFound => false,
                 AppDetails::Invalid => {
                     return Err(Transient("appdetails: unexpected response".into()));
                 }
             },
-            s if is_definitive(s) => {}
+            s if is_definitive(s) => false,
             s => return Err(Transient(format!("appdetails: HTTP {s}"))),
-        }
+        };
         want.meta = false;
-        Ok(())
+        Ok(found)
     }
 
     pub(super) fn sgdb(&mut self, job: &Job, key: &str, want: &mut Wanted, res: &mut FetchResult) -> R<SgdbOutcome> {

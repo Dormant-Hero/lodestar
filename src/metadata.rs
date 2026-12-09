@@ -14,7 +14,10 @@
 //! Behaviour:
 //! - Steam games (when `steam_store`): missing art slots from the Steam CDN into
 //!   `<art_dir>/steam/<appid>/`, and metadata from the store's `appdetails` API while Steam is
-//!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources).
+//!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources). Its
+//!   categories become the game's features (modes, in IGDB's words) and the community's top
+//!   tags its themes (one more store request, best-effort). Fetched data only: the user's own
+//!   Tags are never written.
 //! - Other PC games are looked up on the Steam store by their exact title (one exact hit, a
 //!   year in the name or known for the game must agree) only with `match_by_title` on or for a
 //!   lookup the user asked for; such a match fills metadata, never art or ProtonDB.
@@ -144,6 +147,8 @@ const MAX_CANDIDATES: usize = 8;
 pub const USER_AGENT: &str = concat!("Lodestar/", env!("CARGO_PKG_VERSION"), " (game launcher)");
 const STEAM_CDN: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
 const STEAM_STORE: &str = "https://store.steampowered.com/api/appdetails";
+/// The store's hover popup for an app: the only keyless page that lists its community tags.
+const STEAM_HOVER: &str = "https://store.steampowered.com/apphoverpublic";
 const SGDB_API: &str = "https://www.steamgriddb.com/api/v2";
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
