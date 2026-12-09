@@ -353,7 +353,7 @@ fn vita_merged_folder(e: &EmuRef, apps: Option<&Path>) -> Option<String> {
 /// is; a sheet that lists its files by other names can't be opened. Cheap (cached facts only).
 pub fn unplayable_for(reg: &Registry, chosen: Option<(&Emulator, &Profile)>, e: &EmuRef) -> Option<String> {
     let Some(why) = unplayable_ref(e) else {
-        return chosen.and_then(|(_, profile)| renamed_track_problem(profile, e));
+        return chosen.and_then(|(emu, profile)| renamed_track_problem(reg, emu, profile, e));
     };
     let emu = chosen.map(|(x, _)| x);
     let Some(vita3k) = emu.filter(|x| x.def == "vita3k" && e.platform == "sony_vita" && is_dir(&e.rom)) else {
@@ -482,7 +482,7 @@ pub fn tracks(sheet: &Path) -> Vec<PathBuf> {
 }
 
 /// What a cue sheet / m3u lists ([`crate::scan::emulation::walk::sheet_files`]), cached.
-fn sheet_listing(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
+pub fn sheet_listing(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
     if let Some(t) = with_facts(sheet, |f| f.sheet.clone()) {
         return t;
     }
@@ -621,12 +621,14 @@ pub fn renamed_tracks(sheet: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Why the emulator can't open a sheet Play starts with this profile: it lists a file by another
-/// name than the file's own.
-fn renamed_track_problem(profile: &Profile, e: &EmuRef) -> Option<String> {
+/// name than the file's own, and the emulator can't be given a corrected copy of a cue sheet
+/// ([`super::discs::corrects_sheets`]).
+fn renamed_track_problem(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Option<String> {
+    let corrected = |p: &Path| ext_of(p) == "cue" && super::discs::corrects_sheets(reg, emu, profile);
     let (sheet, renamed) = disc_files(profile, e)
         .into_iter()
         .map(|(_, p)| (renamed_tracks(&p), p))
-        .find(|(r, _)| !r.is_empty())
+        .find(|(r, p)| !r.is_empty() && !corrected(p))
         .map(|(r, p)| (p, r))?;
     let ext = ext_of(&sheet);
     let (name, file) = &renamed[0];
@@ -1250,13 +1252,26 @@ pub fn build(
     {
         words.push("{rom}".into());
     }
+    // A cue sheet that lists its files by other names than theirs starts from a corrected copy.
+    let corrected = |p: PathBuf| {
+        if ext_of(&p) != "cue" || renamed_tracks(&p).is_empty() || !super::discs::corrects_sheets(reg, emu, profile) {
+            return p;
+        }
+        super::discs::corrected_sheet(e, &p).unwrap_or_else(|err| {
+            log::warn!("emulation: no corrected copy of {}: {err}", p.display());
+            p
+        })
+    };
     let playlist = match super::discs::plan(reg, emu, profile, e) {
-        super::discs::Plan::Playlist(files) => super::discs::write_playlist(e, &files)
-            .map_err(|err| log::warn!("emulation: no playlist for {}: {err}", e.rom.display()))
-            .ok(),
+        super::discs::Plan::Playlist(files) => {
+            let files: Vec<PathBuf> = files.into_iter().map(corrected).collect();
+            super::discs::write_playlist(e, &files)
+                .map_err(|err| log::warn!("emulation: no playlist for {}: {err}", e.rom.display()))
+                .ok()
+        }
         _ => None,
     };
-    let launch = playlist.clone().unwrap_or_else(|| launch_file(profile, e));
+    let launch = playlist.unwrap_or_else(|| corrected(launch_file(profile, e)));
     if let Some(why) = vita_update_archive(reg, emu, e, &launch) {
         return Err(why);
     }
@@ -1377,7 +1392,9 @@ pub fn build(
                 a.push(format!("--filesystem={}", dir.display()));
             }
             let root = super::discs::playlist_root();
-            if playlist.is_some() && !detect::fs_covers(&detect::flatpak_access(&reg.home, app_id), &reg.home, &root) {
+            if launch.starts_with(&root)
+                && !detect::fs_covers(&detect::flatpak_access(&reg.home, app_id), &reg.home, &root)
+            {
                 a.push(format!("--filesystem={}:ro", root.display()));
             }
             let command = match version {

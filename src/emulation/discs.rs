@@ -42,6 +42,23 @@ const PLAYLIST_CORES: &[&str] = &[
     "mednafen_pce",
 ];
 
+/// Emulators that open a cue sheet's files by full paths: DuckStation (`cd_image_cue.cpp`).
+/// Standalone Mednafen refuses full paths unless told otherwise (`filesys.untrusted_fip_check`).
+const FULL_PATH_SHEET_EMULATORS: &[&str] = &["duckstation"];
+
+/// RetroArch cores that do: SwanStation (as DuckStation), PCSX ReARMed (`cdriso.c` opens the name
+/// as it is first) and the Beetle cores (`MDFN_EvalFIP`). Genesis Plus GX puts the sheet's folder
+/// before every name.
+const FULL_PATH_SHEET_CORES: &[&str] = &[
+    "mednafen_psx_hw",
+    "mednafen_psx",
+    "swanstation",
+    "pcsx_rearmed",
+    "mednafen_saturn",
+    "mednafen_pce_fast",
+    "mednafen_pce",
+];
+
 pub fn plan(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Plan {
     // A disc whose file is gone is left out: Dolphin refuses a playlist with a missing file.
     let discs: Vec<(u32, PathBuf)> =
@@ -57,15 +74,24 @@ pub fn plan(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Pl
 }
 
 fn reads_playlists(reg: &Registry, emu: &Emulator, profile: &Profile) -> bool {
-    if !profile.accepts_ext("m3u") {
-        return false;
-    }
+    profile.accepts_ext("m3u") && takes_full_paths(reg, emu, profile, PLAYLIST_EMULATORS, PLAYLIST_CORES)
+}
+
+/// Whether the emulator opens a cue sheet's files by full paths, so a sheet that lists them by
+/// other names than theirs can start from a corrected copy ([`corrected_sheet`]).
+pub fn corrects_sheets(reg: &Registry, emu: &Emulator, profile: &Profile) -> bool {
+    takes_full_paths(reg, emu, profile, FULL_PATH_SHEET_EMULATORS, FULL_PATH_SHEET_CORES)
+}
+
+/// The emulator is one of `emulators`, or the profile's core one of `cores` in a RetroArch that
+/// keeps its saves in its own folders (a file started from Lodestar's cache finds them there).
+fn takes_full_paths(reg: &Registry, emu: &Emulator, profile: &Profile, emulators: &[&str], cores: &[&str]) -> bool {
     match profile.core.as_deref() {
         Some(core) => {
             let name = Path::new(core).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            PLAYLIST_CORES.contains(&name.trim_end_matches("_libretro")) && retroarch_keeps_saves(emu, &reg.home)
+            cores.contains(&name.trim_end_matches("_libretro")) && retroarch_keeps_saves(emu, &reg.home)
         }
-        None => PLAYLIST_EMULATORS.contains(&emu.def.as_str()),
+        None => emulators.contains(&emu.def.as_str()),
     }
 }
 
@@ -115,28 +141,73 @@ pub fn playlist_root() -> PathBuf {
     crate::config::Paths::detect().cache_dir.join("disc-sets")
 }
 
+/// Lodestar's folder for the files it writes for game `e`.
+fn game_dir(e: &EmuRef) -> PathBuf {
+    playlist_root().join(format!("{:08x}", crc32fast::hash(e.rom.as_os_str().as_encoded_bytes())))
+}
+
+/// Writes `text` to `path` with `write` when it isn't there yet. The disk is looked at once per
+/// file and run, as commands are built on the UI thread too.
+fn write_once(
+    path: &Path,
+    text: String,
+    write: impl FnOnce(&Path, &str) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    static WRITTEN: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let written = written.get_or_insert_with(HashMap::new);
+    if written.get(path) == Some(&text) {
+        return Ok(());
+    }
+    if std::fs::read_to_string(path).ok().as_deref() != Some(text.as_str()) {
+        write(path, &text)?;
+    }
+    written.insert(path.to_path_buf(), text);
+    Ok(())
+}
+
 /// The playlist of `e`'s discs (`files`, lowest disc first), written when it is new or the
 /// discs changed. It is named like the first disc's file, so emulators that name saves after
-/// the file they start keep using the first disc's saves. The disk is looked at once per
-/// playlist and run, as commands are built on the UI thread too.
+/// the file they start keep using the first disc's saves.
 pub fn write_playlist(e: &EmuRef, files: &[PathBuf]) -> std::io::Result<PathBuf> {
-    static WRITTEN: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
-    let dir = playlist_root().join(format!("{:08x}", crc32fast::hash(e.rom.as_os_str().as_encoded_bytes())));
+    let dir = game_dir(e);
     let stem = files.first().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let path = dir.join(format!("{stem}.m3u"));
     let text: String = files.iter().map(|f| format!("{}\n", f.display())).collect();
-    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    let written = written.get_or_insert_with(HashMap::new);
-    if written.get(&path) == Some(&text) {
-        return Ok(path);
-    }
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+    write_once(&path, text, |path, text| {
         std::fs::create_dir_all(&dir)?;
-        for old in std::fs::read_dir(&dir)?.flatten().map(|d| d.path()).filter(|p| *p != path) {
+        for old in std::fs::read_dir(&dir)?.flatten().map(|d| d.path()).filter(|p| p != path) {
             let _ = std::fs::remove_file(old);
         }
-        std::fs::write(&path, &text)?;
+        std::fs::write(path, text)
+    })?;
+    Ok(path)
+}
+
+/// A copy of cue sheet `sheet` that lists its files by their full paths, in Lodestar's cache:
+/// for a sheet that lists them by other names than theirs ([`registry::renamed_tracks`]). It
+/// has the sheet's name, so saves named after the file started stay the same.
+pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
+    let text = crate::scan::util::read_text(sheet)?;
+    let mut files = registry::sheet_listing(sheet).into_iter().map(|(_, found)| found);
+    let mut out = String::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let t = line.trim();
+        match t.get(..5).filter(|w| w.eq_ignore_ascii_case("FILE ")).and_then(|_| files.next()) {
+            Some(Some(file)) => {
+                let kind = t.rsplit_once(char::is_whitespace).map(|(_, k)| k).filter(|k| !k.contains('"'));
+                out.push_str(&format!("FILE \"{}\" {}\n", file.display(), kind.unwrap_or("BINARY")));
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
     }
-    written.insert(path.clone(), text);
+    let path = game_dir(e).join("sheets").join(sheet.file_name().unwrap_or_default());
+    write_once(&path, out, |path, text| {
+        std::fs::create_dir_all(path.parent().unwrap_or(path))?;
+        std::fs::write(path, text)
+    })?;
     Ok(path)
 }

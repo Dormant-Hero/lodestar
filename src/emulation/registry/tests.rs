@@ -1625,7 +1625,7 @@ fn retroarch_gets_a_playlist_only_when_it_keeps_saves_in_its_own_folders() {
 }
 
 #[test]
-fn a_cue_listing_its_files_by_other_names_says_which() {
+fn a_cue_listing_its_files_by_other_names_starts_corrected_or_says_which() {
     let tmp = tempfile::tempdir().unwrap();
     let psx = tmp.path().join("psx");
     let rr = "Ridge Racer Type 4 (USA)";
@@ -1650,6 +1650,18 @@ fn a_cue_listing_its_files_by_other_names_says_which() {
              again."
         )
     );
+    // DuckStation opens full paths: it starts a corrected copy in Lodestar's cache.
+    let reg = reg_of(vec![emu("duckstation", "duckstation", bin("/usr/bin/duckstation-qt"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
+    let copy = PathBuf::from(argv(build_spec(&reg, &x, &p, &e)).1.last().unwrap());
+    assert!(copy.starts_with(crate::emulation::discs::playlist_root()), "{copy:?}");
+    assert_eq!(copy.file_name(), cue.file_name());
+    assert_eq!(
+        std::fs::read_to_string(&copy).unwrap(),
+        format!("FILE \"{}\" BINARY\nFILE \"{}\" BINARY\n", bins[0].display(), bins[1].display())
+    );
+    assert_eq!(std::fs::read_to_string(&cue).unwrap().lines().count(), 2, "the user's own cue is left as it is");
     // A cue whose names are the files' own starts as it is.
     let tr = psx.join("Tomb Raider (USA).cue");
     write_file(&psx.join("Tomb Raider (USA).bin"), b"bin");
@@ -1657,4 +1669,5 @@ fn a_cue_listing_its_files_by_other_names_says_which() {
     let e = EmuRef { rom: tr.clone(), files: vec![psx.join("Tomb Raider (USA).bin")], ..e };
     assert!(renamed_tracks(&tr).is_empty());
     assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
+    assert_eq!(argv(build_spec(&reg, &x, &p, &e)).1.last().map(PathBuf::from), Some(tr));
 }
