@@ -55,6 +55,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
+                conditions: &[],
                 view: ViewKind::Games,
                 base: units::Base::new(parent, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
@@ -143,6 +144,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
+                conditions: &[],
                 view: ViewKind::Games,
                 base: units::Base::new(Parent::Screen, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
@@ -1040,4 +1042,21 @@ fn a_search_of_the_whole_theme_lists_the_elements_it_finds_settings_of() {
     assert_eq!(d.insp.search, "names under the covers", "the search is kept");
     let texts = (0..2).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
     assert!(texts.iter().any(|(t, _)| t.starts_with("Showing 2 of ")), "what it found there\n{texts:?}");
+}
+
+#[test]
+fn a_condition_says_under_its_field_whether_it_holds_now() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\n\
+                 visible_if = \"({game.installed} && {game.favorite})\"\nhidden_if = \"!{game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("hidden_if".into());
+    let texts: Vec<String> = (0..4).flat_map(|_| frames.frame(&mut d, vec![])).map(|(t, _)| t).collect();
+    let said = |line: &str| texts.iter().any(|t| t == line);
+    assert!(said("Now: false · {game.installed} is empty · {game.favorite} is empty"), "{texts:?}");
+    assert!(said("Now: true · {game.favorite} is empty"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.starts_with("Now: (")),
+        "the values aren't put in the condition's place: {texts:?}"
+    );
 }

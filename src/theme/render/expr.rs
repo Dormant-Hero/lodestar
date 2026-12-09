@@ -40,6 +40,14 @@ pub(super) fn chips(text: &str) -> Arc<Chips> {
     store::STORE.chips(text)
 }
 
+/// What is between the braces of each binding in `text`, in order (`game.name`, `game.genres[0]`).
+pub(crate) fn bindings_in(text: &str) -> impl Iterator<Item = &str> {
+    lex::pieces(text).filter_map(|piece| match piece {
+        lex::Piece::Bind(inside) => Some(inside),
+        lex::Piece::Text(_) => None,
+    })
+}
+
 /// Compile every text of a view's elements, nested ones included, ahead of drawing.
 pub(super) fn prepare_view(view: &View) {
     for e in &view.elements {

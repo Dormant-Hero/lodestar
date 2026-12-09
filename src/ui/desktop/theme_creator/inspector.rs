@@ -523,7 +523,23 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     };
     let console = console.map(|k| super::preview::console_label(&k, st));
     let problems = d.doc.as_ref().map(|doc| kept::problems(doc, d.view, &p, &shown)).unwrap_or_default();
-    let look = Look { values: &values, fonts: &fonts, palette: &palette, console, problems: &problems };
+    let c = shown.common();
+    let conditions: Vec<(String, String)> = [&c.visible_if, &c.hidden_if]
+        .into_iter()
+        .flatten()
+        .map(|cond| {
+            let now = d.pv.condition_now(st, d.doc.as_ref(), d.view, cond);
+            (cond.clone(), controls::condition_line(now.holds, &now.values))
+        })
+        .collect();
+    let look = Look {
+        values: &values,
+        conditions: &conditions,
+        fonts: &fonts,
+        palette: &palette,
+        console,
+        problems: &problems,
+    };
     let asked = settings(ui, d, kind, &p, look, pal);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -590,6 +606,7 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
 /// What the settings of an element are drawn with besides the element itself.
 struct Look<'a> {
     values: &'a HashMap<&'static str, String>,
+    conditions: &'a [(String, String)],
     fonts: &'a [String],
     palette: &'a Palette,
     /// The name of the console the preview shows.
@@ -600,7 +617,7 @@ struct Look<'a> {
 /// The settings of the element at `p`, drawn from the rows of its `kind`, and what they asked
 /// for.
 fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, look: Look, pal: &Pal) -> Option<Asked> {
-    let Look { values, fonts, palette, console, problems } = look;
+    let Look { values, conditions, fonts, palette, console, problems } = look;
     let shown = shown_stack(d);
     let doc = d.doc.as_ref()?;
     let place = Place { parent: parent(&doc.file, d.view, p), desktop: false, base: d.layer == Layer::Base };
@@ -620,6 +637,7 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
         palette,
         fonts,
         values,
+        conditions,
         view: d.view,
         base: units::Base::new(place.parent, place.desktop, d.pv.shape.ratio()),
         reading: d.insp.reading,
