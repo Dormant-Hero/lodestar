@@ -29,7 +29,8 @@ An element without a `width` or `height` takes the room its place gives it, or, 
 its content needs. A grid without `row_sizes` has one row that takes all the room, and likewise for its columns.
 A size Lodestar can't read is laid out as `"auto"`, as if it weren't set: a negative number, a word such as
 `"3x"`, a `[palette]` name the palette hasn't got or that holds a colour, and any binding other than one whole
-`{ui.…}` setting. The creator's Check page names such a palette name.
+`{ui.…}` setting. The creator's Check page names such a palette name. A length or share past a million (sizes,
+gaps, padding, margins, a canvas child's `pos` and `size`) counts as a million.
 
 `min = [width, height]` and `max = [width, height]` hold an element between two sizes; where both apply, `min`
 wins. An element that would stretch but is stopped by its `max` or its own size is centred in its place.

@@ -1524,7 +1524,7 @@ fn rect_el(common: Common) -> Element {
 #[test]
 fn hostile_sizes_neither_break_nor_stall_a_layout() {
     // Not-finite and huge sizes everywhere a size goes.
-    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -5.0];
+    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -5.0, 3e38, f32::MAX];
     let mut kids = vec![];
     for (i, v) in odd.iter().enumerate() {
         let side = Sides::new([*v; 4]);
@@ -1541,12 +1541,34 @@ fn hostile_sizes_neither_break_nor_stall_a_layout() {
         kids.push(rect_el(common));
     }
     let keys = BoxKeys { layout: BoxLayout::Stack, gap: Some(Ref::new(f32::NAN)), ..BoxKeys::default() };
-    let mut h = page_of(vec![Element::Box { keys, common: Common::default(), children: kids }]);
+    let stack = Element::Box { keys, common: Common::default(), children: kids };
+    let huge = Common {
+        id: "far".into(),
+        pos: [f32::MAX; 2],
+        size: [3e38; 2],
+        margin: Some(Sides::all(3e38)),
+        ..Common::default()
+    };
+    let keys = BoxKeys { layout: BoxLayout::Canvas, gap: Some(Ref::new(3e38)), ..BoxKeys::default() };
+    let padded = Common { padding: Some(Sides::all(3e38)), ..Common::default() };
+    let canvas = Element::Box { keys, common: padded, children: vec![rect_el(huge)] };
+    let share = Track::Size(Length::Word("3e38*".into()));
+    let keys = BoxKeys { layout: BoxLayout::Grid, column_sizes: vec![share.clone(), share], ..BoxKeys::default() };
+    let cell = |id: &str, col: u32| Common { id: id.into(), cell: Some(vec![0, col]), ..Common::default() };
+    let grid = Element::Box {
+        keys,
+        common: Common::default(),
+        children: vec![rect_el(cell("left", 0)), rect_el(cell("right", 1))],
+    };
+    let mut h = page_of(vec![stack, canvas, grid]);
     let out = h.draw(vec2(400.0, 300.0));
-    for i in 0..odd.len() {
-        let r = arranged(&format!("odd{i}"));
-        assert!([r.x, r.y, r.w, r.h].iter().all(|v| !v.is_nan()), "odd{i}: {r:?}");
+    let ids = (0..odd.len()).map(|i| format!("odd{i}")).chain(["far", "left", "right"].map(String::from));
+    for id in ids {
+        let r = arranged(&id);
+        assert!([r.x, r.y, r.w, r.h].iter().all(|v| !v.is_nan()), "{id}: {r:?}");
     }
+    assert_eq!(arranged("right").x, 200.0, "huge shares still split the room evenly");
+    assert_eq!([arranged("far").w, arranged("far").h], [LONGEST; 2], "a huge size is held to the longest");
     assert!(out.shapes.iter().all(|s| !s.shape.visual_bounding_rect().any_nan()));
     assert_eq!(layouts_in(|| drop(h.draw(vec2(400.0, 0.0)))), 1, "a part with no height lays out too");
 }

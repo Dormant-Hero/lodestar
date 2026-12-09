@@ -20,6 +20,9 @@ fn point_lengths_become_fractions_that_give_the_points_back() {
         }
     }
     assert_eq!(misses, 0);
+    for height in [3e38, f32::MAX, f32::INFINITY] {
+        assert_eq!(points::unit(height), 2f32.powi(127), "the largest power of two an f32 holds");
+    }
 }
 
 #[test]

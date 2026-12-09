@@ -55,6 +55,9 @@ const KEPT: usize = 32;
 const COPIES: usize = 500;
 /// A part lays out at most this many elements, repeated copies counted.
 const NODES: usize = 5_000;
+/// The longest length or largest share a part lays out (points): far past any screen, and
+/// small enough that adding up thousands of them stays finite.
+const LONGEST: f32 = 1e6;
 
 /// What building a part's layout tree goes by.
 struct Build {
@@ -527,7 +530,7 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
                 for (axis, v) in c.size.into_iter().enumerate() {
                     let side = if axis == 0 { &mut ch.width } else { &mut ch.height };
                     if side.is_none() && v.is_finite() && v > 0.0 {
-                        *side = Some(v);
+                        *side = Some(v.min(LONGEST));
                     }
                 }
             }
@@ -634,6 +637,14 @@ struct Sizes<'s> {
 
 impl Sizes<'_> {
     fn len(&self, l: &Length) -> Len {
+        match self.read(l) {
+            Len::Px(v) => Len::Px(v.min(LONGEST)),
+            Len::Star(w) => Len::Star(w.min(LONGEST)),
+            Len::Auto => Len::Auto,
+        }
+    }
+
+    fn read(&self, l: &Length) -> Len {
         let from = |v: Option<f32>| v.filter(|v| v.is_finite() && *v >= 0.0).map_or(Len::Auto, Len::Px);
         match l.size() {
             Some(Size::Points(v)) => Len::Px(v),
@@ -673,8 +684,10 @@ impl Sizes<'_> {
     }
 }
 
+/// A point number the layout can add up: 0 for one that isn't finite, the rest held within
+/// `LONGEST` either way.
 fn finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
+    if v.is_finite() { v.clamp(-LONGEST, LONGEST) } else { 0.0 }
 }
 
 fn sides(s: Option<&Sides>) -> [f32; 4] {

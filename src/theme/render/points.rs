@@ -13,9 +13,10 @@
 
 use super::*;
 
-/// The side of the frame a leaf `height` points tall is drawn in.
+/// The side of the frame a leaf `height` points tall is drawn in (at most 2^127, the largest
+/// power of two an f32 holds).
 pub(super) fn unit(height: f32) -> f32 {
-    2f32.powi(height.max(1.0).log2().round() as i32)
+    2f32.powi(height.max(1.0).log2().round().min(127.0) as i32)
 }
 
 /// The copy of `el` drawn at a size of `w` × `h` points in a frame of side `unit(h)`: its point
