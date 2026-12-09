@@ -186,7 +186,8 @@ pub fn write_playlist(e: &EmuRef, files: &[PathBuf]) -> std::io::Result<PathBuf>
 
 /// A copy of cue sheet `sheet` that lists its files by their full paths, in Lodestar's cache:
 /// for a sheet that lists them by other names than theirs ([`registry::renamed_tracks`]). It
-/// has the sheet's name, so saves named after the file started stay the same.
+/// has the sheet's name, so saves named after the file started stay the same, in a folder of
+/// its own (the discs of a set are often named alike: `CD1/Game.cue`, `CD2/Game.cue`).
 pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
     let text = crate::scan::util::read_text(sheet)?;
     let mut files = registry::sheet_listing(sheet).into_iter().map(|(_, found)| found);
@@ -204,7 +205,8 @@ pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
             }
         }
     }
-    let path = game_dir(e).join("sheets").join(sheet.file_name().unwrap_or_default());
+    let folder = format!("{:08x}", crc32fast::hash(sheet.as_os_str().as_encoded_bytes()));
+    let path = game_dir(e).join("sheets").join(folder).join(sheet.file_name().unwrap_or_default());
     write_once(&path, out, |path, text| {
         std::fs::create_dir_all(path.parent().unwrap_or(path))?;
         std::fs::write(path, text)

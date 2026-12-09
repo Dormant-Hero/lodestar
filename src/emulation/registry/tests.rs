@@ -1671,3 +1671,34 @@ fn a_cue_listing_its_files_by_other_names_starts_corrected_or_says_which() {
     assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
     assert_eq!(argv(build_spec(&reg, &x, &p, &e)).1.last().map(PathBuf::from), Some(tr));
 }
+
+/// Discs kept as `CD1/Game.cue` and `CD2/Game.cue` each get a corrected copy of their own: the
+/// playlist lists both discs, each copy its own disc's file.
+#[test]
+fn discs_whose_cues_share_a_name_keep_their_own_corrected_copies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let set = tmp.path().join("psx/Parasite Eve (USA)");
+    let (cues, bins): (Vec<PathBuf>, Vec<PathBuf>) = (1..=2)
+        .map(|d| (set.join(format!("CD{d}/Parasite Eve.cue")), set.join(format!("CD{d}/Parasite Eve.bin"))))
+        .unzip();
+    for (cue, bin) in cues.iter().zip(&bins) {
+        write_file(bin, b"bin");
+        write_file(cue, "FILE \"PARASITE EVE.BIN\" BINARY\n");
+    }
+    let e = EmuRef {
+        platform: "sony_playstation".into(),
+        rom: cues[0].clone(),
+        files: vec![bins[0].clone(), cues[1].clone(), bins[1].clone()],
+        ..Default::default()
+    };
+    let reg = reg_of(vec![emu("duckstation", "duckstation", bin("/usr/bin/duckstation-qt"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    let playlist = PathBuf::from(argv(build_spec(&reg, &x, &p, &e)).1.last().unwrap());
+    let copies: Vec<PathBuf> = std::fs::read_to_string(&playlist).unwrap().lines().map(PathBuf::from).collect();
+    assert_eq!(copies.len(), 2);
+    assert_ne!(copies[0], copies[1]);
+    for (copy, bin) in copies.iter().zip(&bins) {
+        assert_eq!(copy.file_name(), cues[0].file_name());
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), format!("FILE \"{}\" BINARY\n", bin.display()));
+    }
+}
