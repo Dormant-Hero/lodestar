@@ -259,8 +259,11 @@ fn scan_roots(
     for c in cands {
         per_root[c.root] += 1;
         let root = &roots[c.root];
+        // Lowest disc first: the first disc's entries keep the game's id and their name.
+        let mut copies: Vec<&(usize, PathBuf)> = c.copies.iter().collect();
+        copies.sort_by_key(|(_, rom)| names::disc_of(rom).unwrap_or(1));
         let absorbs: Vec<(Source, String)> =
-            c.copies.iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
+            copies.into_iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
         let (mut g, region) = build(reg, root, c, media.as_deref());
         g.absorbs = absorbs;
         games.push((g, region));

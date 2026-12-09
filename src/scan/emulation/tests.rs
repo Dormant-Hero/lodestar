@@ -2053,6 +2053,50 @@ fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
     assert_eq!((after[0].id, after[0].playtime_secs, after[0].favorite), (first, 1800, true));
 }
 
+/// An older scan whose first-disc entry started a second copy of that disc's cue: the set keeps
+/// that entry's id, and what the user gave it (its own name) wins over the other disc's.
+#[test]
+fn a_set_keeps_the_first_disc_entry_an_older_scan_made_from_another_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx/Chrono Cross (USA)");
+    for d in 1..=2 {
+        let stem = format!("Chrono Cross (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_010.{}", 40 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let stem = "Chrono Cross (USA) (Disc 1)";
+    write_file(&psx.join(stem).join(format!("{stem} - Copy.cue")), cue_text(&[&format!("{stem}.bin")]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1, "{:?}", summary(&now));
+    assert!(now[0].source_id.ends_with("(Disc 1).cue"), "{}", now[0].source_id);
+    let old_entry = |end: &str| {
+        let mut g = now[0].clone();
+        g.source_id = now[0].absorbs.iter().map(|(_, s)| s).find(|s| s.ends_with(end)).unwrap().clone();
+        g.absorbs.clear();
+        g.emu.as_mut().unwrap().files.clear();
+        g
+    };
+    // Disc 2 first, as an older scan may have listed it.
+    let old = [old_entry("(Disc 2).cue"), old_entry("(Disc 1) - Copy.cue")];
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    let first = before.iter().find(|g| g.source_id.ends_with("- Copy.cue")).unwrap().id;
+    for g in &before {
+        let disc = if g.id == first { 1 } else { 2 };
+        db.set_user_name(g.id, Some(&format!("my disc {disc}"))).unwrap();
+        db.add_playtime(g.id, 600).unwrap();
+    }
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        (after[0].id, after[0].source_id.as_str(), after[0].user_name.as_deref(), after[0].playtime_secs),
+        (first, now[0].source_id.as_str(), Some("my disc 1"), 1200)
+    );
+}
+
 /// A cue an older scan couldn't follow (its bin named another way) left the bin a game of its
 /// own, the one the user played: now the cue finds the bin, and the bin's entry hands over.
 #[test]

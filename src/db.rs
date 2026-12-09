@@ -956,6 +956,22 @@ fn existing_row(
             existing = find()?;
         }
     }
+    // A game that takes over entries an older scan made (the discs of a set): the first of them
+    // becomes its row, so it keeps that entry's id.
+    if existing.is_none()
+        && ok.contains(&g.source)
+        && let Some((old_id, old_sid)) = g
+            .absorbs
+            .iter()
+            .filter(|(src, _)| *src == g.source)
+            .find_map(|(_, sid)| renames.vanished.values().flatten().find(|(_, old)| old == sid).cloned())
+    {
+        conn.prepare_cached("UPDATE games SET source_id = ?2 WHERE id = ?1")?.execute(params![old_id, g.source_id])?;
+        for cands in renames.vanished.values_mut() {
+            cands.retain(|(_, sid)| *sid != old_sid);
+        }
+        existing = find()?;
+    }
     Ok(existing)
 }
 
