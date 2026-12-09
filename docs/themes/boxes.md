@@ -74,6 +74,11 @@ empty, or when it is a picture with no file (unless something shows in its place
 is shown, or a `fallback_text` that doesn't come out empty). Its neighbours close up, gaps included. To keep the
 space anyway, give the element a fixed `width` and `height`: it then shows nothing where it would have been.
 
+A picture with no file has no size of its own, so its stand-in shows only where the picture is given room: a
+`height` in a stack that runs down the page, a `width` in one that runs across, a grid cell whose row and column
+aren't `"auto"`, or the rest of a dock. A placeholder needs 2 points each way and a fallback text 8; with less,
+the picture takes no space either.
+
 `opacity` never takes an element out. An element faded to 0 keeps its space, so fading one in or out never moves
 the others.
 

@@ -1026,22 +1026,84 @@ fn a_placeholder_keeps_its_place_only_when_there_is_a_game_to_draw_it_for() {
         .concat(),
     );
     let mut h = Harness::new(&src);
-    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
-    let size = vec2(300.0, 400.0);
-    let lay_out = |h: &mut Harness, game: bool| {
-        h.with_frame(1.0, &mut |r, f| {
-            if !game {
-                f.base.game = None;
-            }
-            r.arrange_part(f, &prepared.view, DeskPart::Page, size);
-            r.arrangement_key(f, &prepared.view, DeskPart::Page, size)
-        })
-    };
-    let with_game = lay_out(&mut h, true);
+    let with_game = lay_out_page(&mut h, true);
     assert!(!collapsed("art"));
-    let without = lay_out(&mut h, false);
+    let without = lay_out_page(&mut h, false);
     assert!(collapsed("art"), "with no game the placeholder draws nothing");
     assert_ne!(with_game, without, "whether it stands in is part of the key");
+}
+
+/// Lays the page out at 300 x 400 with the harness's game or with none, and gives its
+/// arrangement key.
+fn lay_out_page(h: &mut Harness, game: bool) -> u64 {
+    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
+    let size = vec2(300.0, 400.0);
+    h.with_frame(1.0, &mut |r, f| {
+        if !game {
+            f.base.game = None;
+        }
+        r.arrange_part(f, &prepared.view, DeskPart::Page, size);
+        r.arrangement_key(f, &prepared.view, DeskPart::Page, size)
+    })
+}
+
+#[test]
+fn a_stand_in_with_no_room_to_show_in_takes_no_space() {
+    let art = |id: &str, keys: &str| {
+        format!(
+            "[[desktop.views.page.elements.children]]\nid = \"{id}\"\n{keys}\n\
+             type = \"image\"\npath = \"{{art.logo}}\"\n"
+        )
+    };
+    let src = stacked(
+        "page",
+        &[
+            child("a", "height = 10"),
+            art("placeholder", "placeholder = true"),
+            art("fallback", "fallback_text = \"{game.name}\""),
+            art("short", "fallback_text = \"{game.name}\"\nheight = 5"),
+            art("both", "placeholder = true\nfallback_text = \"{game.name}\"\nheight = 5"),
+            child("b", "height = 10"),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.draw(vec2(300.0, 400.0));
+    assert!(collapsed("placeholder"), "with no size of its own a stack gives it no room");
+    assert!(collapsed("fallback"));
+    assert!(collapsed("short"), "a fallback text needs 8 points");
+    assert_eq!(rect_of("both"), r(0.0, 14.0, 300.0, 5.0), "a placeholder shows in 5");
+    assert_eq!(rect_of("b").min.y, 23.0, "the gaps close up with them");
+
+    // The rest of a dock is room enough.
+    let mut h = Harness::new(&format!(
+        "{PAGE}type = \"box\"\nlayout = \"dock\"\n{}{}",
+        child("a", "dock = \"top\"\nheight = 10"),
+        art("fallback", "fallback_text = \"{game.name}\"")
+    ));
+    h.settle_fonts();
+    h.draw(vec2(300.0, 400.0));
+    assert_eq!(rect_of("fallback"), r(0.0, 10.0, 300.0, 390.0));
+
+    // A stack that runs across gives it no width, whatever its height.
+    let mut h = Harness::new(&format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\ndirection = \"horizontal\"\n{}",
+        art("fallback", "fallback_text = \"{game.name}\"\nheight = 20")
+    ));
+    h.settle_fonts();
+    h.draw(vec2(300.0, 400.0));
+    assert!(collapsed("fallback"));
+
+    // Without a game only the fallback text stands in, and it needs more room.
+    let mut h =
+        Harness::new(&stacked("page", &art("both", "placeholder = true\nfallback_text = \"No logo\"\nheight = 5")));
+    h.settle_fonts();
+    let with_game = lay_out_page(&mut h, true);
+    assert!(!collapsed("both"));
+    let without = lay_out_page(&mut h, false);
+    assert!(collapsed("both"));
+    assert_ne!(with_game, without, "the room it needs is part of the key");
 }
 
 /// The texts a frame drew.

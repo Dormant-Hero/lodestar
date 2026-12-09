@@ -43,6 +43,9 @@ struct Info<'v> {
     key: usize,
     index: usize,
     lays_out: Option<&'v BoxKeys>,
+    /// For a picture kept only for what shows in place of its file: the room that needs
+    /// (`stand_in_room`).
+    stand_in: Option<f32>,
 }
 
 type BoxNode<'v> = Node<Info<'v>>;
@@ -70,10 +73,13 @@ struct Build {
     left: usize,
 }
 
-/// Whether a picture with no file shows something else in its place, as its drawing does: a
-/// placeholder for a game, or a fallback text that comes out with something in it.
-fn stands_in(b: &Binder, common: &Common, fallback_text: Option<&str>) -> bool {
-    common.placeholder && b.game.is_some() || fallback_text.is_some_and(|t| !b.resolve(t, false).trim().is_empty())
+/// The least room, in points each way, in which a picture with no file shows something else in
+/// its place, as its drawing does: a placeholder for a game, or a fallback text that comes out
+/// with something in it. None when nothing would show.
+fn stand_in_room(b: &Binder, common: &Common, fallback_text: Option<&str>) -> Option<f32> {
+    let placeholder = (common.placeholder && b.game.is_some()).then_some(elements::PLACEHOLDER_ROOM);
+    let text = fallback_text.filter(|t| !b.resolve(t, false).trim().is_empty()).map(|_| elements::FALLBACK_ROOM);
+    placeholder.into_iter().chain(text).reduce(f32::min)
 }
 
 /// The state key of a part's root. Hashed from the part with the top bit set (`child_key`), so
@@ -185,7 +191,7 @@ impl Renderer {
                     let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
                     if !(fixed(&c.width) && fixed(&c.height)) {
                         self.natural_size(f, el).map(|s| s.map(|s| s.map(f32::to_bits))).hash(h);
-                        stands_in(&b, c, fallback_text.as_deref()).hash(h);
+                        stand_in_room(&b, c, fallback_text.as_deref()).map(f32::to_bits).hash(h);
                     }
                 }
                 _ => {}
@@ -197,13 +203,16 @@ impl Renderer {
         #[cfg(test)]
         tests::laid_out();
         let key = part_key(part);
-        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None });
+        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None });
         let mut b = Build { part, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
         engine::layout(&mut root, [size.x, size.y], &mut m);
         line_up_shares(&mut root, [size.x, size.y], &mut m);
+        if close_up_stand_ins_without_room(&mut root) {
+            engine::layout(&mut root, [size.x, size.y], &mut m);
+        }
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
@@ -234,7 +243,7 @@ impl Renderer {
 
     fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
         let part = b.part;
-        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None });
+        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None });
         let c = el.common();
         // Item data never changes a repeated part's layout: there only `visible = false` takes
         // an element out, and its conditions are checked when it is painted.
@@ -260,7 +269,7 @@ impl Renderer {
                 n.border = sides(keys.border_width.as_ref());
                 // Its content is laid out as a box's children are, measured at its full length
                 // along `direction`, and shown from its start (scrolling it is still to come).
-                let mut content = Node::new(Info { el: None, key, index: 0, lays_out: Some(keys) });
+                let mut content = Node::new(Info { el: None, key, index: 0, lays_out: Some(keys), stand_in: None });
                 content.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut content, keys, &sizes);
                 let horizontal = keys.direction == Some(Direction::Horizontal);
@@ -348,7 +357,10 @@ impl Renderer {
                     None
                 } else {
                     let picture = self.natural_size(f, el);
-                    collapse_when(picture.is_none() && !stands_in(&f.base, common, fallback_text.as_deref()), n);
+                    if picture.is_none() {
+                        n.data.stand_in = stand_in_room(&f.base, common, fallback_text.as_deref());
+                        collapse_when(n.data.stand_in.is_none(), n);
+                    }
                     picture.flatten()
                 };
                 n.content = Content::Image { natural, stretch: scale(*fit) };
@@ -525,6 +537,24 @@ fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
     }
     raise(root, &widest);
     engine::layout(root, size, m);
+}
+
+/// Takes out each picture kept for its stand-in that was laid out with too little room to draw
+/// it (one with no size of its own in a stack, say), so it shows nothing and takes no space.
+/// Whether it took any out.
+fn close_up_stand_ins_without_room(n: &mut BoxNode) -> bool {
+    if n.vis == Vis::Collapsed {
+        return false;
+    }
+    if n.data.stand_in.is_some_and(|room| n.rect.w < room || n.rect.h < room) {
+        n.vis = Vis::Collapsed;
+        return true;
+    }
+    let mut any = false;
+    for ch in &mut n.children {
+        any |= close_up_stand_ins_without_room(ch);
+    }
+    any
 }
 
 /// The engine panel for a box's `layout`, with its `gap`. A dock box lays its last `fill` child

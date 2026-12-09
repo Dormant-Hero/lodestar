@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The least room, in points each way, a placeholder is drawn in.
+pub(super) const PLACEHOLDER_ROOM: f32 = 2.0;
+/// The least room, in points each way, a fallback text is drawn in.
+pub(super) const FALLBACK_ROOM: f32 = 8.0;
+
 /// Drawn icon in front of a chip (fonts lack these glyphs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ChipIcon {
@@ -243,7 +248,7 @@ impl Renderer {
     /// on one line (two for long names), centred like a logo would be.
     fn paint_fallback_text(f: &mut Frame, common: &Common, text: &str, style: Option<&TextStyle>) {
         let rect = Self::elem_rect(f, common, Vec2::ZERO);
-        if rect.width() < 8.0 || rect.height() < 8.0 {
+        if rect.width() < FALLBACK_ROOM || rect.height() < FALLBACK_ROOM {
             return;
         }
         let sh = f.sh();
@@ -278,7 +283,7 @@ impl Renderer {
     /// image's mask would fade the picture.
     fn paint_placeholder(f: &mut Frame, common: &Common, g: &Game) {
         let rect = f.bleed(Self::elem_rect(f, common, Vec2::ZERO));
-        if rect.width() < 2.0 || rect.height() < 2.0 {
+        if rect.width() < PLACEHOLDER_ROOM || rect.height() < PLACEHOLDER_ROOM {
             return;
         }
         let tint = placeholder_tint(g);
