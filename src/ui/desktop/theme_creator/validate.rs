@@ -577,10 +577,10 @@ pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
     check_with(&doc.file, Some(doc.folder()), Some(&doc.raw), doc.opened.iter().chain(&doc.filled))
 }
 
-/// The lines of the page that come from notes and from the values it can't read: the first
-/// `limits::NOTES` of the most severe level first, then one line counting the rest, as a list
-/// of notes keeps them. A problem found past the cap takes the place of a less severe line, so
-/// a thousand warnings never hide it.
+/// The lines of the page that come from notes and from the values and conditions of elements
+/// (each with its key, which Show goes to): the first `limits::NOTES` of the most severe level
+/// first, then one line counting the rest, as a list of notes keeps them. A problem found past
+/// the cap takes the place of a less severe line, so a thousand warnings never hide it.
 #[derive(Default)]
 struct Listed {
     /// By level, `Level::Problem` first.
@@ -718,7 +718,8 @@ fn check_with<'a>(
                         );
                     }
                 }
-                for (cond, never) in [(&c.visible_if, "shows"), (&c.hidden_if, "hides")] {
+                for (key, cond, never) in [("visible_if", &c.visible_if, "shows"), ("hidden_if", &c.hidden_if, "hides")]
+                {
                     use crate::theme::render::expr::{ConditionCheck, condition_problems};
                     for check in cond.as_deref().map(condition_problems).unwrap_or_default() {
                         let text = match check {
@@ -749,7 +750,12 @@ fn check_with<'a>(
                                 if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
                         };
-                        add(Level::Warning, text, at.clone());
+                        listed.add(Level::Warning, || Finding {
+                            level: Level::Warning,
+                            text,
+                            at: at.clone(),
+                            key: Some(key.to_string()),
+                        });
                     }
                 }
                 if let Some(d) = folder {
@@ -1184,6 +1190,7 @@ mod condition_tests {
             .filter(|f| f.text.contains("condition") || f.text.contains("“!”"))
             .map(|f| {
                 assert!(f.at.is_some(), "Show goes to the element: {f:?}");
+                assert_eq!(f.key.as_deref(), Some(key), "and to the condition in it");
                 (f.level, f.text)
             })
             .collect()
