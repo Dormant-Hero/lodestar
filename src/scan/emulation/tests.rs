@@ -1402,6 +1402,13 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
         "Saga (Mode A) (Disc 1).chd",
         "Saga (Mode B) (Disc 1).chd",
         "Saga (Mode A) (Disc 2).chd",
+        // A revision on one disc only is still one set; two whole revisions are two.
+        "Metal Gear Solid (Europe) (Disc 1) (Rev 1).chd",
+        "Metal Gear Solid (Europe) (Disc 2).chd",
+        "Riven (USA) (Disc 1).chd",
+        "Riven (USA) (Disc 2).chd",
+        "Riven (USA) (Disc 1) (Rev 1).chd",
+        "Riven (USA) (Disc 2) (Rev 1).chd",
     ] {
         write_file(&roms.join(f), b"MComprHD");
     }
@@ -1424,6 +1431,13 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
     let saga: Vec<&ScannedGame> = games.iter().filter(|g| g.name == "Saga").collect();
     assert_eq!(saga.len(), 2, "{names:?}");
     assert_eq!(saga.iter().map(|g| g.emu.as_ref().unwrap().files.len()).sum::<usize>(), 1, "Mode A discs 1 + 2 only");
+    let mgs: Vec<&ScannedGame> = games.iter().filter(|g| g.name == "Metal Gear Solid").collect();
+    assert_eq!(mgs.len(), 1, "{names:?}");
+    assert!(mgs[0].emu.as_ref().unwrap().rom.to_string_lossy().contains("(Disc 1) (Rev 1)"));
+    assert_eq!(mgs[0].emu.as_ref().unwrap().files.len(), 1);
+    let riven: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Riven")).collect();
+    assert_eq!(riven.len(), 2, "{names:?}");
+    assert!(riven.iter().all(|g| g.emu.as_ref().unwrap().files.len() == 1));
 }
 
 /// What Play would start for a scanned game with `emulators` (the profile `choose` picks).

@@ -264,9 +264,24 @@ pub fn disc_group_key(name: &str) -> String {
 /// Turismo Mode) (Disc 1)" and "Gran Turismo 2 (Arcade Mode) (Disc 2)" share it; "(USA)" and
 /// "(Europe)" discs don't.
 pub fn disc_release_key(name: &str) -> String {
+    release_key(name, release_tag)
+}
+
+/// [`disc_release_key`] without the version: a set whose "(Rev 1)" is on only some discs.
+pub fn disc_set_key(name: &str) -> String {
+    release_key(name, |t| release_tag(t) && !version_tag(t))
+}
+
+fn release_key(name: &str, keep: impl Fn(&str) -> bool) -> String {
     let (title, tags) = split_disc_tags(name);
-    let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t) && release_tag(t)).map(String::as_str).collect();
+    let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t) && keep(t)).map(String::as_str).collect();
     format!("{}|{}", key(&title), rest.join("|").to_lowercase())
+}
+
+/// A version tag: "Rev 1", "v1.1".
+fn version_tag(tag: &str) -> bool {
+    let l = tag.trim().to_ascii_lowercase();
+    l.starts_with("rev") || (l.starts_with('v') && l[1..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// A tag that makes a different release: region, languages ("En,Fr,De"), version ("Rev 1",
@@ -281,7 +296,7 @@ fn release_tag(tag: &str) -> bool {
         (p.len() == 2 || p.len() == 5 && p.as_bytes()[2] == b'-')
             && p.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
     });
-    let version = l.starts_with("rev") || (l.starts_with('v') && l[1..].starts_with(|c: char| c.is_ascii_digit()));
+    let version = version_tag(tag);
     let status = ["beta", "proto", "demo", "sample", "kiosk", "debug", "promo", "unl", "pirate", "hack"]
         .iter()
         .any(|b| l.starts_with(b))
