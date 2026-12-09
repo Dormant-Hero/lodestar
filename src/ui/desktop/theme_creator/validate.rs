@@ -743,8 +743,9 @@ fn check_with<'a>(
                                 if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
                             ConditionCheck::NeverHolds { term, fix, marks } => format!(
-                                "{} ({vname}): in “{term}”, only the first “!” is read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
+                                "{} ({vname}): in “{term}”, {} read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
                                 label(e),
+                                if marks > 1 { "only the first “!” is" } else { "the “!” is" },
                                 if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
                         };
@@ -1386,6 +1387,14 @@ mod condition_tests {
         );
         // `&&` cuts the group, so no fix of it could be read.
         assert_eq!(lines("visible_if", "!!({game.favorite} && {art.logo})"), []);
+        // A single `!` before a quote turns around everything after it, read as one quoted text.
+        assert_eq!(
+            lines("visible_if", "!\"{game.name}\" == \"Portal\""),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!\"{game.name}\" == \"Portal\"”, the “!” is read as “not”, and what follows it as plain text, so the test never holds. To turn it around, write “\"{game.name}\" != \"Portal\"”.".to_string()
+            )]
+        );
         // What the line says: the term never holds, whatever the game.
         let g = crate::model::Game { favorite: true, ..crate::model::Game::blank("Portal") };
         let b = crate::theme::render::Binder::default().with_game(Some(&g));
