@@ -659,6 +659,26 @@ fn title_backfill_asks_only_steam_and_only_fills_gaps() {
     assert!(eligible(&Job::title_backfill(&picked).unwrap(), &cfg(true, None)));
 }
 
+/// A name the search can't find as typed ("Nioh 2 – The Complete Edition") is tried by its
+/// plain words, as the artwork engine does.
+#[test]
+fn title_search_tries_plain_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    let name = "Nioh 2 – The Complete Edition";
+    let g = Game { id: 13, source: Source::Gog, source_id: "8".into(), ..Game::blank(name) };
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route(name), &store_hits(&[]))
+            .ok(&storesearch_route("nioh 2 the complete edition"), &store_hits(&[(1245620, name)]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&Job::from_game(&g), &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+}
+
 /// A console game kept in a PC library (a Lutris game on a Nintendo 64 platform) is no PC game,
 /// as the artwork lists already know, so it is never searched for its title.
 #[test]
@@ -691,7 +711,8 @@ fn a_same_titled_game_of_another_year_is_not_taken() {
     let mut w = worker(http(), tmp.path());
     let r = w.process(&Job::from_game(&g), &on).unwrap();
     assert_eq!(r.meta, Metadata::default(), "2022 is not 2006");
-    assert_eq!(w.http.calls.len(), 2, "the page was read to learn the year; no tags for a dropped match");
+    assert!(w.http.calls.iter().any(|(u, _)| u.starts_with(STEAM_STORE)), "the page was read to learn the year");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "no tags for a dropped match");
     // The scanner knows the year (no bracket in the name): the same check.
     let mut g = Game { id: 5, source: Source::Gog, source_id: "3".into(), ..Game::blank("Prey") };
     g.meta.release_year = Some(2006);

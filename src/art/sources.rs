@@ -333,6 +333,20 @@ pub fn exact_title<'a>(name: &str, hits: &'a [StoreHit]) -> Option<&'a StoreHit>
     }
 }
 
+/// The terms Steam's search is tried with for `name`, in order: the name as it is, then without
+/// trademark signs and brackets, then its plain words. The search finds nothing for some exact
+/// names ("Nioh 2 – The Complete Edition": the dash) that it finds by their words, so the next
+/// term is tried when one gives no match.
+pub fn search_terms(name: &str) -> Vec<String> {
+    let mut terms: Vec<String> = vec![];
+    for t in [name.trim().to_string(), crate::metadata::parse::search_name(name), norm_name(name)] {
+        if !t.is_empty() && !terms.iter().any(|s| s.eq_ignore_ascii_case(&t)) {
+            terms.push(t);
+        }
+    }
+    terms
+}
+
 pub fn confident_sgdb(name: &str, games: &[SgdbGame]) -> Option<u64> {
     games.iter().find(|g| same_name(name, &g.name)).map(|g| g.id)
 }

@@ -176,6 +176,14 @@ fn names_match_only_when_normalised_equal() {
     assert_eq!(exact("Doom (2016)", &doom), None, "no hit carries 2016, two are 'Doom'");
     assert_eq!(exact("Half-Life (1998)", &[hit(70, "Half-Life")]), Some(70), "the year is checked later");
     assert_eq!(exact("", &doom), None);
+    // The terms a search tries, most exact first; nothing twice.
+    assert_eq!(
+        search_terms("Nioh 2 – The Complete Edition"),
+        ["Nioh 2 – The Complete Edition", "nioh 2 the complete edition"]
+    );
+    assert_eq!(search_terms(" ELDEN RING™ (2022) "), ["ELDEN RING™ (2022)", "ELDEN RING"], "case doesn't count twice");
+    assert_eq!(search_terms("Portal"), ["Portal"]);
+    assert!(search_terms("  ").is_empty());
     let games = parse_sgdb_games(fixture!("sgdb_autocomplete.json")).unwrap();
     assert_eq!(confident_sgdb("RuneLite", &games), Some(5254936));
     assert_eq!(confident_sgdb("Rune", &games), None);

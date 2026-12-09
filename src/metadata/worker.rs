@@ -590,17 +590,17 @@ impl<H: Http> Worker<H> {
     /// Metadata only: art and ProtonDB stay with games Steam knows by id. Returns the app whose
     /// page was taken.
     fn steam_by_title(&mut self, job: &Job, want: &mut Wanted, res: &mut FetchResult) -> R<Option<u32>> {
-        use crate::art::sources::{exact_title, parse_storesearch, storesearch_url};
-        let r = self.get(&storesearch_url(&parse::search_name(&job.name)), Host::Store, None, MAX_JSON_BYTES)?;
-        let hits = match r.status {
-            200 => parse_storesearch(&r.body).ok_or_else(|| Transient("storesearch: unexpected response".into()))?,
-            s if is_definitive(s) => return Ok(None),
-            s => return Err(Transient(format!("storesearch: HTTP {s}"))),
-        };
-        let Some(hit) = exact_title(&job.name, &hits) else {
+        use crate::art::sources::{exact_title, search_terms};
+        let mut hit = None;
+        for term in search_terms(&job.name) {
+            hit = exact_title(&job.name, &self.store_search(&term)?).cloned();
+            if hit.is_some() {
+                break;
+            }
+        }
+        let Some(hit) = hit else {
             return Ok(None);
         };
-        let hit = hit.clone();
         let found = self.steam_meta(hit.appid, want, res)?;
         // A hit titled with the game's own year ("DOOM (1993)") is that game, whatever date
         // the store gives its re-release; otherwise the page's year has to agree with the
@@ -616,6 +616,17 @@ impl<H: Http> Worker<H> {
             return Ok(None);
         }
         Ok(found.then_some(hit.appid))
+    }
+
+    /// Steam's search hits for `term` (none for a definitive "nothing"; trouble is transient).
+    fn store_search(&mut self, term: &str) -> R<Vec<crate::art::sources::StoreHit>> {
+        use crate::art::sources::{parse_storesearch, storesearch_url};
+        let r = self.get(&storesearch_url(term), Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => parse_storesearch(&r.body).ok_or_else(|| Transient("storesearch: unexpected response".into())),
+            s if is_definitive(s) => Ok(vec![]),
+            s => Err(Transient(format!("storesearch: HTTP {s}"))),
+        }
     }
 
     /// The community's top tags of an app (`parse_hover_tags`); none when the store has no
