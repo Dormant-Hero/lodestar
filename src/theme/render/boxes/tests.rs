@@ -1165,6 +1165,41 @@ fn a_scroll_box_lays_its_content_out_at_full_length_and_cuts_it_to_its_rect() {
 }
 
 #[test]
+fn a_horizontal_scroll_box_lays_its_content_out_at_full_width() {
+    let cols: String = (0..20).map(|i| child(&format!("col{i}"), "width = 30")).collect();
+    let src = format!(
+        "{PAGE}type = \"scroll\"\nid = \"strip\"\ndirection = \"horizontal\"\ngap = 2\nheight = 100\nvalign = \"top\"\n{cols}"
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 200.0));
+    assert_eq!(rect_of("strip"), r(0.0, 0.0, 300.0, 100.0));
+    assert_eq!(rect_of("col19"), r(19.0 * 32.0, 0.0, 30.0, 100.0), "laid out at its full width");
+}
+
+#[test]
+fn a_scroll_box_ends_where_its_content_does_along_its_direction() {
+    // An overlay's part pinned to the far end sits at the end of the content, not of the box.
+    let overlay = |scroll: &str, long: &str, end: &str| {
+        let src = format!(
+            "{PAGE}type = \"scroll\"\nlayout = \"overlay\"\n{scroll}\n{}{}",
+            child("long", long),
+            child("end", end)
+        );
+        Harness::new(&src).draw(vec2(300.0, 200.0));
+        rect_of("end")
+    };
+    let across = overlay(
+        "direction = \"horizontal\"\nheight = 50\nvalign = \"bottom\"",
+        "width = 600\nhalign = \"left\"",
+        "width = 30\nhalign = \"right\"",
+    );
+    assert_eq!(across, r(570.0, 150.0, 30.0, 50.0));
+    let down =
+        overlay("width = 50\nhalign = \"right\"", "height = 600\nvalign = \"top\"", "height = 30\nvalign = \"bottom\"");
+    assert_eq!(down, r(250.0, 570.0, 50.0, 30.0));
+}
+
+#[test]
 fn a_part_is_drawn_with_the_desktops_options_not_the_controllers() {
     let src = format!(
         "{PAGE}type = \"box\"\nvalign = \"top\"\n\
