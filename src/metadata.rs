@@ -231,8 +231,9 @@ pub(crate) struct Job {
     pub wiki: WikiJob,
     /// A lookup the user asked for (see `LookupReq`).
     pub lookup: Option<LookupReq>,
-    /// A PC game (not emulated, a ROM or on a RomM server): the PC stores may be searched for
-    /// its title (`title_search`); console titles aren't in them.
+    /// A PC game, as the artwork lists split them (`art_list`: not emulated and not on a console
+    /// platform), and not on a RomM server: the PC stores may be searched for its title
+    /// (`title_search`); console titles aren't in them.
     pub pc_game: bool,
     /// The store the user picked for this game's metadata (`UserEdits::metadata_source`): the
     /// only store asked, by exact title when it doesn't know the game by id.
@@ -284,7 +285,8 @@ impl Job {
             igdb_platform: crate::igdb::platform_of(g),
             wiki: WikiJob::of(g),
             lookup: None,
-            pc_game: g.emu.is_none() && !matches!(g.source, Source::Emulator | Source::Romm),
+            pc_game: crate::art::sources::art_list(g) == crate::art::ArtList::Pc
+                && !matches!(g.source, Source::Emulator | Source::Romm),
             source_pref: g.edits.metadata_source,
         }
     }

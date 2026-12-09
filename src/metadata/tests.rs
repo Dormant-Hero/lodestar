@@ -659,6 +659,19 @@ fn title_backfill_asks_only_steam_and_only_fills_gaps() {
     assert!(eligible(&Job::title_backfill(&picked).unwrap(), &cfg(true, None)));
 }
 
+/// A console game kept in a PC library (a Lutris game on a Nintendo 64 platform) is no PC game,
+/// as the artwork lists already know, so it is never searched for its title.
+#[test]
+fn console_games_kept_in_pc_libraries_are_never_title_searched() {
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    let n64 = Game { source: Source::Lutris, platform: Some("Nintendo 64".into()), ..Game::blank("Super Mario 64") };
+    let j = Job::from_game(&n64);
+    assert!(!j.pc_game && !eligible(&j, &on));
+    let pc = Game { source: Source::Lutris, platform: Some("Windows".into()), ..Game::blank("Prey") };
+    assert!(Job::from_game(&pc).pc_game);
+}
+
 /// A same-titled game of another year is another game: "Prey (2006)" must not get the text of
 /// Steam's Prey (2017). The year comes from the name's bracket, else from what the game knows.
 #[test]
