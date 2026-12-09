@@ -110,6 +110,20 @@ pub fn find(key: &str) -> Option<&'static Binding> {
     ALL.iter().find(|b| b.key == key)
 }
 
+/// A value as the picker shows it beside its binding: a file by its name only, and an empty
+/// value as "empty", with what that means in a condition for a value made for conditions.
+pub fn shown(b: &Binding, value: &str) -> String {
+    if value.is_empty() {
+        return if b.kind == Flag { "empty (false)" } else { "empty" }.to_string();
+    }
+    if b.kind == Picture || b.key == "theme.dir" {
+        return std::path::Path::new(value)
+            .file_name()
+            .map_or_else(|| value.to_string(), |n| n.to_string_lossy().into_owned());
+    }
+    value.to_string()
+}
+
 /// The groups in order.
 pub fn groups() -> Vec<&'static str> {
     let mut g: Vec<&str> = vec![];
@@ -145,7 +159,17 @@ pub fn unknown_in(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::unknown_in;
+    use super::{find, shown, unknown_in};
+
+    #[test]
+    fn an_empty_value_says_so_and_what_it_means_in_a_condition() {
+        let at = |key| find(key).expect("a value");
+        assert_eq!(shown(at("game.favorite"), ""), "empty (false)");
+        assert_eq!(shown(at("game.played"), "true"), "true");
+        assert_eq!(shown(at("game.completion"), ""), "empty");
+        assert_eq!(shown(at("art.logo"), "/home/someone/art/logo.png"), "logo.png");
+        assert_eq!(shown(at("theme.dir"), "/home/someone/themes/mine"), "mine");
+    }
 
     #[test]
     fn an_item_of_a_known_value_is_no_typo() {

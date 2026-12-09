@@ -989,19 +989,10 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
                             let r = ui
                                 .add(egui::Button::new(RichText::new(b.label).size(12.5)).min_size(vec2(230.0, 22.0)));
                             ui.label(RichText::new(format!("{{{}}}", b.key)).monospace().size(11.0).color(pal.dim));
-                            let v = binder_vals.get(b.key).cloned().unwrap_or_default();
-                            let v = if v.is_empty() {
-                                "—".to_string()
-                            } else if b.kind == bindings::Use::Picture || b.key == "theme.dir" {
-                                // Files by their name only.
-                                std::path::Path::new(&v)
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or(v)
-                            } else {
-                                v
-                            };
-                            ui.add(egui::Label::new(RichText::new(v).size(11.5).color(pal.text)).truncate());
+                            let v = binder_vals.get(b.key).map_or("", String::as_str);
+                            let color = if v.is_empty() { pal.dim } else { pal.text };
+                            let v = bindings::shown(b, v);
+                            ui.add(egui::Label::new(RichText::new(v).size(11.5).color(color)).truncate());
                             if r.clicked() {
                                 chosen = Some(format!("{{{}}}", b.key));
                             }
