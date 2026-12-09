@@ -358,10 +358,11 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
 }
 
 /// The one game add-on `a` goes with when its title id or name doesn't say (a game file with no
-/// title id, an update named "Game v1.3.0" or by its title id): the one game in the add-on's
-/// folder or the folder above it (not the console's folder, where many games are), else the
-/// one whose serial or title is the add-on's, else the one named like the add-on without its
-/// version words. A game whose own title id is known is never one of these.
+/// title id, an update named "Game v1.3.0" or by its title id): the only game in the add-on's
+/// folder or the folder above it (not the console's folder, where many games are) when the
+/// add-on's name names no other game, else the one whose serial or title is the add-on's, else
+/// the one named like the add-on without its version words. A game whose own title id is known
+/// is never one of these.
 fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
     let only = |hit: &dyn Fn(&Candidate) -> bool| -> Option<usize> {
         let mut hits = games
@@ -374,7 +375,20 @@ fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
     };
     let dir = a.rom.parent();
     let own_folder = |g: &Candidate| {
-        g.rom.parent().is_some_and(|d| d != g.console_dir && (Some(d) == dir || Some(d) == dir.and_then(Path::parent)))
+        g.platform.id == a.platform.id
+            && g.rom
+                .parent()
+                .is_some_and(|d| d != g.console_dir && (Some(d) == dir || Some(d) == dir.and_then(Path::parent)))
+    };
+    let own_name = without_version_words(&a.name_src);
+    let versionless = names::key(own_name);
+    let names_another = |g: &Candidate| {
+        !versionless.is_empty() && !names::uninformative(own_name) && versionless != names::key(&g.name_src)
+    };
+    let mut in_folder = games.iter().enumerate().filter(|(_, g)| own_folder(g)).map(|(i, _)| i);
+    let by_folder = match (in_folder.next(), in_folder.next()) {
+        (Some(i), None) if base_title(&games[i]).is_none() && !names_another(&games[i]) => Some(i),
+        _ => None,
     };
     let serial4 = |c: &Candidate| c.probe.serial.as_deref().and_then(|s| s.get(..4)).map(str::to_string);
     let same_serial =
@@ -385,16 +399,16 @@ fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
             *t == names::key(&g.name_src) || g.probe.title.as_deref().map(names::key).as_ref() == Some(t)
         })
     };
-    let versionless = names::key(without_version_words(&a.name_src));
     let same_name = |g: &Candidate| !versionless.is_empty() && names::key(&g.name_src) == versionless;
-    only(&own_folder).or_else(|| only(&|g| same_serial(g) || same_title(g))).or_else(|| only(&same_name))
+    by_folder.or_else(|| only(&|g| same_serial(g) || same_title(g))).or_else(|| only(&same_name))
 }
 
 /// A name without the version words at its end: "Super Mario Odyssey v1.3.0" -> "Super Mario
-/// Odyssey", "Mario Kart 8 Update v64" -> "Mario Kart 8".
+/// Odyssey", "Mario Kart 8 Update v64" -> "Mario Kart 8", "v1.3.0" -> "".
 fn without_version_words(name: &str) -> &str {
     let mut rest = name.trim();
-    while let Some((head, last)) = rest.rsplit_once(' ') {
+    while !rest.is_empty() {
+        let (head, last) = rest.rsplit_once(' ').unwrap_or(("", rest));
         let digits = last.trim_start_matches(['v', 'V']);
         let version = !digits.is_empty()
             && digits.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))

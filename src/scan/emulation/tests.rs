@@ -1612,6 +1612,36 @@ fn add_ons_without_their_game_are_one_entry_per_title_play_does_not_start() {
     assert_eq!(games[0].emu.as_ref().unwrap().updates, [update]);
 }
 
+/// The one game in an add-on's folder takes it only when that is the only game there and the
+/// add-on's name names no other game.
+#[test]
+fn an_add_on_goes_with_the_game_in_its_folder_only_when_nothing_says_otherwise() {
+    let tmp = tempfile::tempdir().unwrap();
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Games/Metroid Dread.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Games/Zelda Tears of the Kingdom [0100F2C0115B6000][v0].nsp"), nsp("0100F2C0115B6000"));
+    write_file(&sw.join("Games/Updates/Pokemon Scarlet [0100A3D008C5C800][v196608].nsp"), nsp("0100A3D008C5C800"));
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Super Mario Odyssey/v1.3.0.nsp"), nsp("0100000000010800"));
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(
+        summary(&games),
+        [
+            ("Metroid Dread".to_string(), 0),
+            ("Pokémon Scarlet".to_string(), 0),
+            ("Super Mario Odyssey".to_string(), 1),
+            ("Zelda Tears of the Kingdom".to_string(), 0)
+        ]
+    );
+    let gba = tmp.path().join("gba");
+    write_file(&gba.join("Translations/Mother 3 (Japan) (Patch).gba"), [1u8; 0x200]);
+    write_file(&gba.join("Translations/Tales of Phantasia (Japan).gba"), [2u8; 0x200]);
+    let games = preview_folder(&c, &folder(&gba)).unwrap();
+    let tales = games.iter().find(|g| g.name.starts_with("Tales of Phantasia")).unwrap();
+    assert!(tales.emu.as_ref().unwrap().files.is_empty(), "{:?}", summary(&games));
+}
+
 #[test]
 fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
     let tmp = tempfile::tempdir().unwrap();
