@@ -86,8 +86,11 @@ data never changes where things go:
   element they hide keeps its space and draws nothing (a favourite star keeps its corner on every tile).
 - An empty text or a missing picture keeps its space.
 - A text with a binding in it, such as `{game.name}`, is as tall as its lines (`max_lines`, else one) whatever it
-  says, and as wide as the room it is given; a longer value is cut with "…". In a horizontal stack or a wrap it
-  needs a `width`, as there it is given no room of its own.
+  says, and as wide as the room it is given; a longer value is cut with "…". Wherever it isn't stretched across
+  its place (in a horizontal stack, a wrap, a left or right dock edge, an `"auto"` column or a canvas without
+  `size`, or with a `halign` other than `"stretch"`) it is given no width of its own, so give it a `width`.
+- A clock is measured with the time it shows when the tile is laid out; give it a `width` so that a wider time
+  later on isn't cut.
 - A picture takes the room its `width`, `height` or place gives it; it never sizes itself.
 - A `repeat` box keeps its own size and lays out no copies, and `order` is left as the file has it.
 
