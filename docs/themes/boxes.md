@@ -125,5 +125,5 @@ over the control; whatever comes before it, under.
 ## Text
 
 Text in a box is measured with its font, size, letter spacing, line spacing, case and alignment, as it is drawn,
-so a text sized to its content is drawn on the lines it was measured on, without a "…" it wasn't measured with. Its padding
-works as it does everywhere: the left padding on both sides, the top padding above and below.
+so a text sized to its content is drawn on the lines it was measured on, without a "…" it wasn't measured with.
+Its padding works as it does everywhere: the left padding on both sides, the top padding above and below.

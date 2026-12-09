@@ -731,9 +731,10 @@ fn scale(fit: Fit) -> Scale {
 }
 
 /// Measures a text as `draw_text` lays it out: the same `draw::layout` with the same style
-/// keys (alignment too: it can change a galley's width), font size floor and line cut. Like the controller stack's `measure_text`, it adds
-/// half a point to the width and 1/64 point to the height, so the copy drawn in the measured
-/// box neither wraps nor loses a row that the measurement didn't.
+/// keys (alignment too: it can change a galley's width), font size floor and line cut. Like the
+/// controller stack's `measure_text`, it adds half a point to the width and 1/64 point to the
+/// height, so the copy drawn in the measured box neither wraps nor loses a row that the
+/// measurement didn't.
 struct TextMeasurer<'a> {
     painter: &'a Painter,
     fonts: &'a FontRegistry,
