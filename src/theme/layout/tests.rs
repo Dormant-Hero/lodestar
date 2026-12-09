@@ -188,6 +188,43 @@ fn a_tree_laid_out_again_keeps_its_viewbox_scale() {
 }
 
 #[test]
+fn a_node_taken_out_between_layouts_ends_as_one_never_laid_out() {
+    // Under a viewbox, which scales the slot and the scale of everything below it.
+    let tree = |gone: bool| {
+        let mut out = node("out");
+        out.margin = [10.0; 4];
+        out.children = vec![fixed("under", 100.0, 50.0)];
+        if gone {
+            out.vis = Vis::Collapsed;
+        }
+        let mut row = node("row");
+        row.panel = Panel::Stack { horizontal: true };
+        row.children = vec![fixed("kept", 480.0, 135.0), out];
+        let mut vb = node("vb");
+        vb.panel = Panel::Viewbox { stretch: Scale::Uniform };
+        vb.children = vec![row];
+        let mut root = node("root");
+        root.children = vec![vb];
+        root
+    };
+    let placed = |root: &N| ["kept", "out", "under"].map(|name| (find(root, name).rect, find(root, name).slot));
+    let scales = |root: &N| ["kept", "out", "under"].map(|name| find(root, name).scale);
+    let mut never = tree(true);
+    layout(&mut never, &mut Rough);
+    assert_eq!(scales(&never), [4.0; 3]);
+    assert_eq!(placed(&never)[1], (Rect::new(1920.0, 270.0, 0.0, 0.0), Rect::new(0.0, 270.0, 0.0, 0.0)));
+
+    let mut taken_out = tree(false);
+    layout(&mut taken_out, &mut Rough);
+    assert_eq!(scales(&taken_out), [3.2; 3], "the row is 600 wide with it in");
+    taken_out.children[0].children[0].children[1].vis = Vis::Collapsed;
+    for _ in 0..2 {
+        layout(&mut taken_out, &mut Rough);
+        assert_eq!((placed(&taken_out), scales(&taken_out)), (placed(&never), scales(&never)));
+    }
+}
+
+#[test]
 fn text_and_images_measure() {
     let mut root = node("root");
     root.panel = Panel::Stack { horizontal: false };

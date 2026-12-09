@@ -835,10 +835,7 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
 /// FrameworkElement.ArrangeCore into `slot`.
 pub(crate) fn arrange<T>(n: &mut Node<T>, slot: Rect, m: &mut dyn Measurer) {
     if n.vis == Vis::Collapsed {
-        n.rect = Rect::new(slot.x, slot.y, 0.0, 0.0);
-        for ch in n.children.iter_mut() {
-            collapse(ch, slot.x, slot.y);
-        }
+        collapse(n, slot.x, slot.y);
         return;
     }
     // The Viewboxes above scale it once it is arranged, so a tree laid out again starts over.
@@ -872,8 +869,12 @@ pub(crate) fn arrange<T>(n: &mut Node<T>, slot: Rect, m: &mut dyn Measurer) {
     arrange_override(n, r, m);
 }
 
+/// Puts `n` and all under it at (x, y) with no size, their slot and scale as a tree not laid out
+/// before has them: the Viewboxes above scale those too.
 fn collapse<T>(n: &mut Node<T>, x: f32, y: f32) {
     n.rect = Rect::new(x, y, 0.0, 0.0);
+    n.slot = Rect::default();
+    n.scale = 1.0;
     for ch in n.children.iter_mut() {
         collapse(ch, x, y);
     }
