@@ -134,9 +134,9 @@ fn unescape(text: &str) -> Cow<'_, str> {
 /// The parts of a `chips` text: split at each `|` outside bindings.
 pub(super) fn chip_parts(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
-    // Once a `{` has no `}` to close it, a later `{` can only be closed by a `}` before the next
-    // `|`: past that `|` it reads on exactly as the unclosed one did. So the rest of the text is
-    // read once, not again to its end for every `{`.
+    // Once a `{` has no `}` to close it, every later `|` splits: from its next `|` on, a later
+    // `{` reads exactly as the unclosed one did. So later braces are plain text, and the rest of
+    // the text is read once, not again to its end for every `{`.
     let mut unclosed = false;
     std::iter::from_fn(move || {
         let t = rest?;
@@ -147,14 +147,7 @@ pub(super) fn chip_parts(text: &str) -> impl Iterator<Item = &str> {
                     rest = Some(&t[i + 1..]);
                     return Some(&t[..i]);
                 }
-                '{' if unclosed => {
-                    i = match t[i + 1..].find(['}', '|']) {
-                        Some(at) if t[i + 1 + at..].starts_with('}') => i + at + 2,
-                        Some(at) => i + 1 + at,
-                        None => t.len(),
-                    }
-                }
-                '{' => match binding_len(&t[i..]) {
+                '{' if !unclosed => match binding_len(&t[i..]) {
                     Some(len) => i += len,
                     None => {
                         unclosed = true;
