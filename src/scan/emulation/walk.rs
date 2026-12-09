@@ -60,8 +60,9 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// File names that say how a game starts, not what it is called (`eboot.bin`, `default.xbe`,
-/// `game.iso` …): such a game is named after its folder.
-const GENERIC_STEMS: &[&str] = &["eboot", "default", "game", "main", "boot", "start", "launcher", "index"];
+/// `game.iso`, `disc.gdi` …): such a game is named after its folder.
+const GENERIC_STEMS: &[&str] =
+    &["eboot", "default", "game", "main", "boot", "start", "launcher", "index", "disc", "disk"];
 
 /// Is this file stem a launch-file name rather than a title?
 pub fn generic_stem(stem: &str) -> bool {

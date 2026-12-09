@@ -2053,9 +2053,21 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
             write_file(&dir.join(format!("{file}.cue")), cue_text(&[&format!("{file}.bin")]));
         }
     }
+    // Dreamcast GDI dumps: every disc's sheet is "disc.gdi", in a folder named for the disc.
+    for d in 1..=2 {
+        let dir = tmp.path().join(format!("roms/dreamcast/Shenmue (USA)/Shenmue (USA) (Disc {d})"));
+        write_file(&dir.join("disc.gdi"), "2\n1 0 4 2352 track01.bin 0\n2 600 0 2352 track02.raw 0\n");
+        write_file(&dir.join("track01.bin"), format!("data {d}"));
+        write_file(&dir.join("track02.raw"), format!("audio {d}"));
+    }
     let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
     let games = scan_env(&c, &Env::default()).unwrap();
     let names = summary(&games);
+    let shenmue: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains("Shenmue")).collect();
+    assert_eq!(shenmue.len(), 1, "{names:?}");
+    assert_eq!(shenmue[0].name, "Shenmue", "named after its folders, not its sheet");
+    assert!(shenmue[0].source_id.contains("(Disc 1)/disc.gdi"), "{}", shenmue[0].source_id);
+    assert_eq!(shenmue[0].emu.as_ref().unwrap().files.len(), 5, "{names:?}");
     for (title, files) in [("Final Fantasy IX", 7), ("Xenogears", 3)] {
         let set: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with(title)).collect();
         assert_eq!(set.len(), 1, "{names:?}");
