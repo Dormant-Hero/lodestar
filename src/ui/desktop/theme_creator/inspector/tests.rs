@@ -1092,3 +1092,20 @@ fn show_opens_the_closed_group_its_setting_is_in() {
     assert_eq!(d.insp.reveal, None, "the row was scrolled to");
     assert_eq!(d.insp.groups.get(&Group::WhenItShows), Some(&true), "and its group stays open");
 }
+
+#[test]
+fn a_condition_that_cant_be_read_is_said_under_it_and_at_the_foot() {
+    let theme =
+        "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"({game.installed} && {game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    let texts = frames.frame(&mut d, vec![]);
+    let show = painted(&texts, "Show", None);
+    assert!(texts.iter().any(|(t, _)| t.starts_with("⚠ 1 problem ")), "{texts:?}");
+    for events in click_at(show) {
+        frames.frame(&mut d, events);
+    }
+    let texts = (0..3).map(|_| frames.seen(&mut d, vec![])).last().expect("a frame");
+    let under = "Lodestar can't read this condition, so it never shows: a bracket isn't closed.";
+    assert!(texts.iter().any(|(t, _)| t == "Shows when") && texts.iter().any(|(t, _)| t == under), "{texts:?}");
+}

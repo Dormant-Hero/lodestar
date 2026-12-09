@@ -5,7 +5,7 @@
 
 use super::super::doc::Doc;
 use super::super::ops::ElPath;
-use super::super::validate::{Level, note_finding, note_place, plain_reason};
+use super::super::validate::{Level, condition_lines, note_finding, note_place, plain_reason};
 use super::controls::Panel;
 use crate::theme::model::notes::NoteKind;
 use crate::theme::{Element, ViewKind};
@@ -35,7 +35,8 @@ impl Problem {
 }
 
 /// What there is to say about the keys of the element `e`, at `p` of view `view` in `doc`: its
-/// values that couldn't be read, then what opening and filling the theme noted about its keys.
+/// values that couldn't be read, what is wrong with its conditions, then what opening and
+/// filling the theme noted about its keys.
 pub fn problems(doc: &Doc, view: ViewKind, p: &ElPath, e: &Element) -> Vec<Problem> {
     let mut out: Vec<Problem> = e
         .unread_values()
@@ -46,6 +47,12 @@ pub fn problems(doc: &Doc, view: ViewKind, p: &ElPath, e: &Element) -> Vec<Probl
             words: plain_reason(&u.reason),
         })
         .collect();
+    out.extend(condition_lines(e.common(), None).into_iter().map(|(key, words)| Problem {
+        key: key.to_string(),
+        level: Level::Warning,
+        raw: None,
+        words,
+    }));
     let notes = doc.file.read_notes();
     for note in doc.opened.iter().chain(&doc.filled).chain(&notes) {
         if matches!(note.kind, NoteKind::Unread { .. } | NoteKind::More { .. }) {
