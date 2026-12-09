@@ -726,15 +726,21 @@ fn check_with<'a>(
                                 "{} ({vname}) has a condition Lodestar can't read, so it never {never}: {why}.",
                                 label(e)
                             ),
-                            ConditionCheck::TextBang { term, fix, cancels } => format!(
-                                "{} ({vname}): in “{term}”, the “!” is read as text, not as “not”. {}, write “{fix}”.",
+                            ConditionCheck::TextBang { term, fix, marks } => format!(
+                                "{} ({vname}): in “{term}”, {} read as text, not as “not”. {}, write “{fix}”.",
                                 label(e),
-                                if cancels { "As the “!” marks cancel out" } else { "To turn the test around" }
+                                if marks > 1 { "the “!” marks are" } else { "the “!” is" },
+                                if marks % 2 == 0 {
+                                    "As the “!” marks cancel out"
+                                } else {
+                                    "To turn the test around"
+                                }
                             ),
-                            ConditionCheck::BangList { term, word, fix, cancels } => format!(
-                                "{} ({vname}): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. {}, write “{fix}”.",
+                            ConditionCheck::BangList { term, word, fix, marks } => format!(
+                                "{} ({vname}): in “{term}”, “{word}” is read as plain text because of {} in front, so the test never holds. {}, write “{fix}”.",
                                 label(e),
-                                if cancels { "As the “!” marks cancel out" } else { "To turn it around" }
+                                if marks > 1 { "the “!” marks" } else { "the “!”" },
+                                if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
                         };
                         add(Level::Warning, text, at.clone());
@@ -1251,20 +1257,23 @@ mod condition_tests {
         // Each `!` turns the test around once: the fix holds no `!` read as text.
         assert_eq!(
             lines("visible_if", "!! !{game.name} == Portal"),
-            line("!! !{game.name} == Portal", "{game.name} != Portal")
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!! !{game.name} == Portal”, the “!” marks are read as text, not as “not”. To turn the test around, write “{game.name} != Portal”.".to_string()
+            )]
         );
         assert_eq!(
             lines("visible_if", "!!{game.name} == Portal"),
             vec![(
                 Level::Warning,
-                "“Title” (Games): in “!!{game.name} == Portal”, the “!” is read as text, not as “not”. As the “!” marks cancel out, write “{game.name} == Portal”.".to_string()
+                "“Title” (Games): in “!!{game.name} == Portal”, the “!” marks are read as text, not as “not”. As the “!” marks cancel out, write “{game.name} == Portal”.".to_string()
             )]
         );
         assert_eq!(
             lines("visible_if", "!!{game.genres} contains RPG"),
             vec![(
                 Level::Warning,
-                "“Title” (Games): in “!!{game.genres} contains RPG”, “contains” is read as plain text because of the “!” in front, so the test never holds. As the “!” marks cancel out, write “{game.genres} contains RPG”.".to_string()
+                "“Title” (Games): in “!!{game.genres} contains RPG”, “contains” is read as plain text because of the “!” marks in front, so the test never holds. As the “!” marks cancel out, write “{game.genres} contains RPG”.".to_string()
             )]
         );
     }
