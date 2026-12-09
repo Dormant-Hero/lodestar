@@ -1576,6 +1576,40 @@ fn add_ons_without_their_game_are_one_entry_per_title_play_does_not_start() {
     // The entries an older scan listed for each DLC hand over to the one entry.
     let splatoon = games.iter().find(|g| g.name == "Splatoon 3").unwrap();
     assert_eq!(splatoon.absorbs.len(), 4);
+
+    // Next to a game that has no title id of its own, they go with it: the one game in their
+    // folder, the game of their serial, or the game named like them without the version.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey v1.3.0.nsp"), nsp("0100000000010800"));
+    write_file(&sw.join("Pikmin 4.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Kirby Forgotten Land.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Pikmin 4 v1.1.0.nsp"), nsp("0100B7C00933A800"));
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(
+        summary(&games),
+        [("Kirby Forgotten Land".to_string(), 0), ("Pikmin 4".to_string(), 1), ("Super Mario Odyssey".to_string(), 1)]
+    );
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert_eq!(e.updates, e.files, "{}", g.name);
+        assert_eq!(crate::emulation::registry::unplayable_ref(e), None, "{}", g.name);
+    }
+    let wiiu = tmp.path().join("wiiu");
+    write_file(&wiiu.join("Mario Kart 8 (USA).wud"), b"WUP-P-AMKE-0\0\0\0\0");
+    let update = wiiu.join("0005000e1010ec00");
+    write_file(&update.join("code/app.xml"), b"x");
+    write_file(&update.join("content/x"), b"x");
+    write_file(
+        &update.join("meta/meta.xml"),
+        "<?xml version=\"1.0\"?><menu><title_id type=\"hexBinary\" length=\"8\">0005000E1010EC00</title_id>\
+         <product_code type=\"string\" length=\"32\">WUP-P-AMKE</product_code>\
+         <longname_en type=\"string\" length=\"512\">Mario Kart 8</longname_en></menu>",
+    );
+    let games = preview_folder(&c, &folder(&wiiu)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    assert_eq!(games[0].emu.as_ref().unwrap().updates, [update]);
 }
 
 #[test]

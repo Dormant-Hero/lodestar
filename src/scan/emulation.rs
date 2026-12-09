@@ -289,7 +289,7 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     let mut without_game: Vec<Candidate> = vec![];
     for a in addons {
         let id = a.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
-        let base = games.iter_mut().find(|g| {
+        let base = games.iter().position(|g| {
             if g.platform.id != a.platform.id {
                 return false;
             }
@@ -307,10 +307,11 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 },
             }
         });
+        let base = base.or_else(|| if merged_game(&a) { None } else { game_nearby(&games, &a) });
         match base {
             // An older scan may have listed the add-on as a game of its own (a PS Vita update or
             // DLC archive, before its param.sfo was read): that entry hands over to its game.
-            Some(g) => add_on_to(g, a),
+            Some(i) => add_on_to(&mut games[i], a),
             // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
             // and how a Vita game folder is copied out of a Vita with its update installed)
             // carries the update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
@@ -349,6 +350,56 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     }
     games.extend(without_game);
     games
+}
+
+/// The one game add-on `a` goes with when its title id or name doesn't say (a game file with no
+/// title id, an update named "Game v1.3.0" or by its title id): the one game in the add-on's
+/// folder or the folder above it (not the console's folder, where many games are), else the
+/// one whose serial or title is the add-on's, else the one named like the add-on without its
+/// version words. A game whose own title id is known is never one of these.
+fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
+    let only = |hit: &dyn Fn(&Candidate) -> bool| -> Option<usize> {
+        let mut hits = games
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.platform.id == a.platform.id && base_title(g).is_none() && hit(g))
+            .map(|(i, _)| i);
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first)
+    };
+    let dir = a.rom.parent();
+    let own_folder = |g: &Candidate| {
+        g.rom.parent().is_some_and(|d| d != g.console_dir && (Some(d) == dir || Some(d) == dir.and_then(Path::parent)))
+    };
+    let serial4 = |c: &Candidate| c.probe.serial.as_deref().and_then(|s| s.get(..4)).map(str::to_string);
+    let same_serial =
+        |g: &Candidate| a.platform.id == "nintendo_wiiu" && serial4(a).is_some() && serial4(g) == serial4(a);
+    let title = a.probe.title.as_deref().map(names::key);
+    let same_title = |g: &Candidate| {
+        title.as_ref().is_some_and(|t| {
+            *t == names::key(&g.name_src) || g.probe.title.as_deref().map(names::key).as_ref() == Some(t)
+        })
+    };
+    let versionless = names::key(without_version_words(&a.name_src));
+    let same_name = |g: &Candidate| !versionless.is_empty() && names::key(&g.name_src) == versionless;
+    only(&own_folder).or_else(|| only(&|g| same_serial(g) || same_title(g))).or_else(|| only(&same_name))
+}
+
+/// A name without the version words at its end: "Super Mario Odyssey v1.3.0" -> "Super Mario
+/// Odyssey", "Mario Kart 8 Update v64" -> "Mario Kart 8".
+fn without_version_words(name: &str) -> &str {
+    let mut rest = name.trim();
+    while let Some((head, last)) = rest.rsplit_once(' ') {
+        let digits = last.trim_start_matches(['v', 'V']);
+        let version = !digits.is_empty()
+            && digits.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            && (digits.len() < last.len() || digits.contains('.'));
+        if !version && !["update", "upd", "patch", "dlc"].contains(&last.to_lowercase().as_str()) {
+            break;
+        }
+        rest = head.trim_end();
+    }
+    rest
 }
 
 /// The title an add-on belongs to by its title id: a Switch title's base program id, else the
