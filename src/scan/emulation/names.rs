@@ -6,6 +6,8 @@
 //! junk on (`Pokemon Sword[0100ABF008968000][US][v0]`), GoodTools names carry a release number
 //! and short codes (`1636 - Pokemon Fire Red (U)(Squirrels)`).
 
+use std::path::Path;
+
 /// File extensions that come in two parts.
 const DOUBLE_EXTS: &[&str] = &[".nkit.iso", ".nkit.rvz", ".nkit.gcz", ".tar.gz"];
 
@@ -208,6 +210,12 @@ pub fn disc_only(name: &str) -> Option<u32> {
 /// disc ("Disc 2", "CD2").
 pub fn disc_folder(name: &str) -> Option<u32> {
     disc(name).or_else(|| disc_tag(name.trim()))
+}
+
+/// Disc number of a file: in its name, else in the name of the folder holding it.
+pub fn disc_of(path: &Path) -> Option<u32> {
+    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    name(Some(path)).and_then(|n| disc(stem(&n))).or_else(|| name(path.parent()).and_then(|n| disc_folder(&n)))
 }
 
 fn disc_tag(tag: &str) -> Option<u32> {

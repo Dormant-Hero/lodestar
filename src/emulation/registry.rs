@@ -1027,20 +1027,14 @@ fn pick_file(profile: &Profile, cands: Vec<&PathBuf>) -> Option<PathBuf> {
 /// file's name (or its folder's), a file without one going with the ROM's disc (else disc 1). A
 /// cue sheet, m3u or gdi on disk none of whose files is there is left out.
 fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
-    use crate::scan::emulation::names;
-    let number = |p: &Path| {
-        let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
-        name(Some(p))
-            .and_then(|n| names::disc(names::stem(&n)))
-            .or_else(|| name(p.parent()).and_then(|n| names::disc_folder(&n)))
-    };
+    use crate::scan::emulation::names::disc_of;
     let usable =
         |p: &&PathBuf| !["cue", "gdi", "m3u"].contains(&ext_of(p).as_str()) || !on_disk(p) || !tracks(p).is_empty();
     let files: Vec<&PathBuf> = startable(e).into_iter().filter(usable).collect();
     let mut discs: Vec<(u32, Vec<&PathBuf>)> = vec![];
     let mut loose: Vec<&PathBuf> = vec![];
     for f in files {
-        match number(f) {
+        match disc_of(f) {
             Some(n) => match discs.iter_mut().find(|(d, _)| *d == n) {
                 Some((_, v)) => v.push(f),
                 None => discs.push((n, vec![f])),
@@ -1048,7 +1042,7 @@ fn by_disc(e: &EmuRef) -> Vec<(u32, Vec<&PathBuf>)> {
             None => loose.push(f),
         }
     }
-    let home = number(&e.rom).unwrap_or(1);
+    let home = disc_of(&e.rom).unwrap_or(1);
     match discs.iter_mut().find(|(d, _)| *d == home) {
         Some((_, v)) => {
             loose.append(v);
