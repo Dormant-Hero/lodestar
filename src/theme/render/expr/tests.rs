@@ -308,6 +308,17 @@ fn deep_brackets_never_overflow_the_stack() {
 }
 
 #[test]
+fn a_condition_compiled_for_drawing_is_not_read_for_the_check_page() {
+    use super::cond::{BANG_READS, Cond, check};
+    let marked = "!{game.name} == Portal && !!({game.favorite}) || !!{game.installed}";
+    let before = BANG_READS.get();
+    assert_eq!(Cond::compile(marked).problem(), None);
+    assert_eq!(BANG_READS.get(), before, "what a `!` was meant to do is the Check page's question");
+    assert_eq!(check(marked).len(), 3);
+    assert_eq!(BANG_READS.get() - before, 3, "each marked term once");
+}
+
+#[test]
 fn filters_follow_a_single_bar_inside_braces() {
     use super::lex::{filters, key_and_filters};
     let read = |binding: &str| {

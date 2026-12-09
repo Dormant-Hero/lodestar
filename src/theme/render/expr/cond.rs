@@ -143,11 +143,19 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Terms this thread read again for what their `!` was meant to do.
+    pub(super) static BANG_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// For a term `!…` whose rest is a comparison, `contains` or `in`, or after several `!` a value
 /// or a group (where the `!` doesn't turn that test around): the way to write the test turned
 /// around, the word of a list test, and how many `!` lead the term. `==` and `!=` swap; anything
 /// else goes in `!(…)`. Each `!` turns the test around once, so `!!{a} == b` is written `{a} == b`.
 fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>, usize)> {
+    #[cfg(test)]
+    BANG_READS.set(BANG_READS.get() + 1);
     let mut rest = term.trim();
     let mut marks = 0;
     while let Some(after) = rest.strip_prefix('!').filter(|a| !a.starts_with('=')) {
