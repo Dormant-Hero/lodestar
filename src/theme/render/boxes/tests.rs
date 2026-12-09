@@ -934,6 +934,32 @@ fn what_doesnt_show_takes_no_space_but_a_faded_out_element_does() {
     assert!(texts_drawn(&out).is_empty(), "the reserved box draws nothing");
 }
 
+#[test]
+fn a_picture_with_a_stand_in_keeps_its_place_without_a_file() {
+    let kid = |id: &str, keys: &str| {
+        format!(
+            "[[desktop.views.page.elements.children]]\nid = \"{id}\"\n{keys}\nheight = 20\n\
+             type = \"image\"\npath = \"{{art.logo}}\"\n"
+        )
+    };
+    let src = stacked(
+        "page",
+        &[
+            kid("placeholder", "placeholder = true"),
+            kid("fallback", "fallback_text = \"{game.name}\""),
+            kid("blank", "fallback_text = \" \""),
+            child("last", ""),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    h.draw(vec2(300.0, 400.0));
+    assert_eq!(rect_of("placeholder").min.y, 0.0);
+    assert_eq!(rect_of("fallback").min.y, 24.0, "a fallback text shows in its place");
+    assert!(collapsed("blank"), "a fallback text with nothing in it shows nothing");
+    assert_eq!(rect_of("last").min.y, 48.0);
+}
+
 /// The texts a frame drew.
 fn texts_drawn(out: &egui::FullOutput) -> Vec<String> {
     out.shapes
