@@ -62,7 +62,9 @@ visible_if = "{game.sourcekey} in [steam, gog, epic]"
 - **`contains`:** on a list value, holds when one of its items equals the text after it (as `==` compares); on
   any other value, when the value contains that text, ignoring case.
 - **`in`:** holds when the value equals one of the items in the brackets, as `==` compares. Separate the items
-  with commas.
+  with commas. A list value is compared whole, as its items joined by commas, so
+  `{game.genres} in [Puzzle, RPG]` doesn't hold for a game with both genres; to test for one genre or tag, use
+  `contains`.
 - **`&&` and `||`:** `&&` (and) binds tighter than `||` (or), so `a || b && c` is `a || (b && c)`.
 - **Brackets** group parts: `(a || b) && c`. `!(…)` turns a whole group around.
 

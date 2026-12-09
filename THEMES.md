@@ -141,9 +141,9 @@ visible_if = "({game.favorite} || {game.playcount} > 3) && {game.genres} contain
 visible_if = "{game.sourcekey} in [steam, gog]"
 ```
 
-Conditions compare with `==`, `!=`, `<`, `<=`, `>`, `>=`, test lists with `contains` and `in`, join parts with
-`&&` and `||`, and group them in brackets; `!` turns a value or a group around. The rules, quoting included, are
-in [expressions.md](docs/themes/expressions.md).
+Conditions compare with `==`, `!=`, `<`, `<=`, `>`, `>=`, test whether a list holds an item with `contains` and
+whether a value is one of several with `in`, join parts with `&&` and `||`, and group them in brackets; `!` turns a
+value or a group around. The rules, quoting included, are in [expressions.md](docs/themes/expressions.md).
 
 ### Progress bars
 
