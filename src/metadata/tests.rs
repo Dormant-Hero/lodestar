@@ -590,6 +590,75 @@ fn steam_trouble_on_a_title_search_fails_the_job_even_with_wikipedia_on() {
     assert!(r.meta.themes.is_empty());
 }
 
+/// Title matching switched on after a library was looked up (or Steam picked for a game): a game
+/// that lacks details gets one Steam-by-title lookup that fills only what it lacks; games Steam
+/// knows by id, games lacking nothing, and games the switch doesn't reach are left alone.
+#[test]
+fn title_backfill_asks_only_steam_and_only_fills_gaps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = Game { id: 11, source: Source::Gog, source_id: "6".into(), ..Game::blank("ELDEN RING") };
+    g.meta.developer = Some("Known dev".into());
+    g.meta.genres = vec!["Known".into()];
+    let job = Job::title_backfill(&g).unwrap();
+    assert_eq!(job.only, Some(OnlySource::SteamTitle));
+    assert!(job.want.meta && !job.want.cover);
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    on.wikipedia = true;
+    assert!(eligible(&job, &on));
+    assert!(!eligible(&job, &cfg(true, None)), "the switch is off and no store was picked");
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+            .ok(&format!("{STEAM_HOVER}/1245620?l=english"), fixture!("apphover_1245620.html")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.only, Some(OnlySource::SteamTitle));
+    assert!(r.meta.description.is_some() && r.meta.release_year == Some(2022));
+    assert_eq!(r.meta.themes[0], "Souls-like");
+    assert!(r.meta.developer.is_none() && r.meta.genres.is_empty(), "what the game had stays");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.contains("wikipedia")), "one source only");
+    // A described game (Wikipedia's text) that lacks a developer is still asked, only for that;
+    // a game that lacks nothing, a Steam game, or a game the switch doesn't reach is not.
+    g.meta.description = Some("Has one".into());
+    g.meta.developer = None;
+    let job = Job::title_backfill(&g).unwrap();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+            .ok(&format!("{STEAM_HOVER}/1245620?l=english"), fixture!("apphover_1245620.html")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert!(r.meta.description.is_none() && r.meta.genres.is_empty(), "what the game had stays");
+    g.meta.developer = Some("Known dev".into());
+    g.meta.release_year = Some(2022);
+    assert!(Job::title_backfill(&g).is_none(), "lacks nothing the page fills");
+    assert!(Job::title_backfill(&steam_game_for_fetcher()).is_none());
+    // A game that has themes already isn't asked for the tags it would drop anyway.
+    g.meta.release_year = None;
+    g.meta.themes = vec!["Had".into()];
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&Job::title_backfill(&g).unwrap(), &on).unwrap();
+    assert!(r.meta.themes.is_empty() && r.meta.release_year == Some(2022));
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "{:?}", w.http.calls);
+    let emu = Game { source: Source::Emulator, ..Game::blank("ELDEN RING") };
+    assert!(!eligible(&Job::title_backfill(&emu).unwrap(), &on));
+    // Steam picked for the game: asked even with the switch off.
+    let mut picked = Game { id: 12, source: Source::Gog, source_id: "7".into(), ..Game::blank("ELDEN RING") };
+    picked.edits.metadata_source = Some(MetaSource::Steam);
+    assert!(eligible(&Job::title_backfill(&picked).unwrap(), &cfg(true, None)));
+}
+
 /// A same-titled game of another year is another game: "Prey (2006)" must not get the text of
 /// Steam's Prey (2017). The year comes from the name's bracket, else from what the game knows.
 #[test]

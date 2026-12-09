@@ -203,6 +203,9 @@ pub enum OnlySource {
     Igdb,
     /// Wikipedia switched on, or "Wikipedia first" (`request_wikipedia_backfill`).
     Wikipedia,
+    /// Exact-title matching switched on, or Steam picked for the game in Edit Game Details
+    /// (`request_title_backfill`).
+    SteamTitle,
 }
 
 #[derive(Clone, Debug)]
@@ -218,8 +221,8 @@ pub(crate) struct Job {
     pub known_protondb: Option<String>,
     /// A one-source background lookup (see `OnlySource`).
     pub only: Option<OnlySource>,
-    /// With `only` (IGDB): the game's metadata at queue time, so only what it lacks is sent back
-    /// (the DB merge lets new values win).
+    /// With `only` (IGDB, Steam title): the game's metadata at queue time, so only what it lacks
+    /// is sent back (the DB merge lets new values win).
     pub known: Option<Box<Metadata>>,
     /// IGDB platform id of a console game (emulated or a console platform): the IGDB name search
     /// only looks at games on it.
@@ -341,6 +344,21 @@ impl Job {
         }
         j.want = Wanted { meta: w.meta, extra: w.extra, ..Wanted::default() };
         j.only = Some(OnlySource::Igdb);
+        j.known = Some(Box::new(g.meta.clone()));
+        Some(j)
+    }
+
+    /// Steam-by-title background lookup of a game looked up before title matching was switched
+    /// on, or before Steam was picked for it: None when it lacks nothing the store page fills
+    /// (description, developer, genres, year), or Steam knows it by id (the ordinary lookup
+    /// covers that). Only what it lacks is filled.
+    pub fn title_backfill(g: &Game) -> Option<Job> {
+        let mut j = Job::from_game(g);
+        if j.steam_appid.is_some() || !Wanted::for_game(g).meta {
+            return None;
+        }
+        j.want = Wanted { meta: true, ..Wanted::default() };
+        j.only = Some(OnlySource::SteamTitle);
         j.known = Some(Box::new(g.meta.clone()));
         Some(j)
     }
@@ -547,6 +565,23 @@ impl MetadataFetcher {
         }
     }
 
+    /// Queue a silent Steam-by-title background lookup for a game looked up before (no-op when
+    /// no title search applies to it, it has a description, or it is already queued).
+    pub fn request_title_backfill(&self, game: &Game) {
+        if crate::art::net::local_only() {
+            return; // screenshot runs never go online (nor show "Fetching metadata")
+        }
+        let cfg = self.shared.cfg.lock().clone();
+        let Some(job) = Job::title_backfill(game).filter(|j| title_wanted(j, &cfg)) else {
+            return;
+        };
+        let mut q = self.shared.q.lock();
+        if q.ids.insert(job.id) {
+            q.background.push_back(job);
+            self.shared.cv.notify_one();
+        }
+    }
+
     /// Queue a silent background ProtonDB refresh for a Steam game whose tier wasn't asked for
     /// in ~2 weeks (no-op otherwise, when disabled, or when the game is already queued).
     pub fn request_protondb(&self, game: &Game) {
@@ -618,7 +653,27 @@ impl crate::app::AppState {
             self.metadata.request_protondb(g);
         }
     }
+
+    /// "Also match non-Steam games by exact title" switched on after games were looked up: give
+    /// every PC game without a Steam id that lacks details one Steam-by-title lookup (once per
+    /// game, ever: `title_backfill`).
+    pub(crate) fn queue_title_backfill(&mut self) {
+        let m = &self.config.metadata;
+        if !m.match_by_title || !m.meta_source_on(MetaSource::Steam) {
+            return;
+        }
+        for g in self.title_backfill.games_to_ask(&self.db, (), &self.library.games, true) {
+            self.metadata.request_title_backfill(g);
+        }
+    }
+
+    pub(crate) fn title_backfill_done(&mut self, id: GameId) {
+        self.title_backfill.mark_done(&self.db, id);
+    }
 }
+
+/// The DB `kv` key of the title backfill's list (`backfill`).
+pub const TITLE_BACKFILL_KV: &str = "title_backfill";
 
 fn sgdb_key(cfg: &MetadataConfig) -> Option<&str> {
     cfg.steamgriddb_key.as_deref().map(str::trim).filter(|k| !k.is_empty())
@@ -637,6 +692,7 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
     match job.only {
         Some(OnlySource::Igdb) => return igdb_wanted(job, cfg),
         Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
+        Some(OnlySource::SteamTitle) => return title_wanted(job, cfg),
         None => {}
     }
     let w = job.want;

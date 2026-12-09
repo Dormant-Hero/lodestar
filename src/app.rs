@@ -151,6 +151,8 @@ pub struct AppState {
     pub igdb_backfill: crate::metadata::backfill::Backfill<u64>,
     /// Wikipedia descriptions for games looked up before (metadata/wikipedia.rs).
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
+    /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
+    pub title_backfill: crate::metadata::backfill::Backfill<()>,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
     pub lookups: crate::metadata::Lookups,
     /// "Scan for games" import checklist (addgame.rs).
@@ -287,6 +289,7 @@ impl AppState {
                 crate::metadata::wikipedia::BACKFILL_KV,
                 "Wikipedia",
             ),
+            title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
             lookups: Default::default(),
             import_state: Default::default(),
             merge_suggestions: vec![],
@@ -671,6 +674,7 @@ impl AppState {
         self.art.set_config(&self.config.metadata);
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
+        self.queue_title_backfill();
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
@@ -1106,8 +1110,10 @@ impl AppState {
                 self.lookups.answered(r);
                 continue;
             }
-            if r.only == Some(crate::metadata::OnlySource::Igdb) {
-                self.igdb_backfill_done(r.id);
+            match r.only {
+                Some(crate::metadata::OnlySource::Igdb) => self.igdb_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::SteamTitle) => self.title_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {
                 self.wikipedia_backfill_done(r.id);
@@ -1168,6 +1174,7 @@ impl AppState {
         }
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
+        self.queue_title_backfill();
     }
 
     /// IGDB was set up (or its credentials changed) after games were looked up: give every game

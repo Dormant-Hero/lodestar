@@ -93,6 +93,7 @@ impl App {
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;
         st.wiki_backfill.enabled = !scripted;
+        st.title_backfill.enabled = !scripted;
         st.force_windowed = opts.windowed;
         st.no_minimize = opts.no_minimize;
         st.no_launch = scripted;

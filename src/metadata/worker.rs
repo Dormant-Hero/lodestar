@@ -195,6 +195,14 @@ impl<H: Http> Worker<H> {
                     res.meta.wikipedia = Some(url);
                 }
             }
+            Some(OnlySource::SteamTitle) => {
+                // (The tags only when the game has none: they would be dropped below.)
+                if let Some(appid) = self.steam_by_title(job, &mut want, &mut res)?
+                    && job.known.as_ref().is_none_or(|k| k.themes.is_empty())
+                {
+                    res.meta.themes = self.steam_tags(appid)?;
+                }
+            }
             None => {}
         }
         if job.only.is_some() {
