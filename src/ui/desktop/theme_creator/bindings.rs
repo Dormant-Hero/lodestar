@@ -32,7 +32,7 @@ pub const ALL: &[Binding] = &[
     b("Game", "game.publisher", "Publisher", Text),
     b("Game", "game.genre", "Genres (comma separated)", Text),
     b("Game", "game.genrelist", "Genres (one pill each)", Text),
-    b("Game", "game.genres", "Genres (a list: [0] is the first)", Text),
+    b("Game", "game.genres", "Genres (a list)", Text),
     b("Game", "game.year", "Release year", Text),
     b("Game", "game.platform", "Platform", Text),
     b("Game", "game.source", "Store / library", Text),
