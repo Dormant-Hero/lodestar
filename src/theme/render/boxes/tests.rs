@@ -1345,6 +1345,58 @@ fn a_shared_track_may_be_a_share_of_the_room_or_held_by_a_max() {
     assert_eq!(values_at(&src, &["a", "b", "c"]), [200.0, 200.0, 200.0], "a `max` below the shared width gives way");
 }
 
+#[test]
+fn a_picture_that_closes_up_no_longer_widens_a_shared_track() {
+    let label = "{ size = \"auto\", share = \"label\" }";
+    let grid = |id: &str, kids: [String; 2]| {
+        let keys = format!("layout = \"grid\"\nrow_sizes = [\"auto\"]\ncolumn_sizes = [{label}, \"*\"]");
+        [at(1, "box", id, &keys), kids.concat()].concat()
+    };
+    let name = |w: u32| at(2, "rect", "name", &format!("width = {w}\nheight = 5"));
+    let value = |id: &str| at(2, "rect", id, "height = 5\ncell = [0, 1]");
+    let values = || [rect_of("va").min.x, rect_of("vb").min.x];
+
+    // In a row 5 tall `art` has no room, and the 40 of the other grid's label is the widest left.
+    let pair = [grid("a", [stand_in(2, "art", "width = 200"), value("va")]), grid("b", [name(40), value("vb")])];
+    let (_, counted) = draw_counted(&mut down(&pair.concat()));
+    assert!(collapsed("art"));
+    assert_eq!(values(), [40.0, 40.0]);
+    assert_eq!(counted, 4, "two layouts with a share, and two more after the picture went");
+
+    // A share gives a picture room that its own grid doesn't: the other label's 40.
+    let pair = [grid("a", [stand_in(2, "art", "height = 20"), value("va")]), grid("b", [name(40), value("vb")])];
+    let (out, _) = draw_counted(&mut down(&pair.concat()));
+    assert_eq!(rect_of("art"), r(0.0, 0.0, 40.0, 20.0));
+    assert_eq!((values(), texts_drawn(&out).len()), ([40.0, 40.0], 2));
+
+    // Unless that room came from a picture that closes up: then both go, a round apart.
+    let pair = [
+        grid("a", [stand_in(2, "wide", "width = 200"), value("va")]),
+        grid("b", [stand_in(2, "art", "height = 20"), value("vb")]),
+    ];
+    let (_, counted) = draw_counted(&mut down(&pair.concat()));
+    assert!(collapsed("wide") && collapsed("art"));
+    assert_eq!((values(), counted), ([0.0, 0.0], 6));
+
+    // Lining up can take a picture's room away: the other label leaves this value column 5.
+    let art = stand_in(2, "art", "height = 20\ncell = [0, 1]");
+    let pair = [grid("a", [name(10), art]), grid("b", [name(295), value("vb")])];
+    draw_counted(&mut down(&pair.concat()));
+    assert!(collapsed("art"));
+    assert_eq!((rect_of("a").height(), rect_of("vb").min.x), (5.0, 295.0));
+
+    // Rows share as columns do.
+    let grid = |id: &str, kid: String| {
+        let keys = "layout = \"grid\"\nrow_sizes = [{ size = \"auto\", share = \"row\" }]\ncolumn_sizes = [\"auto\"]";
+        [at(1, "box", id, keys), kid].concat()
+    };
+    let pair =
+        [grid("a", stand_in(2, "art", "height = 200")), grid("b", at(2, "rect", "low", "width = 10\nheight = 10"))];
+    draw_counted(&mut down(&pair.concat()));
+    assert!(collapsed("art"), "an automatic column gives it no width");
+    assert_eq!([rect_of("a").height(), rect_of("b").height()], [10.0, 10.0]);
+}
+
 /// Every arranged node with `id`, in tree order.
 fn all_of(id: &str) -> Vec<engine::Rect> {
     ARRANGED.with(|a| a.borrow().iter().filter(|(i, ..)| i == id).map(|(_, r, _)| *r).collect())

@@ -212,15 +212,14 @@ impl Renderer {
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
-        engine::layout(&mut root, [size.x, size.y], &mut m);
-        line_up_shares(&mut root, [size.x, size.y], &mut m);
+        lay_out(&mut root, [size.x, size.y], &mut m);
         // Taking one picture out can leave another short of room (a row as tall as the first
         // was), so this goes on until a round takes none out.
         for _ in 0..CLOSE_UPS {
             if !close_up_stand_ins_without_room(&mut root) {
                 break;
             }
-            engine::layout(&mut root, [size.x, size.y], &mut m);
+            lay_out(&mut root, [size.x, size.y], &mut m);
         }
         #[cfg(test)]
         tests::record(&root);
@@ -497,8 +496,9 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
     }
 }
 
-/// The grid tracks of `n` that name a share: (axis, 0 for columns, the share's name, the track).
-fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<(usize, &'v str, usize)> {
+/// The grid tracks of `n` that name a share: the share (its axis, 0 for columns, and its name),
+/// the track, and the track's own `min`.
+fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<((usize, &'v str), usize, f32)> {
     let Some(keys) = n.data.lays_out else {
         return vec![];
     };
@@ -507,22 +507,28 @@ fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<(usize, &'v str, usize)> {
     }
     let named = |axis: usize, tracks: &'v [Track]| {
         tracks.iter().enumerate().filter_map(move |(i, t)| match t {
-            Track::Limited(LimitedTrack { share: Some(name), .. }) => Some((axis, name.as_str(), i)),
+            Track::Limited(LimitedTrack { share: Some(name), min, .. }) => {
+                Some(((axis, name.as_str()), i, track_min(*min)))
+            }
             _ => None,
         })
     };
     named(0, &keys.column_sizes).chain(named(1, &keys.row_sizes)).collect()
 }
 
-/// `share`: the tracks of the part's grids that name the same share take the widest of them as
-/// arranged, which one more layout lines up. A part that names none is laid out once.
-fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
+/// Lays `root` out with its shares lined up: the tracks of the part's grids that name the same
+/// share take the widest of them as arranged at their own sizes, which one more layout lines
+/// up. A part that names none is laid out once. Each call starts from the tracks' own sizes, so
+/// what has been taken out of the part since the last one no longer widens a share.
+fn lay_out(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
+    hold_shares(root, &HashMap::new());
+    engine::layout(root, size, m);
     let mut widest: HashMap<(usize, &str), f32> = HashMap::new();
     engine::walk(root, &mut |n, _| {
-        for (axis, name, i) in shared_tracks(n) {
-            let arranged = if axis == 0 { n.tracks().0 } else { n.tracks().1 };
+        for (share, i, _) in shared_tracks(n) {
+            let arranged = if share.0 == 0 { n.tracks().0 } else { n.tracks().1 };
             if let Some(&w) = arranged.get(i) {
-                let at = widest.entry((axis, name)).or_insert(0.0);
+                let at = widest.entry(share).or_insert(0.0);
                 *at = at.max(w);
             }
         }
@@ -530,22 +536,25 @@ fn line_up_shares(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
     if widest.is_empty() {
         return;
     }
-    fn raise(n: &mut BoxNode, widest: &HashMap<(usize, &str), f32>) {
-        let shared = shared_tracks(n);
-        if let Panel::Grid { rows, cols } = &mut n.panel {
-            for (axis, name, i) in shared {
-                let track = if axis == 0 { cols.get_mut(i) } else { rows.get_mut(i) };
-                if let (Some(t), Some(&w)) = (track, widest.get(&(axis, name))) {
-                    t.min = t.min.max(w);
-                }
+    hold_shares(root, &widest);
+    engine::layout(root, size, m);
+}
+
+/// Holds every shared track under `n` to at least the width `widest` has for its share, and
+/// to its own `min` alone where it has none.
+fn hold_shares(n: &mut BoxNode, widest: &HashMap<(usize, &str), f32>) {
+    let shared = shared_tracks(n);
+    if let Panel::Grid { rows, cols } = &mut n.panel {
+        for (share, i, own) in shared {
+            let track = if share.0 == 0 { cols.get_mut(i) } else { rows.get_mut(i) };
+            if let Some(t) = track {
+                t.min = widest.get(&share).map_or(own, |w| own.max(*w));
             }
         }
-        for ch in &mut n.children {
-            raise(ch, widest);
-        }
     }
-    raise(root, &widest);
-    engine::layout(root, size, m);
+    for ch in &mut n.children {
+        hold_shares(ch, widest);
+    }
 }
 
 /// Takes out each picture kept for its stand-in that was laid out with too little room to draw
@@ -733,12 +742,17 @@ impl Sizes<'_> {
             Track::Size(l) => Def::new(self.len(l)),
             Track::Limited(LimitedTrack { size, min, max, .. }) => {
                 let mut d = Def::new(self.len(size));
-                d.min = min.map_or(0.0, |v| finite(v).max(0.0));
+                d.min = track_min(*min);
                 d.max = max.filter(|v| !v.is_nan()).map_or(f32::INFINITY, |v| v.max(0.0));
                 d
             }
         }
     }
+}
+
+/// The least a track with this `min` is laid out at.
+fn track_min(min: Option<f32>) -> f32 {
+    min.map_or(0.0, |v| finite(v).max(0.0))
 }
 
 /// A point number the layout can add up: 0 for one that isn't finite, the rest held within
