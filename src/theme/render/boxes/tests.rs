@@ -1300,6 +1300,23 @@ fn a_self_sizing_picture_arriving_lays_the_part_out_once_more() {
 }
 
 #[test]
+fn a_self_sizing_picture_is_laid_out_in_points() {
+    // In a canvas, where nothing scales it to the room it is given.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"canvas\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"image\"\nid = \"logo\"\npath = \"logo.png\"\n"
+    );
+    let mut h = Harness::with_files(&src, &[("logo.png", 2000, 500)]);
+    h.ctx.set_pixels_per_point(1.25);
+    h.draw_until(vec2(1400.0, 900.0), 100_000, &|_| rect_of("logo").width() > 0.0);
+    // egui settles a new scale over its next frames.
+    for _ in 0..3 {
+        h.draw(vec2(1400.0, 900.0));
+    }
+    assert_eq!(rect_of("logo").size(), vec2(1024.0, 256.0) / 1.25, "its medium texture's pixels, as points");
+}
+
+#[test]
 fn the_33rd_arrangement_drops_the_oldest() {
     let mut h = Harness::new(&format!("{PAGE}type = \"rect\"\n"));
     h.settle_fonts();
