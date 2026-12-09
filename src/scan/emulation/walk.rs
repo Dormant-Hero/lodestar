@@ -362,7 +362,8 @@ impl<'a> Walker<'a> {
             self.walk_dir(&d, plat, depth + 1, console_dir);
             // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the
             // folder, unless the folder is named only for a disc ("CD1") or the game is a cue
-            // whose files are all missing (it isn't the folder's game; it joins its own).
+            // whose files are all missing (it isn't the folder's game; it joins its own). A disc
+            // set named as in a dump set ("Game (Europe) (Disc 1)") keeps that title.
             let disc_only = names::is_disc_tag(n.trim());
             if self.out.len() == before + 1
                 && !disc_only
@@ -371,7 +372,8 @@ impl<'a> Walker<'a> {
                 && self.out[before].rom.parent() == Some(d.as_path())
             {
                 let g = &mut self.out[before];
-                if names::key(&g.name_src) == names::key(&n) || names::disc(&g.name_src).is_some() {
+                let numbered = names::disc(&g.name_src).is_some() && !names::has_region_tag(&g.name_src);
+                if names::key(&g.name_src) == names::key(&n) || numbered {
                     g.name_src = n;
                 }
             }

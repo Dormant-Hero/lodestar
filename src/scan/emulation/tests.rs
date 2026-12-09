@@ -1403,8 +1403,8 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
         "Saga (Mode B) (Disc 1).chd",
         "Saga (Mode A) (Disc 2).chd",
         // A revision on one disc only is still one set; two whole revisions are two.
-        "Metal Gear Solid (Europe) (Disc 1) (Rev 1).chd",
-        "Metal Gear Solid (Europe) (Disc 2).chd",
+        "MGSEU/Metal Gear Solid (Europe) (Disc 1) (Rev 1).chd",
+        "MGSEU/Metal Gear Solid (Europe) (Disc 2).chd",
         "Riven (USA) (Disc 1).chd",
         "Riven (USA) (Disc 2).chd",
         "Riven (USA) (Disc 1) (Rev 1).chd",
