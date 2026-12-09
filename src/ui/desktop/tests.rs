@@ -88,6 +88,29 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Play);
 }
 
+/// The Play row's store state is worked out for the game shown, even when an arrow key moved
+/// the selection after this frame's cache was made (that briefly showed "Not installed").
+#[test]
+fn the_play_row_never_uses_another_games_store_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut a = fake_game(1, "A", Source::Steam);
+    a.installed = false;
+    a.launch = Some(LaunchSpec::Steam { appid: 620 });
+    let mut b = fake_game(2, "B", Source::Steam);
+    b.installed = false;
+    b.launch = Some(LaunchSpec::Steam { appid: 630 });
+    st.library = Library::new(vec![a, b]);
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    ui.refresh_caps(&st);
+    assert!(ui.caps_for(1).is_some_and(|c| c.can_install) && ui.caps_for(2).is_none());
+    // The selection moved to B this frame: B's state is computed now, A's stays cached.
+    assert_eq!(ui.caps_now(&st, 2), StoreCaps::compute(&st, 2));
+    assert!(ui.caps_now(&st, 2).can_install, "B can be installed through Steam");
+    assert_eq!(ui.caps_now(&st, 1), *ui.caps_for(1).unwrap());
+}
+
 /// The right-click menu's first entry says what it does for a game only Epic's own launcher
 /// had: Open in Epic, never Install.
 #[test]

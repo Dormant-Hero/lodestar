@@ -170,14 +170,14 @@ impl DesktopUi {
 
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 4, bottom: 8 }).show(ui, |ui| {
             let g = &st.library.games[gi];
-            let caps = self.caps_for(g.id).cloned();
-            let state = play_state_now(st, g, running, caps.as_ref());
+            let caps = self.caps_now(st, g.id);
+            let state = play_state_now(st, g, running, Some(&caps));
             self.play_row(ui, g, state, 42.0);
             launch_status_line(ui, st, g.id, &pal);
             super::romm_ui::progress_line(ui, st, g.id, &pal);
             super::missing_ui::page_hint(ui, g, &pal);
-            super::missing_ui::steam_library_hint(ui, caps.as_ref(), &pal);
-            super::missing_ui::epic_launcher_hint(ui, caps.as_ref(), &pal);
+            super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
+            super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
             ui.add_space(10.0);
             let mut acts = vec![];
             if feature_chips(ui, g, &pal, pal.surface, &mut acts) {
@@ -405,14 +405,14 @@ impl DesktopUi {
         let pal = self.pal;
         let g = &st.library.games[gi];
         let running = crate::ui::launching::running(st);
-        let caps = self.caps_for(g.id).cloned();
-        let state = play_state_now(st, g, running, caps.as_ref());
+        let caps = self.caps_now(st, g.id);
+        let state = play_state_now(st, g, running, Some(&caps));
         self.play_row(ui, g, state, 44.0);
         launch_status_line(ui, st, g.id, &pal);
         super::romm_ui::progress_line(ui, st, g.id, &pal);
         super::missing_ui::page_hint(ui, g, &pal);
-        super::missing_ui::steam_library_hint(ui, caps.as_ref(), &pal);
-        super::missing_ui::epic_launcher_hint(ui, caps.as_ref(), &pal);
+        super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
+        super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
         if emulator_hint(ui, g, &pal) {
             self.push(Action::Settings(super::settings::Tab::Emulation));
         }
