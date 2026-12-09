@@ -360,11 +360,13 @@ impl<'a> Walker<'a> {
             let before = self.out.len();
             self.walk_dir(&d, plat, depth + 1, console_dir);
             // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the
-            // folder, unless the folder is named only for a disc ("CD1").
+            // folder, unless the folder is named only for a disc ("CD1") or the game is a cue
+            // whose files are all missing (it isn't the folder's game; it joins its own).
             let disc_only = names::is_disc_tag(n.trim());
             if self.out.len() == before + 1
                 && !disc_only
                 && !self.out[before].folder_game
+                && !self.out[before].unresolved
                 && self.out[before].rom.parent() == Some(d.as_path())
             {
                 let g = &mut self.out[before];
@@ -895,7 +897,7 @@ pub fn is_disc(c: &Candidate) -> bool {
 /// "(Arcade Mode) (Disc 2)") as long as the disc numbers do; else only discs with all the same
 /// tags. The discs are in one folder, or each in a folder of its own next to the others. A
 /// sheet whose files are all missing joins the game of its title and release (in its folder,
-/// else the only one in a folder below it) instead of being a broken game of its own.
+/// else the only one in the console's folder) instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
     let key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_release_key(&g.name_src));
     let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
@@ -946,19 +948,17 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
             continue;
         }
         let joins = |j: usize| !drop[j] && !games[j].unresolved && !games[j].folder_game;
-        // Its game in the same folder, else the one game of its title and release in a folder
-        // below (a stray copy of a cue next to the game's own folder).
-        let here = set_dir(&games[i]);
-        let below: Vec<usize> = (0..games.len())
+        // Its game in the same folder, else the one game of its title and release anywhere in
+        // the console's folder (a stray copy of a cue next to, in or beside the game's folder).
+        let elsewhere: Vec<usize> = (0..games.len())
             .filter(|&j| {
                 joins(j)
                     && games[j].platform.id == games[i].platform.id
-                    && set_dir(&games[j]) != here
-                    && set_dir(&games[j]).starts_with(here)
+                    && games[j].console_dir == games[i].console_dir
                     && names::disc_release_key(&games[j].name_src) == names::disc_release_key(&games[i].name_src)
             })
             .collect();
-        let to = (0..games.len()).find(|&j| joins(j) && key(&games[j]) == key(&games[i])).or(match below[..] {
+        let to = (0..games.len()).find(|&j| joins(j) && key(&games[j]) == key(&games[i])).or(match elsewhere[..] {
             [j] => Some(j),
             _ => None,
         });

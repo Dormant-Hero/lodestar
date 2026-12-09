@@ -1704,10 +1704,26 @@ fn a_cue_without_its_files_joins_its_game_or_says_why() {
     }
     write_file(&psx.join("bins/APE ESCAPE (USA).BIN"), ps1_disc("SCUS_944.23", "ape"));
     write_file(&psx.join("Ape Escape (USA).cue"), cue_text(&["Ape Escape (USA).bin"]));
+    // Stray copies of a disc's cue in a folder below its game, and in a folder beside it.
+    let xg = |d: u32| format!("Xenogears (USA) (Disc {d})");
+    let sk = |d: u32| format!("Suikoden II (USA) (Disc {d})");
+    for d in 1..=2 {
+        write_file(&psx.join(format!("{}.bin", xg(d))), ps1_disc("SLUS_006.64", &xg(d)));
+        write_file(&psx.join(format!("{}.cue", xg(d))), cue_text(&[&format!("{}.bin", xg(d))]));
+        let dir = psx.join("Suikoden II (USA)");
+        write_file(&dir.join(format!("{}.bin", sk(d))), ps1_disc("SLUS_009.58", &sk(d)));
+        write_file(&dir.join(format!("{}.cue", sk(d))), cue_text(&[&format!("{}.bin", sk(d))]));
+    }
+    let xg_stray = psx.join(format!("Xenogears (USA)/{}.cue", xg(2)));
+    let sk_stray = psx.join(format!("Extras/{}.cue", sk(2)));
+    write_file(&xg_stray, cue_text(&[&format!("{}.bin", xg(2))]));
+    write_file(&sk_stray, cue_text(&[&format!("{}.bin", sk(2))]));
     let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
     let games = preview_folder(&c, &folder(&psx)).unwrap();
     let names = summary(&games);
-    assert_eq!(games.len(), 7, "{names:?}");
+    assert_eq!(games.len(), 9, "{names:?}");
+    assert!(find(&games, "Xenogears").emu.as_ref().unwrap().files.contains(&xg_stray));
+    assert!(find(&games, "Suikoden II").emu.as_ref().unwrap().files.contains(&sk_stray));
     let chrono = find(&games, "Chrono Cross").emu.as_ref().unwrap();
     assert!(chrono.files.contains(&psx.join(format!("other/{}.bin", cc(2)))), "{:?}", chrono.files);
     let ape = find(&games, "Ape Escape").emu.as_ref().unwrap();
