@@ -556,17 +556,24 @@ pub fn unplayable_ref(e: &EmuRef) -> Option<String> {
         return Some(why);
     }
     if only_add_ons(e) {
-        return Some(
-            "Only DLC or updates of this game were found: its game file isn't in your ROM folders. Add it and scan \
-             again, or choose the file to start in Edit → Installation."
-                .into(),
-        );
+        return Some(only_add_ons_reason(IN_EDIT));
     }
     match e.platform.as_str() {
         "nintendo_wiiu" => wiiu_problem(&e.rom),
         "sony_vita" if is_dir(&e.rom) => vita_problem(e, vita_finds(current().as_deref().map(|r| &r.config))),
         _ => None,
     }
+}
+
+/// Where the file Play starts is chosen, as Play's reasons say it.
+pub const IN_EDIT: &str = "in Edit → Installation";
+
+/// Play's reason for a game found as DLC or updates only; the file to start is chosen `place`.
+pub fn only_add_ons_reason(place: &str) -> String {
+    format!(
+        "Only DLC or updates of this game were found: its game file isn't in your ROM folders. Add it and scan again, \
+         or choose the file to start {place}."
+    )
 }
 
 /// The scan found the game's add-ons only (named like them, its game not there).

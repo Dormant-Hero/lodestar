@@ -191,7 +191,8 @@ pub(super) fn section(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, id: Optio
     // The game's own files can't be started (a Wii U folder Cemu can't open, a PS Vita archive
     // Vita3K takes for an update, only DLC found and no file chosen yet): say why.
     let unplayable = crate::emulation::registry::unplayable_now(&pending)
-        .or_else(|| crate::emulation::registry::archive_problem_now(&g));
+        .or_else(|| crate::emulation::registry::archive_problem_now(&g))
+        .map(said_here);
     if let Some(why) = &unplayable {
         field(ui, "", pal, |ui| {
             ui.add(egui::Label::new(RichText::new(why).size(12.0).color(pal.danger)).wrap());
@@ -237,6 +238,13 @@ pub(super) fn section(ui: &mut Ui, st: &mut AppState, e: &mut EmuEdit, id: Optio
     }
     ui.add_space(6.0);
     rom_list(ui, st, e, &g, &emu, pal);
+}
+
+/// Play's reason as this page says it: the file to start is chosen below, not "in Edit →
+/// Installation".
+fn said_here(why: String) -> String {
+    use crate::emulation::registry::{IN_EDIT, only_add_ons_reason};
+    if why == only_add_ons_reason(IN_EDIT) { only_add_ons_reason("below") } else { why }
 }
 
 /// The file picker of "Add ROM…" (kept in egui memory per game while it is open).
@@ -891,7 +899,7 @@ pub(super) fn spec_text(spec: &crate::model::LaunchSpec) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::OnDisk;
+    use super::{OnDisk, said_here};
     use crate::test_support::write_file;
     use std::path::PathBuf;
 
@@ -976,6 +984,14 @@ mod tests {
         e.files = files.clone();
         let all: Vec<PathBuf> = std::iter::once(game).chain(files).collect();
         assert_eq!(start_offers(&e, &all, t.path()), 1);
+    }
+
+    #[test]
+    fn the_reason_for_add_ons_only_points_below_on_this_page() {
+        let why = crate::emulation::registry::only_add_ons_reason(crate::emulation::registry::IN_EDIT);
+        assert!(why.ends_with("choose the file to start in Edit → Installation."), "{why}");
+        assert!(said_here(why).ends_with("choose the file to start below."));
+        assert_eq!(said_here("Another reason.".into()), "Another reason.");
     }
 
     #[test]
