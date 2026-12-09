@@ -57,7 +57,9 @@ A track can be a table with limits: `{ size = "*", min = 200, max = 600 }`.
 - **`viewbox`**: one child laid out at its own size, then scaled to fit the box, its text with it.
 
 In a grid, `share` lines tracks up across the part: every track with `share = "label"` in any grid of the part
-takes the size of the widest of them, so the label columns of separate rows of facts line up.
+takes the size of the widest of them, so the label columns of separate rows of facts line up. A grid inside a
+`viewbox` takes that size before the viewbox scales it, so on screen its track is scaled with the rest of it and
+lines up only with tracks scaled the same.
 
 ```toml
 [[desktop.views.panel.elements.children]]
