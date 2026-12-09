@@ -742,6 +742,11 @@ fn check_with<'a>(
                                 if marks > 1 { "the “!” marks" } else { "the “!”" },
                                 if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
                             ),
+                            ConditionCheck::NeverHolds { term, fix, marks } => format!(
+                                "{} ({vname}): in “{term}”, only the first “!” is read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
+                                label(e),
+                                if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
+                            ),
                         };
                         add(Level::Warning, text, at.clone());
                     }
@@ -1306,9 +1311,20 @@ mod condition_tests {
             ("!! !{game.name} != Portal", "!(!(!({game.name} != Portal)))"),
             ("!!{game.playcount} > 3", "!(!({game.playcount} > 3))"),
             ("!!{game.genres} contains RPG", "!(!({game.genres} contains RPG))"),
+            ("!!{game.genres}", "!(!({game.genres}))"),
+            ("!! !{game.genres}", "!(!(!({game.genres})))"),
+            ("!!'{game.genres}'", "!(!('{game.genres}'))"),
+            ("!!({game.genres} contains RPG)", "!(!({game.genres} contains RPG))"),
+            ("!! !({game.genres} contains RPG)", "!(!(!({game.genres} contains RPG)))"),
+            ("!!({game.playcount} > 3)", "!(!({game.playcount} > 3))"),
+            ("!!!({game.name} == Portal)", "!(!(!({game.name} == Portal)))"),
         ] {
             let fix = match &condition_problems(cond)[..] {
-                [ConditionCheck::TextBang { fix, .. } | ConditionCheck::BangList { fix, .. }] => fix.clone(),
+                [
+                    ConditionCheck::TextBang { fix, .. }
+                    | ConditionCheck::BangList { fix, .. }
+                    | ConditionCheck::NeverHolds { fix, .. },
+                ] => fix.clone(),
                 _ => panic!("one line for {cond}"),
             };
             assert!(condition_problems(&fix).is_empty(), "{cond}: {fix}");
@@ -1345,6 +1361,37 @@ mod condition_tests {
         let b = crate::theme::render::Binder::default().with_game(Some(&g));
         for cond in ["!{game.genres} contains RPG", "!{game.genres} contains Puzzle", "!{game.name} in [Portal 2]"] {
             assert!(!b.condition(cond), "{cond}");
+        }
+    }
+
+    #[test]
+    fn several_marks_before_a_value_or_a_group_are_a_warning() {
+        let line = |term: &str, how: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, only the first “!” is read as “not”, and what follows it as plain text, so the test never holds. {how}, write “{fix}”."
+                ),
+            )]
+        };
+        let cancel = "As the “!” marks cancel out";
+        assert_eq!(lines("visible_if", "!!{game.favorite}"), line("!!{game.favorite}", cancel, "{game.favorite}"));
+        assert_eq!(
+            lines("visible_if", "!!({game.favorite})"),
+            line("!!({game.favorite})", cancel, "({game.favorite})")
+        );
+        assert_eq!(
+            lines("hidden_if", "!! !({game.favorite})"),
+            line("!! !({game.favorite})", "To turn it around", "!({game.favorite})")
+        );
+        // `&&` cuts the group, so no fix of it could be read.
+        assert_eq!(lines("visible_if", "!!({game.favorite} && {art.logo})"), []);
+        // What the line says: the term never holds, whatever the game.
+        let g = crate::model::Game { favorite: true, ..crate::model::Game::blank("Portal") };
+        let b = crate::theme::render::Binder::default().with_game(Some(&g));
+        for (cond, fix) in [("!!{game.favorite}", "{game.favorite}"), ("!!({game.name})", "({game.name})")] {
+            assert!(!b.condition(cond), "{cond}");
+            assert!(b.condition(fix), "{fix}");
         }
     }
 

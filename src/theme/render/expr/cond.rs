@@ -127,6 +127,10 @@ pub(crate) enum Check {
     /// A term `!{a} contains b` or `!{a} in [...]`: the `!` turns around the whole term read as
     /// text (`word` included), which is never empty, so the term never holds.
     BangList { term: String, word: &'static str, fix: String, marks: usize },
+    /// A term with several `!` before a value or a group (`!!{a}`, `!!(…)`): only the first is
+    /// read as "not", and it turns around the rest read as text, which is never empty, so the
+    /// term never holds.
+    NeverHolds { term: String, fix: String, marks: usize },
 }
 
 /// Reads `text` as a condition (without keeping it) and says what is wrong with it.
@@ -138,10 +142,10 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
     }
 }
 
-/// For a term `!…` whose rest is a comparison, `contains` or `in` (where the `!` doesn't turn
-/// that test around): the way to write the test turned around, the word of a list test, and how
-/// many `!` lead the term. `==` and `!=` swap; anything else goes in `!(…)`. Each `!` turns the
-/// test around once, so `!!{a} == b` is written `{a} == b`.
+/// For a term `!…` whose rest is a comparison, `contains` or `in`, or after several `!` a value
+/// or a group (where the `!` doesn't turn that test around): the way to write the test turned
+/// around, the word of a list test, and how many `!` lead the term. `==` and `!=` swap; anything
+/// else goes in `!(…)`. Each `!` turns the test around once, so `!!{a} == b` is written `{a} == b`.
 fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>, usize)> {
     let mut rest = term.trim();
     let mut marks = 0;
@@ -150,6 +154,14 @@ fn bang_fix(term: &str, in_group: bool) -> Option<(String, Option<&'static str>,
         marks += 1;
     }
     let (node, _, op_at) = simple(rest, in_group);
+    if rest.starts_with('(') || matches!(node, Node::Bare { .. }) {
+        // A single `!` turns a value or a group around; a fix that can't be read helps no one.
+        if marks == 1 || (rest.starts_with('(') && Parser::new(rest).any(false).is_err()) {
+            return None;
+        }
+        let fix = if marks % 2 == 0 { rest.to_string() } else { format!("!{rest}") };
+        return Some((fix, None, marks));
+    }
     let word = match node {
         Node::Compare { .. } => None,
         Node::Contains { .. } => Some("contains"),
@@ -235,6 +247,7 @@ impl<'a> Parser<'a> {
             // empty) unless an operator later on still makes it a comparison.
             self.bangs.push(match (word, &node) {
                 (Some(word), Node::Bare { .. }) => Check::BangList { term, word, fix, marks },
+                (None, Node::Bare { .. }) => Check::NeverHolds { term, fix, marks },
                 _ => Check::TextBang { term, fix, marks },
             });
         }
