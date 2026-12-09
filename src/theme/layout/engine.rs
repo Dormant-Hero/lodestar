@@ -841,6 +841,8 @@ pub(crate) fn arrange<T>(n: &mut Node<T>, slot: Rect, m: &mut dyn Measurer) {
         }
         return;
     }
+    // The Viewboxes above scale it once it is arranged, so a tree laid out again starts over.
+    n.scale = 1.0;
     let client = slot.deflate(n.margin);
     n.slot = Rect::new(client.x + n.translate[0], client.y + n.translate[1], client.w, client.h);
     let mut size = [client.w.max(0.0), client.h.max(0.0)];

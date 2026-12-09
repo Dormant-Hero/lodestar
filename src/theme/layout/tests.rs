@@ -169,6 +169,25 @@ fn alignment_size_limits_canvas_viewbox_and_overflow() {
 }
 
 #[test]
+fn a_tree_laid_out_again_keeps_its_viewbox_scale() {
+    let mut root = node("root");
+    let mut vb = node("vb");
+    vb.panel = Panel::Viewbox { stretch: Scale::Uniform };
+    let mut inner = node("inner");
+    inner.panel = Panel::Viewbox { stretch: Scale::Uniform };
+    inner.width = Some(960.0);
+    inner.height = Some(540.0);
+    inner.children = vec![fixed("inside", 480.0, 270.0)];
+    vb.children = vec![inner];
+    root.children = vec![vb];
+    layout(&mut root, &mut Rough);
+    let once = (find(&root, "inside").rect, find(&root, "inside").scale);
+    assert_eq!(once, (Rect::new(0.0, 0.0, 1920.0, 1080.0), 4.0), "twice by each viewbox");
+    layout(&mut root, &mut Rough);
+    assert_eq!((find(&root, "inside").rect, find(&root, "inside").scale), once);
+}
+
+#[test]
 fn text_and_images_measure() {
     let mut root = node("root");
     root.panel = Panel::Stack { horizontal: false };

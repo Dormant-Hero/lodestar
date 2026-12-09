@@ -753,6 +753,13 @@ fn a_viewbox_scales_its_part_and_its_text_to_fit() {
     let out = h.draw(vec2(400.0, 100.0));
     assert_eq!(rect_of("inside"), r(100.0, 0.0, 200.0, 100.0));
     assert_eq!(font(&out), 10.0);
+
+    // A share anywhere in the part lays it out twice, and the text is still scaled once.
+    let shared = format!(
+        "{src}{PAGE}type = \"box\"\nlayout = \"grid\"\n\
+         column_sizes = [{{ size = \"auto\", share = \"label\" }}, \"*\"]\n"
+    );
+    assert_eq!(font(&Harness::new(&shared).draw(vec2(800.0, 800.0))), 40.0);
 }
 
 #[test]
