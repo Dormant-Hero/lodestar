@@ -693,8 +693,9 @@ pub struct Refs {
 
 /// The file of `names` (a folder's file names) a sheet's line names: the exact name, else the
 /// name in another case, else the one file that differs from it only in its track tag
-/// ("(Track 1)" or none, "(Track 2)" or "(Track 02)"), else, for the sheet's first file, the one file named like the sheet itself (a renamed bin
-/// whose cue still names the old file: DuckStation finds it that way too).
+/// ("(Track 1)" or none, "(Track 2)" or "(Track 02)"), else, for the sheet's first file, the
+/// one file named like the sheet itself (a renamed bin whose cue still names the old file:
+/// DuckStation finds it that way too).
 pub fn find_named(named: &str, sheet_stem: &str, first: bool, names: &[&str]) -> Option<usize> {
     if let Some(i) = names.iter().position(|n| *n == named) {
         return Some(i);
