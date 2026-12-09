@@ -1216,10 +1216,19 @@ fn a_part_is_drawn_with_the_desktops_options_not_the_controllers() {
     h.draw_until(size, 100_000, &|h| h.images.waiting() == 0 && h.r.states.values().any(|s| s.fade.ready_at.is_some()));
     let plain = h.draw(size);
     assert!(picture(&plain), "the still picture is drawn");
-    assert_eq!(DRAWN_WITH.with(std::cell::Cell::get), Some(ViewOpts::desktop()));
-    assert!(!ViewOpts::desktop().videos, "no theme video in desktop parts");
-    h.r.opts = ViewOpts { text_scale: 2.0, show_titles: false, show_clock: false, videos: true, ..ViewOpts::default() };
+    // The theme as designed, motion as the desktop asks, no theme video.
+    let desktop = ViewOpts { videos: false, reduce_motion: desktop_reduces_motion(), ..ViewOpts::default() };
+    assert_eq!(DRAWN_WITH.with(std::cell::Cell::get), Some(desktop));
+    h.r.opts = ViewOpts {
+        text_scale: 2.0,
+        show_titles: false,
+        show_clock: false,
+        videos: true,
+        reduce_motion: !desktop_reduces_motion(),
+        ..ViewOpts::default()
+    };
     let switched = h.draw(size);
+    assert_eq!(DRAWN_WITH.with(std::cell::Cell::get), Some(desktop));
     // Texts by place and size (the clock's digits may turn over between two frames).
     let looks = |out: &egui::FullOutput| -> Vec<String> {
         out.shapes
