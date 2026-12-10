@@ -78,7 +78,7 @@ pub struct Adopt {
     /// Earliest start of those (clock ticks since boot): only processes started since then can
     /// belong to the game (folder matches, tags).
     pub since: u64,
-    /// How long ago the game started (playtime counts from then).
+    /// How long ago the game started, in awake time (playtime counts from then).
     pub age: Duration,
 }
 
@@ -994,9 +994,18 @@ pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
 
 /// `TAG_VAR` in process `pid`'s environment (None: not set, or not readable: another user's).
 fn tag_of(proc_root: &Path, pid: i32) -> Option<String> {
+    env_of(proc_root, pid, TAG_VAR)
+}
+
+/// The awake clock when the launch `pid` belongs to was made ([`crate::awake::LAUNCH_VAR`]).
+pub(super) fn launched_awake(proc_root: &Path, pid: i32) -> Option<Duration> {
+    crate::awake::parse_launch_var(&env_of(proc_root, pid, crate::awake::LAUNCH_VAR)?)
+}
+
+fn env_of(proc_root: &Path, pid: i32, var: &str) -> Option<String> {
     let env = read_environ(proc_root, pid)?;
     env_entries(&env)
-        .find_map(|(k, v)| (k == TAG_VAR.as_bytes()).then_some(v))
+        .find_map(|(k, v)| (k == var.as_bytes()).then_some(v))
         .map(|v| String::from_utf8_lossy(v).into_owned())
 }
 

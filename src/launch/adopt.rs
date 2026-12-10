@@ -27,6 +27,8 @@ pub struct Adoption {
     /// Another Lodestar that still runs (a `--play` shortcut) follows it and records its
     /// session; this one only shows it.
     pub foreign: bool,
+    /// How long ago it started in real time, sleep included (`msg.age` is awake time).
+    pub wall_age: Duration,
     pub msg: track::Adopt,
 }
 
@@ -80,7 +82,8 @@ pub(super) fn adopt_mode(g: &Game) -> Option<(ResolvedKind, track::Mode, Option<
 /// `skip(id, tag)` rules out (already followed, a session that ended). A store-client launch
 /// (`GameFolder`) counts only while something runs from the game's folder (the client it opened
 /// stays open after the game). One adoption per game; one this Lodestar can own wins over a
-/// foreign one. `age(since)` is how long ago a process that started at `since` did.
+/// foreign one. `age(since)` is how long ago a process that started at `since` did (sleep
+/// included); a session is timed by the awake part of that, as of `now` (see [`crate::awake`]).
 pub(crate) fn plan_adoptions(
     found: &[track::Found],
     games: &[Game],
@@ -88,6 +91,7 @@ pub(crate) fn plan_adoptions(
     proc_root: &Path,
     skip: impl Fn(GameId, &str) -> bool,
     age: impl Fn(u64) -> Duration,
+    now: crate::awake::Clocks,
 ) -> Vec<Adoption> {
     let mut out: Vec<Adoption> = vec![];
     // The Steam client a launch started is no game, whatever game the tag names.
@@ -134,11 +138,27 @@ pub(crate) fn plan_adoptions(
             continue;
         }
         let since = own.iter().map(|k| k.1).min().unwrap_or(f.since);
+        // Only a launch's own processes say when it was made (Steam's reaper carries what the
+        // Steam client was started with).
+        let launched = match f.what {
+            track::FoundKind::Tagged { .. } => own.iter().find_map(|k| track::launched_awake(proc_root, k.0)),
+            track::FoundKind::Steam { .. } => None,
+        };
+        let wall_age = age(since);
         let a = Adoption {
             id,
             kind,
             foreign,
-            msg: track::Adopt { id, mode, tag, folder, known: own.iter().copied().collect(), since, age: age(since) },
+            wall_age,
+            msg: track::Adopt {
+                id,
+                mode,
+                tag,
+                folder,
+                known: own.iter().copied().collect(),
+                since,
+                age: now.awake_since(wall_age, launched),
+            },
         };
         match out.iter_mut().find(|o| o.id == id) {
             Some(prev) if prev.foreign && !a.foreign => *prev = a,
@@ -277,6 +297,7 @@ impl Launcher {
             &scan.root,
             |id, tag| self.active.contains(&id) || (!tag.is_empty() && self.ended_tags.contains(tag)),
             |since| btime.map_or(Duration::ZERO, |b| track::started_ago(since, b, hz, now)),
+            crate::awake::Clocks::now(),
         );
         for a in &plans {
             self.adopt(a);
@@ -291,9 +312,10 @@ impl Launcher {
             return;
         }
         log::info!(
-            "adopted game {id}: already running ({:?}, {} process(es), started {}s ago{}{})",
+            "adopted game {id}: already running ({:?}, {} process(es), started {}s ago, {}s of it awake{}{})",
             a.msg.mode,
             a.msg.known.len(),
+            a.wall_age.as_secs(),
             a.msg.age.as_secs(),
             if a.msg.tag.is_empty() { String::new() } else { format!(", tag {}", a.msg.tag) },
             if a.foreign { ", followed by another Lodestar too" } else { "" }
@@ -319,7 +341,8 @@ impl Launcher {
         } else {
             self.foreign.remove(&id);
         }
-        self.adopted_at.insert(id, now_unix() - a.msg.age.as_secs() as i64);
+        let since = crate::awake::Since::ago(crate::awake::Clocks::now(), now_unix(), a.wall_age, a.msg.age);
+        self.adopted_at.insert(id, since);
         if a.msg.tag.is_empty() {
             self.adopted_tags.remove(&id);
         } else {
@@ -327,8 +350,8 @@ impl Launcher {
         }
     }
 
-    /// When an adopted game really started (unix seconds; None: launched by this Lodestar).
-    pub fn adopted_start(&self, id: GameId) -> Option<i64> {
+    /// When an adopted game really started (None: launched by this Lodestar).
+    pub fn adopted_start(&self, id: GameId) -> Option<crate::awake::Since> {
         self.adopted_at.get(&id).copied()
     }
 

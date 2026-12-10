@@ -22,7 +22,9 @@ fn tag(lodestar: i32, id: GameId) -> String {
 fn plan(root: &Path, games: &[Game], skip: impl Fn(GameId, &str) -> bool) -> Vec<Adoption> {
     let procs = track::read_procs_in(root, true);
     let found = track::find_running(&procs, root, ME);
-    plan_adoptions(&found, games, &procs, root, skip, Duration::from_secs)
+    // No sleep since boot: awake time is the age.
+    let clocks = crate::awake::Clocks { awake: Duration::from_secs(1 << 40), boot: Duration::from_secs(1 << 40) };
+    plan_adoptions(&found, games, &procs, root, skip, Duration::from_secs, clocks)
 }
 
 #[test]
@@ -140,6 +142,7 @@ fn adoption(id: GameId, age: u64, foreign: bool) -> Adoption {
         id,
         kind: ResolvedKind::Process,
         foreign,
+        wall_age: Duration::from_secs(age),
         msg: track::Adopt {
             id,
             mode: track::Mode::Session,
@@ -163,7 +166,7 @@ fn adopted_game_shows_running_once_and_ends_timed_from_its_start() {
     assert_eq!(l.active_games(), &[31]);
     assert!(l.is_started(31) && !l.is_foreign(31));
     assert_eq!(l.launch_kind(31), Some(ResolvedKind::Process));
-    let ago = now_unix() - l.adopted_start(31).unwrap();
+    let ago = now_unix() - l.adopted_start(31).unwrap().unix;
     assert!((1800..1805).contains(&ago), "{ago}");
     let t = std::time::Instant::now();
     let mut evs = vec![];
@@ -228,6 +231,56 @@ fn process_tracking_adopts_only_the_launchs_own_process() {
     fake::boot(&root2, 1_700_000_000);
     fake::add(&root2, P::new(FAKE + 41, 310, &["/g41/updater"]).env(&[&t]).parent(1, FAKE + 40, FAKE + 40));
     assert!(plan(&root2, &games, |_, _| false).is_empty());
+}
+
+/// Lodestar restarted while a game played, after a night asleep: the session counts the awake
+/// hours only (the launch recorded the awake clock); "Started" stays the real time. A launcher
+/// that waited through the night before starting the game loses none of the morning's play. A
+/// Steam game's reaper carries the Steam client's value, not the game's: not used.
+#[test]
+fn an_adopted_game_is_timed_by_awake_time() {
+    const H: u64 = 3600;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let games = vec![
+        game(11, Source::Manual, "a", sh()),
+        game(12, Source::Manual, "b", sh()),
+        game(13, Source::Steam, "1343370", LaunchSpec::Steam { appid: 1_343_370 }),
+    ];
+    let launched = |awake_h: u64| format!("{}={}", crate::awake::LAUNCH_VAR, awake_h * H * 1000);
+    fake::boot(&root, 1_700_000_000);
+    // Game 11: launched 10 h ago (real time) at 18 h awake; the PC slept 8 h since.
+    fake::add(&root, P::new(FAKE + 10, 300, &["/g/game"]).env(&[&tag(FAKE + 1, 11), &launched(18)]));
+    // Game 12: launched the evening before at 11 h awake; what runs of it now started 2 h ago.
+    fake::add(&root, P::new(FAKE + 11, 400, &["/g12/game"]).env(&[&tag(FAKE + 1, 12), &launched(11)]));
+    fake::add(
+        &root,
+        P::new(FAKE + 21, 500, &["/s/reaper", "SteamLaunch", "AppId=1343370", "--", "/g/x"])
+            .env(&[&tag(FAKE + 1, 13), &launched(19)]),
+    );
+    let procs = track::read_procs_in(&root, true);
+    let found = track::find_running(&procs, &root, ME);
+    let now = crate::awake::Clocks { awake: Duration::from_secs(20 * H), boot: Duration::from_secs(29 * H) };
+    let wall_age = |since| Duration::from_secs(if since == 400 { 2 * H } else { 10 * H });
+    let a = plan_adoptions(&found, &games, &procs, &root, |_, _| false, wall_age, now);
+    let a11 = a.iter().find(|a| a.id == 11).unwrap();
+    assert_eq!((a11.wall_age, a11.msg.age), (Duration::from_secs(10 * H), Duration::from_secs(2 * H)));
+    assert_eq!(a.iter().find(|a| a.id == 12).unwrap().msg.age, Duration::from_secs(2 * H));
+    let a13 = a.iter().find(|a| a.id == 13).unwrap();
+    assert_eq!(a13.msg.age, Duration::from_secs(10 * H), "the reaper's value is the Steam client's");
+
+    // Followed from here: "Playing for" counts the awake part (a minute, so this machine has
+    // surely been awake that long), "Started" the real time.
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = Launcher::with_log_dir(&egui::Context::default(), dir.path().join("logs"));
+    let mut adopted = a11.clone();
+    adopted.msg.age = Duration::from_secs(60);
+    adopted.msg.known = [(FAKE + 50, 1)].into_iter().collect();
+    l.adopt(&adopted);
+    let since = l.adopted_start(11).unwrap();
+    assert!((10 * H as i64..10 * H as i64 + 5).contains(&(now_unix() - since.unix)), "{since:?}");
+    let played = since.played(crate::awake::Clocks::now()).as_secs();
+    assert!((60..65).contains(&played), "{played}");
 }
 
 fn scan_of(root: &Path) -> RunningScan {
