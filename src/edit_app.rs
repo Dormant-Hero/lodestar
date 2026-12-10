@@ -68,11 +68,18 @@ impl AppState {
     /// its own way).
     pub(crate) fn save_edits(&mut self, id: GameId, e: UserEdits, announce: bool) {
         let added_roms = e.roms.iter().any(|r| !r.path.trim().is_empty());
+        let source_picked = e.metadata_source.is_some()
+            && self.library.get(id).is_some_and(|g| g.edits.metadata_source != e.metadata_source);
         if let Err(err) = self.db.set_edits(id, &e) {
             self.notify_error(format!("Couldn't save the changes: {err:#}"));
             return;
         }
         self.reload_game(id);
+        // A store picked for the game: ask it now for what the game still lacks (Download
+        // metadata… is the way to replace what it has).
+        if source_picked && let Some(g) = self.library.get(id) {
+            self.metadata.request_title_backfill(g);
+        }
         // ROMs added to it that were games of their own: those entries fold into this one.
         if added_roms {
             self.fold_claimed_roms(id, announce);

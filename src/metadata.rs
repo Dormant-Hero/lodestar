@@ -13,7 +13,14 @@
 //!
 //! Behaviour:
 //! - Steam games (when `steam_store`): missing art slots from the Steam CDN into
-//!   `<art_dir>/steam/<appid>/`, metadata from the store's `appdetails` API.
+//!   `<art_dir>/steam/<appid>/`, and metadata from the store's `appdetails` API while Steam is
+//!   on in the metadata source list (`sources`, Settings → Metadata → Metadata sources). Its
+//!   categories become the game's features (modes, in IGDB's words) and, when IGDB gave no
+//!   themes, the community's top tags its themes (one more store request). Fetched data only:
+//!   the user's own Tags are never written.
+//! - Other PC games are looked up on the Steam store by their exact title (one exact hit, a
+//!   year in the name or known for the game must agree) only with `match_by_title` on or for a
+//!   lookup the user asked for; such a match fills metadata, never art or ProtonDB.
 //! - With a SteamGridDB key: non-Steam games are searched by name; Steam games whose art the CDN
 //!   lacks are looked up by appid. Files go to `<art_dir>/sgdb/<gameid>/`.
 //! - A `FetchResult` is sent for every definitive answer (success, 404, no match), possibly
@@ -39,13 +46,16 @@
 //!   Games looked up before get one quiet Wikipedia-only background lookup each
 //!   (`MetadataFetcher::request_wikipedia_backfill`).
 
+pub mod backfill;
 pub(crate) mod fixture;
 mod lookup_app;
 pub mod parse;
 pub mod protondb;
+mod sources;
 pub mod wikipedia;
 mod worker;
 pub use lookup_app::Lookups;
+pub use sources::{MetaList, MetaSource};
 use worker::*;
 
 use crate::config::MetadataConfig;
@@ -65,8 +75,8 @@ pub struct FetchResult {
     pub id: GameId,
     pub art: Art,
     pub meta: Metadata,
-    /// The answer of an IGDB-only background lookup (`MetadataFetcher::request_igdb_backfill`).
-    pub backfill: bool,
+    /// The answer of a one-source background lookup (`OnlySource`), which the app marks done.
+    pub only: Option<OnlySource>,
     /// Wikipedia was asked for this game (a Wikipedia-only background lookup,
     /// `request_wikipedia_backfill`, or a full lookup that reached it): it isn't asked again.
     pub wiki_backfill: bool,
@@ -86,8 +96,8 @@ impl FetchResult {
             id: job.id,
             art: Art::default(),
             meta: Metadata::default(),
-            backfill: job.backfill.is_some(),
-            wiki_backfill: job.wiki.only,
+            only: job.only,
+            wiki_backfill: job.only == Some(OnlySource::Wikipedia),
             lookup: job.lookup.as_ref().map(|l| l.token),
             candidates: vec![],
             error: None,
@@ -138,6 +148,8 @@ const MAX_CANDIDATES: usize = 8;
 pub const USER_AGENT: &str = concat!("Lodestar/", env!("CARGO_PKG_VERSION"), " (game launcher)");
 const STEAM_CDN: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
 const STEAM_STORE: &str = "https://store.steampowered.com/api/appdetails";
+/// The store's hover popup for an app: the only keyless page that lists its community tags.
+const STEAM_HOVER: &str = "https://store.steampowered.com/apphoverpublic";
 const SGDB_API: &str = "https://www.steamgriddb.com/api/v2";
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
@@ -182,6 +194,20 @@ impl Wanted {
     }
 }
 
+/// A silent background lookup that asks one source only: for games looked up before that source
+/// was set up or switched on (`backfill::Backfill` queues each game once), it fills only what
+/// the game still lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlySource {
+    /// IGDB set up later (`MetadataFetcher::request_igdb_backfill`).
+    Igdb,
+    /// Wikipedia switched on, or "Wikipedia first" (`request_wikipedia_backfill`).
+    Wikipedia,
+    /// Exact-title matching switched on, or Steam picked for the game in Edit Game Details
+    /// (`request_title_backfill`).
+    SteamTitle,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Job {
     pub id: GameId,
@@ -193,9 +219,11 @@ pub(crate) struct Job {
     /// The tier the game already shows: a background refresh that learns nothing new sends
     /// no result (no DB write).
     pub known_protondb: Option<String>,
-    /// An IGDB-only background lookup (IGDB set up after the game was looked up): only IGDB is
-    /// asked, and only what this (the game's metadata at queue time) lacks is sent back.
-    pub backfill: Option<Box<Metadata>>,
+    /// A one-source background lookup (see `OnlySource`).
+    pub only: Option<OnlySource>,
+    /// With `only` (IGDB, Steam title): the game's metadata at queue time, so only what it lacks
+    /// is sent back (the DB merge lets new values win).
+    pub known: Option<Box<Metadata>>,
     /// IGDB platform id of a console game (emulated or a console platform): the IGDB name search
     /// only looks at games on it.
     pub igdb_platform: Option<u32>,
@@ -203,6 +231,13 @@ pub(crate) struct Job {
     pub wiki: WikiJob,
     /// A lookup the user asked for (see `LookupReq`).
     pub lookup: Option<LookupReq>,
+    /// A PC game, as the artwork lists split them (`art_list`: not emulated and not on a console
+    /// platform), and not on a RomM server: the PC stores may be searched for its title
+    /// (`title_search`); console titles aren't in them.
+    pub pc_game: bool,
+    /// The store the user picked for this game's metadata (`UserEdits::metadata_source`): the
+    /// only store asked, by exact title when it doesn't know the game by id.
+    pub source_pref: Option<MetaSource>,
 }
 
 /// The Wikipedia side of a job.
@@ -216,8 +251,6 @@ pub(crate) struct WikiJob {
     /// Release year and platform (tell same-named games apart).
     pub year: Option<i32>,
     pub platform: Option<String>,
-    /// A background lookup: only Wikipedia is asked.
-    pub only: bool,
 }
 
 impl WikiJob {
@@ -227,7 +260,6 @@ impl WikiJob {
             missing: g.meta.description.is_none(),
             year: g.meta.release_year,
             platform: crate::art::sources::art_platform(g).or_else(|| g.platform.clone()),
-            only: false,
         }
     }
 }
@@ -248,11 +280,21 @@ impl Job {
             want,
             protondb_max_age: protondb::MANUAL_SECS,
             known_protondb: g.meta.protondb.clone(),
-            backfill: None,
+            only: None,
+            known: None,
             igdb_platform: crate::igdb::platform_of(g),
             wiki: WikiJob::of(g),
             lookup: None,
+            pc_game: crate::art::sources::art_list(g) == crate::art::ArtList::Pc
+                && !matches!(g.source, Source::Emulator | Source::Romm),
+            source_pref: g.edits.metadata_source,
         }
+    }
+
+    /// May store `k` supply this game's metadata? Switched on in Settings → Metadata, and the
+    /// one picked for this game when the user picked one.
+    fn store_allowed(&self, cfg: &MetadataConfig, k: MetaSource) -> bool {
+        cfg.meta_source_on(k) && self.source_pref.is_none_or(|p| p == k)
     }
 
     /// A lookup the user asked for: `g` is the game as typed in Edit Game Details (name,
@@ -275,7 +317,6 @@ impl Job {
             // Only the user's own year tells same-named articles apart: a year fetched before
             // may belong to the wrong game this lookup is meant to replace.
             year: g.edits.release_year.filter(|y| *y != CLEARED_YEAR),
-            only: false,
             ..j.wiki
         };
         j.lookup = Some(req);
@@ -291,7 +332,7 @@ impl Job {
             return None;
         }
         j.want = Wanted::default();
-        j.wiki.only = true;
+        j.only = Some(OnlySource::Wikipedia);
         Some(j)
     }
 
@@ -304,7 +345,23 @@ impl Job {
             return None;
         }
         j.want = Wanted { meta: w.meta, extra: w.extra, ..Wanted::default() };
-        j.backfill = Some(Box::new(g.meta.clone()));
+        j.only = Some(OnlySource::Igdb);
+        j.known = Some(Box::new(g.meta.clone()));
+        Some(j)
+    }
+
+    /// Steam-by-title background lookup of a game looked up before title matching was switched
+    /// on, or before Steam was picked for it: None when it lacks nothing the store page fills
+    /// (description, developer, genres, year), or Steam knows it by id (the ordinary lookup
+    /// covers that). Only what it lacks is filled.
+    pub fn title_backfill(g: &Game) -> Option<Job> {
+        let mut j = Job::from_game(g);
+        if j.steam_appid.is_some() || !Wanted::for_game(g).meta {
+            return None;
+        }
+        j.want = Wanted { meta: true, ..Wanted::default() };
+        j.only = Some(OnlySource::SteamTitle);
+        j.known = Some(Box::new(g.meta.clone()));
         Some(j)
     }
 
@@ -510,6 +567,23 @@ impl MetadataFetcher {
         }
     }
 
+    /// Queue a silent Steam-by-title background lookup for a game looked up before (no-op when
+    /// no title search applies to it, it has a description, or it is already queued).
+    pub fn request_title_backfill(&self, game: &Game) {
+        if crate::art::net::local_only() {
+            return; // screenshot runs never go online (nor show "Fetching metadata")
+        }
+        let cfg = self.shared.cfg.lock().clone();
+        let Some(job) = Job::title_backfill(game).filter(|j| title_wanted(j, &cfg)) else {
+            return;
+        };
+        let mut q = self.shared.q.lock();
+        if q.ids.insert(job.id) {
+            q.background.push_back(job);
+            self.shared.cv.notify_one();
+        }
+    }
+
     /// Queue a silent background ProtonDB refresh for a Steam game whose tier wasn't asked for
     /// in ~2 weeks (no-op otherwise, when disabled, or when the game is already queued).
     pub fn request_protondb(&self, game: &Game) {
@@ -581,7 +655,27 @@ impl crate::app::AppState {
             self.metadata.request_protondb(g);
         }
     }
+
+    /// "Also match non-Steam games by exact title" switched on after games were looked up: give
+    /// every PC game without a Steam id that lacks details one Steam-by-title lookup (once per
+    /// game, ever: `title_backfill`).
+    pub(crate) fn queue_title_backfill(&mut self) {
+        let m = &self.config.metadata;
+        if !m.match_by_title || !m.meta_source_on(MetaSource::Steam) {
+            return;
+        }
+        for g in self.title_backfill.games_to_ask(&self.db, (), &self.library.games, true) {
+            self.metadata.request_title_backfill(g);
+        }
+    }
+
+    pub(crate) fn title_backfill_done(&mut self, id: GameId) {
+        self.title_backfill.mark_done(&self.db, id);
+    }
 }
+
+/// The DB `kv` key of the title backfill's list (`backfill`).
+pub const TITLE_BACKFILL_KV: &str = "title_backfill";
 
 fn sgdb_key(cfg: &MetadataConfig) -> Option<&str> {
     cfg.steamgriddb_key.as_deref().map(str::trim).filter(|k| !k.is_empty())
@@ -597,19 +691,36 @@ fn no_source_text(cfg: &MetadataConfig) -> String {
 }
 
 fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
-    if job.backfill.is_some() {
-        return igdb_wanted(job, cfg);
-    }
-    if job.wiki.only {
-        return wikipedia_wanted(job, cfg);
+    match job.only {
+        Some(OnlySource::Igdb) => return igdb_wanted(job, cfg),
+        Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
+        Some(OnlySource::SteamTitle) => return title_wanted(job, cfg),
+        None => {}
     }
     let w = job.want;
     if !w.any_art() && !w.meta && !w.protondb {
         return false;
     }
-    let steam = job.steam_appid.is_some() && cfg.steam_store;
+    // Steam's store page is only asked while Steam is on in the metadata source list.
+    let steam_meta = w.meta && job.store_allowed(cfg, MetaSource::Steam);
+    let steam = job.steam_appid.is_some() && cfg.steam_store && (w.any_art() || w.protondb || steam_meta);
     let sgdb = sgdb_key(cfg).is_some() && (w.cover || w.hero || w.logo);
-    steam || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+    steam || title_wanted(job, cfg) || sgdb || igdb_wanted(job, cfg) || wikipedia_wanted(job, cfg)
+}
+
+/// Steam may be searched for this game's exact title: it misses metadata, Steam doesn't know
+/// it by id, Steam's store page is allowed for it, and a title search applies (`title_search`).
+fn title_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
+    job.want.meta && job.steam_appid.is_none() && job.store_allowed(cfg, MetaSource::Steam) && title_search(job, cfg)
+}
+
+/// May the stores be searched for this game's exact title (a game they don't know by id)?
+/// Only when the user switched title matching on (PC games only: console titles aren't in the
+/// PC stores), asked for this very lookup (Download metadata…) or picked a store for this game:
+/// a title is never sent to a store unasked.
+fn title_search(job: &Job, cfg: &MetadataConfig) -> bool {
+    !job.name.trim().is_empty()
+        && (job.source_pref.is_some() || (job.pc_game && (cfg.match_by_title || job.lookup.is_some())))
 }
 
 /// Wikipedia is on and could supply this game's description.

@@ -53,6 +53,7 @@ pub(super) fn general_tab(ui: &mut Ui, st: &AppState, d: &mut EditDlg, pal: &Pal
         field_row(ui, "Series", &mut d.series, "", pal);
         field_row(ui, "Age rating", &mut d.age_rating, "PEGI 16, ESRB M …", pal);
         field_row(ui, "Region", &mut d.region, "", pal);
+        form_row(ui, "Metadata from", pal, |ui, w| metadata_source_combo(ui, st, d, w));
         form_row(ui, "Completion", pal, |ui, w| {
             egui::ComboBox::from_id_salt("ls_edit_completion")
                 .width(w - RESET_W - ui.spacing().item_spacing.x)
@@ -438,6 +439,48 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
             pal,
         );
     }
+}
+
+/// Metadata from: Automatic, or one of the metadata sources switched on in Settings → Metadata.
+/// A choice made while its source was on stays shown (as switched off) rather than vanishing.
+fn metadata_source_combo(ui: &mut Ui, st: &AppState, d: &mut EditDlg, w: f32) {
+    use crate::config::SourceList;
+    use crate::metadata::{MetaList, MetaSource};
+    let cfg = &st.config.metadata;
+    let label = |s: Option<MetaSource>| match s {
+        None => "Automatic".to_string(),
+        Some(k) if cfg.meta_source_on(k) => k.name().to_string(),
+        Some(k) => format!("{} (switched off)", k.name()),
+    };
+    let mut choices: Vec<Option<MetaSource>> = vec![None];
+    choices.extend(MetaList.ordered(cfg).into_iter().filter(|(k, _)| cfg.meta_source_on(*k)).map(|(k, _)| Some(k)));
+    if let Some(cur) = d.metadata_source
+        && !choices.contains(&Some(cur))
+    {
+        choices.push(Some(cur));
+    }
+    // Nothing to pick while no source is on (a stored choice can still be cleared).
+    let no_source = cfg.no_meta_source();
+    ui.add_enabled_ui(no_source.is_none(), |ui| {
+        egui::ComboBox::from_id_salt("ls_edit_metadata_source")
+            .width(w - RESET_W - ui.spacing().item_spacing.x)
+            .selected_text(label(d.metadata_source))
+            .show_ui(ui, |ui| {
+                for c in choices {
+                    let text = label(c);
+                    ui.selectable_value(&mut d.metadata_source, c, text);
+                }
+            })
+            .response
+            .on_hover_text(
+                "Where this game's description, genres and companies come from. A picked store is asked \
+                 for the game's exact title when it doesn't know the game by id: on Save for what the \
+                 game still lacks, and by Download metadata… to replace what it has. Automatic: the \
+                 game's own store, and other stores only with \"Also match non-Steam games by exact \
+                 title\" on (Settings → Metadata). IGDB and Wikipedia fill what is left either way.",
+            )
+            .on_disabled_hover_text(no_source.map(|why| why.elsewhere()).unwrap_or_default());
+    });
 }
 
 #[cfg(test)]

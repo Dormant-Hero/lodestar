@@ -10,10 +10,12 @@ mod controller;
 mod desktop;
 mod emulation;
 mod menu_button;
+mod source_list;
 pub use controller::*;
 pub use desktop::*;
 pub use emulation::*;
 pub use menu_button::{MenuButton, MenuCombo, PadButton, SteamHome};
+pub use source_list::{Named, SourceList};
 
 /// Settings → Audio: navigation sounds / music.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -208,6 +210,19 @@ pub struct MetadataConfig {
     /// versions kept it) but never written there: secrets.rs keeps it.
     #[serde(skip_serializing)]
     pub steamgriddb_key: Option<String>,
+    /// The metadata sources (the stores that supply descriptions, genres, companies …) in the
+    /// order they are asked (names as `metadata::MetaSource::name`; Settings → Metadata →
+    /// Metadata sources). Sources missing from the list follow in their built-in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub meta_source_order: Vec<String>,
+    /// Metadata sources switched off. Steam's row here only stops its store page's text and
+    /// facts: `steam_store` still decides whether Steam is asked for anything at all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub meta_sources_off: Vec<String>,
+    /// Also look games the stores don't know by id (non-Steam games) up in them by their exact
+    /// title. Off by default: a title is sent to a store only when the user asked for that game
+    /// (Download metadata…, a store picked in Edit Game Details) or switched this on.
+    pub match_by_title: bool,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -247,6 +262,9 @@ impl Default for MetadataConfig {
         MetadataConfig {
             steam_store: true,
             steamgriddb_key: None,
+            meta_source_order: vec![],
+            meta_sources_off: vec![],
+            match_by_title: false,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -266,6 +284,9 @@ impl std::fmt::Debug for MetadataConfig {
         f.debug_struct("MetadataConfig")
             .field("steam_store", &self.steam_store)
             .field("steamgriddb_key", &set_or_none(&self.steamgriddb_key))
+            .field("meta_source_order", &self.meta_source_order)
+            .field("meta_sources_off", &self.meta_sources_off)
+            .field("match_by_title", &self.match_by_title)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)
@@ -302,8 +323,24 @@ impl MetadataConfig {
             .filter_map(|v| secret(v).filter(|s| s.len() >= 4).map(str::to_string))
             .collect()
     }
-    /// Drop artwork source names Lodestar doesn't have (a source that was removed, hand edits)
-    /// from the order and on / off lists, so they aren't saved again.
+    /// Is the metadata source `k` switched on in Settings → Metadata → Metadata sources? (For
+    /// Steam, `steam_store` must be on as well.)
+    pub fn meta_source_on(&self, k: crate::metadata::MetaSource) -> bool {
+        crate::metadata::MetaList.is_on(self, k) && (k != crate::metadata::MetaSource::Steam || self.steam_store)
+    }
+    /// Why no metadata source can run, when none can: Settings and Edit Game Details grey their
+    /// title-matching controls with it, naming the step to take.
+    pub fn no_meta_source(&self) -> Option<NoMetaSource> {
+        if crate::metadata::MetaSource::ALL.iter().any(|k| self.meta_source_on(*k)) {
+            None
+        } else if !self.steam_store {
+            Some(NoMetaSource::SteamStoreOff)
+        } else {
+            Some(NoMetaSource::AllOff)
+        }
+    }
+    /// Drop source names Lodestar doesn't have (a source that was removed, hand edits) from the
+    /// order and on / off lists, so they aren't saved again.
     fn drop_unknown_sources(&mut self) {
         let known = |n: &String| crate::art::SourceKind::from_name(n).is_some();
         self.source_order.retain(known);
@@ -311,6 +348,35 @@ impl MetadataConfig {
         self.emu_source_order.retain(known);
         if let Some(off) = &mut self.emu_sources_off {
             off.retain(known);
+        }
+        let known_meta = |n: &String| crate::metadata::MetaList.named(n).is_some();
+        self.meta_source_order.retain(known_meta);
+        self.meta_sources_off.retain(known_meta);
+    }
+}
+
+/// Why no metadata source can run (`MetadataConfig::no_meta_source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoMetaSource {
+    /// The Steam store checkbox is off, which rules out Steam whatever its row says.
+    SteamStoreOff,
+    /// Every store in the Metadata sources list is switched off.
+    AllOff,
+}
+
+impl NoMetaSource {
+    /// The step to take, said on the Settings → Metadata page itself.
+    pub fn in_settings(self) -> &'static str {
+        match self {
+            NoMetaSource::SteamStoreOff => "Needs the Steam store checkbox at the top of this page.",
+            NoMetaSource::AllOff => "Switch a store on in Metadata sources first.",
+        }
+    }
+    /// The step to take, said anywhere else.
+    pub fn elsewhere(self) -> &'static str {
+        match self {
+            NoMetaSource::SteamStoreOff => "Needs the Steam store switched on in Settings → Metadata.",
+            NoMetaSource::AllOff => "No metadata source is switched on in Settings → Metadata.",
         }
     }
 }
@@ -1198,7 +1264,7 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         assert_eq!(m.sources_off, ["Lutris"]);
         assert_eq!(m.emu_source_order, ["libretro", "GameTDB", "SteamGridDB"]);
         assert_eq!(m.emu_sources_off.as_deref(), Some(&["Steam".to_string()][..]));
-        let rows = crate::art::sources::ordered_sources_for(m, crate::art::ArtList::Emulated);
+        let rows = SourceList::ordered(crate::art::ArtList::Emulated, m);
         let names: Vec<&str> = rows.iter().map(|(k, _)| k.name()).collect();
         assert_eq!(&names[..4], ["libretro", "GameTDB", "SteamGridDB", "IGDB"], "no gap where it was");
         assert_eq!(rows.len(), crate::art::SourceKind::ALL.len());

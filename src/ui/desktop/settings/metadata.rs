@@ -50,6 +50,34 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         });
     }
     ui.add_space(8.0);
+    heading(ui, "Metadata sources", pal);
+    hint_text(
+        ui,
+        "Where a game's description, genres, companies and release date come from, asked in this \
+         order: the first store that knows the game fills them. IGDB and Wikipedia (above) fill \
+         what the stores leave empty.",
+        pal,
+    );
+    ui.add_space(4.0);
+    ch |= crate::ui::desktop::sources_ui::meta_source_list(ui, st, pal);
+    ui.add_space(4.0);
+    // Pointless while no source in the list can run; the reason is the step to take.
+    let no_source = st.config.metadata.no_meta_source().map(|why| why.in_settings());
+    ch |= ui
+        .add_enabled(
+            no_source.is_none(),
+            egui::Checkbox::new(&mut st.config.metadata.match_by_title, "Also match non-Steam games by exact title"),
+        )
+        .on_hover_text(
+            "PC games from other stores, launchers and folders that lack details (a description, \
+             developer, genres or year) are looked up in the sources above by their exact title too. \
+             Only one exact match counts, and a year in the name (or one the game already has) must \
+             agree. Off: a game's title is sent to a store only when you ask for that game (Download \
+             metadata…, or a store picked under Metadata from in Edit Game Details).",
+        )
+        .on_disabled_hover_text(no_source.unwrap_or_default())
+        .changed();
+    ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);
     hint_text(
         ui,

@@ -181,25 +181,52 @@ pub(crate) struct Worker<H: Http> {
 impl<H: Http> Worker<H> {
     pub(crate) fn process(&mut self, job: &Job, cfg: &MetadataConfig) -> R<FetchResult> {
         let mut res = FetchResult::empty(job);
-        if let Some(known) = &job.backfill {
-            // IGDB only, and only into what the game lacks (the DB merge lets new values win).
-            if let Some(m) = self.igdb(job, cfg)? {
-                res.meta.fill_from(&m);
+        let mut want = job.want;
+        // One source only, and only into what the game lacks (the DB merge lets new values win).
+        match job.only {
+            Some(OnlySource::Igdb) => {
+                if let Some(m) = self.igdb(job, cfg)? {
+                    res.meta.fill_from(&m);
+                }
+            }
+            Some(OnlySource::Wikipedia) => {
+                if let Some((text, url)) = self.wikipedia(job)? {
+                    res.meta.description = Some(text);
+                    res.meta.wikipedia = Some(url);
+                }
+            }
+            Some(OnlySource::SteamTitle) => {
+                // (The tags only when the game has none: they would be dropped below.)
+                if let Some(appid) = self.steam_by_title(job, &mut want, &mut res)?
+                    && job.known.as_ref().is_none_or(|k| k.themes.is_empty())
+                {
+                    res.meta.themes = self.steam_tags(appid)?;
+                }
+            }
+            None => {}
+        }
+        if job.only.is_some() {
+            if let Some(known) = &job.known {
                 res.meta.keep_only_missing(known);
             }
             return Ok(res);
         }
-        if job.wiki.only {
-            if let Some((text, url)) = self.wikipedia(job)? {
-                res.meta.description = Some(text);
-                res.meta.wikipedia = Some(url);
-            }
-            return Ok(res);
-        }
-        let mut want = job.want;
+        let steam_meta = want.meta && job.store_allowed(cfg, MetaSource::Steam);
+        // The Steam app whose store page filled the metadata: its community tags are asked
+        // last, so IGDB's themes come first when IGDB knows the game.
+        let mut steam_page: Option<u32> = None;
         if let (Some(appid), true) = (job.steam_appid, cfg.steam_store) {
-            self.steam(appid, &mut want, &mut res)?;
+            self.steam_art(appid, &mut want, &mut res)?;
+            if steam_meta && self.steam_meta(appid, &mut want, &mut res)? {
+                steam_page = Some(appid);
+            }
+        } else if steam_meta && title_search(job, cfg) {
+            // Not a Steam game (or not known as one): the store may have it under this title.
+            // Trouble there fails the job like trouble on a Steam game's page: retried later,
+            // and the worker pauses instead of running into Steam's rate limit.
+            steam_page = self.steam_by_title(job, &mut want, &mut res)?;
         }
+        let steam_asked = steam_page.is_some() || (job.steam_appid.is_some() && cfg.steam_store);
         let key = sgdb_key(cfg).filter(|_| !self.sgdb_disabled).map(str::to_string);
         if let Some(key) = key
             && (want.cover || want.hero || want.logo)
@@ -221,7 +248,7 @@ impl<H: Http> Worker<H> {
                 }
                 Ok(None) => {}
                 // Nothing else was asked: try the whole job again another time.
-                Err(e) if !(job.steam_appid.is_some() && cfg.steam_store) => return Err(e),
+                Err(e) if !steam_asked => return Err(e),
                 Err(Transient(e)) => log::info!("IGDB: {} ({}): {e}", job.name, job.id),
             }
         }
@@ -246,11 +273,16 @@ impl<H: Http> Worker<H> {
                     res.wiki_backfill = true;
                 }
                 // Nothing else was asked: try the whole job again another time.
-                Err(e) if !(job.steam_appid.is_some() && cfg.steam_store) && !igdb_wanted(job, cfg) => {
+                Err(e) if !steam_asked && !igdb_wanted(job, cfg) => {
                     return Err(e);
                 }
                 Err(Transient(e)) => log::info!("Wikipedia: {} ({}): {e}", job.name, job.id),
             }
+        }
+        if let Some(appid) = steam_page
+            && res.meta.themes.is_empty()
+        {
+            res.meta.themes = self.steam_tags(appid)?;
         }
         if let (Some(appid), true, true) = (job.steam_appid, cfg.steam_store, want.protondb) {
             res.meta.protondb = self.protondb(appid, job.protondb_max_age);
@@ -520,7 +552,8 @@ impl<H: Http> Worker<H> {
         }
     }
 
-    pub(super) fn steam(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
+    /// The missing art slots from Steam's CDN (`<art_dir>/steam/<appid>/`).
+    pub(super) fn steam_art(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<()> {
         let dir = self.art_dir.join("steam").join(appid.to_string());
         let cdn = |f: &str| format!("{STEAM_CDN}/{appid}/{f}");
         if want.cover {
@@ -548,23 +581,89 @@ impl<H: Http> Worker<H> {
             res.art.banner = self.download(&cdn("header.jpg"), &dir, "header", Host::Cdn, None)?;
             want.banner &= res.art.banner.is_none();
         }
-        if want.meta {
-            let url = format!("{STEAM_STORE}?appids={appid}&l=english");
-            let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
-            match r.status {
-                200 => match parse::parse_appdetails(&r.body, appid) {
-                    AppDetails::Found(m) => res.meta = *m,
-                    AppDetails::NotFound => {}
-                    AppDetails::Invalid => {
-                        return Err(Transient("appdetails: unexpected response".into()));
-                    }
-                },
-                s if is_definitive(s) => {}
-                s => return Err(Transient(format!("appdetails: HTTP {s}"))),
-            }
-            want.meta = false;
-        }
         Ok(())
+    }
+
+    /// The metadata of the one Steam app titled exactly like the game (`exact_title`), when the
+    /// release year agrees with the year the name carries (else the game's known year): a
+    /// same-titled game of another year ("Prey (2006)" and Steam's Prey of 2017) is left alone.
+    /// Metadata only: art and ProtonDB stay with games Steam knows by id. Returns the app whose
+    /// page was taken.
+    fn steam_by_title(&mut self, job: &Job, want: &mut Wanted, res: &mut FetchResult) -> R<Option<u32>> {
+        use crate::art::sources::{exact_title, search_terms};
+        let mut hit = None;
+        for term in search_terms(&job.name) {
+            hit = exact_title(&job.name, &self.store_search(&term)?).cloned();
+            if hit.is_some() {
+                break;
+            }
+        }
+        let Some(hit) = hit else {
+            return Ok(None);
+        };
+        let found = self.steam_meta(hit.appid, want, res)?;
+        // A hit titled with the game's own year ("DOOM (1993)") is that game, whatever date
+        // the store gives its re-release; otherwise the page's year has to agree with the
+        // year in the name, else the year the game already has.
+        let year = parse::title_year(&job.name).or(job.wiki.year);
+        let dated = year.is_some() && parse::title_year(&hit.name) == year;
+        if let (false, Some(y), Some(got)) = (dated, year, res.meta.release_year)
+            && (got - y).abs() > 1
+        {
+            log::info!("Steam search: {} ({}): app {} is from {got}, not {y}; skipped", job.name, job.id, hit.appid);
+            res.meta = Metadata::default();
+            want.meta = true;
+            return Ok(None);
+        }
+        Ok(found.then_some(hit.appid))
+    }
+
+    /// Steam's search hits for `term` (none for a definitive "nothing"; trouble is transient).
+    fn store_search(&mut self, term: &str) -> R<Vec<crate::art::sources::StoreHit>> {
+        use crate::art::sources::{parse_storesearch, storesearch_url};
+        let r = self.get(&storesearch_url(term), Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => parse_storesearch(&r.body).ok_or_else(|| Transient("storesearch: unexpected response".into())),
+            s if is_definitive(s) => Ok(vec![]),
+            s => Err(Transient(format!("storesearch: HTTP {s}"))),
+        }
+    }
+
+    /// The community's top tags of an app (`parse_hover_tags`); none when the store has no
+    /// such page. Rate limiting and server trouble are transient, as on the store's other
+    /// pages: the job is retried later and the worker pauses.
+    fn steam_tags(&mut self, appid: u32) -> R<Vec<String>> {
+        let url = format!("{STEAM_HOVER}/{appid}?l=english");
+        let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => Ok(parse::parse_hover_tags(&r.body)),
+            s if is_definitive(s) => Ok(vec![]),
+            s => Err(Transient(format!("Steam tags: HTTP {s}"))),
+        }
+    }
+
+    /// The app's metadata from the store's `appdetails` page (true when the store has the app;
+    /// the caller adds `steam_tags` once it keeps the answer). A definitive answer, found or
+    /// not, settles `want.meta`; a transient one is returned.
+    pub(super) fn steam_meta(&mut self, appid: u32, want: &mut Wanted, res: &mut FetchResult) -> R<bool> {
+        let url = format!("{STEAM_STORE}?appids={appid}&l=english");
+        let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
+        let found = match r.status {
+            200 => match parse::parse_appdetails(&r.body, appid) {
+                AppDetails::Found(m) => {
+                    res.meta = *m;
+                    true
+                }
+                AppDetails::NotFound => false,
+                AppDetails::Invalid => {
+                    return Err(Transient("appdetails: unexpected response".into()));
+                }
+            },
+            s if is_definitive(s) => false,
+            s => return Err(Transient(format!("appdetails: HTTP {s}"))),
+        };
+        want.meta = false;
+        Ok(found)
     }
 
     pub(super) fn sgdb(&mut self, job: &Job, key: &str, want: &mut Wanted, res: &mut FetchResult) -> R<SgdbOutcome> {

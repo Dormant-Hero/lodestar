@@ -5,6 +5,7 @@
 use super::net::*;
 use super::sources::*;
 use super::*;
+use crate::config::SourceList;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,7 +263,7 @@ impl Engine {
         let cfg = self.cfg.lock().clone();
         let mut on = vec![];
         let mut off = vec![];
-        for (k, enabled) in ordered_sources_for(&cfg, list) {
+        for (k, enabled) in list.ordered(&cfg) {
             let reason = if !enabled {
                 Some("Switched off in Settings → Metadata".to_string())
             } else if !k.configured(&cfg) {
@@ -741,18 +742,14 @@ impl Engine {
         Ok(true)
     }
 
-    /// The Steam app named exactly `name`. The store search finds nothing for some exact names
-    /// ("Nioh 2 – The Complete Edition": the dash) that it finds by their plain words, so
-    /// those are searched too when the name has any punctuation.
+    /// The Steam app named exactly `name` (each of `search_terms` until one gives a match).
     pub fn confident_store_match(&self, name: &str, r: Req) -> Result<Option<u32>, Fail> {
-        if let Some(a) = confident_steam(name, &self.store_search(name, r)?) {
-            return Ok(Some(a));
+        for term in search_terms(name) {
+            if let Some(a) = confident_steam(name, &self.store_search(&term, r)?) {
+                return Ok(Some(a));
+            }
         }
-        let plain = norm_name(name);
-        if plain.is_empty() || plain == name.trim().to_lowercase() {
-            return Ok(None);
-        }
-        Ok(confident_steam(name, &self.store_search(&plain, r)?))
+        Ok(None)
     }
 
     fn bulk_sgdb(

@@ -87,8 +87,32 @@ pub fn parse_appdetails(body: &[u8], appid: u32) -> AppDetails {
         release_year,
         controller,
         players: crate::model::players_from_steam_categories(&cats),
+        features: crate::model::features_from_steam_categories(&cats),
         ..Default::default()
     }))
+}
+
+/// At most this many of the community's tags are kept (the hover page lists Steam's top 20,
+/// most voted first).
+pub const STEAM_TAGS_MAX: usize = 10;
+
+/// The community's tags ("Souls-like", "Atmospheric" …) from Steam's `apphoverpublic` page,
+/// most voted first: `<div class="app_tag">Souls-like</div>` each (`appdetails` has no tags).
+pub fn parse_hover_tags(body: &[u8]) -> Vec<String> {
+    let html = String::from_utf8_lossy(body);
+    let mut tags: Vec<String> = vec![];
+    for part in html.split("class=\"app_tag\"").skip(1) {
+        let Some(start) = part.find('>') else { continue };
+        let Some(len) = part[start + 1..].find('<') else { continue };
+        let tag = decode_entities(part[start + 1..start + 1 + len].trim());
+        if !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+        if tags.len() >= STEAM_TAGS_MAX {
+            break;
+        }
+    }
+    tags
 }
 
 /// SteamGridDB `search/autocomplete/<term>` → id of the first match.
@@ -304,6 +328,11 @@ pub fn encode_path_segment(s: &str) -> String {
         }
     }
     out
+}
+
+/// The year a name carries in its bracket ("Doom (1993)" → 1993).
+pub fn title_year(name: &str) -> Option<i32> {
+    super::wikipedia::split_title(name).1.and_then(parse_year)
 }
 
 /// Name as sent to SteamGridDB's search: trademark symbols and bracketed suffixes removed.

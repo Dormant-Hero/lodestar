@@ -454,24 +454,8 @@ pub fn candidates<'a>(pages: &'a [Page], want: &Want) -> Vec<&'a Page> {
 // ---------------------------------------------------------------------------------------------
 // Games looked up before Wikipedia was a source (AppState::queue_wikipedia_backfill)
 
-/// Which games had their Wikipedia-only background lookup (DB `kv`, so each game is asked once;
-/// switching "Wikipedia first" on starts the list over).
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct BackfillDone {
-    /// `prefer_wikipedia` the list is for.
-    pub prefer: bool,
-    pub done: std::collections::HashSet<crate::model::GameId>,
-}
-
-/// The app side of the backfill: off in screenshot / test runs.
-#[derive(Debug, Default)]
-pub struct Backfill {
-    pub enabled: bool,
-    pub state: Option<BackfillDone>,
-    /// `prefer_wikipedia` the games were queued for this session.
-    pub queued_for: Option<bool>,
-}
-
+/// The DB `kv` key of the Wikipedia backfill's list (`metadata::backfill`, keyed by
+/// `prefer_wikipedia`: switching "Wikipedia first" on starts the list over).
 pub const BACKFILL_KV: &str = "wikipedia_backfill";
 
 impl crate::app::AppState {
@@ -479,47 +463,19 @@ impl crate::app::AppState {
     /// Wikipedia-only background lookup; never-looked-up games go through `queue_metadata`.
     pub(crate) fn queue_wikipedia_backfill(&mut self) {
         let m = &self.config.metadata;
-        if !self.wiki_backfill.enabled || !m.wikipedia || self.library.games.is_empty() {
+        if !m.wikipedia {
             return;
         }
+        // "Wikipedia first" switched on: every game gets asked again (switched off: the games
+        // already asked stay asked).
         let prefer = m.prefer_wikipedia;
-        if self.wiki_backfill.queued_for == Some(prefer) {
-            return;
-        }
-        self.wiki_backfill.queued_for = Some(prefer);
-        let db = &self.db;
-        let st = self.wiki_backfill.state.get_or_insert_with(|| {
-            db.kv_get(BACKFILL_KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-        });
-        if st.prefer != prefer {
-            // "Wikipedia first" switched on: every game gets asked again (switched off: the
-            // games already asked stay asked).
-            if prefer {
-                st.done.clear();
-            }
-            st.prefer = prefer;
-        }
-        for g in &self.library.games {
-            if !g.hidden && !st.done.contains(&g.id) && matches!(self.db.fetched_at(g.id), Ok(Some(_))) {
-                self.metadata.request_wikipedia_backfill(g);
-            }
+        for g in self.wiki_backfill.games_to_ask(&self.db, prefer, &self.library.games, !prefer) {
+            self.metadata.request_wikipedia_backfill(g);
         }
     }
 
     pub(crate) fn wikipedia_backfill_done(&mut self, id: crate::model::GameId) {
-        let Some(st) = self.wiki_backfill.state.as_mut() else {
-            return;
-        };
-        if st.done.insert(id) {
-            match serde_json::to_string(&*st) {
-                Ok(s) => {
-                    if let Err(e) = self.db.kv_set(BACKFILL_KV, &s) {
-                        log::warn!("Wikipedia: saving lookups: {e:#}");
-                    }
-                }
-                Err(e) => log::warn!("Wikipedia: saving lookups: {e}"),
-            }
-        }
+        self.wiki_backfill.mark_done(&self.db, id);
     }
 }
 

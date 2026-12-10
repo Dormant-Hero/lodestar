@@ -10,7 +10,7 @@
 
 use super::ArtSlot;
 use crate::art::net::encode;
-use crate::config::MetadataConfig;
+use crate::config::{MetadataConfig, Named, SourceList};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -169,28 +169,36 @@ impl ArtList {
             ArtList::Emulated => "Emulated games",
         }
     }
-    /// The built-in priority order of this list.
-    pub fn default_order(self) -> &'static [SourceKind] {
+}
+
+impl Named for SourceKind {
+    fn name(self) -> &'static str {
+        SourceKind::name(self)
+    }
+}
+
+impl SourceList for ArtList {
+    type Source = SourceKind;
+    fn default_order(self) -> &'static [SourceKind] {
         match self {
             ArtList::Pc => &PC_ORDER,
             ArtList::Emulated => &EMU_ORDER,
         }
     }
-    /// The user's order (names) of this list.
-    pub fn order(self, cfg: &MetadataConfig) -> &[String] {
+    fn order(self, cfg: &MetadataConfig) -> &[String] {
         match self {
             ArtList::Pc => &cfg.source_order,
             ArtList::Emulated => &cfg.emu_source_order,
         }
     }
-    pub fn order_mut(self, cfg: &mut MetadataConfig) -> &mut Vec<String> {
+    fn order_mut(self, cfg: &mut MetadataConfig) -> &mut Vec<String> {
         match self {
             ArtList::Pc => &mut cfg.source_order,
             ArtList::Emulated => &mut cfg.emu_source_order,
         }
     }
-    /// Names switched off in this list (the built-in choice when the user never changed it).
-    pub fn off(self, cfg: &MetadataConfig) -> Vec<String> {
+    /// The PC-only sources are off for emulated games until the user changes the list.
+    fn off(self, cfg: &MetadataConfig) -> Vec<String> {
         match self {
             ArtList::Pc => cfg.sources_off.clone(),
             ArtList::Emulated => match &cfg.emu_sources_off {
@@ -199,7 +207,7 @@ impl ArtList {
             },
         }
     }
-    pub fn set_off(self, cfg: &mut MetadataConfig, off: Vec<String>) {
+    fn set_off(self, cfg: &mut MetadataConfig, off: Vec<String>) {
         match self {
             ArtList::Pc => cfg.sources_off = off,
             ArtList::Emulated => cfg.emu_sources_off = Some(off),
@@ -248,37 +256,6 @@ pub fn art_list(g: &crate::model::Game) -> ArtList {
     }
 }
 
-/// Every source of the PC list in the user's priority order, with whether it is switched on.
-#[cfg(test)]
-pub fn ordered_sources(cfg: &MetadataConfig) -> Vec<(SourceKind, bool)> {
-    ordered_sources_for(cfg, ArtList::Pc)
-}
-
-/// Every source of `list` in the user's priority order, with whether it is switched on.
-pub fn ordered_sources_for(cfg: &MetadataConfig, list: ArtList) -> Vec<(SourceKind, bool)> {
-    let mut out: Vec<SourceKind> = vec![];
-    for n in list.order(cfg) {
-        if let Some(k) = SourceKind::from_name(n)
-            && !out.contains(&k)
-        {
-            out.push(k);
-        }
-    }
-    // Sources the list doesn't name (new ones, hand edits) follow in their built-in order.
-    for k in list.default_order() {
-        if !out.contains(k) {
-            out.push(*k);
-        }
-    }
-    let off = list.off(cfg);
-    out.into_iter()
-        .map(|k| {
-            let is_off = off.iter().any(|n| n.eq_ignore_ascii_case(k.name()));
-            (k, !is_off)
-        })
-        .collect()
-}
-
 /// A real Steam store appid (non-Steam shortcuts have the top bit set).
 pub fn store_appid(appid: u32) -> Option<u32> {
     (appid != 0 && appid & 0x8000_0000 == 0).then_some(appid)
@@ -290,7 +267,16 @@ pub fn store_appid(appid: u32) -> Option<u32> {
 /// Name normalised for comparison: lowercase, ™®© dropped, `&` → "and", bracketed suffixes
 /// ("(2019)", "[GOG]") removed, punctuation → spaces, whitespace collapsed.
 pub fn norm_name(s: &str) -> String {
-    let s = crate::metadata::parse::search_name(s);
+    norm_chars(&crate::metadata::parse::search_name(s))
+}
+
+/// `norm_name` with a bracketed suffix kept ("doom 1993"): a title that names its year is
+/// compared with it.
+fn norm_name_full(s: &str) -> String {
+    norm_chars(&s.replace(['™', '®', '©'], ""))
+}
+
+fn norm_chars(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if c == '&' {
@@ -317,6 +303,39 @@ pub fn confident_steam(name: &str, hits: &[StoreHit]) -> Option<u32> {
     hits.iter().find(|h| same_name(name, &h.name)).map(|h| h.appid)
 }
 
+/// The one Steam app titled exactly `name` among search hits, for metadata (where a near miss
+/// is another game's text). A name with a bracket ("Doom (1993)") first looks for the one hit
+/// titled so, bracket included; otherwise the titles must match without brackets, and a second
+/// such hit ("DOOM" next to "DOOM (1993)") means no answer.
+pub fn exact_title<'a>(name: &str, hits: &'a [StoreHit]) -> Option<&'a StoreHit> {
+    let full = norm_name_full(name);
+    if full != norm_name(name) {
+        let mut with_bracket = hits.iter().filter(|h| norm_name_full(&h.name) == full);
+        if let (Some(h), None) = (with_bracket.next(), with_bracket.next()) {
+            return Some(h);
+        }
+    }
+    let mut same = hits.iter().filter(|h| same_name(name, &h.name));
+    match (same.next(), same.next()) {
+        (Some(h), None) => Some(h),
+        _ => None,
+    }
+}
+
+/// The terms Steam's search is tried with for `name`, in order: the name as it is, then without
+/// trademark signs and brackets, then its plain words. The search finds nothing for some exact
+/// names ("Nioh 2 – The Complete Edition": the dash) that it finds by their words, so the next
+/// term is tried when one gives no match.
+pub fn search_terms(name: &str) -> Vec<String> {
+    let mut terms: Vec<String> = vec![];
+    for t in [name.trim().to_string(), crate::metadata::parse::search_name(name), norm_name(name)] {
+        if !t.is_empty() && !terms.iter().any(|s| s.eq_ignore_ascii_case(&t)) {
+            terms.push(t);
+        }
+    }
+    terms
+}
+
 pub fn confident_sgdb(name: &str, games: &[SgdbGame]) -> Option<u64> {
     games.iter().find(|g| same_name(name, &g.name)).map(|g| g.id)
 }
@@ -334,7 +353,8 @@ pub fn storesearch_url(term: &str) -> String {
     format!("{STORE_SEARCH}?term={}&l=english&cc=US", encode(term.trim()))
 }
 
-/// `storesearch` → apps (DLC/bundles/etc. skipped). None = malformed.
+/// `storesearch` → the apps (bundles and packages are skipped; DLC count as apps in Steam's
+/// search, so only the title match keeps them out). None = malformed.
 pub fn parse_storesearch(body: &[u8]) -> Option<Vec<StoreHit>> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let items = v.get("items")?.as_array()?;

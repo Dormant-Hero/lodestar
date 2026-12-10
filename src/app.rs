@@ -148,9 +148,11 @@ pub struct AppState {
     /// Automatic artwork for games without any after a scan (art_app.rs).
     pub auto_art: crate::art_app::AutoArt,
     /// IGDB-only background lookups of games looked up before IGDB was set up.
-    pub igdb_backfill: crate::igdb::Backfill,
+    pub igdb_backfill: crate::metadata::backfill::Backfill<u64>,
     /// Wikipedia descriptions for games looked up before (metadata/wikipedia.rs).
-    pub wiki_backfill: crate::metadata::wikipedia::Backfill,
+    pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
+    /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
+    pub title_backfill: crate::metadata::backfill::Backfill<()>,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
     pub lookups: crate::metadata::Lookups,
     /// "Scan for games" import checklist (addgame.rs).
@@ -282,8 +284,12 @@ impl AppState {
             ),
             art_state: Default::default(),
             auto_art: Default::default(),
-            igdb_backfill: Default::default(),
-            wiki_backfill: Default::default(),
+            igdb_backfill: crate::metadata::backfill::Backfill::new(crate::igdb::BACKFILL_KV, "IGDB"),
+            wiki_backfill: crate::metadata::backfill::Backfill::new(
+                crate::metadata::wikipedia::BACKFILL_KV,
+                "Wikipedia",
+            ),
+            title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
             lookups: Default::default(),
             import_state: Default::default(),
             merge_suggestions: vec![],
@@ -668,6 +674,7 @@ impl AppState {
         self.art.set_config(&self.config.metadata);
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
+        self.queue_title_backfill();
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
@@ -1103,8 +1110,10 @@ impl AppState {
                 self.lookups.answered(r);
                 continue;
             }
-            if r.backfill {
-                self.igdb_backfill_done(r.id);
+            match r.only {
+                Some(crate::metadata::OnlySource::Igdb) => self.igdb_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::SteamTitle) => self.title_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {
                 self.wikipedia_backfill_done(r.id);
@@ -1140,24 +1149,32 @@ impl AppState {
             return;
         }
         self.queue_protondb();
-        let want_steam = self.config.metadata.steam_store;
-        let want_sgdb = self.config.metadata.steamgriddb_key.as_deref().is_some_and(|k| !k.is_empty());
+        let m = &self.config.metadata;
+        let want_steam = m.steam_store;
+        // Non-Steam games are looked up on Steam by their exact title only when asked for.
+        let want_title = m.match_by_title && m.meta_source_on(crate::metadata::MetaSource::Steam);
+        let want_sgdb = m.steamgriddb_key.as_deref().is_some_and(|k| !k.is_empty());
         let want_addons = self.metadata.has_addon_sources();
-        let want_igdb = self.config.metadata.igdb_metadata && self.config.metadata.igdb_credentials().is_some();
-        let want_wiki = self.config.metadata.wikipedia && crate::metadata::wikipedia::allowed();
+        let want_igdb = m.igdb_metadata && m.igdb_credentials().is_some();
+        let want_wiki = m.wikipedia && crate::metadata::wikipedia::allowed();
         if !want_steam && !want_sgdb && !want_addons && !want_igdb && !want_wiki {
             return;
         }
         for g in &self.library.games {
             let needs = g.art.cover.is_none() || g.art.hero.is_none() || g.meta.description.is_none();
-            let eligible =
-                (g.source == Source::Steam && want_steam) || want_sgdb || want_addons || want_igdb || want_wiki;
+            let eligible = (g.source == Source::Steam && want_steam)
+                || want_title
+                || want_sgdb
+                || want_addons
+                || want_igdb
+                || want_wiki;
             if needs && eligible && matches!(self.db.fetched_at(g.id), Ok(None)) {
                 self.metadata.request(g);
             }
         }
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
+        self.queue_title_backfill();
     }
 
     /// IGDB was set up (or its credentials changed) after games were looked up: give every game
@@ -1165,49 +1182,24 @@ impl AppState {
     /// filled; once per game and Twitch app; never-looked-up games go through `queue_metadata`).
     fn queue_igdb_backfill(&mut self) {
         let m = &self.config.metadata;
-        if !self.igdb_backfill.enabled || !m.igdb_metadata {
+        if !m.igdb_metadata {
             return;
         }
         let Some((id, secret)) = m.igdb_credentials() else {
             return;
         };
-        let key = crate::igdb::cache_key(id, secret);
-        // (Not before the library is loaded: the games are queued once per session.)
-        if self.igdb_backfill.queued_for == Some(key)
-            || crate::igdb::is_rejected(id, secret)
-            || self.library.games.is_empty()
-        {
+        if crate::igdb::is_rejected(id, secret) {
             return;
         }
-        self.igdb_backfill.queued_for = Some(key);
-        let db = &self.db;
-        let st = self.igdb_backfill.state.get_or_insert_with(|| {
-            db.kv_get(crate::igdb::BACKFILL_KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-        });
-        if st.key != key {
-            *st = crate::igdb::BackfillDone { key, done: Default::default() };
-        }
-        for g in &self.library.games {
-            if !g.hidden && !st.done.contains(&g.id) && matches!(self.db.fetched_at(g.id), Ok(Some(_))) {
-                self.metadata.request_igdb_backfill(g);
-            }
+        // Other credentials: a new list (each game is asked once per Twitch app).
+        let key = crate::igdb::cache_key(id, secret);
+        for g in self.igdb_backfill.games_to_ask(&self.db, key, &self.library.games, false) {
+            self.metadata.request_igdb_backfill(g);
         }
     }
 
     fn igdb_backfill_done(&mut self, id: GameId) {
-        let Some(st) = self.igdb_backfill.state.as_mut() else {
-            return;
-        };
-        if st.done.insert(id) {
-            match serde_json::to_string(&*st) {
-                Ok(s) => {
-                    if let Err(e) = self.db.kv_set(crate::igdb::BACKFILL_KV, &s) {
-                        log::warn!("IGDB: saving lookups: {e:#}");
-                    }
-                }
-                Err(e) => log::warn!("IGDB: saving lookups: {e}"),
-            }
-        }
+        self.igdb_backfill.mark_done(&self.db, id);
     }
 
     fn expire_toasts(&mut self) {

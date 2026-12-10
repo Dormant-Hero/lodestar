@@ -1,5 +1,6 @@
 use super::parse::*;
 use super::*;
+use crate::config::SourceList;
 use std::collections::HashMap;
 
 macro_rules! fixture {
@@ -87,10 +88,13 @@ fn igdb_fills_metadata_of_a_non_steam_game() {
         want: Wanted { meta: true, extra: true, ..Default::default() },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
+        source_pref: None,
     };
     let cfg = igdb_cfg(id, secret);
     assert!(eligible(&job, &cfg));
@@ -147,6 +151,9 @@ fn igdb_fills_gaps_steam_left_by_appid() {
     assert_ne!(r.meta.developer.as_deref(), Some("Maddy Makes Games"));
     assert_eq!(r.meta.series.as_deref(), Some("Celeste"));
     assert_eq!(r.meta.critic_score, Some(92));
+    // IGDB's themes come first: Steam's community tags aren't even asked for then.
+    assert_eq!(r.meta.themes, ["Action"]);
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "{:?}", w.http.calls);
     crate::igdb::forget_token(id, secret);
 }
 
@@ -184,7 +191,7 @@ fn igdb_backfill_asks_only_igdb_and_only_fills_gaps() {
     cfg.steam_store = true;
     assert!(eligible(&job, &cfg));
     let r = w.process(&job, &cfg).unwrap();
-    assert!(r.backfill);
+    assert_eq!(r.only, Some(OnlySource::Igdb));
     // The Steam store isn't asked again; what the game has is left out of the answer.
     assert!(w.http.calls.iter().all(|(u, _)| !u.contains("steampowered")), "{:?}", w.http.calls);
     assert_eq!((r.meta.description.as_ref(), r.meta.developer.as_ref()), (None, None));
@@ -210,10 +217,13 @@ fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
         want: Wanted { meta: true, ..Default::default() },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
+        source_pref: None,
     };
     let cfg = igdb_cfg(id, secret);
     let mut w = worker(
@@ -253,10 +263,13 @@ fn steam_job(appid: u32) -> Job {
         want: Wanted { cover: true, hero: true, logo: true, banner: true, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
+        source_pref: None,
     }
 }
 
@@ -282,6 +295,45 @@ fn appdetails_full() {
     assert_eq!(m.publisher.as_deref(), Some("FromSoftware, Inc., Bandai Namco Entertainment"));
     assert_eq!(m.genres, vec!["Action", "RPG"]);
     assert_eq!(m.release_year, Some(2022));
+}
+
+/// Steam's categories become the game's features in IGDB's words (one vocabulary in the
+/// Features facet), and the hover page's community tags its themes, most voted first.
+#[test]
+fn steam_categories_become_features_and_community_tags_become_themes() {
+    let body = |cats: &[u64]| {
+        let cats: Vec<String> = cats.iter().map(|c| format!(r#"{{"id":{c},"description":"c{c}"}}"#)).collect();
+        format!(
+            r#"{{"10":{{"success":true,"data":{{"short_description":"A game.","categories":[{}]}}}}}}"#,
+            cats.join(",")
+        )
+    };
+    let features = |cats: &[u64]| match parse_appdetails(body(cats).as_bytes(), 10) {
+        AppDetails::Found(m) => (m.features.clone(), m.players.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(features(&[2, 22, 23]).0, ["Single player"], "achievements and cloud saves say nothing");
+    assert_eq!(
+        features(&[2, 1, 38, 39, 28]),
+        (
+            vec!["Single player".into(), "Multiplayer".into(), "Co-operative".into(), "Split screen".into()],
+            Some("1+".into())
+        )
+    );
+    assert_eq!(
+        features(&[20]),
+        (vec!["Multiplayer".into(), "Massively Multiplayer Online (MMO)".into()], Some("2+".into()))
+    );
+    assert_eq!(features(&[27]).0, ["Multiplayer"], "cross-platform multiplayer is multiplayer");
+    assert!(features(&[]).0.is_empty());
+    let tags = parse_hover_tags(fixture!("apphover_1245620.html"));
+    assert_eq!(tags.len(), STEAM_TAGS_MAX, "the top {STEAM_TAGS_MAX} of Steam's 20");
+    assert_eq!(&tags[..3], ["Souls-like", "Open World", "Dark Fantasy"]);
+    assert!(parse_hover_tags(b"<html>no tags</html>").is_empty());
+    assert_eq!(
+        parse_hover_tags(b"<div class=\"app_tag\">A &amp; B</div><div class=\"app_tag\">A &amp; B</div>"),
+        ["A & B"]
+    );
 }
 
 #[test]
@@ -355,9 +407,11 @@ fn steam_job_fills_missing_with_fallbacks() {
         .ok(&cdn(id, "library_hero.jpg"), JPEG)
         // logo.png -> 404 by default
         .ok(&cdn(id, "header.jpg"), b"<html>not an image</html>")
-        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"));
+        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"))
+        .ok(&format!("{STEAM_HOVER}/{id}?l=english"), fixture!("apphover_1245620.html"));
     let mut w = worker(http, tmp.path());
     let r = w.process(&steam_job(id), &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.themes[0], "Souls-like", "the community's tags are the themes");
     let dir = tmp.path().join("steam/1245620");
     assert_eq!(r.art.cover, Some(dir.join("library_600x900.jpg")));
     assert_eq!(r.art.hero, Some(dir.join("library_hero.jpg")));
@@ -388,6 +442,371 @@ fn steam_only_requests_missing() {
     assert_eq!(w.http.calls.len(), 1);
 }
 
+fn storesearch_route(name: &str) -> String {
+    crate::art::sources::storesearch_url(&search_name(name))
+}
+
+/// A `storesearch` answer with these (appid, title) apps.
+fn store_hits(items: &[(u32, &str)]) -> Vec<u8> {
+    let items: Vec<String> =
+        items.iter().map(|(id, n)| format!(r#"{{"id":{id},"type":"app","name":"{n}"}}"#)).collect();
+    format!(r#"{{"total":{},"items":[{}]}}"#, items.len(), items.join(",")).into_bytes()
+}
+
+fn appdetails_route(appid: u32) -> String {
+    format!("{STEAM_STORE}?appids={appid}&l=english")
+}
+
+/// A game Steam doesn't know by id is looked up there by its exact title only when the user
+/// switched that on (or asked for this lookup); the match fills metadata, never art or ProtonDB.
+#[test]
+fn non_steam_games_are_matched_by_exact_title_only_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 3, source: Source::Gog, source_id: "1".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::from_game(&g);
+    assert!(job.pc_game && job.steam_appid.is_none());
+    // Off by default: nothing to do for this game, and the worker sends nothing.
+    assert!(!cfg(true, None).match_by_title);
+    assert!(!eligible(&job, &cfg(true, None)));
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    assert!(eligible(&job, &on));
+    let http = FakeHttp::default()
+        .ok(
+            &storesearch_route("ELDEN RING"),
+            &store_hits(&[(1245620, "ELDEN RING"), (2622380, "ELDEN RING NIGHTREIGN")]),
+        )
+        .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+        .ok(&cdn(1245620, "library_600x900_2x.jpg"), JPEG);
+    let mut w = worker(http, tmp.path());
+    let r = w.process(&job, &cfg(true, None)).unwrap();
+    assert!(w.http.calls.is_empty(), "{:?}", w.http.calls);
+    assert_eq!(r.meta, Metadata::default());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert_eq!(r.meta.release_year, Some(2022));
+    assert!(r.art.cover.is_none() && r.meta.protondb.is_none(), "a title match fills metadata only");
+    assert_eq!(w.http.calls.len(), 3, "search, the store page, its tags: {:?}", w.http.calls);
+    // Steam off in the source list: no search either.
+    let mut no_steam = on.clone();
+    MetaList.set_enabled(&mut no_steam, MetaSource::Steam, false);
+    assert!(!eligible(&job, &no_steam));
+    w.http.calls.clear();
+    w.process(&job, &no_steam).unwrap();
+    assert!(w.http.calls.is_empty());
+    // Two games of exactly that title: no answer, and no store page is read.
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING"), (7, "Elden Ring")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta, Metadata::default());
+    assert_eq!(w.http.calls.len(), 1);
+    // An emulated game is never searched (console titles aren't in the PC stores).
+    let emu = Game { source: Source::Emulator, ..Game::blank("ELDEN RING") };
+    let j = Job::from_game(&emu);
+    assert!(!j.pc_game && !eligible(&j, &on));
+    // Download metadata… searches by title even with the switch off: the user asked.
+    let lookup = Job::for_lookup(&g, lookup_req(None));
+    assert!(eligible(&lookup, &cfg(true, None)));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&lookup, &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert_eq!(r.lookup, Some(9));
+}
+
+/// A store picked for one game in Edit Game Details is asked for that game by exact title even
+/// with the title switch off (the user asked for this game), and no other store is.
+#[test]
+fn a_store_picked_for_the_game_is_asked_even_with_the_switch_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = Game { id: 6, source: Source::Gog, source_id: "4".into(), ..Game::blank("ELDEN RING") };
+    g.edits.metadata_source = Some(MetaSource::Steam);
+    let job = Job::from_game(&g);
+    assert_eq!(job.source_pref, Some(MetaSource::Steam));
+    let off = cfg(true, None);
+    assert!(!off.match_by_title && eligible(&job, &off));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &off).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    // The picked store switched off in Settings: nothing to ask (its row says so).
+    let mut no_steam = off.clone();
+    MetaList.set_enabled(&mut no_steam, MetaSource::Steam, false);
+    assert!(!eligible(&job, &no_steam));
+    // The choice is saved with the game's own edits and read back by its key.
+    let json = serde_json::to_string(&g.edits).unwrap();
+    assert!(json.contains(r#""metadata_source":"steam""#), "{json}");
+    let back: UserEdits = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.metadata_source, Some(MetaSource::Steam));
+    assert!(!serde_json::to_string(&UserEdits::default()).unwrap().contains("metadata_source"));
+}
+
+/// Rate limiting or server trouble on the title search, the matched page or the tags page
+/// fails the job (retried later, and the worker pauses), even when Wikipedia could still have
+/// answered: a swallowed 429 would record the game as looked up without its match.
+#[test]
+fn steam_trouble_on_a_title_search_fails_the_job_even_with_wikipedia_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 8, source: Source::Gog, source_id: "5".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::from_game(&g);
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    on.wikipedia = true;
+    assert!(wikipedia_wanted(&job, &on));
+    let search = storesearch_route("ELDEN RING");
+    let page = appdetails_route(1245620);
+    let tags = format!("{STEAM_HOVER}/1245620?l=english");
+    let mut w = worker(FakeHttp::default().status(&search, 429), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "429 on the search");
+    assert_eq!(w.http.calls.len(), 1, "Wikipedia isn't asked once the job is failing");
+    let mut w =
+        worker(FakeHttp::default().ok(&search, &store_hits(&[(1245620, "ELDEN RING")])).status(&page, 503), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "503 on the page");
+    let http = || {
+        FakeHttp::default()
+            .ok(&search, &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&page, fixture!("appdetails_1245620.json"))
+    };
+    let mut w = worker(http().status(&tags, 429), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "429 on the tags page");
+    let mut w = worker(http().net_err(&tags), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "network trouble on the tags page");
+    // No tags page for the app (4xx): the rest of the answer stands.
+    let mut w = worker(http().status(&tags, 404), tmp.path());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert!(r.meta.themes.is_empty());
+}
+
+/// Title matching switched on after a library was looked up (or Steam picked for a game): a game
+/// that lacks details gets one Steam-by-title lookup that fills only what it lacks; games Steam
+/// knows by id, games lacking nothing, and games the switch doesn't reach are left alone.
+#[test]
+fn title_backfill_asks_only_steam_and_only_fills_gaps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = Game { id: 11, source: Source::Gog, source_id: "6".into(), ..Game::blank("ELDEN RING") };
+    g.meta.developer = Some("Known dev".into());
+    g.meta.genres = vec!["Known".into()];
+    let job = Job::title_backfill(&g).unwrap();
+    assert_eq!(job.only, Some(OnlySource::SteamTitle));
+    assert!(job.want.meta && !job.want.cover);
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    on.wikipedia = true;
+    assert!(eligible(&job, &on));
+    assert!(!eligible(&job, &cfg(true, None)), "the switch is off and no store was picked");
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+            .ok(&format!("{STEAM_HOVER}/1245620?l=english"), fixture!("apphover_1245620.html")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.only, Some(OnlySource::SteamTitle));
+    assert!(r.meta.description.is_some() && r.meta.release_year == Some(2022));
+    assert_eq!(r.meta.themes[0], "Souls-like");
+    assert!(r.meta.developer.is_none() && r.meta.genres.is_empty(), "what the game had stays");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.contains("wikipedia")), "one source only");
+    // A described game (Wikipedia's text) that lacks a developer is still asked, only for that;
+    // a game that lacks nothing, a Steam game, or a game the switch doesn't reach is not.
+    g.meta.description = Some("Has one".into());
+    g.meta.developer = None;
+    let job = Job::title_backfill(&g).unwrap();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+            .ok(&format!("{STEAM_HOVER}/1245620?l=english"), fixture!("apphover_1245620.html")),
+        tmp.path(),
+    );
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+    assert!(r.meta.description.is_none() && r.meta.genres.is_empty(), "what the game had stays");
+    g.meta.developer = Some("Known dev".into());
+    g.meta.release_year = Some(2022);
+    assert!(Job::title_backfill(&g).is_none(), "lacks nothing the page fills");
+    assert!(Job::title_backfill(&steam_game_for_fetcher()).is_none());
+    // A game that has themes already isn't asked for the tags it would drop anyway.
+    g.meta.release_year = None;
+    g.meta.themes = vec!["Had".into()];
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("ELDEN RING"), &store_hits(&[(1245620, "ELDEN RING")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&Job::title_backfill(&g).unwrap(), &on).unwrap();
+    assert!(r.meta.themes.is_empty() && r.meta.release_year == Some(2022));
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "{:?}", w.http.calls);
+    let emu = Game { source: Source::Emulator, ..Game::blank("ELDEN RING") };
+    assert!(!eligible(&Job::title_backfill(&emu).unwrap(), &on));
+    // Steam picked for the game: asked even with the switch off.
+    let mut picked = Game { id: 12, source: Source::Gog, source_id: "7".into(), ..Game::blank("ELDEN RING") };
+    picked.edits.metadata_source = Some(MetaSource::Steam);
+    assert!(eligible(&Job::title_backfill(&picked).unwrap(), &cfg(true, None)));
+}
+
+/// A name the search can't find as typed ("Nioh 2 – The Complete Edition") is tried by its
+/// plain words, as the artwork engine does.
+#[test]
+fn title_search_tries_plain_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    let name = "Nioh 2 – The Complete Edition";
+    let g = Game { id: 13, source: Source::Gog, source_id: "8".into(), ..Game::blank(name) };
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route(name), &store_hits(&[]))
+            .ok(&storesearch_route("nioh 2 the complete edition"), &store_hits(&[(1245620, name)]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")),
+        tmp.path(),
+    );
+    let r = w.process(&Job::from_game(&g), &on).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+}
+
+/// A console game kept in a PC library (a Lutris game on a Nintendo 64 platform) is no PC game,
+/// as the artwork lists already know, so it is never searched for its title.
+#[test]
+fn console_games_kept_in_pc_libraries_are_never_title_searched() {
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    let n64 = Game { source: Source::Lutris, platform: Some("Nintendo 64".into()), ..Game::blank("Super Mario 64") };
+    let j = Job::from_game(&n64);
+    assert!(!j.pc_game && !eligible(&j, &on));
+    let pc = Game { source: Source::Lutris, platform: Some("Windows".into()), ..Game::blank("Prey") };
+    assert!(Job::from_game(&pc).pc_game);
+}
+
+/// A same-titled game of another year is another game: "Prey (2006)" must not get the text of
+/// Steam's Prey (2017). The year comes from the name's bracket, else from what the game knows.
+#[test]
+fn a_same_titled_game_of_another_year_is_not_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut on = cfg(true, None);
+    on.match_by_title = true;
+    // The fixture's app is from 2022; the search answers it for "Prey".
+    let http = || {
+        FakeHttp::default()
+            .ok(&storesearch_route("Prey"), &store_hits(&[(1245620, "Prey")]))
+            .ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json"))
+    };
+    let g = Game { id: 4, source: Source::Gog, source_id: "2".into(), ..Game::blank("Prey (2006)") };
+    assert_eq!(title_year("Prey (2006)"), Some(2006));
+    assert_eq!(title_year("Prey"), None);
+    let mut w = worker(http(), tmp.path());
+    let r = w.process(&Job::from_game(&g), &on).unwrap();
+    assert_eq!(r.meta, Metadata::default(), "2022 is not 2006");
+    assert!(w.http.calls.iter().any(|(u, _)| u.starts_with(STEAM_STORE)), "the page was read to learn the year");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_HOVER)), "no tags for a dropped match");
+    // The scanner knows the year (no bracket in the name): the same check.
+    let mut g = Game { id: 5, source: Source::Gog, source_id: "3".into(), ..Game::blank("Prey") };
+    g.meta.release_year = Some(2006);
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta, Metadata::default());
+    // A year off by one (a regional release) still counts; no year known: the title decides.
+    g.meta.release_year = Some(2021);
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta.release_year, Some(2022));
+    g.meta.release_year = None;
+    let mut w = worker(http(), tmp.path());
+    assert_eq!(w.process(&Job::from_game(&g), &on).unwrap().meta.release_year, Some(2022));
+    // A hit titled with the game's own year is that game, whatever date Steam gives its
+    // re-release ("DOOM (1993)" came to Steam in 2007).
+    let doom = Game { id: 6, source: Source::Gog, source_id: "4".into(), ..Game::blank("Doom (1993)") };
+    let page = br#"{"2280":{"success":true,"data":{"short_description":"The classic.","release_date":{"date":"3 Aug, 2007"}}}}"#;
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&storesearch_route("Doom (1993)"), &store_hits(&[(379720, "DOOM"), (2280, "DOOM (1993)")]))
+            .ok(&appdetails_route(2280), page),
+        tmp.path(),
+    );
+    let r = w.process(&Job::from_game(&doom), &on).unwrap();
+    assert_eq!((r.meta.description.as_deref(), r.meta.release_year), (Some("The classic."), Some(2007)));
+}
+
+/// Steam switched off in the metadata source list: a Steam game still gets its art and
+/// ProtonDB tier (the Steam store switch is on), but its store page isn't read; a job that
+/// wants only the description then has nothing to ask Steam for.
+#[test]
+fn the_steam_source_switch_stops_the_store_page_but_not_the_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = 1245620;
+    let http = FakeHttp::default()
+        .ok(&cdn(id, "library_600x900_2x.jpg"), JPEG)
+        .ok(&cdn(id, "library_hero.jpg"), JPEG)
+        .ok(&cdn(id, "logo.png"), PNG)
+        .ok(&cdn(id, "header.jpg"), JPEG)
+        .ok(&format!("{STEAM_STORE}?appids={id}&l=english"), fixture!("appdetails_1245620.json"));
+    let mut w = worker(http, tmp.path());
+    let mut off = cfg(true, None);
+    MetaList.set_enabled(&mut off, MetaSource::Steam, false);
+    assert!(!off.meta_source_on(MetaSource::Steam) && off.steam_store);
+    let r = w.process(&steam_job(id), &off).unwrap();
+    assert!(r.art.cover.is_some() && r.art.hero.is_some(), "art still comes from Steam");
+    assert_eq!(r.meta, Metadata::default(), "the store page wasn't read");
+    assert!(w.http.calls.iter().all(|(u, _)| !u.starts_with(STEAM_STORE)), "{:?}", w.http.calls);
+    // Only the description missing: nothing to ask Steam (IGDB / Wikipedia may still fill it).
+    let mut meta_only = steam_job(id);
+    meta_only.want = Wanted { meta: true, ..Default::default() };
+    assert!(!eligible(&meta_only, &off));
+    assert!(eligible(&meta_only, &cfg(true, None)));
+    assert!(eligible(&steam_job(id), &off), "art is wanted");
+    // Switched on again: the page is read.
+    let r = w.process(&steam_job(id), &cfg(true, None)).unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("FromSoftware, Inc."));
+}
+
+/// The metadata source list: order and switches are kept by name, like the artwork lists;
+/// names Lodestar doesn't know are dropped when the settings are read.
+#[test]
+fn metadata_sources_order_and_switches() {
+    let mut c = MetadataConfig::default();
+    assert_eq!(MetaList.ordered(&c), [(MetaSource::Steam, true)]);
+    assert!(c.meta_source_on(MetaSource::Steam));
+    MetaList.set_enabled(&mut c, MetaSource::Steam, false);
+    assert_eq!(c.meta_sources_off, ["Steam"]);
+    assert!(!c.meta_source_on(MetaSource::Steam));
+    MetaList.set_enabled(&mut c, MetaSource::Steam, false);
+    assert_eq!(c.meta_sources_off, ["Steam"], "switched off once");
+    MetaList.move_source(&mut c, MetaSource::Steam, true); // already first
+    assert!(c.meta_source_order.is_empty());
+    // The Steam store switch still rules Steam as a whole; the reason names the right step.
+    use crate::config::NoMetaSource;
+    assert_eq!(c.no_meta_source(), Some(NoMetaSource::AllOff));
+    MetaList.set_enabled(&mut c, MetaSource::Steam, true);
+    assert_eq!(c.no_meta_source(), None);
+    c.steam_store = false;
+    assert!(!c.meta_source_on(MetaSource::Steam));
+    assert_eq!(c.no_meta_source(), Some(NoMetaSource::SteamStoreOff));
+    assert_ne!(NoMetaSource::SteamStoreOff.elsewhere(), NoMetaSource::AllOff.elsewhere());
+    // Saved and read back; unknown names (a removed source, hand edits) are dropped.
+    let text = toml::to_string_pretty(&crate::config::Config { metadata: c.clone(), ..Default::default() }).unwrap();
+    let back: crate::config::Config = toml::from_str(&text).unwrap();
+    assert_eq!(back.metadata, c);
+    let (lenient, problems) = crate::config::Config::parse_lenient(
+        "[metadata]\nmeta_source_order = [\"nonsense\", \"steam\"]\nmeta_sources_off = [\"GOG\"]\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(lenient.metadata.meta_source_order, ["steam"]);
+    assert!(lenient.metadata.meta_sources_off.is_empty());
+    assert_eq!(MetaList.ordered(&lenient.metadata), [(MetaSource::Steam, true)]);
+}
+
 #[test]
 fn network_error_is_transient() {
     let tmp = tempfile::tempdir().unwrap();
@@ -416,10 +835,13 @@ fn sgdb_job() -> Job {
         want: Wanted { cover: true, hero: true, logo: true, banner: true, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
+        source_pref: None,
     }
 }
 
@@ -793,10 +1215,13 @@ fn metadata_addons_fill_gaps() {
         want: Wanted { cover: true, hero: true, logo: false, banner: false, meta: true, protondb: false, extra: false },
         protondb_max_age: protondb::MANUAL_SECS,
         known_protondb: None,
-        backfill: None,
+        only: None,
+        known: None,
         igdb_platform: None,
         wiki: Default::default(),
         lookup: None,
+        pc_game: true,
+        source_pref: None,
     };
     assert!(!eligible(&job, &cfg(true, None)) && addon_eligible(&job));
     let mut res = FetchResult::empty(&job);
@@ -933,11 +1358,11 @@ fn wikipedia_backfill_asks_only_wikipedia_and_errors_retry() {
     let tmp = tempfile::tempdir().unwrap();
     let g = doom_game(Some(1993));
     let job = Job::wikipedia_backfill(&g, false).unwrap();
-    assert!(job.wiki.only && !job.want.meta);
+    assert!(job.only == Some(OnlySource::Wikipedia) && !job.want.meta);
     let url = wikipedia::search_url("DOOM");
     let mut w = worker(FakeHttp::default().ok(&url, fixture!("wikipedia_search_doom.json")), tmp.path());
     let r = w.process(&job, &wiki_cfg(true, false)).unwrap();
-    assert!(r.wiki_backfill && !r.backfill);
+    assert!(r.wiki_backfill && r.only == Some(OnlySource::Wikipedia));
     assert!(r.meta.wikipedia.is_some());
     assert_eq!(w.http.calls.len(), 1);
     // Off: nothing queued; a network error / 5xx → try again another time; 4xx → no match.

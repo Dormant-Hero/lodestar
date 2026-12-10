@@ -671,6 +671,13 @@ impl DesktopUi {
         self.caps.as_ref().filter(|c| c.id == id)
     }
 
+    /// The store actions of `id` for the Play row: the frame's cached copy, or worked out now
+    /// when the selection moved after the cache was made (an arrow key in this frame), so the
+    /// row never shows "Not installed" for a game that can be installed.
+    pub(crate) fn caps_now(&self, st: &AppState, id: GameId) -> StoreCaps {
+        self.caps_for(id).cloned().unwrap_or_else(|| StoreCaps::compute(st, id))
+    }
+
     /// Make `id` the focused (details) game without touching the multi-selection.
     fn focus(&mut self, st: &AppState, id: GameId) {
         let items = &self.groups.items;

@@ -608,6 +608,12 @@ pub struct UserEdits {
     /// touch it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ra_game_id: Option<u32>,
+    /// The store this game's description, genres and companies come from (Edit → General →
+    /// Metadata from): asked by exact title when it doesn't know the game by id. None =
+    /// automatic (its own store, then Settings → Metadata's list). Kept here so rescans never
+    /// touch it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_source: Option<crate::metadata::MetaSource>,
 }
 
 /// A hand-placed logo on the game page, relative to the header image so it survives window
@@ -783,12 +789,47 @@ pub fn player_modes(features: &[String]) -> (bool, bool) {
     (single, multi)
 }
 
-/// Players from Steam category ids (store and local app data): 2 single-player; 1, 9, 20, 24,
-/// 36–39, 47–49 multiplayer / co-op / split screen / online.
+/// Steam's store category ids (store and local app data) by what they say about how the game
+/// plays. The rest (achievements, cloud saves, trading cards …) say nothing about that.
+pub mod steam_category {
+    /// Single-player.
+    pub const SINGLE: u64 = 2;
+    /// Multi-player, MMO, Cross-Platform Multiplayer, Online PvP, Shared/Split Screen PvP,
+    /// LAN PvP, PvP.
+    pub const MULTI: [u64; 7] = [1, 20, 27, 36, 37, 47, 49];
+    /// Co-op, Online Co-op, Shared/Split Screen Co-op, LAN Co-op.
+    pub const COOP: [u64; 4] = [9, 38, 39, 48];
+    /// Shared/Split Screen, Shared/Split Screen PvP, Shared/Split Screen Co-op.
+    pub const SPLIT_SCREEN: [u64; 3] = [24, 37, 39];
+    /// MMO.
+    pub const MMO: u64 = 20;
+}
+
+/// Players from Steam category ids: single-player, and any multiplayer, co-op or split screen
+/// mode.
 pub fn players_from_steam_categories(cats: &[u64]) -> Option<String> {
-    let single = cats.contains(&2);
-    let multi = cats.iter().any(|c| matches!(c, 1 | 9 | 20 | 24 | 36..=39 | 47..=49));
+    use steam_category::*;
+    let single = cats.contains(&SINGLE);
+    let multi = cats.iter().any(|c| MULTI.contains(c) || COOP.contains(c) || SPLIT_SCREEN.contains(c));
     players_text(single, multi, 0)
+}
+
+/// The game modes Steam's category ids stand for, in IGDB's words (`Metadata::features` holds
+/// IGDB's game modes for other games, and the Features facet groups by name).
+pub fn features_from_steam_categories(cats: &[u64]) -> Vec<String> {
+    use steam_category::*;
+    let has = |ids: &[u64]| cats.iter().any(|c| ids.contains(c));
+    [
+        (cats.contains(&SINGLE), "Single player"),
+        (has(&MULTI), "Multiplayer"),
+        (has(&COOP), "Co-operative"),
+        (has(&SPLIT_SCREEN), "Split screen"),
+        (cats.contains(&MMO), "Massively Multiplayer Online (MMO)"),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, name)| name.to_string())
+    .collect()
 }
 
 /// `UserEdits::release_year` of a year the user cleared (no real game is from year 0).

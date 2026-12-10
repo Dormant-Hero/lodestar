@@ -163,6 +163,27 @@ fn names_match_only_when_normalised_equal() {
     assert_eq!(confident_steam("Elden Ring Nightreign", &hits), Some(2622380));
     assert_eq!(confident_steam("ELDEN", &hits), None);
     assert_eq!(confident_steam("Football Life 2026", &[]), None);
+    // For metadata the title must be exact and the only one; a bracket with the year decides.
+    let hit = |appid, name: &str| StoreHit { appid, name: name.to_string() };
+    let exact = |name: &str, hits: &[StoreHit]| exact_title(name, hits).map(|h| h.appid);
+    assert_eq!(exact("Elden Ring", &hits), Some(1245620), "one exact hit among near ones");
+    let two = [hit(1, "Prey"), hit(2, "PREY")];
+    assert_eq!(exact("Prey", &two), None, "two games of that title");
+    assert_eq!(exact("Prey (2006)", &two), None);
+    let doom = [hit(379720, "DOOM"), hit(2280, "DOOM (1993)")];
+    assert_eq!(exact("Doom (1993)", &doom), Some(2280), "the year in the bracket picks");
+    assert_eq!(exact("DOOM", &doom), None, "without a year both are DOOM");
+    assert_eq!(exact("Doom (2016)", &doom), None, "no hit carries 2016, two are 'Doom'");
+    assert_eq!(exact("Half-Life (1998)", &[hit(70, "Half-Life")]), Some(70), "the year is checked later");
+    assert_eq!(exact("", &doom), None);
+    // The terms a search tries, most exact first; nothing twice.
+    assert_eq!(
+        search_terms("Nioh 2 – The Complete Edition"),
+        ["Nioh 2 – The Complete Edition", "nioh 2 the complete edition"]
+    );
+    assert_eq!(search_terms(" ELDEN RING™ (2022) "), ["ELDEN RING™ (2022)", "ELDEN RING"], "case doesn't count twice");
+    assert_eq!(search_terms("Portal"), ["Portal"]);
+    assert!(search_terms("  ").is_empty());
     let games = parse_sgdb_games(fixture!("sgdb_autocomplete.json")).unwrap();
     assert_eq!(confident_sgdb("RuneLite", &games), Some(5254936));
     assert_eq!(confident_sgdb("Rune", &games), None);

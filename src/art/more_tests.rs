@@ -5,6 +5,7 @@ use super::net::*;
 use super::sources::*;
 use super::worker::*;
 use super::*;
+use crate::config::SourceList;
 use parking_lot::Mutex as PMutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -188,11 +189,11 @@ fn thegamesdb_games_and_images() {
 #[test]
 fn source_order_and_switches() {
     let mut c = MetadataConfig::default();
-    assert_eq!(ordered_sources(&c).iter().map(|(k, _)| *k).collect::<Vec<_>>(), PC_ORDER.to_vec());
+    assert_eq!(ArtList::Pc.ordered(&c).iter().map(|(k, _)| *k).collect::<Vec<_>>(), PC_ORDER.to_vec());
     // A partial list: the named ones first in that order, the rest in their places after.
     c.source_order = vec!["libretro".into(), "nonsense".into(), "steam".into()];
     c.sources_off = vec!["GOG".into()];
-    let o = ordered_sources(&c);
+    let o = ArtList::Pc.ordered(&c);
     assert_eq!(o[0], (SourceKind::Libretro, true));
     assert_eq!(o[1], (SourceKind::Steam, true));
     assert_eq!(o[2], (SourceKind::SteamGridDb, true));
@@ -213,7 +214,7 @@ fn source_order_and_switches() {
 #[test]
 fn built_in_orders_for_a_new_install() {
     let names = |l: ArtList| -> Vec<(&str, bool)> {
-        ordered_sources_for(&MetadataConfig::default(), l).into_iter().map(|(k, on)| (k.name(), on)).collect()
+        l.ordered(&MetadataConfig::default()).into_iter().map(|(k, on)| (k.name(), on)).collect()
     };
     let on = |v: &[&'static str]| v.iter().map(|n| (*n, true)).collect::<Vec<_>>();
     assert_eq!(
@@ -238,7 +239,7 @@ emu_sources_off = ["TheGamesDB"]
     let (cfg, problems) = crate::config::Config::parse_lenient(text);
     assert!(problems.is_empty(), "{problems:?}");
     let m = &cfg.metadata;
-    let order = |l: ArtList| -> Vec<&str> { ordered_sources_for(m, l).into_iter().map(|(k, _)| k.name()).collect() };
+    let order = |l: ArtList| -> Vec<&str> { l.ordered(m).into_iter().map(|(k, _)| k.name()).collect() };
     assert_eq!(order(ArtList::Pc), m.source_order.iter().map(String::as_str).collect::<Vec<_>>());
     // GameTDB came later than this list: it follows the sources the list names.
     let mut emu: Vec<&str> = m.emu_source_order.iter().map(String::as_str).collect();
