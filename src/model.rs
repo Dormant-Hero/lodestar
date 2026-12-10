@@ -477,6 +477,9 @@ pub struct PlayChoice {
     /// The ROM (`GameRom::key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rom: Option<String>,
+    /// "Choose disc": the disc's file, stored like `UserEdits::start_file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// Shell snippets run around a game session (run with `sh -c`, as the user).
@@ -595,6 +598,11 @@ pub struct UserEdits {
     /// "Choose what to play" → "Always use this": Play starts this one without asking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_default: Option<PlayChoice>,
+    /// Emulated games: the one of the scanned ROM's files Play starts, chosen by the user (Edit →
+    /// Installation → "Start this file"), stored like a ROM path. None, or a file that isn't one
+    /// of the game's any more: Lodestar picks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_file: Option<String>,
     /// The RetroAchievements game id the user set (Edit → Installation); shows as
     /// `Metadata::ra_game_id` and wins over the automatic match. Kept here so rescans never
     /// touch it.
@@ -665,6 +673,12 @@ pub struct EmuRef {
     /// the game with its update merged in, which Vita3K installs only over the game itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// The updates among `files`: listed with the game, never started by themselves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<PathBuf>,
+    /// The DLC among `files`, likewise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dlc: Vec<PathBuf>,
 }
 
 /// Descriptive metadata (from scanners or online lookup).

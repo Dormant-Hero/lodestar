@@ -691,6 +691,7 @@ fn folder_games_and_cue_tracks() {
     // A cue sheet without its files listed: PCSX2 gets the track the sheet names.
     let cue = tmp.path().join("ps2/Ico.cue");
     write_file(&cue, "FILE \"Ico (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n");
+    write_file(&tmp.path().join("ps2/Ico (Track 1).bin"), b"x");
     let r = EmuRef { platform: "sony_playstation2".into(), rom: cue.clone(), ..Default::default() };
     let (e, p) = choose(&reg, "sony_playstation2", &cue, None, None, None).unwrap();
     assert_eq!(e.id, "pcsx2");
@@ -1378,4 +1379,326 @@ fn labels_of_remembered_folders_are_known_without_a_scan() {
     let (reg, _) = look(&ctx);
     assert!(reg.emulators.is_empty(), "nothing looked for on this machine");
     assert_eq!(root_label(&folder).as_deref(), Some(label));
+}
+
+#[test]
+fn a_file_the_user_chose_starts_until_it_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ps2");
+    let (d1, d2) = (dir.join("Game (USA) (Disc 1).iso"), dir.join("Game (USA) (Disc 2).iso"));
+    write_file(&d1, b"disc one");
+    write_file(&d2, b"disc two");
+    // PCSX2 opens no playlist: Play starts disc 1 unless told otherwise.
+    let reg = reg_of(vec![emu("pcsx2", "pcsx2", bin("/usr/bin/pcsx2-qt"))]);
+    let mut g = Game::blank("Game");
+    g.install_dir = Some(dir.clone());
+    g.emu = Some(EmuRef {
+        platform: "sony_playstation2".into(),
+        rom: d1.clone(),
+        files: vec![d2.clone()],
+        ..Default::default()
+    });
+    let e = g.emu.clone().unwrap();
+    let last = |g: &Game| argv(spec_with(&reg, g, &e, None)).1.last().cloned().unwrap();
+    assert_eq!(last(&g), d1.to_string_lossy());
+    // Stored inside the game's folder as {InstallDir}/…, like the ROM list.
+    g.edits.start_file = Some(crate::emulation::roms::stored(&d2, g.install_dir.as_deref()));
+    assert_eq!(g.edits.start_file.as_deref(), Some("{InstallDir}/Game (USA) (Disc 2).iso"));
+    assert_eq!(last(&g), d2.to_string_lossy());
+    // A file that isn't one of the game's is never started.
+    g.edits.start_file = Some("/elsewhere/Other.iso".into());
+    assert_eq!(last(&g), d1.to_string_lossy());
+    // The chosen file is gone: Lodestar picks again.
+    g.edits.start_file = Some(d2.to_string_lossy().into_owned());
+    std::fs::remove_file(&d2).unwrap();
+    rewarm_facts();
+    assert_eq!(last(&g), d1.to_string_lossy());
+}
+
+/// A cue sheet with one of its files missing doesn't load in the emulator: Play says which.
+/// A user's playlist missing a disc still starts, as it is.
+#[test]
+fn a_sheet_missing_some_of_its_files_says_which() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (cue, t1) = (tmp.path().join("Wipeout XL (USA).cue"), tmp.path().join("Wipeout XL (USA) (Track 01).bin"));
+    write_file(
+        &cue,
+        "FILE \"Wipeout XL (USA) (Track 01).bin\" BINARY\nFILE \"Wipeout XL (USA) (Track 02).bin\" BINARY\n",
+    );
+    write_file(&t1, b"data");
+    let e = EmuRef { platform: "sony_playstation".into(), rom: cue, files: vec![t1.clone()], ..Default::default() };
+    let why = unplayable_ref(&e).expect("a reason");
+    assert!(why.starts_with("Its .cue file lists \"Wipeout XL (USA) (Track 02).bin\", which isn't there."), "{why}");
+    let m3u = tmp.path().join("Wipeout XL (USA).m3u");
+    write_file(&m3u, "Wipeout XL (USA) (Track 01).bin\nWipeout XL (USA) (Disc 2).cue\n");
+    let e = EmuRef { platform: "sony_playstation".into(), rom: m3u, files: vec![t1], ..Default::default() };
+    assert_eq!(unplayable_ref(&e), None);
+}
+
+/// A game the scan found only DLC of doesn't start, saying why, until the user chooses a file.
+#[test]
+fn only_add_ons_start_once_the_user_chooses_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("switch");
+    let (a, b) = (dir.join("Splatoon 3 [DLC Side Order].nsp"), dir.join("Splatoon 3 [DLC Expansion Pass].nsp"));
+    write_file(&a, b"dlc");
+    write_file(&b, b"dlc");
+    let reg = reg_of(vec![emu("ryujinx", "ryujinx", bin("/usr/bin/ryujinx"))]);
+    let mut g = Game::blank("Splatoon 3");
+    g.emu = Some(EmuRef {
+        platform: "nintendo_switch".into(),
+        rom: a.clone(),
+        files: vec![b.clone()],
+        dlc: vec![a.clone(), b.clone()],
+        ..Default::default()
+    });
+    let e = g.emu.clone().unwrap();
+    assert!(spec_with(&reg, &g, &e, None).is_none());
+    assert!(unplayable_with(Some(&reg), &g).is_some_and(|why| why.starts_with("Only DLC")));
+    assert_eq!(play_file_with(&reg, &g), None, "no file is marked as the one Play starts");
+    g.edits.start_file = Some(b.to_string_lossy().into_owned());
+    assert_eq!(unplayable_with(Some(&reg), &g), None);
+    assert_eq!(argv(spec_with(&reg, &g, &e, None)).1.last().cloned().unwrap(), b.to_string_lossy());
+    // The game file found later: Play starts it, not the DLC chosen before.
+    let game = dir.join("Splatoon 3 (USA).xci");
+    write_file(&game, b"game");
+    g.emu = Some(EmuRef { rom: game.clone(), files: vec![a.clone(), b.clone()], ..e });
+    let e = g.emu.clone().unwrap();
+    assert_eq!(crate::emulation::roms::start_file(&g, &e), None);
+    assert_eq!(argv(spec_with(&reg, &g, &e, None)).1.last().cloned().unwrap(), game.to_string_lossy());
+    assert_eq!(play_file_with(&reg, &g).map(|(f, _)| f), Some(game));
+}
+
+/// The user's own m3u starts with an emulator that opens one; one that doesn't starts disc 1.
+#[test]
+fn an_m3u_starts_only_with_emulators_that_open_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("dc");
+    let m3u = dir.join("Shenmue (USA).m3u");
+    let mut files = vec![];
+    for d in 1..=2 {
+        let gdi = dir.join(format!("Shenmue (USA) (Disc {d}).gdi"));
+        let track = dir.join(format!("Shenmue (USA) (Disc {d}) (Track 01).bin"));
+        write_file(&gdi, format!("1\n1 0 4 2352 \"{}\" 0\n", track.file_name().unwrap().to_string_lossy()));
+        write_file(&track, b"x");
+        files.extend([gdi, track]);
+    }
+    write_file(&m3u, "Shenmue (USA) (Disc 1).gdi\nShenmue (USA) (Disc 2).gdi\n");
+    let e = EmuRef { platform: "sega_dreamcast".into(), rom: m3u.clone(), files: files.clone(), ..Default::default() };
+    let started = |emulator: Emulator| {
+        let reg = reg_of(vec![emulator]);
+        let (x, p) = choose(&reg, "sega_dreamcast", &m3u, None, None, None).unwrap();
+        argv(build_spec(&reg, &x, &p, &e)).1.last().cloned().unwrap()
+    };
+    assert_eq!(started(emu("flycast", "flycast", bin("/usr/bin/flycast"))), files[0].to_string_lossy());
+    assert_eq!(started(retroarch(&["flycast"])), m3u.to_string_lossy());
+}
+
+/// Cue sheets with their bins, on disk.
+fn cue_discs(dir: &Path, stem: &str, discs: std::ops::RangeInclusive<u32>) {
+    for d in discs {
+        let name = format!("{stem} (Disc {d})");
+        write_file(&dir.join(format!("{name}.bin")), b"data");
+        write_file(&dir.join(format!("{name}.cue")), format!("FILE \"{name}.bin\" BINARY\n").as_bytes());
+    }
+}
+
+#[test]
+fn every_disc_is_reached_through_a_playlist_or_play_asks() {
+    use crate::emulation::discs::{self, Plan};
+    let (t, reg) = user_machine();
+    let games = t.path().join("games");
+    cue_discs(&games.join("ps1"), "Final Fantasy VII (USA)", 1..=3);
+    let ff = |d: u32, ext: &str| {
+        games.join(format!("ps1/Final Fantasy VII (USA) (Disc {d}).{ext}")).to_string_lossy().into_owned()
+    };
+    let mut e = emu_ref("sony_playstation", &ff(1, "cue"), &[&ff(1, "bin"), &ff(2, "cue"), &ff(2, "bin")]);
+    e.files.extend([PathBuf::from(ff(3, "cue")), PathBuf::from(ff(3, "bin"))]);
+    // A disc whose files are gone isn't listed (Dolphin starts no playlist with a missing file).
+    e.files.push(PathBuf::from(ff(4, "cue")));
+    let (program, args) = command(&reg, &e, true);
+    assert_eq!(program, "flatpak");
+    let root = discs::playlist_root();
+    assert!(args.contains(&format!("--filesystem={}:ro", root.display())), "{args:?}");
+    let m3u = PathBuf::from(args.last().unwrap());
+    assert!(m3u.starts_with(&root));
+    assert_eq!(m3u.file_name().unwrap(), "Final Fantasy VII (USA) (Disc 1).m3u", "named like disc 1 (its saves)");
+    let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+    assert_eq!(text(&m3u), format!("{}\n{}\n{}\n", ff(1, "cue"), ff(2, "cue"), ff(3, "cue")));
+    // The set changes: the playlist follows.
+    e.files.truncate(3);
+    let two = Plan::Playlist(vec![ff(1, "cue").into(), ff(2, "cue").into()]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), two);
+    // Edit > Installation says the first disc starts with all the others.
+    let game = |e: &EmuRef| Game { emu: Some(e.clone()), ..Game::blank("x") };
+    assert_eq!(play_file_with(&reg, &game(&e)), Some((ff(1, "cue").into(), true)));
+    assert_eq!(PathBuf::from(command(&reg, &e, true).1.last().unwrap()), m3u);
+    assert_eq!(text(&m3u), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
+
+    // PCSX2 opens no playlist: Play starts disc 1 and asks.
+    let x = |d: u32| games.join(format!("ps2/Xenosaga Episode II (USA) (Disc {d}).iso")).to_string_lossy().into_owned();
+    for d in 1..=2 {
+        write_file(Path::new(&x(d)), b"iso");
+    }
+    let e = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &x(1));
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Ask(vec![(1, x(1).into()), (2, x(2).into())]));
+
+    // Disc 1 named without its number is the first disc.
+    let re = |s: &str| games.join(format!("gc/Resident Evil 4 (USA){s}.iso")).to_string_lossy().into_owned();
+    for s in ["", " (Disc 2)"] {
+        write_file(Path::new(&re(s)), b"iso");
+    }
+    let e = emu_ref("nintendo_gamecube", &re(""), &[&re(" (Disc 2)")]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(vec![re("").into(), re(" (Disc 2)").into()]));
+    // A USB loader's folder: game.iso and disc2.iso.
+    let tos = |f: &str| games.join("gc/Tales of Symphonia [GQSE01]").join(f).to_string_lossy().into_owned();
+    for f in ["game.iso", "disc2.iso"] {
+        write_file(Path::new(&tos(f)), b"iso");
+    }
+    let e = emu_ref("nintendo_gamecube", &tos("game.iso"), &[&tos("disc2.iso")]);
+    assert_eq!(
+        discs::plan(&reg, &emu, &prof, &e),
+        Plan::Playlist(vec![tos("game.iso").into(), tos("disc2.iso").into()])
+    );
+
+    // A game kept with its own playlist starts that, as it is.
+    let own = games.join("ps1/Final Fantasy VII (USA).m3u").to_string_lossy().into_owned();
+    write_file(Path::new(&own), format!("{}\n{}\n", ff(1, "cue"), ff(2, "cue")));
+    let e = emu_ref("sony_playstation", &own, &[&ff(1, "cue"), &ff(2, "cue")]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &own);
+    let xenosaga = emu_ref("sony_playstation2", &x(1), &[&x(2)]);
+    assert_eq!(play_file_with(&reg, &game(&xenosaga)), Some((x(1).into(), false)));
+    // Also where the emulator lists .m3u after its disc images.
+    let bk = |d: u32| games.join(format!("gc/Baten Kaitos (USA) (Disc {d}).iso")).to_string_lossy().into_owned();
+    let own = games.join("gc/Baten Kaitos (USA).m3u").to_string_lossy().into_owned();
+    for d in 1..=2 {
+        write_file(Path::new(&bk(d)), b"iso");
+    }
+    write_file(Path::new(&own), format!("{}\n{}\n", bk(1), bk(2)));
+    let e = emu_ref("nintendo_gamecube", &own, &[&bk(1), &bk(2)]);
+    assert_eq!(command(&reg, &e, true).1.last().unwrap(), &own);
+}
+
+#[test]
+fn a_disc_whose_cue_is_gone_since_the_scan_starts_from_its_bin() {
+    use crate::emulation::discs::{self, Plan};
+    let (t, reg) = user_machine();
+    let dir = t.path().join("games/ps1");
+    cue_discs(&dir, "Final Fantasy VII (USA)", 1..=2);
+    let ff = |d: u32, ext: &str| dir.join(format!("Final Fantasy VII (USA) (Disc {d}).{ext}"));
+    std::fs::remove_file(ff(2, "cue")).unwrap();
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let e = emu_ref("sony_playstation", &s(ff(1, "cue")), &[&s(ff(1, "bin")), &s(ff(2, "cue")), &s(ff(2, "bin"))]);
+    let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(vec![ff(1, "cue"), ff(2, "bin")]));
+}
+
+/// RetroArch cores read Lodestar's playlist only where RetroArch keeps saves in its own folders:
+/// next to the playlist they would not be found.
+#[test]
+fn retroarch_gets_a_playlist_only_when_it_keeps_saves_in_its_own_folders() {
+    use crate::emulation::discs::{self, Plan};
+    let cfg = |text: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        write_file(&tmp.path().join(".config/retroarch/retroarch.cfg"), text);
+        let reg = Registry {
+            emulators: vec![retroarch(&["mednafen_psx_hw"])],
+            config: EmulationConfig::default(),
+            home: tmp.path().into(),
+        };
+        cue_discs(&tmp.path().join("g"), "X (USA)", 1..=2);
+        let disc = |d: u32| tmp.path().join(format!("g/X (USA) (Disc {d}).cue")).to_string_lossy().into_owned();
+        let e = emu_ref("sony_playstation", &disc(1), &[&disc(2)]);
+        let (emu, prof) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+        matches!(discs::plan(&reg, &emu, &prof, &e), Plan::Playlist(_))
+    };
+    let own =
+        "savefile_directory = \"~/.config/retroarch/saves\"\nsavestate_directory = \"~/.config/retroarch/states\"\n";
+    assert!(cfg(own));
+    assert!(!cfg("savefile_directory = \"default\"\n"));
+    assert!(!cfg(&format!("{own}savefiles_in_content_dir = \"true\"\n")));
+    assert!(!cfg(&format!("{own}sort_savefiles_by_content_enable = \"true\"\n")));
+}
+
+#[test]
+fn a_cue_listing_its_files_by_other_names_starts_corrected_or_says_which() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    let rr = "Ridge Racer Type 4 (USA)";
+    let cue = psx.join(format!("{rr}.cue"));
+    let bins = [psx.join(format!("{rr} (Track 01).bin")), psx.join(format!("{rr} (Track 02).bin"))];
+    for b in &bins {
+        write_file(b, b"bin");
+    }
+    write_file(&cue, format!("FILE \"{rr} (Track 1).bin\" BINARY\nFILE\t\"{rr} (Track 2).bin\"\tBINARY\n"));
+    let e =
+        EmuRef { platform: "sony_playstation".into(), rom: cue.clone(), files: bins.to_vec(), ..Default::default() };
+    assert_eq!(renamed_tracks(&cue).len(), 2);
+    // Mednafen opens a sheet's files by the names it lists only.
+    let reg = reg_of(vec![emu("mednafen", "mednafen", bin("/usr/bin/mednafen"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(unplayable_ref(&e), None, "the files are all there");
+    assert_eq!(
+        unplayable_for(&reg, Some((&x, &p)), &e).as_deref(),
+        Some(
+            "Its .cue file lists \"Ridge Racer Type 4 (USA) (Track 1).bin\", but the file is named \"Ridge Racer \
+             Type 4 (USA) (Track 01).bin\" (and 1 more name like it). Correct the names in the .cue file, then scan \
+             again."
+        )
+    );
+    // DuckStation opens full paths: it starts a corrected copy in Lodestar's cache.
+    let reg = reg_of(vec![emu("duckstation", "duckstation", bin("/usr/bin/duckstation-qt"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
+    let copy = PathBuf::from(argv(build_spec(&reg, &x, &p, &e)).1.last().unwrap());
+    assert!(copy.starts_with(crate::emulation::discs::playlist_root()), "{copy:?}");
+    assert_eq!(copy.file_name(), cue.file_name());
+    assert_eq!(
+        std::fs::read_to_string(&copy).unwrap(),
+        format!("FILE \"{}\" BINARY\nFILE \"{}\" BINARY\n", bins[0].display(), bins[1].display())
+    );
+    assert_eq!(std::fs::read_to_string(&cue).unwrap().lines().count(), 2, "the user's own cue is left as it is");
+    // A cue whose names are the files' own starts as it is.
+    let tr = psx.join("Tomb Raider (USA).cue");
+    write_file(&psx.join("Tomb Raider (USA).bin"), b"bin");
+    write_file(&tr, "FILE \"Tomb Raider (USA).bin\" BINARY\n");
+    let e = EmuRef { rom: tr.clone(), files: vec![psx.join("Tomb Raider (USA).bin")], ..e };
+    assert!(renamed_tracks(&tr).is_empty());
+    assert_eq!(unplayable_for(&reg, Some((&x, &p)), &e), None);
+    assert_eq!(argv(build_spec(&reg, &x, &p, &e)).1.last().map(PathBuf::from), Some(tr));
+}
+
+/// Discs kept as `CD1/Game.cue` and `CD2/Game.cue` each get a corrected copy of their own: the
+/// playlist lists both discs, each copy its own disc's file.
+#[test]
+fn discs_whose_cues_share_a_name_keep_their_own_corrected_copies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let set = tmp.path().join("psx/Parasite Eve (USA)");
+    let (cues, bins): (Vec<PathBuf>, Vec<PathBuf>) = (1..=2)
+        .map(|d| (set.join(format!("CD{d}/Parasite Eve.cue")), set.join(format!("CD{d}/Parasite Eve.bin"))))
+        .unzip();
+    for (cue, bin) in cues.iter().zip(&bins) {
+        write_file(bin, b"bin");
+        write_file(cue, "FILE \"PARASITE EVE.BIN\" BINARY\n");
+    }
+    let e = EmuRef {
+        platform: "sony_playstation".into(),
+        rom: cues[0].clone(),
+        files: vec![bins[0].clone(), cues[1].clone(), bins[1].clone()],
+        ..Default::default()
+    };
+    let reg = reg_of(vec![emu("duckstation", "duckstation", bin("/usr/bin/duckstation-qt"))]);
+    let (x, p) = choose(&reg, &e.platform, &e.rom, None, None, None).unwrap();
+    let playlist = PathBuf::from(argv(build_spec(&reg, &x, &p, &e)).1.last().unwrap());
+    let copies: Vec<PathBuf> = std::fs::read_to_string(&playlist).unwrap().lines().map(PathBuf::from).collect();
+    assert_eq!(copies.len(), 2);
+    assert_ne!(copies[0], copies[1]);
+    for (copy, bin) in copies.iter().zip(&bins) {
+        assert_eq!(copy.file_name(), cues[0].file_name());
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), format!("FILE \"{}\" BINARY\n", bin.display()));
+    }
 }

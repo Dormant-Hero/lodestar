@@ -403,8 +403,8 @@ fn emulator_lines(out: &mut String, reg: &Registry, p: &'static Platform, dirs: 
                 }
             }
         }
-        if let Some(why) =
-            registry::unplayable_for(reg, Some(&emu), &e).or_else(|| registry::archive_problem(reg, &emu, &prof, &e))
+        if let Some(why) = registry::unplayable_for(reg, Some((&emu, &prof)), &e)
+            .or_else(|| registry::archive_problem(reg, &emu, &prof, &e))
         {
             let _ = writeln!(out, "    can't start {}: {why}", e.rom.display());
         } else if let Some(spec) = registry::build_spec(reg, &emu, &prof, &e) {

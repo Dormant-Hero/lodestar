@@ -223,8 +223,10 @@ macro_rules! core {
 
 const RA_ARGS: &str = "{fs}-f -L {core} {rom}";
 
-// Extension lists, preferred first (playlists / cue sheets before the tracks they list).
+// Extension lists, preferred first (playlists / cue sheets before the tracks they list). An
+// emulator that opens no playlist doesn't list .m3u, so Play starts a disc instead.
 const CD: &[&str] = &["m3u", "chd", "cue", "ccd", "toc", "mds", "iso", "img", "bin", "zip", "7z"];
+const CD_NO_M3U: &[&str] = &["chd", "cue", "ccd", "toc", "mds", "iso", "img", "bin", "zip", "7z"];
 const E_NES: &[&str] = &["nes", "unf", "unif", "fds", "zip", "7z"];
 const E_FDS: &[&str] = &["fds", "qd", "zip", "7z"];
 const E_SNES: &[&str] = &["sfc", "smc", "fig", "swc", "bs", "st", "bml", "zip", "7z"];
@@ -244,6 +246,7 @@ const E_PSX_RA: &[&str] = &["m3u", "chd", "cue", "pbp", "ccd", "toc", "iso", "im
 /// PCSX2 opens no .cue / .m3u: a cue game starts from its .bin.
 const E_PCSX2: &[&str] = &["chd", "iso", "cso", "zso", "gz", "bin", "img", "mdf", "nrg", "isz", "elf"];
 const E_PS2_RA: &[&str] = &["chd", "iso", "cso", "zso", "cue", "bin", "img", "mdf", "elf", "m3u"];
+const E_PLAY: &[&str] = &["chd", "iso", "cso", "isz", "cue", "elf"];
 /// No `.prx`: those are PSP plugins / PS4 system modules, not games.
 const E_PSP: &[&str] = &["iso", "cso", "chd", "pbp", "elf", "zip", "7z"];
 const E_MD: &[&str] = &["md", "gen", "smd", "bin", "68k", "sgd", "zip", "7z"];
@@ -252,6 +255,7 @@ const E_GPGX: &[&str] =
 const E_PICO: &[&str] = &["32x", "md", "gen", "smd", "bin", "sms", "m3u", "chd", "cue", "iso", "zip", "7z"];
 const E_SMS: &[&str] = &["sms", "gg", "sg", "col", "bin", "rom", "zip", "7z"];
 const E_DC: &[&str] = &["m3u", "chd", "gdi", "cdi", "cue", "elf", "zip", "7z"];
+const E_FLYCAST: &[&str] = &["chd", "gdi", "cdi", "cue", "elf", "zip", "7z"];
 const E_PCE: &[&str] = &["pce", "sgx", "m3u", "chd", "cue", "ccd", "toc", "zip", "7z"];
 const E_ARCADE: &[&str] = &["zip", "7z", "chd"];
 const E_SWITCH: &[&str] = &["nsp", "xci", "nca", "nro", "nso"];
@@ -676,7 +680,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 "default",
                 "Default",
                 ["sega_dreamcast"],
-                E_DC,
+                E_FLYCAST,
                 "{fs}-config {fs}window:fullscreen=yes {win}-config {win}window:fullscreen=no {rom}"
             ),
             prof!(
@@ -791,7 +795,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 "{fs}--fullscreen --system \"Game Boy Advance\" {rom}"
             ),
             prof!("md", "Mega Drive", ["sega_genesis"], E_MD, "{fs}--fullscreen --system \"Mega Drive\" {rom}"),
-            prof!("mcd", "Mega CD", ["sega_cd"], CD, "{fs}--fullscreen --system \"Mega CD\" {rom}"),
+            prof!("mcd", "Mega CD", ["sega_cd"], CD_NO_M3U, "{fs}--fullscreen --system \"Mega CD\" {rom}"),
             prof!(
                 "32x",
                 "Mega 32X",
@@ -831,7 +835,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 "pcecd",
                 "PC Engine CD",
                 ["nec_turbografx_cd"],
-                CD,
+                CD_NO_M3U,
                 "{fs}--fullscreen --system \"PC Engine CD\" {rom}"
             ),
             prof!(
@@ -841,7 +845,13 @@ static EMULATORS: &[EmulatorDef] = &[
                 &["sgx", "pce", "zip", "7z"],
                 "{fs}--fullscreen --system SuperGrafx {rom}"
             ),
-            prof!("psx", "PlayStation", ["sony_playstation"], E_PSX_RA, "{fs}--fullscreen --system PlayStation {rom}"),
+            prof!(
+                "psx",
+                "PlayStation",
+                ["sony_playstation"],
+                &["chd", "cue", "exe"],
+                "{fs}--fullscreen --system PlayStation {rom}"
+            ),
             prof!(
                 "2600",
                 "Atari 2600",
@@ -1109,7 +1119,7 @@ static EMULATORS: &[EmulatorDef] = &[
             core!("pcsx_rearmed", "PCSX ReARMed", ["sony_playstation"], E_PSX_RA),
             core!("swanstation", "SwanStation", ["sony_playstation"], E_PSX_RA),
             core!("pcsx2", "LRPS2", ["sony_playstation2"], E_PS2_RA),
-            core!("play", "Play!", ["sony_playstation2"], E_PS2_RA),
+            core!("play", "Play!", ["sony_playstation2"], E_PLAY),
             core!("ppsspp", "PPSSPP", ["sony_psp"], E_PSP),
             core!(
                 "genesis_plus_gx",
@@ -1122,7 +1132,7 @@ static EMULATORS: &[EmulatorDef] = &[
             core!("gearsystem", "Gearsystem", ["sega_mastersystem", "sega_gamegear", "sega_sg1000"], E_SMS),
             core!("mednafen_saturn", "Beetle Saturn", ["sega_saturn"], CD),
             core!("kronos", "Kronos", ["sega_saturn"], CD),
-            core!("yabasanshiro", "YabaSanshiro", ["sega_saturn"], CD),
+            core!("yabasanshiro", "YabaSanshiro", ["sega_saturn"], CD_NO_M3U),
             core!("yabause", "Yabause", ["sega_saturn"], CD),
             core!("flycast", "Flycast", ["sega_dreamcast"], E_DC),
             core!("mednafen_pce_fast", "Beetle PCE Fast", ["nec_turbografx_16", "nec_turbografx_cd"], E_PCE),
@@ -1133,7 +1143,7 @@ static EMULATORS: &[EmulatorDef] = &[
                 ["nec_supergrafx", "nec_turbografx_16", "nec_turbografx_cd"],
                 E_PCE
             ),
-            core!("mednafen_pcfx", "Beetle PC-FX", ["nec_pcfx"], CD),
+            core!("mednafen_pcfx", "Beetle PC-FX", ["nec_pcfx"], CD_NO_M3U),
             core!(
                 "mednafen_ngp",
                 "Beetle NeoPop",

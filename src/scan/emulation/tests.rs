@@ -1402,6 +1402,13 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
         "Saga (Mode A) (Disc 1).chd",
         "Saga (Mode B) (Disc 1).chd",
         "Saga (Mode A) (Disc 2).chd",
+        // A revision on one disc only is still one set; two whole revisions are two.
+        "MGSEU/Metal Gear Solid (Europe) (Disc 1) (Rev 1).chd",
+        "MGSEU/Metal Gear Solid (Europe) (Disc 2).chd",
+        "Riven (USA) (Disc 1).chd",
+        "Riven (USA) (Disc 2).chd",
+        "Riven (USA) (Disc 1) (Rev 1).chd",
+        "Riven (USA) (Disc 2) (Rev 1).chd",
     ] {
         write_file(&roms.join(f), b"MComprHD");
     }
@@ -1424,4 +1431,899 @@ fn disc_sets_group_across_free_form_tags_but_not_across_releases() {
     let saga: Vec<&ScannedGame> = games.iter().filter(|g| g.name == "Saga").collect();
     assert_eq!(saga.len(), 2, "{names:?}");
     assert_eq!(saga.iter().map(|g| g.emu.as_ref().unwrap().files.len()).sum::<usize>(), 1, "Mode A discs 1 + 2 only");
+    let mgs: Vec<&ScannedGame> = games.iter().filter(|g| g.name == "Metal Gear Solid").collect();
+    assert_eq!(mgs.len(), 1, "{names:?}");
+    assert!(mgs[0].emu.as_ref().unwrap().rom.to_string_lossy().contains("(Disc 1) (Rev 1)"));
+    assert_eq!(mgs[0].emu.as_ref().unwrap().files.len(), 1);
+    let riven: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Riven")).collect();
+    assert_eq!(riven.len(), 2, "{names:?}");
+    assert!(riven.iter().all(|g| g.emu.as_ref().unwrap().files.len() == 1));
+}
+
+/// What Play would start for a scanned game with `emulators` (the profile `choose` picks).
+fn play_file(emulators: Vec<crate::emulation::detect::Emulator>, g: &ScannedGame) -> PathBuf {
+    use crate::emulation::registry;
+    let reg = registry::tests::reg_of(emulators);
+    let e = g.emu.as_ref().unwrap();
+    let (_, prof) = registry::choose(&reg, &e.platform, &e.rom, None, None, None).expect("an emulator");
+    registry::launch_file(&prof, e)
+}
+
+fn ryujinx() -> crate::emulation::detect::Emulator {
+    use crate::emulation::detect::InstallKind;
+    crate::emulation::registry::tests::emu(
+        "ryujinx",
+        "ryujinx",
+        InstallKind::Binary { path: "/usr/bin/Ryujinx".into() },
+    )
+}
+
+#[test]
+fn switch_play_starts_the_game_never_its_dlc_or_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    // The base game has no title id in its name or a header Lodestar reads; its DLC sit in a
+    // sub-folder and spell the title without the dot.
+    let mut xci_head = vec![0u8; 0x200];
+    xci_head[0x100..0x104].copy_from_slice(b"HEAD");
+    write_file(&sw.join("Super Smash Bros. Ultimate.xci"), &xci_head);
+    for (n, id) in [
+        ("[DLC Aeriths Outfit] [01006A800016F045]", "01006A800016F045"),
+        ("[DLC Akira Outfit and Wig] [01006A800016F031][v0]", "01006A800016F031"),
+        ("[DLC Challenger Pack 10] [01006A800016F00B][v65536]", "01006A800016F00B"),
+        ("[DLC Challenger Pack 2] [01006A800016F003][v131072]", "01006A800016F003"),
+    ] {
+        write_file(&sw.join(format!("99 DLCs/Super Smash Bros Ultimate {n}.nsp")), nsp(id));
+    }
+    write_file(&sw.join("Super Smash Bros Ultimate [UPDATE][01006A800016E800][v1835008].nsp"), nsp("01006A800016E800"));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", games.iter().map(|g| &g.name).collect::<Vec<_>>());
+    let g = &games[0];
+    let e = g.emu.as_ref().unwrap();
+    assert_eq!(e.files.len(), 5, "DLC and the update are listed with the game");
+    assert_eq!((e.dlc.len(), e.updates.len()), (4, 1));
+    let xci = sw.join("Super Smash Bros. Ultimate.xci");
+    assert_eq!(play_file(vec![ryujinx()], g), xci);
+    // A library scanned before add-ons were kept apart: their names say what they are.
+    let mut old = g.clone();
+    let oe = old.emu.as_mut().unwrap();
+    (oe.dlc, oe.updates) = (vec![], vec![]);
+    assert_eq!(play_file(vec![ryujinx()], &old), xci);
+    // The emulation report's example game: the game, not an update only its title id tells.
+    let report = tmp.path().join("report");
+    write_file(
+        &report.join("Updates/Super Smash Bros Ultimate [01006A800016E800][v1966080].nsp"),
+        nsp("01006A800016E800"),
+    );
+    write_file(&report.join("more/ssbu-aerith.nsp"), nsp("01006A800016F045"));
+    write_file(&report.join("Super Smash Bros. Ultimate.xci"), &xci_head);
+    assert_eq!(first_game_in(&report, "nintendo_switch").unwrap().rom, report.join("Super Smash Bros. Ultimate.xci"));
+}
+
+#[test]
+fn a_switch_game_of_several_files_starts_its_own_title_id_else_its_largest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    let base = sw.join("Celeste [01002B30028F6000][v0].nsp");
+    let (big, small) = (sw.join("Celeste (Trimmed).xci"), sw.join("Celeste (Copy).xci"));
+    write_file(&base, nsp("01002B30028F6000"));
+    write_file(&big, vec![1u8; 8192]);
+    write_file(&small, [2u8; 16]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let mut g = preview_folder(&c, &folder(&sw)).unwrap().swap_remove(0);
+    let e = g.emu.as_mut().unwrap();
+    (e.rom, e.files) = (big.clone(), vec![base.clone()]);
+    assert_eq!(play_file(vec![ryujinx()], &g), base, "its own title id, though smaller");
+    let e = g.emu.as_mut().unwrap();
+    (e.rom, e.files) = (small, vec![big.clone()]);
+    assert_eq!(play_file(vec![ryujinx()], &g), big, "else the largest file");
+}
+
+#[test]
+fn a_switch_update_known_by_its_version_alone_goes_with_its_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Hollow Knight [v0].nsp"), [1u8; 64]);
+    write_file(&sw.join("Hollow Knight [v131072].nsp"), [2u8; 128]);
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(
+        (&e.rom, &e.updates),
+        (&sw.join("Hollow Knight [v0].nsp"), &vec![sw.join("Hollow Knight [v131072].nsp")])
+    );
+    assert_eq!(play_file(vec![ryujinx()], &games[0]), sw.join("Hollow Knight [v0].nsp"));
+
+    // Named like the game beside it plus a version: its update, even when it is larger.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Celeste/Celeste.nsp"), [1u8; 64]);
+    write_file(&sw.join("Celeste/Celeste v1.4.nsp"), [2u8; 128]);
+    write_file(&sw.join("Celeste/Celeste 2.nsp"), [3u8; 64]);
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(summary(&games), [("Celeste".to_string(), 1), ("Celeste 2".to_string(), 0)]);
+    let celeste = games.iter().find(|g| g.name == "Celeste").unwrap();
+    assert_eq!(celeste.emu.as_ref().unwrap().updates, [sw.join("Celeste/Celeste v1.4.nsp")]);
+    assert_eq!(play_file(vec![ryujinx()], celeste), sw.join("Celeste/Celeste.nsp"));
+
+    // A number that is part of the title, and a cartridge image, make a game of their own.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    for f in [
+        "Danganronpa.xci",
+        "Danganronpa V3.xci",
+        "Kingdom Hearts.nsp",
+        "Kingdom Hearts 2.5.nsp",
+        "Sonic Mania.nsp",
+        "Sonic Mania V2.nsp",
+        "Hollow Knight.nsp",
+        "Hollow Knight v1.5.xci",
+    ] {
+        write_file(&sw.join(f), [1u8; 64]);
+    }
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 8, "{:?}", summary(&games));
+    assert!(games.iter().all(|g| g.emu.as_ref().unwrap().files.is_empty()), "{:?}", summary(&games));
+
+    // Every file has a version: the cartridge image is the game, else the lowest version.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Zelda TotK v1.0.0.xci"), [1u8; 64]);
+    write_file(&sw.join("Zelda TotK v1.2.1.nsp"), [2u8; 128]);
+    write_file(&sw.join("Metroid/Metroid Dread v2.1.0.nsp"), [3u8; 128]);
+    write_file(&sw.join("Metroid/Metroid Dread v1.0.0.nsp"), [4u8; 64]);
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 2, "{:?}", summary(&games));
+    for (game, update) in [
+        ("Zelda TotK v1.0.0.xci", "Zelda TotK v1.2.1.nsp"),
+        ("Metroid/Metroid Dread v1.0.0.nsp", "Metroid/Metroid Dread v2.1.0.nsp"),
+    ] {
+        let g = games.iter().find(|g| g.emu.as_ref().unwrap().rom == sw.join(game)).expect(game);
+        assert_eq!(g.emu.as_ref().unwrap().updates, [sw.join(update)]);
+        assert_eq!(play_file(vec![ryujinx()], g), sw.join(game));
+    }
+}
+
+#[test]
+fn a_game_named_with_its_dlc_or_patch_in_it_stays_a_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Pokemon Sword [DLC Included].xci"), [1u8; 0x200]);
+    let psx = tmp.path().join("psx");
+    let tales = "Tales of Destiny II (Japan) (En) (Patch Applied)";
+    write_file(&psx.join(format!("{tales}.bin")), ps1_disc("SLPS_014.00", tales));
+    write_file(&psx.join(format!("{tales}.cue")), cue_text(&[&format!("{tales}.bin")]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    for (dir, rom) in [(&sw, "Pokemon Sword [DLC Included].xci"), (&psx, &format!("{tales}.cue"))] {
+        let games = preview_folder(&c, &folder(dir)).unwrap();
+        assert_eq!(games.len(), 1, "{rom}");
+        let e = games[0].emu.as_ref().unwrap();
+        assert_eq!(e.rom, dir.join(rom));
+        assert_eq!(crate::emulation::registry::unplayable_ref(e), None, "{rom} is the game");
+    }
+}
+
+/// Files only named like add-ons, without their game: one entry per title, which Play doesn't
+/// start by itself. A DLC its title id gives away isn't listed at all.
+#[test]
+fn add_ons_without_their_game_are_one_entry_per_title_play_does_not_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Famicom Detective Club [Patch].nsp"), [1u8; 0x200]);
+    // Known by their title ids: two DLC of one game, an update of another.
+    write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023001].nsp"), nsp("0100152000023001"));
+    write_file(&sw.join("Mario Kart 8 Deluxe [0100152000023002].nsp"), nsp("0100152000023002"));
+    write_file(&sw.join("Metroid Prime Remastered [010012101468C800][v65536].nsp"), nsp("010012101468C800"));
+    for dlc in ["Expansion Pass", "Side Order", "Costume Pack 1", "Costume Pack 2", "Music Pack"] {
+        write_file(&sw.join(format!("Splatoon 3 DLC/Splatoon 3 [DLC {dlc}].nsp")), [2u8; 0x200]);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(
+        summary(&games),
+        [
+            ("Famicom Detective Club".to_string(), 0),
+            ("Mario Kart 8 Deluxe".to_string(), 1),
+            ("Metroid Prime Remastered".to_string(), 0),
+            ("Splatoon 3".to_string(), 4)
+        ]
+    );
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert_eq!(e.dlc.len() + e.updates.len(), 1 + e.files.len());
+        let why = crate::emulation::registry::unplayable_ref(e).expect("Play says why");
+        assert!(why.starts_with("Only DLC or updates of this game were found"), "{why}");
+    }
+    // The entries an older scan listed for each DLC hand over to the one entry.
+    let splatoon = games.iter().find(|g| g.name == "Splatoon 3").unwrap();
+    assert_eq!(splatoon.absorbs.len(), 4);
+
+    // Next to a game that has no title id of its own, they go with it: the one game in their
+    // folder, the game of their serial, or the game named like them without the version.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey v1.3.0.nsp"), nsp("0100000000010800"));
+    write_file(&sw.join("Pikmin 4.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Kirby Forgotten Land.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Pikmin 4 v1.1.0.nsp"), nsp("0100B7C00933A800"));
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(
+        summary(&games),
+        [("Kirby Forgotten Land".to_string(), 0), ("Pikmin 4".to_string(), 1), ("Super Mario Odyssey".to_string(), 1)]
+    );
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert_eq!(e.updates, e.files, "{}", g.name);
+        assert_eq!(crate::emulation::registry::unplayable_ref(e), None, "{}", g.name);
+    }
+    let wiiu = tmp.path().join("wiiu");
+    write_file(&wiiu.join("Mario Kart 8 (USA).wud"), b"WUP-P-AMKE-0\0\0\0\0");
+    let update = wiiu.join("0005000e1010ec00");
+    write_file(&update.join("code/app.xml"), b"x");
+    write_file(&update.join("content/x"), b"x");
+    write_file(
+        &update.join("meta/meta.xml"),
+        "<?xml version=\"1.0\"?><menu><title_id type=\"hexBinary\" length=\"8\">0005000E1010EC00</title_id>\
+         <product_code type=\"string\" length=\"32\">WUP-P-AMKE</product_code>\
+         <longname_en type=\"string\" length=\"512\">Mario Kart 8</longname_en></menu>",
+    );
+    let games = preview_folder(&c, &folder(&wiiu)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    assert_eq!(games[0].emu.as_ref().unwrap().updates, [update]);
+}
+
+/// The one game in an add-on's folder takes it only when that is the only game there and the
+/// add-on's name names no other game.
+#[test]
+fn an_add_on_goes_with_the_game_in_its_folder_only_when_nothing_says_otherwise() {
+    let tmp = tempfile::tempdir().unwrap();
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Games/Metroid Dread.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Games/Zelda Tears of the Kingdom [0100F2C0115B6000][v0].nsp"), nsp("0100F2C0115B6000"));
+    write_file(&sw.join("Games/Updates/Pokemon Scarlet [0100A3D008C5C800][v196608].nsp"), nsp("0100A3D008C5C800"));
+    write_file(&sw.join("Super Mario Odyssey/Super Mario Odyssey.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Super Mario Odyssey/v1.3.0.nsp"), nsp("0100000000010800"));
+    // Named only by their title ids: they name no other game either.
+    write_file(&sw.join("Hades/Hades.xci"), [0u8; 0x400]);
+    write_file(&sw.join("Hades/0100535012974800.nsp"), nsp("0100535012974800"));
+    write_file(&sw.join("Hades/[0100535012974800][v65536].nsp"), nsp("0100535012974800"));
+    // A DLC whose file has no ticket to read its title id from.
+    write_file(&sw.join("Hades/0100535012975001.nsp"), b"PFS0");
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(
+        summary(&games),
+        [
+            ("Hades".to_string(), 3),
+            ("Metroid Dread".to_string(), 0),
+            ("Pokémon Scarlet".to_string(), 0),
+            ("Super Mario Odyssey".to_string(), 1),
+            ("Zelda Tears of the Kingdom".to_string(), 0)
+        ]
+    );
+    let hades = games.iter().find(|g| g.name == "Hades").unwrap();
+    let e = hades.emu.as_ref().unwrap();
+    assert_eq!((e.updates.len(), e.dlc.len()), (2, 1));
+    assert_eq!(play_file(vec![ryujinx()], hades), sw.join("Hades/Hades.xci"));
+    let gba = tmp.path().join("gba");
+    write_file(&gba.join("Translations/Mother 3 (Japan) (Patch).gba"), [1u8; 0x200]);
+    write_file(&gba.join("Translations/Tales of Phantasia (Japan).gba"), [2u8; 0x200]);
+    let games = preview_folder(&c, &folder(&gba)).unwrap();
+    let tales = games.iter().find(|g| g.name.starts_with("Tales of Phantasia")).unwrap();
+    assert!(tales.emu.as_ref().unwrap().files.is_empty(), "{:?}", summary(&games));
+}
+
+#[test]
+fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dlc = tmp.path().join("switch/Octopath Traveler II [0100A3501946F000][v0].nsp");
+    let cia = tmp.path().join("3ds/Pokemon X (USA) [0004008C00055D00].cia");
+    let game = tmp.path().join("switch/Octopath Traveler II [0100A3501946E000][v0].nsp");
+    let bare = tmp.path().join("switch/0100535012975001.nsp");
+    for p in [&dlc, &cia, &game, &bare] {
+        write_file(p, [0u8; 16]);
+    }
+    // What an older version stored: the title id, but no role (or one read by 12 bits).
+    let entry = |id: &str| serde_json::json!({ "size": 16, "mtime": 7, "probe": { "title_id": id } });
+    let old = serde_json::json!({
+        "version": 2,
+        "files": {
+            dlc.to_string_lossy(): entry("0100A3501946F000"),
+            cia.to_string_lossy(): entry("0004008C00055D00"),
+            game.to_string_lossy(): entry("0100A3501946E000"),
+            bare.to_string_lossy(): { "size": 16, "mtime": 7, "probe": {} },
+        }
+    });
+    let cache_file = tmp.path().join("hash-cache.json");
+    write_file(&cache_file, serde_json::to_vec(&old).unwrap());
+    let mut cache = identify::HashCache::load(Some(cache_file));
+    assert_eq!(cache.probe(&dlc, 16, 7).role, Some(Role::Dlc));
+    assert_eq!(cache.probe(&cia, 16, 7).role, Some(Role::Dlc));
+    assert_eq!(cache.probe(&game, 16, 7).role, None);
+    assert_eq!(cache.probe(&bare, 16, 7).role, Some(Role::Dlc), "its name is its title id");
+    assert_eq!(cache.hits, 4);
+}
+
+/// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.
+fn ps1_disc(serial_file: &str, tag: &str) -> Vec<u8> {
+    let mut bin = raw_bin(&iso(&[("SYSTEM.CNF", format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n").as_bytes())]));
+    bin.extend_from_slice(tag.as_bytes());
+    bin
+}
+
+fn cue_text(bins: &[&str]) -> String {
+    let mut s = String::new();
+    for (i, b) in bins.iter().enumerate() {
+        let mode = if i == 0 { "MODE2/2352" } else { "AUDIO" };
+        s.push_str(&format!("FILE \"{b}\" BINARY\r\n  TRACK {:02} {mode}\r\n    INDEX 01 00:00:00\r\n", i + 1));
+    }
+    s
+}
+
+fn summary(games: &[ScannedGame]) -> Vec<(String, usize)> {
+    let mut v: Vec<(String, usize)> =
+        games.iter().map(|g| (g.name.clone(), g.emu.as_ref().map_or(0, |e| e.files.len()))).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn the_report_example_starts_with_the_files_a_scan_finds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    // The cue's bin is in another folder of the console, where a scan finds it too.
+    write_file(&psx.join("Breath of Fire III (USA)/bof3.cue"), cue_text(&["BOF3.BIN"]));
+    write_file(&psx.join("bins/BOF3.BIN"), ps1_disc("SLUS_004.22", "bof3"));
+    let e = first_game_in(&psx, "sony_playstation").unwrap();
+    assert_eq!(e.rom, psx.join("Breath of Fire III (USA)/bof3.cue"));
+    assert_eq!(e.files, [psx.join("bins/BOF3.BIN")]);
+    assert_eq!(crate::emulation::registry::unplayable_ref(&e), None);
+    // A stray cue whose file is nowhere is no example.
+    write_file(&psx.join("Extras/Crash Bandicoot (USA).cue"), cue_text(&["Crash Bandicoot (USA).bin"]));
+    write_file(&psx.join("Spyro the Dragon (USA).cue"), cue_text(&["Spyro the Dragon (USA).bin"]));
+    write_file(&psx.join("Spyro the Dragon (USA).bin"), ps1_disc("SCUS_942.28", "spyro"));
+    std::fs::remove_file(psx.join("bins/BOF3.BIN")).unwrap();
+    let e = first_game_in(&psx, "sony_playstation").unwrap();
+    assert_eq!(e.rom, psx.join("Spyro the Dragon (USA).cue"));
+}
+
+#[test]
+fn cue_sheets_find_their_files_leniently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    // Disc 2's cue names "(Track 1)", the bin has no track tag.
+    for d in 1..=2 {
+        let stem = format!("Metal Gear Solid (USA) (Disc {d})");
+        write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_005.9{d}"), &stem));
+        let named = if d == 2 { format!("{stem} (Track 1).bin") } else { format!("{stem}.bin") };
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&named]));
+    }
+    // A BOM and other case; unquoted names with spaces, LF only, MOTOROLA.
+    let pe1 = "Parasite Eve (USA) (Disc 1)";
+    write_file(&psx.join(format!("{pe1}.bin")), ps1_disc("SLUS_006.62", pe1));
+    write_file(
+        &psx.join(format!("{pe1}.cue")),
+        format!("\u{feff}{}", cue_text(&[&format!("{pe1}.BIN").to_lowercase()])),
+    );
+    let pe2 = "Parasite Eve (USA) (Disc 2)";
+    write_file(&psx.join(format!("{pe2}.bin")), ps1_disc("SLUS_006.68", pe2));
+    write_file(&psx.join(format!("{pe2}.cue")), format!("FILE {pe2}.bin MOTOROLA\n  TRACK 01 MODE2/2352\n"));
+    // A renamed bin: the cue still names the old file; the bin has the cue's name.
+    write_file(&psx.join("Vagrant Story (USA).bin"), ps1_disc("SLUS_010.40", "vs"));
+    write_file(&psx.join("Vagrant Story (USA).cue"), cue_text(&["VAGRANT.BIN"]));
+    // Redump: several tracks per disc.
+    for d in 1..=2 {
+        let stem = format!("Chrono Cross (USA) (Disc {d})");
+        let tracks: Vec<String> = (1..=2).map(|t| format!("{stem} (Track {t:02}).bin")).collect();
+        write_file(&psx.join(&tracks[0]), ps1_disc(&format!("SLUS_010.4{d}"), &stem));
+        write_file(&psx.join(&tracks[1]), format!("audio {d}"));
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&tracks[0], &tracks[1]]));
+    }
+    // The cue names "(Track 1)" and "(Track 2)", the bins are "(Track 01)" and "(Track 02)".
+    let rr = "Ridge Racer Type 4 (USA)";
+    write_file(&psx.join(format!("{rr} (Track 01).bin")), ps1_disc("SLUS_007.97", rr));
+    write_file(&psx.join(format!("{rr} (Track 02).bin")), "audio");
+    write_file(
+        &psx.join(format!("{rr}.cue")),
+        cue_text(&[&format!("{rr} (Track 1).bin"), &format!("{rr} (Track 2).bin")]),
+    );
+    // A tab after FILE, and an unquoted name.
+    let ape = "Ape Escape (USA)";
+    write_file(&psx.join(format!("{ape} (Track 1).bin")), ps1_disc("SCUS_944.23", ape));
+    write_file(&psx.join(format!("{ape} (Track 2).bin")), "audio");
+    write_file(
+        &psx.join(format!("{ape}.cue")),
+        format!("FILE\t\"{ape} (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE\t{ape} (Track 2).bin\tBINARY\n"),
+    );
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    let names = summary(&games);
+    assert_eq!(games.len(), 6, "{names:?}");
+    let ridge = games.iter().filter_map(|g| g.emu.as_ref()).find(|e| e.rom == psx.join(format!("{rr}.cue"))).unwrap();
+    assert_eq!(ridge.files.len(), 2, "{names:?}");
+    // Grouped, but the cue's names aren't the files' own: Play says so or starts a corrected copy.
+    assert_eq!(crate::emulation::registry::renamed_tracks(&ridge.rom).len(), 2);
+    for g in &games {
+        let e = g.emu.as_ref().unwrap();
+        assert!(e.rom.extension().is_some_and(|x| x == "cue"), "{names:?}: {:?}", e.rom);
+        assert!(e.serial.is_some(), "the data track was read: {}", g.name);
+        // Every bin is one of a cue's files, never a game of its own.
+        for f in &e.files {
+            assert!(f.exists(), "{f:?}");
+        }
+    }
+    let n = |name: &str| games.iter().find(|g| g.name.starts_with(name)).unwrap().emu.as_ref().unwrap().files.len();
+    assert_eq!(n("Metal Gear Solid"), 3, "{names:?}");
+    assert_eq!(n("Parasite Eve"), 3, "{names:?}");
+    assert_eq!(n("Vagrant Story"), 1, "{names:?}");
+    assert_eq!(n("Chrono Cross"), 5, "{names:?}");
+    assert_eq!(n("Ape Escape"), 2, "{names:?}");
+}
+
+#[test]
+fn a_cue_without_its_files_joins_its_game_or_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    for d in 1..=3 {
+        let stem = format!("Legend of Dragoon, The (USA) (Disc {d})");
+        if d != 3 {
+            write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_944.9{d}"), &stem));
+        }
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Lone/Brigandine (USA).cue"), cue_text(&["Brigandine (USA).bin"]));
+    // A cue in a folder of its own naming its bin in the folder above.
+    write_file(&psx.join("Tomba! (USA).bin"), ps1_disc("SCUS_942.36", "tomba"));
+    write_file(&psx.join("cues/Tomba! (USA).cue"), cue_text(&["../Tomba! (USA).bin"]));
+    // A stray copy of a cue next to its game's own folder.
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy IX (USA) (Disc {d})");
+        write_file(&psx.join(format!("Final Fantasy IX (USA)/{stem}.bin")), ps1_disc("SLUS_012.51", &stem));
+        write_file(&psx.join(format!("Final Fantasy IX (USA)/{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy IX (USA) (Disc 2).cue"), cue_text(&["Final Fantasy IX (USA) (Disc 2).bin"]));
+    write_file(&psx.join("Vagrant Story (USA)/Vagrant Story (USA).bin"), ps1_disc("SLUS_010.40", "vs"));
+    for cue in ["Vagrant Story (USA)/Vagrant Story (USA).cue", "Vagrant Story (USA).cue"] {
+        write_file(&psx.join(cue), cue_text(&["Vagrant Story (USA).bin"]));
+    }
+    // A disc's bin moved to another folder; a lone cue whose bin is elsewhere, in other case.
+    let cc = |d: u32| format!("Chrono Cross (USA) (Disc {d})");
+    write_file(&psx.join(format!("{}.bin", cc(1))), ps1_disc("SLUS_010.41", &cc(1)));
+    write_file(&psx.join(format!("other/{}.bin", cc(2))), ps1_disc("SLUS_010.80", &cc(2)));
+    for d in 1..=2 {
+        write_file(&psx.join(format!("{}.cue", cc(d))), cue_text(&[&format!("{}.bin", cc(d))]));
+    }
+    write_file(&psx.join("bins/APE ESCAPE (USA).BIN"), ps1_disc("SCUS_944.23", "ape"));
+    write_file(&psx.join("Ape Escape (USA).cue"), cue_text(&["Ape Escape (USA).bin"]));
+    // Stray copies of a disc's cue in a folder below its game, and in a folder beside it.
+    let xg = |d: u32| format!("Xenogears (USA) (Disc {d})");
+    let sk = |d: u32| format!("Suikoden II (USA) (Disc {d})");
+    for d in 1..=2 {
+        write_file(&psx.join(format!("{}.bin", xg(d))), ps1_disc("SLUS_006.64", &xg(d)));
+        write_file(&psx.join(format!("{}.cue", xg(d))), cue_text(&[&format!("{}.bin", xg(d))]));
+        let dir = psx.join("Suikoden II (USA)");
+        write_file(&dir.join(format!("{}.bin", sk(d))), ps1_disc("SLUS_009.58", &sk(d)));
+        write_file(&dir.join(format!("{}.cue", sk(d))), cue_text(&[&format!("{}.bin", sk(d))]));
+    }
+    let xg_stray = psx.join(format!("Xenogears (USA)/{}.cue", xg(2)));
+    let sk_stray = psx.join(format!("Extras/{}.cue", sk(2)));
+    write_file(&xg_stray, cue_text(&[&format!("{}.bin", xg(2))]));
+    write_file(&sk_stray, cue_text(&[&format!("{}.bin", sk(2))]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    let names = summary(&games);
+    assert_eq!(games.len(), 9, "{names:?}");
+    assert!(find(&games, "Xenogears").emu.as_ref().unwrap().files.contains(&xg_stray));
+    assert!(find(&games, "Suikoden II").emu.as_ref().unwrap().files.contains(&sk_stray));
+    let chrono = find(&games, "Chrono Cross").emu.as_ref().unwrap();
+    assert!(chrono.files.contains(&psx.join(format!("other/{}.bin", cc(2)))), "{:?}", chrono.files);
+    let ape = find(&games, "Ape Escape").emu.as_ref().unwrap();
+    assert_eq!(ape.files, vec![psx.join("bins/APE ESCAPE (USA).BIN")]);
+    assert_eq!(crate::emulation::registry::unplayable_ref(ape), None);
+    let ff9 = find(&games, "Final Fantasy IX");
+    assert!(ff9.emu.as_ref().unwrap().files.contains(&psx.join("Final Fantasy IX (USA) (Disc 2).cue")));
+    let vs = find(&games, "Vagrant Story");
+    assert!(vs.emu.as_ref().unwrap().files.contains(&psx.join("Vagrant Story (USA).cue")));
+    assert!(games.iter().all(|g| g.emu.as_ref().unwrap().rom.extension().is_some_and(|x| x == "cue")), "{names:?}");
+    let lod = find(&games, "The Legend of Dragoon");
+    assert!(lod.emu.as_ref().unwrap().files.contains(&psx.join("Legend of Dragoon, The (USA) (Disc 3).cue")));
+    // Alone: a game that says what is wrong instead of failing to start.
+    let lone = find(&games, "Brigandine");
+    assert!(lone.launch.is_none());
+    let why = crate::emulation::registry::unplayable_ref(lone.emu.as_ref().unwrap()).expect("a reason");
+    assert!(why.contains("Brigandine (USA).bin"), "{why}");
+}
+
+/// Two whole copies of a disc (cue and bin each) are one game that keeps both copies' files.
+#[test]
+fn a_second_copy_of_a_disc_keeps_all_its_files_with_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    let stem = "Medievil (USA)";
+    for dir in [psx.clone(), psx.join("Backup")] {
+        write_file(&dir.join(format!("{stem}.bin")), ps1_disc("SCUS_942.27", stem));
+        write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(e.rom, psx.join(format!("{stem}.cue")));
+    let mut files = e.files.clone();
+    files.sort();
+    let backup = psx.join("Backup");
+    assert_eq!(
+        files,
+        [backup.join(format!("{stem}.bin")), backup.join(format!("{stem}.cue")), psx.join(format!("{stem}.bin"))]
+    );
+}
+
+#[test]
+fn a_second_copy_of_a_discs_cue_keeps_the_other_discs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("psx/Parasite Eve (USA)");
+    for d in 1..=2 {
+        let stem = format!("Parasite Eve (USA) (Disc {d})");
+        write_file(&dir.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_006.{}", 61 + d), &stem));
+        write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let copy = dir.join("Parasite Eve (USA) (Disc 1) - Copy.cue");
+    write_file(&copy, cue_text(&["Parasite Eve (USA) (Disc 1).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&tmp.path().join("psx"))).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!(e.rom, dir.join("Parasite Eve (USA) (Disc 1).cue"), "the whole set leads");
+    let mut files = e.files.clone();
+    files.sort();
+    let at = |n: &str| dir.join(n);
+    assert_eq!(
+        files,
+        [
+            at("Parasite Eve (USA) (Disc 1) - Copy.cue"),
+            at("Parasite Eve (USA) (Disc 1).bin"),
+            at("Parasite Eve (USA) (Disc 2).bin"),
+            at("Parasite Eve (USA) (Disc 2).cue"),
+        ]
+    );
+    assert!(games[0].absorbs.iter().any(|(_, id)| id.ends_with("Parasite Eve (USA) (Disc 1) - Copy.cue")));
+}
+
+#[test]
+fn a_file_two_discs_list_is_listed_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("psx");
+    for d in 1..=2 {
+        let stem = format!("Metal Gear Solid (USA) (Disc {d})");
+        write_file(&psx.join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_005.9{d}"), &stem));
+        // Disc 2's cue was copied from disc 1's and still names its bin.
+        write_file(&psx.join(format!("{stem}.cue")), cue_text(&["Metal Gear Solid (USA) (Disc 1).bin"]));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&psx)).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let files = &games[0].emu.as_ref().unwrap().files;
+    assert_eq!(files.len(), 3, "{files:?}");
+}
+
+#[test]
+fn disc_one_named_without_its_number_leads_its_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gc = tmp.path().join("gc");
+    for (name, disc) in
+        [("Resident Evil 4 (USA)", 0), ("Resident Evil 4 (USA) (Disc 2)", 1), ("Resident Evil (USA)", 0)]
+    {
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(if name.contains('4') { b"G4BE08" } else { b"GBIE08" });
+        h[6] = disc;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&gc.join(format!("{name}.iso")), &h);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&gc)).unwrap();
+    assert_eq!(games.len(), 2, "{:?}", summary(&games));
+    let re4 = games.iter().find_map(|g| g.emu.as_ref().filter(|e| e.files.len() == 1)).expect("one game of two discs");
+    assert_eq!(re4.rom, gc.join("Resident Evil 4 (USA).iso"));
+    assert_eq!(re4.files, [gc.join("Resident Evil 4 (USA) (Disc 2).iso")]);
+}
+
+#[test]
+fn a_game_kept_as_game_iso_and_disc2_iso_is_one_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gc/Tales of Symphonia [GQSE01]");
+    for (file, disc) in [("game.iso", 0), ("disc2.iso", 1)] {
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(b"GQSE01");
+        h[6] = disc;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&dir.join(file), &h);
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&tmp.path().join("gc"))).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let e = games[0].emu.as_ref().unwrap();
+    assert_eq!((&e.rom, &e.files), (&dir.join("game.iso"), &vec![dir.join("disc2.iso")]));
+}
+
+#[test]
+fn disc_sets_in_folders_of_their_own_are_one_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=3 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    // A stray copy of disc 2's cue at the top, without its bin.
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 2).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 2).bin"]));
+    // Two copies of a whole set in different places stay two games.
+    for place in ["", "Backup/"] {
+        for d in 1..=2 {
+            let stem = format!("Saga Frontier 2 (USA) (Disc {d})");
+            write_file(&psx.join(format!("{place}{stem}.chd")), format!("MComprHD{place}{d}"));
+        }
+    }
+    let gc = tmp.path().join("roms/gc");
+    for d in 1..=2 {
+        let stem = format!("Tales of Symphonia (USA) (Disc {d})");
+        let mut h = vec![0u8; 0x80];
+        h[..6].copy_from_slice(b"GQSEAF");
+        h[6] = d - 1;
+        h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+        write_file(&gc.join(&stem).join(format!("{stem}.iso")), &h);
+    }
+    // Folders named only for the disc, in the game's folder.
+    for (title, folder, serial, discs) in
+        [("Final Fantasy IX (USA)", "CD", "SLUS_012.5", 4), ("Xenogears (USA)", "Disc ", "SLUS_006.6", 2)]
+    {
+        for d in 1..=discs {
+            let stem = format!("{title} (Disc {d})");
+            let dir = psx.join(title).join(format!("{folder}{d}"));
+            write_file(&dir.join(format!("{stem}.bin")), ps1_disc(&format!("{serial}{d}"), &stem));
+            write_file(&dir.join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+        }
+    }
+    // The same, each disc's files named without the disc number.
+    for (title, file, folder, serial) in [
+        ("Vagrant Story (USA)", "vagrant story", "Disc ", "SLUS_990.0"),
+        ("Valkyrie Profile (USA)", "Valkyrie Profile", "CD", "SLUS_990.1"),
+    ] {
+        for d in 1..=2 {
+            let dir = psx.join(title).join(format!("{folder}{d}"));
+            write_file(&dir.join(format!("{file}.bin")), ps1_disc(&format!("{serial}{d}"), file));
+            write_file(&dir.join(format!("{file}.cue")), cue_text(&[&format!("{file}.bin")]));
+        }
+    }
+    // Only disc 1 has its revision; a stray copy of disc 2's cue, without the revision, at the top.
+    for (stem, serial) in
+        [("Dino Crisis 2 (Europe) (Disc 1) (Rev 1)", "SLES_999.01"), ("Dino Crisis 2 (Europe) (Disc 2)", "SLES_999.02")]
+    {
+        write_file(&psx.join(format!("DC2/{stem}.bin")), ps1_disc(serial, stem));
+        write_file(&psx.join(format!("DC2/{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Dino Crisis 2 (Europe) (Disc 2).cue"), cue_text(&["Dino Crisis 2 (Europe) (Disc 2).bin"]));
+    // Folders named for the game and the disc, holding files named in different ways; two
+    // releases stay two games.
+    for (file, serial) in [
+        ("PE (Disc 1)/Parasite Eve (USA) (Disc 1)", "SLUS_999.11"),
+        ("PE (Disc 2)/pe disc 2", "SLUS_999.12"),
+        ("RE2 (Disc 1)/Resident Evil 2 (USA) (Disc 1)", "SLUS_999.21"),
+        ("RE2 (Disc 2)/Resident Evil 2 (Europe) (Disc 2)", "SLES_999.22"),
+    ] {
+        let bin = format!("{}.bin", file.rsplit('/').next().unwrap());
+        write_file(&psx.join(format!("{file}.bin")), ps1_disc(serial, file));
+        write_file(&psx.join(format!("{file}.cue")), cue_text(&[&bin]));
+    }
+    // Dreamcast GDI dumps: every disc's sheet is "disc.gdi", in a folder named for the disc.
+    for d in 1..=2 {
+        let dir = tmp.path().join(format!("roms/dreamcast/Shenmue (USA)/Shenmue (USA) (Disc {d})"));
+        write_file(&dir.join("disc.gdi"), "2\n1 0 4 2352 track01.bin 0\n2 600 0 2352 track02.raw 0\n");
+        write_file(&dir.join("track01.bin"), format!("data {d}"));
+        write_file(&dir.join("track02.raw"), format!("audio {d}"));
+    }
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let games = scan_env(&c, &Env::default()).unwrap();
+    let names = summary(&games);
+    let shenmue: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains("Shenmue")).collect();
+    assert_eq!(shenmue.len(), 1, "{names:?}");
+    assert_eq!(shenmue[0].name, "Shenmue", "named after its folders, not its sheet");
+    assert!(shenmue[0].source_id.contains("(Disc 1)/disc.gdi"), "{}", shenmue[0].source_id);
+    assert_eq!(shenmue[0].emu.as_ref().unwrap().files.len(), 5, "{names:?}");
+    for (title, files) in [("Final Fantasy IX", 7), ("Xenogears", 3)] {
+        let set: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with(title)).collect();
+        assert_eq!(set.len(), 1, "{names:?}");
+        assert_eq!(set[0].emu.as_ref().unwrap().files.len(), files, "{names:?}");
+    }
+    for title in ["Vagrant Story (USA)", "Valkyrie Profile (USA)"] {
+        let set: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains(title)).collect();
+        assert_eq!(set.len(), 1, "{names:?}");
+        assert!(set[0].source_id.contains("1/"), "disc 1 leads: {}", set[0].source_id);
+        assert_eq!(set[0].name, title.trim_end_matches(" (USA)"));
+        assert_eq!(set[0].emu.as_ref().unwrap().files.len(), 3, "{names:?}");
+    }
+    let ff: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Final Fantasy VII")).collect();
+    assert_eq!(ff.len(), 1, "{names:?}");
+    let e = ff[0].emu.as_ref().unwrap();
+    assert_eq!(ff[0].source_id, "f1/psx/Final Fantasy VII (USA) (Disc 1)/Final Fantasy VII (USA) (Disc 1).cue");
+    assert_eq!(e.files.len(), 6, "discs 2 and 3 with their bins, and the stray cue: {:?}", e.files);
+    assert!(e.files.contains(&psx.join("Final Fantasy VII (USA) (Disc 2).cue")));
+    // The entries an older scan made for the other discs hand over to this one.
+    let absorbed: Vec<&str> = ff[0].absorbs.iter().map(|(_, s)| s.as_str()).collect();
+    assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2)/Final Fantasy VII (USA) (Disc 2).cue"));
+    assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2).cue"), "{absorbed:?}");
+    let pe: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains("PE (Disc")).collect();
+    assert_eq!(pe.len(), 1, "{names:?}");
+    assert_eq!(pe[0].name, "Parasite Eve");
+    assert_eq!(pe[0].emu.as_ref().unwrap().files.len(), 3, "{names:?}");
+    assert_eq!(games.iter().filter(|g| g.source_id.contains("RE2 (Disc")).count(), 2, "{names:?}");
+    let dc: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Dino Crisis 2")).collect();
+    assert_eq!(dc.len(), 1, "{names:?}");
+    assert!(dc[0].source_id.ends_with("(Disc 1) (Rev 1).cue"), "{}", dc[0].source_id);
+    assert!(dc[0].emu.as_ref().unwrap().files.contains(&psx.join("Dino Crisis 2 (Europe) (Disc 2).cue")));
+    let tales: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Tales of Symphonia")).collect();
+    assert_eq!(tales.len(), 1, "{names:?}");
+    assert_eq!(tales[0].emu.as_ref().unwrap().files.len(), 1);
+    assert_eq!(games.iter().filter(|g| g.source_id.contains("Saga Frontier 2")).count(), 2, "{names:?}");
+}
+
+/// A library scanned before discs in folders of their own were one game has an entry per disc
+/// (and one for a stray cue): the first disc's entry stays, the others hand their play time and
+/// favourite over to it.
+#[test]
+fn entries_an_older_scan_made_per_disc_hand_over_to_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 2).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 2).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1);
+    let old: Vec<ScannedGame> = std::iter::once(&now[0].source_id)
+        .chain(now[0].absorbs.iter().map(|(_, s)| s).filter(|s| s.ends_with(".cue")))
+        .map(|sid| {
+            let mut g = now[0].clone();
+            g.source_id = sid.clone();
+            g.absorbs.clear();
+            g.emu.as_mut().unwrap().files.clear();
+            g
+        })
+        .collect();
+    assert_eq!(old.len(), 3, "disc 2 and the stray cue");
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    let first = before.iter().find(|g| g.source_id == now[0].source_id).unwrap().id;
+    for g in &before {
+        db.add_playtime(g.id, 600).unwrap();
+        db.set_favorite(g.id, g.id != first).unwrap();
+    }
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!((after[0].id, after[0].playtime_secs, after[0].favorite), (first, 1800, true));
+}
+
+/// An older scan whose first-disc entry started a second copy of that disc's cue: the set keeps
+/// that entry's id, and what the user gave it (its own name) wins over the other disc's.
+#[test]
+fn a_set_keeps_the_first_disc_entry_an_older_scan_made_from_another_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx/Chrono Cross (USA)");
+    for d in 1..=2 {
+        let stem = format!("Chrono Cross (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SLUS_010.{}", 40 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    let stem = "Chrono Cross (USA) (Disc 1)";
+    write_file(&psx.join(stem).join(format!("{stem} - Copy.cue")), cue_text(&[&format!("{stem}.bin")]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1, "{:?}", summary(&now));
+    assert!(now[0].source_id.ends_with("(Disc 1).cue"), "{}", now[0].source_id);
+    let old_entry = |end: &str| {
+        let mut g = now[0].clone();
+        g.source_id = now[0].absorbs.iter().map(|(_, s)| s).find(|s| s.ends_with(end)).unwrap().clone();
+        g.absorbs.clear();
+        g.emu.as_mut().unwrap().files.clear();
+        g
+    };
+    // Disc 2 first, as an older scan may have listed it.
+    let old = [old_entry("(Disc 2).cue"), old_entry("(Disc 1) - Copy.cue")];
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    let first = before.iter().find(|g| g.source_id.ends_with("- Copy.cue")).unwrap().id;
+    for g in &before {
+        let disc = if g.id == first { 1 } else { 2 };
+        db.set_user_name(g.id, Some(&format!("my disc {disc}"))).unwrap();
+        db.add_playtime(g.id, 600).unwrap();
+    }
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        (after[0].id, after[0].source_id.as_str(), after[0].user_name.as_deref(), after[0].playtime_secs),
+        (first, now[0].source_id.as_str(), Some("my disc 1"), 1200)
+    );
+}
+
+/// A cue an older scan couldn't follow (its bin named another way) left the bin a game of its
+/// own, the one the user played: now the cue finds the bin, and the bin's entry hands over.
+#[test]
+fn a_bin_an_older_scan_listed_alone_hands_over_to_its_cue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let psx = tmp.path().join("roms/psx");
+    write_file(&psx.join("Bom Game (USA).bin"), ps1_disc("SLUS_001.01", "bom"));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let bin_alone = scan_env(&c, &Env::default()).unwrap();
+    write_file(&psx.join("Bom Game (USA).cue"), format!("\u{feff}{}", cue_text(&["bom game (usa).BIN"])));
+    let now = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(now.len(), 1, "{:?}", summary(&now));
+    let mut cue_alone = now[0].clone();
+    cue_alone.absorbs.clear();
+    cue_alone.emu.as_mut().unwrap().files.clear();
+    let old: Vec<ScannedGame> = bin_alone.into_iter().chain([cue_alone]).collect();
+    let mut db = crate::db::Db::open_memory().unwrap();
+    db.merge_scan(&old, &[Source::Emulator]).unwrap();
+    let before = db.load_all().unwrap();
+    assert_eq!(before.len(), 2);
+    let bin = before.iter().find(|g| g.source_id.ends_with(".bin")).unwrap().id;
+    db.add_playtime(bin, 120).unwrap();
+    db.set_favorite(bin, true).unwrap();
+    db.merge_scan(&now, &[Source::Emulator]).unwrap();
+    let after = db.load_all().unwrap();
+    assert_eq!(after.len(), 1, "the bin's entry is gone");
+    assert_eq!(
+        (after[0].source_id.as_str(), after[0].playtime_secs, after[0].favorite),
+        ("f1/psx/Bom Game (USA).cue", 120, true)
+    );
+}
+
+fn emulator(id: &str, program: &str) -> crate::emulation::detect::Emulator {
+    use crate::emulation::detect::InstallKind;
+    crate::emulation::registry::tests::emu(id, id, InstallKind::Binary { path: program.into() })
+}
+
+/// A GameCube header: game id, disc number (0 = disc 1) and the magic word.
+fn gc_disc(id: &[u8; 6], disc: u8) -> Vec<u8> {
+    let mut h = vec![0u8; 0x80];
+    h[..6].copy_from_slice(id);
+    h[6] = disc;
+    h[0x1C..0x20].copy_from_slice(&0xC233_9F3Du32.to_be_bytes());
+    h
+}
+
+#[test]
+fn a_multi_disc_game_starts_from_its_first_disc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gc = tmp.path().join("gc");
+    // Disc 2 in the format the emulator lists first.
+    write_file(&gc.join("Resident Evil Zero (USA) (Disc 1).iso"), gc_disc(b"GBZE08", 0));
+    write_file(&gc.join("Resident Evil Zero (USA) (Disc 2).rvz"), gc_disc(b"GBZE08", 1));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::detect_nothing());
+    let games = preview_folder(&c, &folder(&gc)).unwrap();
+    assert_eq!(games.len(), 1);
+    let dolphin = || emulator("dolphin", "/usr/bin/dolphin-emu");
+    assert_eq!(play_file(vec![dolphin()], &games[0]), gc.join("Resident Evil Zero (USA) (Disc 1).iso"));
+
+    // Disc 1's cue is a stray copy without its bin, next to the disc's own folder.
+    let psx = tmp.path().join("roms/psx");
+    for d in 1..=2 {
+        let stem = format!("Final Fantasy VII (USA) (Disc {d})");
+        write_file(&psx.join(&stem).join(format!("{stem}.bin")), ps1_disc(&format!("SCUS_941.6{}", 2 + d), &stem));
+        write_file(&psx.join(&stem).join(format!("{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Final Fantasy VII (USA) (Disc 1).cue"), cue_text(&["Final Fantasy VII (USA) (Disc 1).bin"]));
+    let c = ctx(tmp.path(), &tmp.path().join("data"), cfg_with(&[("f1", folder(&tmp.path().join("roms")))]));
+    let games = scan_env(&c, &Env::default()).unwrap();
+    assert_eq!(games.len(), 1, "{:?}", summary(&games));
+    let disc1 = psx.join("Final Fantasy VII (USA) (Disc 1)/Final Fantasy VII (USA) (Disc 1).cue");
+    assert_eq!(play_file(vec![emulator("duckstation", "/usr/bin/duckstation-qt")], &games[0]), disc1);
 }

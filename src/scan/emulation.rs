@@ -79,8 +79,9 @@ pub fn consoles_by_content(path: &Path) -> Vec<&'static Platform> {
 }
 
 /// The first game a scan finds in `path` as a folder of `platform`'s games, updates and DLC left
-/// out (a game with its update merged in is a game): what is launched, its serial and category,
-/// for `--emulation-report`'s example. Hashes no ROM. A PS Vita archive's title id and category
+/// out (a game with its update merged in is a game; a Switch or 3DS file's header title id says
+/// what it is): what is launched, its serial and category, for `--emulation-report`'s example.
+/// Hashes no ROM. A PS Vita archive's title id and category
 /// decide how Vita3K starts it, so its param.sfo is read, one archive after another only until a
 /// game is found: an archive Vita3K takes for an update ("gp") is the example only when the
 /// folder has nothing else, and only when the scan lists it (its name doesn't say it is an
@@ -92,7 +93,14 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
     let mut w = walk::Walker::new(&skip, &extra);
     w.walk_root(0, &root);
     let mut update = None;
-    for c in w.out.into_iter().filter(|c| c.role.is_none() || merged_game(c)) {
+    let addon = |c: &Candidate| {
+        c.role.is_some()
+            || c.rom.file_name().is_some_and(|n| names::addon_by_name(c.platform.id, &n.to_string_lossy()).is_some())
+            || (matches!(c.platform.id, "nintendo_switch" | "nintendo_3ds")
+                && c.probe_file.as_ref().is_some_and(|f| identify::probe_file(&f.path, f.size).role.is_some()))
+    };
+    // A sheet none of whose files was found isn't an example.
+    for c in w.out.into_iter().filter(|c| !c.unresolved && (!addon(c) || merged_game(c))) {
         let archive = c.platform.id == "sony_vita" && !c.folder_game;
         let probe = match c.probe.serial {
             None if archive => identify::vita_archive_probe(&c.rom).unwrap_or(c.probe),
@@ -101,6 +109,7 @@ pub fn first_game_in(path: &Path, platform: &str) -> Option<EmuRef> {
         let e = EmuRef {
             platform: c.platform.id.to_string(),
             rom: c.rom,
+            files: c.files,
             serial: probe.serial,
             category: probe.category,
             ..Default::default()
@@ -232,7 +241,15 @@ fn scan_roots(
             log::info!("emulation: {} is a {} game (found in a {} folder)", c.rom.display(), p.name, c.platform.name);
             c.platform = p;
         }
+        if c.role.is_none()
+            && c.platform.id == "nintendo_switch"
+            && c.probe.title_id.is_none()
+            && c.rom.file_name().is_some_and(|n| names::switch_update_version(names::stem(&n.to_string_lossy())))
+        {
+            c.role = Some(Role::Update);
+        }
     }
+    version_named_updates(&mut cands);
     let cands = same_file_once(cands, roots);
     let cands = installed_vita_copies(cands);
     let cands = attach_addons(cands);
@@ -243,8 +260,11 @@ fn scan_roots(
     for c in cands {
         per_root[c.root] += 1;
         let root = &roots[c.root];
+        // Lowest disc first: the first disc's entries keep the game's id and their name.
+        let mut copies: Vec<&(usize, PathBuf)> = c.copies.iter().collect();
+        copies.sort_by_key(|(_, rom)| names::disc_of(rom).unwrap_or(1));
         let absorbs: Vec<(Source, String)> =
-            c.copies.iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
+            copies.into_iter().map(|(r, rom)| (Source::Emulator, source_id(&roots[*r], rom))).collect();
         let (mut g, region) = build(reg, root, c, media.as_deref());
         g.absorbs = absorbs;
         games.push((g, region));
@@ -266,22 +286,66 @@ fn scan_roots(
     (out, per_root)
 }
 
+/// Switch files in one folder named alike but for an update's version, none with a title id,
+/// are a game and its updates: "Celeste.nsp" + "Celeste v1.4.nsp", "Zelda v1.0.0.xci" +
+/// "Zelda v1.2.1.nsp". The game is the one without a version, else the cartridge image (.xci,
+/// .xcz), else the lowest version. A cartridge image is always a game.
+fn version_named_updates(cands: &mut [Candidate]) {
+    let plain = |c: &Candidate| c.platform.id == "nintendo_switch" && c.role.is_none() && c.probe.title_id.is_none();
+    let cartridge = |c: &Candidate| matches!(names::ext(&walk_name(&c.rom)).as_str(), "xci" | "xcz");
+    let mut sets: HashMap<(Option<PathBuf>, String), Vec<usize>> = HashMap::new();
+    for (i, c) in cands.iter().enumerate().filter(|(_, c)| plain(c)) {
+        sets.entry((c.rom.parent().map(Path::to_path_buf), versionless_key(&c.name_src))).or_default().push(i);
+    }
+    for idx in sets.into_values().filter(|v| v.len() > 1) {
+        let version = |i: usize| without_update_version(&cands[i].name_src).map(|(_, v)| v);
+        let game = idx.iter().copied().min_by_key(|&i| (version(i).is_some(), !cartridge(&cands[i]), version(i)));
+        let updates: Vec<usize> =
+            idx.into_iter().filter(|&i| Some(i) != game && version(i).is_some() && !cartridge(&cands[i])).collect();
+        for i in updates {
+            cands[i].role = Some(Role::Update);
+        }
+    }
+}
+
+/// A name split from the update version at its end: "Celeste v1.4" -> ("Celeste", [1, 4]),
+/// "Celeste Update 2" -> ("Celeste", [2]). A number alone is part of a title ("Danganronpa
+/// V3", "Kingdom Hearts 2.5").
+fn without_update_version(name: &str) -> Option<(&str, Vec<u32>)> {
+    let (head, last) = name.trim().rsplit_once(' ')?;
+    let numbers = |w: &str| -> Option<Vec<u32>> { w.split('.').map(|n| n.parse().ok()).collect() };
+    let head = head.trim_end();
+    if let Some((title, word)) = head.rsplit_once(' ')
+        && ["update", "upd", "patch"].contains(&word.to_lowercase().as_str())
+        && let Some(v) = numbers(last.trim_start_matches(['v', 'V']))
+    {
+        return Some((title.trim_end(), v));
+    }
+    let dotted = last.strip_prefix(['v', 'V']).filter(|v| v.contains('.'))?;
+    Some((head, numbers(dotted)?))
+}
+
+/// The key of a Switch file's name without its update version.
+fn versionless_key(name: &str) -> String {
+    names::key(without_update_version(name).map_or(name, |(title, _)| title))
+}
+
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
-/// hidden and listed with their game.
+/// hidden and listed with their game. Those known by a title id or by their name whose game
+/// isn't there are listed as one entry per title, so they don't go missing (or a name that is
+/// wrong hides a game); Play doesn't start them until the user chooses a file.
 fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
     let (addons, mut games): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.role.is_some());
+    let mut without_game: Vec<Candidate> = vec![];
     for a in addons {
         let id = a.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
-        let base = games.iter_mut().find(|g| {
+        let base = games.iter().position(|g| {
             if g.platform.id != a.platform.id {
                 return false;
             }
             let gid = g.probe.title_id.as_deref().and_then(|t| u64::from_str_radix(t, 16).ok());
             match (a.platform.id, id, gid) {
-                ("nintendo_switch", Some(a), Some(g)) => {
-                    let base = if a & 0xFFF == 0x800 { a & !0xFFF } else { a.wrapping_sub(0x1000) & !0xFFF };
-                    base == g
-                }
+                ("nintendo_switch", Some(a), Some(g)) => names::switch_base(a) == g,
                 ("nintendo_wiiu", Some(a), Some(g)) => a as u32 == g as u32,
                 _ => match (&a.probe.serial, &g.probe.serial) {
                     (Some(x), Some(y))
@@ -293,15 +357,11 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 },
             }
         });
+        let base = base.or_else(|| if merged_game(&a) { None } else { game_nearby(&games, &a) });
         match base {
             // An older scan may have listed the add-on as a game of its own (a PS Vita update or
             // DLC archive, before its param.sfo was read): that entry hands over to its game.
-            Some(g) => {
-                g.files.push(a.rom.clone());
-                g.files.extend(a.files);
-                g.copies.push((a.root, a.rom));
-                g.copies.extend(a.copies);
-            }
+            Some(i) => add_on_to(&mut games[i], a),
             // A PS4 or PS Vita game with its update merged in (the usual way PS4 dumps are kept,
             // and how a Vita game folder is copied out of a Vita with its update installed)
             // carries the update's param.sfo, CATEGORY "gp": with no separate base game it IS the game.
@@ -312,10 +372,120 @@ fn attach_addons(cands: Vec<Candidate>) -> Vec<Candidate> {
                 g.probe.role = None;
                 games.push(g);
             }
-            None => log::info!("emulation: {} is an update / DLC without its game", a.rom.display()),
+            // Known only by its name or by its title id: listed with the others of its title
+            // (by title id when both have one).
+            None if a.probe.role.is_none() || base_title(&a).is_some() => {
+                log::info!("emulation: {} is an update / DLC without its game", a.rom.display());
+                let same = |g: &&mut Candidate| {
+                    g.platform.id == a.platform.id
+                        && match (base_title(g), base_title(&a)) {
+                            (Some(x), Some(y)) => x == y,
+                            _ => names::key(&g.name_src) == names::key(&a.name_src),
+                        }
+                };
+                match without_game.iter_mut().find(|g| same(g)) {
+                    Some(g) => add_on_to(g, a),
+                    None => {
+                        let role = a.role.unwrap_or(Role::Dlc);
+                        let mut g = a;
+                        let own: Vec<_> = std::iter::once(&g.rom).chain(&g.files).map(|f| (f.clone(), role)).collect();
+                        g.addons.extend(own);
+                        g.role = None;
+                        without_game.push(g);
+                    }
+                }
+            }
+            None => log::info!("emulation: {} is an update without its game (left out)", a.rom.display()),
         }
     }
+    games.extend(without_game);
     games
+}
+
+/// The one game add-on `a` goes with when its title id or name doesn't say (a game file with no
+/// title id, an update named "Game v1.3.0" or by its title id): the only game in the add-on's
+/// folder or the folder above it (not the console's folder, where many games are) when the
+/// add-on's name names no other game, else the one whose serial or title is the add-on's, else
+/// the one named like the add-on without its version words. A game whose own title id is known
+/// is never one of these.
+fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
+    let only = |hit: &dyn Fn(&Candidate) -> bool| -> Option<usize> {
+        let mut hits = games
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.platform.id == a.platform.id && base_title(g).is_none() && hit(g))
+            .map(|(i, _)| i);
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first)
+    };
+    let dir = a.rom.parent();
+    let own_folder = |g: &Candidate| {
+        g.platform.id == a.platform.id
+            && g.rom
+                .parent()
+                .is_some_and(|d| d != g.console_dir && (Some(d) == dir || Some(d) == dir.and_then(Path::parent)))
+    };
+    let own_name = without_version_words(&a.name_src);
+    let versionless = names::key(own_name);
+    // Tags and title ids alone ("[0100535012974800][v65536]", "0100535012974800") name no game.
+    let ids_only = names::split_tags(own_name)
+        .0
+        .split_whitespace()
+        .all(|w| w.len() == 16 && w.chars().all(|c| c.is_ascii_hexdigit()));
+    let names_another =
+        |g: &Candidate| !ids_only && !names::uninformative(own_name) && versionless != versionless_key(&g.name_src);
+    let mut in_folder = games.iter().enumerate().filter(|(_, g)| own_folder(g)).map(|(i, _)| i);
+    let by_folder = match (in_folder.next(), in_folder.next()) {
+        (Some(i), None) if base_title(&games[i]).is_none() && !names_another(&games[i]) => Some(i),
+        _ => None,
+    };
+    let serial4 = |c: &Candidate| c.probe.serial.as_deref().and_then(|s| s.get(..4)).map(str::to_string);
+    let same_serial =
+        |g: &Candidate| a.platform.id == "nintendo_wiiu" && serial4(a).is_some() && serial4(g) == serial4(a);
+    let title = a.probe.title.as_deref().map(names::key);
+    let same_title = |g: &Candidate| {
+        title.as_ref().is_some_and(|t| {
+            *t == names::key(&g.name_src) || g.probe.title.as_deref().map(names::key).as_ref() == Some(t)
+        })
+    };
+    let same_name = |g: &Candidate| !versionless.is_empty() && versionless_key(&g.name_src) == versionless;
+    by_folder.or_else(|| only(&|g| same_serial(g) || same_title(g))).or_else(|| only(&same_name))
+}
+
+/// A name without the version words at its end: "Super Mario Odyssey v1.3.0" -> "Super Mario
+/// Odyssey", "Mario Kart 8 Update v64" -> "Mario Kart 8", "v1.3.0" -> "".
+fn without_version_words(name: &str) -> &str {
+    let mut rest = name.trim();
+    while !rest.is_empty() {
+        let (head, last) = rest.rsplit_once(' ').unwrap_or(("", rest));
+        let digits = last.trim_start_matches(['v', 'V']);
+        let version = !digits.is_empty()
+            && digits.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            && (digits.len() < last.len() || digits.contains('.'));
+        if !version && !["update", "upd", "patch", "dlc"].contains(&last.to_lowercase().as_str()) {
+            break;
+        }
+        rest = head.trim_end();
+    }
+    rest
+}
+
+/// The title an add-on belongs to by its title id: a Switch title's base program id, else the
+/// title id's low half (Wii U, 3DS).
+fn base_title(c: &Candidate) -> Option<u64> {
+    let id = u64::from_str_radix(c.probe.title_id.as_deref()?, 16).ok()?;
+    Some(if c.platform.id == "nintendo_switch" { names::switch_base(id) } else { id & 0xFFFF_FFFF })
+}
+
+/// Add-on `a` goes with game `g`; the library entry an older scan made for `a` hands over.
+fn add_on_to(g: &mut Candidate, a: Candidate) {
+    let role = a.role.unwrap_or(Role::Dlc);
+    g.addons.extend(std::iter::once(&a.rom).chain(&a.files).map(|f| (f.clone(), role)));
+    g.addons.extend(a.addons);
+    g.files.push(a.rom.clone());
+    g.files.extend(a.files);
+    g.copies.push((a.root, a.rom));
+    g.copies.extend(a.copies);
 }
 
 /// A PS4 or PS Vita folder marked as an update ("gp") that is a whole game: its eboot.bin and
@@ -471,7 +641,9 @@ fn same_file_key(c: &Candidate) -> Option<SameFile> {
 }
 
 /// The same ROM twice on one console (same CRC, or for a PS Vita archive the same title id,
-/// category and size): one game, the other copy kept as an alternate.
+/// category and size): one game, the other copy kept as an alternate with all its files. The
+/// copy with more files leads (a disc set over a second cue of its first disc), then the one
+/// less deep, then one with a region in its name.
 fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::with_capacity(cands.len());
     let mut seen: HashMap<SameFile, usize> = HashMap::new();
@@ -482,13 +654,18 @@ fn dedupe(cands: Vec<Candidate>) -> Vec<Candidate> {
         };
         match seen.get(&key) {
             Some(&i) => {
-                let better = |x: &Candidate| (x.nested, !names::has_region_tag(&x.name_src));
-                if better(&c) < better(&out[i]) {
-                    let old = std::mem::replace(&mut out[i], c);
-                    out[i].files.push(old.rom);
-                } else {
-                    out[i].files.push(c.rom);
+                let better =
+                    |x: &Candidate| (std::cmp::Reverse(x.files.len()), x.nested, !names::has_region_tag(&x.name_src));
+                let copy = if better(&c) < better(&out[i]) { std::mem::replace(&mut out[i], c) } else { c };
+                let g = &mut out[i];
+                for f in std::iter::once(&copy.rom).chain(&copy.files) {
+                    if *f != g.rom && !g.files.contains(f) {
+                        g.files.push(f.clone());
+                    }
                 }
+                g.addons.extend(copy.addons);
+                g.copies.push((copy.root, copy.rom));
+                g.copies.extend(copy.copies);
             }
             None => {
                 seen.insert(key, out.len());
@@ -589,6 +766,8 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
         dat_name: ident.dat_name.clone(),
         region: region.clone(),
         category: c.probe.category.clone(),
+        updates: c.addons.iter().filter(|(_, r)| *r == Role::Update).map(|(p, _)| p.clone()).collect(),
+        dlc: c.addons.iter().filter(|(_, r)| *r == Role::Dlc).map(|(p, _)| p.clone()).collect(),
     };
     let chosen = registry::choose(reg, platform.id, &c.rom, None, None, root.folder.as_ref());
     let launch = chosen.as_ref().and_then(|(e, p)| {
@@ -599,7 +778,7 @@ fn build(reg: &Registry, root: &roots::Root, c: Candidate, media: Option<&Path>)
     // A Wii U folder Cemu can't open, a PS Vita folder Vita3K hasn't installed: listed, but Play
     // explains instead of starting it.
     let launch =
-        if registry::unplayable_for(reg, chosen.as_ref().map(|(x, _)| x), &emu).is_some() { None } else { launch };
+        if registry::unplayable_for(reg, chosen.as_ref().map(|(x, p)| (x, p)), &emu).is_some() { None } else { launch };
     let mut g = ScannedGame::new(Source::Emulator, source_id(root, &c.rom), name);
     g.installed = true;
     g.install_dir = if c.folder_game { Some(c.rom.clone()) } else { c.rom.parent().map(Path::to_path_buf) };

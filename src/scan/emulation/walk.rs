@@ -60,8 +60,9 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// File names that say how a game starts, not what it is called (`eboot.bin`, `default.xbe`,
-/// `game.iso` …): such a game is named after its folder.
-const GENERIC_STEMS: &[&str] = &["eboot", "default", "game", "main", "boot", "start", "launcher", "index"];
+/// `game.iso`, `disc.gdi` …): such a game is named after its folder.
+const GENERIC_STEMS: &[&str] =
+    &["eboot", "default", "game", "main", "boot", "start", "launcher", "index", "disc", "disk"];
 
 /// Is this file stem a launch-file name rather than a title?
 pub fn generic_stem(stem: &str) -> bool {
@@ -121,6 +122,13 @@ pub struct Candidate {
     /// Other copies of the game, and its add-ons, listed with it (root, ROM): library entries
     /// an older scan made for them hand over to this one.
     pub copies: Vec<(usize, PathBuf)>,
+    /// The updates and DLC among `files`.
+    pub addons: Vec<(PathBuf, Role)>,
+    /// A playlist or sheet none of whose files is there: it joins its game when the scan finds
+    /// that, else it is listed with Play saying what is missing.
+    pub unresolved: bool,
+    /// File names its sheets list that aren't in the sheet's folder.
+    pub missing: Vec<String>,
 }
 
 /// File extensions the console's emulators accept beyond the platform's own list.
@@ -240,6 +248,10 @@ impl<'a> Walker<'a> {
                 self.group(&root.path, files, None, &root.path.clone());
             }
         }
+        find_moved_files(&mut self.out);
+        drop_listed_files(&mut self.out);
+        // Discs in folders of their own ("Game (Disc 1)/Game (Disc 1).cue").
+        merge_disc_sets(&mut self.out);
     }
 
     fn skip_dir(&self, d: &Path, name: &str) -> bool {
@@ -348,13 +360,20 @@ impl<'a> Walker<'a> {
             }
             let before = self.out.len();
             self.walk_dir(&d, plat, depth + 1, console_dir);
-            // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the folder.
+            // A folder holding exactly one game (Name/Name.cue + Name.bin) is named after the
+            // folder, unless the folder is named only for a disc ("CD1") or the game is a cue
+            // whose files are all missing (it isn't the folder's game; it joins its own). A disc
+            // set named as in a dump set ("Game (Europe) (Disc 1)") keeps that title.
+            let disc_only = names::is_disc_tag(n.trim());
             if self.out.len() == before + 1
+                && !disc_only
                 && !self.out[before].folder_game
+                && !self.out[before].unresolved
                 && self.out[before].rom.parent() == Some(d.as_path())
             {
                 let g = &mut self.out[before];
-                if names::key(&g.name_src) == names::key(&n) || names::disc(&g.name_src).is_some() {
+                let numbered = names::disc(&g.name_src).is_some() && !names::has_region_tag(&g.name_src);
+                if names::key(&g.name_src) == names::key(&n) || numbered {
                     g.name_src = n;
                 }
             }
@@ -463,6 +482,9 @@ impl<'a> Walker<'a> {
             size: None,
             probe,
             copies: vec![],
+            addons: vec![],
+            unresolved: false,
+            missing: vec![],
         })
     }
 
@@ -492,20 +514,17 @@ impl<'a> Walker<'a> {
         let mut found: Vec<Candidate> = vec![];
         // Files an m3u lists in sub-folders (already walked): their games are the m3u's.
         let mut listed_elsewhere: HashSet<PathBuf> = HashSet::new();
-        let resolve = |rel: &str| -> Option<PathBuf> {
-            let rel = rel.trim().replace('\\', "/");
+        let names_here: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        let resolve = |n: &Named| -> Option<PathBuf> {
+            let rel = n.text.trim().replace('\\', "/");
             if rel.is_empty() {
                 return None;
             }
-            let p = dir.join(&rel);
-            if !rel.contains('/') {
-                if let Some(&i) = by_name.get(&rel.to_lowercase()) {
-                    return Some(files[i].path.clone());
-                }
-            } else if p.exists() {
-                return Some(p);
+            if rel.contains('/') {
+                let p = joined(dir, &rel);
+                return p.exists().then_some(p);
             }
-            p.exists().then_some(p)
+            find_named(&rel, n.sheet_stem, n.first, &names_here).map(|i| files[i].path.clone())
         };
         let mark = |used: &mut Vec<bool>, p: &Path| {
             if p.parent() == Some(dir)
@@ -525,7 +544,8 @@ impl<'a> Walker<'a> {
                 let mut children: Vec<PathBuf> = vec![];
                 let mut data: Option<PathBuf> = None;
                 let refs = sheet_refs(&files[i].path, &ext, &resolve);
-                for (child, is_data) in refs {
+                let unresolved = refs.found.is_empty() && !refs.missing.is_empty();
+                for (child, is_data) in refs.found {
                     if children.contains(&child) {
                         continue;
                     }
@@ -538,15 +558,10 @@ impl<'a> Walker<'a> {
                     // An m3u that lists sheets: hide (and keep) the sheets' files too.
                     if ext == "m3u" && ["cue", "gdi", "ccd", "mds"].contains(&cext.as_str()) {
                         let cdir = child.parent().unwrap_or(dir).to_path_buf();
-                        let sub = |r: &str| -> Option<PathBuf> {
-                            if cdir == dir {
-                                resolve(r)
-                            } else {
-                                let p = cdir.join(r.trim().replace('\\', "/"));
-                                p.exists().then_some(p)
-                            }
+                        let sub = |n: &Named| -> Option<PathBuf> {
+                            if cdir == dir { resolve(n) } else { find_in_folder(&cdir, n) }
                         };
-                        for (gc, gdata) in sheet_refs(&child, &cext, &sub) {
+                        for (gc, gdata) in sheet_refs(&child, &cext, &sub).found {
                             mark(&mut used, &gc);
                             if gdata && data.is_none() {
                                 data = Some(gc.clone());
@@ -564,7 +579,14 @@ impl<'a> Walker<'a> {
                 }
                 let lead = &files[i];
                 let probe_path = data.clone().unwrap_or_else(|| lead.path.clone());
-                found.push(self.candidate(dir, lead, children, Some(probe_path), plat, console_dir, &files));
+                let mut c = self.candidate(dir, lead, children, Some(probe_path), plat, console_dir, &files);
+                // An older scan that didn't find them by these names listed them on their own.
+                c.copies = c.files.iter().map(|f| (self.root_idx, f.clone())).collect();
+                c.unresolved = unresolved;
+                if ext != "m3u" {
+                    c.missing = refs.missing.into_iter().filter(|n| !n.contains(['/', '\\'])).collect();
+                }
+                found.push(c);
             }
         }
         if !listed_elsewhere.is_empty() {
@@ -604,23 +626,28 @@ impl<'a> Walker<'a> {
         console_dir: &Path,
         files: &[FileInfo],
     ) -> Candidate {
-        let info = |p: &Path| -> Option<FileInfo> {
-            files.iter().find(|f| f.path == p).cloned().or_else(|| {
-                let m = std::fs::metadata(p).ok()?;
-                let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64;
-                Some(FileInfo { path: p.to_path_buf(), name: file_name(p), size: m.len(), mtime })
-            })
-        };
+        let info = |p: &Path| files.iter().find(|f| f.path == p).cloned().or_else(|| file_info(p));
         let size: u64 = lead.size + children.iter().filter_map(|c| info(c)).map(|f| f.size).sum::<u64>();
         let mut rom_names = vec![lead.name.clone()];
         rom_names.extend(children.iter().map(|c| file_name(c)));
         let mut stem = names::stem(&lead.name).to_string();
-        // "eboot.bin", "default.xbe", "game.iso": the folder says what it is.
-        if generic_stem(&stem)
-            && dir != console_dir
-            && let Some(folder) = dir.file_name()
+        // "eboot.bin", "default.xbe", "game.iso" (and its "disc2.iso"): the folder says what it is.
+        if dir != console_dir
+            && let Some(folder) = dir.file_name().map(|f| f.to_string_lossy())
         {
-            stem = folder.to_string_lossy().into_owned();
+            if names::is_disc_tag(folder.trim()) && names::disc(&stem).is_none() {
+                // "Game (USA)/CD2/game.cue": disc 2 of the game the folder above names.
+                let n = names::disc_folder(&folder).unwrap_or(1);
+                let title = match dir.parent().filter(|up| *up != console_dir).map(file_name) {
+                    Some(up) if generic_stem(&stem) || names::key(&up) == names::key(&stem) => up,
+                    _ => stem,
+                };
+                stem = format!("{title} (Disc {n})");
+            } else if generic_stem(&stem) {
+                stem = folder.into_owned();
+            } else if let Some(n) = names::disc_only(&stem) {
+                stem = format!("{folder} (Disc {n})");
+            }
         }
         Candidate {
             root: self.root_idx,
@@ -637,51 +664,184 @@ impl<'a> Walker<'a> {
             size: Some(size),
             probe: Probe::default(),
             copies: vec![],
+            addons: vec![],
+            unresolved: false,
+            missing: vec![],
         }
     }
 }
 
-/// Files a playlist / cue sheet lists, with "is a data track" (the serial source).
-fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<(PathBuf, bool)> {
-    let Ok(text) = crate::scan::util::read_text(path) else { return vec![] };
-    if text.len() > 256 * 1024 {
+fn file_info(p: &Path) -> Option<FileInfo> {
+    let m = std::fs::metadata(p).ok()?;
+    let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64;
+    Some(FileInfo { path: p.to_path_buf(), name: file_name(p), size: m.len(), mtime })
+}
+
+/// One file name a playlist / sheet line gives, with what is needed to find it leniently.
+pub struct Named<'a> {
+    pub text: &'a str,
+    /// The sheet's own file name without its extension.
+    pub sheet_stem: &'a str,
+    /// The sheet's first file (a renamed bin is looked for by the sheet's name only for it).
+    pub first: bool,
+}
+
+/// What a playlist / sheet lists: the files found, with "is a data track" (the serial
+/// source), and the names of those that aren't there.
+#[derive(Default)]
+pub struct Refs {
+    pub found: Vec<(PathBuf, bool)>,
+    pub missing: Vec<String>,
+}
+
+/// The file of `names` (a folder's file names) a sheet's line names: the exact name, else the
+/// name in another case, else the one file that differs from it only in its track tag
+/// ("(Track 1)" or none, "(Track 2)" or "(Track 02)"), else, for the sheet's first file, the
+/// one file named like the sheet itself (a renamed bin whose cue still names the old file:
+/// DuckStation finds it that way too).
+pub fn find_named(named: &str, sheet_stem: &str, first: bool, names: &[&str]) -> Option<usize> {
+    if let Some(i) = names.iter().position(|n| *n == named) {
+        return Some(i);
+    }
+    let lower = named.to_lowercase();
+    if let Some(i) = names.iter().position(|n| n.to_lowercase() == lower) {
+        return Some(i);
+    }
+    let ext = names::ext(named);
+    let only = |keep: &dyn Fn(&str) -> bool| -> Option<usize> {
+        let mut hits = names.iter().enumerate().filter(|(_, n)| names::ext(n) == ext && keep(n)).map(|(i, _)| i);
+        let first_hit = hits.next()?;
+        hits.next().is_none().then_some(first_hit)
+    };
+    let bare = track_key(names::stem(named));
+    if let Some(i) = only(&|n| track_key(names::stem(n)) == bare) {
+        return Some(i);
+    }
+    let sheet = sheet_stem.to_lowercase();
+    if first { only(&|n| names::stem(n).to_lowercase() == sheet) } else { None }
+}
+
+/// A file stem lower-case, with the track number of a "(Track N)" tag at its end written
+/// without leading zeros, and "(Track 1)" taken out (a one-track disc's bin often has none).
+fn track_key(stem: &str) -> String {
+    let lower = stem.trim().to_lowercase();
+    let Some((rest, tag)) = lower.rsplit_once("(track ") else { return lower };
+    let Some(n) = tag.strip_suffix(')').and_then(|n| n.parse::<u32>().ok()) else { return lower };
+    let rest = rest.trim_end();
+    if n == 1 { rest.to_string() } else { format!("{rest} (track {n})") }
+}
+
+/// `dir` joined with a sheet's relative path, "../" and "./" taken out (so the file is known by
+/// the same path as when its own folder is walked).
+pub fn joined(dir: &Path, rel: &str) -> PathBuf {
+    let mut out = dir.to_path_buf();
+    for part in Path::new(rel).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// [`find_named`] in a folder on disk (a sheet outside the folder being grouped).
+fn find_in_folder(dir: &Path, n: &Named) -> Option<PathBuf> {
+    let rel = n.text.trim().replace('\\', "/");
+    if rel.is_empty() {
+        return None;
+    }
+    if rel.contains('/') {
+        let p = joined(dir, &rel);
+        return p.exists().then_some(p);
+    }
+    let listed: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let names: Vec<&str> = listed.iter().map(String::as_str).collect();
+    find_named(&rel, n.sheet_stem, n.first, &names).map(|i| dir.join(&listed[i]))
+}
+
+/// The files a playlist or cue / gdi sheet on disk names, each with the file found for it the
+/// way a scan finds it (None: not there). For launching and for the ROM files list.
+pub fn sheet_files(sheet: &Path) -> Vec<(String, Option<PathBuf>)> {
+    let ext = names::ext(&file_name(sheet));
+    if !["m3u", "cue", "gdi"].contains(&ext.as_str()) {
         return vec![];
     }
-    let mut out: Vec<(PathBuf, bool)> = vec![];
+    let dir = sheet.parent().unwrap_or(Path::new("/"));
+    let seen = std::cell::RefCell::new(vec![]);
+    sheet_refs(sheet, &ext, &|n: &Named| {
+        let found = find_in_folder(dir, n);
+        seen.borrow_mut().push((n.text.trim().to_string(), found.clone()));
+        found
+    });
+    seen.into_inner()
+}
+
+/// What follows `FILE` on a cue sheet's line (after a space or a tab, as emulators read it).
+pub fn cue_file_line(line: &str) -> Option<&str> {
+    let rest = line.get(4..).filter(|_| line[..4].eq_ignore_ascii_case("FILE"))?;
+    rest.starts_with(char::is_whitespace).then(|| rest.trim_start())
+}
+
+/// Files a playlist / cue sheet lists (see [`Refs`]).
+fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&Named) -> Option<PathBuf>) -> Refs {
+    let Ok(text) = crate::scan::util::read_text(path) else { return Refs::default() };
+    if text.len() > 256 * 1024 {
+        return Refs::default();
+    }
+    let text = text.trim_start_matches('\u{feff}');
+    let sheet_stem = names::stem(&file_name(path)).to_string();
+    let mut out = Refs::default();
+    let mut look = |text: &str, first: bool| -> Option<PathBuf> {
+        let found = resolve(&Named { text, sheet_stem: &sheet_stem, first });
+        if found.is_none() && !text.trim().is_empty() {
+            out.missing.push(text.trim().to_string());
+        }
+        found
+    };
+    let mut found: Vec<(PathBuf, bool)> = vec![];
     match ext {
         "m3u" => {
             for l in text.lines().map(|l| l.trim().trim_start_matches('\u{feff}')) {
                 if l.is_empty() || l.starts_with('#') {
                     continue;
                 }
-                if let Some(p) = resolve(l) {
-                    out.push((p, true));
-                } else {
-                    log::info!("emulation: {} lists a missing file {l}", path.display());
+                match look(l, false) {
+                    Some(p) => found.push((p, true)),
+                    None => log::info!("emulation: {} lists a missing file {l}", path.display()),
                 }
             }
         }
         "cue" => {
             let mut current: Option<usize> = None;
+            let mut files = 0;
             for l in text.lines().map(str::trim) {
                 let upper = l.to_ascii_uppercase();
-                if let Some(rest) = upper.strip_prefix("FILE ") {
-                    let raw = &l[l.len() - rest.len()..];
+                if let Some(raw) = cue_file_line(l) {
                     let name = if let Some(q) = raw.strip_prefix('"') {
                         q.split('"').next().unwrap_or("")
                     } else {
-                        raw.rsplit_once(' ').map(|(n, _)| n).unwrap_or(raw)
+                        raw.rsplit_once(char::is_whitespace).map(|(n, _)| n.trim_end()).unwrap_or(raw)
                     };
-                    current = resolve(name).map(|p| {
-                        out.push((p, false));
-                        out.len() - 1
+                    current = look(name, files == 0).map(|p| {
+                        found.push((p, false));
+                        found.len() - 1
                     });
+                    files += 1;
                 } else if upper.starts_with("TRACK ")
                     && upper.contains("MODE")
                     && let Some(i) = current
-                    && !out.iter().any(|(_, d)| *d)
+                    && !found.iter().any(|(_, d)| *d)
                 {
-                    out[i].1 = true;
+                    found[i].1 = true;
                 }
             }
         }
@@ -689,10 +849,11 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>)
             for l in text.lines().skip(1) {
                 let parts = shell_words(l);
                 if parts.len() >= 5
-                    && let Some(p) = resolve(&parts[4])
+                    && let Some(p) = look(&parts[4], false)
                 {
                     let data = parts[2] == "4";
-                    out.push((p, data && !out.iter().any(|(_, d)| *d)));
+                    let first_data = data && !found.iter().any(|(_, d)| *d);
+                    found.push((p, first_data));
                 }
             }
         }
@@ -700,14 +861,16 @@ fn sheet_refs(path: &Path, ext: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>)
     }
     // ccd / mds: their companions share the stem.
     if ext == "ccd" || ext == "mds" {
-        let stem = names::stem(&file_name(path)).to_string();
         let comps: &[&str] = if ext == "ccd" { &["img", "sub"] } else { &["mdf"] };
         for (i, c) in comps.iter().enumerate() {
-            if let Some(p) = resolve(&format!("{stem}.{c}")) {
-                out.push((p, i == 0));
+            if let Some(p) =
+                resolve(&Named { text: &format!("{sheet_stem}.{c}"), sheet_stem: &sheet_stem, first: false })
+            {
+                found.push((p, i == 0));
             }
         }
     }
+    out.found = found;
     out
 }
 
@@ -736,20 +899,39 @@ pub fn is_disc(c: &Candidate) -> bool {
     c.folder_game || DISC_EXTS.contains(&names::ext(&file_name(&c.rom)).as_str())
 }
 
-/// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" +
-/// "(Disc 2)" … with the same title and the same release (region, version …). Other tags may
-/// differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" + "(Arcade Mode) (Disc 2)") as long as
-/// the disc numbers do; else only discs with all the same tags.
+/// Multi-disc sets without an m3u become one game, led by its first disc: "(Disc 1)" (or the
+/// one file without a disc number) + "(Disc 2)" … with the same title and the same release
+/// (region, version …). Other tags may differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" +
+/// "(Arcade Mode) (Disc 2)") as long as the disc numbers do; else only discs with all the same
+/// tags. A version on only some discs ("(Disc 1) (Rev 1)" + "(Disc 2)") is one release too.
+/// The discs are in one folder, or each in a folder of its own next to the others. A sheet
+/// whose files are all missing joins the game with a disc of its title and release (in its
+/// folder, else the only one in the console's folder) instead of being a broken game of its own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
-    let mut loose: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let set_key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_set_key(&g.name_src));
+    let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
+    let mut untagged: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
-        if names::ext(&file_name(&g.rom)) != "m3u" && names::disc(&g.name_src).is_some() {
-            loose.entry((g.platform.id.to_string(), names::disc_release_key(&g.name_src))).or_default().push(i);
+        if !g.unresolved && names::ext(&file_name(&g.rom)) != "m3u" {
+            match names::disc(&g.name_src) {
+                Some(_) => loose.entry(set_key(g)).or_default().push(i),
+                None if !g.folder_game => untagged.entry(set_key(g)).or_default().push(i),
+                None => {}
+            }
+        }
+    }
+    // Disc 1 is often named without its number ("Game (USA).iso" + "Game (USA) (Disc 2).iso").
+    let disc_no = |g: &Candidate| names::disc(&g.name_src).unwrap_or(1);
+    for (k, idx) in loose.iter_mut() {
+        if let Some([first]) = untagged.get(k).map(Vec::as_slice)
+            && !idx.iter().any(|&i| disc_no(&games[i]) == 1)
+        {
+            idx.push(*first);
         }
     }
     let mut sets: Vec<Vec<usize>> = vec![];
     for idx in loose.into_values().filter(|v| v.len() > 1) {
-        let mut nums: Vec<u32> = idx.iter().map(|&i| names::disc(&games[i].name_src).unwrap_or(0)).collect();
+        let mut nums: Vec<u32> = idx.iter().map(|&i| disc_no(&games[i])).collect();
         nums.sort_unstable();
         nums.dedup();
         if nums.len() == idx.len() {
@@ -764,17 +946,173 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
     }
     let mut drop = vec![false; games.len()];
     for idx in sets {
-        let mut idx = idx;
-        idx.sort_by_key(|&i| names::disc(&games[i].name_src).unwrap_or(99));
-        let lead = idx[0];
-        for &i in &idx[1..] {
-            let (rom, files, size) = (games[i].rom.clone(), games[i].files.clone(), games[i].size);
-            let g = &mut games[lead];
-            g.files.push(rom);
-            g.files.extend(files);
-            g.size = g.size.zip(size).map(|(a, b)| a + b);
+        join_set(games, &mut drop, idx);
+    }
+    // Discs in folders named for the game and the disc ("FF7 (Disc 1)", "FF7 (Disc 2)") whose
+    // files are named differently are one set when their numbers differ and their releases don't.
+    let mut by_folder: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
+    for (i, g) in games.iter().enumerate() {
+        let dir = g.rom.parent().unwrap_or(Path::new("/"));
+        let title = names::disc_set_key(&file_name(dir));
+        if !drop[i]
+            && !g.unresolved
+            && set_dir(g) != dir
+            && !title.starts_with('|')
+            && names::ext(&file_name(&g.rom)) != "m3u"
+        {
+            by_folder.entry((g.platform.id, set_dir(g).to_path_buf(), title)).or_default().push(i);
+        }
+    }
+    for idx in by_folder.into_values().filter(|v| v.len() > 1) {
+        let numbers: Vec<HashSet<u32>> = idx.iter().map(|&i| disc_numbers(&games[i])).collect();
+        let releases: HashSet<String> = idx
+            .iter()
+            .flat_map(|&i| disc_names(&games[i]))
+            .filter_map(|n| names::disc_set_key(&n).split_once('|').map(|(_, r)| r.to_string()))
+            .filter(|r| !r.is_empty())
+            .collect();
+        let apart =
+            numbers.iter().map(HashSet::len).sum::<usize>() == numbers.iter().flatten().collect::<HashSet<_>>().len();
+        if apart && releases.len() <= 1 {
+            join_set(games, &mut drop, idx);
+        }
+    }
+    for i in 0..games.len() {
+        if !games[i].unresolved || drop[i] {
+            continue;
+        }
+        // A game with a disc of the sheet's title and release: in the same folder, else the one
+        // such game anywhere in the console's folder (a stray copy of a cue next to, in or
+        // beside the game's folder).
+        let release = names::disc_release_key(&games[i].name_src);
+        let joins = |j: usize| {
+            !drop[j]
+                && !games[j].unresolved
+                && !games[j].folder_game
+                && games[j].platform.id == games[i].platform.id
+                && disc_names(&games[j]).any(|n| names::disc_release_key(&n) == release)
+        };
+        let elsewhere: Vec<usize> =
+            (0..games.len()).filter(|&j| joins(j) && games[j].console_dir == games[i].console_dir).collect();
+        let to =
+            (0..games.len()).find(|&j| joins(j) && set_dir(&games[j]) == set_dir(&games[i])).or(match elsewhere[..] {
+                [j] => Some(j),
+                _ => None,
+            });
+        if let Some(j) = to {
+            join(games, j, i);
             drop[i] = true;
         }
+    }
+    let mut k = 0;
+    games.retain(|_| {
+        k += 1;
+        !drop[k - 1]
+    });
+}
+
+/// The games `idx` become one, led by its lowest disc.
+fn join_set(games: &mut [Candidate], drop: &mut [bool], mut idx: Vec<usize>) {
+    idx.sort_by_key(|&i| own_disc(&games[i]));
+    for &i in &idx[1..] {
+        join(games, idx[0], i);
+        drop[i] = true;
+    }
+}
+
+/// The disc number in a game's name, else in its file's or folder's (1 without one).
+fn own_disc(g: &Candidate) -> u32 {
+    names::disc(&g.name_src).or_else(|| names::disc_of(&g.rom)).unwrap_or(1)
+}
+
+/// The numbers of the discs game `g` is made of.
+fn disc_numbers(g: &Candidate) -> HashSet<u32> {
+    std::iter::once(own_disc(g)).chain(g.copies.iter().filter_map(|(_, p)| names::disc_of(p))).collect()
+}
+
+/// The names of the discs game `g` is made of: its own and those of the files that joined it.
+fn disc_names(g: &Candidate) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(g.name_src.clone()).chain(g.copies.iter().map(|(_, p)| names::stem(&file_name(p)).to_string()))
+}
+
+/// The folder a disc set is in: the disc's folder, or the one above it when the disc has a
+/// folder of its own.
+fn set_dir(g: &Candidate) -> &Path {
+    let dir = g.rom.parent().unwrap_or(Path::new("/"));
+    match dir.parent() {
+        Some(up) if g.nested && !g.folder_game && names::disc_folder(&file_name(dir)).is_some() => up,
+        _ => dir,
+    }
+}
+
+/// Game `i`'s files go to game `to`; the library entry an older scan made for `i` hands over.
+fn join(games: &mut [Candidate], to: usize, i: usize) {
+    let (root, rom, files, size, copies, missing) = {
+        let g = &games[i];
+        (g.root, g.rom.clone(), g.files.clone(), g.size, g.copies.clone(), g.missing.clone())
+    };
+    let g = &mut games[to];
+    for f in std::iter::once(rom.clone()).chain(files) {
+        if f != g.rom && !g.files.contains(&f) {
+            g.files.push(f);
+        }
+    }
+    g.missing.extend(missing);
+    g.size = g.size.zip(size).map(|(a, b)| a + b);
+    g.copies.push((root, rom));
+    g.copies.extend(copies);
+}
+
+/// A file a sheet names that isn't in the sheet's folder: the one file of that name (in any
+/// case) found as a game of its own elsewhere in the console's folder. It goes with the
+/// sheet's game, and [`drop_listed_files`] then folds its entry in.
+fn find_moved_files(games: &mut [Candidate]) {
+    let mut by_name: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+    for g in games.iter().filter(|g| !g.folder_game && g.files.is_empty()) {
+        by_name.entry((g.console_dir.clone(), file_name(&g.rom).to_lowercase())).or_default().push(g.rom.clone());
+    }
+    for g in games.iter_mut() {
+        for name in std::mem::take(&mut g.missing) {
+            let Some([found]) = by_name.get(&(g.console_dir.clone(), name.to_lowercase())).map(Vec::as_slice) else {
+                continue;
+            };
+            if *found == g.rom || g.files.contains(found) {
+                continue;
+            }
+            let info = file_info(found);
+            if g.unresolved {
+                g.unresolved = false;
+                g.probe_file.clone_from(&info);
+            }
+            g.files.push(found.clone());
+            g.size = g.size.zip(info.map(|f| f.size)).map(|(a, b)| a + b);
+        }
+    }
+}
+
+/// A file another game lists (a bin its cue in another folder names) is not a game of its own.
+fn drop_listed_files(games: &mut Vec<Candidate>) {
+    let owner: HashMap<&Path, usize> =
+        games.iter().enumerate().flat_map(|(i, g)| g.files.iter().map(move |f| (f.as_path(), i))).collect();
+    let moves: Vec<(usize, usize)> = games
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| !g.folder_game)
+        .filter_map(|(i, g)| owner.get(g.rom.as_path()).filter(|&&j| j != i).map(|&j| (j, i)))
+        .collect();
+    if moves.is_empty() {
+        return;
+    }
+    let mut drop = vec![false; games.len()];
+    for (to, i) in moves {
+        if drop[to] {
+            continue;
+        }
+        let (root, rom, copies) = (games[i].root, games[i].rom.clone(), games[i].copies.clone());
+        let g = &mut games[to];
+        g.copies.push((root, rom));
+        g.copies.extend(copies);
+        drop[i] = true;
     }
     let mut k = 0;
     games.retain(|_| {

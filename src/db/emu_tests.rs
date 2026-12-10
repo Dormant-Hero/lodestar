@@ -16,6 +16,7 @@ fn rom(id: &str, name: &str, platform: &str) -> ScannedGame {
         dat_name: Some("Some Game (USA)".into()),
         region: Some("USA".into()),
         category: None,
+        ..Default::default()
     });
     g
 }
@@ -104,6 +105,31 @@ fn folded_duplicate_keeps_its_collection_place() {
     assert_eq!(all.len(), 1);
     assert!(all[0].favorite);
     assert_eq!(user::load(&db)[0].games, vec![keep]);
+}
+
+/// A disc an older scan listed alone hands its data to its own game, even when another game's
+/// lone disc has the same file name and size (every full GameCube disc has the same size).
+#[test]
+fn a_merged_disc_hands_over_to_its_game_not_to_a_namesake() {
+    let mut db = Db::open_memory().unwrap();
+    let (a2, a1, b2) = (
+        rom("f1/A/disc2", "A", "nintendo_gc"),
+        rom("f1/A/game", "A", "nintendo_gc"),
+        rom("f1/B/disc2", "B", "nintendo_gc"),
+    );
+    db.merge_scan(&[a2, a1.clone(), b2.clone()], &[Source::Emulator]).unwrap();
+    let old = db.load_all().unwrap();
+    let id = |sid: &str| old.iter().find(|g| g.source_id == sid).unwrap().id;
+    db.add_playtime(id("f1/A/disc2"), 3600).unwrap();
+    db.set_favorite(id("f1/A/disc2"), true).unwrap();
+    let mut a = a1;
+    a.absorbs.push((Source::Emulator, "f1/A/disc2".into()));
+    db.merge_scan(&[a, b2], &[Source::Emulator]).unwrap();
+    let all = db.load_all().unwrap();
+    let got = |sid: &str| all.iter().find(|g| g.source_id == sid).map(|g| (g.id, g.playtime_secs, g.favorite)).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(got("f1/A/game"), (id("f1/A/game"), 3600, true));
+    assert_eq!(got("f1/B/disc2"), (id("f1/B/disc2"), 0, false));
 }
 
 /// A RetroAchievements game id set by hand (Edit → Installation) is a user edit: it shows as

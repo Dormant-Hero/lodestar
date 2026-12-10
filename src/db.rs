@@ -956,6 +956,22 @@ fn existing_row(
             existing = find()?;
         }
     }
+    // A game that takes over entries an older scan made (the discs of a set): the first of them
+    // becomes its row, so it keeps that entry's id.
+    if existing.is_none()
+        && ok.contains(&g.source)
+        && let Some((old_id, old_sid)) = g
+            .absorbs
+            .iter()
+            .filter(|(src, _)| *src == g.source)
+            .find_map(|(_, sid)| renames.vanished.values().flatten().find(|(_, old)| old == sid).cloned())
+    {
+        conn.prepare_cached("UPDATE games SET source_id = ?2 WHERE id = ?1")?.execute(params![old_id, g.source_id])?;
+        for cands in renames.vanished.values_mut() {
+            cands.retain(|(_, sid)| *sid != old_sid);
+        }
+        existing = find()?;
+    }
     Ok(existing)
 }
 
@@ -1068,12 +1084,9 @@ fn upsert_scanned(
 /// game now): the user's data moves to that game's row and the old row goes, so no
 /// "missing" ghost keeps the favourite, tags or collections.
 fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(Source, String)>) -> Result<()> {
-    let id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
-        Ok(conn
-            .query_row("SELECT id FROM games WHERE source = ?1 AND source_id = ?2", params![src.key(), sid], |r| {
-                r.get::<_, i64>(0)
-            })
-            .optional()?)
+    let mut id_of = conn.prepare_cached("SELECT id FROM games WHERE source = ?1 AND source_id = ?2")?;
+    let mut id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
+        Ok(id_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?)
     };
     for g in games.iter().filter(|g| !g.absorbs.is_empty()) {
         let Some(to) = id_of(g.source, &g.source_id)? else { continue };

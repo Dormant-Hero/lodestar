@@ -6,6 +6,8 @@
 //! junk on (`Pokemon Sword[0100ABF008968000][US][v0]`), GoodTools names carry a release number
 //! and short codes (`1636 - Pokemon Fire Red (U)(Squirrels)`).
 
+use std::path::Path;
+
 /// File extensions that come in two parts.
 const DOUBLE_EXTS: &[&str] = &[".nkit.iso", ".nkit.rvz", ".nkit.gcz", ".tar.gz"];
 
@@ -190,7 +192,30 @@ pub fn disc(name: &str) -> Option<u32> {
             }
         }
     }
-    None
+    disc_only(name)
+}
+
+/// A name that is only a disc: "disc2", "Disc 2", "CD1" (USB loaders keep a GameCube game's
+/// second disc as `disc2.iso` next to `game.iso`).
+pub fn disc_only(name: &str) -> Option<u32> {
+    let lower = name.trim().to_ascii_lowercase();
+    let rest = ["disc", "disk", "cd"].iter().find_map(|kw| lower.strip_prefix(kw))?.trim_start();
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+/// Disc number of a folder holding one disc: named like a disc ("Game (Disc 2)") or only the
+/// disc ("Disc 2", "CD2").
+pub fn disc_folder(name: &str) -> Option<u32> {
+    disc(name).or_else(|| disc_tag(name.trim()))
+}
+
+/// Disc number of a file: in its name, else in the name of the folder holding it.
+pub fn disc_of(path: &Path) -> Option<u32> {
+    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    name(Some(path)).and_then(|n| disc(stem(&n))).or_else(|| name(path.parent()).and_then(|n| disc_folder(&n)))
 }
 
 fn disc_tag(tag: &str) -> Option<u32> {
@@ -214,17 +239,22 @@ pub fn is_disc_tag(tag: &str) -> bool {
     disc_tag(tag).is_some()
 }
 
-/// What grouping discs compares: the title plus every tag except the disc tag.
-pub fn disc_group_key(name: &str) -> String {
-    let (title, tags) = split_tags(name);
-    let mut title = title;
-    // Unbracketed " CD2" / "_Disc2".
+/// [`split_tags`], with a disc number written after the title ("Game - Disc 1", "Game CD2")
+/// cut off the title.
+fn split_disc_tags(name: &str) -> (String, Vec<String>) {
+    let (mut title, tags) = split_tags(name);
     if disc(name).is_some() && !tags.iter().any(|t| is_disc_tag(t)) {
         let lower = title.to_ascii_lowercase();
         if let Some(i) = ["disc", "disk", "cd"].iter().filter_map(|k| lower.rfind(k)).max() {
             title.truncate(i);
         }
     }
+    (title, tags)
+}
+
+/// What grouping discs compares: the title plus every tag except the disc tag.
+pub fn disc_group_key(name: &str) -> String {
+    let (title, tags) = split_disc_tags(name);
     let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t)).map(String::as_str).collect();
     format!("{}|{}", key(&title), rest.join("|").to_lowercase())
 }
@@ -234,16 +264,24 @@ pub fn disc_group_key(name: &str) -> String {
 /// Turismo Mode) (Disc 1)" and "Gran Turismo 2 (Arcade Mode) (Disc 2)" share it; "(USA)" and
 /// "(Europe)" discs don't.
 pub fn disc_release_key(name: &str) -> String {
-    let (title, tags) = split_tags(name);
-    let mut title = title;
-    if disc(name).is_some() && !tags.iter().any(|t| is_disc_tag(t)) {
-        let lower = title.to_ascii_lowercase();
-        if let Some(i) = ["disc", "disk", "cd"].iter().filter_map(|k| lower.rfind(k)).max() {
-            title.truncate(i);
-        }
-    }
-    let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t) && release_tag(t)).map(String::as_str).collect();
+    release_key(name, release_tag)
+}
+
+/// [`disc_release_key`] without the version: a set whose "(Rev 1)" is on only some discs.
+pub fn disc_set_key(name: &str) -> String {
+    release_key(name, |t| release_tag(t) && !version_tag(t))
+}
+
+fn release_key(name: &str, keep: impl Fn(&str) -> bool) -> String {
+    let (title, tags) = split_disc_tags(name);
+    let rest: Vec<&str> = tags.iter().filter(|t| !is_disc_tag(t) && keep(t)).map(String::as_str).collect();
     format!("{}|{}", key(&title), rest.join("|").to_lowercase())
+}
+
+/// A version tag: "Rev 1", "v1.1".
+fn version_tag(tag: &str) -> bool {
+    let l = tag.trim().to_ascii_lowercase();
+    l.starts_with("rev") || (l.starts_with('v') && l[1..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// A tag that makes a different release: region, languages ("En,Fr,De"), version ("Rev 1",
@@ -258,7 +296,7 @@ fn release_tag(tag: &str) -> bool {
         (p.len() == 2 || p.len() == 5 && p.as_bytes()[2] == b'-')
             && p.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
     });
-    let version = l.starts_with("rev") || (l.starts_with('v') && l[1..].starts_with(|c: char| c.is_ascii_digit()));
+    let version = version_tag(tag);
     let status = ["beta", "proto", "demo", "sample", "kiosk", "debug", "promo", "unl", "pirate", "hack"]
         .iter()
         .any(|b| l.starts_with(b))
@@ -335,8 +373,7 @@ fn bare_title(name: &str) -> String {
     if !s.contains(' ') && s.contains('_') {
         s = s.replace('_', " ");
     }
-    let (title, tags) = split_tags(&s);
-    let mut title = title;
+    let (mut title, tags) = split_disc_tags(&s);
     // GoodTools release number "1636 - Name (U)" (only with a GoodTools region code, so
     // "1943 - The Battle of Midway" keeps its number).
     let goodtools = tags.iter().any(|t| SHORT_REGIONS.iter().any(|(c, _)| c == t && c.len() <= 3));
@@ -426,27 +463,85 @@ pub fn uninformative(name: &str) -> bool {
         || serial_shaped
 }
 
-/// The 16-hex Switch title id in a name (`[0100ABF008968000]`).
+/// The 16-hex Switch title id in a name (`[0100ABF008968000]`), or the name itself when it is
+/// only a title id (`0100ABF008968000`).
 pub fn switch_title_id(name: &str) -> Option<String> {
-    split_tags(name)
-        .1
-        .into_iter()
+    let (title, tags) = split_tags(name);
+    std::iter::once(title.trim().to_string())
+        .chain(tags)
         .find(|t| t.len() == 16 && t.chars().all(|c| c.is_ascii_hexdigit()))
         .map(|t| t.to_ascii_uppercase())
 }
 
-/// An update / DLC by its name: `(Update)`, `[UPD]`, `(Patch)` / `(DLC)`, `[DLC]`.
+/// An update / DLC by its name: `(Update)`, `[UPD]`, `(Patch)`, `[Update v1.2]` / `(DLC)`,
+/// `[DLC]`, `[DLC Challenger Pack 2]`. A game that has them in it is not one: `[DLC Included]`,
+/// `(Patch Applied)`, `(DLC Unlocked)`, `[Update Merged]`.
 pub fn addon_tag(name: &str) -> Option<super::Role> {
+    const IN_THE_GAME: &[&str] =
+        &["included", "include", "includes", "incl", "applied", "unlocked", "merged", "integrated", "installed"];
     for t in split_tags(name).1 {
         let l = t.to_ascii_lowercase();
-        if ["update", "upd", "patch"].contains(&l.as_str()) || l.starts_with("update ") {
+        let mut words = l.split(|c: char| !c.is_alphanumeric() && c != '-');
+        let word = words.next().unwrap_or("");
+        if words.any(|w| IN_THE_GAME.contains(&w)) {
+            continue;
+        }
+        if ["update", "upd", "patch"].contains(&word) {
             return Some(super::Role::Update);
         }
-        if ["dlc", "add-on", "addon"].contains(&l.as_str()) {
+        if ["dlc", "add-on", "addon"].contains(&word) {
             return Some(super::Role::Dlc);
         }
     }
     None
+}
+
+/// What a Switch title id is: the game itself (its last 13 bits clear: "…E000"), its update
+/// (the game's id + 0x800: "…E800") or DLC (the game's id + 0x1000 + the DLC's number: "…F045").
+pub fn switch_role(id: u64) -> Option<super::Role> {
+    match id & 0x1FFF {
+        0 => None,
+        0x800 => Some(super::Role::Update),
+        _ => Some(super::Role::Dlc),
+    }
+}
+
+/// The Switch game a title id belongs to (its own id for the game).
+pub fn switch_base(id: u64) -> u64 {
+    id & !0x1FFF
+}
+
+/// What a 3DS title id is, by its high half: 0004000E an update, 0004008C DLC.
+pub fn three_ds_role(id: u64) -> Option<super::Role> {
+    match (id >> 32) as u32 {
+        0x0004_000E => Some(super::Role::Update),
+        0x0004_008C => Some(super::Role::Dlc),
+        _ => None,
+    }
+}
+
+/// An update or DLC by its file name alone: its tags, a Switch / 3DS title id in it, or for a
+/// Switch file without one, an update's version ([`switch_update_version`]).
+pub fn addon_by_name(platform: &str, file_name: &str) -> Option<super::Role> {
+    let stem = stem(file_name);
+    if let Some(role) = addon_tag(stem) {
+        return Some(role);
+    }
+    let id = switch_title_id(stem).and_then(|t| u64::from_str_radix(&t, 16).ok());
+    match (platform, id) {
+        ("nintendo_switch", Some(id)) => switch_role(id),
+        ("nintendo_switch", None) => switch_update_version(stem).then_some(super::Role::Update),
+        ("nintendo_3ds", Some(id)) => three_ds_role(id),
+        _ => None,
+    }
+}
+
+/// A Switch file's version tag is an update's: "[v131072]". The game itself is "[v0]"; every
+/// update's version is a multiple of 65536.
+pub fn switch_update_version(name: &str) -> bool {
+    split_tags(name).1.iter().any(|t| {
+        t.strip_prefix(['v', 'V']).and_then(|v| v.parse::<u64>().ok()).is_some_and(|v| v > 0 && v % 0x10000 == 0)
+    })
 }
 
 #[cfg(test)]
@@ -475,6 +570,8 @@ mod tests {
             "The Legend of Zelda: Twilight Princess"
         );
         assert_eq!(t("Grand Theft Auto - San Andreas (USA) (v3.00)"), "Grand Theft Auto: San Andreas");
+        assert_eq!(t("Thousand Arms (USA) - Disc 1"), "Thousand Arms");
+        assert_eq!(t("Wing Commander IV CD2"), "Wing Commander IV");
         assert_eq!(t("Pokemon - Red Version (USA, Europe) (SGB Enhanced)"), "Pokémon Red Version");
         assert_eq!(
             t("Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced)"),
@@ -509,17 +606,64 @@ mod tests {
         assert_eq!(disc("Game (Disc 1 of 3) (USA)"), Some(1));
         assert_eq!(disc("Game CD2"), Some(2));
         assert_eq!(disc("Persona 2 - Eternal Punishment (USA)"), None);
+        assert_eq!(disc("disc2"), Some(2));
+        assert_eq!(disc("Discworld"), None);
+        assert_eq!(disc("CDs"), None);
+        for (folder, n) in [("CD1", Some(1)), ("Disc 2", Some(2)), ("disk3", Some(3)), ("Game (Disc 2)", Some(2))] {
+            assert_eq!(disc_folder(folder), n, "{folder}");
+        }
+        assert_eq!(disc_folder("Discworld (USA)"), None);
+        assert_eq!(disc_folder("CDs"), None);
         assert_eq!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (USA) (Disc 3)"));
         assert_ne!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (Europe) (Disc 2)"));
         assert_eq!(switch_title_id("Pokemon Sword[0100abf008968000][US][v0]").as_deref(), Some("0100ABF008968000"));
+        assert_eq!(switch_title_id("0100535012975001").as_deref(), Some("0100535012975001"));
+        assert_eq!(switch_title_id("0100535012974800 (1)").as_deref(), Some("0100535012974800"));
+        assert_eq!(switch_title_id("Hades 0100535012974000"), None);
         assert_eq!(
             addon_tag("Legend of Zelda, The - Breath of the Wild (USA) (Update)"),
             Some(super::super::Role::Update)
         );
         assert_eq!(addon_tag("X (USA) (DLC)"), Some(super::super::Role::Dlc));
+        assert_eq!(addon_tag("Smash [DLC Challenger Pack 2] [01006A800016F003]"), Some(super::super::Role::Dlc));
+        assert_eq!(addon_tag("Game [Update v1.0.2]"), Some(super::super::Role::Update));
+        assert_eq!(addon_tag("Update Hero (USA)"), None);
+        for game in [
+            "Pokemon Sword [DLC Included]",
+            "Tales of Destiny II (Japan) (En) (Patch Applied)",
+            "Game (DLC Unlocked)",
+            "Game [Update Merged] [v131072]",
+            "Game (USA) (Update + DLC included)",
+        ] {
+            assert_eq!(addon_tag(game), None, "{game}");
+        }
         assert!(status_penalty("Game (USA) (Beta)") >= 20);
         assert_eq!(status_penalty("Game (USA)"), 0);
         assert!(region_rank("A (USA)") < region_rank("A (Japan)"));
+    }
+
+    #[test]
+    fn switch_updates_by_their_version_without_a_title_id() {
+        use super::super::Role;
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight [v131072].nsp"), Some(Role::Update));
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight [v0].nsp"), None);
+        assert_eq!(addon_by_name("nintendo_switch", "Hollow Knight (v1).nsp"), None);
+        assert_eq!(addon_by_name("nintendo_switch", "Game [0100ABF008968000][v131072].xci"), None, "the game with it");
+        assert_eq!(addon_by_name("nintendo_gba", "Game [v131072].gba"), None);
+    }
+
+    #[test]
+    fn switch_title_ids_by_their_last_13_bits() {
+        use super::super::Role;
+        assert_eq!(switch_role(0x0100_6A80_0016_E000), None);
+        assert_eq!(switch_role(0x0100_6A80_0016_E800), Some(Role::Update));
+        // DLC: the game's id + 0x1000 + n, so "…F000" and "…3000" are DLC, not games.
+        for dlc in [0x0100_6A80_0016_F000, 0x0100_6A80_0016_F045, 0x0100_57D0_0649_3000] {
+            assert_eq!(switch_role(dlc), Some(Role::Dlc), "{dlc:016X}");
+        }
+        assert_eq!(switch_base(0x0100_6A80_0016_F045), 0x0100_6A80_0016_E000);
+        assert_eq!(switch_base(0x0100_6A80_0016_E800), 0x0100_6A80_0016_E000);
+        assert_eq!(switch_base(0x0100_57D0_0649_3000), 0x0100_57D0_0649_2000);
     }
 
     #[test]
