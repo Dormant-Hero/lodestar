@@ -59,6 +59,8 @@ pub enum Mark {
     /// Nintendo + / −.
     Plus,
     Minus,
+    /// The return key's arrow (↵): Enter where its name has no room.
+    Return,
 }
 
 /// One button in one style.
@@ -219,12 +221,21 @@ pub fn fake_pad_style(var: &str) -> Option<ButtonStyle> {
 pub struct Prompts {
     pub style: ButtonStyle,
     pub swap_ab: bool,
+    /// Drawn in slots made for a pad's buttons (a theme's own prompt, see `in_pad_slots`).
+    pub pad_slots: bool,
 }
 
 impl Prompts {
     /// Keyboard prompts never swap: Enter confirms whatever the pad's buttons do.
     pub fn new(style: ButtonStyle, swap_ab: bool) -> Prompts {
-        Prompts { style, swap_ab: swap_ab && !style.is_keyboard() }
+        Prompts { style, swap_ab: swap_ab && !style.is_keyboard(), pad_slots: false }
+    }
+
+    /// For slots a theme sized for a pad's buttons: a key whose pad button is round becomes a
+    /// round keycap as wide as that button, with Enter as its arrow (the word is twice as wide).
+    /// The shoulder buttons' pills and every pad style stay as they are.
+    pub fn in_pad_slots(self) -> Prompts {
+        Prompts { pad_slots: true, ..self }
     }
 
     /// The physical button that does what `b` does by default (A = confirm, B = back).
@@ -237,7 +248,13 @@ impl Prompts {
     }
 
     pub fn face(self, b: Button) -> Face {
-        self.style.face(self.position(b))
+        let b = self.position(b);
+        let face = self.style.face(b);
+        if self.pad_slots && self.style.is_keyboard() && ButtonStyle::Xbox.face(b).round {
+            let mark = if b == Button::A { Mark::Return } else { face.mark };
+            return Face { mark, round: true, ..face };
+        }
+        face
     }
 
     /// The button's name for running text ("Press {} to scan again").
@@ -375,5 +392,24 @@ mod tests {
         let kb = Prompts::new(ButtonStyle::Keyboard, true);
         assert!(!kb.swap_ab);
         assert_eq!((kb.name(Button::A), kb.name(Button::B)), ("Enter", "Esc"));
+    }
+
+    #[test]
+    fn keys_in_a_pad_buttons_slot_are_round_and_enter_is_its_arrow() {
+        use Button::*;
+        let slot = Prompts::new(ButtonStyle::Keyboard, false).in_pad_slots();
+        for b in [A, B, X, Y, Start, Select, LB, RB, LT, RT] {
+            assert_eq!(slot.face(b).round, ButtonStyle::Xbox.face(b).round, "{b:?} as wide as the pad's");
+        }
+        assert_eq!(slot.face(A).mark, Mark::Return);
+        assert_eq!(slot.name(A), "Enter", "running text still names it");
+        assert_eq!(slot.face(B).mark, Mark::Text("Esc"));
+        assert_eq!(slot.face(LB).mark, Mark::Text("Q"));
+        // The pads' faces don't change in a slot.
+        for s in [ButtonStyle::Xbox, ButtonStyle::PlayStation, ButtonStyle::Nintendo] {
+            for b in [A, B, X, Y, Start, Select, LB, RB, LT, RT] {
+                assert_eq!(Prompts::new(s, true).in_pad_slots().face(b), Prompts::new(s, true).face(b));
+            }
+        }
     }
 }

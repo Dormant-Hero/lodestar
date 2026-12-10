@@ -158,6 +158,15 @@ pub fn button_glyph(
                 painter.line_segment([base + d * h * 0.25, base + d * h * 0.43], stroke(0.085));
             }
         }
+        Mark::Return => {
+            // ↵: down from the top right, left along the bottom, an arrowhead at the left end.
+            disc();
+            let (right, bottom, left, head) = (c.x + h * 0.17, c.y + h * 0.1, c.x - h * 0.19, h * 0.11);
+            painter.line_segment([pos2(right, c.y - h * 0.2), pos2(right, bottom)], stroke(0.08));
+            painter.line_segment([pos2(right, bottom), pos2(left, bottom)], stroke(0.08));
+            painter.line_segment([pos2(left, bottom), pos2(left + head, bottom - head)], stroke(0.08));
+            painter.line_segment([pos2(left, bottom), pos2(left + head, bottom + head)], stroke(0.08));
+        }
         Mark::Plus | Mark::Minus => {
             disc();
             let (w, t) = (h * 0.44, (h * 0.1).max(1.0));
