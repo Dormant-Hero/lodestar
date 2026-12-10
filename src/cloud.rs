@@ -678,16 +678,24 @@ impl Entry {
 
 impl Game {
     /// The name shown as where the game comes from: the cloud service for cloud games
-    /// ("GeForce NOW"), else the source's name.
+    /// ("GeForce NOW"), an add-on game's add-on label ("DLsite"), else the source's name.
     pub fn source_name(&self) -> &'static str {
+        if self.source == Source::Addon
+            && let Some(l) = crate::addons::source_label(self)
+        {
+            return l;
+        }
         match Entry::of(self) {
             Some(e) => e.service.name(),
             None => self.source.display(),
         }
     }
 
-    /// A stable grouping key for `source_name` ("cloud-gfn" / the source key).
+    /// A stable grouping key for `source_name` ("cloud-gfn", "addon:<id>" / the source key).
     pub fn source_group_key(&self) -> &'static str {
+        if self.source == Source::Addon {
+            return crate::addons::source_group_key(self);
+        }
         match Entry::of(self) {
             Some(e) => e.service.group_key(),
             None => self.source.key(),

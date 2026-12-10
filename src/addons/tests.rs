@@ -212,6 +212,7 @@ fn newer_contract_loads_with_an_error_and_never_runs() {
     assert!(err.to_string().contains("newer Lodestar"), "{err}");
     assert!(!marker.exists());
     assert!(m.enabled_with("library", &enabled(&["future"])).is_empty());
+    assert!(registry::registered("future").unwrap().broken);
 }
 
 #[test]
@@ -256,6 +257,7 @@ fn icons_are_checked_but_never_break_the_addon() {
             None => {
                 assert_eq!(info.icon_path.as_deref(), Some(dir.join(icon).canonicalize().unwrap().as_path()), "{icon}");
                 assert_eq!(info.icon_note, None, "{icon}");
+                assert_eq!(registry::registered("ic").unwrap().icon_path, info.icon_path);
             }
             Some(w) => {
                 assert!(info.icon_path.is_none(), "{icon}");
@@ -292,6 +294,12 @@ fn enabled_with_goes_by_capability() {
     assert_eq!(ids(m.enabled_with("library", &enabled(&["meta1"]))), Vec::<String>::new());
     assert_eq!(ids(m.enabled_of_kind(AddonKind::Metadata, &cfg)), ["both", "meta1"]);
     assert!(m.enabled_of_kind(AddonKind::Generic, &cfg).is_empty());
+    // One add-on can both list games and describe them.
+    let r = registry::registered("both").unwrap();
+    assert_eq!(r.capabilities, ["library", "metadata", "install"]);
+    assert!(r.offers_install && !r.broken);
+    assert!(!registry::registered("lib1").unwrap().capabilities.is_empty());
+    assert_eq!(registry::registered("nope"), None);
 }
 
 #[test]
@@ -310,6 +318,101 @@ fn contract_is_passed_to_the_addon() {
     let spec = m.direct_launch(m.get("c2").unwrap(), "g", &enabled(&["c2"])).unwrap();
     let LaunchSpec::Command { env, .. } = spec else { panic!() };
     assert!(env.contains(&("LODESTAR_CONTRACT".into(), "2".into())));
+}
+
+// ----- registry: labels, icons and group keys of add-on games -----
+
+fn addon_game(source_id: &str, label: Option<&str>) -> crate::model::Game {
+    crate::model::Game {
+        source: Source::Addon,
+        source_id: source_id.into(),
+        source_label: label.map(str::to_string),
+        ..crate::model::Game::blank("G")
+    }
+}
+
+#[test]
+fn addon_games_carry_their_addons_label_and_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("data/addons");
+    let dir = make_addon(&root, "reg-store", "library", 5, "echo {}");
+    std::fs::write(
+        dir.join("addon.toml"),
+        "contract = 2\nid = \"reg-store\"\nname = \"Store for Lodestar\"\nexec = \"main.sh\"\ncapabilities = [\"library\"]\n\
+         [library]\nlabel = \"Reg Store\"\n",
+    )
+    .unwrap();
+    let mut m = manager(tmp.path());
+    assert_eq!(registry::registered("reg-store").unwrap().label, "Reg Store");
+
+    // A row scanned by this version carries the label; it wins over the registry's.
+    let g = addon_game("reg-store:1", Some("Reg Store"));
+    assert_eq!(g.source_name(), "Reg Store");
+    assert_eq!(g.source_group_key(), "addon:reg-store");
+    assert_eq!(source_label(&g), Some("Reg Store"));
+    assert_eq!(registry::group_label("addon:reg-store"), Some("Reg Store"));
+    assert!(
+        registry::is_group_key("addon:reg-store")
+            && !registry::is_group_key("addon:Bad")
+            && !registry::is_group_key("steam")
+    );
+    // A row from before labels were stored: the installed add-on's label.
+    let old = addon_game("reg-store:2", None);
+    assert_eq!(old.source_name(), "Reg Store");
+    // Another add-on's game is its own group, labelled by its own row.
+    let other = addon_game("other-store:9", Some("Other"));
+    assert_eq!(other.source_name(), "Other");
+    assert_eq!(other.source_group_key(), "addon:other-store");
+    assert_eq!(registry::group_label("addon:other-store"), Some("Other"), "learnt from the game's row");
+    assert_eq!(registry::group_label("addon:never-seen"), Some("never-seen"));
+    assert_eq!(registry::group_label("steam"), None);
+    // Not an add-on game: nothing changes.
+    let steam = crate::model::Game { source: Source::Steam, source_id: "10".into(), ..crate::model::Game::blank("S") };
+    assert_eq!(source_label(&steam), None);
+    assert_eq!(steam.source_name(), "Steam");
+    assert_eq!(steam.source_group_key(), "steam");
+    assert_eq!(source_icon_path(&steam), None);
+    // An add-on game whose id can't be read falls back to the plain source.
+    let odd = addon_game("noid", None);
+    assert_eq!(odd.source_name(), "Add-on");
+    assert_eq!(odd.source_group_key(), "addon");
+    // Interned texts are shared.
+    assert!(std::ptr::eq(registry::intern("Reg Store"), registry::intern("Reg Store")));
+
+    // Removed add-on: its games keep their stored label; the group key stays stable.
+    m.remove("reg-store").unwrap();
+    assert_eq!(registry::registered("reg-store"), None);
+    assert_eq!(g.source_name(), "Reg Store");
+    assert_eq!(registry::group_label("addon:reg-store"), Some("Reg Store"), "remembered from the rows");
+    assert_eq!(old.source_name(), "Reg Store", "remembered from the other row");
+}
+
+#[test]
+fn scanner_sets_the_source_label() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = manager(tmp.path());
+    m.install_from(&fixtures().join("fixture-library")).unwrap();
+    let games = crate::scan::addons::scan(&scan_ctx(tmp.path(), enabled(&["fixture-library"]))).unwrap();
+    assert!(
+        games.iter().all(|g| g.source_label.as_deref() == Some("Fixture Library")),
+        "a contract 1 add-on's label is its name"
+    );
+    let dir = make_addon(
+        &tmp.path().join("src"),
+        "labelled",
+        "library",
+        5,
+        "echo '{\"games\":[{\"id\":\"1\",\"name\":\"One\"}]}'",
+    );
+    std::fs::write(
+        dir.join("addon.toml"),
+        "contract = 2\nid = \"labelled\"\nexec = \"main.sh\"\ncapabilities = [\"library\"]\n[library]\nlabel = \"My Shop\"\n",
+    )
+    .unwrap();
+    m.install_from(&dir).unwrap();
+    let games = crate::scan::addons::scan(&scan_ctx(tmp.path(), enabled(&["labelled"]))).unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].source_label.as_deref(), Some("My Shop"));
 }
 
 // ----- install / remove -----

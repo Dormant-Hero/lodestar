@@ -22,6 +22,9 @@
 //!   install_from(&Path /* folder or .zip */) -> Result<String /*id*/>  (validates, copies, never runs it)
 //!   remove(id), call(id, command, serde_json::Value request, &AddonsConfig) -> Result<serde_json::Value>
 //!   addons_dir()
+//!   registry (registry.rs, no manager needed): source_label(&Game), source_icon_path(&Game),
+//!   source_group_key(&Game), registered(id) — label, icon and capabilities of every installed add-on,
+//!   refreshed by `AddonManager::refresh`.
 //!
 //! CONTRACT VERSIONS (manifest.rs `CONTRACT_MIN..=CONTRACT_MAX`): a manifest without `contract` is
 //! contract 1 and runs exactly as before 0.19 (`kind` decides what it is asked; Install / Uninstall
@@ -46,7 +49,10 @@
 pub mod install;
 pub mod manifest;
 pub mod metadata;
+pub mod registry;
 pub mod run;
+
+pub use registry::{source_group_key, source_icon_path, source_label};
 
 #[cfg(test)]
 mod tests;
@@ -281,6 +287,7 @@ impl AddonManager {
         out.sort_by(|a, b| {
             a.manifest.name.to_lowercase().cmp(&b.manifest.name.to_lowercase()).then(a.manifest.id.cmp(&b.manifest.id))
         });
+        registry::publish(&self.dir, &out);
         self.addons = out;
     }
 

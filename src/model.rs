@@ -986,6 +986,10 @@ pub struct ScannedGame {
     /// Every launcher that has the game installed, when more than one has (see [`Install`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installs: Vec<Install>,
+    /// Add-on games: the add-on's own source label ("DLsite"), kept on the row so the label
+    /// outlives the add-on (`addons::source_label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
 }
 
 /// A shortcut a scan leaves out because it starts another library's game (a `.desktop` file that
@@ -1020,6 +1024,7 @@ impl ScannedGame {
             emu: None,
             absorbs: vec![],
             installs: vec![],
+            source_label: None,
         }
     }
 }
@@ -1075,6 +1080,9 @@ pub struct Game {
     /// The game vanished from a library that scanned fine (None = it is there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<Missing>,
+    /// Add-on games: the add-on's source label as scanned (see `ScannedGame::source_label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
 }
 
 /// A game no longer in the library it came from (e.g. a non-Steam shortcut deleted in Steam).
@@ -1121,6 +1129,7 @@ impl Game {
             emu: None,
             installs: vec![],
             missing: None,
+            source_label: None,
         }
     }
 

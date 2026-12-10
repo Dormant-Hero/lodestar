@@ -86,6 +86,7 @@ pub fn map_reply(mgr: &AddonManager, info: &AddonInfo, reply: &Value, ctx: &Scan
         sg.last_played = i64_field(g, "last_played").filter(|t| *t > 0);
         sg.size_bytes = u64_field(g, "size_bytes");
         sg.platform = str_field(g, "platform", 40).map(|p| p.to_lowercase());
+        sg.source_label = Some(info.manifest.label().to_string());
         out.push(sg);
     }
     out

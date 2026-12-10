@@ -23,6 +23,7 @@ impl SrcKey {
         Source::from_key(k)
             .map(|s| SrcKey(s.key()))
             .or_else(|| crate::cloud::Service::ALL.into_iter().map(|s| s.group_key()).find(|g| *g == k).map(SrcKey))
+            .or_else(|| crate::addons::registry::is_group_key(k).then(|| SrcKey(crate::addons::registry::intern(k))))
     }
 
     /// The library source this is ("cloud-gfn": none).
@@ -30,13 +31,13 @@ impl SrcKey {
         Source::from_key(self.0)
     }
 
-    /// "Steam", "GeForce NOW".
+    /// "Steam", "GeForce NOW", an add-on's label.
     pub fn label(self) -> &'static str {
         match self.as_source() {
             Some(s) => s.display(),
-            None => {
+            None => crate::addons::registry::group_label(self.0).unwrap_or_else(|| {
                 crate::cloud::Service::ALL.into_iter().find(|s| s.group_key() == self.0).map_or(self.0, |s| s.name())
-            }
+            }),
         }
     }
 
