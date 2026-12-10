@@ -206,6 +206,13 @@ impl Harness {
     /// Draw the part once per game in one frame, as tiles of `tile` size side by side (the
     /// item being each game's id).
     pub fn draw_items(&mut self, tile: Vec2, games: &[Game]) -> egui::FullOutput {
+        let at = |i: usize| pos2((i % 10) as f32 * tile.x, (i / 10 % 10) as f32 * tile.y);
+        let rects: Vec<Rect> = (0..games.len()).map(|i| Rect::from_min_size(at(i), tile)).collect();
+        self.draw_tiles(&rects, games)
+    }
+
+    /// Draw the part once in each of `rects` in one frame, for each game in turn.
+    pub fn draw_tiles(&mut self, rects: &[Rect], games: &[Game]) -> egui::FullOutput {
         let part = self.part;
         let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).unwrap();
         let input = egui::RawInput {
@@ -219,7 +226,7 @@ impl Harness {
         self.fonts.ensure(&self.ctx, &[&self.theme]);
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut out = self.ctx.run_ui(input, |ui| {
-            for (i, g) in games.iter().enumerate() {
+            for (rect, g) in rects.iter().zip(games.iter().cycle()) {
                 let scene = Scene {
                     kind: ViewKind::Games,
                     game: Some(g),
@@ -233,8 +240,7 @@ impl Harness {
                     interactive: false,
                     extra: SceneExtra { desk: Some(DeskScene { part, item: Some(g.id as u64) }), ..Default::default() },
                 };
-                let at = pos2((i % 10) as f32 * tile.x, (i / 10 % 10) as f32 * tile.y);
-                r.draw(ui, Rect::from_min_size(at, tile), theme, &prepared, fonts, images, &scene);
+                r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
             }
         });
         out.textures_delta.clear();

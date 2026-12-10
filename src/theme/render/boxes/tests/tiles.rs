@@ -31,6 +31,49 @@ fn every_tile_of_a_size_shares_one_arrangement() {
     assert_eq!(layouts_in(|| drop(h.draw_items(vec2(120.0, 160.0), &all))), 0);
 }
 
+/// A grid's tiles as a desktop window places them: `cover` wide covers in a window `width` by
+/// `height` points beside a `side` panel, scrolled down `scroll` points.
+fn grid_rects(width: f32, side: f32, height: f32, cover: f32, scroll: f32) -> Vec<Rect> {
+    let gap = (cover * 0.1).clamp(10.0, 22.0);
+    let cols = ((width - gap) / (cover + gap)).floor().max(1.0);
+    let item_w = (width - gap * (cols + 1.0)) / cols;
+    let tile = vec2(item_w, (item_w * 1.5).round() + 24.0);
+    let origin = vec2(side, 96.0 - scroll);
+    let rows = (height / (tile.y + gap)).ceil() + 1.0;
+    let mut out = vec![];
+    for row in 0..rows as usize {
+        for col in 0..cols as usize {
+            let at = pos2(gap + col as f32 * (item_w + gap), gap + row as f32 * (tile.y + gap));
+            out.push(Rect::from_min_size(at, tile).translate(origin));
+        }
+    }
+    out
+}
+
+#[test]
+fn equal_tiles_at_fractional_places_share_one_arrangement() {
+    let all = games(40);
+    for (width, side, height, cover, scroll) in
+        [(1640.0, 280.0, 1080.0, 150.0, 137.3), (1816.7, 333.3, 2160.0, 109.0, 137.3), (3840.0, 0.0, 2160.0, 90.0, 0.0)]
+    {
+        let rects = grid_rects(width, side, height, cover, scroll);
+        let sizes: std::collections::HashSet<_> =
+            rects.iter().map(|r| (r.width().to_bits(), r.height().to_bits())).collect();
+        let mut h = Harness::new(TILE);
+        h.part = DeskPart::Tile;
+        h.settle_fonts();
+        let n = layouts_in(|| drop(h.draw_tiles(&rects, &all)));
+        assert_eq!(
+            n,
+            1,
+            "{} tiles of {} sizes between their corners, in a window {width} wide",
+            rects.len(),
+            sizes.len()
+        );
+        assert_eq!(layouts_in(|| drop(h.draw_tiles(&rects, &all))), 0);
+    }
+}
+
 #[test]
 fn two_tiles_with_different_data_are_drawn_in_the_same_boxes() {
     let mut h = Harness::new(TILE);

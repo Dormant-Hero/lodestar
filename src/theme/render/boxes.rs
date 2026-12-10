@@ -86,6 +86,12 @@ fn stand_in_room(b: &Binder, common: &Common, fallback_text: Option<&str>) -> Op
     placeholder.into_iter().chain(text).reduce(f32::min)
 }
 
+/// `v` to the nearest 1/64 point (exact: every such number below 2^17 fits in an f32, and
+/// every f32 above it is one already).
+fn to_64ths(v: f32) -> f32 {
+    ((f64::from(v) * 64.0).round() / 64.0) as f32
+}
+
 /// The state key of a part's root. Hashed from the part with the top bit set (`child_key`), so
 /// no key under it meets a controller view's element index or another part's key.
 fn part_key(part: DeskPart) -> usize {
@@ -100,7 +106,9 @@ impl Renderer {
         let part = desk.part;
         #[cfg(test)]
         tests::drawn_with(self.opts);
-        let size = rect.size();
+        // Not `rect.size()` as it is: a rect keeps two corners, and the side between them comes
+        // out a rounding step apart for equal tiles at different places.
+        let size = vec2(to_64ths(rect.width()), to_64ths(rect.height()));
         let key = self.arrangement_key(f, view, part, size);
         let mut pieces = match self.arranged.iter().position(|(k, ..)| *k == key) {
             Some(i) => self.arranged.remove(i).2,
