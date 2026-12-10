@@ -2097,6 +2097,14 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
             write_file(&dir.join(format!("{file}.cue")), cue_text(&[&format!("{file}.bin")]));
         }
     }
+    // Only disc 1 has its revision; a stray copy of disc 2's cue, without the revision, at the top.
+    for (stem, serial) in
+        [("Dino Crisis 2 (Europe) (Disc 1) (Rev 1)", "SLES_999.01"), ("Dino Crisis 2 (Europe) (Disc 2)", "SLES_999.02")]
+    {
+        write_file(&psx.join(format!("DC2/{stem}.bin")), ps1_disc(serial, stem));
+        write_file(&psx.join(format!("DC2/{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
+    }
+    write_file(&psx.join("Dino Crisis 2 (Europe) (Disc 2).cue"), cue_text(&["Dino Crisis 2 (Europe) (Disc 2).bin"]));
     // Dreamcast GDI dumps: every disc's sheet is "disc.gdi", in a folder named for the disc.
     for d in 1..=2 {
         let dir = tmp.path().join(format!("roms/dreamcast/Shenmue (USA)/Shenmue (USA) (Disc {d})"));
@@ -2134,6 +2142,10 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
     let absorbed: Vec<&str> = ff[0].absorbs.iter().map(|(_, s)| s.as_str()).collect();
     assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2)/Final Fantasy VII (USA) (Disc 2).cue"));
     assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2).cue"), "{absorbed:?}");
+    let dc: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Dino Crisis 2")).collect();
+    assert_eq!(dc.len(), 1, "{names:?}");
+    assert!(dc[0].source_id.ends_with("(Disc 1) (Rev 1).cue"), "{}", dc[0].source_id);
+    assert!(dc[0].emu.as_ref().unwrap().files.contains(&psx.join("Dino Crisis 2 (Europe) (Disc 2).cue")));
     let tales: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Tales of Symphonia")).collect();
     assert_eq!(tales.len(), 1, "{names:?}");
     assert_eq!(tales[0].emu.as_ref().unwrap().files.len(), 1);

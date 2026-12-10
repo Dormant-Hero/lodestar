@@ -904,10 +904,10 @@ pub fn is_disc(c: &Candidate) -> bool {
 /// (region, version …). Other tags may differ ("Gran Turismo 2 (Gran Turismo Mode) (Disc 1)" +
 /// "(Arcade Mode) (Disc 2)") as long as the disc numbers do; else only discs with all the same
 /// tags. A version on only some discs ("(Disc 1) (Rev 1)" + "(Disc 2)") is one release too. The discs are in one folder, or each in a folder of its own next to the others. A
-/// sheet whose files are all missing joins the game of its title and release (in its folder,
-/// else the only one in the console's folder) instead of being a broken game of its own.
+/// sheet whose files are all missing joins the game with a disc of its title and release (in
+/// its folder, else the only one in the console's folder) instead of being a broken game of its
+/// own.
 fn merge_disc_sets(games: &mut Vec<Candidate>) {
-    let key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_release_key(&g.name_src));
     let set_key = |g: &Candidate| (g.platform.id, set_dir(g).to_path_buf(), names::disc_set_key(&g.name_src));
     let mut loose: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
     let mut untagged: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
@@ -956,21 +956,24 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         if !games[i].unresolved || drop[i] {
             continue;
         }
-        let joins = |j: usize| !drop[j] && !games[j].unresolved && !games[j].folder_game;
-        // Its game in the same folder, else the one game of its title and release anywhere in
-        // the console's folder (a stray copy of a cue next to, in or beside the game's folder).
-        let elsewhere: Vec<usize> = (0..games.len())
-            .filter(|&j| {
-                joins(j)
-                    && games[j].platform.id == games[i].platform.id
-                    && games[j].console_dir == games[i].console_dir
-                    && names::disc_release_key(&games[j].name_src) == names::disc_release_key(&games[i].name_src)
-            })
-            .collect();
-        let to = (0..games.len()).find(|&j| joins(j) && key(&games[j]) == key(&games[i])).or(match elsewhere[..] {
-            [j] => Some(j),
-            _ => None,
-        });
+        // A game with a disc of the sheet's title and release: in the same folder, else the one
+        // such game anywhere in the console's folder (a stray copy of a cue next to, in or
+        // beside the game's folder).
+        let release = names::disc_release_key(&games[i].name_src);
+        let joins = |j: usize| {
+            !drop[j]
+                && !games[j].unresolved
+                && !games[j].folder_game
+                && games[j].platform.id == games[i].platform.id
+                && disc_names(&games[j]).any(|n| names::disc_release_key(&n) == release)
+        };
+        let elsewhere: Vec<usize> =
+            (0..games.len()).filter(|&j| joins(j) && games[j].console_dir == games[i].console_dir).collect();
+        let to =
+            (0..games.len()).find(|&j| joins(j) && set_dir(&games[j]) == set_dir(&games[i])).or(match elsewhere[..] {
+                [j] => Some(j),
+                _ => None,
+            });
         if let Some(j) = to {
             join(games, j, i);
             drop[i] = true;
@@ -981,6 +984,11 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         k += 1;
         !drop[k - 1]
     });
+}
+
+/// The names of the discs game `g` is made of: its own and those of the files that joined it.
+fn disc_names(g: &Candidate) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(g.name_src.clone()).chain(g.copies.iter().map(|(_, p)| names::stem(&file_name(p)).to_string()))
 }
 
 /// The folder a disc set is in: the disc's folder, or the one above it when the disc has a
