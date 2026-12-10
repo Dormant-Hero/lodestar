@@ -210,9 +210,10 @@ counts as a failure. Replies are limited to 8 MB.
   claimed. The other library's entry leaves the library and what the user gave it (favourite,
   playtime, tags, collections) moves to your game once. While that library has the game
   installed, your game starts through it unless your entry has its own `launch`; its install
-  folder and any art your entry lacks are used too, and the larger of the two playtimes counts.
-  If two games claim the same one, the first keeps it. When your add-on is switched off or stops
-  claiming the game, the other library's entry comes back with the next scan.
+  folder and any art your entry lacks are used too. If two games claim the same one, the first
+  keeps it. While that library can't be read, your game stays as it was. When your add-on is
+  switched off or stops claiming the game, the other library's entry comes back with the next
+  scan, next to your game, which keeps what the user gave it.
 
 The other library commands:
 

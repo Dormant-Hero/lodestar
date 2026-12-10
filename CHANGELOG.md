@@ -36,7 +36,7 @@
 - **An add-on can now claim a game another library already lists**, such as a game of its store that you
   installed through Lutris: the game then appears once, as the add-on's game, keeps everything you gave it
   (favourite, playtime, tags, collections) and still starts through Lutris. Switching the add-on off brings
-  Lutris's entry back.
+  Lutris's own entry back next to it.
 - **Add-ons can add their own menu items**, such as "Open on DLsite" in a game's right-click menu and in its
   controller-mode menu, or "Sign in again" on the add-on's card. They appear after Lodestar's own items, only for
   that add-on's games and only while it is switched on.
