@@ -211,7 +211,10 @@ counts as a failure. Replies are limited to 8 MB.
   playtime, tags, collections) moves to your game once. While that library has the game
   installed, your game starts through it unless your entry has its own `launch`; its install
   folder and any art your entry lacks are used too. If two games claim the same one, the first
-  keeps it. While that library can't be read, your game stays as it was. When your add-on is
+  keeps it. While that library can't be read, your game stays as it was; when the user switches
+  that library off, the claim ends. If your entry has its own `launch` and the user also starts
+  the game from the other library directly, only the larger of the two libraries' playtimes is
+  kept. When your add-on is
   switched off or stops claiming the game, the other library's entry comes back with the next
   scan, next to your game, which keeps what the user gave it.
 

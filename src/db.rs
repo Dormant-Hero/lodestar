@@ -815,6 +815,23 @@ impl Db {
         Ok(())
     }
 
+    /// Is there a row for (source, source id)?
+    pub fn has_game(&self, source: Source, source_id: &str) -> bool {
+        self.has_game_key(source.key(), source_id)
+    }
+
+    /// [`Db::has_game`] by the library's key.
+    pub fn has_game_key(&self, source: &str, source_id: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM games WHERE source = ?1 AND source_id = ?2", params![source, source_id], |_| {
+                Ok(())
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub fn kv_get(&self, key: &str) -> Option<String> {
         self.conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten()
     }

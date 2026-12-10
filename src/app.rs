@@ -1295,7 +1295,15 @@ pub(crate) fn scan_into_library(
         }
     }
     let mut report = scan::run_all(&first_ctx);
-    let aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
+    let mut aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
+    // A claimed game whose row is back (an older Lodestar listed it again) stays listed, so the
+    // row isn't marked missing; the add-on pass folds it.
+    if !aside.is_empty() {
+        let (back, still): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut aside).into_iter().partition(|g| db.has_game(g.source, &g.source_id));
+        aside = still;
+        report.games.extend(back);
+    }
     for g in &aside {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == g.source) {
             r.found = r.found.saturating_sub(1);
@@ -1318,6 +1326,7 @@ pub(crate) fn scan_into_library(
             Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
         let mut more = scan::run_all(&addon_ctx);
         // The add-ons' claims (a failed add-on pass keeps its games and the games they claimed).
+        let mut folded_now = vec![];
         if more.ok_sources.contains(&Source::Addon) {
             // A library with a failed part may hold a claimed game without listing it: its
             // claims wait as for a library that didn't scan.
@@ -1327,8 +1336,14 @@ pub(crate) fn scan_into_library(
                 .copied()
                 .filter(|s| !report.part_errors.iter().any(|e| e.part.source() == *s))
                 .collect();
+            // (The add-on pass only runs in a full scan: the libraries left out are the ones the
+            // user switched off.)
+            let off: Vec<Source> =
+                scan_ctx.config.disabled_sources.iter().filter_map(|k| Source::from_key(k)).collect();
             let folded = scan::claims::load_folded(db);
-            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &scanned, &kept, &folded);
+            let claims =
+                scan::claims::resolve(&mut more.games, &mut report.games, aside, &scanned, &off, &kept, &folded);
+            folded_now = claims.folded_now.iter().filter(|k| db.has_game_key(&k.source, &k.id)).cloned().collect();
             if let Err(e) = scan::claims::save(db, &claims.kept) {
                 log::warn!("library: keeping the add-ons' claims: {e:#}");
             }
@@ -1361,7 +1376,7 @@ pub(crate) fn scan_into_library(
         }
         let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
         if more.ok_sources.contains(&Source::Addon)
-            && let Err(e) = scan::claims::remember_folded(db, &scan::claims::load(db))
+            && let Err(e) = scan::claims::remember_folded(db, &[scan::claims::load(db), folded_now].concat())
         {
             log::warn!("library: remembering claimed games: {e:#}");
         }

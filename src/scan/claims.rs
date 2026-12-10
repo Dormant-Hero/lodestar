@@ -97,6 +97,9 @@ pub struct Resolved {
     /// Add-on games whose claimed library didn't scan this time: they keep how they started,
     /// whether installed and the install folder from their stored row ([`keep_stored`]).
     pub waiting: Vec<usize>,
+    /// Claims on a game its library no longer lists: the row it left behind folds now. The
+    /// caller remembers those whose row exists as folded ([`FOLDED_KV`]).
+    pub folded_now: Vec<Kept>,
 }
 
 /// Add-on pass: match each add-on game's claim (`same_as`) against the built-in pass's games,
@@ -106,13 +109,15 @@ pub struct Resolved {
 /// library left behind (the game was uninstalled there), but only when that library scanned
 /// fine (`ok`) and the claim names the library's own id. A claim on a library that didn't
 /// scan (it failed, or wasn't part of this scan) keeps the claims it made before (`old`) and
-/// waits. The first add-on game that claims a game gets it. `folded`: the games claims folded
+/// waits; one on a library the user switched off (`off`) ends, as the game would be gone
+/// with it. The first add-on game that claims a game gets it. `folded`: the games claims folded
 /// in earlier passes ([`FOLDED_KV`]), whose library's hours the add-on game now takes.
 pub fn resolve(
     addon_games: &mut [ScannedGame],
     listed: &mut Vec<ScannedGame>,
     aside: Vec<ScannedGame>,
     ok: &[Source],
+    off: &[Source],
     old: &[Kept],
     folded: &[Kept],
 ) -> Resolved {
@@ -140,6 +145,7 @@ pub fn resolve(
                 out.kept.push(k);
                 lend(g, other, &claim, hours);
             }
+            None if off.contains(&claim.source) => {}
             None if !ok.contains(&claim.source) => {
                 let source = claim.source.key();
                 for k in old.iter().filter(|k| k.addon == addon && k.source == source) {
@@ -151,7 +157,8 @@ pub fn resolve(
             }
             None => {
                 let key = (claim.source, claim.id.clone());
-                if claim.service.is_none() && ok.contains(&claim.source) && !claimed_keys.contains(&key) {
+                if claim.service.is_none() && !claimed_keys.contains(&key) {
+                    out.folded_now.push(Kept { addon, source: claim.source.key().to_string(), id: claim.id.clone() });
                     claimed_keys.insert(key.clone());
                     g.absorbs.push(key);
                 }
