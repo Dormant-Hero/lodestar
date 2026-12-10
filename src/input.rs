@@ -20,7 +20,8 @@
 //! combination (default L3 + R3, held a moment, see input/pad.rs) is Guide too.
 //!
 //! Keyboard (`map_key`): Enter / Space, Esc / Backspace, F, / (or Ctrl+F), F1, Tab, Q / E and
-//! PageUp / PageDown, Z / C and Home / End, arrows.
+//! PageUp / PageDown, Z / C and Home / End, arrows. The keyboard prompt style (input/style.rs
+//! `ButtonStyle::Keyboard`) names one key per button from this list.
 //!
 //! The gilrs thread blocks in `next_event_blocking` (epoll) and only wakes for input, hotplug or
 //! a pending hold-repeat, so it costs nothing while idle. Force feedback is off (see

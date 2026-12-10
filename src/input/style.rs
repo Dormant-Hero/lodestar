@@ -1,5 +1,7 @@
 //! Button prompts that match the controller: which labels (Xbox A/B/X/Y, PlayStation ✕○△□,
-//! Nintendo B/A/Y/X) the hints draw, and which style a connected pad has.
+//! Nintendo B/A/Y/X) the hints draw, and which style a connected pad has. `Keyboard` names the
+//! keys that do the same (Enter, Esc, Q / E …; see `input::map_key`), for hints while the
+//! keyboard or mouse is in use.
 //!
 //! Prompts are positional: `Button::A` is the south face button whatever it is called on the
 //! pad (Xbox A, PlayStation ✕, Nintendo B), so the button in the same place always does the
@@ -27,13 +29,15 @@ pub enum Button {
     RT,
 }
 
-/// Which controller's labels prompts show.
+/// Which controller's labels prompts show. `Keyboard`: the keys instead (never detected from
+/// a pad; chosen by `App::prompts` while the keyboard or mouse is in use).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ButtonStyle {
     #[default]
     Xbox,
     PlayStation,
     Nintendo,
+    Keyboard,
 }
 
 /// What is drawn inside a button glyph.
@@ -84,7 +88,13 @@ impl ButtonStyle {
             ButtonStyle::Xbox => "Xbox",
             ButtonStyle::PlayStation => "PlayStation",
             ButtonStyle::Nintendo => "Nintendo",
+            ButtonStyle::Keyboard => "Keyboard",
         }
+    }
+
+    /// Keys name what they do, not where a button sits: `swap_ab` doesn't apply to them.
+    pub fn is_keyboard(self) -> bool {
+        self == ButtonStyle::Keyboard
     }
 
     /// The button at position `b` in this style.
@@ -124,6 +134,17 @@ impl ButtonStyle {
             (ButtonStyle::Nintendo, B::RB) => pill("R"),
             (ButtonStyle::Nintendo, B::LT) => pill("ZL"),
             (ButtonStyle::Nintendo, B::RT) => pill("ZR"),
+            // The keys `input::map_key` gives each button's action (kept in step with it).
+            (ButtonStyle::Keyboard, B::A) => pill("Enter"),
+            (ButtonStyle::Keyboard, B::B) => pill("Esc"),
+            (ButtonStyle::Keyboard, B::X) => pill("F"),
+            (ButtonStyle::Keyboard, B::Y) => pill("/"),
+            (ButtonStyle::Keyboard, B::Start) => pill("F1"),
+            (ButtonStyle::Keyboard, B::Select) => pill("Tab"),
+            (ButtonStyle::Keyboard, B::LB) => pill("Q"),
+            (ButtonStyle::Keyboard, B::RB) => pill("E"),
+            (ButtonStyle::Keyboard, B::LT) => pill("Z"),
+            (ButtonStyle::Keyboard, B::RT) => pill("C"),
         }
     }
 
@@ -201,8 +222,9 @@ pub struct Prompts {
 }
 
 impl Prompts {
+    /// Keyboard prompts never swap: Enter confirms whatever the pad's buttons do.
     pub fn new(style: ButtonStyle, swap_ab: bool) -> Prompts {
-        Prompts { style, swap_ab }
+        Prompts { style, swap_ab: swap_ab && !style.is_keyboard() }
     }
 
     /// The physical button that does what `b` does by default (A = confirm, B = back).
@@ -320,6 +342,24 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_names_the_keys_that_do_the_same() {
+        use Button::*;
+        let kb = ButtonStyle::Keyboard;
+        assert_eq!(kb.label(), "Keyboard");
+        let names = [A, B, X, Y, Start, Select, LB, RB, LT, RT].map(|b| kb.face(b).name);
+        assert_eq!(names, ["Enter", "Esc", "F", "/", "F1", "Tab", "Q", "E", "Z", "C"]);
+        // Every key is a plain text pill in the hint's own colour.
+        for b in [A, B, X, Y, Start, Select, LB, RB, LT, RT] {
+            let f = kb.face(b);
+            assert!(!f.round && f.color.is_none(), "{b:?}");
+            assert_eq!(f.mark, Mark::Text(f.name));
+        }
+        // No pad detects as the keyboard; Automatic still starts from Xbox.
+        assert_eq!(ButtonStyle::default(), ButtonStyle::Xbox);
+        assert!(!ButtonStyle::Xbox.is_keyboard() && kb.is_keyboard());
+    }
+
+    #[test]
     fn swap_follows_the_button_that_confirms() {
         let n = Prompts::new(ButtonStyle::Nintendo, true);
         // Confirm sits on the east button: Nintendo calls it A.
@@ -331,5 +371,9 @@ mod tests {
         let xs = Prompts::new(ButtonStyle::Xbox, true);
         assert_eq!(xs.name(Button::A), "B");
         assert_eq!(Prompts::new(ButtonStyle::PlayStation, true).name(Button::B), "Cross");
+        // Keys name actions: Enter confirms whichever pad button does.
+        let kb = Prompts::new(ButtonStyle::Keyboard, true);
+        assert!(!kb.swap_ab);
+        assert_eq!((kb.name(Button::A), kb.name(Button::B)), ("Enter", "Esc"));
     }
 }
