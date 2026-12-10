@@ -102,6 +102,8 @@ pub(crate) struct AddonsDlg {
     refreshed: bool,
     /// A library add-on was switched or its settings changed: offer a rescan.
     library_changed: bool,
+    /// The add-on whose log is shown on its card.
+    log_shown: Option<String>,
     /// Theme pages, imports and the install job (`addons/themes.rs`).
     pub themes: themes::Themes,
     /// Browse themes / Updates (`addons/browse.rs`).
@@ -123,6 +125,7 @@ impl AddonsDlg {
             shown_secrets: HashSet::new(),
             refreshed: false,
             library_changed: false,
+            log_shown: None,
             themes: Default::default(),
             browse: Default::default(),
         }
@@ -909,10 +912,55 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
                 if ui.button("Open folder").on_hover_text(c.info.dir.display().to_string()).clicked() {
                     st.open_path(&c.info.dir);
                 }
+                let shown = d.log_shown.as_deref() == Some(id.as_str());
+                if ui
+                    .button(if shown { "Hide log" } else { "View log" })
+                    .on_hover_text("What the add-on wrote to its error output lately")
+                    .clicked()
+                {
+                    d.log_shown = if shown { None } else { Some(id.clone()) };
+                }
             }
         });
     });
+    if d.log_shown.as_deref() == Some(id.as_str()) {
+        log_view(ui, id, pal);
+    }
     ch
+}
+
+/// The newest text the add-on wrote to stderr, with a Copy button (for asking its author).
+fn log_view(ui: &mut Ui, id: &str, pal: &Pal) {
+    ui.add_space(6.0);
+    let text = crate::addons::run::kept_log(id);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Log").size(13.0).strong().color(pal.text));
+        if let Some(t) = &text
+            && ui.small_button("Copy").clicked()
+        {
+            ui.ctx().copy_text(t.clone());
+        }
+    });
+    match text {
+        None => hint_text(ui, "Nothing yet. The add-on's messages appear here after it has been asked something.", pal),
+        Some(t) => {
+            egui::Frame::new()
+                .fill(mix(pal.surface, pal.bg, 0.5))
+                .stroke(egui::Stroke::new(1.0, with_alpha(pal.border, 160)))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(("ls_addon_log", id))
+                        .max_height(180.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(t).size(11.5).monospace().color(pal.text)).wrap());
+                        });
+                });
+        }
+    }
 }
 
 fn mark_library_change_kind(d: &mut AddonsDlg, m: &Manifest) {

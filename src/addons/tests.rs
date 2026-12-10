@@ -650,6 +650,61 @@ fn install_refuses_setid_files() {
     assert!(m.get("sid").unwrap().error.as_deref().unwrap().contains("setgid"));
 }
 
+#[test]
+fn lodestar_test_variables_are_kept_from_addons() {
+    use std::ffi::OsString;
+    let mut cmd = std::process::Command::new("sh");
+    let vars =
+        ["LODESTAR_HOME", "LODESTAR_DESKTOP_KEYS", "LODESTAR_IDLE_PROBE", "LODESTAR_VERSION", "PATH", "LODESTARX"]
+            .map(OsString::from);
+    run::strip_internal_env(&mut cmd, vars.into_iter());
+    let removed: Vec<String> =
+        cmd.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    assert_eq!(removed, ["LODESTAR_DESKTOP_KEYS", "LODESTAR_HOME", "LODESTAR_IDLE_PROBE"]);
+    for k in run::ADDON_ENV {
+        assert!(!run::is_internal_var(std::ffi::OsStr::new(k)), "{k} is the add-on's own");
+    }
+    assert!(run::is_internal_var(std::ffi::OsStr::new("LODESTAR_FAKE_BATTERY")));
+    assert!(!run::is_internal_var(std::ffi::OsStr::new("HOME")));
+    // End to end: the add-on sees its own variables and not a test hook put in Lodestar's environment.
+    let tmp = tempfile::tempdir().unwrap();
+    let script = "printf '{\"home\":\"%s\",\"id\":\"%s\"}' \"${LODESTAR_HOME:-unset}\" \"$LODESTAR_ADDON_ID\"";
+    let m = installed(tmp.path(), "envs", "library", 5, script);
+    // SAFETY: tests only; nothing in the suite reads LODESTAR_HOME from the environment.
+    unsafe { std::env::set_var("LODESTAR_HOME", "/tmp/not-for-addons") };
+    let r = m.call("envs", "list", serde_json::json!({}), &enabled(&["envs"])).unwrap();
+    unsafe { std::env::remove_var("LODESTAR_HOME") };
+    assert_eq!(r["home"], "unset");
+    assert_eq!(r["id"], "envs");
+}
+
+#[test]
+fn addon_log_keeps_the_newest_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = installed(tmp.path(), "logger", "library", 5, "echo 'first line' >&2\necho 'second line' >&2\necho '{}'");
+    assert_eq!(run::kept_log("logger"), None);
+    m.call("logger", "list", serde_json::json!({}), &enabled(&["logger"])).unwrap();
+    assert_eq!(run::kept_log("logger").as_deref(), Some("first line\nsecond line\n"));
+    m.call("logger", "list", serde_json::json!({}), &enabled(&["logger"])).unwrap();
+    assert_eq!(run::kept_log("logger").unwrap().lines().count(), 4, "calls add up");
+    // Past 64 KB the oldest lines go, whole lines at a time.
+    let m2 = installed(
+        &tmp.path().join("2"),
+        "chatty",
+        "library",
+        10,
+        "i=0; while [ $i -lt 3000 ]; do printf 'line %05d is thirty characters long\\n' $i >&2; i=$((i+1)); done; echo '{}'",
+    );
+    m2.call("chatty", "list", serde_json::json!({}), &enabled(&["chatty"])).unwrap();
+    let log = run::kept_log("chatty").unwrap();
+    assert!(log.len() <= run::MAX_KEPT_LOG, "{}", log.len());
+    assert!(log.starts_with("line "), "cut at a line: {:?}", &log[..20]);
+    assert!(log.ends_with("line 02999 is thirty characters long\n"));
+    assert!(!log.contains("line 00000"));
+    run::forget_log("chatty");
+    assert_eq!(run::kept_log("chatty"), None);
+}
+
 // ----- calls -----
 
 #[test]

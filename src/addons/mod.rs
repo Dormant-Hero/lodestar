@@ -45,6 +45,9 @@
 //!   game process (env LODESTAR_ADDON_LAUNCH=1, empty stdin): the add-on starts the game itself,
 //!   ideally with `exec`, so Lodestar tracks it. See [`AddonManager::direct_launch`].
 //! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` calls.
+//! - The add-on sees the user's environment plus the variables above; Lodestar's own
+//!   `LODESTAR_*` variables (test homes, screenshot hooks, probes) are kept from it (`run::ADDON_ENV`).
+//! - The newest 64 KB of each add-on's stderr is kept in memory (`run::kept_log`, "View log").
 //! - `install.toml` next to the manifest says where and when the add-on was installed (`install::Record`).
 //! - Files with the setuid or setgid bit are refused at install and when the executable is resolved.
 
@@ -332,6 +335,7 @@ impl AddonManager {
             std::fs::remove_dir_all(&path).map_err(|e| anyhow::anyhow!("removing \"{id}\": {e}"))?;
         }
         STATUS.lock().remove(&path);
+        run::forget_log(id);
         self.refresh();
         Ok(())
     }

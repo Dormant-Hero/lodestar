@@ -1,6 +1,7 @@
 //! Running an add-on: one process per call, JSON in on stdin, JSON out on stdout, stderr to the log,
 //! bounded output and a hard timeout that kills the whole process group.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,6 +13,19 @@ use std::time::{Duration, Instant};
 pub const MAX_STDOUT: usize = 8 << 20;
 /// Most stderr text passed to the log per call (the rest is read and dropped).
 const MAX_STDERR_LOG: usize = 64 << 10;
+/// How much of each add-on's stderr is kept in memory for "View log" (the newest text).
+pub const MAX_KEPT_LOG: usize = 64 << 10;
+/// The environment an add-on gets from Lodestar; every other `LODESTAR_*` variable (test
+/// homes, screenshot hooks, probes) is kept from it.
+pub const ADDON_ENV: [&str; 7] = [
+    "LODESTAR_ADDON_ID",
+    "LODESTAR_ADDON_DIR",
+    "LODESTAR_ADDON_DATA",
+    "LODESTAR_ADDON_SETTINGS",
+    "LODESTAR_ADDON_COMMAND",
+    "LODESTAR_VERSION",
+    "LODESTAR_CONTRACT",
+];
 /// After the add-on exits, how long to wait for its stdout to close (a background child it left
 /// behind may hold the pipe open).
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
@@ -54,6 +68,7 @@ pub fn invoke(inv: Invocation<'_>) -> anyhow::Result<serde_json::Value> {
         .stderr(Stdio::piped())
         // Own process group, so a timeout can kill everything the add-on started.
         .process_group(0);
+    strip_internal_env(&mut cmd, std::env::vars_os().map(|(k, _)| k));
     for (k, v) in &inv.env {
         cmd.env(k, v);
     }
@@ -179,6 +194,47 @@ pub fn invoke(inv: Invocation<'_>) -> anyhow::Result<serde_json::Value> {
     Ok(value)
 }
 
+/// Keep Lodestar's own variables (`LODESTAR_HOME`, `LODESTAR_DESKTOP_*`, probes …) out of the
+/// add-on's environment: an add-on must see the user's environment plus [`ADDON_ENV`], nothing
+/// of a test or screenshot run. The caller sets [`ADDON_ENV`] afterwards.
+pub(crate) fn strip_internal_env(cmd: &mut Command, vars: impl Iterator<Item = std::ffi::OsString>) {
+    for k in vars {
+        if is_internal_var(&k) {
+            cmd.env_remove(&k);
+        }
+    }
+}
+
+pub(crate) fn is_internal_var(k: &std::ffi::OsStr) -> bool {
+    k.to_str().is_some_and(|k| k.starts_with("LODESTAR_") && !ADDON_ENV.contains(&k))
+}
+
+/// The newest stderr text of every add-on (by id), for "View log" on its card.
+static LOGS: parking_lot::Mutex<BTreeMap<String, String>> = parking_lot::Mutex::new(BTreeMap::new());
+
+/// Append `line` to the add-on's kept log, dropping the oldest text past [`MAX_KEPT_LOG`].
+fn keep_log(id: &str, line: &str) {
+    let mut logs = LOGS.lock();
+    let buf = logs.entry(id.to_string()).or_default();
+    buf.push_str(line);
+    buf.push('\n');
+    if buf.len() > MAX_KEPT_LOG {
+        let cut = buf.len() - MAX_KEPT_LOG;
+        let cut = buf[cut..].find('\n').map_or(cut, |i| cut + i + 1).min(buf.len());
+        buf.drain(..cut);
+    }
+}
+
+/// What the add-on wrote to stderr lately (None: nothing yet).
+pub fn kept_log(id: &str) -> Option<String> {
+    LOGS.lock().get(id).filter(|s| !s.is_empty()).cloned()
+}
+
+/// Drop an add-on's kept log (it was removed).
+pub fn forget_log(id: &str) {
+    LOGS.lock().remove(id);
+}
+
 fn reply_error(text: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     Some(clip(v.get("error")?.as_str()?, 300))
@@ -200,6 +256,7 @@ fn log_stderr(id: &str, mut err: impl Read) -> String {
             log::info!("addon {id}: {s}");
             *logged += s.len();
         }
+        keep_log(id, s);
         *last = clip(s.trim(), 300);
     };
     loop {
