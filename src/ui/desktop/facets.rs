@@ -41,6 +41,11 @@ impl SrcKey {
         }
     }
 
+    /// The icon file of an add-on's entry.
+    pub fn icon_path(self) -> Option<std::path::PathBuf> {
+        crate::addons::registry::group_icon(self.0)
+    }
+
     pub fn matches(self, g: &crate::model::Game) -> bool {
         g.source_group_key() == self.0
     }

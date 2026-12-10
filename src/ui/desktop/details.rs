@@ -429,7 +429,7 @@ impl DesktopUi {
             // Emulated games: the console says more than "Emulators".
             match crate::emulation::source_label(g) {
                 Some(console) => quick_fact(ui, "Console", &console, &pal),
-                None => quick_fact(ui, "Source", g.source_name(), &pal),
+                None => quick_fact_icon(ui, "Source", g.source_name(), crate::ui::addon_icons::of_game(g), &pal),
             }
             if let Some(y) = g.meta.release_year {
                 quick_fact(ui, "Released", &y.to_string(), &pal);
@@ -1168,10 +1168,27 @@ fn install_via(s: Source) -> &'static str {
 }
 
 fn quick_fact(ui: &mut Ui, label: &str, value: &str, pal: &Pal) {
+    quick_fact_icon(ui, label, value, None, pal);
+}
+
+/// A quick fact whose value may lead with a small picture (an add-on game's add-on icon).
+fn quick_fact_icon(ui: &mut Ui, label: &str, value: &str, icon: Option<std::path::PathBuf>, pal: &Pal) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.label(RichText::new(label.to_uppercase()).size(10.5).color(pal.dim).extra_letter_spacing(0.8));
-        ui.label(RichText::new(value).size(14.5).color(pal.text));
+        match icon {
+            None => {
+                ui.label(RichText::new(value).size(14.5).color(pal.text));
+            }
+            Some(icon) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                    crate::ui::addon_icons::paint(ui.painter(), r, &icon, 255);
+                    ui.label(RichText::new(value).size(14.5).color(pal.text));
+                });
+            }
+        }
     });
 }
 

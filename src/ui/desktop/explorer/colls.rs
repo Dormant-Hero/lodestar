@@ -427,7 +427,7 @@ impl DesktopUi {
             let (id, count, smart) = (*id, *count, *smart);
             let foc = self.side_nav.is(|e| *e == Entry::Coll(id));
             let shape = if smart { Shape::Smart } else { Shape::Collection };
-            let r = row(ui, name, count, self.coll_sel == Some(id), foc, pal, Some(shape));
+            let r = row(ui, name, count, self.coll_sel == Some(id), foc, pal, Some(super::RowIcon::Shape(shape)));
             if foc {
                 self.side_nav.reveal(&r);
             }
@@ -484,7 +484,7 @@ impl DesktopUi {
         }
         if dragging {
             // Drop here to start a new collection with the dragged games.
-            let r = row(ui, "New collection…", 0, false, false, pal, Some(Shape::Collection));
+            let r = row(ui, "New collection…", 0, false, false, pal, Some(super::RowIcon::Shape(Shape::Collection)));
             if r.dnd_hover_payload::<DragGames>().is_some() {
                 ui.painter().rect_stroke(
                     r.rect.shrink2(egui::vec2(6.0, 0.0)),

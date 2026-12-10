@@ -599,8 +599,10 @@ fn paint_placeholder_cover(
     let caption_h = (w / 17.0).clamp(8.0, 12.0);
     let name_top = emblem_rect.bottom() + rect.height() * 0.06;
     let console = g.emu.as_ref().and_then(|e| crate::emulation::platforms::by_id(&e.platform));
+    // An add-on game shows its add-on's icon where a console's would go.
+    let addon_icon = if console.is_none() { crate::ui::addon_icons::of_game(g) } else { None };
     // Emulated games keep room for the console icon above the caption.
-    let icon_room = if console.is_some() && caption_h >= 8.5 { caption_h * 2.9 } else { 0.0 };
+    let icon_room = if (console.is_some() || addon_icon.is_some()) && caption_h >= 8.5 { caption_h * 2.9 } else { 0.0 };
     let name_bottom = rect.bottom() - rect.height() * 0.06 - caption_h * 1.6 - icon_room;
     let rows = (((name_bottom - name_top) / (font.size * 1.25)).floor() as usize).clamp(1, 3);
     let gal = wrapped(p, name, font, text, inner_w, rows, Align::Center);
@@ -632,6 +634,10 @@ fn paint_placeholder_cover(
             let side = (caption_h * 2.2).round();
             let ir = Rect::from_center_size(pos2(rect.center().x, y - side * 0.5 - caption_h * 0.45), vec2(side, side));
             crate::ui::platform_icons::paint(p, ir, crate::ui::platform_icons::shape_for(pl.id), with_alpha(text, 150));
+        } else if let Some(icon) = addon_icon {
+            let side = (caption_h * 2.2).round();
+            let ir = Rect::from_center_size(pos2(rect.center().x, y - side * 0.5 - caption_h * 0.45), vec2(side, side));
+            crate::ui::addon_icons::paint(p, ir, &icon, if dim { 150 } else { 255 });
         }
     }
 }

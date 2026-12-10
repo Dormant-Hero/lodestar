@@ -2,6 +2,7 @@
 //! Both get `&mut AppState` and act through its methods (see app.rs CONTRACT).
 
 pub(crate) mod achievements;
+pub mod addon_icons;
 pub mod art_viewer;
 pub mod controller;
 pub mod credits;
