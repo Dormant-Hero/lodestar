@@ -1125,7 +1125,7 @@ fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in()
     }
     let field = d.bind.take().expect("the list was asked for").id;
     d.bind_pick = Some((field, "{game.played}".into()));
-    let picked = frames.frame(&mut d, vec![key_press(egui::Key::F20, egui::Modifiers::NONE)]);
+    let picked = frames.frame(&mut d, vec![]);
     assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}{game.played}"));
     assert_eq!(now(&picked), ["Now: false · {game.favorite} is empty · {game.played} is empty"], "as put in");
     assert_eq!(next_row(&picked), next_row(&settled));
