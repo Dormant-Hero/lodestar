@@ -2105,6 +2105,18 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
         write_file(&psx.join(format!("DC2/{stem}.cue")), cue_text(&[&format!("{stem}.bin")]));
     }
     write_file(&psx.join("Dino Crisis 2 (Europe) (Disc 2).cue"), cue_text(&["Dino Crisis 2 (Europe) (Disc 2).bin"]));
+    // Folders named for the game and the disc, holding files named in different ways; two
+    // releases stay two games.
+    for (file, serial) in [
+        ("PE (Disc 1)/Parasite Eve (USA) (Disc 1)", "SLUS_999.11"),
+        ("PE (Disc 2)/pe disc 2", "SLUS_999.12"),
+        ("RE2 (Disc 1)/Resident Evil 2 (USA) (Disc 1)", "SLUS_999.21"),
+        ("RE2 (Disc 2)/Resident Evil 2 (Europe) (Disc 2)", "SLES_999.22"),
+    ] {
+        let bin = format!("{}.bin", file.rsplit('/').next().unwrap());
+        write_file(&psx.join(format!("{file}.bin")), ps1_disc(serial, file));
+        write_file(&psx.join(format!("{file}.cue")), cue_text(&[&bin]));
+    }
     // Dreamcast GDI dumps: every disc's sheet is "disc.gdi", in a folder named for the disc.
     for d in 1..=2 {
         let dir = tmp.path().join(format!("roms/dreamcast/Shenmue (USA)/Shenmue (USA) (Disc {d})"));
@@ -2142,6 +2154,11 @@ fn disc_sets_in_folders_of_their_own_are_one_game() {
     let absorbed: Vec<&str> = ff[0].absorbs.iter().map(|(_, s)| s.as_str()).collect();
     assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2)/Final Fantasy VII (USA) (Disc 2).cue"));
     assert!(absorbed.contains(&"f1/psx/Final Fantasy VII (USA) (Disc 2).cue"), "{absorbed:?}");
+    let pe: Vec<&ScannedGame> = games.iter().filter(|g| g.source_id.contains("PE (Disc")).collect();
+    assert_eq!(pe.len(), 1, "{names:?}");
+    assert_eq!(pe[0].name, "Parasite Eve");
+    assert_eq!(pe[0].emu.as_ref().unwrap().files.len(), 3, "{names:?}");
+    assert_eq!(games.iter().filter(|g| g.source_id.contains("RE2 (Disc")).count(), 2, "{names:?}");
     let dc: Vec<&ScannedGame> = games.iter().filter(|g| g.name.starts_with("Dino Crisis 2")).collect();
     assert_eq!(dc.len(), 1, "{names:?}");
     assert!(dc[0].source_id.ends_with("(Disc 1) (Rev 1).cue"), "{}", dc[0].source_id);

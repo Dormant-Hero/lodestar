@@ -945,11 +945,36 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         sets.extend(strict.into_values().filter(|v| v.len() > 1));
     }
     let mut drop = vec![false; games.len()];
-    for mut idx in sets {
-        idx.sort_by_key(|&i| disc_no(&games[i]));
-        for &i in &idx[1..] {
-            join(games, idx[0], i);
-            drop[i] = true;
+    for idx in sets {
+        join_set(games, &mut drop, idx);
+    }
+    // Discs in folders named for the game and the disc ("FF7 (Disc 1)", "FF7 (Disc 2)") whose
+    // files are named differently are one set when their numbers differ and their releases don't.
+    let mut by_folder: HashMap<(&str, PathBuf, String), Vec<usize>> = HashMap::new();
+    for (i, g) in games.iter().enumerate() {
+        let dir = g.rom.parent().unwrap_or(Path::new("/"));
+        let title = names::disc_set_key(&file_name(dir));
+        if !drop[i]
+            && !g.unresolved
+            && set_dir(g) != dir
+            && !title.starts_with('|')
+            && names::ext(&file_name(&g.rom)) != "m3u"
+        {
+            by_folder.entry((g.platform.id, set_dir(g).to_path_buf(), title)).or_default().push(i);
+        }
+    }
+    for idx in by_folder.into_values().filter(|v| v.len() > 1) {
+        let numbers: Vec<HashSet<u32>> = idx.iter().map(|&i| disc_numbers(&games[i])).collect();
+        let releases: HashSet<String> = idx
+            .iter()
+            .flat_map(|&i| disc_names(&games[i]))
+            .filter_map(|n| names::disc_set_key(&n).split_once('|').map(|(_, r)| r.to_string()))
+            .filter(|r| !r.is_empty())
+            .collect();
+        let apart =
+            numbers.iter().map(HashSet::len).sum::<usize>() == numbers.iter().flatten().collect::<HashSet<_>>().len();
+        if apart && releases.len() <= 1 {
+            join_set(games, &mut drop, idx);
         }
     }
     for i in 0..games.len() {
@@ -984,6 +1009,25 @@ fn merge_disc_sets(games: &mut Vec<Candidate>) {
         k += 1;
         !drop[k - 1]
     });
+}
+
+/// The games `idx` become one, led by its lowest disc.
+fn join_set(games: &mut [Candidate], drop: &mut [bool], mut idx: Vec<usize>) {
+    idx.sort_by_key(|&i| own_disc(&games[i]));
+    for &i in &idx[1..] {
+        join(games, idx[0], i);
+        drop[i] = true;
+    }
+}
+
+/// The disc number in a game's name, else in its file's or folder's (1 without one).
+fn own_disc(g: &Candidate) -> u32 {
+    names::disc(&g.name_src).or_else(|| names::disc_of(&g.rom)).unwrap_or(1)
+}
+
+/// The numbers of the discs game `g` is made of.
+fn disc_numbers(g: &Candidate) -> HashSet<u32> {
+    std::iter::once(own_disc(g)).chain(g.copies.iter().filter_map(|(_, p)| names::disc_of(p))).collect()
 }
 
 /// The names of the discs game `g` is made of: its own and those of the files that joined it.
