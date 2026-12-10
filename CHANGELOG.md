@@ -1,5 +1,35 @@
 # Lodestar changelog
 
+## 0.18.9 — 10 December 2026
+
+### Emulation
+- **Play starts a Switch game itself, not one of its DLC or updates.** Lodestar keeps a game's DLC and updates
+  with the game, also when they are in a folder of their own, when their name gives only a version ("Celeste
+  v1.4" beside "Celeste", or "[v131072]") or only their title id, and when an earlier scan listed them as games of
+  their own. DLC or updates found without their game are one entry per game, which says that the game itself is
+  missing.
+- **You can choose which file Play starts.** Edit → Installation → ROM files says what each file is (Disc 2, DLC,
+  Update) and which one Play starts. "Start this file" picks another one, and "Automatic" goes back.
+- **A game of several discs is one entry in your library**, also when each disc is in a folder of its own (named
+  after the game, or just "CD1" or "Disc 2", even when the discs' files are named differently), when the first
+  disc has no number in its name, when only some discs have a revision tag such as "(Rev 1)", when a GameCube game
+  is kept as game.iso and disc2.iso, or when Dreamcast discs are kept as disc.gdi in a folder per disc.
+- **Every disc of such a game can be reached.** With DuckStation, Dolphin, PrimeHack and the RetroArch cores that
+  read playlists (Beetle PSX, SwanStation, PCSX ReARMed, LRPS2, Beetle Saturn, Kronos, Flycast, Dolphin and Beetle
+  PCE), Play starts the game from Disc 1 with all its discs, through a playlist Lodestar keeps in its own folder,
+  never in your ROM folders. Dolphin changes discs by itself when the game asks; in the others you change the disc
+  in the emulator's menu. RetroArch gets the playlist when it keeps saves and save states in its own folders. With
+  other emulators, Play asks which disc to start, right under the Play button and in controller mode. A game kept
+  with its own .m3u playlist starts that.
+- **A .cue file finds its files when their names differ a little** (another case, "(Track 1)" or "(Track 01)", a
+  .bin renamed like the .cue) or when they are in another folder of the console, and a .bin that a .cue lists is
+  no longer an entry of its own. DuckStation and the RetroArch cores that can be given the right names start such
+  a game; with other emulators Play says which name in the .cue file to correct.
+- **A stray .cue whose files are missing is no longer a broken game of its own**: it shows in its game's ROM files
+  as "lists a missing file". When there is no game for it, Play says which file it lists that isn't there. A
+  second copy of a disc's .cue no longer hides the game's other discs.
+- Play time and favourites of the extra entries that are now part of a game move to that game.
+
 ## 0.18.8 — 8 December 2026
 
 ### Desktop

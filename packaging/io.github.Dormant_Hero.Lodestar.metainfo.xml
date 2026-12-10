@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.9" date="2026-12-10" type="stable">
+      <description>
+        <p>Play starts a Switch game itself instead of one of its DLC or updates, and you can choose which of a
+          game's files Play starts. A game of several discs is one entry, also with a folder per disc, and
+          every disc can be reached through a playlist or by choosing the disc. A .cue file finds files whose names
+          differ a little, and a stray .cue no longer shows as a broken game.</p>
+      </description>
+    </release>
     <release version="0.18.8" date="2026-12-08" type="stable">
       <description>
         <p>Ctrl + mouse wheel, Ctrl + and Ctrl - zoom the whole desktop interface and keep the new size, while the
