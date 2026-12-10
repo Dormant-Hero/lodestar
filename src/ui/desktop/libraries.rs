@@ -351,6 +351,25 @@ fn library_group(
                 if i > 0 {
                     row_separator(ui, pal);
                 }
+                // Library add-ons: one row each, in the generic row's place.
+                if r.source == Source::Addon {
+                    let libs: Vec<crate::addons::AddonInfo> = st
+                        .addons
+                        .list()
+                        .iter()
+                        .filter(|a| a.manifest.has(crate::addons::manifest::CAP_LIBRARY))
+                        .cloned()
+                        .collect();
+                    if !libs.is_empty() {
+                        for (j, info) in libs.iter().enumerate() {
+                            if j > 0 {
+                                row_separator(ui, pal);
+                            }
+                            c |= addon_row(ui, st, d, info, pal);
+                        }
+                        continue;
+                    }
+                }
                 let enabled = st.config.source_enabled(r.source);
                 let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
                 let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
@@ -669,6 +688,143 @@ fn source_row(
         );
     }
     out
+}
+
+/// One library add-on: its icon, label and description, how many of its games are in the
+/// library, and its own switch (the add-on's `enabled` entry; switching it on also switches
+/// the add-on source back on). Clicking the row shows its description and a way to the
+/// Add-ons window.
+fn addon_row(
+    ui: &mut Ui,
+    st: &mut AppState,
+    d: &mut SettingsDlg,
+    info: &crate::addons::AddonInfo,
+    pal: &Pal,
+) -> Changes {
+    let mut c = Changes::default();
+    let m = &info.manifest;
+    let id = m.id.as_str();
+    let enabled = crate::addons::is_enabled(id, &st.config.addons) && st.config.source_enabled(Source::Addon);
+    let h = 46.0;
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let row_id = ui.scope_id().with(("ls_lib_addon", id));
+    let row_resp = ui.interact(rect, row_id, Sense::click());
+    let sw_h = 20.0;
+    let sw_rect = egui::Rect::from_min_size(
+        pos2(rect.right() - 14.0 - sw_h * 1.8, rect.center().y - sw_h / 2.0),
+        vec2(sw_h * 1.8, sw_h),
+    );
+    let mut on = enabled;
+    let usable = info.is_usable();
+    let sw = {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw_rect));
+        child.add_enabled_ui(usable, |ui| toggle_switch(ui, &mut on, sw_h, pal.accent)).inner
+    };
+    let sw = if usable {
+        sw.on_hover_text(if enabled {
+            format!("Scanning {}. Click to switch it off.", m.label())
+        } else {
+            format!("{} is off. Click to scan it again.", m.label())
+        })
+    } else {
+        sw.on_disabled_hover_text("This add-on has a problem (see Add-ons).")
+    };
+    if sw.changed() {
+        let list = &mut st.config.addons.enabled;
+        list.retain(|e| e != id);
+        if on {
+            list.push(id.to_string());
+            st.config.scan.disabled_sources.retain(|k| k != Source::Addon.key());
+        }
+        c.scan = true;
+    }
+    let expanded = d.expanded_addons.iter().any(|e| e == id);
+    if row_resp.clicked() && !sw.hovered() {
+        if expanded {
+            d.expanded_addons.retain(|e| e != id);
+        } else {
+            d.expanded_addons.push(id.to_string());
+        }
+    }
+    let p = ui.painter();
+    if row_resp.hovered() && !sw.hovered() {
+        p.rect_filled(rect.shrink2(vec2(3.0, 1.0)), 6.0, with_alpha(pal.text, 8));
+    }
+    let left = rect.left() + 14.0;
+    let tile = egui::Rect::from_center_size(pos2(left + 11.0, rect.center().y), vec2(22.0, 22.0));
+    let painted = info.icon_path.as_deref().is_some_and(|i| crate::ui::addon_icons::paint(p, tile, i, 255));
+    if !painted {
+        paint_icon(p, tile.shrink(2.0), Icon::Puzzle, if enabled { pal.dim } else { mix(pal.dim, pal.bg, 0.25) });
+    }
+    let text_x = left + 30.0;
+    // status (right, before the switch)
+    let n = st
+        .library
+        .games
+        .iter()
+        .filter(|g| {
+            g.source == Source::Addon && crate::addons::split_source_id(&g.source_id).is_some_and(|(a, _)| a == id)
+        })
+        .count();
+    let problem = info.error.clone().or_else(|| st.addons.last_error(id));
+    let (status_text, status_color, warn) = match (&problem, enabled) {
+        (Some(_), _) => ("Error".to_string(), pal.danger, true),
+        (None, false) => ("Off".to_string(), mix(pal.dim, pal.bg, 0.25), false),
+        (None, true) if st.scan.scanning(Source::Addon) => ("Scanning…".to_string(), pal.dim, false),
+        (None, true) if n > 0 => (games(n), mix(pal.text, pal.dim, 0.2), false),
+        (None, true) => ("No games yet".to_string(), pal.dim, false),
+    };
+    let sg = p.layout_no_wrap(status_text, egui::FontId::proportional(12.5), status_color);
+    let status_right = sw_rect.left() - 14.0;
+    let sx = status_right - sg.size().x;
+    if warn {
+        paint_icon(
+            p,
+            egui::Rect::from_center_size(pos2(sx - 10.0, rect.center().y), vec2(14.0, 14.0)),
+            Icon::Warning,
+            status_color,
+        );
+    }
+    p.galley(pos2(sx, rect.center().y - sg.size().y / 2.0), sg.clone(), status_color);
+    let status_rect = egui::Rect::from_min_size(
+        pos2(sx - if warn { 20.0 } else { 0.0 }, rect.center().y - 10.0),
+        vec2(sg.size().x + if warn { 20.0 } else { 0.0 }, 20.0),
+    );
+    // label + "Add-on · <name>"
+    let name_w = (status_rect.left() - 16.0 - text_x).max(40.0);
+    let name_color = if enabled { pal.text } else { pal.dim };
+    let ng = crate::ui::widgets::truncated(p, m.label(), egui::FontId::proportional(14.0), name_color, name_w);
+    let via = if m.label() == m.name { "Add-on".to_string() } else { format!("Add-on · {}", m.name) };
+    let vg = crate::ui::widgets::truncated(
+        p,
+        &via,
+        egui::FontId::proportional(11.5),
+        mix(pal.dim, pal.bg, if enabled { 0.0 } else { 0.25 }),
+        name_w,
+    );
+    let total = ng.size().y + 1.0 + vg.size().y;
+    let y0 = rect.center().y - total / 2.0;
+    p.galley(pos2(text_x, y0), ng.clone(), name_color);
+    p.galley(pos2(text_x, y0 + ng.size().y + 1.0), vg, pal.dim);
+    if let Some(e) = &problem {
+        ui.interact(status_rect, row_id.with("err"), Sense::hover())
+            .on_hover_text(format!("The add-on reported:\n{e}"));
+    }
+    if expanded {
+        egui::Frame::new().inner_margin(egui::Margin { left: 44, right: 14, top: 0, bottom: 10 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if !m.description.is_empty() {
+                hint_text(ui, &m.description, pal);
+            }
+            let by = if m.author.is_empty() { String::new() } else { format!(" by {}", m.author) };
+            hint_text(ui, &format!("{}{by}, version {}.", m.name, m.version), pal);
+            if ui.button("Manage add-ons…").clicked() {
+                c.open_addons = true;
+            }
+        });
+    }
+    c
 }
 
 fn target_list(st: &mut AppState, t: PathTarget) -> &mut Vec<PathBuf> {

@@ -74,6 +74,8 @@ pub(crate) struct SettingsDlg {
     pub(super) pick: Option<(super::libraries::PathTarget, super::add::Pick)>,
     /// Libraries: expanded rows.
     pub(super) expanded: Vec<Source>,
+    /// Libraries: expanded add-on rows (add-on ids).
+    pub(super) expanded_addons: Vec<String>,
     /// Libraries: where Epic's own launcher was found, looked up off the UI thread when its row
     /// opens (empty while it looks).
     pub(super) epic_found: Option<std::sync::Arc<std::sync::OnceLock<crate::scan::epic_launcher::Detection>>>,
@@ -108,6 +110,7 @@ impl SettingsDlg {
             new_ignore: String::new(),
             pick: None,
             expanded: vec![],
+            expanded_addons: vec![],
             epic_found: None,
             hidden_page: None,
             missing_page: None,
