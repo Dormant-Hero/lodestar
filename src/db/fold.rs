@@ -14,7 +14,26 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Move what the user gave row `from` to row `to`, then delete `from`.
 pub(super) fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
-    move_user_data(conn, from, to)?;
+    fold_rows(conn, from, to, Count::Add)
+}
+
+/// [`fold_into`] for a game an add-on claimed (`scan::claims`): playtime and play count are the
+/// larger of the two instead of added up. The add-on game already carries the claimed game's
+/// playtime from the scan, and a claim may fold the same game again after it came back (the
+/// add-on dropped the claim for a while), which must not count its hours twice.
+pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    fold_rows(conn, from, to, Count::Larger)
+}
+
+/// How playtime and play count of two rows combine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Count {
+    Add,
+    Larger,
+}
+
+fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count) -> Result<()> {
+    move_user_data(conn, from, to, count)?;
     replace_in_collections(conn, from, Some(to))?;
     conn.execute("DELETE FROM games WHERE id = ?1", [from])?;
     Ok(())
@@ -89,12 +108,16 @@ pub(super) fn replace_in_collections(conn: &Connection, old: i64, new: Option<i6
 }
 
 /// Move what the user gave row `from` onto row `to` (see the module docs).
-fn move_user_data(conn: &Connection, from: i64, to: i64) -> Result<()> {
+fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result<()> {
     let a = read(conn, from)?;
     let mut b = read(conn, to)?;
     b.favorite |= a.favorite;
-    b.playtime = b.playtime.max(0).saturating_add(a.playtime.max(0));
-    b.play_count = b.play_count.max(0).saturating_add(a.play_count.max(0));
+    let combine = |x: i64, y: i64| match count {
+        Count::Add => x.max(0).saturating_add(y.max(0)),
+        Count::Larger => x.max(y).max(0),
+    };
+    b.playtime = combine(b.playtime, a.playtime);
+    b.play_count = combine(b.play_count, a.play_count);
     b.last_played = match (b.last_played, a.last_played) {
         (Some(x), Some(y)) => Some(x.max(y)),
         (x, y) => x.or(y),

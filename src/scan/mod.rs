@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 pub mod addons;
 pub mod bottles;
+pub mod claims;
 pub mod clients;
 pub mod desktop;
 pub mod emulation;

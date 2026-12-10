@@ -1096,7 +1096,7 @@ fn upsert_scanned(
 }
 
 /// Entries another game took the place of (a RomM game downloaded: the ROM on disk is the
-/// game now): the user's data moves to that game's row and the old row goes, so no
+/// game now; a game an add-on claimed): the user's data moves to that game's row and the old row goes, so no
 /// "missing" ghost keeps the favourite, tags or collections.
 fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(Source, String)>) -> Result<()> {
     let mut id_of = conn.prepare_cached("SELECT id FROM games WHERE source = ?1 AND source_id = ?2")?;
@@ -1110,7 +1110,11 @@ fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(So
                 continue; // still listed by its own source this scan
             }
             let Some(from) = id_of(*src, sid)?.filter(|f| *f != to) else { continue };
-            fold::fold_into(conn, from, to)?;
+            if g.source == Source::Addon {
+                fold::fold_claimed(conn, from, to)?; // an add-on's claim (`scan::claims`)
+            } else {
+                fold::fold_into(conn, from, to)?;
+            }
             log::info!("library: {} {sid} is now {} (its data moved along)", src.key(), g.name);
         }
     }

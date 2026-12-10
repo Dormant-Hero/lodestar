@@ -1271,7 +1271,11 @@ pub(crate) fn scan_into_library(
     if addons_on {
         first_ctx.config.disabled_sources.push(addon_key.to_string());
     }
+    // Games add-ons claimed in the last scan stay out of the built-in pass (`scan::claims`),
+    // also in a rescan that leaves the add-ons out.
+    let kept = scan::claims::load(db);
     let mut report = scan::run_all(&first_ctx);
+    let aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
     let mut stats = db.merge_report(&report)?;
     report.games.retain(|g| !stats.held_shortcuts.iter().any(|(s, id)| *s == g.source && *id == g.source_id));
     report.duplicates_dropped += stats.held_shortcuts.len();
@@ -1287,7 +1291,26 @@ pub(crate) fn scan_into_library(
         let mut addon_ctx = scan_ctx.clone();
         addon_ctx.config.disabled_sources =
             Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
-        let more = scan::run_all(&addon_ctx);
+        let mut more = scan::run_all(&addon_ctx);
+        // The add-ons' claims (a failed add-on pass keeps its games and the games they claimed).
+        if more.ok_sources.contains(&Source::Addon) {
+            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &report.ok_sources);
+            if let Err(e) = scan::claims::save(db, &claims.kept) {
+                log::warn!("library: keeping the add-ons' claims: {e:#}");
+            }
+            for src in &claims.claimed {
+                if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
+                    r.found = r.found.saturating_sub(1);
+                }
+            }
+            report.duplicates_dropped += claims.claimed.len();
+            if !claims.leftovers.is_empty() {
+                let back = db.merge_scan(&claims.leftovers, &[])?;
+                stats.added += back.added;
+                stats.updated += back.updated;
+                report.games.extend(claims.leftovers);
+            }
+        }
         let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
         stats.added += st2.added;
         stats.updated += st2.updated;
