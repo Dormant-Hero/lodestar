@@ -98,14 +98,12 @@ impl App {
         let changed = crate::ui::desktop::switch_off_changed_addons(&mut st);
         if !changed.is_empty() {
             log::info!("add-ons switched off until allowed again (changed since): {}", changed.join(", "));
-            let names: Vec<String> = changed
-                .iter()
-                .map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone()))
-                .collect();
-            st.notify(format!(
-                "{} changed since you allowed it, so it is off. Switch it on in Add-ons to allow it again.",
-                names.join(", ")
-            ));
+            let names = crate::ui::desktop::addon_names(&st, &changed);
+            st.notify_long(crate::ui::desktop::addons_changed_off_text(&names, true));
+            // Named again when the Add-ons window next opens, in case the notice went unseen.
+            if let Err(e) = st.db.kv_set(crate::ui::desktop::ADDONS_STARTUP_OFF_KEY, &changed.join("\n")) {
+                log::warn!("remembering the add-ons switched off at start: {e:#}");
+            }
         }
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;

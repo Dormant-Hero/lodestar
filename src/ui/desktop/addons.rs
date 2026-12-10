@@ -227,6 +227,31 @@ fn stored_ack(st: &AppState, id: &str) -> Option<Ack> {
     st.db.kv_get(&ack_key(id)).map(|t| Ack::parse(&t))
 }
 
+/// DB kv key: the add-ons switched off at start (one id a line), named in the window's banner.
+pub(crate) const STARTUP_OFF_KEY: &str = "addons.switched_off_at_start";
+
+/// The names of these add-ons (their ids when they are gone).
+pub(crate) fn addon_names(st: &AppState, ids: &[String]) -> Vec<String> {
+    ids.iter().map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone())).collect()
+}
+
+/// "X changed since you allowed it, so it is off …", for one add-on or several. `at_start`: said
+/// where the Add-ons window may not be at hand (a notice, maybe in controller mode).
+pub(crate) fn changed_off_text(names: &[String], at_start: bool) -> String {
+    let (who, it, is) = match names {
+        [one] => (one.clone(), "it", "it is"),
+        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "them", "they are"),
+        [] => return String::new(),
+    };
+    if at_start {
+        format!(
+            "{who} changed since you allowed {it}, so {is} off. Switch {it} on again in desktop mode: menu → Add-ons."
+        )
+    } else {
+        format!("{who} changed since you allowed {it}, so {is} off until you switch {it} on again.")
+    }
+}
+
 /// Switch off every add-on that is on but asks for or does more than the user allowed (an
 /// update that wasn't asked about: the window closed before it finished, or the folder was
 /// replaced by hand). Returns their ids; the caller asks again.
@@ -306,19 +331,18 @@ impl DesktopUi {
             d.refreshed = true;
             st.refresh_addons();
             keep_allowed(st);
-            let changed = switch_off_changed(st);
+            let mut changed = switch_off_changed(st);
+            // Those switched off at start (`STARTUP_OFF_KEY`) are named here too, once.
+            if let Some(earlier) = st.db.kv_get(STARTUP_OFF_KEY) {
+                let _ = st.db.kv_delete(STARTUP_OFF_KEY);
+                for id in earlier.lines().filter(|l| st.addons.get(l).is_some()) {
+                    if !changed.iter().any(|c| c == id) {
+                        changed.push(id.to_string());
+                    }
+                }
+            }
             if let Some(first) = changed.first() {
-                let names: Vec<String> = changed
-                    .iter()
-                    .map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone()))
-                    .collect();
-                d.banner = Some((
-                    format!(
-                        "{} changed since you allowed it, so it is off until you switch it on again.",
-                        names.join(", ")
-                    ),
-                    false,
-                ));
+                d.banner = Some((changed_off_text(&addon_names(st, &changed), false), false));
                 // (A prompt the window was opened for stays.)
                 if d.confirm_enable.is_none() {
                     d.selected = Some(first.clone());

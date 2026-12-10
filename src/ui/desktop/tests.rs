@@ -1983,3 +1983,15 @@ fn libraries_switch_one_addon_on() {
     super::libraries::set_addon_on(&mut cfg, "lib-b", false, is_library);
     assert_eq!(cfg.addons.enabled, ["meta", "lib-a"]);
 }
+
+#[test]
+fn changed_off_text_for_one_or_several() {
+    let one = addons::changed_off_text(&["Shop".into()], false);
+    assert_eq!(one, "Shop changed since you allowed it, so it is off until you switch it on again.");
+    let two = addons::changed_off_text(&["Shop".into(), "Other".into(), "Third".into()], true);
+    assert_eq!(
+        two,
+        "Shop, Other and Third changed since you allowed them, so they are off. Switch them on again in desktop mode: menu → Add-ons."
+    );
+    assert_eq!(addons::changed_off_text(&[], true), "");
+}

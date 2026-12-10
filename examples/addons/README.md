@@ -219,6 +219,17 @@ games up by their title (useful when titles are codes or in another language). P
 you can into `list` (a scan never goes online, and `list` values win over what is fetched later)
 and use `fetch` for what costs a request.
 
+What your `fetch` answer means to Lodestar:
+
+- `{}` (or no field it knows): you know nothing about the game. It counts as looked up; Lodestar
+  asks again only when the user chooses Download metadata….
+- `{"error": "…"}`: you couldn't answer right now. When other sources may look the game up by
+  title, they fill in and you aren't asked about it again until Download metadata…. With
+  `fill_missing_by_name = false` nothing else may, so you are asked again after the next start or
+  scan; answer `{}` for a game you will never know, so you aren't asked about it every time.
+- Running out of `timeout_secs`: asked again in a later session. After three time-outs in a row
+  your add-on is left alone for ten minutes.
+
 ## Testing by hand
 
 ```sh
