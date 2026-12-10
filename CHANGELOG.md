@@ -20,7 +20,7 @@
   installed (based on a patch by MagicOtto, made with Claude).
 - A game or store client that runs out of memory no longer takes Lodestar down with it. Games, store clients,
   links and emulators opened on their own now each run apart from Lodestar, the way your desktop starts apps,
-  so the system's monitor and logs name the game instead of Lodestar.
+  so the system's monitor and logs show them by name instead of as Lodestar.
 
 ## 0.18.9 — 10 December 2026
 

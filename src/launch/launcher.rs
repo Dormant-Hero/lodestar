@@ -107,6 +107,7 @@ pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
 
 impl Launcher {
     pub fn new(ctx: &egui::Context) -> Launcher {
+        scope::connect_early();
         let log_dir = crate::config::Paths::detect().cache_dir.join("logs");
         Launcher::with_log_dir(ctx, log_dir)
     }
@@ -289,6 +290,12 @@ impl Launcher {
             folder,
             announced,
             tag: tag.clone(),
+            // A Steam this launch starts runs on after the game: its scope is Steam's.
+            scope: if quiet.is_some() {
+                scope::Scope::new(scope::Kind::Client, "Steam")
+            } else {
+                scope::Scope::new(scope::Kind::Game(id), name)
+            },
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
