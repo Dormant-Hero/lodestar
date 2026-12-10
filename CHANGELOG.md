@@ -18,6 +18,8 @@
 ### Fixes
 - The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
   installed (based on a patch by MagicOtto, made with Claude).
+- Time the PC was asleep no longer counts as playtime for a game that was still running when Lodestar was
+  opened again, and "Playing for" in controller mode leaves it out for games Lodestar started.
 
 ## 0.18.9 — 10 December 2026
 

@@ -114,8 +114,8 @@ pub struct ControllerUi {
     /// Screen transition start.
     transition: f64,
     letter: Option<(String, f64)>,
-    /// Running game, its start (unix secs) and when this UI first saw it (ui time).
-    running: Option<(GameId, i64, f64)>,
+    /// Running game, its start and when this UI first saw it (ui time).
+    running: Option<(GameId, crate::awake::Since, f64)>,
     stop_armed: Option<f64>,
     /// "Show hidden games" (quick menu, this session): adds a Hidden Games collection.
     show_hidden: bool,
@@ -1253,7 +1253,7 @@ impl ControllerUi {
             (Some(id), Some((rid, _, _))) if id == rid => {}
             (Some(id), _) => {
                 // A game picked up at startup shows when it really started.
-                let since = st.launcher.adopted_start(id).unwrap_or_else(now_unix);
+                let since = st.launcher.adopted_start(id).unwrap_or_else(crate::awake::Since::now);
                 self.running = Some((id, since, now));
                 self.stop_armed = None;
                 self.overlay_hidden = false;

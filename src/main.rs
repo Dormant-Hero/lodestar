@@ -9,6 +9,7 @@ mod art;
 mod art_app;
 mod autostart;
 mod autostart_app;
+mod awake;
 mod cli;
 mod client_launch;
 mod cloud;

@@ -90,6 +90,8 @@ impl SpawnJob {
         // Every process of this launch inherits the tag, including ones that detach into their
         // own session (Wine/Proton do), so tracking and Stop can find all of them.
         cmd.env(track::TAG_VAR, &tag);
+        // So a Lodestar that picks the game up later times it by awake time too.
+        cmd.env(crate::awake::LAUNCH_VAR, crate::awake::launch_var_value());
         if let Some(cwd) = &r.cwd {
             cmd.current_dir(cwd);
         }

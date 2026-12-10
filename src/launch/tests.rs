@@ -420,6 +420,21 @@ fn tracks_detached_child_by_launch_tag() {
     assert!(t0.elapsed() >= Duration::from_millis(2800), "game was lost after {:?}", t0.elapsed());
 }
 
+/// Every launch records the awake clock in its environment, so a Lodestar that picks the game up
+/// after a restart can time it by awake time (see `crate::awake`).
+#[test]
+fn launches_carry_the_awake_clock_they_started_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("env");
+    let mut l = launcher(dir.path());
+    let before = crate::awake::Clocks::now().awake;
+    let script = format!("printf %s \"${}\" > '{}'", crate::awake::LAUNCH_VAR, out.display());
+    l.launch_resolved(6, "Env", &sh(&script, ResolvedKind::Process)).unwrap();
+    let _ = wait_exit(&mut l, 6, Duration::from_secs(10));
+    let v = crate::awake::parse_launch_var(&std::fs::read_to_string(&out).unwrap()).expect("recorded");
+    assert!(v >= before.saturating_sub(Duration::from_millis(1)) && v <= crate::awake::Clocks::now().awake, "{v:?}");
+}
+
 #[test]
 fn missing_program_is_an_error() {
     let dir = tempfile::tempdir().unwrap();

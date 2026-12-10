@@ -419,7 +419,10 @@ impl Ops for RealOps {
         if let Some(t) = tag {
             // The client outlives the game: not part of the game's launch (Stop / tracking),
             // closed through its record instead.
-            cmd.env(TAG_VAR, t).env_remove(crate::launch::track::TAG_VAR).process_group(0);
+            cmd.env(TAG_VAR, t)
+                .env_remove(crate::launch::track::TAG_VAR)
+                .env_remove(crate::awake::LAUNCH_VAR)
+                .process_group(0);
         }
         if let Some(d) = cwd {
             cmd.current_dir(d);

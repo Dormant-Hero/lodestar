@@ -264,8 +264,8 @@ impl ControllerUi {
             .filter(|r| r.0 == id)
             .map(|r| r.1)
             .or_else(|| st.launcher.adopted_start(id))
-            .unwrap_or_else(now_unix);
-        let secs = (now_unix() - since).max(0);
+            .unwrap_or_else(crate::awake::Since::now);
+        let secs = since.played(crate::awake::Clocks::now()).as_secs();
         let (h, m) = (secs / 3600, (secs % 3600) / 60);
         if h > 0 {
             format!("Playing for {h} h {m:02} min")

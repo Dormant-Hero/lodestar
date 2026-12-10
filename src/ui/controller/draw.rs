@@ -374,7 +374,7 @@ impl ControllerUi {
         st: &mut AppState,
         screen: Rect,
         look: &Look,
-        (id, since): (GameId, i64),
+        (id, since): (GameId, crate::awake::Since),
         now: f64,
     ) {
         let Some(game) = st.library.get(id).cloned() else {
@@ -479,7 +479,7 @@ fn playing_text(
     screen: Rect,
     look: &Look,
     mut y: f32,
-    since: i64,
+    since: crate::awake::Since,
 ) -> f32 {
     let p = ui.painter();
     let c = screen.center();
@@ -499,8 +499,9 @@ fn playing_text(
     let g = rd::layout_line(p, game.display_name(), look.title(0.05), look.text, look.sw * 0.9);
     p.galley(pos2(c.x - g.size().x / 2.0, y), g.clone(), look.text);
     y += g.size().y + look.h(0.012);
-    let mins = ((now_unix() - since).max(0) / 60) as u64;
-    let (_, _, _, hh, mm, _) = crate::theme::render::bind::local_time(since);
+    let played = since.played(crate::awake::Clocks::now()).as_secs();
+    let mins = played / 60;
+    let (_, _, _, hh, mm, _) = crate::theme::render::bind::local_time(since.unix);
     let info = match status {
         Some(s) => s.to_string(),
         None => format!(
@@ -521,7 +522,7 @@ fn playing_text(
     p.galley(pos2(ix, y), ig.clone(), look.dim);
     y += ig.size().y + look.h(0.04);
     // Refresh the minute counter once a minute only.
-    let secs_left = 60 - (now_unix() - since).rem_euclid(60);
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
+    let secs_left = 60 - played % 60;
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left));
     y
 }

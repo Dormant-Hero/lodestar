@@ -761,7 +761,7 @@ pub struct Launcher {
     /// …and of those whose session ended (stray processes of theirs aren't adopted again).
     ended_tags: std::collections::HashSet<String>,
     /// When adopted games really started (unix seconds).
-    adopted_at: HashMap<GameId, i64>,
+    adopted_at: HashMap<GameId, crate::awake::Since>,
     /// A scan for running games in progress (`start_running_scan`).
     running_scan: Option<Receiver<RunningScan>>,
     /// When the last scan for running games finished, and whether it saw something that looks
