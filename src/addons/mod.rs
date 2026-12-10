@@ -44,7 +44,7 @@
 //! - A library game without `launch` is started by running `<exec> launch <game id>` directly as the
 //!   game process (env LODESTAR_ADDON_LAUNCH=1, empty stdin): the add-on starts the game itself,
 //!   ideally with `exec`, so Lodestar tracks it. See [`AddonManager::direct_launch`].
-//! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` calls.
+//! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` / `action` calls.
 //! - The add-on sees the user's environment plus the variables above; Lodestar's own
 //!   `LODESTAR_*` variables (test homes, screenshot hooks, probes) are kept from it (`run::ADDON_ENV`).
 //! - The newest 64 KB of each add-on's stderr is kept in memory (`run::kept_log`, "View log").
@@ -269,8 +269,9 @@ pub struct AddonManager {
     no_launch: bool,
 }
 
-/// Commands that start, install or remove something (refused in no-launch runs).
-const LAUNCHING_COMMANDS: &[&str] = &["launch", "install", "uninstall"];
+/// Commands that start, install or remove something, or may show something (a menu item):
+/// refused in no-launch runs.
+const LAUNCHING_COMMANDS: &[&str] = &["launch", "install", "uninstall", "action"];
 
 impl AddonManager {
     pub fn new(addons_dir: PathBuf) -> AddonManager {
