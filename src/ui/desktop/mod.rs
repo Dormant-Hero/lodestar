@@ -60,6 +60,7 @@ pub use style::{Pal, apply_style};
 
 // Sibling modules (dialogs, tests) reach these as `super::X`.
 pub(crate) use actions::Action;
+pub(crate) use addons::switch_off_changed as switch_off_changed_addons;
 pub(crate) use debug_input::*;
 pub(crate) use facets::*;
 pub(crate) use html::strip_html;

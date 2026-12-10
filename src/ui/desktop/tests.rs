@@ -1952,6 +1952,18 @@ fn addons_switched_on_before_stay_allowed() {
     assert!(addons::switch_off_changed(&mut st).is_empty(), "once");
     st.db.kv_delete("addons.ack.legacy").unwrap();
     assert_eq!(ack(&st, "legacy"), None);
+
+    // An older answer of an add-on that is off isn't made complete, and doesn't count when it
+    // is switched on: it is asked about once more.
+    st.db.kv_set("addons.ack.was-off", "network\nnetwork\n ").unwrap();
+    addons::keep_allowed(&mut st);
+    assert_eq!(ack(&st, "was-off").as_deref(), Some("network\nnetwork\n "));
+    let info = st.addons.get("was-off").unwrap().clone();
+    assert!(!addons::acknowledged(&st, &info));
+    // Older and newer answers compare alike (doubles and blanks dropped).
+    assert!(addons::Ack::parse("network\nnetwork\n ").covers(&addons::Ack::of(&info.manifest)));
+    st.db.kv_set("addons.ack.was-off", &addons::Ack::of(&info.manifest).to_text()).unwrap();
+    assert!(addons::acknowledged(&st, &info));
 }
 
 /// Settings → Libraries: switching one library add-on on while the whole add-on source was off

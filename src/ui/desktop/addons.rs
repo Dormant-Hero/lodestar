@@ -148,21 +148,25 @@ pub(crate) struct Ack {
 
 impl Ack {
     pub fn of(m: &Manifest) -> Ack {
-        let mut p = m.permissions.clone();
-        p.sort();
-        p.dedup();
         let mut c = m.capabilities.clone();
         c.sort();
-        Ack { permissions: p, capabilities: Some(c) }
+        Ack { permissions: Self::words(m.permissions.iter().map(String::as_str)), capabilities: Some(c) }
     }
 
     pub fn parse(text: &str) -> Ack {
         if let Ok(a) = serde_json::from_str::<Ack>(text) {
-            return a;
+            return Ack { permissions: Self::words(a.permissions.iter().map(String::as_str)), ..a };
         }
-        let mut p: Vec<String> = text.lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
+        Ack { permissions: Self::words(text.lines()), capabilities: None }
+    }
+
+    /// Permission words as they are compared: trimmed, empty ones dropped, sorted, once each
+    /// (so what an older Lodestar stored compares like what this one stores).
+    fn words<'a>(w: impl Iterator<Item = &'a str>) -> Vec<String> {
+        let mut p: Vec<String> = w.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
         p.sort();
-        Ack { permissions: p, capabilities: None }
+        p.dedup();
+        p
     }
 
     pub fn to_text(&self) -> String {
@@ -272,7 +276,9 @@ pub(crate) fn keep_allowed(st: &mut AppState) {
 /// What the add-on asks for and does was shown and accepted, and hasn't changed since. Every
 /// add-on is asked once, also one that asks for nothing.
 pub(crate) fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
-    stored_ack(st, &info.manifest.id).is_some_and(|a| a.covers(&Ack::of(&info.manifest)))
+    // An answer from before capabilities were recorded only counts once the window has made it
+    // complete (`keep_allowed`, for add-ons that are on): one switched off since is asked again.
+    stored_ack(st, &info.manifest.id).is_some_and(|a| a.capabilities.is_some() && a.covers(&Ack::of(&info.manifest)))
 }
 
 fn set_enabled(st: &mut AppState, id: &str, on: bool) {
@@ -312,8 +318,11 @@ impl DesktopUi {
                     ),
                     false,
                 ));
-                d.selected = Some(first.clone());
-                d.confirm_enable = Some(first.clone());
+                // (A prompt the window was opened for stays.)
+                if d.confirm_enable.is_none() {
+                    d.selected = Some(first.clone());
+                    d.confirm_enable = Some(first.clone());
+                }
                 d.library_changed = true;
             }
         }
