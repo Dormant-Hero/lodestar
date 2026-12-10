@@ -148,6 +148,15 @@ fn v1_manifests_parse_as_before() {
     assert_eq!(both.capabilities, ["library"]);
     assert!(!both.v1_install_buttons && !both.offers_install());
     assert_eq!(Manifest::default().contract, manifest::CONTRACT_MIN);
+    // A contract 1 manifest that already used one of contract 2's key names in another shape
+    // loads as it did then (those keys were ignored).
+    let odd = manifest::parse(
+        "id = \"o\"\nexec = \"x\"\nicon = 5\ncapabilities = \"all\"\nhomepage = [1]\nlibrary = \"yes\"\n",
+    )
+    .unwrap();
+    assert_eq!((odd.icon, odd.capabilities.clone(), odd.homepage.as_str()), (None, vec!["library".to_string()], ""));
+    let odd = manifest::parse("id = \"o\"\nexec = \"x\"\nicon = \"../up.png\"\n[library]\nlabel = 3\n").unwrap();
+    assert_eq!((odd.icon.as_deref(), odd.label()), (None, "o"));
 }
 
 #[test]
@@ -192,7 +201,13 @@ fn v2_manifest_rules() {
 
 #[test]
 fn newer_contract_loads_with_an_error_and_never_runs() {
-    let three = manifest::parse("contract = 3\nid = \"n\"\nexec = \"x\"\nnew_rule = true\n").unwrap();
+    // Fields in shapes this Lodestar can't read don't hide why it can't run it.
+    let three = manifest::parse(
+        "contract = 3\nid = \"n\"\nname = \"New\"\nexec = 5\ncapabilities = \"everything\"\nnew_rule = true\n",
+    )
+    .unwrap();
+    assert_eq!(three.name, "New");
+    assert!(manifest::parse("contract = 3\nid = \"Bad Id\"\n").is_err(), "the id still names the folder");
     assert_eq!(three.contract, 3);
     let e = manifest::contract_error(&three).unwrap();
     assert_eq!(e, "Needs a newer Lodestar: it was written for add-on contract 3, this Lodestar speaks up to 2");

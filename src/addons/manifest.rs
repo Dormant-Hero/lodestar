@@ -54,7 +54,27 @@ pub fn load(dir: &Path) -> anyhow::Result<Manifest> {
 
 /// Parse and validate manifest text (does not look at the file system).
 pub fn parse(text: &str) -> anyhow::Result<Manifest> {
-    let mut m: Manifest = toml::from_str(text).map_err(|e| anyhow::anyhow!("{MANIFEST_FILE}: {}", e.message()))?;
+    let mut table: toml::Table =
+        toml::from_str(text).map_err(|e| anyhow::anyhow!("{MANIFEST_FILE}: {}", e.message()))?;
+    let contract = match table.get("contract") {
+        None => CONTRACT_MIN,
+        Some(v) => v
+            .as_integer()
+            .filter(|n| *n >= 0)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+            .ok_or_else(|| anyhow::anyhow!("{MANIFEST_FILE}: `contract` must be a whole number"))?,
+    };
+    if contract > CONTRACT_MAX {
+        // Written for a newer Lodestar: its other fields may follow rules this one doesn't
+        // know, so only what names it is read (the card shows it, `contract_error` says why).
+        return newer_contract(&table, contract);
+    }
+    if contract <= CONTRACT_MIN {
+        lenient_v1(&mut table);
+    }
+    let mut m: Manifest = toml::Value::Table(table)
+        .try_into()
+        .map_err(|e: toml::de::Error| anyhow::anyhow!("{MANIFEST_FILE}: {}", e.message()))?;
     m.id = m.id.trim().to_string();
     m.name = m.name.trim().to_string();
     m.exec = m.exec.trim().to_string();
@@ -133,8 +153,13 @@ fn validate_v2(m: &mut Manifest) -> anyhow::Result<()> {
         if icon.is_empty() {
             m.icon = None;
         } else {
-            check_relative_path("icon", icon)?;
-            m.icon = Some(icon.to_string());
+            match check_relative_path("icon", icon) {
+                Ok(()) => m.icon = Some(icon.to_string()),
+                // Contract 1 had no `icon`: a key of that name was never read, so it isn't
+                // an error now either.
+                Err(_) if m.contract <= CONTRACT_MIN => m.icon = None,
+                Err(e) => return Err(e),
+            }
         }
     }
     m.homepage = m.homepage.trim().to_string();
@@ -145,6 +170,55 @@ fn validate_v2(m: &mut Manifest) -> anyhow::Result<()> {
     }
     m.library.label = super::run::clip(&m.library.label, MAX_LABEL_LEN);
     Ok(())
+}
+
+/// Contract 1 manifests: keys that contract 2 added but that such a manifest may already use
+/// in another shape (they were ignored then) are dropped, so the manifest loads as it did.
+fn lenient_v1(t: &mut toml::Table) {
+    let str_list = |v: &toml::Value| v.as_array().is_some_and(|a| a.iter().all(toml::Value::is_str));
+    for key in ["icon", "homepage", "licence"] {
+        if t.get(key).is_some_and(|v| !v.is_str()) {
+            t.remove(key);
+        }
+    }
+    if t.get("library").is_some_and(|v| !v.is_table()) {
+        t.remove("library");
+    }
+    if t.get("capabilities").is_some_and(|v| !str_list(v)) {
+        t.remove("capabilities");
+    }
+    if let Some(lib) = t.get_mut("library").and_then(toml::Value::as_table_mut) {
+        if lib.get("label").is_some_and(|v| !v.is_str()) {
+            lib.remove("label");
+        }
+        if lib.get("fill_missing_by_name").is_some_and(|v| !v.is_bool()) {
+            lib.remove("fill_missing_by_name");
+        }
+    }
+}
+
+/// The manifest of an add-on written for a newer contract: its id, names and description.
+fn newer_contract(t: &toml::Table, contract: u32) -> anyhow::Result<Manifest> {
+    let s = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("").trim().to_string();
+    let mut m = Manifest {
+        id: s("id"),
+        name: s("name"),
+        author: s("author"),
+        version: s("version"),
+        description: s("description"),
+        contract,
+        ..Default::default()
+    };
+    if m.id.is_empty() {
+        anyhow::bail!("{MANIFEST_FILE}: `id` is missing");
+    }
+    if !valid_id(&m.id) {
+        anyhow::bail!("{MANIFEST_FILE}: id \"{}\" may only use a-z, 0-9, '-', '_' and '.' (max {MAX_ID_LEN})", m.id);
+    }
+    if m.name.is_empty() {
+        m.name = m.id.clone();
+    }
+    Ok(m)
 }
 
 /// The error of an add-on whose contract is newer than this Lodestar speaks, for its card.
