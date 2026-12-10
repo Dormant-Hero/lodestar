@@ -676,6 +676,27 @@ fn lodestar_test_variables_are_kept_from_addons() {
     assert_eq!(r["id"], "envs");
 }
 
+/// Text in any language is cut at a line (never inside a character), also past the limit.
+#[test]
+fn addon_log_cuts_between_characters() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 4 + 3 × 9 bytes a line: the limit falls inside a character for most line counts.
+    let m = installed(
+        tmp.path(),
+        "kanji",
+        "library",
+        10,
+        "i=0; while [ $i -lt 4000 ]; do printf 'n %d 東方紅魔郷東方紅魔郷\\n' $i >&2; i=$((i+1)); done; \
+         printf '\\377\\376 bad bytes\\n' >&2; echo '{}'",
+    );
+    m.call("kanji", "list", serde_json::json!({}), &enabled(&["kanji"])).unwrap();
+    m.call("kanji", "list", serde_json::json!({}), &enabled(&["kanji"])).unwrap();
+    let log = run::kept_log("kanji").unwrap();
+    assert!(log.len() <= run::MAX_KEPT_LOG);
+    assert!(log.starts_with("n "), "{:?}", &log[..20]);
+    assert!(log.ends_with("bad bytes\n"));
+}
+
 #[test]
 fn addon_log_keeps_the_newest_text() {
     let tmp = tempfile::tempdir().unwrap();

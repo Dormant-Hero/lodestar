@@ -212,17 +212,27 @@ pub(crate) fn is_internal_var(k: &std::ffi::OsStr) -> bool {
 /// The newest stderr text of every add-on (by id), for "View log" on its card.
 static LOGS: parking_lot::Mutex<BTreeMap<String, String>> = parking_lot::Mutex::new(BTreeMap::new());
 
-/// Append `line` to the add-on's kept log, dropping the oldest text past [`MAX_KEPT_LOG`].
+/// Append `line` to the add-on's kept log. Past [`MAX_KEPT_LOG`] the oldest lines go, down to
+/// three quarters of it, so a chatty add-on doesn't move the whole log for every line.
 fn keep_log(id: &str, line: &str) {
     let mut logs = LOGS.lock();
     let buf = logs.entry(id.to_string()).or_default();
     buf.push_str(line);
     buf.push('\n');
     if buf.len() > MAX_KEPT_LOG {
-        let cut = buf.len() - MAX_KEPT_LOG;
-        let cut = buf[cut..].find('\n').map_or(cut, |i| cut + i + 1).min(buf.len());
-        buf.drain(..cut);
+        trim_front(buf, MAX_KEPT_LOG / 4 * 3);
     }
+}
+
+/// Drop the start of `buf` so that at most `keep` bytes remain, cutting after a line break when
+/// there is one in what remains, and never inside a character (add-ons write any language).
+fn trim_front(buf: &mut String, keep: usize) {
+    let mut cut = buf.len().saturating_sub(keep);
+    while !buf.is_char_boundary(cut) {
+        cut += 1;
+    }
+    let cut = buf[cut..].find('\n').map_or(cut, |i| cut + i + 1);
+    buf.drain(..cut);
 }
 
 /// What the add-on wrote to stderr lately (None: nothing yet).
