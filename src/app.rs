@@ -1286,9 +1286,21 @@ pub(crate) fn scan_into_library(
     }
     // Games add-ons claimed in the last scan stay out of the built-in pass (`scan::claims`),
     // also in a rescan that leaves the add-ons out.
-    let kept = scan::claims::load(db);
+    let mut kept = scan::claims::load(db);
+    if kept.iter().any(|k| !scan_ctx.addons.enabled.contains(&k.addon)) {
+        // Switched off (or the add-on source is): its claims go, its claimed games come back.
+        kept.retain(|k| scan_ctx.addons.enabled.contains(&k.addon));
+        if let Err(e) = scan::claims::save(db, &kept) {
+            log::warn!("library: keeping the add-ons' claims: {e:#}");
+        }
+    }
     let mut report = scan::run_all(&first_ctx);
     let aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
+    for g in &aside {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == g.source) {
+            r.found = r.found.saturating_sub(1);
+        }
+    }
     let mut stats = db.merge_report(&report)?;
     report.games.retain(|g| !stats.held_shortcuts.iter().any(|(s, id)| *s == g.source && *id == g.source_id));
     report.duplicates_dropped += stats.held_shortcuts.len();
@@ -1307,9 +1319,18 @@ pub(crate) fn scan_into_library(
         let mut more = scan::run_all(&addon_ctx);
         // The add-ons' claims (a failed add-on pass keeps its games and the games they claimed).
         if more.ok_sources.contains(&Source::Addon) {
-            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &report.ok_sources);
+            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &report.ok_sources, &kept);
             if let Err(e) = scan::claims::save(db, &claims.kept) {
                 log::warn!("library: keeping the add-ons' claims: {e:#}");
+            }
+            if !claims.waiting.is_empty() {
+                let stored = db.load_all()?;
+                for &i in &claims.waiting {
+                    let g = &mut more.games[i];
+                    if let Some(row) = stored.iter().find(|r| r.source == g.source && r.source_id == g.source_id) {
+                        scan::claims::keep_stored(g, row);
+                    }
+                }
             }
             for src in &claims.claimed {
                 if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
@@ -1325,6 +1346,11 @@ pub(crate) fn scan_into_library(
             }
         }
         let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
+        if more.ok_sources.contains(&Source::Addon)
+            && let Err(e) = scan::claims::remember_folded(db, &scan::claims::load(db))
+        {
+            log::warn!("library: remembering claimed games: {e:#}");
+        }
         stats.added += st2.added;
         stats.updated += st2.updated;
         stats.removed += st2.removed;

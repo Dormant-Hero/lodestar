@@ -3,15 +3,16 @@
 //! library's row folds into the add-on game's (what the user gave it moves once, see
 //! `Db::merge_scan`'s `absorbs`), and what the add-on's entry leaves out comes from the claimed
 //! game: how to start it (while that library has it installed), its install folder, missing
-//! art, the larger playtime and the later last-played time.
+//! art and the later last-played time.
 //!
 //! Library add-ons scan in a pass of their own after the built-in libraries
 //! (`app::scan_into_library`), so a claim reaches the built-in pass through the library: the
 //! claims the last add-on pass made are kept ([`KV`]), and the built-in pass sets the games they
 //! name aside ([`set_aside`]) instead of putting them back in the library. The add-on pass then
 //! [`resolve`]s its claims against the built-in games, set aside or listed. A game set aside
-//! that nothing claims any more (the add-on dropped the claim, or its game) goes back into the
-//! library as before; one whose add-on pass failed stays aside, as the add-on's games stay.
+//! that nothing claims any more (the add-on dropped the claim, or its game, or failed while
+//! other add-ons worked and its games went missing) goes back into the library as before; when
+//! the whole add-on pass fails, the add-on games stay as they were and so do their claims.
 //!
 //! Only switched-on add-ons' claims count: switching the add-on off brings the other library's
 //! game back with the next scan. A rescan that leaves the add-ons out (the local libraries
@@ -22,6 +23,10 @@ use std::collections::HashSet;
 
 /// Library key-value entry holding the claims of the last add-on pass.
 pub const KV: &str = "addons.claims";
+/// Library key-value entry holding every game a claim has folded once (`["lutris", "42"]`
+/// pairs). Should that game's row come back (the add-on stopped claiming it for a while) and be
+/// claimed again, its playtime is not added a second time (`Db::merge_scan`).
+pub const FOLDED_KV: &str = "addons.claims.folded";
 
 /// A claim the last add-on pass made: add-on `addon` holds the game `id` of library `source`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -34,6 +39,23 @@ pub struct Kept {
 /// The claims kept in the library (none when the entry is missing or unreadable).
 pub fn load(db: &crate::db::Db) -> Vec<Kept> {
     db.kv_get(KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Remember that the games of `kept` were folded by a claim (see [`FOLDED_KV`]).
+pub fn remember_folded(db: &crate::db::Db, kept: &[Kept]) -> anyhow::Result<()> {
+    let mut all: Vec<(String, String)> =
+        db.kv_get(FOLDED_KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let before = all.len();
+    for k in kept {
+        let key = (k.source.clone(), k.id.clone());
+        if !all.contains(&key) {
+            all.push(key);
+        }
+    }
+    if all.len() == before {
+        return Ok(());
+    }
+    db.kv_set(FOLDED_KV, &serde_json::to_string(&all)?)
 }
 
 /// Keep this add-on pass's claims for the next built-in pass.
@@ -65,8 +87,11 @@ pub struct Resolved {
     pub kept: Vec<Kept>,
     /// Games set aside that nothing claims now: they go back into the library.
     pub leftovers: Vec<ScannedGame>,
-    /// The library of every game a claim took (listed or set aside).
+    /// The library of every listed game a claim took (it leaves that library's count).
     pub claimed: Vec<Source>,
+    /// Add-on games whose claimed library didn't scan this time: they keep how they started,
+    /// whether installed and the install folder from their stored row ([`keep_stored`]).
+    pub waiting: Vec<usize>,
 }
 
 /// Add-on pass: match each add-on game's claim (`same_as`) against the built-in pass's games,
@@ -74,19 +99,21 @@ pub struct Resolved {
 /// lends the add-on game what its entry left out, and its row folds into the add-on game's
 /// (`absorbs`). A claim on a game the built-in pass doesn't list still folds the row its
 /// library left behind (the game was uninstalled there), but only when that library scanned
-/// fine (`ok`) and the claim names the library's own id. The first add-on game that claims a
-/// game gets it.
+/// fine (`ok`) and the claim names the library's own id. A claim on a library that didn't
+/// scan (it failed, or wasn't part of this scan) keeps the claims it made before (`old`) and
+/// waits. The first add-on game that claims a game gets it.
 pub fn resolve(
     addon_games: &mut [ScannedGame],
     listed: &mut Vec<ScannedGame>,
     aside: Vec<ScannedGame>,
     ok: &[Source],
+    old: &[Kept],
 ) -> Resolved {
     let mut aside: Vec<Option<ScannedGame>> = aside.into_iter().map(Some).collect();
     let mut taken = vec![false; listed.len()];
     let mut claimed_keys: HashSet<(Source, String)> = HashSet::new();
     let mut out = Resolved::default();
-    for g in addon_games.iter_mut() {
+    for (idx, g) in addon_games.iter_mut().enumerate() {
         let Some(claim) = g.same_as.clone() else { continue };
         let Some((addon, _)) = crate::addons::split_source_id(&g.source_id) else { continue };
         let addon = addon.to_string();
@@ -94,6 +121,7 @@ pub fn resolve(
             Some(slot) => slot.take(),
             None => (0..listed.len()).find(|&i| !taken[i] && matches(&claim, &listed[i])).map(|i| {
                 taken[i] = true;
+                out.claimed.push(listed[i].source);
                 listed[i].clone()
             }),
         };
@@ -101,8 +129,16 @@ pub fn resolve(
             Some(other) => {
                 claimed_keys.insert((other.source, other.source_id.clone()));
                 out.kept.push(Kept { addon, source: other.source.key().to_string(), id: other.source_id.clone() });
-                out.claimed.push(other.source);
                 lend(g, other, &claim);
+            }
+            None if !ok.contains(&claim.source) => {
+                let source = claim.source.key();
+                for k in old.iter().filter(|k| k.addon == addon && k.source == source) {
+                    if !out.kept.contains(k) {
+                        out.kept.push(k.clone());
+                    }
+                }
+                out.waiting.push(idx);
             }
             None => {
                 let key = (claim.source, claim.id.clone());
@@ -151,7 +187,8 @@ fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs) {
     a.logo = a.logo.take().or(other.art.logo);
     a.icon = a.icon.take().or(other.art.icon);
     a.banner = a.banner.take().or(other.art.banner);
-    g.playtime_secs = g.playtime_secs.max(other.playtime_secs);
+    // (Not the playtime: the claimed row's own hours move to the add-on game's row once, when
+    // it folds; the library's later count would only bring them back a second time.)
     g.last_played = g.last_played.max(other.last_played);
     g.size_bytes = g.size_bytes.or(other.size_bytes);
     g.platform = g.platform.take().or(other.platform);
@@ -159,6 +196,17 @@ fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs) {
     if g.installs.is_empty() {
         g.installs = other.installs;
     }
+}
+
+/// An add-on game waiting for its claimed library ([`Resolved::waiting`]) keeps how its
+/// stored row starts (unless its entry says how), whether it is installed and its install
+/// folder, instead of falling back to what the entry alone says.
+pub fn keep_stored(g: &mut ScannedGame, stored: &crate::model::Game) {
+    if !g.same_as.as_ref().is_some_and(|c| c.own_launch) {
+        g.launch = stored.launch.clone();
+        g.installed = stored.installed;
+    }
+    g.install_dir = g.install_dir.take().or_else(|| stored.install_dir.clone());
 }
 
 #[cfg(test)]

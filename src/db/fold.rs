@@ -17,15 +17,15 @@ pub(super) fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Add)
 }
 
-/// [`fold_into`] for a game an add-on claimed (`scan::claims`): playtime and play count are the
-/// larger of the two instead of added up. The add-on game already carries the claimed game's
-/// playtime from the scan, and a claim may fold the same game again after it came back (the
-/// add-on dropped the claim for a while), which must not count its hours twice.
+/// [`fold_into`] for a game an add-on claims again (`scan::claims`): its row came back while
+/// the add-on stopped claiming it, with the hours its library counts, which already moved to
+/// the add-on game the first time. Playtime is the larger of the two instead of added up; play
+/// counts (Lodestar's own launches of each row) still add up.
 pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Larger)
 }
 
-/// How playtime and play count of two rows combine.
+/// How the playtime of two rows combines.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Count {
     Add,
@@ -117,7 +117,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
         Count::Larger => x.max(y).max(0),
     };
     b.playtime = combine(b.playtime, a.playtime);
-    b.play_count = combine(b.play_count, a.play_count);
+    b.play_count = b.play_count.max(0).saturating_add(a.play_count.max(0));
     b.last_played = match (b.last_played, a.last_played) {
         (Some(x), Some(y)) => Some(x.max(y)),
         (x, y) => x.or(y),

@@ -53,7 +53,7 @@ fn set_aside_takes_only_the_games_of_switched_on_add_ons() {
 fn a_claimed_game_folds_into_the_add_on_game_and_lends_what_it_left_out() {
     let mut listed = vec![lutris("42", "Lutris Copy", Some(("dlsite", "RJ1"))), lutris("7", "Other", None)];
     let mut addons = vec![addon_game("shop:RJ1", claim(Source::Lutris, "RJ1", Some("dlsite")))];
-    let r = resolve(&mut addons, &mut listed, vec![], &[Source::Lutris]);
+    let r = resolve(&mut addons, &mut listed, vec![], &[Source::Lutris], &[]);
     let g = &addons[0];
     assert_eq!(listed.len(), 1, "the claimed game leaves the built-in games");
     assert_eq!(listed[0].source_id, "7");
@@ -62,7 +62,7 @@ fn a_claimed_game_folds_into_the_add_on_game_and_lends_what_it_left_out() {
     assert_eq!(g.launch, lutris("42", "", None).launch, "started through Lutris, as before");
     assert_eq!(g.install_dir.as_deref(), Some(Path::new("/games/42")));
     assert_eq!(g.art.cover.as_deref(), Some(Path::new("/art/42.jpg")));
-    assert_eq!(g.playtime_secs, Some(3600));
+    assert_eq!(g.playtime_secs, None, "the hours move with the row, once");
     assert_eq!(g.last_played, Some(1_700_000_000));
     assert_eq!(g.name, "shop:RJ1", "the add-on's own name stays");
     assert_eq!(r.kept, [kept("shop", "lutris", "42")], "kept by Lutris's own id");
@@ -80,7 +80,7 @@ fn the_add_ons_own_launch_art_and_larger_playtime_win() {
     a.last_played = Some(1_600_000_000);
     let own = a.launch.clone();
     let mut addons = vec![a];
-    resolve(&mut addons, &mut listed, vec![], &[Source::Lutris]);
+    resolve(&mut addons, &mut listed, vec![], &[Source::Lutris], &[]);
     let g = &addons[0];
     assert_eq!(g.launch, own);
     assert!(g.installed, "installed through Lutris");
@@ -92,7 +92,7 @@ fn the_add_ons_own_launch_art_and_larger_playtime_win() {
     let mut gone = lutris("42", "Lutris Copy", None);
     gone.installed = false;
     let mut addons = vec![addon_game("shop:1", claim(Source::Lutris, "42", None))];
-    resolve(&mut addons, &mut vec![gone], vec![], &[Source::Lutris]);
+    resolve(&mut addons, &mut vec![gone], vec![], &[Source::Lutris], &[]);
     assert!(!addons[0].installed);
     assert_eq!(addons[0].launch, addon_game("x", None).launch);
 }
@@ -101,11 +101,31 @@ fn the_add_ons_own_launch_art_and_larger_playtime_win() {
 fn games_set_aside_are_claimed_again_or_go_back() {
     let aside = vec![lutris("42", "Claimed", None), lutris("43", "Dropped", None)];
     let mut addons = vec![addon_game("shop:1", claim(Source::Lutris, "42", None)), addon_game("shop:2", None)];
-    let r = resolve(&mut addons, &mut vec![], aside, &[Source::Lutris]);
+    let r = resolve(&mut addons, &mut vec![], aside, &[Source::Lutris], &[]);
     assert_eq!(addons[0].absorbs, [(Source::Lutris, "42".to_string())]);
     assert_eq!(r.kept, [kept("shop", "lutris", "42")]);
     assert_eq!(r.leftovers.len(), 1, "nothing claims it now: back into the library");
     assert_eq!(r.leftovers[0].source_id, "43");
+    assert!(r.claimed.is_empty(), "games set aside already left Lutris's count");
+}
+
+#[test]
+fn a_claim_on_a_library_that_did_not_scan_waits() {
+    let mut addons = vec![addon_game("shop:1", claim(Source::Lutris, "RJ1", Some("dlsite"))), addon_game("x:2", None)];
+    let old = [kept("shop", "lutris", "42"), kept("other", "lutris", "7")];
+    let r = resolve(&mut addons, &mut vec![], vec![], &[Source::Steam], &old);
+    assert_eq!(r.kept, [kept("shop", "lutris", "42")], "its claim stays");
+    assert_eq!(r.waiting, [0]);
+    assert!(addons[0].absorbs.is_empty());
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let mut row = lutris("42", "x", None);
+    row.source = Source::Addon;
+    row.source_id = "shop:1".into();
+    db.merge_scan(&[row], &[Source::Addon]).unwrap();
+    keep_stored(&mut addons[0], &db.load_all().unwrap()[0]);
+    assert!(addons[0].installed);
+    assert_eq!(addons[0].launch, lutris("42", "", None).launch, "still starts the way it did");
+    assert_eq!(addons[0].install_dir.as_deref(), Some(Path::new("/games/42")));
 }
 
 #[test]
@@ -118,7 +138,7 @@ fn the_first_claim_wins_and_a_game_not_listed_folds_only_by_its_own_id() {
         addon_game("a:3", claim(Source::Lutris, "RJ9", Some("dlsite"))),
         addon_game("a:4", claim(Source::Steam, "60", None)),
     ];
-    let r = resolve(&mut addons, &mut listed, vec![], &[Source::Lutris]);
+    let r = resolve(&mut addons, &mut listed, vec![], &[Source::Lutris], &[]);
     assert_eq!(addons[0].absorbs.len(), 1);
     assert!(addons[1].absorbs.is_empty(), "already claimed by the first");
     assert!(!addons[1].installed);
@@ -204,6 +224,7 @@ fn an_add_on_claims_a_game_lutris_installed_from_its_store() {
     };
     let lutris_row = id(&db, "lutris:42");
     db.set_favorite(lutris_row.id, true).unwrap();
+    db.record_launch(lutris_row.id, 1_700_000_000).unwrap();
 
     // The add-on claims it: one game, the add-on's, with what the user gave the Lutris row.
     shop(&data, 2, CLAIMING);
@@ -212,6 +233,7 @@ fn an_add_on_claims_a_game_lutris_installed_from_its_store() {
     let g = id(&db, "addon:shop:RJ1");
     assert!(g.favorite);
     assert_eq!(g.playtime_secs, 7200, "Lutris's hours, once");
+    assert_eq!(g.play_count, 1);
     assert!(g.installed, "installed through Lutris");
     assert!(
         matches!(&g.launch, Some(LaunchSpec::Command { program, args, .. }) if program == "lutris" && args == &["lutris:rungameid/42"])
@@ -235,7 +257,23 @@ fn an_add_on_claims_a_game_lutris_installed_from_its_store() {
     shop(&data, 2, CLAIMING);
     scan(&mut db, &home, &data, true);
     assert_eq!(names(&db), ["addon:shop:RJ1", "lutris:7"]);
-    assert_eq!(id(&db, "addon:shop:RJ1").playtime_secs, 7200);
+    let back = id(&db, "addon:shop:RJ1");
+    assert_eq!(back.playtime_secs, 7200, "claimed again: its hours aren't counted twice");
+    assert_eq!(back.play_count, 1);
+
+    // Lutris can't be read for a while: the game stays claimed, installed and started through
+    // Lutris, and doesn't come back next to it once Lutris can be read again.
+    let pga = home.join(".local/share/lutris/pga.db");
+    let good = std::fs::read(&pga).unwrap();
+    std::fs::write(&pga, "not a database").unwrap();
+    scan(&mut db, &home, &data, true);
+    let waiting = id(&db, "addon:shop:RJ1");
+    assert!(waiting.installed);
+    assert_eq!(waiting.launch, again.launch);
+    std::fs::write(&pga, good).unwrap();
+    let report = scan(&mut db, &home, &data, true);
+    assert_eq!(names(&db), ["addon:shop:RJ1", "lutris:7"]);
+    assert_eq!(report.per_source.iter().find(|(s, _)| *s == Source::Lutris).unwrap().1.found, 1);
 
     // A rescan of the local libraries only (add-ons left out) keeps it out too.
     let mut local = crate::scan::desktop::test_support::ctx(&home);
