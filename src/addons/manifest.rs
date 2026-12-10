@@ -200,7 +200,7 @@ fn validate_actions(m: &mut Manifest) -> anyhow::Result<()> {
             anyhow::bail!("{MANIFEST_FILE}: action \"{}\" is declared twice", a.id);
         }
         a.label = a.label.trim().to_string();
-        if a.label.is_empty() || a.label.chars().any(char::is_control) {
+        if a.label.is_empty() || a.label.chars().any(hidden_char) {
             a.label = a.id.clone();
         }
         a.label = super::run::clip(&a.label, MAX_LABEL_LEN);
@@ -275,6 +275,12 @@ pub fn contract_error(m: &Manifest) -> Option<String> {
             m.contract
         )
     })
+}
+
+/// A character that shows nothing or changes how the text around it reads (control
+/// characters, right-to-left overrides and isolates): kept out of what an add-on gets shown.
+pub fn hidden_char(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// `exec` and `icon` must be plain relative paths inside the add-on folder.

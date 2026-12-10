@@ -91,7 +91,12 @@ pub fn parse_reply(v: &Value) -> anyhow::Result<Outcome> {
         out.open_url = Some(u.to_string());
     }
     if let Some(m) = v.get("message").and_then(Value::as_str) {
-        let one_line: String = m.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown: String = m
+            .chars()
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .filter(|c| !super::manifest::hidden_char(*c))
+            .collect();
+        let one_line: String = shown.split_whitespace().collect::<Vec<_>>().join(" ");
         if !one_line.is_empty() {
             out.message = Some(super::run::clip(&one_line, MAX_MESSAGE));
         }

@@ -31,6 +31,8 @@ fn manifest_actions() {
         ]
     );
 
+    let bidi = parse("capabilities = [\"actions\"]\n[[actions]]\nid = \"a\"\nlabel = \"Open \\u202Eevil\"\n").unwrap();
+    assert_eq!(bidi.actions[0].label, "a", "a label with direction characters falls back to the id");
     let long =
         parse(&format!("capabilities = [\"actions\"]\n[[actions]]\nid = \"a\"\nlabel = \"{}\"\n", "x".repeat(200)))
             .unwrap();
@@ -79,6 +81,8 @@ fn replies() {
     assert_eq!(msg.message.as_deref(), Some("Signed in again"));
     assert!(msg.open_url.is_some());
     assert_eq!(p(r#"{"message": "   "}"#).unwrap().message, None);
+    let hidden = p("{\"message\": \"Hi\\u001b[2J \\u202ethere\"}").unwrap();
+    assert_eq!(hidden.message.as_deref(), Some("Hi[2J there"), "no control or direction characters");
     let long = p(&format!(r#"{{"message": "{}"}}"#, "y".repeat(1000))).unwrap();
     assert_eq!(long.message.unwrap().chars().count(), MAX_MESSAGE + 1);
 }
