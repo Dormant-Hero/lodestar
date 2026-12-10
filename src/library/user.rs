@@ -60,7 +60,8 @@ impl SmartRule {
             return false;
         }
         // Sources by `source_group_key`: a cloud service ("cloud-gfn") is a source of its own.
-        if !self.sources.is_empty() && !self.sources.iter().any(|s| s == g.source_group_key()) {
+        // The plain "addon" of an older Lodestar still means every add-on's games.
+        if !self.sources.is_empty() && !self.sources.iter().any(|s| crate::addons::registry::source_key_matches(s, g)) {
             return false;
         }
         let has = |t: &String| crate::library::has_tag(g, t);

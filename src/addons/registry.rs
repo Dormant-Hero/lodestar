@@ -131,6 +131,12 @@ pub fn group_label(key: &str) -> Option<&'static str> {
     Some(label_of_addon(addon).unwrap_or_else(|| intern(addon)))
 }
 
+/// Does Sources entry `key` hold game `g`? Its group key, or the plain "addon" that a smart
+/// collection or a saved filter of an older Lodestar may name: every add-on's games, as then.
+pub fn source_key_matches(key: &str, g: &Game) -> bool {
+    g.source_group_key() == key || (key == Source::Addon.key() && g.source == Source::Addon)
+}
+
 /// Is `key` a Sources entry of an add-on?
 pub fn is_group_key(key: &str) -> bool {
     key.strip_prefix("addon:").is_some_and(super::manifest::valid_id)

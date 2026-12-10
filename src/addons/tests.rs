@@ -383,6 +383,12 @@ fn addon_games_carry_their_addons_label_and_key() {
     assert_eq!(source_label(&steam), None);
     assert_eq!(steam.source_name(), "Steam");
     assert_eq!(steam.source_group_key(), "steam");
+    // The plain "addon" of an older smart collection or saved filter still means every add-on's games.
+    assert!(registry::source_key_matches("addon", &g) && registry::source_key_matches("addon", &other));
+    assert!(
+        registry::source_key_matches("addon:reg-store", &g) && !registry::source_key_matches("addon:reg-store", &other)
+    );
+    assert!(!registry::source_key_matches("addon", &steam) && registry::source_key_matches("steam", &steam));
     assert_eq!(source_icon_path(&steam), None);
     // An add-on game whose id can't be read falls back to the plain source.
     let odd = addon_game("noid", None);

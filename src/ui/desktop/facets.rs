@@ -47,7 +47,7 @@ impl SrcKey {
     }
 
     pub fn matches(self, g: &crate::model::Game) -> bool {
-        g.source_group_key() == self.0
+        crate::addons::registry::source_key_matches(self.0, g)
     }
 }
 
