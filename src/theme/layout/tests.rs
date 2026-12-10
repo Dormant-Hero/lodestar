@@ -188,7 +188,7 @@ fn a_tree_laid_out_again_keeps_its_viewbox_scale() {
 }
 
 #[test]
-fn a_node_taken_out_between_layouts_ends_as_one_never_laid_out() {
+fn a_node_taken_out_between_layouts_is_placed_and_scaled_as_one_never_laid_out() {
     // Under a viewbox, which scales the slot and the scale of everything below it.
     let tree = |gone: bool| {
         let mut out = node("out");
