@@ -5,12 +5,12 @@ id = "example-full"
 name = "Example Full"
 author = "Lodestar"
 version = "1.0.0"
-description = "Lists two demo games under its own name and icon. Shows the contract 2 manifest."
+description = "Lists two demo games under its own name and icon, and describes them. Shows the contract 2 manifest."
 homepage = "https://github.com/Dormant-Hero/Lodestar"
 licence = "MIT"
 exec = "main.sh"
 timeout_secs = 10
-capabilities = ["library"]
+capabilities = ["library", "metadata"]
 permissions = []
 icon = "icon.svg"
 

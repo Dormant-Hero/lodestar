@@ -999,7 +999,7 @@ fn example_full_addon_works() {
     assert!(info.is_usable(), "{:?}", info.error);
     let man = &info.manifest;
     assert_eq!(man.contract, 2);
-    assert_eq!(man.capabilities, ["library"]);
+    assert_eq!(man.capabilities, ["library", "metadata"]);
     assert_eq!(man.label(), "Demo Store");
     assert!(!man.offers_install(), "no `install` capability: no Install / Uninstall buttons");
     assert!(man.homepage_url().is_some());
@@ -1011,6 +1011,18 @@ fn example_full_addon_works() {
     assert_eq!(games[0].name, "Demo Store Game");
     assert!(games.iter().all(|g| g.source_label.as_deref() == Some("Demo Store")));
     assert_eq!(games[0].meta.developer.as_deref(), Some("Demo Studio"));
+    assert_eq!(games[0].meta.tags, ["Cosy", "Short", "Relaxing"]);
+    assert_eq!(games[0].meta.release_date.as_deref(), Some("2026-03-05"));
+    assert_eq!(games[0].meta.release_year, Some(2026));
+    assert_eq!(games[0].meta.extra.get("product_code").map(String::as_str), Some("DS-0001"));
+    assert_eq!(games[1].meta.release_year, Some(2025), "a month gives the year");
+    assert_eq!(games[1].meta.can_install, Some(false));
+    // Asked about its own game by id: it fills what the list entry left out.
+    let own = metadata::fetch_own(&m, &cfg, "example-full", "store-two", "Demo Store Puzzle").unwrap();
+    assert_eq!(own.meta.publisher.as_deref(), Some("Demo Store"));
+    assert_eq!(own.meta.tags, ["Puzzle", "Short"]);
+    assert!(metadata::fetch_own(&m, &cfg, "example-full", "nope", "Nope").is_none(), "an empty answer is none");
+    assert!(run::kept_log("example-full").unwrap().contains("fetch store-two"));
     let Some(LaunchSpec::Command { args, .. }) = &games[1].launch else { panic!() };
     assert_eq!(args, &["launch", "store-two"]);
     assert!(run::kept_log("example-full").unwrap().contains("contract 2"), "the add-on saw LODESTAR_CONTRACT");
@@ -1019,7 +1031,7 @@ fn example_full_addon_works() {
     assert_eq!(g.source_name(), "Demo Store");
     assert_eq!(g.source_group_key(), "addon:example-full");
     assert_eq!(source_icon_path(&g), info.icon_path);
-    assert!(metadata::lookup(&m, &cfg, "Celeste", None).is_none(), "not a metadata add-on");
+    assert!(metadata::lookup(&m, &cfg, "Celeste", None).is_none(), "it describes only its own games");
 }
 
 #[test]

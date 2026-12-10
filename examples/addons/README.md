@@ -11,8 +11,9 @@ The add-ons here are complete examples in plain POSIX `sh` with no dependencies:
   only wait two seconds.
 - `example-metadata/`: a **metadata** add-on written for contract 1. It answers `search` and
   `fetch` with fixed details.
-- `example-full/`: a library add-on written for **contract 2**. Its games appear as their own
-  library, "Demo Store", with its own icon.
+- `example-full/`: a library and metadata add-on written for **contract 2**. Its games appear as
+  their own library, "Demo Store", with its own icon, tags, links and an age rating, and it
+  answers `fetch` for its own games.
 
 ## Installing
 
@@ -147,7 +148,10 @@ counts as a failure. Replies are limited to 8 MB.
   "banner": "...",
   "playtime_secs": 3600, "last_played": 1767225600, "size_bytes": 123456789,
   "description": "...", "developer": "...", "publisher": "...", "genres": ["RPG"],
-  "release_year": 2024, "platform": "linux"
+  "release_year": 2024, "platform": "linux",
+  "tags": ["Cute", "Puzzle"], "release_date": "2024-03-05", "series": "...",
+  "store_url": "https://…", "links": [{"label": "Forum", "url": "https://…"}],
+  "extra": {"rj_code": "RJ01234"}, "age_rating": "PEGI 12", "can_install": true
 }]}
 ```
 
@@ -167,10 +171,23 @@ counts as a failure. Replies are limited to 8 MB.
   Otherwise Lodestar's own art lookup fills in missing art by name.
 - If one library add-on fails, the other add-ons' games still update. If every enabled library
   add-on fails, the add-on games keep their previous state.
-- Coming in the next release (contract 2 fields Lodestar will read from `list` entries; a
-  Lodestar that doesn't know them ignores them): `tags`, `release_date` (`"YYYY-MM-DD"` or
-  `"YYYY-MM"`), `series`, `store_url`, `links`, `extra`, `age_rating` and a per-game
-  `can_install`. Don't invent other names for these.
+- Fields Lodestar 0.19 added (all optional; a Lodestar that doesn't know them ignores them):
+  - `tags`: your store's tags, at most 64 of at most 64 characters. They show on the game page
+    as "Store tags" and never change the user's own Tags.
+  - `release_date`: `"YYYY-MM-DD"`, or `"YYYY-MM"` when you only know the month (that gives the
+    year). `release_year` is worked out from it when you don't send one.
+  - `series`: the series or franchise.
+  - `store_url`: the game's page on your store, shown as "<your label> page" with the game's
+    links. `links`: up to 8 more, as `{"label", "url"}`. Web addresses only.
+  - `extra`: up to 32 values of at most 200 characters under keys of `a-z`, `0-9` and `_` (at
+    most 32 characters), for things Lodestar has no field for (a product code, a circle's
+    name). Themes can show them; Lodestar's own pages don't.
+  - `age_rating`: `"PEGI 18"`, `"ESRB M"`, `"adult"` … shown on the game page unless the user
+    set their own.
+  - `can_install`: `false` hides Install and Uninstall for this one game (one the store no
+    longer offers), even with the `install` capability.
+  - Reserved, not read yet: `description_rich`, `players`, `rating`. Don't use these names for
+    anything else.
 
 The other library commands:
 
@@ -183,16 +200,22 @@ The other library commands:
 
 - `search` `{"name", "year"}` returns `{"results": [{"id", "name", "year"}]}`.
 - `fetch` `{"id", "name"}` returns the same fields as a `list` entry: `description`, `developer`,
-  `publisher`, `genres`, `release_year`, plus art (`cover`, `hero`, `logo`, `icon`, `banner`).
-  Art can be paths or http(s) URLs.
+  `publisher`, `genres`, `release_year`, the fields Lodestar 0.19 added, plus art (`cover`,
+  `hero`, `logo`, `icon`, `banner`). Art can be paths or http(s) URLs.
 
-Lodestar takes the result whose name matches the game's (ignoring case and punctuation; the year
-decides between several). Without such a result the game is left alone. Lodestar asks metadata
-add-ons for games the built-in sources (Steam store, SteamGridDB) left without a description or art.
+For games of other sources, Lodestar takes the `search` result whose name matches the game's
+(ignoring case and punctuation; the year decides between several). Without such a result the game
+is left alone. Lodestar asks metadata add-ons for games the built-in sources (Steam store,
+SteamGridDB) left without a description or art.
 
-Coming in the next release: an add-on with both `library` and `metadata` is asked `fetch` with
-`{"id": <its own game id>, "own": true}` first for its own games, before any built-in source, and
-`fill_missing_by_name = false` keeps the built-in sources from looking its games up by title.
+**Your own games.** An add-on with both `library` and `metadata` is asked about its own games
+first, before any built-in source, with `fetch` and `{"id": <your game id>, "name", "own": true}`:
+`own` says the id is the one your `list` gave, not one from your `search` results. Your answer
+fills what the game's `list` entry left empty; the built-in sources only fill what is still
+missing after that. With `fill_missing_by_name = false` in `[library]`, nothing else looks your
+games up by their title (useful when titles are codes or in another language). Put everything
+you can into `list` (a scan never goes online, and `list` values win over what is fetched later)
+and use `fetch` for what costs a request.
 
 ## Testing by hand
 
@@ -201,4 +224,5 @@ cd example-library
 printf '{}' | LODESTAR_ADDON_SETTINGS='{"prefix":"Demo"}' ./main.sh list
 printf '{"name":"Celeste"}' | ../example-metadata/main.sh search
 printf '{}' | LODESTAR_CONTRACT=2 ../example-full/main.sh list
+printf '{"id":"store-two","own":true}' | LODESTAR_CONTRACT=2 ../example-full/main.sh fetch
 ```

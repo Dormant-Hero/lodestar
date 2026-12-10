@@ -6,7 +6,7 @@
 #
 # LODESTAR_CONTRACT says which contract the host speaks to us: "2" here. An older Lodestar
 # doesn't set it and treats this add-on as a contract 1 library add-on; the replies below
-# work for both.
+# work for both (it ignores the fields it doesn't know).
 set -eu
 
 cmd="${1:-}"
@@ -33,13 +33,37 @@ list)
     printf '{"games":['
     printf '{"id":"store-one","name":"%s Store Game","installed":true,' "$prefix"
     printf '"launch":{"program":"sh","args":["-c","sleep 2"]},'
-    printf '"developer":"Demo Studio","publisher":"Demo Store","genres":["Demo"],"release_year":2026,'
-    printf '"platform":"linux",'
+    printf '"developer":"Demo Studio","publisher":"Demo Store","genres":["Demo"],'
+    printf '"release_date":"2026-03-05","series":"Demo Saga","platform":"linux",'
+    printf '"tags":["Cosy","Short","Relaxing"],"age_rating":"PEGI 3",'
+    printf '"store_url":"https://example.org/demo-store/store-one",'
+    printf '"links":[{"label":"Demo forum","url":"https://example.org/demo-store/forum"}],'
+    printf '"extra":{"product_code":"DS-0001"},'
     printf '"description":"A demo game listed by the contract 2 example add-on. It waits two seconds and exits."}'
     printf ',{"id":"store-two","name":"%s Store Puzzle","installed":true,' "$prefix"
-    printf '"developer":"Demo Studio","genres":["Demo","Puzzle"],"release_year":2025,'
+    printf '"developer":"Demo Studio","genres":["Demo","Puzzle"],"release_date":"2025-11",'
+    printf '"can_install":false,'
     printf '"description":"Started through the add-on itself (main.sh launch store-two)."}'
     printf ']}\n'
+    ;;
+fetch)
+    # Asked about one of our own games ("own": true, the id from our list), first, before
+    # Lodestar looks anywhere else. Fill in what the list entry left out.
+    id=$(json_str id "$request")
+    echo "example-full: fetch $id" >&2
+    case "$id" in
+    store-two)
+        printf '{"publisher":"Demo Store","tags":["Puzzle","Short"],"age_rating":"PEGI 3",'
+        printf '"store_url":"https://example.org/demo-store/store-two"}\n'
+        ;;
+    *)
+        printf '{}\n'
+        ;;
+    esac
+    ;;
+search)
+    # Only our own games are described here: no results for other games' names.
+    printf '{"results":[]}\n'
     ;;
 launch)
     printf '{"launch":{"program":"sh","args":["-c","sleep 2"]}}\n'

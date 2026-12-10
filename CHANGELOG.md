@@ -24,6 +24,11 @@
 - **An add-on now says what it does** (lists games, describes games, installs games), and Lodestar shows only
   the buttons that match: Install and Uninstall appear for an add-on's games only when the add-on says it can
   install. Add-ons you already have keep working exactly as before, Install buttons included.
+- **Add-ons can describe their own games fully**: release date, series, their store's tags (shown as Store
+  tags on the game page, apart from your own Tags), an age rating, and links to the game's page on their store.
+  Lodestar asks an add-on about its own games first, before looking them up anywhere else, and an add-on can ask
+  that its games are never looked up elsewhere by name. An add-on can also hide Install for a single game its
+  store no longer offers.
 - An add-on written for a newer Lodestar than yours is shown with "Needs a newer Lodestar" on its card and is
   never run.
 - **Switching on an add-on now always explains what it can do**, also when it asks for nothing special: an add-on
