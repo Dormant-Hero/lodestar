@@ -474,13 +474,19 @@ fn poll_job(st: &mut AppState, d: &mut AddonsDlg) {
             // An update that asks for more (or does more) than the user allowed goes off until
             // they allow it again, and the prompt says what changed.
             let changed = on && st.addons.get(&id).is_some_and(|a| !acknowledged(st, a));
-            if changed {
+            // An update for a newer Lodestar can't run here: off, with no prompt to switch it on.
+            let newer = st.addons.get(&id).is_some_and(|a| a.error.is_some());
+            if changed || (on && newer) {
                 set_enabled(st, &id, false);
                 st.save_config();
-                d.confirm_enable = Some(id.clone());
+                if !newer {
+                    d.confirm_enable = Some(id.clone());
+                }
             }
             d.banner = Some((
-                if changed {
+                if on && newer {
+                    format!("Updated {name}. This version needs a newer Lodestar, so it is off.")
+                } else if changed {
                     format!("Updated {name}. It asks for something new, so it is off until you switch it on again.")
                 } else if on {
                     format!("Updated {name}.")
@@ -1039,7 +1045,7 @@ fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pa
                 ui.label(RichText::new(format!("Installed from: {}", origin_text(r, st))).size(12.0).color(pal.dim));
             }
             ui.add_space(6.0);
-            let f = button_row(ui, pal, Buttons::primary("Switch on", true).cancel("Cancel"), |_| {});
+            let f = button_row(ui, pal, Buttons::primary("Switch on", c.usable).cancel("Cancel"), |_| {});
             if f.primary {
                 if let Err(e) = st.db.kv_set(&ack_key(&c.id), &now.to_text()) {
                     log::warn!("remembering that add-on {} was allowed: {e:#}", c.id);

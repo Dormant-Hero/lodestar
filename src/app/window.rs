@@ -93,9 +93,19 @@ impl App {
         // An add-on changed on disk since it was allowed (an update that finished as Lodestar
         // quit, a folder replaced by hand) stays off until it is asked about again, before a
         // scan or a lookup runs it.
+        // (Add-ons on since before every add-on was asked about count as allowed first.)
+        crate::ui::desktop::keep_allowed_addons(&mut st);
         let changed = crate::ui::desktop::switch_off_changed_addons(&mut st);
         if !changed.is_empty() {
             log::info!("add-ons switched off until allowed again (changed since): {}", changed.join(", "));
+            let names: Vec<String> = changed
+                .iter()
+                .map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone()))
+                .collect();
+            st.notify(format!(
+                "{} changed since you allowed it, so it is off. Switch it on in Add-ons to allow it again.",
+                names.join(", ")
+            ));
         }
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;
