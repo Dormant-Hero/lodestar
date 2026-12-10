@@ -1547,6 +1547,25 @@ fn a_switch_update_known_by_its_version_alone_goes_with_its_game() {
     let celeste = games.iter().find(|g| g.name == "Celeste").unwrap();
     assert_eq!(celeste.emu.as_ref().unwrap().updates, [sw.join("Celeste/Celeste v1.4.nsp")]);
     assert_eq!(play_file(vec![ryujinx()], celeste), sw.join("Celeste/Celeste.nsp"));
+
+    // A number that is part of the title, and a cartridge image, make a game of their own.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    for f in [
+        "Danganronpa.xci",
+        "Danganronpa V3.xci",
+        "Kingdom Hearts.nsp",
+        "Kingdom Hearts 2.5.nsp",
+        "Sonic Mania.nsp",
+        "Sonic Mania V2.nsp",
+        "Hollow Knight.nsp",
+        "Hollow Knight v1.5.xci",
+    ] {
+        write_file(&sw.join(f), [1u8; 64]);
+    }
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 8, "{:?}", summary(&games));
+    assert!(games.iter().all(|g| g.emu.as_ref().unwrap().files.is_empty()), "{:?}", summary(&games));
 }
 
 #[test]

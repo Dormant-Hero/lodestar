@@ -286,8 +286,9 @@ fn scan_roots(
     (out, per_root)
 }
 
-/// A Switch file named like the game next to it plus a version ("Celeste v1.4.nsp" beside
-/// "Celeste.nsp") is that game's update when neither has a title id.
+/// A Switch file named like the game next to it plus an update's version ("Celeste v1.4.nsp"
+/// beside "Celeste.nsp") is that game's update when neither has a title id. A cartridge image
+/// (.xci, .xcz) is always a game.
 fn version_named_updates(cands: &mut [Candidate]) {
     let plain = |c: &Candidate| c.platform.id == "nintendo_switch" && c.role.is_none() && c.probe.title_id.is_none();
     let games: HashSet<(Option<PathBuf>, String)> = cands
@@ -295,13 +296,31 @@ fn version_named_updates(cands: &mut [Candidate]) {
         .filter(|c| plain(c))
         .map(|c| (c.rom.parent().map(Path::to_path_buf), names::key(&c.name_src)))
         .collect();
-    for c in cands.iter_mut().filter(|c| plain(c)) {
-        let base = without_version_words(&c.name_src);
-        let numbered = c.name_src.trim_start()[base.len()..].contains(|ch: char| ch.is_ascii_digit());
-        if numbered && !base.is_empty() && games.contains(&(c.rom.parent().map(Path::to_path_buf), names::key(base))) {
+    let cartridge = |c: &Candidate| matches!(names::ext(&walk_name(&c.rom)).as_str(), "xci" | "xcz");
+    for c in cands.iter_mut().filter(|c| plain(c) && !cartridge(c)) {
+        if let Some(base) = without_update_version(&c.name_src)
+            && games.contains(&(c.rom.parent().map(Path::to_path_buf), names::key(base)))
+        {
             c.role = Some(Role::Update);
         }
     }
+}
+
+/// A name without the update version at its end: "Celeste v1.4" or "Celeste Update 2" ->
+/// "Celeste". A number alone is part of a title ("Danganronpa V3", "Kingdom Hearts 2.5").
+fn without_update_version(name: &str) -> Option<&str> {
+    let (head, last) = name.trim().rsplit_once(' ')?;
+    let numbers =
+        |w: &str| !w.is_empty() && w.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let head = head.trim_end();
+    if let Some((title, word)) = head.rsplit_once(' ')
+        && ["update", "upd", "patch"].contains(&word.to_lowercase().as_str())
+        && numbers(last.trim_start_matches(['v', 'V']))
+    {
+        return Some(title.trim_end());
+    }
+    let dotted = last.strip_prefix(['v', 'V']).is_some_and(|v| v.contains('.') && numbers(v));
+    dotted.then_some(head)
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
