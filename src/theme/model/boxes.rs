@@ -34,6 +34,50 @@ pub enum Length {
     Word(String),
 }
 
+/// What a size says (`Length::size`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size<'a> {
+    Points(f32),
+    /// As big as its content.
+    Auto,
+    /// This many shares of the room left (`"*"` is one).
+    Share(f32),
+    /// The `[palette]` number of this name.
+    Named(&'a str),
+    /// A `{ui.…}` binding, whole: what it resolves to is read as a size in its turn.
+    Setting(&'a str),
+}
+
+impl Length {
+    /// What the size says; None for one Lodestar can't read (a negative or infinite number,
+    /// `"3x"`, a binding that isn't one whole `{ui.…}`), which is laid out as if it weren't set.
+    pub fn size(&self) -> Option<Size<'_>> {
+        match self {
+            Length::Fixed(v) => (v.is_finite() && *v >= 0.0).then_some(Size::Points(*v)),
+            Length::Word(w) => Size::read(w),
+        }
+    }
+}
+
+impl<'a> Size<'a> {
+    /// A size word, as `Length::size` reads it.
+    pub fn read(word: &'a str) -> Option<Size<'a>> {
+        let w = word.trim();
+        if w == "auto" {
+            return Some(Size::Auto);
+        }
+        if let Some(n) = w.strip_suffix('*') {
+            let share = if n.is_empty() { 1.0 } else { n.parse::<f32>().ok()? };
+            return (share.is_finite() && share > 0.0).then_some(Size::Share(share));
+        }
+        if let Some(name) = w.strip_prefix('@') {
+            return (!name.is_empty()).then_some(Size::Named(name));
+        }
+        let inner = w.strip_prefix("{ui.")?.strip_suffix('}')?;
+        (!inner.is_empty() && !inner.contains(['{', '}'])).then_some(Size::Setting(w))
+    }
+}
+
 /// A row or column of a grid box: a size, or a size with limits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -136,4 +180,30 @@ pub enum Action {
 pub enum Tooltip {
     Text(String),
     View { view: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(w: &str) -> Option<Size<'_>> {
+        Size::read(w)
+    }
+
+    #[test]
+    fn size_words_read_only_what_they_can_mean() {
+        assert_eq!(word("auto"), Some(Size::Auto));
+        assert_eq!(word(" * "), Some(Size::Share(1.0)));
+        assert_eq!(word("2.5*"), Some(Size::Share(2.5)));
+        assert_eq!(word("@gap"), Some(Size::Named("gap")));
+        assert_eq!(word("{ui.cover_width}"), Some(Size::Setting("{ui.cover_width}")));
+        for unreadable in ["3x", "", "0*", "-1*", "inf*", "NaN*", "@", "{game.playtime}", "{ui.}", "{ui.a}{ui.b}", "12"]
+        {
+            assert_eq!(word(unreadable), None, "{unreadable}");
+        }
+        assert_eq!(Length::Fixed(12.5).size(), Some(Size::Points(12.5)));
+        for bad in [-1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(Length::Fixed(bad).size(), None, "{bad}");
+        }
+    }
 }

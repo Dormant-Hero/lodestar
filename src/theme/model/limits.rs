@@ -102,6 +102,8 @@ pub const TILES: usize = 16_384;
 pub const FONT_PX: f32 = 512.0;
 /// The notes one load, one fill or the Check page lists; past them one note counts the rest.
 pub const NOTES: usize = 1_000;
+/// The rows, and the columns, of one grid box.
+pub const TRACKS: usize = 256;
 /// The elements of one view, nested ones counted, and of the whole theme.
 pub const ELEMENTS_PER_VIEW: usize = 5_000;
 pub const ELEMENTS: usize = 50_000;
@@ -329,6 +331,10 @@ fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Not
             }
             "textlist" => c.number(e, "row_height", ROW_HEIGHT),
             "text" => c.number(e, "max_lines", MAX_LINES),
+            "box" | "scroll" => {
+                c.count(e, "", "row_sizes", TRACKS);
+                c.count(e, "", "column_sizes", TRACKS);
+            }
             _ => {}
         }
     }
@@ -676,6 +682,30 @@ mod tests {
             assert!(c.unread.contains("visible_if"));
             assert!(notes.iter().any(|n| n.key == "[games] e.visible_if"), "{notes:?}");
             assert!(f.to_theme_toml(None).unwrap().contains(&cond), "kept in the file");
+        });
+    }
+
+    #[test]
+    fn a_grid_box_keeps_its_first_256_rows_and_columns() {
+        small_stack(|| {
+            let sizes = |n: usize| format!("[{}]", vec!["10"; n].join(", "));
+            let src = format!(
+                "[[desktop.views.page.elements]]\ntype = \"box\"\nid = \"g\"\nlayout = \"grid\"\n\
+                 row_sizes = {}\ncolumn_sizes = {}\n",
+                sizes(100_000),
+                sizes(TRACKS)
+            );
+            let (f, notes) = limited(&src);
+            let Some(crate::theme::Element::Box { keys, .. }) =
+                f.desktop.views.get(crate::theme::DeskPart::Page).and_then(|v| v.elements.first())
+            else {
+                panic!("{notes:?}")
+            };
+            assert_eq!((keys.row_sizes.len(), keys.column_sizes.len()), (TRACKS, TRACKS));
+            let trimmed: Vec<_> = notes.iter().map(|n| (n.key.as_str(), &n.kind)).collect();
+            assert_eq!(trimmed.len(), 1, "{trimmed:?}");
+            assert!(trimmed[0].0.ends_with("row_sizes"), "{trimmed:?}");
+            assert_eq!(*trimmed[0].1, NoteKind::Trimmed { count: 100_000, kept: TRACKS });
         });
     }
 

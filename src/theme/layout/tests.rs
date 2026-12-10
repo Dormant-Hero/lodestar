@@ -169,6 +169,62 @@ fn alignment_size_limits_canvas_viewbox_and_overflow() {
 }
 
 #[test]
+fn a_tree_laid_out_again_keeps_its_viewbox_scale() {
+    let mut root = node("root");
+    let mut vb = node("vb");
+    vb.panel = Panel::Viewbox { stretch: Scale::Uniform };
+    let mut inner = node("inner");
+    inner.panel = Panel::Viewbox { stretch: Scale::Uniform };
+    inner.width = Some(960.0);
+    inner.height = Some(540.0);
+    inner.children = vec![fixed("inside", 480.0, 270.0)];
+    vb.children = vec![inner];
+    root.children = vec![vb];
+    layout(&mut root, &mut Rough);
+    let once = (find(&root, "inside").rect, find(&root, "inside").scale);
+    assert_eq!(once, (Rect::new(0.0, 0.0, 1920.0, 1080.0), 4.0), "twice by each viewbox");
+    layout(&mut root, &mut Rough);
+    assert_eq!((find(&root, "inside").rect, find(&root, "inside").scale), once);
+}
+
+#[test]
+fn a_node_taken_out_between_layouts_is_placed_and_scaled_as_one_never_laid_out() {
+    // Under a viewbox, which scales the slot and the scale of everything below it.
+    let tree = |gone: bool| {
+        let mut out = node("out");
+        out.margin = [10.0; 4];
+        out.children = vec![fixed("under", 100.0, 50.0)];
+        if gone {
+            out.vis = Vis::Collapsed;
+        }
+        let mut row = node("row");
+        row.panel = Panel::Stack { horizontal: true };
+        row.children = vec![fixed("kept", 480.0, 135.0), out];
+        let mut vb = node("vb");
+        vb.panel = Panel::Viewbox { stretch: Scale::Uniform };
+        vb.children = vec![row];
+        let mut root = node("root");
+        root.children = vec![vb];
+        root
+    };
+    let placed = |root: &N| ["kept", "out", "under"].map(|name| (find(root, name).rect, find(root, name).slot));
+    let scales = |root: &N| ["kept", "out", "under"].map(|name| find(root, name).scale);
+    let mut never = tree(true);
+    layout(&mut never, &mut Rough);
+    assert_eq!(scales(&never), [4.0; 3]);
+    assert_eq!(placed(&never)[1], (Rect::new(1920.0, 270.0, 0.0, 0.0), Rect::new(0.0, 270.0, 0.0, 0.0)));
+
+    let mut taken_out = tree(false);
+    layout(&mut taken_out, &mut Rough);
+    assert_eq!(scales(&taken_out), [3.2; 3], "the row is 600 wide with it in");
+    taken_out.children[0].children[0].children[1].vis = Vis::Collapsed;
+    for _ in 0..2 {
+        layout(&mut taken_out, &mut Rough);
+        assert_eq!((placed(&taken_out), scales(&taken_out)), (placed(&never), scales(&never)));
+    }
+}
+
+#[test]
 fn text_and_images_measure() {
     let mut root = node("root");
     root.panel = Panel::Stack { horizontal: false };
@@ -229,4 +285,95 @@ fn grids_without_definitions_in_a_stack_size_to_their_content() {
     assert_eq!(find(&stack, "g1").rect, Rect::new(0.0, 0.0, 100.0, 27.0));
     assert_eq!(find(&stack, "t2").rect, Rect::new(0.0, 42.0, 100.0, 27.0));
     assert_eq!(find(&stack, "stack").rect.h, 84.0);
+}
+
+#[test]
+fn text_specs_space_lines_singly_by_default() {
+    assert_eq!(TextSpec::default().line_spacing, 1.0);
+    assert_eq!(TextSpec::default().letter_spacing, 0.0);
+}
+
+#[test]
+fn rough_measures_as_before_at_the_default_text_keys() {
+    let plain = TextSpec { text: "x".repeat(10), size: 20.0, ..TextSpec::default() };
+    assert_eq!(Rough.measure(&plain, INF), [10.0 * 20.0 * 0.52, 20.0 * 1.33]);
+    let spaced = TextSpec { letter_spacing: 0.1, line_spacing: 2.0, ..plain.clone() };
+    assert_eq!(Rough.measure(&spaced, INF), [10.0 * (20.0 * 0.52 + 2.0), 20.0 * 1.33 * 2.0]);
+    let upper = TextSpec { case: crate::theme::Case::Upper, ..plain.clone() };
+    assert_eq!(Rough.measure(&upper, INF)[0], 10.0 * 20.0 * 0.56);
+}
+
+#[test]
+fn a_gap_goes_between_the_children_a_stack_places() {
+    let mut stack = node("stack");
+    stack.panel = Panel::Stack { horizontal: false };
+    stack.gap = [0.0, 10.0];
+    stack.va = Al::Start;
+    let mut gone = fixed("gone", 50.0, 20.0);
+    gone.vis = Vis::Collapsed;
+    let mut hidden = fixed("hidden", 50.0, 20.0);
+    hidden.vis = Vis::Hidden;
+    stack.children = vec![gone, fixed("a", 50.0, 20.0), hidden, fixed("b", 50.0, 20.0)];
+    layout(&mut stack, &mut Rough);
+    assert_eq!(find(&stack, "a").rect.y, 0.0, "no gap before the first child it places");
+    assert_eq!(find(&stack, "hidden").rect.y, 30.0, "a hidden child keeps its place");
+    assert_eq!(find(&stack, "b").rect.y, 60.0);
+    assert_eq!(find(&stack, "stack").rect.h, 80.0, "no gap after the last");
+}
+
+#[test]
+fn a_wrap_puts_gaps_between_items_and_lines_but_not_at_line_ends() {
+    let mut wrap = node("wrap");
+    wrap.panel = Panel::Wrap { horizontal: true };
+    wrap.gap = [10.0, 5.0];
+    wrap.width = Some(100.0);
+    wrap.ha = Al::Start;
+    wrap.va = Al::Start;
+    let mut gone = fixed("gone", 30.0, 20.0);
+    gone.vis = Vis::Collapsed;
+    wrap.children = vec![fixed("a", 30.0, 20.0), gone, fixed("b", 30.0, 20.0), fixed("c", 30.0, 20.0)];
+    layout(&mut wrap, &mut Rough);
+    assert_eq!(find(&wrap, "b").rect, Rect::new(40.0, 0.0, 30.0, 20.0));
+    // 70 + 10 + 30 passes 100: the next line, one gap down.
+    assert_eq!(find(&wrap, "c").rect, Rect::new(0.0, 25.0, 30.0, 20.0));
+    assert_eq!(find(&wrap, "wrap").rect.h, 45.0);
+}
+
+#[test]
+fn a_grid_puts_gaps_between_its_tracks() {
+    let mut grid = node("grid");
+    grid.panel = Panel::Grid {
+        rows: vec![Def::new(Len::Auto), Def::new(Len::Auto)],
+        cols: vec![Def::new(Len::Star(1.0)), Def::new(Len::Star(1.0))],
+    };
+    grid.gap = [20.0, 4.0];
+    grid.width = Some(220.0);
+    grid.ha = Al::Start;
+    grid.va = Al::Start;
+    let a = fixed("a", 10.0, 30.0);
+    let mut b = fixed("b", 10.0, 30.0);
+    b.col = 1;
+    let mut wide = node("wide");
+    wide.content = Content::Fixed([0.0, 10.0]);
+    wide.row = 1;
+    wide.col_span = 2;
+    grid.children = vec![a, b, wide];
+    layout(&mut grid, &mut Rough);
+    assert_eq!(find(&grid, "b").rect.x, 120.0, "each column takes half of 200");
+    assert_eq!(find(&grid, "wide").rect, Rect::new(0.0, 34.0, 220.0, 10.0), "a span takes the gap between");
+    assert_eq!(find(&grid, "grid").rect.h, 44.0);
+}
+
+#[test]
+fn a_grid_reads_out_the_track_sizes_it_was_arranged_with() {
+    let mut grid = node("grid");
+    grid.panel = Panel::Grid {
+        rows: vec![],
+        cols: vec![Def::new(Len::Px(100.0)), Def::new(Len::Auto), Def::new(Len::Star(1.0)), Def::new(Len::Star(3.0))],
+    };
+    let mut a = fixed("a", 50.0, 10.0);
+    a.col = 1;
+    grid.children = vec![a];
+    layout(&mut grid, &mut Rough);
+    assert_eq!(grid.tracks(), (&[100.0, 50.0, 442.5, 1327.5][..], &[1080.0][..]));
 }

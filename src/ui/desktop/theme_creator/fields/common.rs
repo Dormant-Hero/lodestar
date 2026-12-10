@@ -344,9 +344,14 @@ pub static BOX_KEYS: &[Row] = &[
         "Lays its parts out once for each entry of a list, like {game.tags}.",
     )
     .ghost(Ghost::Absent("once")),
-    Row::new("order", "Order", Group::Own, Widget::Text, "With Repeat for: the order of the entries.")
-        .applies(Applies::While("repeat", Test::Set))
-        .ghost(Ghost::Absent("as the list has them")),
+    Row::new(
+        "order",
+        "Order",
+        Group::Own,
+        Widget::Text,
+        "The ids of its parts to lay out first, in this order; the rest follow.",
+    )
+    .ghost(Ghost::Absent("as the file has them")),
     Row::new("modal", "Holds focus", Group::Own, Widget::Bool, "While it shows, nothing behind it can be used."),
 ];
 
@@ -708,7 +713,7 @@ pub static COMMON: &[Row] = &[
     .ghost(Ghost::Absent("none")),
     Row::new("dock", "Pinned to", Group::Place, Widget::Choice(DOCK), "The box edge it is pinned to.")
         .applies(Applies::InBox)
-        .ghost(Ghost::Absent("the next free place")),
+        .ghost(Ghost::Absent("left; the last part takes the rest")),
     Row::new(
         "cell",
         "Cell",
@@ -717,7 +722,7 @@ pub static COMMON: &[Row] = &[
         "Row and column, and how many rows and columns it spans.",
     )
     .applies(Applies::InBox)
-    .ghost(Ghost::Absent("the next free cell")),
+    .ghost(Ghost::Absent("the first cell")),
     Row::new("width", "Width", Group::Place, BOX_LENGTH, "Its width in the box: a length, \"auto\" or a share.")
         .unit(Unit::Length(Axis::X))
         .applies(Applies::InBox)

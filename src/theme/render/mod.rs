@@ -13,12 +13,15 @@
 //! cross-fades and text auto-scroll request repaints only while they move.
 
 pub mod bind;
+mod boxes;
 pub mod draw;
 mod elements;
 pub mod gradient;
 mod items;
 mod lists;
 mod motion;
+mod plan;
+mod points;
 mod prefetch;
 mod prepare;
 mod rows;
@@ -28,7 +31,7 @@ mod video;
 
 pub use bind::{Binder, CollectionItem};
 pub use rows::{pick_rows, rail_entries};
-pub use scene::{Items, RailScene, RowScene, Scene, SceneExtra};
+pub use scene::{DeskScene, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
 pub use prepare::*;
 
@@ -42,6 +45,7 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2
 use elements::*;
 use lists::*;
 use motion::*;
+use plan::Step;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -63,6 +67,9 @@ pub struct Output {
     /// `rail` element: the section (index into `RailScene::shown`) under the pointer / clicked.
     pub rail_hovered: Option<usize>,
     pub rail_clicked: Option<usize>,
+    /// Desktop parts: where Lodestar draws its own controls, in paint order (the slot's name,
+    /// its rect and what it is cut to).
+    pub slots: Vec<(String, Rect, Rect)>,
 }
 
 /// A view ready to draw: overrides merged, elements in draw order.
@@ -133,6 +140,8 @@ impl FadeState {
 
 #[derive(Default)]
 struct ElemState {
+    /// The egui frame it was last used in (`Renderer::state`).
+    used: u64,
     list_id: u64,
     init: bool,
     /// Carousel: animated index. Grid/list: animated top row.
@@ -189,6 +198,15 @@ pub struct Renderer {
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
     fx_states: HashMap<(ViewKind, usize), FxState>,
+    /// The paint steps of the last desktop part drawn (plan.rs), kept to reuse the buffer.
+    steps: Vec<Step>,
+    /// Desktop parts as laid out, by what they depend on (boxes.rs), with the frame each was
+    /// last drawn in, most recently used last.
+    arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
+    /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
+    /// sweep, kept arrangements) last ran in.
+    frame_nr: u64,
+    upkept: Option<u64>,
 }
 
 /// The user's look switches. All on = the theme exactly as designed.
@@ -234,6 +252,13 @@ impl Default for ViewOpts {
 }
 
 impl ViewOpts {
+    /// What desktop parts are drawn with: the theme as designed, whatever the controller's look
+    /// switches and text size say; motion as the desktop asks; theme videos off, as the
+    /// desktop window plays none yet.
+    fn desktop() -> ViewOpts {
+        ViewOpts { videos: false, reduce_motion: desktop_reduces_motion(), ..ViewOpts::default() }
+    }
+
     pub fn from_config(c: &crate::config::ControllerConfig) -> ViewOpts {
         ViewOpts {
             blur_background: c.blur_background,
@@ -450,6 +475,10 @@ impl Renderer {
             videos: Default::default(),
             gradients: Default::default(),
             fx_states: HashMap::new(),
+            steps: Vec::new(),
+            arranged: Vec::new(),
+            frame_nr: 0,
+            upkept: None,
         }
     }
 
@@ -462,6 +491,7 @@ impl Renderer {
             self.states.clear();
             self.row_states.clear();
             self.fx_states.clear();
+            self.arranged.clear();
             self.videos.stop_all();
         }
     }
@@ -530,6 +560,7 @@ impl Renderer {
         scene: &Scene,
     ) -> Output {
         let (now, dt, ppp) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0), i.pixels_per_point));
+        let controller_opts = scene.extra.desk.map(|_| std::mem::replace(&mut self.opts, ViewOpts::desktop()));
         // A theme with layouts for other screen shapes: follow the screen (the views prepared
         // for the old shape are dropped and the next frame uses the new layout).
         if !theme.file.aspects.is_empty() && screen.height() > 0.0 {
@@ -540,7 +571,15 @@ impl Renderer {
                 ui.ctx().request_repaint();
             }
         }
-        self.gradients.next_frame();
+        self.frame_nr = ui.ctx().cumulative_frame_nr();
+        // Once per egui frame however often it draws (the desktop draws several parts a frame,
+        // a tile per game), so what one draw used this frame is still there for the next.
+        if self.upkept != Some(self.frame_nr) {
+            let last = self.upkept.replace(self.frame_nr);
+            self.gradients.next_frame();
+            self.sweep_states();
+            self.trim_arrangements(last);
+        }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
         painter.multiply_opacity(scene.opacity.clamp(0.0, 1.0));
@@ -580,14 +619,18 @@ impl Renderer {
         if let Some(bg) = &prepared.view.background {
             f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
-        let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
-        for &i in &prepared.order {
-            let el = &prepared.view.elements[i];
-            let visible = f.base.visible(el.common());
-            self.draw_fx(&mut f, i, el, prepared.focus == Some(i) && !rail_focused, visible);
-        }
-        if self.fx_states.len() > 4096 {
-            self.fx_states.clear();
+        if let Some(desk) = scene.extra.desk {
+            self.draw_part(&mut f, &prepared.view, desk, screen);
+        } else {
+            let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
+            for &i in &prepared.order {
+                let el = &prepared.view.elements[i];
+                let visible = f.base.visible(el.common());
+                self.draw_fx(&mut f, i, el, prepared.focus == Some(i) && !rail_focused, visible);
+            }
+            if self.fx_states.len() > 4096 {
+                self.fx_states.clear();
+            }
         }
         self.prefetch_neighbours(&mut f, prepared);
         // Mouse
@@ -622,11 +665,25 @@ impl Renderer {
         if f.out.animating {
             ui.ctx().request_repaint();
         }
+        if let Some(opts) = controller_opts {
+            self.opts = opts;
+        }
         f.out
     }
 
     fn state(&mut self, kind: ViewKind, i: usize) -> &mut ElemState {
-        self.states.entry((kind, i)).or_default()
+        let st = self.states.entry((kind, i)).or_default();
+        st.used = self.frame_nr;
+        st
+    }
+
+    /// Past 4,096 element states (a thousand tiles of a few pictures each), forget the ones not
+    /// used for 300 frames. Clearing them all would restart every visible picture's fade.
+    fn sweep_states(&mut self) {
+        if self.states.len() > 4096 {
+            let now = self.frame_nr;
+            self.states.retain(|_, st| now.saturating_sub(st.used) < 300);
+        }
     }
 
     /// Element box. A zero size component is "auto": from the aspect ratio of `natural`
@@ -669,190 +726,12 @@ impl Renderer {
     }
 
     fn draw_element(&mut self, f: &mut Frame, idx: usize, el: &Element, focused: bool) {
-        let kind = f.scene.kind;
         match el {
-            Element::Image { common, path, fit, tint, tile, overlay, fallback_text, fallback_style, .. } => {
-                if let Some(v) = path.video()
-                    && self.draw_video(
-                        f,
-                        common,
-                        v,
-                        *fit,
-                        tint.as_ref().map(Brush::first),
-                        common.radius().unwrap_or(0.0),
-                    )
-                {
-                    return;
-                }
-                let (first, rest) = path.split();
-                self.draw_image(
-                    f,
-                    idx,
-                    common,
-                    first,
-                    rest,
-                    *fit,
-                    tint.as_ref(),
-                    tile.is_some(),
-                    common.radius().unwrap_or(0.0),
-                    overlay.as_ref(),
-                    ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
-                );
-            }
-            Element::Text { common, text, style, background, overflow, max_lines } => {
-                if !self.opts.show_battery && is_battery_text(text) {
-                    return;
-                }
-                if common.chips {
-                    // Resolve each part on its own so an empty binding drops its chip.
-                    let parts = stack::chip_parts(&f.base, text);
-                    if parts.is_empty() {
-                        return;
-                    }
-                    let sh = f.sh();
-                    let pad = common
-                        .padding
-                        .as_ref()
-                        .map(|p| vec2(p.left.get() * sh, p.top.get() * sh))
-                        .unwrap_or(Vec2::ZERO);
-                    let family = f.fonts.family(f.theme, style.font.as_deref());
-                    let color = fade(style.color.get().to_egui(), common.opacity.get());
-                    let px = (style.font_size.get() * sh * f.ts).max(4.0);
-                    self.draw_chips(
-                        f,
-                        common,
-                        &parts,
-                        style,
-                        background.as_ref().map(Brush::average),
-                        px,
-                        pad,
-                        family,
-                        color,
-                    );
-                    return;
-                }
-                let t = f.base.resolve(text, false);
-                if t.trim().is_empty() {
-                    return;
-                }
-                // Keep leading blank lines: multi-line label/value columns must stay aligned.
-                let t = t.trim_end();
-                let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
-                self.draw_text(
-                    f,
-                    (kind, idx),
-                    common,
-                    t,
-                    style,
-                    background.as_ref().map(Brush::average),
-                    wrap,
-                    *max_lines,
-                    scroll,
-                );
-            }
-            Element::Rect { common, color, border_color, border_width, fill, track, .. } => {
-                if let Some(fill) = fill {
-                    // A progress bar: nothing when the value isn't known.
-                    let v = f.base.resolve(fill, true);
-                    let Ok(v) = v.trim().parse::<f32>() else { return };
-                    let own = Self::elem_rect(f, common, Vec2::ZERO);
-                    let a = common.opacity.get();
-                    let rad = common.radius().unwrap_or(0.0) * f.sh();
-                    if let Some(t) = track {
-                        f.painter.rect_filled(own, cr(rad), fade(t.get().to_egui(), a));
-                    }
-                    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-                    if v > 0.0 {
-                        let w = (own.width() * v).max(own.height().min(own.width()));
-                        let bar = Rect::from_min_size(own.min, vec2(w, own.height()));
-                        f.painter.rect_filled(bar, cr(rad), fade(color.average().to_egui(), a));
-                    }
-                    return;
-                }
-                // The fill reaches into the spare room around a `viewbox` view; a border stays
-                // where the theme drew it.
-                let own = Self::elem_rect(f, common, Vec2::ZERO);
-                let r = f.bleed(own);
-                let a = common.opacity.get();
-                let rad = common.radius().unwrap_or(0.0) * f.sh();
-                match color {
-                    Brush::Gradient(g) => match g.two_colours() {
-                        Some(([a0, b0], horizontal)) => gradient_rect(
-                            &f.painter,
-                            r,
-                            rad,
-                            [fade(a0.to_egui(), a), fade(b0.to_egui(), a)],
-                            horizontal,
-                        ),
-                        None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
-                    },
-                    Brush::Solid(c) => {
-                        let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));
-                        if common.rotation != 0.0 {
-                            shape = shape.with_angle(common.rotation.to_radians());
-                        }
-                        f.painter.add(shape);
-                    }
-                }
-                if let Some(bc) = border_color {
-                    let w = (border_width.left.get() * f.sh()).max(1.0 / f.ppp);
-                    f.painter.rect_stroke(
-                        own,
-                        cr(rad),
-                        Stroke::new(w, fade(bc.get().to_egui(), a)),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-            Element::Rating { common, value, filled_path, unfilled_path, color } => {
-                let v = f.base.resolve(value, true).trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0);
-                let h = common.size[1] * f.sh();
-                let h = if h > 0.0 { h } else { common.size[0] * f.sw() / 5.0 };
-                let r = Self::elem_rect(f, common, vec2(h * 5.0, h));
-                self.draw_rating(
-                    f,
-                    r,
-                    v,
-                    filled_path.as_deref(),
-                    unfilled_path.as_deref(),
-                    color.get(),
-                    common.opacity.get(),
-                );
-            }
-            Element::DateTime { common, value, style, clock, format, background } => {
-                if *clock && !self.opts.show_clock {
-                    return;
-                }
-                let text = if *clock {
-                    let now = crate::model::now_unix();
-                    let secs_left = 60 - now.rem_euclid(60);
-                    f.painter.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
-                    let fmt = if format == "%d %b %Y" { "%H:%M" } else { format.as_str() };
-                    bind::format_date(now, fmt)
-                } else {
-                    let raw = f.base.resolve(value, true);
-                    match raw.trim().parse::<i64>() {
-                        Ok(ts) if ts > 0 => bind::format_date(ts, format),
-                        _ => {
-                            // Not a timestamp: show the text form ("Never", "Today" …).
-                            f.base.resolve(value, false).trim().to_string()
-                        }
-                    }
-                };
-                if !text.is_empty() {
-                    self.draw_text(
-                        f,
-                        (kind, idx),
-                        common,
-                        &text,
-                        style,
-                        background.as_ref().map(Brush::average),
-                        false,
-                        Some(1),
-                        false,
-                    );
-                }
-            }
+            Element::Image { .. } => self.draw_image_element(f, idx, el),
+            Element::Text { .. } => self.draw_text_element(f, idx, el),
+            Element::Rect { .. } => self.draw_rect(f, el),
+            Element::Rating { .. } => self.draw_rating_element(f, el),
+            Element::DateTime { .. } => self.draw_datetime(f, idx, el),
             Element::HelpBar { .. } => self.draw_help_bar(f, el),
             Element::Badges { .. } => self.draw_badges(f, el),
             Element::Stack { .. } => self.draw_stack(f, idx, el),
@@ -866,6 +745,175 @@ impl Renderer {
             // Desktop views only: a controller view reads them as unknown parts.
             Element::Box { .. } | Element::Scroll { .. } | Element::Slot { .. } => {}
         }
+    }
+
+    fn draw_image_element(&mut self, f: &mut Frame, idx: usize, el: &Element) {
+        let Element::Image { common, path, fit, tint, tile, overlay, fallback_text, fallback_style, .. } = el else {
+            return;
+        };
+        if let Some(v) = path.video()
+            && self.draw_video(f, common, v, *fit, tint.as_ref().map(Brush::first), common.radius().unwrap_or(0.0))
+        {
+            return;
+        }
+        let (first, rest) = path.split();
+        self.draw_image(
+            f,
+            idx,
+            common,
+            first,
+            rest,
+            *fit,
+            tint.as_ref(),
+            tile.is_some(),
+            common.radius().unwrap_or(0.0),
+            overlay.as_ref(),
+            ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
+        );
+    }
+
+    fn draw_text_element(&mut self, f: &mut Frame, idx: usize, el: &Element) {
+        let Element::Text { common, text, style, background, overflow, max_lines } = el else {
+            return;
+        };
+        let kind = f.scene.kind;
+        if !self.opts.show_battery && is_battery_text(text) {
+            return;
+        }
+        if common.chips {
+            // Resolve each part on its own so an empty binding drops its chip.
+            let parts = stack::chip_parts(&f.base, text);
+            if parts.is_empty() {
+                return;
+            }
+            let sh = f.sh();
+            let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
+            let family = f.fonts.family(f.theme, style.font.as_deref());
+            let color = fade(style.color.get().to_egui(), common.opacity.get());
+            let px = (style.font_size.get() * sh * f.ts).max(4.0);
+            self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, family, color);
+            return;
+        }
+        let t = f.base.resolve(text, false);
+        if t.trim().is_empty() {
+            return;
+        }
+        // Keep leading blank lines: multi-line label/value columns must stay aligned.
+        let t = t.trim_end();
+        let (wrap, scroll) = (overflow.wraps(), *overflow == Overflow::Scroll);
+        self.draw_text(
+            f,
+            (kind, idx),
+            common,
+            t,
+            style,
+            background.as_ref().map(Brush::average),
+            wrap,
+            *max_lines,
+            scroll,
+        );
+    }
+
+    fn draw_rect(&mut self, f: &mut Frame, el: &Element) {
+        let Element::Rect { common, color, border_color, border_width, fill, track, .. } = el else {
+            return;
+        };
+        if let Some(fill) = fill {
+            // A progress bar: nothing when the value isn't known.
+            let v = f.base.resolve(fill, true);
+            let Ok(v) = v.trim().parse::<f32>() else { return };
+            let own = Self::elem_rect(f, common, Vec2::ZERO);
+            let a = common.opacity.get();
+            let rad = common.radius().unwrap_or(0.0) * f.sh();
+            if let Some(t) = track {
+                f.painter.rect_filled(own, cr(rad), fade(t.get().to_egui(), a));
+            }
+            let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+            if v > 0.0 {
+                let w = (own.width() * v).max(own.height().min(own.width()));
+                let bar = Rect::from_min_size(own.min, vec2(w, own.height()));
+                f.painter.rect_filled(bar, cr(rad), fade(color.average().to_egui(), a));
+            }
+            return;
+        }
+        // The fill reaches into the spare room around a `viewbox` view; a border stays
+        // where the theme drew it.
+        let own = Self::elem_rect(f, common, Vec2::ZERO);
+        let r = f.bleed(own);
+        let a = common.opacity.get();
+        let rad = common.radius().unwrap_or(0.0) * f.sh();
+        match color {
+            Brush::Gradient(g) => match g.two_colours() {
+                Some(([a0, b0], horizontal)) => {
+                    gradient_rect(&f.painter, r, rad, [fade(a0.to_egui(), a), fade(b0.to_egui(), a)], horizontal)
+                }
+                None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+            },
+            Brush::Solid(c) => {
+                let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));
+                if common.rotation != 0.0 {
+                    shape = shape.with_angle(common.rotation.to_radians());
+                }
+                f.painter.add(shape);
+            }
+        }
+        if let Some(bc) = border_color {
+            let w = (border_width.left.get() * f.sh()).max(1.0 / f.ppp);
+            f.painter.rect_stroke(own, cr(rad), Stroke::new(w, fade(bc.get().to_egui(), a)), StrokeKind::Inside);
+        }
+    }
+
+    fn draw_rating_element(&mut self, f: &mut Frame, el: &Element) {
+        let Element::Rating { common, value, filled_path, unfilled_path, color } = el else {
+            return;
+        };
+        let v = f.base.resolve(value, true).trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0);
+        let h = common.size[1] * f.sh();
+        let h = if h > 0.0 { h } else { common.size[0] * f.sw() / 5.0 };
+        let r = Self::elem_rect(f, common, vec2(h * 5.0, h));
+        self.draw_rating(f, r, v, filled_path.as_deref(), unfilled_path.as_deref(), color.get(), common.opacity.get());
+    }
+
+    fn draw_datetime(&mut self, f: &mut Frame, idx: usize, el: &Element) {
+        let Element::DateTime { common, value, style, clock, format, background } = el else {
+            return;
+        };
+        let kind = f.scene.kind;
+        if *clock && !self.opts.show_clock {
+            return;
+        }
+        let now = crate::model::now_unix();
+        if *clock {
+            let secs_left = 60 - now.rem_euclid(60);
+            f.painter.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
+        }
+        let text = datetime_text(&f.base, value, *clock, format, now);
+        if !text.is_empty() {
+            self.draw_text(
+                f,
+                (kind, idx),
+                common,
+                &text,
+                style,
+                background.as_ref().map(Brush::average),
+                false,
+                Some(1),
+                false,
+            );
+        }
+    }
+}
+
+/// What a date element shows at `now`: the clock, its value as a date, or the value's own
+/// words when it isn't a timestamp ("Never", "Today" …).
+fn datetime_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
+    if clock {
+        let fmt = if format == "%d %b %Y" { "%H:%M" } else { format };
+        return bind::format_date(now, fmt);
+    }
+    match b.resolve(value, true).trim().parse::<i64>() {
+        Ok(ts) if ts > 0 => bind::format_date(ts, format),
+        _ => b.resolve(value, false).trim().to_string(),
     }
 }
 

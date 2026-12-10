@@ -41,6 +41,8 @@ things out:
 - **`scroll`** is a box whose content scrolls.
 - **`slot`** is where Lodestar draws one of its own controls: `slot = "play"`, `"search"`, `"menu"` …
 
+How boxes size and place what is in them is in [boxes.md](boxes.md).
+
 A track size is a number, `"auto"` (as big as its content), `"*"` (a share of the rest) or `"2*"` (twice the
 share), or `{ size = "*", min = 200, max = 600 }`.
 

@@ -1,0 +1,865 @@
+//! Desktop parts (`[desktop.views.<part>]`): their elements are laid out in boxes by the layout
+//! engine (`theme::layout`), and each leaf is drawn in the rect it was given. Lengths are
+//! points.
+//!
+//! A part's own elements sit in an overlay box that fills the part: each stretches to the part
+//! unless it sets a `width`, a `height` or an alignment (`pos` and `size` count only in a canvas
+//! box).
+
+use super::*;
+use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
+
+/// Something a part paints, in paint order.
+pub(super) struct Piece {
+    /// Where it is in the part (points).
+    pub rect: engine::Rect,
+    /// What a box above it cuts it to, when one clips (part coordinates).
+    pub clip: Option<engine::Rect>,
+    /// The opacity of the boxes it is in.
+    pub alpha: f32,
+    pub what: What,
+}
+
+pub(super) enum What {
+    /// A leaf's placed copy (`points::place`) and its state key.
+    Leaf { key: usize, el: Box<Element> },
+    /// A box's own look. The pieces after it, up to `end`, are inside it.
+    Box { common: Box<Common>, look: Look, end: usize },
+}
+
+/// What a box draws behind its children.
+pub(super) struct Look {
+    background: Option<Brush>,
+    border: Option<(Color32, [f32; 4])>,
+    shadow: Option<Shadow>,
+}
+
+/// What a node of a part's layout tree stands for: its element (None for the part itself and
+/// a scroll box's content), the state key its fade and text scroll are kept under, its place
+/// among its box's children in the file (which paints first among equals, whatever order the
+/// layout takes them in), and the box keys its children are laid out by.
+struct Info<'v> {
+    el: Option<&'v Element>,
+    key: usize,
+    index: usize,
+    lays_out: Option<&'v BoxKeys>,
+    /// For a picture kept only for what shows in place of its file: the room that needs
+    /// (`stand_in_room`).
+    stand_in: Option<f32>,
+}
+
+type BoxNode<'v> = Node<Info<'v>>;
+
+/// Arrangements a renderer keeps as a frame starts, past the ones the last frame drew
+/// (`trim_arrangements`): a size each for a few parts (a slider dragging the tile size makes a
+/// new one each step).
+const KEPT: usize = 32;
+/// The pieces those arrangements hold at most, likewise: each is a copy of an element, a few
+/// KB, so resizing a big part doesn't keep 32 copies of it.
+const PIECES: usize = 10_000;
+
+/// A repeated box lays out at most this many copies of its children.
+const COPIES: usize = 500;
+/// A part lays out at most this many elements, repeated copies counted.
+const NODES: usize = 5_000;
+/// How often a part takes out the pictures left without room and is laid out again
+/// (`close_up_stand_ins_without_room`): more than a theme needs unless it chains them on
+/// purpose, and few enough that such a chain stays cheap.
+const CLOSE_UPS: usize = 8;
+/// The longest length or largest share a part lays out (points): far past any screen, and
+/// small enough that adding up thousands of them stays finite.
+const LONGEST: f32 = 1e6;
+
+/// What building a part's layout tree goes by.
+struct Build {
+    part: DeskPart,
+    /// Elements it may still lay out (`NODES`).
+    left: usize,
+}
+
+/// The least room, in points each way, in which a picture with no file shows something else in
+/// its place, as its drawing does: a placeholder for a game, or a fallback text that comes out
+/// with something in it. None when nothing would show.
+fn stand_in_room(b: &Binder, common: &Common, fallback_text: Option<&str>) -> Option<f32> {
+    let placeholder = (common.placeholder && b.game.is_some()).then_some(elements::PLACEHOLDER_ROOM);
+    let text = fallback_text.filter(|t| !b.resolve(t, false).trim().is_empty()).map(|_| elements::FALLBACK_ROOM);
+    placeholder.into_iter().chain(text).reduce(f32::min)
+}
+
+/// `v` to the nearest 1/64 point (exact: every such number below 2^17 fits in an f32, and
+/// every f32 above it is one already).
+fn to_64ths(v: f32) -> f32 {
+    ((f64::from(v) * 64.0).round() / 64.0) as f32
+}
+
+/// The state key of a part's root. Hashed from the part with the top bit set (`child_key`), so
+/// no key under it meets a controller view's element index or another part's key.
+fn part_key(part: DeskPart) -> usize {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    part.hash(&mut h);
+    child_key(h.finish() as usize, 0)
+}
+
+impl Renderer {
+    /// Lay out desktop part `part` in `rect` and draw it.
+    pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
+        let part = desk.part;
+        #[cfg(test)]
+        tests::drawn_with(self.opts);
+        // Not `rect.size()` as it is: a rect keeps two corners, and the side between them comes
+        // out a rounding step apart for equal tiles at different places.
+        let size = vec2(to_64ths(rect.width()), to_64ths(rect.height()));
+        let key = self.arrangement_key(f, view, part, size);
+        let mut pieces = match self.arranged.iter().position(|(k, ..)| *k == key) {
+            Some(i) => self.arranged.remove(i).2,
+            None => self.arrange_part(f, view, part, size),
+        };
+        let at = rect.min.to_vec2();
+        let mut steps = std::mem::take(&mut self.steps);
+        self.plan(f, &pieces, at, &mut steps);
+        for step in &steps {
+            match step {
+                Step::Paint(range) => self.paint_range(f, &mut pieces[range.clone()], at, desk.item),
+                Step::Slot { piece, rect, clip } => {
+                    if let What::Leaf { el, .. } = &pieces[*piece].what
+                        && let Element::Slot { slot, .. } = &**el
+                    {
+                        f.out.slots.push((slot.clone(), *rect, *clip));
+                    }
+                }
+            }
+        }
+        self.steps = steps;
+        // Most recently used last.
+        self.arranged.push((key, self.frame_nr, pieces));
+    }
+
+    /// As a frame starts, let go of the oldest arrangements while there are more than `KEPT` or
+    /// they hold more than `PIECES`, but none that the last frame (`last`) drew: a window that
+    /// draws many parts each frame, or big ones, finds them all again in the next.
+    pub(super) fn trim_arrangements(&mut self, last: Option<u64>) {
+        let held = |kept: &[(u64, u64, Vec<Piece>)]| kept.iter().map(|(.., p)| p.len()).sum::<usize>();
+        while self.arranged.first().is_some_and(|(_, drawn, _)| Some(*drawn) != last)
+            && (self.arranged.len() > KEPT || held(&self.arranged) > PIECES)
+        {
+            self.arranged.remove(0);
+        }
+    }
+
+    /// What an arrangement of `part` depends on: the view, the size, the UI scale, the fonts, and
+    /// for a part drawn once, the data its layout reads (`hash_layout_data`). There is no signal
+    /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
+    /// layout.
+    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let view_at = view as *const View as usize;
+        (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
+        self.hash_layout_data(f, repeats(part), &view.elements, &mut h);
+        h.finish()
+    }
+
+    /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
+    /// once, the conditions, texts, list values and picture sizes of the data shown. (A
+    /// repeated part's layout reads no item data.)
+    fn hash_layout_data(&mut self, f: &mut Frame, repeated: bool, els: &[Element], h: &mut impl Hasher) {
+        let b = f.base;
+        let setting = |l: &Length, h: &mut dyn Hasher| {
+            if let Some(Size::Setting(tpl)) = l.size() {
+                h.write(b.resolve(tpl, true).as_bytes());
+            }
+        };
+        for el in els {
+            let c = el.common();
+            if !repeated {
+                let shows = takes_space(&b, c);
+                shows.hash(h);
+                if !shows {
+                    continue;
+                }
+            }
+            for l in [&c.width, &c.height].into_iter().flatten() {
+                setting(l, h);
+            }
+            match el {
+                Element::Box { keys, children, .. } | Element::Scroll { keys, children, .. } => {
+                    for t in keys.row_sizes.iter().chain(&keys.column_sizes) {
+                        let (Track::Size(l) | Track::Limited(LimitedTrack { size: l, .. })) = t;
+                        setting(l, h);
+                    }
+                    if !repeated {
+                        keys.order.as_deref().map(|o| items(&b, o)).hash(h);
+                        keys.repeat.as_deref().map(|r| copies(&b, r)).hash(h);
+                    }
+                    self.hash_layout_data(f, repeated, children, h);
+                }
+                _ if repeated => {}
+                Element::Text { text, .. } if text.contains('{') => b.resolve(text, false).hash(h),
+                Element::DateTime { value, clock, format, .. } if *clock || value.contains('{') => {
+                    datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
+                }
+                Element::Image { fallback_text, .. } => {
+                    let sizes = Sizes { binder: &b, palette: &f.theme.file.palette };
+                    let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
+                    if !(fixed(&c.width) && fixed(&c.height)) {
+                        self.natural_size(f, el).map(|s| s.map(|s| s.map(f32::to_bits))).hash(h);
+                        stand_in_room(&b, c, fallback_text.as_deref()).map(f32::to_bits).hash(h);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
+        #[cfg(test)]
+        tests::laid_out();
+        let key = part_key(part);
+        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None });
+        let mut b = Build { part, left: NODES };
+        let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
+        root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
+        let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
+        lay_out_lined_up(&mut root, [size.x, size.y], &mut m);
+        // Taking one picture out can leave another short of room (a row as tall as the first
+        // was), so this goes on until a round takes none out.
+        for _ in 0..CLOSE_UPS {
+            if !close_up_stand_ins_without_room(&mut root) {
+                break;
+            }
+            lay_out_lined_up(&mut root, [size.x, size.y], &mut m);
+        }
+        #[cfg(test)]
+        tests::record(&root);
+        let mut out = vec![];
+        pieces(&root, None, 1.0, 0.5 / f.ppp, &mut out);
+        out
+    }
+
+    /// The nodes of `els` (each with its place in the file), keyed by `key_of` that place, their
+    /// paint order after `first`; as many as the part may still lay out.
+    fn nodes<'v>(
+        &mut self,
+        f: &mut Frame,
+        b: &mut Build,
+        els: &[(usize, &'v Element)],
+        key_of: impl Fn(usize) -> usize,
+        first: usize,
+    ) -> Vec<BoxNode<'v>> {
+        let mut out = Vec::with_capacity(els.len().min(b.left));
+        for &(i, e) in els {
+            if b.left == 0 {
+                break;
+            }
+            b.left -= 1;
+            out.push(self.node(f, b, e, key_of(i), first + i));
+        }
+        out
+    }
+
+    fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
+        let part = b.part;
+        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None });
+        let c = el.common();
+        // Item data never changes a repeated part's layout: there only `visible = false` takes
+        // an element out, and its conditions are checked when it is painted.
+        let repeated = repeats(part);
+        let shows = if repeated { c.visible } else { takes_space(&f.base, c) };
+        if !shows || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
+            n.vis = Vis::Collapsed;
+            return n;
+        }
+        let (binder, theme) = (f.base, f.theme);
+        let sizes = Sizes { binder: &binder, palette: &theme.file.palette };
+        place_keys(&mut n, c, &sizes);
+        match el {
+            Element::Box { keys, common, children } => {
+                n.padding = sides(common.padding.as_ref());
+                n.border = sides(keys.border_width.as_ref());
+                n.data.lays_out = Some(keys);
+                n.children = self.box_children(f, b, keys, children, key);
+                lay_out_as(&mut n, keys, &sizes);
+            }
+            Element::Scroll { keys, common, children } => {
+                n.padding = sides(common.padding.as_ref());
+                n.border = sides(keys.border_width.as_ref());
+                // Its content is laid out as a box's children are, measured at its full length
+                // along `direction`, and shown from its start (scrolling it is still to come).
+                let mut content = Node::new(Info { el: None, key, index: 0, lays_out: Some(keys), stand_in: None });
+                content.children = self.box_children(f, b, keys, children, key);
+                lay_out_as(&mut content, keys, &sizes);
+                let horizontal = keys.direction == Some(Direction::Horizontal);
+                n.panel = Panel::Scroll { horizontal, vertical: !horizontal };
+                n.children = vec![content];
+            }
+            _ => self.leaf(f, &mut n, el, repeated),
+        }
+        n
+    }
+
+    /// A box's children: `order`'s ids first, the rest in file order; laid out once per item of
+    /// `repeat`'s value, each copy's state keys under the box's key and the copy's number. In a
+    /// repeated part a `repeat` box keeps its own rect and lays out no copies, and `order` is
+    /// left alone (both follow item data).
+    fn box_children<'v>(
+        &mut self,
+        f: &mut Frame,
+        b: &mut Build,
+        keys: &BoxKeys,
+        children: &'v [Element],
+        key: usize,
+    ) -> Vec<BoxNode<'v>> {
+        let repeated = repeats(b.part);
+        let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
+        if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
+            let first = items(&f.base, order);
+            // A stable sort: the ids named first in their order, the rest as the file has them.
+            kids.sort_by_key(|(_, e)| first.iter().position(|id| *id == e.common().id).unwrap_or(first.len()));
+        }
+        let Some(repeat) = &keys.repeat else {
+            return self.nodes(f, b, &kids, |i| child_key(key, i), 0);
+        };
+        if repeated {
+            return vec![];
+        }
+        let copies = copies(&f.base, repeat).min(COPIES);
+        let mut out = vec![];
+        for copy in 0..copies {
+            if b.left == 0 {
+                break;
+            }
+            let root = child_key(key, copy);
+            out.extend(self.nodes(f, b, &kids, |i| child_key(root, i), copy * children.len()));
+        }
+        out
+    }
+
+    /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture
+    /// without a file takes no space, unless its box is reserved (a fixed `width` and
+    /// `height`). In a repeated part they keep their space, a text with a binding is as tall as
+    /// its lines whatever it says, and a picture takes the room it is given.
+    fn leaf(&mut self, f: &mut Frame, n: &mut BoxNode, el: &Element, repeated: bool) {
+        let reserved = n.width.is_some() && n.height.is_some();
+        let collapse_when = |empty: bool, n: &mut BoxNode| {
+            if empty && !repeated && !reserved {
+                n.vis = Vis::Collapsed;
+            }
+        };
+        match el {
+            Element::Text { common, text, style, overflow, max_lines, .. } => {
+                n.padding = text_padding(common);
+                let spec = text_spec("", style, overflow.wraps(), *max_lines);
+                if repeated && text.contains('{') {
+                    n.content = Content::Fixed([0.0, lines_height(&spec)]);
+                    return;
+                }
+                let t = f.base.resolve(text, false);
+                collapse_when(t.trim().is_empty(), n);
+                n.content = Content::Text(TextSpec { text: t.trim_end().to_string(), ..spec });
+            }
+            Element::DateTime { common, value, style, clock, format, .. } => {
+                n.padding = text_padding(common);
+                let spec = text_spec("", style, false, Some(1));
+                if repeated && !*clock && value.contains('{') {
+                    n.content = Content::Fixed([0.0, lines_height(&spec)]);
+                    return;
+                }
+                let t = datetime_text(&f.base, value, *clock, format, crate::model::now_unix());
+                collapse_when(t.is_empty(), n);
+                n.content = Content::Text(TextSpec { text: t, ..spec });
+            }
+            Element::Image { common, fit, fallback_text, .. } => {
+                let natural = if reserved || repeated {
+                    None
+                } else {
+                    let picture = self.natural_size(f, el);
+                    if picture.is_none() {
+                        n.data.stand_in = stand_in_room(&f.base, common, fallback_text.as_deref());
+                        collapse_when(n.data.stand_in.is_none(), n);
+                    }
+                    picture.flatten()
+                };
+                n.content = Content::Image { natural, stretch: scale(*fit) };
+            }
+            Element::Rating { .. } => {
+                let h = n.height.or(n.width.map(|w| w / 5.0)).unwrap_or(0.0);
+                n.content = Content::Fixed([h * 5.0, h]);
+            }
+            _ => n.content = Content::Fixed([n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)]),
+        }
+    }
+
+    /// A picture's own size: its texture at the medium size class (what a self-sizing picture
+    /// is laid out at, whatever size class its drawn copy asks for), in points; `Some(None)`
+    /// while that texture loads, None when the picture has no file.
+    fn natural_size(&mut self, f: &mut Frame, el: &Element) -> Option<Option<[f32; 2]>> {
+        let Element::Image { common, path, .. } = el else {
+            return None;
+        };
+        let (first, rest) = path.split();
+        let adjust = picture_adjust(common);
+        let b = f.base;
+        let file = self.pick_image_adjusted(f.theme, f.images, &b, first, rest, ImgSize::Medium, adjust)?;
+        let size = f.images.get_adjusted(&file, ImgSize::Medium, adjust).map(|t| t.size_vec2() / f.ppp);
+        Some(size.map(|s| [s.x, s.y]))
+    }
+
+    /// A box's shadow, background (with its corners) and border, in that order.
+    pub(super) fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) {
+        let radii = common.corner_radius.as_ref().map_or([0.0; 4], |c| {
+            [&c.top_left, &c.top_right, &c.bottom_right, &c.bottom_left].map(|r| finite(r.get()).max(0.0))
+        });
+        let [nw, ne, se, sw] = radii.map(|r| r.round().clamp(0.0, 255.0) as u8);
+        let corners = egui::CornerRadius { nw, ne, sw, se };
+        if let Some(s) = &look.shadow {
+            let px = |r: &Option<Ref<f32>>| r.as_ref().map_or(0.0, |r| finite(r.get()));
+            let offset = s.offset.as_ref().map_or([0.0; 2], |o| [o[0].get(), o[1].get()].map(finite));
+            let shadow = egui::epaint::Shadow {
+                offset: offset.map(|v| v.round().clamp(-128.0, 127.0) as i8),
+                blur: px(&s.blur).round().clamp(0.0, 255.0) as u8,
+                spread: px(&s.spread).round().clamp(0.0, 255.0) as u8,
+                color: s.color.as_ref().map_or(Shadow::TEXT_COLOR, Ref::get).to_egui(),
+            };
+            painter.add(shadow.as_shape(rect, corners));
+        }
+        match &look.background {
+            Some(Brush::Solid(c)) => {
+                painter.rect_filled(rect, corners, c.get().to_egui());
+            }
+            Some(Brush::Gradient(g)) => self.gradients.paint(painter, rect, radii, g, 1.0),
+            None => {}
+        }
+        if let Some((color, [l, t, r, b])) = look.border {
+            if l == t && t == r && r == b {
+                painter.rect_stroke(rect, corners, Stroke::new(l, color), StrokeKind::Inside);
+            } else {
+                // Sides of their own widths: an edge strip each (square corners).
+                let (x0, y0, x1, y1) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+                for strip in [
+                    Rect::from_min_max(pos2(x0, y0), pos2(x0 + l, y1)),
+                    Rect::from_min_max(pos2(x0, y0), pos2(x1, y0 + t)),
+                    Rect::from_min_max(pos2(x1 - r, y0), pos2(x1, y1)),
+                    Rect::from_min_max(pos2(x0, y1 - b), pos2(x1, y1)),
+                ] {
+                    if strip.width() > 0.0 && strip.height() > 0.0 {
+                        painter.rect_filled(strip, 0.0, color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A part rect, in the frame where the part's corner is at `at`.
+pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
+    Rect::from_min_size(pos2(r.x, r.y) + at, vec2(r.w, r.h))
+}
+
+/// What a laid-out tree paints, in order: a box, then what is in it; within a box by `z`, file
+/// order among equals (as a view's own elements, `Prepared::order`). `clip` and `alpha` are what
+/// the boxes above cut to and fade by. A leaf under `least` points either way (half a pixel) is
+/// left out: there is nothing to see.
+fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, least: f32, out: &mut Vec<Piece>) {
+    if n.vis == Vis::Collapsed {
+        return;
+    }
+    let children = |clip, alpha, out: &mut Vec<Piece>| {
+        let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
+        let mut kids: Vec<&BoxNode> = n.children.iter().collect();
+        kids.sort_by_key(|k| k.data.index);
+        kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
+        for k in kids {
+            pieces(k, clip, alpha, least, out);
+        }
+    };
+    match n.data.el {
+        None => children(clip, alpha, out),
+        Some(Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. }) => {
+            let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
+            let at = out.len();
+            // Its rect comes scaled from the layout; its corners, border and shadow are scaled
+            // here, by the same viewboxes.
+            let mut common = common.clone();
+            points::common_lengths(&mut common, n.scale);
+            let what = What::Box { common: Box::new(common), look: look(keys, n.scale), end: 0 };
+            out.push(Piece { rect: n.rect, clip, alpha, what });
+            // A scroll box always cuts its content to its rect.
+            let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
+            let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
+            children(inner, alpha, out);
+            let end = out.len();
+            if let What::Box { end: e, .. } = &mut out[at].what {
+                *e = end;
+            }
+        }
+        Some(el) => {
+            let r = n.rect;
+            if r.w >= least && r.h >= least {
+                let el = points::place(el, [r.w, r.h], n.scale);
+                out.push(Piece { rect: r, clip, alpha, what: What::Leaf { key: n.data.key, el: Box::new(el) } });
+            }
+        }
+    }
+}
+
+/// What a box with `keys` draws behind its children, its lengths times `k`. The pattern names
+/// every key, so a key added to boxes doesn't build until it is drawn here or left out on
+/// purpose.
+fn look(keys: &BoxKeys, k: f32) -> Look {
+    let BoxKeys {
+        background,
+        border_color,
+        border_width,
+        shadow,
+        // Laid out, and scaled by the layout.
+        layout: _,
+        row_sizes: _,
+        column_sizes: _,
+        direction: _,
+        gap: _,
+        // Not lengths.
+        clip: _,
+        repeat: _,
+        order: _,
+        modal: _,
+    } = keys;
+    let mut shadow = shadow.clone();
+    points::shadow_lengths(shadow.as_mut(), k);
+    // A gradient's stops, angle and centre are fractions of the box.
+    let background = background.clone();
+    let border = border_color.as_ref().map(|c| (c.get().to_egui(), sides(border_width.as_ref()).map(|w| w * k)));
+    Look { background, border, shadow }
+}
+
+/// The grid tracks of `n` that name a share: the share (its axis, 0 for columns, and its name),
+/// the track, and the track's own `min`.
+fn shared_tracks<'v>(n: &BoxNode<'v>) -> Vec<((usize, &'v str), usize, f32)> {
+    let Some(keys) = n.data.lays_out else {
+        return vec![];
+    };
+    if keys.layout != BoxLayout::Grid {
+        return vec![];
+    }
+    let named = |axis: usize, tracks: &'v [Track]| {
+        tracks.iter().enumerate().filter_map(move |(i, t)| match t {
+            Track::Limited(LimitedTrack { share: Some(name), min, .. }) => {
+                Some(((axis, name.as_str()), i, track_min(*min)))
+            }
+            _ => None,
+        })
+    };
+    named(0, &keys.column_sizes).chain(named(1, &keys.row_sizes)).collect()
+}
+
+/// Lays `root` out with its shares lined up: the tracks of the part's grids that name the same
+/// share take the widest of them as arranged at their own sizes, which one more layout lines
+/// up. A part that names none is laid out once. Each call starts from the tracks' own sizes, so
+/// what has been taken out of the part since the last one no longer widens a share.
+fn lay_out_lined_up(root: &mut BoxNode, size: [f32; 2], m: &mut dyn Measurer) {
+    hold_shares(root, &HashMap::new());
+    engine::layout(root, size, m);
+    let mut widest: HashMap<(usize, &str), f32> = HashMap::new();
+    engine::walk(root, &mut |n, _| {
+        for (share, i, _) in shared_tracks(n) {
+            let arranged = if share.0 == 0 { n.tracks().0 } else { n.tracks().1 };
+            if let Some(&w) = arranged.get(i) {
+                let at = widest.entry(share).or_insert(0.0);
+                *at = at.max(w);
+            }
+        }
+    });
+    if widest.is_empty() {
+        return;
+    }
+    hold_shares(root, &widest);
+    engine::layout(root, size, m);
+}
+
+/// Holds every shared track under `n` to at least the width `widest` has for its share, and
+/// to its own `min` alone where it has none.
+fn hold_shares(n: &mut BoxNode, widest: &HashMap<(usize, &str), f32>) {
+    let shared = shared_tracks(n);
+    if let Panel::Grid { rows, cols } = &mut n.panel {
+        for (share, i, own) in shared {
+            let track = if share.0 == 0 { cols.get_mut(i) } else { rows.get_mut(i) };
+            if let Some(t) = track {
+                t.min = widest.get(&share).map_or(own, |w| own.max(*w));
+            }
+        }
+    }
+    for ch in &mut n.children {
+        hold_shares(ch, widest);
+    }
+}
+
+/// Takes out each picture kept for its stand-in that was laid out with too little room to draw
+/// it (one with no size of its own in a stack, say), so it shows nothing and takes no space.
+/// Whether it took any out: the part then has to be laid out again, and checked again.
+fn close_up_stand_ins_without_room(n: &mut BoxNode) -> bool {
+    if n.vis == Vis::Collapsed {
+        return false;
+    }
+    if n.data.stand_in.is_some_and(|room| n.rect.w < room || n.rect.h < room) {
+        n.vis = Vis::Collapsed;
+        return true;
+    }
+    let mut any = false;
+    for ch in &mut n.children {
+        any |= close_up_stand_ins_without_room(ch);
+    }
+    any
+}
+
+/// The engine panel for a box's `layout`, with its `gap`. A dock box lays its last `fill` child
+/// out last, and when no child says `fill` the last child takes the rest; a child that names no
+/// edge (or an earlier `fill`) is pinned left.
+fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
+    let g = keys.gap.as_ref().map_or(0.0, |g| finite(g.get()).max(0.0));
+    n.gap = [g, g];
+    let horizontal = keys.direction == Some(Direction::Horizontal);
+    n.panel = match keys.layout {
+        BoxLayout::Stack => Panel::Stack { horizontal },
+        BoxLayout::Wrap => Panel::Wrap { horizontal },
+        BoxLayout::Overlay => Panel::Single,
+        BoxLayout::Viewbox => Panel::Viewbox { stretch: Scale::Uniform },
+        BoxLayout::Canvas => {
+            // Children sit at their `pos`, `size` giving the room they take where no `width` /
+            // `height` does, in points from the box's content edge.
+            for ch in &mut n.children {
+                let Some(c) = ch.data.el.map(Element::common) else { continue };
+                ch.canvas = [Some(finite(c.pos[0])), Some(finite(c.pos[1])), None, None];
+                for (axis, v) in c.size.into_iter().enumerate() {
+                    let side = if axis == 0 { &mut ch.width } else { &mut ch.height };
+                    if side.is_none() && v.is_finite() && v > 0.0 {
+                        *side = Some(v.min(LONGEST));
+                    }
+                }
+            }
+            Panel::Canvas
+        }
+        BoxLayout::Grid => {
+            for ch in &mut n.children {
+                let cell = ch.data.el.and_then(|e| e.common().cell.as_deref()).unwrap_or_default();
+                let at = |i: usize, unset: u32| cell.get(i).copied().unwrap_or(unset) as usize;
+                (ch.row, ch.col, ch.row_span, ch.col_span) = (at(0, 0), at(1, 0), at(2, 1), at(3, 1));
+            }
+            let defs = |tracks: &[Track]| tracks.iter().map(|t| sizes.track(t)).collect();
+            Panel::Grid { rows: defs(&keys.row_sizes), cols: defs(&keys.column_sizes) }
+        }
+        BoxLayout::Dock => {
+            for ch in &mut n.children {
+                ch.dock = match ch.data.el.and_then(|e| e.common().dock) {
+                    Some(Dock::Top) => engine::Dock::Top,
+                    Some(Dock::Right) => engine::Dock::Right,
+                    Some(Dock::Bottom) => engine::Dock::Bottom,
+                    Some(Dock::Left | Dock::Fill) | None => engine::Dock::Left,
+                };
+            }
+            let fills = |ch: &BoxNode| ch.data.el.is_some_and(|e| e.common().dock == Some(Dock::Fill));
+            if let Some(i) = n.children.iter().rposition(fills) {
+                let fill = n.children.remove(i);
+                n.children.push(fill);
+            }
+            Panel::Dock { fill_last: true }
+        }
+    };
+}
+
+/// The items of a list value. Every value is text for now: a text is one item, or none when
+/// empty.
+fn items(b: &Binder, value: &str) -> Vec<String> {
+    let v = b.resolve(value, false);
+    let v = v.trim();
+    if v.is_empty() { vec![] } else { vec![v.to_string()] }
+}
+
+/// How many copies `repeat`'s value asks for.
+fn copies(b: &Binder, repeat: &str) -> usize {
+    #[cfg(test)]
+    if let Some(n) = tests::forced_copies() {
+        return n;
+    }
+    items(b, repeat).len()
+}
+
+/// A tile, a row or a group header: one part drawn for many items, laid out once for all.
+fn repeats(part: DeskPart) -> bool {
+    matches!(part, DeskPart::Tile | DeskPart::Row | DeskPart::Group)
+}
+
+/// The layout half of `Binder::visible`: an element takes space unless `visible = false` or its
+/// `visible_if` / `hidden_if` say no. Opacity never takes an element out (it is paint only, so
+/// fading one in never moves the others).
+fn takes_space(b: &Binder, c: &Common) -> bool {
+    c.visible
+        && c.visible_if.as_deref().is_none_or(|v| b.condition(v))
+        && !c.hidden_if.as_deref().is_some_and(|h| b.condition(h))
+}
+
+/// The height a text of `spec`'s style takes over its lines, whatever it says: its line count
+/// (`max_lines`, else one) at its line height, with the measurer's slack.
+fn lines_height(spec: &TextSpec) -> f32 {
+    let lines = spec.max_lines.unwrap_or(1).max(1) as f32;
+    lines * line_height(spec.size.max(4.0), spec.line_spacing) + 1.0 / 64.0
+}
+
+/// The keys that place an element in its box.
+fn place_keys(n: &mut BoxNode, c: &Common, sizes: &Sizes) {
+    n.margin = sides(c.margin.as_ref());
+    n.width = c.width.as_ref().and_then(|l| sizes.points(l));
+    n.height = c.height.as_ref().and_then(|l| sizes.points(l));
+    if let Some(m) = &c.min {
+        n.min = m.each_ref().map(|v| finite(v.get()).max(0.0));
+    }
+    if let Some(m) = &c.max {
+        n.max = m.each_ref().map(|v| if v.get().is_nan() { f32::INFINITY } else { v.get().max(0.0) });
+    }
+    n.ha = match c.halign {
+        Some(HPlace::Left) => Al::Start,
+        Some(HPlace::Center) => Al::Center,
+        Some(HPlace::Right) => Al::End,
+        Some(HPlace::Stretch) | None => Al::Stretch,
+    };
+    n.va = match c.valign {
+        Some(VPlace::Top) => Al::Start,
+        Some(VPlace::Center) => Al::Center,
+        Some(VPlace::Bottom) => Al::End,
+        Some(VPlace::Stretch) | None => Al::Stretch,
+    };
+}
+
+/// Reads box and track sizes: numbers, `[palette]` numbers and `{ui.…}` settings. A size it
+/// can't read (a name the palette hasn't got, an unreadable word, any other binding) is laid
+/// out as `auto`, as if it weren't set: a width of 0 would hide the element.
+struct Sizes<'s> {
+    binder: &'s Binder<'s>,
+    palette: &'s Palette,
+}
+
+impl Sizes<'_> {
+    fn len(&self, l: &Length) -> Len {
+        match self.read(l) {
+            Len::Px(v) => Len::Px(v.min(LONGEST)),
+            Len::Star(w) => Len::Star(w.min(LONGEST)),
+            Len::Auto => Len::Auto,
+        }
+    }
+
+    fn read(&self, l: &Length) -> Len {
+        let from = |v: Option<f32>| v.filter(|v| v.is_finite() && *v >= 0.0).map_or(Len::Auto, Len::Px);
+        match l.size() {
+            Some(Size::Points(v)) => Len::Px(v),
+            Some(Size::Share(w)) => Len::Star(w),
+            Some(Size::Named(name)) => from(self.palette.number_named(name)),
+            Some(Size::Setting(tpl)) => {
+                let v = self.binder.resolve(tpl, true);
+                match Size::read(&v) {
+                    Some(Size::Share(w)) => Len::Star(w),
+                    Some(_) => Len::Auto,
+                    None => from(v.trim().parse().ok()),
+                }
+            }
+            Some(Size::Auto) | None => Len::Auto,
+        }
+    }
+
+    /// An element's `width` / `height` in points; None for `auto` and shares (it then takes
+    /// the room it is given).
+    fn points(&self, l: &Length) -> Option<f32> {
+        match self.len(l) {
+            Len::Px(v) => Some(v),
+            Len::Auto | Len::Star(_) => None,
+        }
+    }
+
+    fn track(&self, t: &Track) -> Def {
+        match t {
+            Track::Size(l) => Def::new(self.len(l)),
+            Track::Limited(LimitedTrack { size, min, max, .. }) => {
+                let mut d = Def::new(self.len(size));
+                d.min = track_min(*min);
+                d.max = max.filter(|v| !v.is_nan()).map_or(f32::INFINITY, |v| v.max(0.0));
+                d
+            }
+        }
+    }
+}
+
+/// The least a track with this `min` is laid out at.
+fn track_min(min: Option<f32>) -> f32 {
+    min.map_or(0.0, |v| finite(v).max(0.0))
+}
+
+/// A point number the layout can add up: 0 for one that isn't finite, the rest held within
+/// `LONGEST` either way.
+fn finite(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(-LONGEST, LONGEST) } else { 0.0 }
+}
+
+fn sides(s: Option<&Sides>) -> [f32; 4] {
+    s.map_or([0.0; 4], |s| s.to_array().map(finite))
+}
+
+/// A text's padding as `draw_text` applies it: the left on both sides, the top above and below.
+fn text_padding(c: &Common) -> [f32; 4] {
+    let [left, top, ..] = sides(c.padding.as_ref());
+    [left, top, left, top]
+}
+
+fn text_spec(text: &str, style: &TextStyle, wrap: bool, max_lines: Option<u32>) -> TextSpec {
+    // `draw_text` breaks a text into lines when it wraps or may take more than one line, and
+    // cuts any other text at one line.
+    let wrap = wrap || max_lines.is_some_and(|m| m > 1);
+    TextSpec {
+        text: text.to_string(),
+        size: style.font_size.get(),
+        bold: false,
+        wrap,
+        max_lines: if wrap { max_lines } else { Some(1) },
+        family: style.font.clone(),
+        letter_spacing: style.letter_spacing.get(),
+        line_spacing: style.line_spacing.get(),
+        case: style.case,
+        align: style.align,
+    }
+}
+
+fn scale(fit: Fit) -> Scale {
+    match fit {
+        Fit::Contain => Scale::Uniform,
+        Fit::Cover => Scale::UniformToFill,
+        Fit::Stretch => Scale::Fill,
+    }
+}
+
+/// Measures a text as `draw_text` lays it out: the same `draw::layout` with the same style
+/// keys (alignment too: it can change a galley's width), font size floor and line cut. Like the
+/// controller stack's `measure_text`, it adds half a point to the width and 1/64 point to the
+/// height, so the copy drawn in the measured box neither wraps nor loses a row that the
+/// measurement didn't.
+struct TextMeasurer<'a> {
+    painter: &'a Painter,
+    fonts: &'a FontRegistry,
+    theme: &'a Theme,
+}
+
+impl Measurer for TextMeasurer<'_> {
+    fn measure(&mut self, t: &TextSpec, max_w: f32) -> [f32; 2] {
+        let style = TextStyle {
+            letter_spacing: Ref::new(t.letter_spacing),
+            line_spacing: Ref::new(t.line_spacing),
+            case: t.case,
+            align: t.align,
+            ..TextStyle::default()
+        };
+        let family = self.fonts.family(self.theme, t.family.as_deref());
+        let wrap_width = max_w.is_finite().then_some(max_w);
+        let g = layout(self.painter, &t.text, family, t.size.max(4.0), Color32::WHITE, &style, wrap_width, t.max_lines);
+        let size = [g.size().x + 0.5, g.size().y + 1.0 / 64.0];
+        #[cfg(test)]
+        tests::measured(g);
+        size
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;
