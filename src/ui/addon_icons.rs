@@ -52,7 +52,10 @@ fn rasterize(path: &Path, px: u32) -> Option<egui::ColorImage> {
 
 fn rasterize_svg(bytes: &[u8], px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    // An icon draws only itself: an <image> naming a file elsewhere (or a device) is never read.
+    let mut opts = usvg::Options::default();
+    opts.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = usvg::Tree::from_data(bytes, &opts).ok()?;
     let s = tree.size();
     let scale = px as f32 / s.width().max(s.height()).max(1.0);
     let (w, h) = (s.width() * scale, s.height() * scale);
@@ -132,6 +135,20 @@ mod tests {
         assert_eq!(img.size, [16, 16]);
         assert_eq!(img.pixels[8 * 16 + 8], Color32::from_rgb(0, 0, 255));
         assert_eq!(img.pixels[8].a(), 0, "letterboxed above");
+
+        // An <image> naming another file draws nothing from it (that file is never read).
+        let outside = dir.path().join("o.svg");
+        std::fs::write(
+            &outside,
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 8 8\">\
+                 <image width=\"8\" height=\"8\" xlink:href=\"{}\"/></svg>",
+                svg.display()
+            ),
+        )
+        .unwrap();
+        let img = rasterize(&outside, 16).unwrap();
+        assert!(img.pixels.iter().all(|p| p.a() == 0), "nothing drawn from the other file");
 
         let txt = dir.path().join("i.txt");
         std::fs::write(&txt, "nope").unwrap();
