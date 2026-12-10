@@ -143,6 +143,10 @@ impl ControllerUi {
                 self.close_menus(st);
                 Self::install(st, id);
             }
+            Act::AddonAction(item) => {
+                self.close_menus(st);
+                st.run_addon_action(item);
+            }
             Act::CancelDownload(id) => {
                 self.close_menus(st);
                 st.romm_cancel(id);

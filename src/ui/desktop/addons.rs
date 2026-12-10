@@ -10,7 +10,7 @@ pub(crate) mod themes;
 use super::add::{Pick, PickKind};
 use super::dialogs::{Buttons, body_height, button_row, footer, hint_text, modal};
 use super::{DesktopUi, Pal};
-use crate::addons::manifest::{CAP_INSTALL, CAP_LIBRARY, CAP_METADATA};
+use crate::addons::manifest::{CAP_ACTIONS, CAP_INSTALL, CAP_LIBRARY, CAP_METADATA};
 use crate::addons::{AddonInfo, AddonKind, Manifest, SettingField, SettingKind};
 use crate::app::AppState;
 use crate::model::Source;
@@ -219,6 +219,7 @@ fn capability_text(c: &str) -> String {
         CAP_LIBRARY => "lists games (Library)".into(),
         CAP_METADATA => "describes games (Metadata)".into(),
         CAP_INSTALL => "installs and uninstalls its games (Install)".into(),
+        CAP_ACTIONS => "adds its own items to menus (Actions)".into(),
         other => format!("{other} (needs a newer Lodestar)"),
     }
 }
@@ -1129,6 +1130,12 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
+        // Its own items (`addons::actions`), while it is on.
+        for item in crate::addons::actions::addon_items(c.info, &st.config.addons) {
+            if ui.button(&item.label).clicked() {
+                st.run_addon_action(item);
+            }
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if d.confirm_remove.as_deref() == Some(id.as_str()) {
                 if ui
@@ -1229,6 +1236,7 @@ fn capability_chips(ui: &mut Ui, m: &Manifest, pal: &Pal) {
             CAP_LIBRARY => "Library".to_string(),
             CAP_METADATA => "Metadata".to_string(),
             CAP_INSTALL => "Install".to_string(),
+            CAP_ACTIONS => "Actions".to_string(),
             other => other.to_string(),
         };
         let r = if known { kind_chip(ui, &label, pal) } else { kind_chip_greyed(ui, &label, pal) };

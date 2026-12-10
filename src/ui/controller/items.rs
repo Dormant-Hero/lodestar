@@ -185,6 +185,10 @@ impl ControllerUi {
         } else {
             items.push(Item::action("Hide game", Act::Hide(id)).danger());
         }
+        // The add-on's own items, after Lodestar's.
+        for a in st.addon_game_actions(id) {
+            items.push(Item::action(a.label.clone(), Act::AddonAction(a)));
+        }
         items
     }
 

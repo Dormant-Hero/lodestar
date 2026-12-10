@@ -109,6 +109,8 @@ pub(crate) struct StoreCaps {
     pub store_page: Option<String>,
     /// Its install size is being added up ("Calculate install size" waits).
     pub sizing: bool,
+    /// Its add-on's own menu items (`addons::actions`).
+    pub addon_actions: Vec<crate::addons::actions::MenuItem>,
 }
 
 impl StoreCaps {
@@ -121,6 +123,7 @@ impl StoreCaps {
             can_uninstall: st.can_uninstall(id),
             store_page: st.store_page(id),
             sizing: st.size_calculating(id),
+            addon_actions: st.addon_game_actions(id),
         }
     }
 }

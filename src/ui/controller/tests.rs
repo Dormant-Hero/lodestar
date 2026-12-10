@@ -1356,3 +1356,34 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
     assert!(texts.iter().any(|t| t == crate::store_app::EPIC_LAUNCHER_NOTE), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Open in Epic"), "{texts:?}");
 }
+
+/// The game menu ends with the game's add-on's own items, after Lodestar's.
+#[test]
+fn the_game_menu_ends_with_the_add_ons_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let dir2 = st.addons.addons_dir().join("shop");
+    std::fs::create_dir_all(&dir2).unwrap();
+    std::fs::write(
+        dir2.join("addon.toml"),
+        "contract = 2\nid = \"shop\"\nexec = \"main.sh\"\ncapabilities = [\"library\", \"actions\"]\n\
+         [[actions]]\nid = \"open-page\"\nlabel = \"Open on Shop\"\n",
+    )
+    .unwrap();
+    crate::test_support::write_exe(&dir2.join("main.sh"), "#!/bin/sh\necho '{}'\n");
+    st.config.addons.enabled = vec!["shop".into()];
+    st.refresh_addons();
+    let mut g = crate::model::ScannedGame::new(Source::Addon, "shop:RJ1", "Shop Game");
+    g.launch = Some(LaunchSpec::Command { program: "true".into(), args: vec![], cwd: None, env: vec![] });
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Addon]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    let ui = ControllerUi::new();
+    let items = ui.game_option_items(&st, id);
+    let last = items.last().unwrap();
+    assert_eq!(last.label, "Open on Shop");
+    assert!(matches!(&last.act, Some(Act::AddonAction(a)) if a.game.as_deref() == Some("RJ1")));
+    assert!(items.iter().any(|i| i.label == "Hide game"));
+    st.config.addons.enabled.clear();
+    assert!(!ui.game_option_items(&st, id).iter().any(|i| i.label == "Open on Shop"));
+}

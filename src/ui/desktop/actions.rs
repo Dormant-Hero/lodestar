@@ -60,6 +60,8 @@ pub(crate) enum Action {
     /// Play ▾ → Play with ▸ (game, emulator, profile, always use it for this game).
     PlayWith(GameId, String, String, bool),
     OpenUrl(String),
+    /// One of an add-on's own menu items (`addons::actions`).
+    AddonAction(crate::addons::actions::MenuItem),
     CreateShortcut(GameId),
     CalcSize(GameId),
     Settings(settings::Tab),
@@ -270,6 +272,7 @@ impl DesktopUi {
             Action::ForgetPlayChoice(id) => st.forget_play_choice(id),
             Action::AddAsRom(id) => emulation_ui::addrom::open(ctx, id),
             Action::OpenUrl(u) => st.open_url(&u),
+            Action::AddonAction(item) => st.run_addon_action(item),
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
             Action::HideSidebarSection(key) => {

@@ -109,6 +109,8 @@ pub enum Act {
     /// A RomM game downloading: stop it (romm_app.rs cleans up).
     CancelDownload(GameId),
     Uninstall(GameId),
+    /// One of an add-on's own menu items for its game (`addons::actions`).
+    AddonAction(crate::addons::actions::MenuItem),
     /// Quick menu: a random game of the current list (else of all games).
     RandomGame,
     /// Quick menu → Settings (tabs).
