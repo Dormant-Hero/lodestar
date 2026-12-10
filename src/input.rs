@@ -19,6 +19,9 @@
 //! left stick = directions. Directions, page and jump repeat while held. The menu button
 //! combination (default L3 + R3, held a moment, see input/pad.rs) is Guide too.
 //!
+//! Keyboard (`map_key`): Enter / Space, Esc / Backspace, F, / (or Ctrl+F), F1, Tab, Q / E and
+//! PageUp / PageDown, Z / C and Home / End, arrows.
+//!
 //! The gilrs thread blocks in `next_event_blocking` (epoll) and only wakes for input, hotplug or
 //! a pending hold-repeat, so it costs nothing while idle. Force feedback is off (see
 //! `gamepad_thread`): with it on, gilrs ticks a thread every 50 ms and the pad echoes its writes.
@@ -403,18 +406,32 @@ pub fn map_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Nav> 
         K::Tab => Nav::Select,
         K::F => Nav::Favorite,
         K::Slash => Nav::Search,
-        K::PageUp => Nav::PageUp,
-        K::PageDown => Nav::PageDown,
-        K::Home => Nav::JumpUp,
-        K::End => Nav::JumpDown,
+        // Q / E and Z / C sit under the left hand like the shoulder buttons and triggers under
+        // the fingers; the keyboard prompts show them.
+        K::PageUp | K::Q => Nav::PageUp,
+        K::PageDown | K::E => Nav::PageDown,
+        K::Home | K::Z => Nav::JumpUp,
+        K::End | K::C => Nav::JumpDown,
         _ => return None,
     })
 }
 
+/// Navigation keys that would also type a character: the text goes with the key.
+const TYPING_KEYS: [(egui::Key, &str); 7] = [
+    (egui::Key::Slash, "/"),
+    (egui::Key::F, "f"),
+    (egui::Key::Space, " "),
+    (egui::Key::Q, "q"),
+    (egui::Key::E, "e"),
+    (egui::Key::Z, "z"),
+    (egui::Key::C, "c"),
+];
+
 /// Navigation from this frame's key presses (egui key-repeats included). Only called in
 /// controller mode: mapped keys are consumed so egui widgets don't also react to them, and the
-/// text those keys would type ("/", "f", " ") is dropped. While a text field has focus, only
-/// Escape (Back) and Enter (Accept) are reported and nothing is consumed, so typing works.
+/// text those keys would type (`TYPING_KEYS`: "/", "f", " ", "q" …) is dropped. While a text
+/// field has focus, only Escape (Back) and Enter (Accept) are reported and nothing is consumed,
+/// so typing works.
 pub fn keyboard_nav(ctx: &egui::Context) -> Vec<Nav> {
     let typing = ctx.text_edit_focused();
     ctx.input_mut(|i| {
@@ -441,7 +458,7 @@ pub fn keyboard_nav(ctx: &egui::Context) -> Vec<Nav> {
                         repeated.push(n);
                     }
                     out.push(n);
-                    swallow_text |= matches!(key, egui::Key::Slash | egui::Key::F | egui::Key::Space);
+                    swallow_text |= TYPING_KEYS.iter().any(|(k, _)| k == key);
                     false
                 }
                 None => true,
@@ -449,7 +466,9 @@ pub fn keyboard_nav(ctx: &egui::Context) -> Vec<Nav> {
             _ => true,
         });
         if swallow_text {
-            i.events.retain(|e| !matches!(e, egui::Event::Text(t) if matches!(t.as_str(), "/" | "f" | "F" | " ")));
+            i.events.retain(
+                |e| !matches!(e, egui::Event::Text(t) if TYPING_KEYS.iter().any(|(_, c)| t.eq_ignore_ascii_case(c))),
+            );
         }
         out
     })
@@ -486,6 +505,12 @@ mod tests {
         assert_eq!(map_key(Key::Home, n, false), Some(Nav::JumpUp));
         assert_eq!(map_key(Key::End, n, false), Some(Nav::JumpDown));
         assert_eq!(map_key(Key::PageDown, n, false), Some(Nav::PageDown));
+        // The letters the keyboard prompts name for the shoulder buttons and triggers.
+        assert_eq!(map_key(Key::Q, n, false), Some(Nav::PageUp));
+        assert_eq!(map_key(Key::E, n, false), Some(Nav::PageDown));
+        assert_eq!(map_key(Key::Z, n, false), Some(Nav::JumpUp));
+        assert_eq!(map_key(Key::C, n, false), Some(Nav::JumpDown));
+        assert_eq!(map_key(Key::Q, n, true), None, "typing q in a text field");
         assert_eq!(map_key(Key::Enter, Modifiers::ALT, false), None);
         assert_eq!(map_key(Key::Q, Modifiers::CTRL, false), None);
         assert_eq!(map_key(Key::A, n, false), None);
@@ -507,10 +532,12 @@ mod tests {
             key(Key::Slash, Modifiers::NONE, false),
             Event::Text("/".into()),
             Event::Text("a".into()),
+            key(Key::Q, Modifiers::SHIFT, false),
+            Event::Text("Q".into()),
         ];
         ctx.begin_pass(RawInput { events, ..Default::default() });
         let navs = keyboard_nav(&ctx);
-        assert_eq!(navs, vec![Nav::Down, Nav::Down, Nav::Search]);
+        assert_eq!(navs, vec![Nav::Down, Nav::Down, Nav::Search, Nav::PageUp]);
         let left = ctx.input(|i| i.events.clone());
         assert_eq!(left, vec![key(Key::A, Modifiers::NONE, false), Event::Text("a".into())]);
         ctx.end_pass().textures_delta.clear();
