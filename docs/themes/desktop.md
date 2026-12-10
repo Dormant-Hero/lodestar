@@ -37,7 +37,8 @@ things out:
   wrap), `"grid"` (rows and columns, `row_sizes` / `column_sizes`), `"dock"` (pinned to an edge, the last child
   takes the rest), `"overlay"` (on top of each other), `"canvas"` (free positions) or `"viewbox"` (one child,
   scaled to fit). It has `gap`, `background`, `corner_radius`, `border_color`, `border_width`, `padding`,
-  `shadow` and `clip`. `repeat = "{game.genres}"` lays the children out once per item, `{each}` being the item.
+  `shadow` and `clip`. `repeat` lays the children out once when its value has something in it and not at all
+  when it is empty; a list value such as `{game.genres}` counts as one item.
 - **`scroll`** is a box whose content scrolls.
 - **`slot`** is where Lodestar draws one of its own controls: `slot = "play"`, `"search"`, `"menu"` …
 
