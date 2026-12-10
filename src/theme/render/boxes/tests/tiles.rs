@@ -75,6 +75,22 @@ fn equal_tiles_at_fractional_places_share_one_arrangement() {
 }
 
 #[test]
+fn a_frame_with_more_tile_sizes_than_are_kept_finds_them_all_in_the_next() {
+    let mut h = Harness::new(TILE);
+    h.part = DeskPart::Tile;
+    h.settle_fonts();
+    let sizes = KEPT + 8;
+    let rects: Vec<Rect> = (0..sizes).map(|i| r(0.0, 0.0, 100.0 + i as f32, 160.0)).collect();
+    let all = games(sizes);
+    assert_eq!(layouts_in(|| drop(h.draw_tiles(&rects, &all))), sizes);
+    assert_eq!(layouts_in(|| drop(h.draw_tiles(&rects, &all))), 0, "none pushed out by another of its frame");
+    // A frame that draws one of them lets the others go in the next, down to the ones kept.
+    h.draw_tiles(&rects[..1], &all);
+    h.draw_tiles(&rects[..1], &all);
+    assert_eq!(h.r.arranged.len(), KEPT);
+}
+
+#[test]
 fn two_tiles_with_different_data_are_drawn_in_the_same_boxes() {
     let mut h = Harness::new(TILE);
     h.part = DeskPart::Tile;

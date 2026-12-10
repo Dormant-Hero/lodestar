@@ -50,12 +50,12 @@ struct Info<'v> {
 
 type BoxNode<'v> = Node<Info<'v>>;
 
-/// Arrangements a renderer keeps: a size each for a few parts (a slider dragging the tile size
-/// makes a new one each step).
+/// Arrangements a renderer keeps as a frame starts, past the ones the last frame drew
+/// (`trim_arrangements`): a size each for a few parts (a slider dragging the tile size makes a
+/// new one each step).
 const KEPT: usize = 32;
-/// The pieces those arrangements hold at most as a frame starts, past the ones the last frame
-/// drew (`trim_arrangements`): each is a copy of an element, a few KB, so resizing a big part
-/// doesn't keep 32 copies of it.
+/// The pieces those arrangements hold at most, likewise: each is a copy of an element, a few
+/// KB, so resizing a big part doesn't keep 32 copies of it.
 const PIECES: usize = 10_000;
 
 /// A repeated box lays out at most this many copies of its children.
@@ -132,17 +132,16 @@ impl Renderer {
         self.steps = steps;
         // Most recently used last.
         self.arranged.push((key, self.frame_nr, pieces));
-        if self.arranged.len() > KEPT {
-            self.arranged.remove(0);
-        }
     }
 
-    /// As a frame starts, let go of the oldest arrangements while they hold more than `PIECES`,
-    /// but none that the last frame (`last`) drew: a window that draws several big parts each
-    /// frame finds them all again in the next.
+    /// As a frame starts, let go of the oldest arrangements while there are more than `KEPT` or
+    /// they hold more than `PIECES`, but none that the last frame (`last`) drew: a window that
+    /// draws many parts each frame, or big ones, finds them all again in the next.
     pub(super) fn trim_arrangements(&mut self, last: Option<u64>) {
         let held = |kept: &[(u64, u64, Vec<Piece>)]| kept.iter().map(|(.., p)| p.len()).sum::<usize>();
-        while self.arranged.first().is_some_and(|(_, drawn, _)| Some(*drawn) != last) && held(&self.arranged) > PIECES {
+        while self.arranged.first().is_some_and(|(_, drawn, _)| Some(*drawn) != last)
+            && (self.arranged.len() > KEPT || held(&self.arranged) > PIECES)
+        {
             self.arranged.remove(0);
         }
     }
