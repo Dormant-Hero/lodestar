@@ -80,6 +80,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.10" date="2026-12-10" type="stable">
+      <description>
+        <p>Add-ons that bring games appear as their own library with their own name and icon, describe their own
+          games, can claim a game another library lists and add their own menu items. Switching on an add-on always
+          explains what it can do. Metadata sources are listed with a switch each, one game's details can come from a
+          store you pick, and PC games from other stores can be matched on the Steam store by exact title. Games and store clients now run apart from Lodestar, so one
+          that runs out of memory no longer takes it down, and time asleep no longer counts as playtime.</p>
+      </description>
+    </release>
     <release version="0.18.9" date="2026-12-10" type="stable">
       <description>
         <p>Play starts a Switch game itself instead of one of its DLC or updates, and you can choose which of a
