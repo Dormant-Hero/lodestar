@@ -106,7 +106,12 @@ fn find_root(dir: &Path) -> anyhow::Result<PathBuf> {
 fn install_dir(addons_dir: &Path, src: &Path, unpacked: bool, record: Record) -> anyhow::Result<Manifest> {
     let root = std::fs::canonicalize(find_root(src)?)?;
     let m = manifest::load(&root)?;
-    manifest::resolve_exec(&root, &m.exec)?;
+    // An add-on for a newer contract is installed but never run: its program isn't checked
+    // (its card says it needs a newer Lodestar).
+    let newer = manifest::contract_error(&m).is_some();
+    if !newer {
+        manifest::resolve_exec(&root, &m.exec)?;
+    }
     let target = addons_dir.join(&m.id);
     if let Ok(t) = std::fs::canonicalize(&target)
         && t == root
@@ -138,7 +143,9 @@ fn install_dir(addons_dir: &Path, src: &Path, unpacked: bool, record: Record) ->
     copy_tree(&root, &root, &staging.0, &mut budget, 0)?;
     // Check again on the copy: a symlink that was resolved, a file that changed …
     let copied = manifest::load(&staging.0)?;
-    manifest::resolve_exec(&staging.0, &copied.exec)?;
+    if !newer {
+        manifest::resolve_exec(&staging.0, &copied.exec)?;
+    }
     if copied.id != m.id {
         anyhow::bail!("{MANIFEST_FILE} changed during install");
     }

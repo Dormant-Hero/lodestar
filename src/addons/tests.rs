@@ -228,6 +228,17 @@ fn newer_contract_loads_with_an_error_and_never_runs() {
     assert!(!marker.exists());
     assert!(m.enabled_with("library", &enabled(&["future"])).is_empty());
     assert!(registry::registered("future").unwrap().broken);
+    // It can still be installed (from a folder or a .zip): it shows, and is never run.
+    let src = tmp.path().join("src/future2");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("addon.toml"),
+        "contract = 3\nid = \"future2\"\nname = \"Future Two\"\nentry = \"main.wasm\"\n",
+    )
+    .unwrap();
+    let mut m = m;
+    assert_eq!(m.install_from(&src).unwrap(), "future2");
+    assert!(m.get("future2").unwrap().error.as_deref().unwrap().starts_with("Needs a newer Lodestar"));
 }
 
 #[test]
