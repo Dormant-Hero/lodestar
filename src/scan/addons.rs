@@ -11,8 +11,9 @@
 //!   its previous games in the DB) only when every enabled library add-on failed.
 
 use super::ScanContext;
+use crate::addons::manifest::CAP_LIBRARY;
 use crate::addons::metadata::{art_from, i64_field, meta_from, str_field, u64_field};
-use crate::addons::{AddonInfo, AddonKind, AddonManager};
+use crate::addons::{AddonInfo, AddonManager};
 use crate::model::*;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -24,7 +25,7 @@ const MAX_GAMES: usize = 100_000;
 pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     let mut mgr = AddonManager::new(ctx.data_dir.join("addons"));
     mgr.refresh();
-    let libs: Vec<&AddonInfo> = mgr.enabled_of_kind(AddonKind::Library, &ctx.addons);
+    let libs: Vec<&AddonInfo> = mgr.enabled_with(CAP_LIBRARY, &ctx.addons);
     if libs.is_empty() {
         return Ok(vec![]);
     }

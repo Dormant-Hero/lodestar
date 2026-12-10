@@ -122,6 +122,196 @@ fn refresh_reports_broken_addons() {
     assert!(err.to_string().contains("addon.toml"), "{err}");
 }
 
+// ----- manifest v2 -----
+
+const V2: &str = "contract = 2\nid = \"v2\"\nname = \"Two\"\nexec = \"main.sh\"\n";
+
+#[test]
+fn v1_manifests_parse_as_before() {
+    // The shipped examples are the compatibility test: contract 1, what `kind` always meant.
+    let lib = manifest::load(&examples().join("example-library")).unwrap();
+    assert_eq!(lib.contract, 1);
+    assert_eq!(lib.kind, AddonKind::Library);
+    assert_eq!(lib.capabilities, ["library"]);
+    assert!(lib.v1_install_buttons && lib.offers_install(), "contract 1 library add-ons keep Install / Uninstall");
+    assert_eq!(lib.label(), "Example Library", "the label is the name until `[library] label` says otherwise");
+    assert!(lib.icon.is_none() && lib.homepage.is_empty() && lib.licence.is_empty());
+    assert!(lib.library.fill_missing_by_name);
+    let meta = manifest::load(&examples().join("example-metadata")).unwrap();
+    assert_eq!(meta.capabilities, ["metadata"]);
+    assert!(!meta.offers_install());
+    let generic = manifest::parse("id = \"g\"\nexec = \"x\"\nkind = \"generic\"\n").unwrap();
+    assert!(generic.capabilities.is_empty() && !generic.offers_install());
+    // `capabilities` in a contract 1 manifest wins over `kind`, and says nothing about Install.
+    let both =
+        manifest::parse("id = \"b\"\nexec = \"x\"\nkind = \"metadata\"\ncapabilities = [\"library\"]\n").unwrap();
+    assert_eq!(both.capabilities, ["library"]);
+    assert!(!both.v1_install_buttons && !both.offers_install());
+    assert_eq!(Manifest::default().contract, manifest::CONTRACT_MIN);
+}
+
+#[test]
+fn v2_manifest_rules() {
+    let m = manifest::parse(&format!(
+        "{V2}capabilities = [\"Library\", \" install\", \"library\", \"\", \"achievements\"]\nicon = \"art/i.png\"\n\
+         homepage = \"https://example.org/x\"\nlicence = \"MIT\"\n[library]\nlabel = \"  Demo Store \"\nfill_missing_by_name = false\n"
+    ))
+    .unwrap();
+    assert_eq!(m.contract, 2);
+    assert_eq!(m.capabilities, ["library", "install", "achievements"], "trimmed, lower-case, no doubles");
+    assert!(m.has("library") && m.has("install") && !m.has("metadata"));
+    assert_eq!(m.unsupported(), ["achievements"], "unknown words are kept, not an error");
+    assert!(m.offers_install() && !m.v1_install_buttons);
+    assert_eq!(m.icon.as_deref(), Some("art/i.png"));
+    assert_eq!(m.homepage_url(), Some("https://example.org/x"));
+    assert_eq!(m.label(), "Demo Store");
+    assert!(!m.library.fill_missing_by_name);
+    assert_eq!(manifest::contract_error(&m), None);
+
+    let plain = manifest::parse(&format!("{V2}capabilities = [\"metadata\"]\nhomepage = \"ftp://x\"\n")).unwrap();
+    assert_eq!(plain.label(), "Two");
+    assert_eq!(plain.homepage_url(), None, "only web addresses become links");
+    assert!(!plain.offers_install(), "a contract 2 add-on without `install` gets no Install buttons");
+    let long =
+        manifest::parse(&format!("{V2}capabilities = [\"library\"]\n[library]\nlabel = \"{}\"\n", "x".repeat(80)))
+            .unwrap();
+    assert_eq!(long.label().chars().count(), 61, "labels are clipped");
+
+    for (bad, why) in [
+        (V2.to_string(), "contract 2 without capabilities"),
+        (format!("{V2}capabilities = []\n"), "contract 2 with an empty list"),
+        (format!("{V2}capabilities = [\"library\"]\nicon = \"/etc/icon.png\"\n"), "absolute icon"),
+        (format!("{V2}capabilities = [\"library\"]\nicon = \"../icon.png\"\n"), "icon outside the folder"),
+        ("contract = \"two\"\nid = \"v2\"\nexec = \"x\"\n".to_string(), "contract is a number"),
+    ] {
+        assert!(manifest::parse(&bad).is_err(), "{why} should be refused");
+    }
+    let empty_icon = manifest::parse(&format!("{V2}capabilities = [\"library\"]\nicon = \" \"\n")).unwrap();
+    assert_eq!(empty_icon.icon, None);
+}
+
+#[test]
+fn newer_contract_loads_with_an_error_and_never_runs() {
+    let three = manifest::parse("contract = 3\nid = \"n\"\nexec = \"x\"\nnew_rule = true\n").unwrap();
+    assert_eq!(three.contract, 3);
+    let e = manifest::contract_error(&three).unwrap();
+    assert_eq!(e, "Needs a newer Lodestar: it was written for add-on contract 3, this Lodestar speaks up to 2");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("ran");
+    let dir =
+        make_addon(&tmp.path().join("data/addons"), "future", "library", 5, &format!("touch '{}'", marker.display()));
+    std::fs::write(dir.join("addon.toml"), "contract = 3\nid = \"future\"\nname = \"Future\"\nexec = \"main.sh\"\n")
+        .unwrap();
+    let m = manager(tmp.path());
+    let info = m.get("future").unwrap();
+    assert!(!info.is_usable());
+    assert!(info.error.as_deref().unwrap().starts_with("Needs a newer Lodestar"), "{:?}", info.error);
+    assert_eq!(info.manifest.name, "Future", "the manifest is still read, so the card can name it");
+    let err = m.call("future", "list", serde_json::json!({}), &enabled(&["future"])).unwrap_err();
+    assert!(err.to_string().contains("newer Lodestar"), "{err}");
+    assert!(!marker.exists());
+    assert!(m.enabled_with("library", &enabled(&["future"])).is_empty());
+}
+
+#[test]
+fn icons_are_checked_but_never_break_the_addon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("data/addons");
+    let toml = |icon: &str| {
+        format!("{}icon = \"{icon}\"\n", V2.replace("\"v2\"", "\"ic\"") + "capabilities = [\"library\"]\n")
+    };
+    let dir = make_addon(&root, "ic", "library", 5, "echo '{\"games\":[]}'");
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 64]].concat();
+    type Case<'a> = (&'a str, &'a dyn Fn(), Option<&'a str>);
+    let cases: [Case; 6] = [
+        ("icon.png", &|| std::fs::write(dir.join("icon.png"), &png).unwrap(), None),
+        (
+            "icon.svg",
+            &|| {
+                std::fs::write(
+                    dir.join("icon.svg"),
+                    "\u{feff}<?xml version=\"1.0\"?>\n<!-- c -->\n<!DOCTYPE svg>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                )
+                .unwrap()
+            },
+            None,
+        ),
+        ("missing.png", &|| {}, Some("not found")),
+        ("text.png", &|| std::fs::write(dir.join("text.png"), "hello").unwrap(), Some("not a PNG or SVG")),
+        (
+            "big.png",
+            &|| std::fs::write(dir.join("big.png"), [png.clone(), vec![0u8; 512 * 1024]].concat()).unwrap(),
+            Some("larger than 512 KB"),
+        ),
+        ("link.png", &|| std::os::unix::fs::symlink("/etc/hostname", dir.join("link.png")).unwrap(), Some("outside")),
+    ];
+    for (icon, prepare, want) in cases {
+        prepare();
+        std::fs::write(dir.join("addon.toml"), toml(icon)).unwrap();
+        let m = manager(tmp.path());
+        let info = m.get("ic").unwrap();
+        assert!(info.is_usable(), "{icon}: a bad icon is not a broken add-on ({:?})", info.error);
+        match want {
+            None => {
+                assert_eq!(info.icon_path.as_deref(), Some(dir.join(icon).canonicalize().unwrap().as_path()), "{icon}");
+                assert_eq!(info.icon_note, None, "{icon}");
+            }
+            Some(w) => {
+                assert!(info.icon_path.is_none(), "{icon}");
+                assert!(info.icon_note.as_deref().unwrap().contains(w), "{icon}: {:?}", info.icon_note);
+            }
+        }
+    }
+    assert!(manifest::is_png_or_svg(b"\x89PNG\r\n\x1a\nxxxx"));
+    assert!(manifest::is_png_or_svg(b"  <svg viewBox=\"0 0 1 1\">"));
+    assert!(manifest::is_png_or_svg(b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><svg>"));
+    assert!(!manifest::is_png_or_svg(b"<html><svg>"));
+    assert!(!manifest::is_png_or_svg(b"GIF89a"));
+    assert!(!manifest::is_png_or_svg(b""));
+}
+
+#[test]
+fn enabled_with_goes_by_capability() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("data/addons");
+    make_addon(&root, "lib1", "library", 5, "echo {}");
+    make_addon(&root, "meta1", "metadata", 5, "echo {}");
+    let both = make_addon(&root, "both", "library", 5, "echo {}");
+    std::fs::write(
+        both.join("addon.toml"),
+        "contract = 2\nid = \"both\"\nexec = \"main.sh\"\ncapabilities = [\"library\", \"metadata\", \"install\"]\n",
+    )
+    .unwrap();
+    let m = manager(tmp.path());
+    let ids = |v: Vec<&AddonInfo>| v.iter().map(|a| a.manifest.id.clone()).collect::<Vec<_>>();
+    let cfg = enabled(&["lib1", "meta1", "both"]);
+    assert_eq!(ids(m.enabled_with("library", &cfg)), ["both", "lib1"]);
+    assert_eq!(ids(m.enabled_with("metadata", &cfg)), ["both", "meta1"]);
+    assert_eq!(ids(m.enabled_with("install", &cfg)), ["both"]);
+    assert_eq!(ids(m.enabled_with("library", &enabled(&["meta1"]))), Vec::<String>::new());
+    assert_eq!(ids(m.enabled_of_kind(AddonKind::Metadata, &cfg)), ["both", "meta1"]);
+    assert!(m.enabled_of_kind(AddonKind::Generic, &cfg).is_empty());
+}
+
+#[test]
+fn contract_is_passed_to_the_addon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = make_addon(&tmp.path().join("src"), "c2", "library", 5, "printf '{\"c\":\"%s\"}' \"$LODESTAR_CONTRACT\"");
+    std::fs::write(
+        dir.join("addon.toml"),
+        "contract = 2\nid = \"c2\"\nexec = \"main.sh\"\ncapabilities = [\"library\"]\n",
+    )
+    .unwrap();
+    let mut m = manager(tmp.path());
+    m.install_from(&dir).unwrap();
+    let r = m.call("c2", "list", serde_json::json!({}), &enabled(&["c2"])).unwrap();
+    assert_eq!(r["c"], "2");
+    let spec = m.direct_launch(m.get("c2").unwrap(), "g", &enabled(&["c2"])).unwrap();
+    let LaunchSpec::Command { env, .. } = spec else { panic!() };
+    assert!(env.contains(&("LODESTAR_CONTRACT".into(), "2".into())));
+}
+
 // ----- install / remove -----
 
 #[test]
@@ -311,6 +501,7 @@ fn call_passes_env_settings_request_and_cwd() {
     assert_eq!(r["id"], "fixture-library");
     assert_eq!(r["cmd"], "env");
     assert_eq!(r["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(r["contract"], "1", "a manifest without `contract` is contract 1");
     assert_eq!(r["dir"], dir.to_string_lossy().as_ref());
     assert_eq!(r["pwd"], std::fs::canonicalize(&dir).unwrap().to_string_lossy().as_ref());
     assert_eq!(r["settings"], serde_json::json!({"token": "default-token", "region": "us"}));

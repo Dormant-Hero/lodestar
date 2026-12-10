@@ -1,6 +1,6 @@
 //! `addon.toml` parsing and validation. Nothing here runs code.
 
-use super::{Manifest, SettingKind};
+use super::{AddonKind, Manifest, SettingKind};
 use std::path::{Component, Path, PathBuf};
 
 pub const MANIFEST_FILE: &str = "addon.toml";
@@ -8,6 +8,21 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 pub const MAX_TIMEOUT_SECS: u64 = 600;
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_ID_LEN: usize = 64;
+/// The oldest and the newest add-on contract this Lodestar speaks. A manifest without
+/// `contract` is contract 1 (the shape before 0.19); contract 2 added capabilities, the icon,
+/// the library label and `LODESTAR_CONTRACT`. An add-on written for a newer contract is shown
+/// with an error and never run (see [`contract_error`]).
+pub const CONTRACT_MIN: u32 = 1;
+pub const CONTRACT_MAX: u32 = 2;
+/// Capabilities this Lodestar understands. Unknown words are kept (`Manifest::unsupported`)
+/// and shown as "needs a newer Lodestar", never an error: a later contract may add them.
+pub const KNOWN_CAPABILITIES: [&str; 3] = [CAP_LIBRARY, CAP_METADATA, CAP_INSTALL];
+pub const CAP_LIBRARY: &str = "library";
+pub const CAP_METADATA: &str = "metadata";
+pub const CAP_INSTALL: &str = "install";
+/// Largest add-on icon (PNG or SVG).
+pub const MAX_ICON_BYTES: u64 = 512 * 1024;
+const MAX_LABEL_LEN: usize = 60;
 
 /// Add-on ids: 1–64 of `[a-z0-9-_.]`, not starting with `.` (hidden folders) — the id is also the
 /// folder name, so this is what keeps `remove("../x")` and friends harmless.
@@ -55,11 +70,12 @@ pub fn parse(text: &str) -> anyhow::Result<Manifest> {
     if m.exec.is_empty() {
         anyhow::bail!("{MANIFEST_FILE}: `exec` is missing");
     }
-    check_exec_path(&m.exec)?;
+    check_relative_path("exec", &m.exec)?;
     if m.timeout_secs == 0 {
         m.timeout_secs = DEFAULT_TIMEOUT_SECS;
     }
     m.timeout_secs = m.timeout_secs.min(MAX_TIMEOUT_SECS);
+    validate_v2(&mut m)?;
     let mut seen = std::collections::HashSet::new();
     for f in &mut m.settings {
         f.key = f.key.trim().to_string();
@@ -79,17 +95,79 @@ pub fn parse(text: &str) -> anyhow::Result<Manifest> {
     Ok(m)
 }
 
-/// `exec` must be a plain relative path inside the add-on folder.
-fn check_exec_path(exec: &str) -> anyhow::Result<()> {
-    let p = Path::new(exec);
+/// The contract 2 fields: `contract`, `capabilities` (with the `kind` mapping for contract 1),
+/// `icon`'s path, `homepage`, the library label. A contract newer than this Lodestar speaks is
+/// not an error here: the add-on loads with [`contract_error`] on its card instead (its manifest
+/// may use rules this version doesn't know, so nothing after the contract number is checked).
+fn validate_v2(m: &mut Manifest) -> anyhow::Result<()> {
+    if m.contract == 0 {
+        m.contract = CONTRACT_MIN;
+    }
+    if m.contract > CONTRACT_MAX {
+        return Ok(());
+    }
+    let mut caps: Vec<String> = vec![];
+    for c in &m.capabilities {
+        let c = c.trim().to_lowercase();
+        if !c.is_empty() && !caps.contains(&c) {
+            caps.push(c);
+        }
+    }
+    // `capabilities` wins over `kind`; a contract 1 manifest usually has only `kind`.
+    if caps.is_empty() {
+        if m.contract >= 2 {
+            anyhow::bail!("{MANIFEST_FILE}: a contract {} add-on lists its `capabilities`", m.contract);
+        }
+        match m.kind {
+            AddonKind::Library => {
+                caps.push(CAP_LIBRARY.into());
+                // Contract 1 could not say whether `install` works, so the buttons always showed.
+                m.v1_install_buttons = true;
+            }
+            AddonKind::Metadata => caps.push(CAP_METADATA.into()),
+            AddonKind::Generic => {}
+        }
+    }
+    m.capabilities = caps;
+    if let Some(icon) = m.icon.as_deref().map(str::trim) {
+        if icon.is_empty() {
+            m.icon = None;
+        } else {
+            check_relative_path("icon", icon)?;
+            m.icon = Some(icon.to_string());
+        }
+    }
+    m.homepage = m.homepage.trim().to_string();
+    m.licence = m.licence.trim().to_string();
+    m.library.label = m.library.label.trim().to_string();
+    if m.library.label.is_empty() {
+        m.library.label = m.name.clone();
+    }
+    m.library.label = super::run::clip(&m.library.label, MAX_LABEL_LEN);
+    Ok(())
+}
+
+/// The error of an add-on whose contract is newer than this Lodestar speaks, for its card.
+pub fn contract_error(m: &Manifest) -> Option<String> {
+    (m.contract > CONTRACT_MAX).then(|| {
+        format!(
+            "Needs a newer Lodestar: it was written for add-on contract {}, this Lodestar speaks up to {CONTRACT_MAX}",
+            m.contract
+        )
+    })
+}
+
+/// `exec` and `icon` must be plain relative paths inside the add-on folder.
+fn check_relative_path(field: &str, value: &str) -> anyhow::Result<()> {
+    let p = Path::new(value);
     if p.is_absolute() {
-        anyhow::bail!("{MANIFEST_FILE}: exec must be relative to the add-on folder, not \"{exec}\"");
+        anyhow::bail!("{MANIFEST_FILE}: {field} must be relative to the add-on folder, not \"{value}\"");
     }
     for c in p.components() {
         match c {
             Component::Normal(_) | Component::CurDir => {}
             _ => {
-                anyhow::bail!("{MANIFEST_FILE}: exec \"{exec}\" must stay inside the add-on folder")
+                anyhow::bail!("{MANIFEST_FILE}: {field} \"{value}\" must stay inside the add-on folder")
             }
         }
     }
@@ -99,20 +177,84 @@ fn check_exec_path(exec: &str) -> anyhow::Result<()> {
 /// The executable as an absolute path, after checking it exists, is a regular executable file and
 /// — with symlinks resolved — still lies inside the add-on folder.
 pub fn resolve_exec(dir: &Path, exec: &str) -> anyhow::Result<PathBuf> {
-    check_exec_path(exec)?;
-    let root = std::fs::canonicalize(dir).map_err(|e| anyhow::anyhow!("add-on folder: {e}"))?;
-    let path = root.join(exec);
-    let real = std::fs::canonicalize(&path).map_err(|_| anyhow::anyhow!("executable \"{exec}\" not found"))?;
-    if !real.starts_with(&root) {
-        anyhow::bail!("executable \"{exec}\" points outside the add-on folder");
-    }
-    let meta = std::fs::metadata(&real)?;
-    if !meta.is_file() {
-        anyhow::bail!("executable \"{exec}\" is not a file");
-    }
+    check_relative_path("exec", exec)?;
+    let (real, meta) = resolve_inside(dir, exec, "executable")?;
     use std::os::unix::fs::PermissionsExt;
     if meta.permissions().mode() & 0o111 == 0 {
         anyhow::bail!("\"{exec}\" is not executable (chmod +x {exec})");
     }
     Ok(real)
+}
+
+/// The icon as an absolute path, after checking it exists inside the add-on folder (symlinks
+/// resolved), is a PNG or SVG by its content and is at most 512 KB. A failing icon is not a
+/// broken add-on: the caller shows the reason and the generic shape instead.
+pub fn resolve_icon(dir: &Path, icon: &str) -> anyhow::Result<PathBuf> {
+    check_relative_path("icon", icon)?;
+    let (real, meta) = resolve_inside(dir, icon, "icon")?;
+    if meta.len() > MAX_ICON_BYTES {
+        anyhow::bail!("icon \"{icon}\" is larger than {} KB", MAX_ICON_BYTES / 1024);
+    }
+    let mut head = [0u8; 512];
+    let n = {
+        use std::io::Read;
+        let mut f = std::fs::File::open(&real)?;
+        let mut n = 0;
+        while n < head.len() {
+            match f.read(&mut head[n..]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        n
+    };
+    if !is_png_or_svg(&head[..n]) {
+        anyhow::bail!("icon \"{icon}\" is not a PNG or SVG file");
+    }
+    Ok(real)
+}
+
+/// PNG by its signature; SVG when the text (after a BOM, whitespace, comments, an XML
+/// declaration or a doctype) opens an `<svg` element.
+pub fn is_png_or_svg(head: &[u8]) -> bool {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return true;
+    }
+    let text = String::from_utf8_lossy(head);
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        if rest.starts_with("<svg") {
+            return true;
+        }
+        let skip = if rest.starts_with("<?") {
+            rest.find("?>").map(|i| i + 2)
+        } else if rest.starts_with("<!--") {
+            rest.find("-->").map(|i| i + 3)
+        } else if rest.starts_with("<!") {
+            rest.find('>').map(|i| i + 1)
+        } else {
+            None
+        };
+        match skip {
+            Some(i) => rest = rest[i..].trim_start(),
+            None => return false,
+        }
+    }
+}
+
+/// `<dir>/<rel>` canonicalised: must exist, be a regular file and lie inside `dir`.
+fn resolve_inside(dir: &Path, rel: &str, what: &str) -> anyhow::Result<(PathBuf, std::fs::Metadata)> {
+    let root = std::fs::canonicalize(dir).map_err(|e| anyhow::anyhow!("add-on folder: {e}"))?;
+    let path = root.join(rel);
+    let real = std::fs::canonicalize(&path).map_err(|_| anyhow::anyhow!("{what} \"{rel}\" not found"))?;
+    if !real.starts_with(&root) {
+        anyhow::bail!("{what} \"{rel}\" points outside the add-on folder");
+    }
+    let meta = std::fs::metadata(&real)?;
+    if !meta.is_file() {
+        anyhow::bail!("{what} \"{rel}\" is not a file");
+    }
+    Ok((real, meta))
 }
