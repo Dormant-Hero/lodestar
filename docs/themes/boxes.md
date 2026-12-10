@@ -106,9 +106,9 @@ data never changes where things go:
 
 ## Repeat and order
 
-`repeat = "{…}"` lays a box's children out once for each item of the value. A value is read as one item, even
-one that names a list such as `{game.genres}` (its items joined by commas): one item when it has something in
-it and none when it is empty, so such a box shows its children once or not at all.
+`repeat = "{…}"` lays a box's children out once when its value has something in it and not at all when it is
+empty. A value is read as one item, even one that names a list such as `{game.genres}` (its items joined by
+commas).
 A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted.
 
 `order` names the ids of a box's children to lay out first, in that order; the others follow as the file has
