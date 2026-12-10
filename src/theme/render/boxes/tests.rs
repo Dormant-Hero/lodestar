@@ -1107,6 +1107,44 @@ fn a_chips_text_sizes_its_place_in_each_layout() {
 }
 
 #[test]
+fn a_chips_text_with_less_room_than_its_pills_draws_those_that_fit() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}type = \"box\"\nhalign = \"left\"\nvalign = \"top\"\n{}",
+        chips_in("page.elements.children", "chips", PILLS, "")
+    ));
+    h.draw(vec2(800.0, 400.0));
+    let w = arranged("chips").w;
+    assert!(w > 150.0);
+    // A box 100 wide, its pills (those clipped too) and the box after the text.
+    let narrow = |keys: &str, text_keys: &str| {
+        let out = Harness::new(&format!(
+            "{PAGE}type = \"box\"\nwidth = 100\nhalign = \"left\"\nvalign = \"top\"\n{keys}\n{}{}",
+            chips_in("page.elements.children", "chips", PILLS, text_keys),
+            child("after", "width = 10\nheight = 10"),
+        ))
+        .draw(vec2(800.0, 400.0));
+        let clipped = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == PILL_FILL));
+        (pills(&out), clipped.map(|s| s.clip_rect.right()).fold(f32::INFINITY, f32::min), rect_of("after").left())
+    };
+
+    for keys in ["direction = \"vertical\"", "layout = \"wrap\"", "layout = \"dock\"", "layout = \"grid\""] {
+        let (p, _, _) = narrow(keys, "");
+        assert!(near(rect_of("chips").width(), 100.0), "{keys}: as wide as the box");
+        assert_eq!(p.len(), 1, "{keys}: only the pill that fits");
+        assert!(p[0].right() <= 100.0, "{keys}");
+    }
+
+    let (p, clip, after) = narrow("direction = \"horizontal\"", "");
+    assert!(near(rect_of("chips").width(), w), "a horizontal stack gives it its whole length, as a text");
+    assert_eq!((p.len(), clip), (3, 800.0), "and it runs past the box");
+    assert!(near(after, w));
+    let (p, _, after) = narrow("direction = \"horizontal\"", "width = 100");
+    assert_eq!((p.len(), after), (1, 100.0), "a width keeps it to the pills that fit");
+    let (p, clip, _) = narrow("direction = \"horizontal\"\nclip = true", "");
+    assert_eq!((p.len(), clip), (3, 100.0), "a clipping box cuts it at its edge");
+}
+
+#[test]
 fn a_chips_text_in_a_viewbox_draws_every_pill_it_was_measured_with() {
     let src = format!(
         "{PAGE}type = \"box\"\nlayout = \"viewbox\"\n\

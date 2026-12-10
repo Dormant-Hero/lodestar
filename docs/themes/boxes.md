@@ -145,4 +145,6 @@ so a text sized to its content is drawn on the lines it was measured on, without
 Its padding works as it does everywhere: the left padding on both sides, the top padding above and below.
 
 A `chips` text is measured as the row of pills it draws, with the padding inside each pill, and takes no space
-when every part comes out empty.
+when every part comes out empty. Where a text would wrap, a row longer than its room draws the pills that fit and
+leaves the rest out. In a horizontal stack it takes its whole length, as a text does, and can run past a narrower
+box: give it a `width` to keep it to the pills that fit, or give the box `clip = true` to cut it at the edge.
