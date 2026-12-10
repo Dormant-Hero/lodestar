@@ -223,6 +223,26 @@ fn stored_ack(st: &AppState, id: &str) -> Option<Ack> {
     st.db.kv_get(&ack_key(id)).map(|t| Ack::parse(&t))
 }
 
+/// Add-ons that are on but were never asked about (before 0.19 one that asked for nothing was
+/// switched on without a prompt, and nothing was stored): what they ask for and do now counts as
+/// allowed, so they stay on and only a later change asks again. Run when the window opens, before
+/// any update is installed from it.
+pub(crate) fn keep_allowed(st: &mut AppState) {
+    let open: Vec<(String, Ack)> = st
+        .addons
+        .list()
+        .iter()
+        .filter(|a| a.is_usable() && crate::addons::is_enabled(&a.manifest.id, &st.config.addons))
+        .filter(|a| stored_ack(st, &a.manifest.id).is_none())
+        .map(|a| (a.manifest.id.clone(), Ack::of(&a.manifest)))
+        .collect();
+    for (id, ack) in open {
+        if let Err(e) = st.db.kv_set(&ack_key(&id), &ack.to_text()) {
+            log::warn!("remembering that add-on {id} was allowed: {e:#}");
+        }
+    }
+}
+
 /// What the add-on asks for and does was shown and accepted, and hasn't changed since. Every
 /// add-on is asked once, also one that asks for nothing.
 fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
@@ -252,6 +272,7 @@ impl DesktopUi {
             // A handful of tiny files: fine on the UI thread (once, when the window opens).
             d.refreshed = true;
             st.refresh_addons();
+            keep_allowed(st);
         }
         if let Some(p) = d.debug_install.take() {
             start_install(st, d, p);

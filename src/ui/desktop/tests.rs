@@ -1907,3 +1907,31 @@ fn addon_trust_prompt_texts_and_changes() {
     assert!(!Ack::parse("").covers(&now));
     assert!(Ack::parse("").covers(&none));
 }
+
+/// An add-on already switched on before every add-on was asked about keeps running: opening the
+/// Add-ons window records it as allowed, so only a later change to it asks again.
+#[test]
+fn addons_switched_on_before_stay_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    for id in ["was-on", "was-off", "legacy"] {
+        let d = st.addons.addons_dir().join(id);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("addon.toml"),
+            format!("id = \"{id}\"\nexec = \"main.sh\"\npermissions = [\"network\"]\n"),
+        )
+        .unwrap();
+        crate::test_support::write_exe(&d.join("main.sh"), "#!/bin/sh\necho {}\n");
+    }
+    st.config.addons.enabled = vec!["was-on".into(), "legacy".into()];
+    st.db.kv_set("addons.ack.legacy", "network").unwrap();
+    st.refresh_addons();
+    addons::keep_allowed(&mut st);
+    let ack = |st: &AppState, id: &str| st.db.kv_get(&format!("addons.ack.{id}"));
+    let stored = addons::Ack::parse(&ack(&st, "was-on").unwrap());
+    assert_eq!(stored.permissions, ["network"]);
+    assert_eq!(stored.capabilities.as_deref(), Some(&["library".to_string()][..]));
+    assert_eq!(ack(&st, "was-off"), None, "an add-on that is off is asked when switched on");
+    assert_eq!(ack(&st, "legacy").as_deref(), Some("network"), "what the user allowed before is kept as it was");
+}
