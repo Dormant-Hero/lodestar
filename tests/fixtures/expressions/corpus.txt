@@ -1638,3 +1638,51 @@ S2	raw	{game.genres}
 S3	raw	{game.genres}	
 S4	raw	{game.genres}	
 S5	raw	{game.genres}	
+S0	raw	{ui.fixture_box_height}	
+S1	raw	{ui.fixture_box_height}	
+S2	raw	{ui.fixture_box_height}	
+S3	raw	{ui.fixture_box_height}	
+S4	raw	{ui.fixture_box_height}	
+S5	raw	{ui.fixture_box_height}	
+S0	raw	{ui.fixture_text_width}	
+S1	raw	{ui.fixture_text_width}	
+S2	raw	{ui.fixture_text_width}	
+S3	raw	{ui.fixture_text_width}	
+S4	raw	{ui.fixture_text_width}	
+S5	raw	{ui.fixture_text_width}	
+S0	raw	{ui.fixture_row}	
+S1	raw	{ui.fixture_row}	
+S2	raw	{ui.fixture_row}	
+S3	raw	{ui.fixture_row}	
+S4	raw	{ui.fixture_row}	
+S5	raw	{ui.fixture_row}	
+S0	raw	{ui.fixture_column}	
+S1	raw	{ui.fixture_column}	
+S2	raw	{ui.fixture_column}	
+S3	raw	{ui.fixture_column}	
+S4	raw	{ui.fixture_column}	
+S5	raw	{ui.fixture_column}	
+S0	raw	 {ui.fixture_column} 	  
+S1	raw	 {ui.fixture_column} 	  
+S2	raw	 {ui.fixture_column} 	  
+S3	raw	 {ui.fixture_column} 	  
+S4	raw	 {ui.fixture_column} 	  
+S5	raw	 {ui.fixture_column} 	  
+S0	raw	{ui.cover_width}	
+S1	raw	{ui.cover_width}	
+S2	raw	{ui.cover_width}	
+S3	raw	{ui.cover_width}	
+S4	raw	{ui.cover_width}	
+S5	raw	{ui.cover_width}	
+S0	text	{game.name} fixture-box-order	 fixture-box-order
+S1	text	{game.name} fixture-box-order	Portal 2 fixture-box-order
+S2	text	{game.name} fixture-box-order	Bare fixture-box-order
+S3	text	{game.name} fixture-box-order	Okami fixture-box-order
+S4	text	{game.name} fixture-box-order	 fixture-box-order
+S5	text	{game.name} fixture-box-order	 fixture-box-order
+S0	text	{game.name} fixture-box-repeat	 fixture-box-repeat
+S1	text	{game.name} fixture-box-repeat	Portal 2 fixture-box-repeat
+S2	text	{game.name} fixture-box-repeat	Bare fixture-box-repeat
+S3	text	{game.name} fixture-box-repeat	Okami fixture-box-repeat
+S4	text	{game.name} fixture-box-repeat	 fixture-box-repeat
+S5	text	{game.name} fixture-box-repeat	 fixture-box-repeat

@@ -1,7 +1,8 @@
 //! The table of what every condition and binding text gives (`tests/fixtures/expressions/corpus.txt`):
 //! each row is a state, a use, an input text and what the renderer gives for it. The inputs are the
-//! built-in themes' texts, texts in the shapes the Playnite importer writes, and the edge cases of
-//! the syntax. A row that panics reads `PANIC`.
+//! built-in themes' texts, texts in the shapes the Playnite importer writes, the edge cases of the
+//! syntax, and the size words and `repeat` / `order` values a desktop box's layout reads (those of
+//! the expressions fixture). A row that panics reads `PANIC`.
 
 use super::system::battery;
 use super::*;
