@@ -340,3 +340,36 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     assert!(get("both").installs.is_empty());
     assert!(!get("owned").installed);
 }
+
+/// A library from before 0.19 has no `source_label` column: it is added on open, its rows read
+/// with no label, and an add-on game scanned now stores its add-on's label.
+#[test]
+fn source_label_column_is_added_to_older_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    {
+        let mut db = Db::open(&path).unwrap();
+        let mut old = sg(Source::Addon, "shop:1", "Old Add-on Game");
+        old.source_label = Some("Shop".into());
+        db.merge_scan(&[old, sg(Source::Steam, "1", "Steam Game")], &[Source::Addon, Source::Steam]).unwrap();
+        // Turn it into a 0.18 library: the column is gone, the version is the same.
+        db.conn.execute_batch("ALTER TABLE games DROP COLUMN source_label;").unwrap();
+    }
+    let mut db = Db::open(&path).unwrap();
+    let games = db.load_all().unwrap();
+    assert_eq!(games.len(), 2);
+    assert!(games.iter().all(|g| g.source_label.is_none()), "no label survives the old schema");
+    let mut fresh = sg(Source::Addon, "shop:1", "Old Add-on Game");
+    fresh.source_label = Some("Shop".into());
+    let mut second = sg(Source::Addon, "shop:2", "New Add-on Game");
+    second.source_label = Some("Shop".into());
+    db.merge_scan(&[fresh, second], &[Source::Addon]).unwrap();
+    let games = db.load_all().unwrap();
+    let mut labels: Vec<(&str, Option<&str>)> =
+        games.iter().map(|g| (g.source_id.as_str(), g.source_label.as_deref())).collect();
+    labels.sort();
+    assert_eq!(labels, [("1", None), ("shop:1", Some("Shop")), ("shop:2", Some("Shop"))]);
+    // An empty label stored by hand reads as none.
+    db.conn.execute("UPDATE games SET source_label = '' WHERE source_id = 'shop:2'", []).unwrap();
+    assert!(db.load_all().unwrap().iter().find(|g| g.source_id == "shop:2").unwrap().source_label.is_none());
+}

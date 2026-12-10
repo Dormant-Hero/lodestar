@@ -156,7 +156,8 @@ impl DesktopUi {
         for &(s, n) in &self.counts.sources {
             let selected = self.src_sel.contains(&s);
             let foc = self.side_nav.is(|e| *e == Entry::Source(s));
-            let r = row(ui, s.label(), n, selected, foc, &pal, None);
+            let icon = s.icon_path().map(RowIcon::Picture);
+            let r = row(ui, s.label(), n, selected, foc, &pal, icon);
             if foc {
                 self.side_nav.reveal(&r);
             }
@@ -559,11 +560,11 @@ impl DesktopUi {
             let r = if under_pc {
                 ui.horizontal(|ui| {
                     ui.add_space(PC_INDENT);
-                    row(ui, short, *n, selected, foc, pal, Some(shape))
+                    row(ui, short, *n, selected, foc, pal, Some(RowIcon::Shape(shape)))
                 })
                 .inner
             } else {
-                row(ui, short, *n, selected, foc, pal, Some(shape))
+                row(ui, short, *n, selected, foc, pal, Some(RowIcon::Shape(shape)))
             };
             if foc {
                 self.side_nav.reveal(&r);
@@ -714,6 +715,14 @@ fn filter_chip(ui: &mut Ui, label: &str, pal: &Pal) -> Response {
 
 /// One entry; `focused`: the sidebar has the keyboard and this is its entry (accent ring);
 /// `icon`: a small device / folder outline before the label. A zero count isn't shown.
+/// The small picture at the left of an explorer row.
+pub(super) enum RowIcon {
+    /// One of Lodestar's outlines, tinted like the text.
+    Shape(Shape),
+    /// An add-on's own icon, in its colours.
+    Picture(std::path::PathBuf),
+}
+
 fn row(
     ui: &mut Ui,
     label: &str,
@@ -721,7 +730,7 @@ fn row(
     selected: bool,
     focused: bool,
     pal: &Pal,
-    icon: Option<Shape>,
+    icon: Option<RowIcon>,
 ) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::CLICK);
@@ -751,10 +760,19 @@ fn row(
         };
         let fg = if selected { pal.text } else { crate::ui::widgets::mix(pal.text, pal.dim, 0.2) };
         let mut x = inner.left() + 12.0;
-        if let Some(shape) = icon {
+        if let Some(icon) = icon {
             let ir = egui::Rect::from_center_size(pos2(x + 8.0, rect.center().y), vec2(16.0, 16.0));
-            platform_icons::paint(p, ir, shape, with_alpha(fg, if selected { 255 } else { 200 }));
-            x += 24.0;
+            match icon {
+                RowIcon::Shape(shape) => {
+                    platform_icons::paint(p, ir, shape, with_alpha(fg, if selected { 255 } else { 200 }));
+                    x += 24.0;
+                }
+                RowIcon::Picture(path) => {
+                    if crate::ui::addon_icons::paint(p, ir, &path, if selected { 255 } else { 210 }) {
+                        x += 24.0;
+                    }
+                }
+            }
         }
         let g = truncated(p, label, egui::FontId::proportional(13.5), fg, cx - x - 10.0);
         p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, Color32::PLACEHOLDER);

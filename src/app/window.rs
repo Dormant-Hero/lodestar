@@ -90,6 +90,21 @@ impl App {
         let (mut st, theme_problem) = AppState::new(&ctx, paths, config, db, mode, autostart);
         let scripted = opts.screenshot.is_some();
         st.addons.set_no_launch(scripted);
+        // An add-on changed on disk since it was allowed (an update that finished as Lodestar
+        // quit, a folder replaced by hand) stays off until it is asked about again, before a
+        // scan or a lookup runs it.
+        // (Add-ons on since before every add-on was asked about count as allowed first.)
+        crate::ui::desktop::keep_allowed_addons(&mut st);
+        let changed = crate::ui::desktop::switch_off_changed_addons(&mut st);
+        if !changed.is_empty() {
+            log::info!("add-ons switched off until allowed again (changed since): {}", changed.join(", "));
+            let names = crate::ui::desktop::addon_names(&st, &changed);
+            st.notify_long(crate::ui::desktop::addons_changed_off_text(&names, true));
+            // Named again when the Add-ons window next opens, in case the notice went unseen.
+            if let Err(e) = st.db.kv_set(crate::ui::desktop::ADDONS_STARTUP_OFF_KEY, &changed.join("\n")) {
+                log::warn!("remembering the add-ons switched off at start: {e:#}");
+            }
+        }
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;
         st.wiki_backfill.enabled = !scripted;

@@ -742,6 +742,26 @@ pub struct Metadata {
     /// of unknown size), "2+". From Steam's categories or IGDB's game modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<String>,
+    /// A store's own tags for the game (an add-on's `tags`): fetched data, never the user's Tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The game's page on its store (an add-on's `store_url`), shown with the game's links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_url: Option<String>,
+    /// More pages about the game (an add-on's `links`), shown with the game's links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<GameLink>,
+    /// Store-specific values an add-on knows and Lodestar doesn't (an add-on's `extra`), for
+    /// themes; nothing in Lodestar's own pages shows them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra: std::collections::BTreeMap<String, String>,
+    /// "PEGI 18", "ESRB M", "adult" … (an add-on's `age_rating`); the user's own one wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_rating: Option<String>,
+    /// An add-on game the add-on can't install or uninstall (`can_install: false`), whatever
+    /// the add-on can do for its other games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_install: Option<bool>,
 }
 
 /// "1" / "1-4" / "1+" / "2+" from whether a game has a single-player mode, a multiplayer
@@ -890,6 +910,15 @@ impl Metadata {
         drop_list(&mut self.genres, &known.genres);
         drop_list(&mut self.themes, &known.themes);
         drop_list(&mut self.features, &known.features);
+        drop_list(&mut self.tags, &known.tags);
+        drop(&mut self.store_url, &known.store_url);
+        drop(&mut self.age_rating, &known.age_rating);
+        if !known.links.is_empty() {
+            self.links.clear();
+        }
+        if !known.extra.is_empty() {
+            self.extra.clear();
+        }
     }
 
     pub fn fill_from(&mut self, other: &Metadata) {
@@ -946,6 +975,24 @@ impl Metadata {
         if self.ra_game_id.is_none() {
             self.ra_game_id = other.ra_game_id;
         }
+        if self.tags.is_empty() {
+            self.tags.clone_from(&other.tags);
+        }
+        if self.store_url.is_none() {
+            self.store_url.clone_from(&other.store_url);
+        }
+        if self.links.is_empty() {
+            self.links.clone_from(&other.links);
+        }
+        if self.extra.is_empty() {
+            self.extra.clone_from(&other.extra);
+        }
+        if self.age_rating.is_none() {
+            self.age_rating.clone_from(&other.age_rating);
+        }
+        if self.can_install.is_none() {
+            self.can_install = other.can_install;
+        }
     }
 }
 
@@ -986,6 +1033,10 @@ pub struct ScannedGame {
     /// Every launcher that has the game installed, when more than one has (see [`Install`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installs: Vec<Install>,
+    /// Add-on games: the add-on's own source label ("DLsite"), kept on the row so the label
+    /// outlives the add-on (`addons::source_label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
 }
 
 /// A shortcut a scan leaves out because it starts another library's game (a `.desktop` file that
@@ -1020,6 +1071,7 @@ impl ScannedGame {
             emu: None,
             absorbs: vec![],
             installs: vec![],
+            source_label: None,
         }
     }
 }
@@ -1075,6 +1127,9 @@ pub struct Game {
     /// The game vanished from a library that scanned fine (None = it is there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<Missing>,
+    /// Add-on games: the add-on's source label as scanned (see `ScannedGame::source_label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
 }
 
 /// A game no longer in the library it came from (e.g. a non-Steam shortcut deleted in Steam).
@@ -1121,6 +1176,7 @@ impl Game {
             emu: None,
             installs: vec![],
             missing: None,
+            source_label: None,
         }
     }
 
@@ -1218,14 +1274,17 @@ impl Game {
 
     /// Links Lodestar knows by itself (Steam store, SteamDB, ProtonDB, PCGamingWiki for Steam games).
     pub fn auto_links(&self) -> Vec<GameLink> {
-        let Some(id) = self.steam_appid() else { return vec![] };
+        // A store's own page and links (add-on games): first, they are the game's own.
+        let mut v = crate::addons::metadata::store_links(self);
+        let Some(id) = self.steam_appid() else { return v };
         let l = |n: &str, u: String| GameLink { name: n.into(), url: u };
-        vec![
+        v.extend([
             l("Steam", format!("https://store.steampowered.com/app/{id}")),
             l("ProtonDB", format!("https://www.protondb.com/app/{id}")),
             l("PCGamingWiki", format!("https://pcgamingwiki.com/api/appid.php?appid={id}")),
             l("SteamDB", format!("https://steamdb.info/app/{id}/")),
-        ]
+        ]);
+        v
     }
 
     /// All links to show: automatic (unless hidden) then the user's own.

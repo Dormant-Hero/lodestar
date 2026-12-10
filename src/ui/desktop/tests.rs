@@ -1850,3 +1850,148 @@ fn the_scale_slider_follows_the_zoom_keys() {
         assert_eq!(value(&shown).as_deref(), Some("1.20"), "own windows {own_windows}");
     }
 }
+
+#[test]
+fn addon_trust_prompt_texts_and_changes() {
+    use crate::addons::Manifest;
+    use addons::{Ack, permission_text, prompt_title};
+    let m = Manifest {
+        name: "Shop".into(),
+        author: "Someone".into(),
+        version: "1.2".into(),
+        permissions: vec!["network".into(), "keyring".into(), "reads ~/.shop".into()],
+        capabilities: vec!["library".into()],
+        ..Default::default()
+    };
+    assert_eq!(prompt_title(&m), "Switch on Shop by Someone, version 1.2?");
+    assert_eq!(prompt_title(&Manifest { name: "Bare".into(), ..Default::default() }), "Switch on Bare?");
+    assert_eq!(permission_text("network"), "Connects to the internet");
+    assert_eq!(permission_text("Home"), "Reads files in your home folder");
+    assert_eq!(permission_text("lutris"), "Reads Lutris's game list");
+    assert_eq!(permission_text("steam"), "Reads Steam's files");
+    assert_eq!(permission_text("keyring"), "Stores its own passwords in your keyring");
+    assert_eq!(permission_text(" reads ~/.shop "), "reads ~/.shop");
+
+    let now = Ack::of(&m);
+    assert_eq!(now.permissions, ["keyring", "network", "reads ~/.shop"], "sorted");
+    assert_eq!(now.capabilities.as_deref(), Some(&["library".to_string()][..]));
+    assert_eq!(Ack::parse(&now.to_text()), now, "round trip");
+    assert!(now.covers(&now));
+    // What an older Lodestar stored: the permissions, one per line, no capabilities.
+    let legacy = Ack::parse("reads ~/.shop\nnetwork\nkeyring");
+    assert_eq!(legacy.capabilities, None);
+    assert!(legacy.covers(&now), "an old acknowledgement still counts when the permissions match");
+    assert!(legacy.changes(&now).is_empty());
+    // An update that asks for more, drops something and starts installing games.
+    let mut m2 = m.clone();
+    m2.permissions = vec!["network".into(), "steam".into(), "reads ~/.shop".into()];
+    m2.capabilities = vec!["library".into(), "install".into()];
+    let next = Ack::of(&m2);
+    assert!(!now.covers(&next));
+    assert_eq!(
+        now.changes(&next),
+        [
+            "Now asks for: Reads Steam's files",
+            "No longer asks for: Stores its own passwords in your keyring",
+            "Now does: installs and uninstalls its games (Install)",
+        ]
+    );
+    assert!(legacy.covers(&Ack::of(&Manifest {
+        capabilities: vec!["x".into()],
+        permissions: m.permissions.clone(),
+        ..Default::default()
+    })));
+    // Nothing asked for is still something to allow once.
+    let none = Ack::of(&Manifest::default());
+    assert!(none.permissions.is_empty());
+    assert!(!Ack::parse("").covers(&now));
+    assert!(Ack::parse("").covers(&none));
+}
+
+/// An add-on already switched on before every add-on was asked about keeps running: opening the
+/// Add-ons window records it as allowed, so only a later change to it asks again.
+#[test]
+fn addons_switched_on_before_stay_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    for id in ["was-on", "was-off", "legacy"] {
+        let d = st.addons.addons_dir().join(id);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("addon.toml"),
+            format!("id = \"{id}\"\nexec = \"main.sh\"\npermissions = [\"network\"]\n"),
+        )
+        .unwrap();
+        crate::test_support::write_exe(&d.join("main.sh"), "#!/bin/sh\necho {}\n");
+    }
+    st.config.addons.enabled = vec!["was-on".into(), "legacy".into()];
+    st.db.kv_set("addons.ack.legacy", "network").unwrap();
+    st.refresh_addons();
+    addons::keep_allowed(&mut st);
+    let ack = |st: &AppState, id: &str| st.db.kv_get(&format!("addons.ack.{id}"));
+    let stored = addons::Ack::parse(&ack(&st, "was-on").unwrap());
+    assert_eq!(stored.permissions, ["network"]);
+    assert_eq!(stored.capabilities.as_deref(), Some(&["library".to_string()][..]));
+    assert_eq!(ack(&st, "was-off"), None, "an add-on that is off is asked when switched on");
+    // What an older Lodestar stored (permissions only) is made complete when it still covers the
+    // add-on, so a later change of its capabilities asks again.
+    let legacy = addons::Ack::parse(&ack(&st, "legacy").unwrap());
+    assert_eq!(legacy.permissions, ["network"]);
+    assert_eq!(legacy.capabilities.as_deref(), Some(&["library".to_string()][..]));
+
+    // An add-on that changed since it was allowed is switched off and asked about again.
+    st.db
+        .kv_set(
+            "addons.ack.was-on",
+            &addons::Ack { permissions: vec![], capabilities: Some(vec!["library".into()]) }.to_text(),
+        )
+        .unwrap();
+    let off = addons::switch_off_changed(&mut st);
+    assert_eq!(off, ["was-on"]);
+    assert_eq!(st.config.addons.enabled, ["legacy"]);
+    assert!(addons::switch_off_changed(&mut st).is_empty(), "once");
+    st.db.kv_delete("addons.ack.legacy").unwrap();
+    assert_eq!(ack(&st, "legacy"), None);
+
+    // An older answer of an add-on that is off isn't made complete, and doesn't count when it
+    // is switched on: it is asked about once more.
+    st.db.kv_set("addons.ack.was-off", "network\nnetwork\n ").unwrap();
+    addons::keep_allowed(&mut st);
+    assert_eq!(ack(&st, "was-off").as_deref(), Some("network\nnetwork\n "));
+    let info = st.addons.get("was-off").unwrap().clone();
+    assert!(!addons::acknowledged(&st, &info));
+    // Older and newer answers compare alike (doubles and blanks dropped).
+    assert!(addons::Ack::parse("network\nnetwork\n ").covers(&addons::Ack::of(&info.manifest)));
+    st.db.kv_set("addons.ack.was-off", &addons::Ack::of(&info.manifest).to_text()).unwrap();
+    assert!(addons::acknowledged(&st, &info));
+}
+
+/// Settings → Libraries: switching one library add-on on while the whole add-on source was off
+/// leaves the other library add-ons off, as their rows showed them; metadata add-ons stay on.
+#[test]
+fn libraries_switch_one_addon_on() {
+    let mut cfg = crate::config::Config::default();
+    cfg.addons.enabled = vec!["lib-a".into(), "lib-b".into(), "meta".into()];
+    cfg.scan.disabled_sources = vec!["addon".into(), "steam".into()];
+    let is_library = |a: &str| a.starts_with("lib-");
+    super::libraries::set_addon_on(&mut cfg, "lib-b", true, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-b"]);
+    assert_eq!(cfg.scan.disabled_sources, ["steam"]);
+    // With the source on, switching one on or off touches only that one.
+    super::libraries::set_addon_on(&mut cfg, "lib-a", true, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-b", "lib-a"]);
+    super::libraries::set_addon_on(&mut cfg, "lib-b", false, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-a"]);
+}
+
+#[test]
+fn changed_off_text_for_one_or_several() {
+    let one = addons::changed_off_text(&["Shop".into()], false);
+    assert_eq!(one, "Shop changed since you allowed it, so it is off until you switch it on again.");
+    let two = addons::changed_off_text(&["Shop".into(), "Other".into(), "Third".into()], true);
+    assert_eq!(
+        two,
+        "Shop, Other and Third changed since you allowed them, so they are off. Switch them on again in desktop mode: menu → Add-ons."
+    );
+    assert_eq!(addons::changed_off_text(&[], true), "");
+}

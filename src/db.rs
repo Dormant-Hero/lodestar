@@ -138,6 +138,12 @@ impl Db {
         if !has_installs {
             conn.execute_batch("ALTER TABLE games ADD COLUMN installs_json TEXT;")?;
         }
+        // 0.19: an add-on game's source label (`Game::source_label`).
+        let has_label: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'source_label'")?.exists([])?;
+        if !has_label {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN source_label TEXT;")?;
+        }
         // 0.10: games that vanished from a library that scanned fine (`Missing`).
         let has_missing: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'missing_since'")?.exists([])?;
@@ -194,7 +200,7 @@ impl Db {
         launch_json, art_json, user_art_json, fetched_art_json, meta_json, fetched_meta_json, playtime_secs, \
         last_played, play_count, added, size_bytes, platform, favorite, hidden, tags_json, user_rating, \
         launch_override_json, source_launch_options, controller_override, edits_json, emu_json, modified, missing_since, missing_kept, \
-        installs_json";
+        installs_json, source_label";
 
     fn row_to_game(r: &Row) -> rusqlite::Result<Game> {
         let source: String = r.get(1)?;
@@ -270,6 +276,7 @@ impl Db {
             missing: r
                 .get::<_, Option<i64>>(30)?
                 .map(|since| Missing { since, kept: r.get::<_, i64>(31).unwrap_or(0) != 0 }),
+            source_label: r.get::<_, Option<String>>(33)?.filter(|l| !l.trim().is_empty()),
         }
         .with_edits_applied())
     }
@@ -819,6 +826,11 @@ impl Db {
         )?;
         Ok(())
     }
+
+    pub fn kv_delete(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        Ok(())
+    }
 }
 
 /// SQL: the row carries something of the user's, so a scan that no longer finds the game keeps
@@ -1026,8 +1038,8 @@ fn upsert_scanned(
                 "UPDATE games SET name=?2, sort_name=CASE WHEN user_name IS NULL THEN ?3 ELSE sort_name END, \
                  installed=?4, install_dir=?5, launch_json=?6, \
                  art_json=?7, meta_json=?8, playtime_secs=?9, last_played=?10, size_bytes=?11, platform=?12, \
-                 source_launch_options=?13, emu_json=?14, installs_json=?15, missing_since=NULL, missing_kept=0 \
-                 WHERE id=?1",
+                 source_launch_options=?13, emu_json=?14, installs_json=?15, source_label=?16, missing_since=NULL, \
+                 missing_kept=0 WHERE id=?1",
             )?
             .execute(params![
                 id,
@@ -1045,6 +1057,7 @@ fn upsert_scanned(
                 g.source_launch_options,
                 emu,
                 installs,
+                g.source_label,
             ])?;
             stats.updated += 1;
         }
@@ -1052,7 +1065,8 @@ fn upsert_scanned(
             conn.prepare_cached(&format!(
                 "INSERT INTO games (id, source, source_id, name, sort_name, installed, install_dir, launch_json, \
                  art_json, meta_json, playtime_secs, last_played, added, size_bytes, platform, source_launch_options, \
-                 emu_json, installs_json) VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                 emu_json, installs_json, source_label) \
+                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 Db::NEXT_GAME_ID
             ))?
             .execute(params![
@@ -1073,6 +1087,7 @@ fn upsert_scanned(
                 g.source_launch_options,
                 emu,
                 installs,
+                g.source_label,
             ])?;
             stats.added += 1;
         }

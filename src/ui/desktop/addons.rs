@@ -10,7 +10,8 @@ pub(crate) mod themes;
 use super::add::{Pick, PickKind};
 use super::dialogs::{Buttons, body_height, button_row, footer, hint_text, modal};
 use super::{DesktopUi, Pal};
-use crate::addons::{AddonInfo, AddonKind, SettingField, SettingKind};
+use crate::addons::manifest::{CAP_INSTALL, CAP_LIBRARY, CAP_METADATA};
+use crate::addons::{AddonInfo, AddonKind, Manifest, SettingField, SettingKind};
 use crate::app::AppState;
 use crate::model::Source;
 use crate::ui::widgets::{Icon, icon_button, initials_tile, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
@@ -53,6 +54,16 @@ impl Section {
     }
 }
 
+/// Which tree page an add-on belongs to, by what it does (an add-on that lists games and
+/// describes them is under Libraries and Metadata sources).
+fn in_section(m: &Manifest, k: AddonKind) -> bool {
+    match k {
+        AddonKind::Library => m.has(CAP_LIBRARY),
+        AddonKind::Metadata => m.has(CAP_METADATA),
+        AddonKind::Generic => !m.has(CAP_LIBRARY) && !m.has(CAP_METADATA),
+    }
+}
+
 enum PickFor {
     InstallFolder,
     InstallZip,
@@ -91,6 +102,8 @@ pub(crate) struct AddonsDlg {
     refreshed: bool,
     /// A library add-on was switched or its settings changed: offer a rescan.
     library_changed: bool,
+    /// The add-on whose log is shown on its card.
+    log_shown: Option<String>,
     /// Theme pages, imports and the install job (`addons/themes.rs`).
     pub themes: themes::Themes,
     /// Browse themes / Updates (`addons/browse.rs`).
@@ -112,30 +125,189 @@ impl AddonsDlg {
             shown_secrets: HashSet::new(),
             refreshed: false,
             library_changed: false,
+            log_shown: None,
             themes: Default::default(),
             browse: Default::default(),
         }
     }
 }
 
-/// DB kv key remembering that the user saw (and accepted) an add-on's permissions.
+/// DB kv key remembering that the user saw (and accepted) what an add-on asks for and does.
 fn ack_key(id: &str) -> String {
     format!("addons.ack.{id}")
 }
 
-fn perms_fingerprint(info: &AddonInfo) -> String {
-    let mut p = info.manifest.permissions.clone();
-    p.sort();
-    p.join("\n")
+/// What the user allowed: the add-on's permissions and capabilities at the time (sorted).
+/// Older versions stored the permissions alone, one per line.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Ack {
+    pub permissions: Vec<String>,
+    /// None: allowed by a version that didn't record capabilities (any are fine).
+    pub capabilities: Option<Vec<String>>,
 }
 
-/// The permissions were shown and accepted for this add-on (and haven't changed since).
-fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
-    info.manifest.permissions.is_empty()
-        || st.db.kv_get(&ack_key(&info.manifest.id)).as_deref() == Some(perms_fingerprint(info).as_str())
+impl Ack {
+    pub fn of(m: &Manifest) -> Ack {
+        let mut c = m.capabilities.clone();
+        c.sort();
+        Ack { permissions: Self::words(m.permissions.iter().map(String::as_str)), capabilities: Some(c) }
+    }
+
+    pub fn parse(text: &str) -> Ack {
+        if let Ok(a) = serde_json::from_str::<Ack>(text) {
+            return Ack { permissions: Self::words(a.permissions.iter().map(String::as_str)), ..a };
+        }
+        Ack { permissions: Self::words(text.lines()), capabilities: None }
+    }
+
+    /// Permission words as they are compared: trimmed, empty ones dropped, sorted, once each
+    /// (so what an older Lodestar stored compares like what this one stores).
+    fn words<'a>(w: impl Iterator<Item = &'a str>) -> Vec<String> {
+        let mut p: Vec<String> = w.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+        p.sort();
+        p.dedup();
+        p
+    }
+
+    pub fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Does `self` (what was allowed) still cover `now`?
+    pub fn covers(&self, now: &Ack) -> bool {
+        self.permissions == now.permissions
+            && self.capabilities.as_ref().is_none_or(|c| Some(c) == now.capabilities.as_ref())
+    }
+
+    /// Plain lines saying what changed from `self` to `now` ("Now asks for: …").
+    pub fn changes(&self, now: &Ack) -> Vec<String> {
+        let mut out = vec![];
+        let diff =
+            |a: &[String], b: &[String]| -> Vec<String> { b.iter().filter(|x| !a.contains(x)).cloned().collect() };
+        for p in diff(&self.permissions, &now.permissions) {
+            out.push(format!("Now asks for: {}", permission_text(&p)));
+        }
+        for p in diff(&now.permissions, &self.permissions) {
+            out.push(format!("No longer asks for: {}", permission_text(&p)));
+        }
+        if let (Some(old), Some(new)) = (&self.capabilities, &now.capabilities) {
+            for c in diff(old, new) {
+                out.push(format!("Now does: {}", capability_text(&c)));
+            }
+            for c in diff(new, old) {
+                out.push(format!("No longer does: {}", capability_text(&c)));
+            }
+        }
+        out
+    }
+}
+
+/// What a permission word means, in Lodestar's words; other words as the add-on wrote them.
+pub(crate) fn permission_text(p: &str) -> String {
+    match p.trim().to_lowercase().as_str() {
+        "network" => "Connects to the internet".into(),
+        "home" => "Reads files in your home folder".into(),
+        "lutris" => "Reads Lutris's game list".into(),
+        "steam" => "Reads Steam's files".into(),
+        "keyring" => "Stores its own passwords in your keyring".into(),
+        _ => p.trim().to_string(),
+    }
+}
+
+fn capability_text(c: &str) -> String {
+    match c {
+        CAP_LIBRARY => "lists games (Library)".into(),
+        CAP_METADATA => "describes games (Metadata)".into(),
+        CAP_INSTALL => "installs and uninstalls its games (Install)".into(),
+        other => format!("{other} (needs a newer Lodestar)"),
+    }
+}
+
+fn stored_ack(st: &AppState, id: &str) -> Option<Ack> {
+    st.db.kv_get(&ack_key(id)).map(|t| Ack::parse(&t))
+}
+
+/// DB kv key: the add-ons switched off at start (one id a line), named in the window's banner.
+pub(crate) const STARTUP_OFF_KEY: &str = "addons.switched_off_at_start";
+
+/// The names of these add-ons (their ids when they are gone).
+pub(crate) fn addon_names(st: &AppState, ids: &[String]) -> Vec<String> {
+    ids.iter().map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone())).collect()
+}
+
+/// "X changed since you allowed it, so it is off …", for one add-on or several. `at_start`: said
+/// where the Add-ons window may not be at hand (a notice, maybe in controller mode).
+pub(crate) fn changed_off_text(names: &[String], at_start: bool) -> String {
+    let (who, it, is) = match names {
+        [one] => (one.clone(), "it", "it is"),
+        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "them", "they are"),
+        [] => return String::new(),
+    };
+    if at_start {
+        format!(
+            "{who} changed since you allowed {it}, so {is} off. Switch {it} on again in desktop mode: menu → Add-ons."
+        )
+    } else {
+        format!("{who} changed since you allowed {it}, so {is} off until you switch {it} on again.")
+    }
+}
+
+/// Switch off every add-on that is on but asks for or does more than the user allowed (an
+/// update that wasn't asked about: the window closed before it finished, or the folder was
+/// replaced by hand). Returns their ids; the caller asks again.
+pub(crate) fn switch_off_changed(st: &mut AppState) -> Vec<String> {
+    let changed: Vec<String> = st
+        .addons
+        .list()
+        .iter()
+        .filter(|a| a.is_usable() && crate::addons::is_enabled(&a.manifest.id, &st.config.addons))
+        .filter(|a| stored_ack(st, &a.manifest.id).is_some_and(|ack| !ack.covers(&Ack::of(&a.manifest))))
+        .map(|a| a.manifest.id.clone())
+        .collect();
+    for id in &changed {
+        set_enabled(st, id, false);
+    }
+    if !changed.is_empty() {
+        st.save_config();
+    }
+    changed
+}
+
+/// Add-ons that are on but were never asked about (before 0.19 one that asked for nothing was
+/// switched on without a prompt, and nothing was stored): what they ask for and do now counts as
+/// allowed, so they stay on and only a later change asks again. Run when the window opens, before
+/// any update is installed from it.
+pub(crate) fn keep_allowed(st: &mut AppState) {
+    let open: Vec<(String, Ack)> = st
+        .addons
+        .list()
+        .iter()
+        .filter(|a| a.is_usable() && crate::addons::is_enabled(&a.manifest.id, &st.config.addons))
+        // No answer stored, or one from before capabilities were recorded that still covers
+        // what it asks for (made complete, so a later change of capabilities asks again).
+        .filter(|a| {
+            stored_ack(st, &a.manifest.id)
+                .is_none_or(|old| old.capabilities.is_none() && old.covers(&Ack::of(&a.manifest)))
+        })
+        .map(|a| (a.manifest.id.clone(), Ack::of(&a.manifest)))
+        .collect();
+    for (id, ack) in open {
+        if let Err(e) = st.db.kv_set(&ack_key(&id), &ack.to_text()) {
+            log::warn!("remembering that add-on {id} was allowed: {e:#}");
+        }
+    }
+}
+
+/// What the add-on asks for and does was shown and accepted, and hasn't changed since. Every
+/// add-on is asked once, also one that asks for nothing.
+pub(crate) fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
+    // An answer from before capabilities were recorded only counts once the window has made it
+    // complete (`keep_allowed`, for add-ons that are on): one switched off since is asked again.
+    stored_ack(st, &info.manifest.id).is_some_and(|a| a.capabilities.is_some() && a.covers(&Ack::of(&info.manifest)))
 }
 
 fn set_enabled(st: &mut AppState, id: &str, on: bool) {
+    crate::addons::metadata::forget_reach(id);
     let list = &mut st.config.addons.enabled;
     list.retain(|e| e != id);
     if on {
@@ -158,6 +330,26 @@ impl DesktopUi {
             // A handful of tiny files: fine on the UI thread (once, when the window opens).
             d.refreshed = true;
             st.refresh_addons();
+            keep_allowed(st);
+            let mut changed = switch_off_changed(st);
+            // Those switched off at start (`STARTUP_OFF_KEY`) are named here too, once.
+            if let Some(earlier) = st.db.kv_get(STARTUP_OFF_KEY) {
+                let _ = st.db.kv_delete(STARTUP_OFF_KEY);
+                for id in earlier.lines().filter(|l| st.addons.get(l).is_some()) {
+                    if !changed.iter().any(|c| c == id) {
+                        changed.push(id.to_string());
+                    }
+                }
+            }
+            if let Some(first) = changed.first() {
+                d.banner = Some((changed_off_text(&addon_names(st, &changed), false), false));
+                // (A prompt the window was opened for stays.)
+                if d.confirm_enable.is_none() {
+                    d.selected = Some(first.clone());
+                    d.confirm_enable = Some(first.clone());
+                }
+                d.library_changed = true;
+            }
         }
         if let Some(p) = d.debug_install.take() {
             start_install(st, d, p);
@@ -241,7 +433,7 @@ impl DesktopUi {
                     }
                 });
             });
-            let f = footer(ui, &pal, Buttons::primary("Done", true), |ui| {
+            let f = footer(ui, &pal, Buttons::primary("Done", d.job.is_none()), |ui| {
                 if d.library_changed {
                     let label = if st.scan.running { "Scanning…" } else { "Rescan now" };
                     if ui.add_enabled(!st.scan.running, egui::Button::new(label).min_size(vec2(100.0, 30.0))).clicked()
@@ -261,12 +453,17 @@ impl DesktopUi {
                 out = AddonsOutcome::Close;
             }
         });
+        // An install or removal finishes here (an update may need asking again): the window
+        // stays until it has.
+        if d.job.is_some() {
+            out = AddonsOutcome::Keep;
+        }
         themes::report_window(ctx, st, &mut d.themes, &pal);
         if config_changed {
             self.mark_config_dirty();
         }
         let report_open = !d.themes.reports.is_empty();
-        if close && out == AddonsOutcome::Keep && d.confirm_enable.is_none() && !report_open {
+        if close && out == AddonsOutcome::Keep && d.confirm_enable.is_none() && !report_open && d.job.is_none() {
             out = AddonsOutcome::Close;
         } else if close {
             // Esc first cancels an open confirmation.
@@ -298,8 +495,28 @@ fn poll_job(st: &mut AppState, d: &mut AddonsDlg) {
         Job::Installed(src, Ok(id)) => {
             let name = st.addons.get(&id).map(|a| a.manifest.name.clone()).unwrap_or_else(|| id.clone());
             let on = crate::addons::is_enabled(&id, &st.config.addons);
+            // An update that asks for more (or does more) than the user allowed goes off until
+            // they allow it again, and the prompt says what changed.
+            let changed = on && st.addons.get(&id).is_some_and(|a| !acknowledged(st, a));
+            // An update for a newer Lodestar can't run here: off, with no prompt to switch it on.
+            let newer = st.addons.get(&id).is_some_and(|a| a.error.is_some());
+            if changed || (on && newer) {
+                set_enabled(st, &id, false);
+                st.save_config();
+                if !newer {
+                    d.confirm_enable = Some(id.clone());
+                }
+            }
             d.banner = Some((
-                if on { format!("Updated {name}.") } else { format!("Installed {name}. Switch it on to use it.") },
+                if on && newer {
+                    format!("Updated {name}. This version needs a newer Lodestar, so it is off.")
+                } else if changed {
+                    format!("Updated {name}. It asks for something new, so it is off until you switch it on again.")
+                } else if on {
+                    format!("Updated {name}.")
+                } else {
+                    format!("Installed {name}. Switch it on to use it.")
+                },
                 false,
             ));
             log::info!("add-on {id} installed from {}", src.display());
@@ -316,6 +533,10 @@ fn poll_job(st: &mut AppState, d: &mut AddonsDlg) {
         Job::Removed(id, Ok(())) => {
             let was_on = crate::addons::is_enabled(&id, &st.config.addons);
             set_enabled(st, &id, false);
+            // Whatever is installed under this id next is asked about again.
+            if let Err(e) = st.db.kv_delete(&ack_key(&id)) {
+                log::warn!("forgetting that add-on {id} was allowed: {e:#}");
+            }
             if was_on {
                 d.library_changed = true;
                 st.save_config();
@@ -357,7 +578,7 @@ fn poll_pick(st: &mut AppState, d: &mut AddonsDlg) -> bool {
 }
 
 fn mark_library_change(st: &AppState, d: &mut AddonsDlg, id: &str) {
-    let lib = st.addons.get(id).is_some_and(|a| a.manifest.kind == AddonKind::Library);
+    let lib = st.addons.get(id).is_some_and(|a| a.manifest.has(CAP_LIBRARY));
     if lib && crate::addons::is_enabled(id, &st.config.addons) {
         d.library_changed = true;
     }
@@ -413,7 +634,7 @@ fn start_remove(st: &AppState, d: &mut AddonsDlg, id: String) {
 fn tree(ui: &mut Ui, st: &AppState, d: &mut AddonsDlg, pal: &Pal) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let list = st.addons.list();
-    let n_kind = |k: AddonKind| list.iter().filter(|a| a.manifest.kind == k).count();
+    let n_kind = |k: AddonKind| list.iter().filter(|a| in_section(&a.manifest, k)).count();
     let n_builtin = super::libraries::builtin_libraries().count() + BUILTIN_METADATA.len();
     let count = |page| d.themes.list.as_ref().map(|l| themes::shown_on(page, l, themes::in_use(st, page)).len());
     let (n_themes, n_ctl) = (count(themes::Page::Desktop), count(themes::Page::Controller));
@@ -569,7 +790,7 @@ fn installed_page(
         .list()
         .iter()
         .filter(|a| match d.section {
-            Section::Kind(k) => a.manifest.kind == k,
+            Section::Kind(k) => in_section(&a.manifest, k),
             Section::BuiltIn => false,
             _ => true,
         })
@@ -719,7 +940,13 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
     let mut ch = false;
     let top = ui.horizontal_top(|ui| {
         let (tr, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-        initials_tile(ui.painter(), tr, &m.name, pal.surface_alt, pal.text);
+        let painted = c.info.icon_path.as_deref().is_some_and(|p| {
+            ui.painter().rect_filled(tr, 10.0, with_alpha(pal.text, 10));
+            crate::ui::addon_icons::paint(ui.painter(), tr.shrink(4.0), p, 255)
+        });
+        if !painted {
+            initials_tile(ui.painter(), tr, &m.name, pal.surface_alt, pal.text);
+        }
         ui.add_space(6.0);
         let text_w = ui.available_width() - 70.0;
         let text = ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -730,7 +957,7 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
                 if !m.version.is_empty() {
                     ui.label(RichText::new(&m.version).size(12.0).color(pal.dim));
                 }
-                kind_chip(ui, m.kind.label(), pal);
+                capability_chips(ui, m, pal);
             });
             let by = if m.author.is_empty() { m.id.clone() } else { format!("by {}", m.author) };
             ui.label(RichText::new(by).size(12.0).color(pal.dim));
@@ -766,7 +993,7 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
                 } else {
                     set_enabled(st, id, on);
                     ch = true;
-                    mark_library_change_kind(d, m.kind);
+                    mark_library_change_kind(d, m);
                 }
             }
         });
@@ -787,10 +1014,31 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
     ch
 }
 
-/// "Switch on …?" with what the add-on says it needs. True when it was switched on.
+/// The first line of the "Switch on?" prompt: name, author and version.
+pub(crate) fn prompt_title(m: &Manifest) -> String {
+    let mut s = format!("Switch on {}", m.name);
+    if !m.author.trim().is_empty() {
+        s.push_str(&format!(" by {}", m.author.trim()));
+    }
+    if !m.version.trim().is_empty() {
+        s.push_str(&format!(", version {}", m.version.trim()));
+    }
+    s.push('?');
+    s
+}
+
+/// What every add-on can do, said plainly: nothing technical holds it back.
+const RUNS_AS_YOU: &str = "It runs as you and can do anything you can: read your files, use your accounts, \
+                           connect to the internet. Lodestar can't limit that.";
+const TRUST: &str = "Only switch on add-ons from people you trust.";
+
+/// "Switch on …?" with what the add-on says it needs and, on an update, what changed since the
+/// user allowed it. True when it was switched on.
 fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal: &Pal) -> bool {
     let m = &c.info.manifest;
     let mut ch = false;
+    let now = Ack::of(m);
+    let changes = stored_ack(st, &c.id).map(|old| old.changes(&now)).unwrap_or_default();
     ui.add_space(10.0);
     egui::Frame::new()
         .fill(with_alpha(pal.accent, 22))
@@ -799,27 +1047,37 @@ fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pa
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Switch on {}?", m.name)).size(14.0).strong().color(pal.text));
-            let needs = if m.permissions.is_empty() { "It asks for nothing special." } else { "It says it needs:" };
-            ui.label(RichText::new(needs).size(12.5).color(pal.dim));
-            for p in &m.permissions {
-                ui.label(RichText::new(format!("•  {p}")).size(13.0).color(pal.text));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(RichText::new(prompt_title(m)).size(14.0).strong().color(pal.text));
+            if !changes.is_empty() {
+                ui.label(RichText::new("Changed since you allowed it:").size(12.5).strong().color(pal.text));
+                for l in &changes {
+                    ui.label(RichText::new(format!("•  {l}")).size(13.0).color(pal.text));
+                }
             }
-            ui.label(
-                RichText::new("It runs as you, like any program you start. Only switch on add-ons you trust.")
-                    .size(12.0)
-                    .color(pal.dim),
-            );
+            ui.add(egui::Label::new(RichText::new(RUNS_AS_YOU).size(12.5).color(pal.text)).wrap());
+            if m.permissions.is_empty() {
+                ui.label(RichText::new("It says it needs nothing special.").size(12.5).color(pal.dim));
+            } else {
+                ui.label(RichText::new("It says it needs:").size(12.5).color(pal.dim));
+                for p in &m.permissions {
+                    ui.label(RichText::new(format!("•  {}", permission_text(p))).size(13.0).color(pal.text));
+                }
+            }
+            ui.label(RichText::new(TRUST).size(12.5).color(pal.text));
+            if let Some(r) = &c.info.install {
+                ui.label(RichText::new(format!("Installed from: {}", origin_text(r, st))).size(12.0).color(pal.dim));
+            }
             ui.add_space(6.0);
-            let f = button_row(ui, pal, Buttons::primary("Switch on", true).cancel("Cancel"), |_| {});
+            let f = button_row(ui, pal, Buttons::primary("Switch on", c.usable).cancel("Cancel"), |_| {});
             if f.primary {
-                if let Err(e) = st.db.kv_set(&ack_key(&c.id), &perms_fingerprint(c.info)) {
+                if let Err(e) = st.db.kv_set(&ack_key(&c.id), &now.to_text()) {
                     log::warn!("remembering that add-on {} was allowed: {e:#}", c.id);
                 }
                 set_enabled(st, &c.id, true);
                 ch = true;
                 d.confirm_enable = None;
-                mark_library_change_kind(d, m.kind);
+                mark_library_change_kind(d, m);
             }
             if f.cancel {
                 d.confirm_enable = None;
@@ -841,10 +1099,12 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
     if d.confirm_enable.as_deref() != Some(id.as_str()) {
         ui.label(RichText::new("Permissions").size(13.0).strong().color(pal.text));
         if m.permissions.is_empty() {
-            hint_text(ui, "Asks for nothing special.", pal);
+            hint_text(ui, "Says it needs nothing special. It still runs as you, like any program you start.", pal);
         } else {
             for p in &m.permissions {
-                ui.label(RichText::new(format!("•  {p}")).size(12.5).color(mix(pal.text, pal.dim, 0.2)));
+                ui.label(
+                    RichText::new(format!("•  {}", permission_text(p))).size(12.5).color(mix(pal.text, pal.dim, 0.2)),
+                );
             }
         }
     }
@@ -853,9 +1113,10 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
         ui.label(RichText::new("Settings").size(13.0).strong().color(pal.text));
         if settings_form(ui, st, d, c.info, pal) {
             ch = true;
-            mark_library_change_kind_if_on(d, m.kind, c.enabled);
+            mark_library_change_kind_if_on(d, m, c.enabled);
         }
     }
+    about_lines(ui, st, c, pal);
     if let Some(s) = st.addons.status(id) {
         ui.add_space(6.0);
         let ago = s.at.elapsed().as_secs();
@@ -891,30 +1152,145 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
                 if ui.button("Open folder").on_hover_text(c.info.dir.display().to_string()).clicked() {
                     st.open_path(&c.info.dir);
                 }
+                let shown = d.log_shown.as_deref() == Some(id.as_str());
+                if ui
+                    .button(if shown { "Hide log" } else { "View log" })
+                    .on_hover_text("What the add-on wrote to its error output lately")
+                    .clicked()
+                {
+                    d.log_shown = if shown { None } else { Some(id.clone()) };
+                }
             }
         });
     });
+    if d.log_shown.as_deref() == Some(id.as_str()) {
+        log_view(ui, id, pal);
+    }
     ch
 }
 
-fn mark_library_change_kind(d: &mut AddonsDlg, kind: AddonKind) {
-    if kind == AddonKind::Library {
+/// The newest text the add-on wrote to stderr, with a Copy button (for asking its author).
+fn log_view(ui: &mut Ui, id: &str, pal: &Pal) {
+    ui.add_space(6.0);
+    let text = crate::addons::run::kept_log(id);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Log").size(13.0).strong().color(pal.text));
+        if let Some(t) = &text
+            && ui.small_button("Copy").clicked()
+        {
+            ui.ctx().copy_text(t.clone());
+        }
+    });
+    match text {
+        None => hint_text(ui, "Nothing yet. The add-on's messages appear here after it has been asked something.", pal),
+        Some(t) => {
+            egui::Frame::new()
+                .fill(mix(pal.surface, pal.bg, 0.5))
+                .stroke(egui::Stroke::new(1.0, with_alpha(pal.border, 160)))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(("ls_addon_log", id))
+                        .max_height(180.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(t).size(11.5).monospace().color(pal.text)).wrap());
+                        });
+                });
+        }
+    }
+}
+
+fn mark_library_change_kind(d: &mut AddonsDlg, m: &Manifest) {
+    if m.has(CAP_LIBRARY) {
         d.library_changed = true;
     }
 }
 
-fn mark_library_change_kind_if_on(d: &mut AddonsDlg, kind: AddonKind, on: bool) {
+fn mark_library_change_kind_if_on(d: &mut AddonsDlg, m: &Manifest, on: bool) {
     if on {
-        mark_library_change_kind(d, kind);
+        mark_library_change_kind(d, m);
     }
 }
 
-fn kind_chip(ui: &mut Ui, label: &str, pal: &Pal) {
-    let tint = mix(pal.text, pal.dim, 0.35);
+/// What the add-on does, one chip each ("Library", "Metadata", "Install"); a word this Lodestar
+/// doesn't know is greyed and says so on hover. "Generic" when it declares nothing.
+fn capability_chips(ui: &mut Ui, m: &Manifest, pal: &Pal) {
+    if m.capabilities.is_empty() {
+        kind_chip(ui, "Generic", pal);
+        return;
+    }
+    let unsupported = m.unsupported();
+    for c in &m.capabilities {
+        let known = !unsupported.contains(&c.as_str());
+        let label = match c.as_str() {
+            CAP_LIBRARY => "Library".to_string(),
+            CAP_METADATA => "Metadata".to_string(),
+            CAP_INSTALL => "Install".to_string(),
+            other => other.to_string(),
+        };
+        let r = if known { kind_chip(ui, &label, pal) } else { kind_chip_greyed(ui, &label, pal) };
+        if !known {
+            r.on_hover_text(format!("\"{c}\" needs a newer Lodestar; this version leaves it out."));
+        }
+    }
+}
+
+fn kind_chip(ui: &mut Ui, label: &str, pal: &Pal) -> egui::Response {
+    chip(ui, label, pal, false)
+}
+
+/// A chip for something this Lodestar leaves out.
+fn kind_chip_greyed(ui: &mut Ui, label: &str, pal: &Pal) -> egui::Response {
+    chip(ui, label, pal, true)
+}
+
+fn chip(ui: &mut Ui, label: &str, pal: &Pal, greyed: bool) -> egui::Response {
+    let tint = if greyed { mix(pal.dim, pal.bg, 0.3) } else { mix(pal.text, pal.dim, 0.35) };
     let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.0), tint);
-    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 18.0), Sense::hover());
-    ui.painter().rect_filled(r, 9.0, with_alpha(tint, 22));
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 18.0), Sense::hover());
+    ui.painter().rect_filled(r, 9.0, with_alpha(tint, if greyed { 14 } else { 22 }));
     ui.painter().galley(r.center() - g.size() / 2.0, g, tint);
+    resp
+}
+
+/// Where an add-on came from: the .zip's name, or the folder (with ~ for the home folder).
+fn origin_text(r: &crate::addons::install::Record, st: &AppState) -> String {
+    let short = r.origin_short();
+    if r.kind == "zip" { short } else { crate::scan::winprefix::tilde(std::path::Path::new(&short), &st.paths.home) }
+}
+
+/// The expanded card's small print: contract, licence, homepage, where it was installed from,
+/// why its icon isn't shown.
+fn about_lines(ui: &mut Ui, st: &mut AppState, c: &Card, pal: &Pal) {
+    let m = &c.info.manifest;
+    ui.add_space(8.0);
+    let mut line = format!("Add-on contract {}", m.contract);
+    if !m.licence.is_empty() {
+        line.push_str(&format!("  ·  Licence: {}", m.licence));
+    }
+    hint_text(ui, &line, pal);
+    if let Some(url) = m.homepage_url() {
+        let shown = url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/');
+        if super::dialogs::link_text(ui, shown, url, pal) {
+            st.open_url(url);
+        }
+    }
+    if let Some(r) = &c.info.install {
+        let mut line = format!("Installed from {}", origin_text(r, st));
+        if !r.date.is_empty() {
+            line.push_str(&format!(" on {}", r.date));
+        }
+        if !r.lodestar.is_empty() {
+            line.push_str(&format!(" with Lodestar {}", r.lodestar));
+        }
+        hint_text(ui, &format!("{line}."), pal);
+    }
+    if let Some(note) = &c.info.icon_note {
+        hint_text(ui, &format!("Icon not shown: {note}."), pal);
+    }
 }
 
 /// The manifest's fields. Returns true when a value changed.

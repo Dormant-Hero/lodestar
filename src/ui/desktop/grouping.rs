@@ -617,7 +617,14 @@ impl DesktopUi {
         crate::ui::widgets::paint_icon(p, ir, icon, pal.dim);
         let font = egui::FontId::new(14.0, self.fonts.bold.clone());
         let name = crate::ui::widgets::truncated(p, &span.label, font, color, (rect.width() - 120.0).max(60.0));
-        let x = ir.right() + 8.0;
+        let mut x = ir.right() + 8.0;
+        // An add-on's group (Group by Source) leads with the add-on's icon.
+        if let Some(icon) = span.key.strip_prefix("source:").and_then(crate::addons::registry::group_icon) {
+            let r = egui::Rect::from_center_size(egui::pos2(x + 8.0, mid), egui::vec2(16.0, 16.0));
+            if crate::ui::addon_icons::paint(p, r, &icon, 255) {
+                x += 24.0;
+            }
+        }
         let nw = name.size().x;
         p.galley(egui::pos2(x, mid - name.size().y / 2.0), name, color);
         let count = p.layout_no_wrap(span.count.to_string(), egui::FontId::proportional(12.5), pal.dim);

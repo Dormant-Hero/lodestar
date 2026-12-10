@@ -461,9 +461,30 @@ impl<H: Http> Worker<H> {
         Ok(page.and_then(wikipedia::text_of))
     }
 
+    /// The game's own add-on asked for it by its own id (`fetch` with `own: true`): its answer,
+    /// art downloaded, as a result of its own (the caller puts it over the other sources').
+    /// A failing add-on answers nothing (logged and kept as its last error).
+    /// Err: it gave no answer (see `OwnError`).
+    pub(super) fn ask_own_addon(
+        &mut self,
+        job: &Job,
+        a: &AddonSources,
+        addon: &str,
+        game: &str,
+    ) -> Result<FetchResult, crate::addons::metadata::OwnError> {
+        let mut res = FetchResult::empty(job);
+        let user_asked = job.lookup.is_some();
+        if let Some(found) = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name, user_asked)? {
+            log::info!("metadata: {} ({}) from its add-on {addon}", job.name, job.id);
+            self.take_addon_answer(job, &found, &mut res);
+        }
+        Ok(res)
+    }
+
     /// Fill what the built-in sources left missing from the enabled metadata add-ons. Their
     /// failures never fail the job (logged and kept as the add-on's last error).
-    pub(super) fn ask_addons(&mut self, job: &Job, a: &AddonSources, res: &mut FetchResult) {
+    /// `skip`: the game's own add-on (asked by id already).
+    pub(super) fn ask_addons(&mut self, job: &Job, a: &AddonSources, res: &mut FetchResult, skip: Option<&str>) {
         let w = job.want;
         let need_meta = w.meta && res.meta.description.is_none();
         let need = |want: bool, have: &Option<PathBuf>| want && have.is_none();
@@ -471,10 +492,17 @@ impl<H: Http> Worker<H> {
         {
             return;
         }
-        let Some(found) = crate::addons::metadata::lookup(&a.mgr, &a.cfg, &job.name, None) else {
+        let Some(found) = crate::addons::metadata::lookup(&a.mgr, &a.cfg, &job.name, None, skip) else {
             return;
         };
         log::info!("metadata: {} ({}) from add-on {}", job.name, job.id, found.addon);
+        self.take_addon_answer(job, &found, res);
+    }
+
+    /// An add-on's answer into the gaps of `res`: its metadata (when the job wants metadata),
+    /// its local art, and its art addresses downloaded into `<art_dir>/addon/<game id>/`.
+    fn take_addon_answer(&mut self, job: &Job, found: &crate::addons::metadata::AddonMetadata, res: &mut FetchResult) {
+        let w = job.want;
         if w.meta {
             res.meta.fill_from(&found.meta);
         }

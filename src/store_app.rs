@@ -374,15 +374,16 @@ impl AppState {
         }
     }
 
-    /// An add-on game's add-on is installed, valid and switched on (others: always true). Keeps
-    /// Install / Uninstall off for games of a switched-off add-on instead of failing on click.
+    /// An add-on game's add-on is installed, valid, switched on and offers `install` (a contract
+    /// 1 library add-on always did; others: always true). Keeps Install / Uninstall off for games
+    /// of a switched-off add-on, or one that can't install, instead of failing on click.
     fn addon_ready(&self, g: &crate::model::Game) -> bool {
         if g.source != Source::Addon {
             return true;
         }
         crate::addons::split_source_id(&g.source_id).is_some_and(|(addon, _)| {
             crate::addons::is_enabled(addon, &self.config.addons)
-                && self.addons.get(addon).is_some_and(|a| a.is_usable())
+                && self.addons.get(addon).is_some_and(|a| a.is_usable() && crate::addons::offers_install_for(a, g))
         })
     }
 

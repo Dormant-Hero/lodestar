@@ -269,6 +269,8 @@ pub struct Menu {
     pub kind: MenuKind,
     pub title: String,
     pub subtitle: Option<String>,
+    /// A small picture before the subtitle (an add-on game's add-on icon).
+    pub subtitle_icon: Option<std::path::PathBuf>,
     pub items: Vec<Item>,
     pub sel: usize,
     pub opened: f64,
@@ -303,6 +305,7 @@ impl Menu {
             kind,
             title: title.into(),
             subtitle: None,
+            subtitle_icon: None,
             items,
             sel,
             opened: now,
@@ -337,6 +340,11 @@ impl Menu {
 
     pub fn with_hints(mut self, hints: Vec<crate::theme::render::draw::Hint>) -> Menu {
         self.hints = Some(hints);
+        self
+    }
+
+    pub fn with_subtitle_icon(mut self, icon: Option<std::path::PathBuf>) -> Menu {
+        self.subtitle_icon = icon;
         self
     }
 
@@ -475,8 +483,11 @@ impl Menu {
         // A long title (a bigger text size on a small screen: "Shut down the computer?")
         // wraps onto a second line instead of being cut off.
         let title = wrapped(painter, self.title.clone(), look.title(0.04), look.text, (w - 2.0 * pad).max(1.0), 2);
-        let subtitle =
-            self.subtitle.as_ref().map(|s| layout_line(painter, s, look.medium(0.021), look.dim, w - 2.0 * pad));
+        let icon_w = if self.subtitle_icon.is_some() { look.h(0.036) } else { 0.0 };
+        let subtitle = self
+            .subtitle
+            .as_ref()
+            .map(|s| layout_line(painter, s, look.medium(0.021), look.dim, w - 2.0 * pad - icon_w));
         let tabs_h = if self.tabs.is_empty() { 0.0 } else { look.h(0.06) };
         let header_h =
             title.size().y + look.h(0.008) + subtitle.as_ref().map_or(0.0, |g| g.size().y) + tabs_h + look.h(0.03);
@@ -583,7 +594,15 @@ impl Menu {
         p.galley(pos2(inner.left(), y), m.title.clone(), look.text);
         y += m.title.size().y + look.h(0.008);
         if let Some(g) = &m.subtitle {
-            p.galley(pos2(inner.left(), y), g.clone(), look.dim);
+            let mut x = inner.left();
+            if let Some(icon) = &self.subtitle_icon {
+                let side = g.size().y;
+                let r = Rect::from_min_size(pos2(x, y), vec2(side, side));
+                if crate::ui::addon_icons::paint(p, r, icon, 255) {
+                    x += side + look.h(0.012);
+                }
+            }
+            p.galley(pos2(x, y), g.clone(), look.dim);
             y += g.size().y;
         }
         if !self.tabs.is_empty() {

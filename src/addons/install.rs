@@ -7,6 +7,60 @@ use std::path::{Path, PathBuf};
 const MAX_FILES: usize = 20_000;
 const MAX_TOTAL_BYTES: u64 = 1 << 30;
 const MAX_DEPTH: usize = 32;
+/// Written next to the manifest by [`install`]: where the add-on came from.
+pub const RECORD_FILE: &str = "install.toml";
+
+/// Where and when an add-on was installed (`install.toml`, like a theme's). An add-on folder
+/// put in place by hand has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Record {
+    /// The folder or .zip the user chose.
+    pub origin: String,
+    /// "folder" or "zip".
+    pub kind: String,
+    /// "YYYY-MM-DD" (UTC).
+    pub date: String,
+    /// The Lodestar version that installed it.
+    pub lodestar: String,
+}
+
+impl Record {
+    pub fn read(dir: &Path) -> Option<Record> {
+        let text = std::fs::read_to_string(dir.join(RECORD_FILE)).ok()?;
+        if text.len() > 16 * 1024 {
+            return None;
+        }
+        toml::from_str(&text).ok()
+    }
+
+    fn write(&self, dir: &Path) -> anyhow::Result<()> {
+        let text = toml::to_string(self).map_err(|e| anyhow::anyhow!("{RECORD_FILE}: {e}"))?;
+        std::fs::write(dir.join(RECORD_FILE), text).map_err(|e| anyhow::anyhow!("{RECORD_FILE}: {e}"))?;
+        Ok(())
+    }
+
+    /// The .zip's file name, or the folder.
+    pub fn origin_short(&self) -> String {
+        if self.kind == "zip" {
+            Path::new(&self.origin).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            self.origin.clone()
+        }
+    }
+}
+
+fn record_for(src: &Path, zip: bool) -> Record {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (y, m, d) = crate::igdb::ymd(now);
+    Record {
+        origin: src.to_string_lossy().into_owned(),
+        kind: if zip { "zip" } else { "folder" }.into(),
+        date: format!("{y:04}-{m:02}-{d:02}"),
+        lodestar: env!("CARGO_PKG_VERSION").into(),
+    }
+}
 
 /// Install `src` (an add-on folder, a folder holding exactly one add-on folder, or a .zip of
 /// either) into `addons_dir`. Returns the manifest of what was installed.
@@ -14,12 +68,12 @@ pub fn install(addons_dir: &Path, src: &Path) -> anyhow::Result<Manifest> {
     std::fs::create_dir_all(addons_dir).map_err(|e| anyhow::anyhow!("{}: {e}", addons_dir.display()))?;
     let meta = std::fs::metadata(src).map_err(|e| anyhow::anyhow!("{}: {e}", src.display()))?;
     if meta.is_dir() {
-        return install_dir(addons_dir, src, false);
+        return install_dir(addons_dir, src, false, record_for(src, false));
     }
     if meta.is_file() && is_zip(src) {
         let tmp = TempDir::new(addons_dir, "unzip")?;
         unzip(src, &tmp.0)?;
-        return install_dir(addons_dir, &tmp.0, true);
+        return install_dir(addons_dir, &tmp.0, true, record_for(src, true));
     }
     anyhow::bail!("choose an add-on folder (with {MANIFEST_FILE}) or a .zip of one")
 }
@@ -49,10 +103,15 @@ fn find_root(dir: &Path) -> anyhow::Result<PathBuf> {
     }
 }
 
-fn install_dir(addons_dir: &Path, src: &Path, unpacked: bool) -> anyhow::Result<Manifest> {
+fn install_dir(addons_dir: &Path, src: &Path, unpacked: bool, record: Record) -> anyhow::Result<Manifest> {
     let root = std::fs::canonicalize(find_root(src)?)?;
     let m = manifest::load(&root)?;
-    manifest::resolve_exec(&root, &m.exec)?;
+    // An add-on for a newer contract is installed but never run: its program isn't checked
+    // (its card says it needs a newer Lodestar).
+    let newer = manifest::contract_error(&m).is_some();
+    if !newer {
+        manifest::resolve_exec(&root, &m.exec)?;
+    }
     let target = addons_dir.join(&m.id);
     if let Ok(t) = std::fs::canonicalize(&target)
         && t == root
@@ -84,10 +143,13 @@ fn install_dir(addons_dir: &Path, src: &Path, unpacked: bool) -> anyhow::Result<
     copy_tree(&root, &root, &staging.0, &mut budget, 0)?;
     // Check again on the copy: a symlink that was resolved, a file that changed …
     let copied = manifest::load(&staging.0)?;
-    manifest::resolve_exec(&staging.0, &copied.exec)?;
+    if !newer {
+        manifest::resolve_exec(&staging.0, &copied.exec)?;
+    }
     if copied.id != m.id {
         anyhow::bail!("{MANIFEST_FILE} changed during install");
     }
+    record.write(&staging.0)?;
     if std::fs::symlink_metadata(&target).is_ok() {
         let old = TempDir::new(addons_dir, &format!("old-{}", m.id))?;
         let old_path = old.0.join("addon");
@@ -147,10 +209,17 @@ fn copy_tree(root: &Path, dir: &Path, dest: &Path, budget: &mut Budget, depth: u
         } else {
             anyhow::bail!("{} is not a regular file", rel(root, &path));
         };
+        let fmeta = std::fs::metadata(&file)?;
         budget.files += 1;
-        budget.bytes += std::fs::metadata(&file)?.len();
+        budget.bytes += fmeta.len();
         if budget.files > MAX_FILES || budget.bytes > MAX_TOTAL_BYTES {
             anyhow::bail!("add-on is too large");
+        }
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if manifest::is_setid(fmeta.permissions().mode()) {
+                anyhow::bail!("{} has the setuid or setgid bit set, which add-ons may not use", rel(root, &path));
+            }
         }
         // std::fs::copy keeps the permission bits.
         std::fs::copy(&file, &to).map_err(|e| anyhow::anyhow!("copying {}: {e}", rel(root, &path)))?;

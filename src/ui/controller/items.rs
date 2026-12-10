@@ -230,7 +230,7 @@ impl ControllerUi {
         };
         let ov = g.launch_override.clone().unwrap_or_default();
         let mut v = vec![];
-        let src_name = g.source.display();
+        let src_name = g.source_name();
         let src_opts = g.source_launch_options.as_deref().map(str::trim).filter(|s| !s.is_empty());
         v.push(Item::info(
             format!("Set in {src_name}"),

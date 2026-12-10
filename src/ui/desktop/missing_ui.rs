@@ -43,7 +43,7 @@ fn ymd(ts: i64) -> String {
 fn per_source(games: &[&Game]) -> String {
     let mut per: BTreeMap<&'static str, usize> = BTreeMap::new();
     for g in games {
-        *per.entry(g.source.display()).or_default() += 1;
+        *per.entry(g.source_name()).or_default() += 1;
     }
     per.into_iter().map(|(s, n)| format!("{s}: {n}")).collect::<Vec<_>>().join(" · ")
 }
@@ -149,7 +149,7 @@ pub(crate) fn page_hint(ui: &mut Ui, g: &Game, pal: &Pal) {
     r.on_hover_text(format!(
         "Lodestar didn't find it in {} {}. Right-click it → Remove from library… to take it out, or keep it: \
          Settings → Libraries → Missing games.",
-        g.source.display(),
+        g.source_name(),
         missing_for(m.since, now_unix())
     ));
 }
@@ -297,7 +297,7 @@ fn row(ui: &mut Ui, g: &Game, on: bool, now: i64, button: Option<&str>, pal: &Pa
             ui.add_space(6.0);
         }
         let since = g.missing.map(|m| missing_for(m.since, now)).unwrap_or_default();
-        ui.label(RichText::new(format!("{} · {since}", g.source.display())).size(12.0).color(pal.dim));
+        ui.label(RichText::new(format!("{} · {since}", g.source_name())).size(12.0).color(pal.dim));
         ui.add_space(8.0);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add(

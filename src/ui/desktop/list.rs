@@ -604,8 +604,18 @@ fn paint_cell(
                 _ => String::new(),
             };
             let color = if dimmed { mix(pal.dim, pal.bg, 0.2) } else { pal.dim };
-            let gal = truncated(p, &text, egui::FontId::proportional(13.0), color, cell.width() - 12.0);
-            p.galley(pos2(cell.left() + 6.0, cell.center().y - gal.size().y / 2.0), gal, color);
+            // An add-on game's source leads with its add-on's icon, like a console in Platform.
+            let mut x = cell.left() + 6.0;
+            if c == Col::Source
+                && let Some(icon) = crate::ui::addon_icons::of_game(g)
+            {
+                let ir = Rect::from_center_size(pos2(cell.left() + 14.0, cell.center().y), vec2(16.0, 16.0));
+                if crate::ui::addon_icons::paint(p, ir, &icon, if dimmed { 150 } else { 255 }) {
+                    x = cell.left() + 28.0;
+                }
+            }
+            let gal = truncated(p, &text, egui::FontId::proportional(13.0), color, cell.right() - 6.0 - x);
+            p.galley(pos2(x, cell.center().y - gal.size().y / 2.0), gal, color);
         }
     }
 }

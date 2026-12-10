@@ -74,6 +74,8 @@ pub(crate) struct SettingsDlg {
     pub(super) pick: Option<(super::libraries::PathTarget, super::add::Pick)>,
     /// Libraries: expanded rows.
     pub(super) expanded: Vec<Source>,
+    /// Libraries: expanded add-on rows (add-on ids).
+    pub(super) expanded_addons: Vec<String>,
     /// Libraries: where Epic's own launcher was found, looked up off the UI thread when its row
     /// opens (empty while it looks).
     pub(super) epic_found: Option<std::sync::Arc<std::sync::OnceLock<crate::scan::epic_launcher::Detection>>>,
@@ -84,6 +86,8 @@ pub(crate) struct SettingsDlg {
     /// "Manage add-ons…" / "Get more themes" was clicked: close Settings and open
     /// the Add-ons window on that page.
     pub(super) open_addons: Option<super::addons::Section>,
+    /// Libraries: an add-on to switch on, which the Add-ons window asks about first.
+    pub(super) prompt_addon: Option<String>,
     show_key: bool,
     key_edit: Option<String>,
     /// Metadata: the SteamGridDB key was edited, or Check was clicked, so whether it works is
@@ -108,10 +112,12 @@ impl SettingsDlg {
             new_ignore: String::new(),
             pick: None,
             expanded: vec![],
+            expanded_addons: vec![],
             epic_found: None,
             hidden_page: None,
             missing_page: None,
             open_addons: None,
+            prompt_addon: None,
             show_key: false,
             key_edit: None,
             check_key: false,

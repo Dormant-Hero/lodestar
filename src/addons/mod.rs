@@ -7,7 +7,7 @@
 //! PROTOCOL: `<exec> <command>` with a JSON request on stdin and a JSON reply on stdout (stderr → log),
 //! per-call timeout from the manifest (default 30 s, kill on timeout). Environment:
 //! LODESTAR_ADDON_ID, LODESTAR_ADDON_DATA (a writable folder for the add-on), LODESTAR_ADDON_SETTINGS (JSON),
-//! LODESTAR_VERSION. Commands:
+//! LODESTAR_VERSION, LODESTAR_CONTRACT (the contract the add-on's manifest declares, 1 or 2). Commands:
 //!   list      → {"games":[{"id","name","installed",?"install_dir",?"launch":{"program","args"[],"cwd"}|{"url"},
 //!                ?"cover",?"hero",?"logo",?"icon" (paths or URLs), ?"playtime_secs",?"last_played",
 //!                ?"description",?"developer",?"publisher",?"genres"[],?"release_year",?"platform"}]}
@@ -17,11 +17,20 @@
 //!   fetch     {"id"} | {"name"} → metadata fields as in `list` + art URLs (metadata add-ons)
 //!
 //! CONTRACT (UI + scanner call these):
-//!   Manifest, AddonKind, SettingField, SettingKind, AddonInfo
-//!   AddonManager::new(addons_dir), refresh(), list() -> &[AddonInfo], get(id)
+//!   Manifest, AddonKind, SettingField, SettingKind, AddonInfo, LibrarySection
+//!   AddonManager::new(addons_dir), refresh(), list() -> &[AddonInfo], get(id), enabled_with(capability, cfg)
 //!   install_from(&Path /* folder or .zip */) -> Result<String /*id*/>  (validates, copies, never runs it)
 //!   remove(id), call(id, command, serde_json::Value request, &AddonsConfig) -> Result<serde_json::Value>
 //!   addons_dir()
+//!   registry (registry.rs, no manager needed): source_label(&Game), source_icon_path(&Game),
+//!   source_group_key(&Game), registered(id) — label, icon and capabilities of every installed add-on,
+//!   refreshed by `AddonManager::refresh`.
+//!
+//! CONTRACT VERSIONS (manifest.rs `CONTRACT_MIN..=CONTRACT_MAX`): a manifest without `contract` is
+//! contract 1 and runs exactly as before 0.19 (`kind` decides what it is asked; Install / Uninstall
+//! always offered for a library add-on's games). Contract 2 lists `capabilities` (library, metadata,
+//! install) and may add an icon, a homepage, a licence and a `[library]` label its games carry as
+//! their source. A newer contract loads with an error on its card and is never run or enabled.
 //!
 //! DETAILS (beyond the contract):
 //! - Any reply may be `{"error": "…"}` (also with a non-zero exit status): the call fails with that message.
@@ -36,11 +45,19 @@
 //!   game process (env LODESTAR_ADDON_LAUNCH=1, empty stdin): the add-on starts the game itself,
 //!   ideally with `exec`, so Lodestar tracks it. See [`AddonManager::direct_launch`].
 //! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` calls.
+//! - The add-on sees the user's environment plus the variables above; Lodestar's own
+//!   `LODESTAR_*` variables (test homes, screenshot hooks, probes) are kept from it (`run::ADDON_ENV`).
+//! - The newest 64 KB of each add-on's stderr is kept in memory (`run::kept_log`, "View log").
+//! - `install.toml` next to the manifest says where and when the add-on was installed (`install::Record`).
+//! - Files with the setuid or setgid bit are refused at install and when the executable is resolved.
 
 pub mod install;
 pub mod manifest;
 pub mod metadata;
+pub mod registry;
 pub mod run;
+
+pub use registry::{source_group_key, source_icon_path, source_label};
 
 #[cfg(test)]
 mod tests;
@@ -58,16 +75,6 @@ pub enum AddonKind {
     Library,
     Metadata,
     Generic,
-}
-
-impl AddonKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            AddonKind::Library => "Library",
-            AddonKind::Metadata => "Metadata source",
-            AddonKind::Generic => "Generic",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -91,7 +98,24 @@ pub struct SettingField {
     pub help: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+/// `[library]` of a contract 2 manifest: how the add-on's games appear.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LibrarySection {
+    /// The source label of its games ("DLsite"); `name` when left out.
+    pub label: String,
+    /// May Lodestar look its games up by title elsewhere (Steam store, Wikipedia …)? Read by
+    /// the metadata worker once it asks an add-on for its own games (a later release).
+    pub fill_missing_by_name: bool,
+}
+
+impl Default for LibrarySection {
+    fn default() -> Self {
+        LibrarySection { label: String::new(), fill_missing_by_name: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Manifest {
     pub id: String,
@@ -99,13 +123,83 @@ pub struct Manifest {
     pub author: String,
     pub version: String,
     pub description: String,
+    /// The add-on contract this manifest was written against (1 when left out).
+    pub contract: u32,
+    /// Contract 1: what the add-on is asked. Kept for those manifests; `capabilities` says it
+    /// for every add-on once parsed (see `manifest::validate_v2`).
     pub kind: AddonKind,
+    /// What the add-on does: "library", "metadata", "install", plus words this Lodestar may
+    /// not know ([`Manifest::unsupported`]). Filled from `kind` for a contract 1 manifest.
+    pub capabilities: Vec<String>,
     /// Program to run, relative to the add-on folder.
     pub exec: String,
     pub timeout_secs: u64,
     /// What it says it needs ("network", "reads ~/.config/foo", …) — shown before enabling.
     pub permissions: Vec<String>,
+    /// A PNG or SVG inside the add-on folder, shown as the icon of the add-on and of its games.
+    pub icon: Option<String>,
+    /// A link shown on the card (http(s) only).
+    pub homepage: String,
+    /// Licence name, text only.
+    pub licence: String,
+    pub library: LibrarySection,
     pub settings: Vec<SettingField>,
+    /// A contract 1 library add-on: Install and Uninstall are offered for its games, as they
+    /// were before capabilities existed (contract 2 says `install` instead). Not a manifest key.
+    #[serde(skip)]
+    pub v1_install_buttons: bool,
+}
+
+impl Default for Manifest {
+    fn default() -> Self {
+        Manifest {
+            id: String::new(),
+            name: String::new(),
+            author: String::new(),
+            version: String::new(),
+            description: String::new(),
+            contract: manifest::CONTRACT_MIN,
+            kind: AddonKind::default(),
+            capabilities: vec![],
+            exec: String::new(),
+            timeout_secs: 0,
+            permissions: vec![],
+            icon: None,
+            homepage: String::new(),
+            licence: String::new(),
+            library: LibrarySection::default(),
+            settings: vec![],
+            v1_install_buttons: false,
+        }
+    }
+}
+
+impl Manifest {
+    /// Does the add-on declare `capability` ("library", "metadata", "install")?
+    pub fn has(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+
+    /// The source label of its games: `[library] label`, else the add-on's name.
+    pub fn label(&self) -> &str {
+        if self.library.label.is_empty() { &self.name } else { &self.library.label }
+    }
+
+    /// Capabilities this Lodestar doesn't know (shown greyed as "needs a newer Lodestar").
+    pub fn unsupported(&self) -> Vec<&str> {
+        self.capabilities.iter().map(String::as_str).filter(|c| !manifest::KNOWN_CAPABILITIES.contains(c)).collect()
+    }
+
+    /// Do its games get Install and Uninstall buttons? The `install` capability, or a contract
+    /// 1 library add-on (which could not say).
+    pub fn offers_install(&self) -> bool {
+        self.has(manifest::CAP_INSTALL) || self.v1_install_buttons
+    }
+
+    /// The homepage when it is a web address.
+    pub fn homepage_url(&self) -> Option<&str> {
+        crate::cloud::is_web(&self.homepage).then_some(self.homepage.as_str())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -119,6 +213,12 @@ pub struct AddonInfo {
     /// Error of the most recent call this session (scan, metadata, install …), at refresh time.
     /// [`AddonManager::last_error`] is always current.
     pub last_error: Option<String>,
+    /// Absolute path of the manifest's icon when it passed its checks.
+    pub icon_path: Option<PathBuf>,
+    /// Why the icon isn't shown (missing, too large, not a PNG or SVG). Not an error of the add-on.
+    pub icon_note: Option<String>,
+    /// Where and when it was installed (`install.toml`); None for a folder put there by hand.
+    pub install: Option<install::Record>,
 }
 
 impl AddonInfo {
@@ -184,6 +284,7 @@ impl AddonManager {
         out.sort_by(|a, b| {
             a.manifest.name.to_lowercase().cmp(&b.manifest.name.to_lowercase()).then(a.manifest.id.cmp(&b.manifest.id))
         });
+        registry::publish(&self.dir, &out);
         self.addons = out;
     }
 
@@ -194,11 +295,11 @@ impl AddonManager {
         self.addons.iter().find(|a| a.manifest.id == id)
     }
 
-    /// Enabled, valid add-ons of `kind`.
-    pub fn enabled_of_kind(&self, kind: AddonKind, cfg: &AddonsConfig) -> Vec<&AddonInfo> {
+    /// Enabled, valid add-ons with `capability` ("library", "metadata", "install").
+    pub fn enabled_with(&self, capability: &str, cfg: &AddonsConfig) -> Vec<&AddonInfo> {
         self.addons
             .iter()
-            .filter(|a| a.manifest.kind == kind && a.is_usable() && is_enabled(&a.manifest.id, cfg))
+            .filter(|a| a.manifest.has(capability) && a.is_usable() && is_enabled(&a.manifest.id, cfg))
             .collect()
     }
 
@@ -207,6 +308,7 @@ impl AddonManager {
     /// removed first. Returns the id. The add-on starts disabled (enabling is the caller's job).
     pub fn install_from(&mut self, src: &Path) -> anyhow::Result<String> {
         let m = install::install(&self.dir, src)?;
+        metadata::forget_reach(&m.id);
         self.refresh();
         Ok(m.id)
     }
@@ -224,6 +326,8 @@ impl AddonManager {
             std::fs::remove_dir_all(&path).map_err(|e| anyhow::anyhow!("removing \"{id}\": {e}"))?;
         }
         STATUS.lock().remove(&path);
+        run::forget_log(id);
+        metadata::forget_reach(id);
         self.refresh();
         Ok(())
     }
@@ -269,7 +373,14 @@ impl AddonManager {
             info.dir.clone(),
             CallStatus { command: command.to_string(), error: status_error, at: Instant::now(), took: t0.elapsed() },
         );
-        let res = res.map_err(|e| anyhow::anyhow!("{}: {command}: {e:#}", info.manifest.name));
+        let res = res.map_err(|e| {
+            let msg = format!("{}: {command}: {e:#}", info.manifest.name);
+            // (Still telling whether the add-on could be reached at all.)
+            match e.downcast_ref::<run::Unreachable>() {
+                Some(_) => anyhow::Error::new(run::Unreachable(msg)),
+                None => anyhow::anyhow!("{msg}"),
+            }
+        });
         if let Err(e) = &res {
             log::warn!("addon {e:#}");
         }
@@ -357,18 +468,23 @@ impl AddonManager {
             ("LODESTAR_ADDON_SETTINGS".into(), serde_json::to_string(settings).unwrap_or_else(|_| "{}".into())),
             ("LODESTAR_ADDON_COMMAND".into(), command.to_string()),
             ("LODESTAR_VERSION".into(), env!("CARGO_PKG_VERSION").into()),
+            ("LODESTAR_CONTRACT".into(), info.manifest.contract.to_string()),
         ]
     }
 }
 
 fn load_info(dir: &Path, folder: &str) -> AddonInfo {
     let last_error = STATUS.lock().get(dir).and_then(|s| s.error.clone());
+    let install = install::Record::read(dir);
     let broken = |manifest: Manifest, e: String| AddonInfo {
         manifest,
         dir: dir.to_path_buf(),
         error: Some(e),
         exec_path: None,
         last_error: last_error.clone(),
+        icon_path: None,
+        icon_note: None,
+        install: install.clone(),
     };
     let fallback = Manifest { id: folder.to_string(), name: folder.to_string(), ..Default::default() };
     let m = match manifest::load(dir) {
@@ -379,10 +495,35 @@ fn load_info(dir: &Path, folder: &str) -> AddonInfo {
         let e = format!("folder name \"{folder}\" doesn't match the add-on id \"{}\"", m.id);
         return broken(Manifest { id: folder.to_string(), ..m }, e);
     }
-    match manifest::resolve_exec(dir, &m.exec) {
-        Ok(exec) => AddonInfo { manifest: m, dir: dir.to_path_buf(), error: None, exec_path: Some(exec), last_error },
-        Err(e) => broken(m, format!("{e:#}")),
+    // Written for a newer Lodestar: shown, never run (its icon still shows when it loads).
+    let (icon_path, icon_note) = match m.icon.as_deref().map(|i| manifest::resolve_icon(dir, i)) {
+        None => (None, None),
+        Some(Ok(p)) => (Some(p), None),
+        Some(Err(e)) => (None, Some(format!("{e:#}"))),
+    };
+    if let Some(e) = manifest::contract_error(&m) {
+        return AddonInfo { icon_path, icon_note, ..broken(m, e) };
     }
+    match manifest::resolve_exec(dir, &m.exec) {
+        Ok(exec) => AddonInfo {
+            manifest: m,
+            dir: dir.to_path_buf(),
+            error: None,
+            exec_path: Some(exec),
+            last_error,
+            icon_path,
+            icon_note,
+            install,
+        },
+        Err(e) => AddonInfo { icon_path, icon_note, ..broken(m, format!("{e:#}")) },
+    }
+}
+
+/// Do Install and Uninstall apply to add-on game `g` of add-on `info`? The add-on offers them
+/// (`install` capability, or a contract 1 library add-on) and the game's entry didn't say
+/// `"can_install": false` (a game the store no longer offers).
+pub fn offers_install_for(info: &AddonInfo, g: &crate::model::Game) -> bool {
+    info.manifest.offers_install() && g.meta.can_install != Some(false)
 }
 
 pub fn is_enabled(id: &str, cfg: &AddonsConfig) -> bool {
