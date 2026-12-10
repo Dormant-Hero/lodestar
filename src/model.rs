@@ -1037,6 +1037,30 @@ pub struct ScannedGame {
     /// outlives the add-on (`addons::source_label`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_label: Option<String>,
+    /// The store a launcher installed the game from and the game's id there (Lutris's
+    /// `service` / `service_id`: "gog", "1207664663"), lowercase store name. What an add-on's
+    /// claim may name instead of the launcher's own id (`scan::claims`). Not stored.
+    #[serde(skip)]
+    pub service: Option<(String, String)>,
+    /// Add-on games: the game of another library this entry says it is (`same_as`). That
+    /// game's row folds into this one after the scan (`scan::claims`). Not stored.
+    #[serde(skip)]
+    pub same_as: Option<SameAs>,
+}
+
+/// An add-on game's claim on a game another library lists: `"same_as": {"source", "id",
+/// "service"?}` of its `list` entry (contract 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SameAs {
+    /// The other library.
+    pub source: Source,
+    /// That library's id of the game; with `service`, the game's id in that store.
+    pub id: String,
+    /// The store the other library installed the game from ("dlsite"): `id` is matched
+    /// against [`ScannedGame::service`] then.
+    pub service: Option<String>,
+    /// The entry had a `launch` of its own (else the claimed game's launch is used).
+    pub own_launch: bool,
 }
 
 /// A shortcut a scan leaves out because it starts another library's game (a `.desktop` file that
@@ -1072,6 +1096,8 @@ impl ScannedGame {
             absorbs: vec![],
             installs: vec![],
             source_label: None,
+            service: None,
+            same_as: None,
         }
     }
 }
