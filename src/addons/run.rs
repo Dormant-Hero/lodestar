@@ -30,8 +30,8 @@ pub const ADDON_ENV: [&str; 7] = [
 /// behind may hold the pipe open).
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
-/// A call that got no answer at all: the program didn't start, or ran out of time. Asking again
-/// later may work, unlike an add-on that answered with an error.
+/// A call that ran out of time: asking again later may work, unlike an add-on that answered with
+/// an error or can't start at all.
 #[derive(Debug)]
 pub struct Unreachable(pub String);
 
@@ -95,7 +95,7 @@ pub fn invoke(inv: Invocation<'_>) -> anyhow::Result<serde_json::Value> {
         });
     }
     let mut child =
-        spawn_retrying(&mut cmd).map_err(|e| Unreachable(format!("could not start {}: {e}", inv.exec.display())))?;
+        spawn_retrying(&mut cmd).map_err(|e| anyhow::anyhow!("could not start {}: {e}", inv.exec.display()))?;
     let pid = child.id() as libc::pid_t;
     let _running = Running::new(pid);
     let started = Instant::now();

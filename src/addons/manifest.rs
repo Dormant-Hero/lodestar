@@ -218,6 +218,10 @@ fn newer_contract(t: &toml::Table, contract: u32) -> anyhow::Result<Manifest> {
     if m.name.is_empty() {
         m.name = m.id.clone();
     }
+    // Its wish about title searches holds while it waits for a newer Lodestar.
+    if let Some(b) = t.get("library").and_then(|l| l.get("fill_missing_by_name")).and_then(toml::Value::as_bool) {
+        m.library.fill_missing_by_name = b;
+    }
     Ok(m)
 }
 

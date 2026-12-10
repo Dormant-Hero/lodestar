@@ -282,6 +282,7 @@ pub(crate) fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
 }
 
 fn set_enabled(st: &mut AppState, id: &str, on: bool) {
+    crate::addons::metadata::forget_reach(id);
     let list = &mut st.config.addons.enabled;
     list.retain(|e| e != id);
     if on {

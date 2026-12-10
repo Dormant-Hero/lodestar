@@ -1679,9 +1679,19 @@ fn own_addon_is_asked_first_by_id() {
     assert!(asked("own-shop").contains("fetch"));
     assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
 
-    // It can't be reached (out of time): nothing is recorded, so the game is asked again another
-    // time; it isn't asked by id again this session. A lookup the user waits for goes on.
+    // … and with nothing else allowed to look the game up, an error answer leaves it to be
+    // asked again another time instead of marking it done with nothing.
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(false)).unwrap();
+    let a = sources(&["own-shop", "name-meta"]);
+    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(true)).unwrap();
+
+    // It runs out of time: nothing is recorded, so the game is asked again another time; that
+    // game isn't asked by id again this session, its other games are. After three in a row the
+    // add-on rests a while. A lookup the user waits for always asks it, and goes on with the
+    // other sources when it runs out of time again.
     clear();
+    crate::addons::metadata::forget_reach("own-shop");
     write_exe(
         &addons_dir.join("own-shop/run.sh"),
         "#!/bin/sh\ncat >/dev/null\necho \"fetch\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\nsleep 5\n",
@@ -1692,13 +1702,36 @@ fn own_addon_is_asked_first_by_id() {
     )
     .unwrap();
     let a = sources(&["own-shop", "name-meta"]);
+    let game_job = |n: u32| {
+        let mut j = job.clone();
+        j.source = (Source::Addon, format!("own-shop:{n}"));
+        j
+    };
     assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
     assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
-    assert_eq!(asked("own-shop").lines().count(), 1, "asked once this session");
+    assert_eq!(asked("own-shop").lines().count(), 1, "that game: asked once this session");
+    assert!(ask_all(&mut w, &game_job(8), &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop").lines().count(), 2, "another game is still asked");
+    assert!(ask_all(&mut w, &game_job(9), &cfg, Some(&a), false).is_none());
+    assert!(ask_all(&mut w, &game_job(10), &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop").lines().count(), 3, "after three in a row it rests");
     let lookup = Job { lookup: Some(LookupReq { token: 9, ..Default::default() }), ..job.clone() };
     let r = ask_all(&mut w, &lookup, &cfg, Some(&a), false).unwrap().unwrap();
+    assert_eq!(asked("own-shop").lines().count(), 4, "a lookup the user asked for asks it");
     assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
     assert_eq!(r.lookup, Some(9));
+    crate::addons::metadata::forget_reach("own-shop");
+    assert!(ask_all(&mut w, &game_job(10), &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop").lines().count(), 5, "asked again once it was updated or switched");
+
+    // Describing its games but switched off, keeping its titles to itself: asked another time
+    // (not marked done), so it answers once it is on again.
+    clear();
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(false)).unwrap();
+    let a = sources(&["name-meta"]);
+    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop") + &asked("name-meta"), "");
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(true)).unwrap();
 
     // A library-only add-on that keeps its titles to itself: nothing looks them up, whether or
     // not it is switched on.

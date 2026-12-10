@@ -835,6 +835,7 @@ fn addon_row(
 /// one on turns the source back on with only that library add-on on (`is_library` tells them
 /// apart), so the others stay off as they were shown.
 pub(crate) fn set_addon_on(cfg: &mut crate::config::Config, id: &str, on: bool, is_library: impl Fn(&str) -> bool) {
+    crate::addons::metadata::forget_reach(id);
     let key = Source::Addon.key();
     let source_off = cfg.scan.disabled_sources.iter().any(|k| k == key);
     let list = &mut cfg.addons.enabled;

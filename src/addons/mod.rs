@@ -308,6 +308,7 @@ impl AddonManager {
     /// removed first. Returns the id. The add-on starts disabled (enabling is the caller's job).
     pub fn install_from(&mut self, src: &Path) -> anyhow::Result<String> {
         let m = install::install(&self.dir, src)?;
+        metadata::forget_reach(&m.id);
         self.refresh();
         Ok(m.id)
     }
@@ -326,6 +327,7 @@ impl AddonManager {
         }
         STATUS.lock().remove(&path);
         run::forget_log(id);
+        metadata::forget_reach(id);
         self.refresh();
         Ok(())
     }

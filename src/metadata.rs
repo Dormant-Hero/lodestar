@@ -800,16 +800,22 @@ fn ask_all(
     let addons = sources.filter(|a| foreground && by_title && a.any());
     let builtin = by_title && eligible(job, cfg);
     if !builtin && addons.is_none() && ask_own.is_none() {
-        // Nothing may be asked about a game its add-on keeps to itself: done, with nothing.
+        // Its add-on describes its games but is off or broken now: asked another time. Otherwise
+        // nothing may be asked about a game its add-on keeps to itself: done, with nothing.
+        if own.as_ref().is_some_and(|(_, o)| o.describes && !o.answers) {
+            return None;
+        }
         return (!by_title).then(|| Ok(FetchResult::empty(job)));
     }
     use crate::addons::metadata::OwnError;
     let own_answer = match ask_own {
         Some((a, o)) => match w.ask_own_addon(job, a, &o.addon, &o.game) {
             Ok(r) => Some(r),
-            // It couldn't be reached: nothing is recorded, so the game is asked again another
-            // time. A lookup the user waits for goes on with the other sources.
+            // It ran out of time: nothing is recorded, so the game is asked again another time.
+            // A lookup the user waits for goes on with the other sources.
             Err(OwnError::Unreachable) if job.lookup.is_none() => return None,
+            // It answered with an error and nothing else may be asked: asked again another time.
+            Err(OwnError::Failed) if job.lookup.is_none() && !by_title => return None,
             // It answered with an error: the other sources carry on.
             Err(_) => None,
         },

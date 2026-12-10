@@ -1072,14 +1072,14 @@ fn example_full_addon_works() {
     assert_eq!(games[1].meta.release_year, Some(2025), "a month gives the year");
     assert_eq!(games[1].meta.can_install, Some(false));
     // Asked about its own game by id: it fills what the list entry left out.
-    let own = metadata::fetch_own(&m, &cfg, "example-full", "store-two", "Demo Store Puzzle").unwrap().unwrap();
+    let own = metadata::fetch_own(&m, &cfg, "example-full", "store-two", "Demo Store Puzzle", false).unwrap().unwrap();
     assert_eq!(own.meta.publisher.as_deref(), Some("Demo Store"));
     assert_eq!(own.meta.tags, ["Puzzle", "Short"]);
     assert!(
-        metadata::fetch_own(&m, &cfg, "example-full", "nope", "Nope").unwrap().is_none(),
+        metadata::fetch_own(&m, &cfg, "example-full", "nope", "Nope", false).unwrap().is_none(),
         "an empty answer is none"
     );
-    assert!(metadata::fetch_own(&m, &enabled(&[]), "example-full", "store-two", "x").is_err(), "switched off");
+    assert!(metadata::fetch_own(&m, &enabled(&[]), "example-full", "store-two", "x", false).is_err(), "switched off");
     assert!(run::kept_log("example-full").unwrap().contains("fetch store-two"));
     let Some(LaunchSpec::Command { args, .. }) = &games[1].launch else { panic!() };
     assert_eq!(args, &["launch", "store-two"]);

@@ -473,7 +473,8 @@ impl<H: Http> Worker<H> {
         game: &str,
     ) -> Result<FetchResult, crate::addons::metadata::OwnError> {
         let mut res = FetchResult::empty(job);
-        if let Some(found) = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name)? {
+        let user_asked = job.lookup.is_some();
+        if let Some(found) = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name, user_asked)? {
             log::info!("metadata: {} ({}) from its add-on {addon}", job.name, job.id);
             self.take_addon_answer(job, &found, &mut res);
         }
