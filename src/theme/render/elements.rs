@@ -7,12 +7,11 @@ pub(super) const PLACEHOLDER_ROOM: f32 = 2.0;
 /// The least room, in points each way, a fallback text is drawn in.
 pub(super) const FALLBACK_ROOM: f32 = 8.0;
 
-/// Whether the box of `common`, drawn as `rect`, has `room` points each way. A side with a size
-/// is judged on that size and not on the rect's: a rect keeps two corners, and the side between
-/// them can come out a rounding step off the size it was made at, in one place and not the next.
-fn has_room(f: &Frame, common: &Common, rect: Rect, room: f32) -> bool {
-    let side = |made: f32, drawn: f32| if made > 0.0 { made } else { drawn };
-    side(common.size[0] * f.sw(), rect.width()) >= room && side(common.size[1] * f.sh(), rect.height()) >= room
+/// Whether the box of `common` has `room` points each way, judged on the size it is made at and
+/// not on its rect's: a rect keeps two corners, and the side between them can come out a
+/// rounding step off that size, in one place and not the next.
+fn has_room(f: &Frame, common: &Common, room: f32) -> bool {
+    common.size[0] * f.sw() >= room && common.size[1] * f.sh() >= room
 }
 
 /// Drawn icon in front of a chip (fonts lack these glyphs).
@@ -256,7 +255,7 @@ impl Renderer {
     /// on one line (two for long names), centred like a logo would be.
     fn paint_fallback_text(f: &mut Frame, common: &Common, text: &str, style: Option<&TextStyle>) {
         let rect = Self::elem_rect(f, common, Vec2::ZERO);
-        if !has_room(f, common, rect, FALLBACK_ROOM) {
+        if !has_room(f, common, FALLBACK_ROOM) {
             return;
         }
         let sh = f.sh();
@@ -291,7 +290,7 @@ impl Renderer {
     /// image's mask would fade the picture.
     fn paint_placeholder(f: &mut Frame, common: &Common, g: &Game) {
         let own = Self::elem_rect(f, common, Vec2::ZERO);
-        if !has_room(f, common, own, PLACEHOLDER_ROOM) {
+        if !has_room(f, common, PLACEHOLDER_ROOM) {
             return;
         }
         let rect = f.bleed(own);
