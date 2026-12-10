@@ -6,7 +6,7 @@
 
 use super::{AddonKind, AddonManager};
 use crate::config::AddonsConfig;
-use crate::model::{Art, Metadata};
+use crate::model::{Art, GameLink, Metadata};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -43,26 +43,123 @@ pub fn i64_field(v: &Value, key: &str) -> Option<i64> {
     x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)).or_else(|| x.as_str()?.trim().parse().ok())
 }
 
-/// Metadata fields of a `list` entry or a `fetch` reply.
+/// A list of short strings (`genres`, `tags`): trimmed, empty ones dropped, each clipped to
+/// `max_len`, the first `max_count` kept, case-insensitive doubles dropped.
+fn str_list(v: &Value, key: &str, max_count: usize, max_len: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for x in v.get(key).and_then(|g| g.as_array()).into_iter().flatten() {
+        let Some(s) = x.as_str().map(str::trim).filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) else {
+            continue;
+        };
+        let s = super::run::clip(s, max_len);
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            out.push(s);
+        }
+        if out.len() == max_count {
+            break;
+        }
+    }
+    out
+}
+
+/// An https address (http is accepted and kept as given), without spaces or control characters.
+fn web_url(s: &str) -> Option<String> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let ok = (lower.starts_with("https://") || lower.starts_with("http://"))
+        && s.len() > 8
+        && s.len() <= 2000
+        && !s.chars().any(|c| c.is_whitespace() || c.is_control());
+    ok.then(|| s.to_string())
+}
+
+/// A release date as `"YYYY-MM-DD"` or `"YYYY-MM"`: (the full date when given, the year).
+fn release(v: &Value) -> (Option<String>, Option<i32>) {
+    let Some(s) = v.get("release_date").and_then(|d| d.as_str()).map(str::trim) else {
+        return (None, None);
+    };
+    let parts: Vec<&str> = s.split('-').collect();
+    let num = |p: &str, len: usize| {
+        (p.len() == len && p.bytes().all(|b| b.is_ascii_digit())).then(|| p.parse::<u32>().ok()).flatten()
+    };
+    let year = parts.first().and_then(|p| num(p, 4)).filter(|y| (1950..=2200).contains(y)).map(|y| y as i32);
+    let month = parts.get(1).and_then(|p| num(p, 2)).filter(|m| (1..=12).contains(m));
+    let (Some(year), Some(_)) = (year, month) else { return (None, None) };
+    match parts.len() {
+        2 => (None, Some(year)),
+        3 if parts[2].len() == 2 && num(parts[2], 2).is_some_and(|d| (1..=31).contains(&d)) => {
+            (Some(s.to_string()), Some(year))
+        }
+        _ => (None, None),
+    }
+}
+
+/// Metadata fields of a `list` entry or a `fetch` reply. The contract 2 fields (`tags`,
+/// `release_date`, `series`, `store_url`, `links`, `extra`, `age_rating`, `can_install`) are read
+/// for every add-on: a contract 1 add-on doesn't send them, and unknown fields were always ignored.
 pub fn meta_from(v: &Value) -> Metadata {
-    let genres = v
-        .get("genres")
-        .and_then(|g| g.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| super::run::clip(s, 64)))
-                .take(32)
-                .collect()
+    let (release_date, date_year) = release(v);
+    let links = v
+        .get("links")
+        .and_then(|l| l.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let name = str_field(l, "label", 60)?;
+            let url = web_url(l.get("url")?.as_str()?)?;
+            Some(GameLink { name, url })
         })
-        .unwrap_or_default();
+        .take(8)
+        .collect();
+    let extra = v
+        .get("extra")
+        .and_then(|e| e.as_object())
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| {
+            !k.is_empty() && k.len() <= 32 && k.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+        })
+        .filter_map(|(k, x)| {
+            let s = x.as_str().map(str::trim).filter(|s| !s.is_empty() && !s.chars().any(char::is_control))?;
+            Some((k.clone(), super::run::clip(s, 200)))
+        })
+        .take(32)
+        .collect();
     Metadata {
         description: str_field(v, "description", 20_000),
         developer: str_field(v, "developer", 200),
         publisher: str_field(v, "publisher", 200),
-        genres,
-        release_year: i64_field(v, "release_year").filter(|y| (1950..=2200).contains(y)).map(|y| y as i32),
+        genres: str_list(v, "genres", 32, 64),
+        release_year: i64_field(v, "release_year")
+            .filter(|y| (1950..=2200).contains(y))
+            .map(|y| y as i32)
+            .or(date_year),
+        release_date,
+        series: str_field(v, "series", 200),
+        tags: str_list(v, "tags", 64, 64),
+        store_url: v.get("store_url").and_then(|u| u.as_str()).and_then(web_url),
+        links,
+        extra,
+        age_rating: str_field(v, "age_rating", 40),
+        can_install: v.get("can_install").and_then(|c| c.as_bool()),
         ..Default::default()
     }
+}
+
+/// The links of an add-on game's store: "<label> page" for its `store_url`, then its `links`
+/// (other games: none). Shown first among the game's automatic links.
+pub fn store_links(g: &crate::model::Game) -> Vec<GameLink> {
+    let mut v = vec![];
+    if let Some(url) = &g.meta.store_url {
+        let label = super::source_label(g).unwrap_or("Store");
+        v.push(GameLink { name: format!("{label} page"), url: url.clone() });
+    }
+    for l in &g.meta.links {
+        if !v.iter().any(|o| o.url == l.url) {
+            v.push(l.clone());
+        }
+    }
+    v
 }
 
 /// `cover` / `hero` / `logo` / `icon` / `banner` of a reply. Paths may be absolute, `file://` or

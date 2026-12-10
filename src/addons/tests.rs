@@ -1025,6 +1025,117 @@ fn example_full_addon_works() {
 }
 
 #[test]
+fn contract_2_reply_fields() {
+    let v = serde_json::json!({
+        "tags": ["Cute", " cute ", "", "Puzzle", "x\u{7}y", "A".repeat(80)],
+        "release_date": "2024-03-05",
+        "series": "Demo Saga",
+        "store_url": "https://shop.example/game/1",
+        "links": [
+            {"label": "Forum", "url": "https://forum.example/1"},
+            {"label": "Bad", "url": "javascript:alert(1)"},
+            {"label": "", "url": "https://x.example"},
+            {"label": "Spaces", "url": "https://x.example/a b"}
+        ],
+        "extra": {"rj_code": "RJ01234", "Bad-Key": "x", "circle": "  Team  ", "empty": "", "n": 5},
+        "age_rating": "PEGI 18",
+        "can_install": false,
+        "description_rich": {"format": "markdown", "text": "ignored"}
+    });
+    let m = metadata::meta_from(&v);
+    assert_eq!(
+        m.tags,
+        ["Cute".to_string(), "Puzzle".into(), format!("{}…", "A".repeat(64))],
+        "trimmed, no doubles or control characters, clipped"
+    );
+    assert_eq!(m.release_date.as_deref(), Some("2024-03-05"));
+    assert_eq!(m.release_year, Some(2024), "the year follows the date");
+    assert_eq!(m.series.as_deref(), Some("Demo Saga"));
+    assert_eq!(m.store_url.as_deref(), Some("https://shop.example/game/1"));
+    let links: Vec<(&str, &str)> = m.links.iter().map(|l| (l.name.as_str(), l.url.as_str())).collect();
+    assert_eq!(links, [("Forum", "https://forum.example/1")]);
+    let extra: Vec<(&str, &str)> = m.extra.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(extra, [("circle", "Team"), ("rj_code", "RJ01234")]);
+    assert_eq!(m.age_rating.as_deref(), Some("PEGI 18"));
+    assert_eq!(m.can_install, Some(false));
+
+    // A month gives the year only; an explicit release_year wins; nonsense gives nothing.
+    for (date, year, want_date, want_year) in [
+        ("2023-11", None, None, Some(2023)),
+        ("2023-11-30", Some(2020), Some("2023-11-30"), Some(2020)),
+        ("2023-13-01", None, None, None),
+        ("23-11-01", None, None, None),
+        ("1900-01-01", None, None, None),
+        ("2023-11-1", None, None, None),
+        ("soon", None, None, None),
+    ] {
+        let mut v = serde_json::json!({ "release_date": date });
+        if let Some(y) = year {
+            v["release_year"] = y.into();
+        }
+        let m = metadata::meta_from(&v);
+        assert_eq!((m.release_date.as_deref(), m.release_year), (want_date, want_year), "{date}");
+    }
+    // Caps: 64 tags, 8 links, 32 extra values.
+    let many = serde_json::json!({
+        "tags": (0..100).map(|i| format!("t{i}")).collect::<Vec<_>>(),
+        "links": (0..20).map(|i| serde_json::json!({"label": format!("L{i}"), "url": format!("https://l.example/{i}")})).collect::<Vec<_>>(),
+        "extra": (0..50).map(|i| (format!("k{i:02}"), serde_json::Value::from("v"))).collect::<serde_json::Map<_, _>>(),
+    });
+    let m = metadata::meta_from(&many);
+    assert_eq!((m.tags.len(), m.links.len(), m.extra.len()), (64, 8, 32));
+    // A contract 1 reply: nothing new is set.
+    let m = metadata::meta_from(&serde_json::json!({"description": "x"}));
+    assert!(m.tags.is_empty() && m.store_url.is_none() && m.links.is_empty() && m.extra.is_empty());
+    assert!(m.age_rating.is_none() && m.can_install.is_none() && m.release_date.is_none());
+}
+
+#[test]
+fn store_links_come_first_among_a_games_links() {
+    let mut g = addon_game("link-shop:1", Some("Link Shop"));
+    assert!(g.links().is_empty());
+    g.meta.store_url = Some("https://shop.example/1".into());
+    g.meta.links = vec![
+        crate::model::GameLink { name: "Forum".into(), url: "https://forum.example".into() },
+        crate::model::GameLink { name: "Again".into(), url: "https://shop.example/1".into() },
+    ];
+    g.edits.links = vec![crate::model::GameLink { name: "Mine".into(), url: "https://mine.example".into() }];
+    let names: Vec<String> = g.links().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ["Link Shop page", "Forum", "Mine"], "the store's page, its links (no doubles), the user's");
+    g.edits.hide_auto_links = true;
+    let names: Vec<String> = g.links().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ["Mine"], "hidden with the other automatic links");
+}
+
+#[test]
+fn new_fields_fill_gaps_like_the_others() {
+    use crate::model::Metadata;
+    let scanned = metadata::meta_from(&serde_json::json!({
+        "tags": ["A"], "store_url": "https://s.example", "age_rating": "18+",
+        "extra": {"k": "v"}, "links": [{"label": "L", "url": "https://l.example"}], "can_install": false
+    }));
+    let fetched = metadata::meta_from(&serde_json::json!({
+        "tags": ["B"], "store_url": "https://other.example", "age_rating": "12", "extra": {"k": "w", "z": "1"},
+        "links": [{"label": "M", "url": "https://m.example"}], "can_install": true
+    }));
+    let mut m = scanned.clone();
+    m.fill_from(&fetched);
+    assert_eq!(m, scanned, "what the game has is kept");
+    let mut empty = Metadata::default();
+    empty.fill_from(&fetched);
+    assert_eq!(empty, fetched, "every new field fills a gap");
+    let mut only_missing = fetched.clone();
+    only_missing.keep_only_missing(&scanned);
+    assert!(only_missing.tags.is_empty() && only_missing.store_url.is_none() && only_missing.age_rating.is_none());
+    assert!(only_missing.links.is_empty() && only_missing.extra.is_empty());
+    // Stored as JSON: an older Lodestar reads around them, a row without them reads as empty.
+    let json = serde_json::to_string(&scanned).unwrap();
+    let back: Metadata = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, scanned);
+    assert!(!serde_json::to_string(&Metadata::default()).unwrap().contains("tags"));
+}
+
+#[test]
 fn best_match_prefers_name_and_year() {
     let r = serde_json::json!([
         {"id": "a", "name": "Doom", "year": 1993},
