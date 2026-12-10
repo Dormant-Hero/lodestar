@@ -1,0 +1,26 @@
+# Example Lodestar add-on written for add-on contract 2: its games appear as their own library,
+# "Demo Store", with this icon. Copy this folder, change the id, and edit main.sh.
+contract = 2
+id = "example-full"
+name = "Example Full"
+author = "Lodestar"
+version = "1.0.0"
+description = "Lists two demo games under its own name and icon. Shows the contract 2 manifest."
+homepage = "https://github.com/Dormant-Hero/Lodestar"
+licence = "MIT"
+exec = "main.sh"
+timeout_secs = 10
+capabilities = ["library"]
+permissions = []
+icon = "icon.svg"
+
+[library]
+label = "Demo Store"
+fill_missing_by_name = true
+
+[[settings]]
+key = "prefix"
+label = "Name prefix"
+kind = "text"
+default = "Demo"
+help = "Put in front of the demo game names."

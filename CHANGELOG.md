@@ -15,6 +15,27 @@
 - Steam games get their play modes as Features (Single player, Co-operative, Split screen …) and, when IGDB
   gives no themes, the community's top tags as Themes. Your own Tags are never changed.
 
+### Add-ons
+- **Add-ons that bring games now appear as their own library, with their own name and icon.** An add-on can say
+  what its games are called as a source ("DLsite" instead of "Add-on") and ship an icon. Its games show that
+  name and icon on the game page, in the list, under the covers in the grid, in Group by Source, in the Sources
+  filter (one entry per add-on) and in controller mode. Settings → Libraries lists each such add-on as its own
+  row, with how many of its games you have and its own switch.
+- **An add-on now says what it does** (lists games, describes games, installs games), and Lodestar shows only
+  the buttons that match: Install and Uninstall appear for an add-on's games only when the add-on says it can
+  install. Add-ons you already have keep working exactly as before, Install buttons included.
+- An add-on written for a newer Lodestar than yours is shown with "Needs a newer Lodestar" on its card and is
+  never run.
+- **Switching on an add-on now always explains what it can do**, also when it asks for nothing special: an add-on
+  runs as you and can do anything you can, and Lodestar can't limit that. Common needs are put in plain words
+  ("Connects to the internet", "Reads Steam's files"). When an update changes what an add-on asks for or does,
+  it is switched off and asked about again, with what changed.
+- The add-on's card shows where and when it was installed from, a link to its home page, its licence and a
+  **View log** button with what the add-on reported lately, which you can copy when asking its author for help.
+- Add-ons containing files that could run with other users' rights are refused at install.
+- A third example add-on, `example-full`, shows the new manifest. The add-on guide (Add-ons → How to write an
+  add-on) describes the new fields.
+
 ### Fixes
 - The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
   installed (based on a patch by MagicOtto, made with Claude).

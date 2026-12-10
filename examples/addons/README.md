@@ -5,32 +5,65 @@ add-on code into itself: it runs the program once per request, sends a JSON requ
 reads one JSON reply from stdout. A broken or slow add-on can't crash or hang Lodestar. It is
 killed when its time runs out.
 
-The two add-ons here are complete examples in plain POSIX `sh` with no dependencies:
+The add-ons here are complete examples in plain POSIX `sh` with no dependencies:
 
-- `example-library/`: a **library** add-on. It lists two demo games that only wait two seconds.
-- `example-metadata/`: a **metadata** add-on. It answers `search` and `fetch` with fixed details.
+- `example-library/`: a **library** add-on written for contract 1. It lists two demo games that
+  only wait two seconds.
+- `example-metadata/`: a **metadata** add-on written for contract 1. It answers `search` and
+  `fetch` with fixed details.
+- `example-full/`: a library add-on written for **contract 2**. Its games appear as their own
+  library, "Demo Store", with its own icon.
 
 ## Installing
 
 In Lodestar, open Add-ons, choose **Install from folder…** (or a `.zip` of the folder), then
-enable the add-on. Lodestar copies the folder into `~/.local/share/lodestar/addons/<id>/`. It
-checks the manifest and never runs anything while installing. Library add-ons are asked for their
-games on the next library scan.
+switch the add-on on. Lodestar copies the folder into `~/.local/share/lodestar/addons/<id>/`,
+writes an `install.toml` next to the manifest saying where and when it was installed, and never
+runs anything while installing. Library add-ons are asked for their games on the next library
+scan.
 
 Installing a `.zip` needs the `unzip` program. Without it, unpack the zip and choose the folder.
+Files with the setuid or setgid bit are refused.
+
+## Contracts
+
+The **contract** is the version of the rules between Lodestar and the add-on. A manifest says
+which contract it was written against; Lodestar compares and runs the add-on by that contract's
+rules, or says why it can't.
+
+- `contract = 1`, or no `contract` line at all: the shape described before Lodestar 0.19.
+  **Contract 1 add-ons keep working unchanged.** Nothing in this guide takes anything away from
+  them.
+- `contract = 2`: everything below. New fields are optional, so a contract 2 add-on is a contract
+  1 add-on with a few more lines.
+- A higher number than this Lodestar speaks: the add-on is installed and shown on its card with
+  "Needs a newer Lodestar", but it can't be switched on and is never run.
+
+Lodestar tells the add-on which contract it is being run under in `LODESTAR_CONTRACT`. A Lodestar
+older than 0.19 doesn't set it and treats every add-on as contract 1, so treat a missing
+`LODESTAR_CONTRACT` as `1` and still answer sensibly: your games then show under the plain
+"Add-on" label with Install and Uninstall buttons, and the contract 2 manifest fields are ignored.
 
 ## `addon.toml`
 
 ```toml
-id = "my-addon"            # a-z 0-9 - _ . (max 64). Also the folder name once installed.
-name = "My Add-on"
+contract = 2               # the contract this add-on is written for; 1 when left out
+id = "you.my-addon"        # a-z 0-9 - _ . (max 64). Also the folder name once installed.
+name = "My Add-on"         # the add-on's own name (its card in Add-ons)
 author = "You"
 version = "1.0.0"
 description = "One sentence for the add-ons list."
-kind = "library"           # library | metadata | generic
+homepage = "https://…"     # optional: a link on the card
+licence = "MIT"            # optional, text only
 exec = "main.sh"           # relative to the add-on folder; must be executable (chmod +x)
 timeout_secs = 30          # per request; 30 if left out, at most 600
-permissions = ["network"]  # what it needs, shown before the add-on is enabled
+capabilities = ["library"] # what it does: library, metadata, install (see below)
+permissions = ["network"]  # what it needs, shown before the add-on is switched on
+icon = "icon.svg"          # optional: a PNG or SVG inside the folder, at most 512 KB
+
+[library]                  # optional, read with the library capability
+label = "My Store"         # the source label of its games; the add-on's name when left out
+fill_missing_by_name = true  # may Lodestar look its games up by title elsewhere? (default true)
 
 [[settings]]               # rendered by Lodestar on the add-on's settings page
 key = "api_key"
@@ -40,10 +73,44 @@ default = ""
 help = "Where to find it."
 ```
 
-`exec` must stay inside the add-on folder, symlinks included. An installed add-on whose folder name
-doesn't match its id is shown with an error and never run. Installing an add-on with an id that is
-already installed only works as an update, which needs the same `name` and `author`. Otherwise,
-remove the old add-on first.
+Capabilities:
+
+- `library`: answers `list`; its games appear in the library under the add-on's label and icon.
+- `metadata`: answers `search` and `fetch`.
+- `install`: its games get Install and Uninstall buttons; answers `install` and `uninstall`.
+
+One add-on may have several. Words Lodestar doesn't know are kept, ignored and shown greyed on
+the card as "needs a newer Lodestar". A contract 2 manifest without `capabilities` is an error.
+
+Contract 1 manifests use `kind = "library" | "metadata" | "generic"` instead, which still works:
+`library` means `["library"]` with Install and Uninstall buttons always offered (contract 1 could
+not say whether they work), `metadata` means `["metadata"]`, `generic` means nothing is asked.
+When both `kind` and `capabilities` are present, `capabilities` wins.
+
+`exec` and `icon` must stay inside the add-on folder, symlinks included. The icon is checked by
+content, not by its name; an icon that fails its checks doesn't break the add-on, its card says
+why it isn't shown. An installed add-on whose folder name doesn't match its id is shown with an
+error and never run. Installing an add-on with an id that is already installed only works as an
+update, which needs the same `name` and `author`. Otherwise, remove the old add-on first.
+
+## What the user sees
+
+Games from a library add-on show the add-on's label and icon wherever Lodestar names a game's
+source: on the game's page, in the list's Source column, under the cover in the grid, in Group by
+Source, in the Sources filter (one entry per add-on) and in controller mode. The label is kept
+with each game, so games keep it if the add-on is removed. Settings → Libraries lists every
+library add-on as its own row with its games' count and its own switch.
+
+Before an add-on is switched on for the first time, Lodestar shows what it asks for and says
+plainly that the add-on runs as the user and can do anything the user can; Lodestar can't limit
+that. Permissions are words you choose. These get Lodestar's own wording: `network` ("Connects
+to the internet"), `home` ("Reads files in your home folder"), `lutris` ("Reads Lutris's game
+list"), `steam` ("Reads Steam's files"), `keyring` ("Stores its own passwords in your keyring").
+Other words are shown as written. When an update changes the permissions or capabilities, the
+add-on is switched off and asked about again, with the difference.
+
+The last 64 KB of what the add-on writes to stderr is kept and shown with **View log** on its
+card, so users can paste it when asking you for help.
 
 ## Requests
 
@@ -58,6 +125,10 @@ environment variables:
 | `LODESTAR_ADDON_SETTINGS` | the settings as a JSON object of strings (`"true"` / `"false"` for toggles), with your defaults filled in |
 | `LODESTAR_ADDON_COMMAND` | the command (same as `$1`) |
 | `LODESTAR_VERSION` | Lodestar's version |
+| `LODESTAR_CONTRACT` | the contract the add-on is run under (`1` or `2`); not set by Lodestar before 0.19 |
+
+The add-on gets the user's environment apart from these; Lodestar's own `LODESTAR_*` variables
+for test runs are kept out of it.
 
 Reply with one JSON object on stdout. Write log messages to stderr. Any reply can be
 `{"error": "message"}`, which Lodestar shows on the add-on's page. A non-zero exit status also
@@ -81,7 +152,8 @@ counts as a failure. Replies are limited to 8 MB.
 ```
 
 - Only `id` and `name` are required. Keep `id` the same across scans, because Lodestar keys the
-  game's playtime, tags and edits on it.
+  game's playtime, tags and edits on it. The game's identity is `<addon id>:<id>`; the label and
+  icon can change at any time without touching the games.
 - `launch` can be `{"program", "args", "cwd", "env"}` or `{"url": "scheme://…"}`. A program
   with a `/` that isn't absolute (`./run.sh`) is resolved against the add-on folder. A bare
   name is looked up in `PATH`.
@@ -95,12 +167,17 @@ counts as a failure. Replies are limited to 8 MB.
   Otherwise Lodestar's own art lookup fills in missing art by name.
 - If one library add-on fails, the other add-ons' games still update. If every enabled library
   add-on fails, the add-on games keep their previous state.
+- Coming in the next release (contract 2 fields Lodestar will read from `list` entries; a
+  Lodestar that doesn't know them ignores them): `tags`, `release_date` (`"YYYY-MM-DD"` or
+  `"YYYY-MM"`), `series`, `store_url`, `links`, `extra`, `age_rating` and a per-game
+  `can_install`. Don't invent other names for these.
 
 The other library commands:
 
 - `launch` `{"id"}` returns `{"launch": {...}}` or `{"handled": true}` when you started it yourself.
 - `install` / `uninstall` `{"id"}` return `{"ok": true}` or `{"error": "…"}`. Hand over to the
-  store's own client; never delete game files without asking the user.
+  store's own client; never delete game files without asking the user. Under contract 2 these
+  are only asked, and the buttons only shown, with the `install` capability.
 
 ### Metadata add-ons
 
@@ -113,10 +190,15 @@ Lodestar takes the result whose name matches the game's (ignoring case and punct
 decides between several). Without such a result the game is left alone. Lodestar asks metadata
 add-ons for games the built-in sources (Steam store, SteamGridDB) left without a description or art.
 
+Coming in the next release: an add-on with both `library` and `metadata` is asked `fetch` with
+`{"id": <its own game id>, "own": true}` first for its own games, before any built-in source, and
+`fill_missing_by_name = false` keeps the built-in sources from looking its games up by title.
+
 ## Testing by hand
 
 ```sh
 cd example-library
 printf '{}' | LODESTAR_ADDON_SETTINGS='{"prefix":"Demo"}' ./main.sh list
 printf '{"name":"Celeste"}' | ../example-metadata/main.sh search
+printf '{}' | LODESTAR_CONTRACT=2 ../example-full/main.sh list
 ```

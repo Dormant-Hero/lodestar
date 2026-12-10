@@ -993,6 +993,38 @@ fn example_addons_work() {
 }
 
 #[test]
+fn example_full_addon_works() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = manager(tmp.path());
+    assert_eq!(m.install_from(&examples().join("example-full")).unwrap(), "example-full");
+    let info = m.get("example-full").unwrap();
+    assert!(info.is_usable(), "{:?}", info.error);
+    let man = &info.manifest;
+    assert_eq!(man.contract, 2);
+    assert_eq!(man.capabilities, ["library"]);
+    assert_eq!(man.label(), "Demo Store");
+    assert!(!man.offers_install(), "no `install` capability: no Install / Uninstall buttons");
+    assert!(man.homepage_url().is_some());
+    assert!(info.icon_path.as_ref().is_some_and(|p| p.ends_with("icon.svg")), "{:?}", info.icon_note);
+    assert_eq!(info.install.as_ref().map(|r| r.kind.as_str()), Some("folder"));
+    let cfg = enabled(&["example-full"]);
+    let games = crate::scan::addons::scan(&scan_ctx(tmp.path(), cfg.clone())).unwrap();
+    assert_eq!(games.len(), 2);
+    assert_eq!(games[0].name, "Demo Store Game");
+    assert!(games.iter().all(|g| g.source_label.as_deref() == Some("Demo Store")));
+    assert_eq!(games[0].meta.developer.as_deref(), Some("Demo Studio"));
+    let Some(LaunchSpec::Command { args, .. }) = &games[1].launch else { panic!() };
+    assert_eq!(args, &["launch", "store-two"]);
+    assert!(run::kept_log("example-full").unwrap().contains("contract 2"), "the add-on saw LODESTAR_CONTRACT");
+    // A library row made from it names and groups by the add-on, with its icon.
+    let g = addon_game("example-full:store-one", Some("Demo Store"));
+    assert_eq!(g.source_name(), "Demo Store");
+    assert_eq!(g.source_group_key(), "addon:example-full");
+    assert_eq!(source_icon_path(&g), info.icon_path);
+    assert!(metadata::lookup(&m, &cfg, "Celeste", None).is_none(), "not a metadata add-on");
+}
+
+#[test]
 fn best_match_prefers_name_and_year() {
     let r = serde_json::json!([
         {"id": "a", "name": "Doom", "year": 1993},
