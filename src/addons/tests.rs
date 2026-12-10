@@ -687,12 +687,13 @@ fn lodestar_test_variables_are_kept_from_addons() {
     assert!(!run::is_internal_var(std::ffi::OsStr::new("HOME")));
     // End to end: the add-on sees its own variables and not a test hook put in Lodestar's environment.
     let tmp = tempfile::tempdir().unwrap();
-    let script = "printf '{\"home\":\"%s\",\"id\":\"%s\"}' \"${LODESTAR_HOME:-unset}\" \"$LODESTAR_ADDON_ID\"";
+    let script =
+        "printf '{\"home\":\"%s\",\"id\":\"%s\"}' \"${LODESTAR_TEST_ADDON_PROBE:-unset}\" \"$LODESTAR_ADDON_ID\"";
     let m = installed(tmp.path(), "envs", "library", 5, script);
-    // SAFETY: tests only; nothing in the suite reads LODESTAR_HOME from the environment.
-    unsafe { std::env::set_var("LODESTAR_HOME", "/tmp/not-for-addons") };
+    // SAFETY: tests only; a variable of Lodestar's naming that nothing reads.
+    unsafe { std::env::set_var("LODESTAR_TEST_ADDON_PROBE", "not-for-addons") };
     let r = m.call("envs", "list", serde_json::json!({}), &enabled(&["envs"])).unwrap();
-    unsafe { std::env::remove_var("LODESTAR_HOME") };
+    unsafe { std::env::remove_var("LODESTAR_TEST_ADDON_PROBE") };
     assert_eq!(r["home"], "unset");
     assert_eq!(r["id"], "envs");
 }
