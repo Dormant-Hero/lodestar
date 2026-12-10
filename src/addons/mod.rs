@@ -371,7 +371,14 @@ impl AddonManager {
             info.dir.clone(),
             CallStatus { command: command.to_string(), error: status_error, at: Instant::now(), took: t0.elapsed() },
         );
-        let res = res.map_err(|e| anyhow::anyhow!("{}: {command}: {e:#}", info.manifest.name));
+        let res = res.map_err(|e| {
+            let msg = format!("{}: {command}: {e:#}", info.manifest.name);
+            // (Still telling whether the add-on could be reached at all.)
+            match e.downcast_ref::<run::Unreachable>() {
+                Some(_) => anyhow::Error::new(run::Unreachable(msg)),
+                None => anyhow::anyhow!("{msg}"),
+            }
+        });
         if let Err(e) = &res {
             log::warn!("addon {e:#}");
         }

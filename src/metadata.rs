@@ -439,7 +439,7 @@ impl AddonSources {
 
     /// The game's own add-on, when it describes its own games: (add-on id, game id, may the
     /// other sources look the game up by title).
-    fn own(&self, job: &Job) -> Option<(String, String, bool)> {
+    fn own(&self, job: &Job) -> Option<crate::addons::metadata::OwnSource> {
         crate::addons::metadata::own_source(&self.mgr, &self.cfg, job.source.0, &job.source.1)
     }
 }
@@ -790,25 +790,28 @@ fn ask_all(
 ) -> Option<R<FetchResult>> {
     let own = sources.and_then(|a| Some((a, a.own(job)?)));
     let user_choice = job.source_pref.is_some() || job.lookup.as_ref().is_some_and(|l| l.pick.is_some());
-    let by_title = user_choice || own.as_ref().is_none_or(|(_, (_, _, by_name))| *by_name);
+    let by_title = user_choice || own.as_ref().is_none_or(|(_, o)| o.by_name);
     if !by_title && job.only.is_some() {
         // A background lookup by title for a game its add-on keeps to itself: done, with nothing.
         return Some(Ok(FetchResult::empty(job)));
     }
     let foreground = addon_eligible(job) && !background;
-    let ask_own = own.as_ref().filter(|_| foreground);
+    let ask_own = own.as_ref().filter(|(_, o)| foreground && o.answers);
     let addons = sources.filter(|a| foreground && by_title && a.any());
     let builtin = by_title && eligible(job, cfg);
     if !builtin && addons.is_none() && ask_own.is_none() {
-        return None;
+        // Nothing may be asked about a game its add-on keeps to itself: done, with nothing.
+        return (!by_title).then(|| Ok(FetchResult::empty(job)));
     }
+    use crate::addons::metadata::OwnError;
     let own_answer = match ask_own {
-        Some((a, (addon, game, _))) => match w.ask_own_addon(job, a, addon, game) {
-            Some(r) => Some(r),
-            // It failed: nothing is recorded, so the game is asked again later. A lookup the
-            // user waits for goes on with the other sources.
-            None if job.lookup.is_none() => return None,
-            None => None,
+        Some((a, o)) => match w.ask_own_addon(job, a, &o.addon, &o.game) {
+            Ok(r) => Some(r),
+            // It couldn't be reached: nothing is recorded, so the game is asked again another
+            // time. A lookup the user waits for goes on with the other sources.
+            Err(OwnError::Unreachable) if job.lookup.is_none() => return None,
+            // It answered with an error: the other sources carry on.
+            Err(_) => None,
         },
         None => None,
     };
@@ -819,7 +822,7 @@ fn ask_all(
         // The others couldn't be reached: the whole job is tried again later.
         (r, _) => r,
     };
-    let own_id = own.as_ref().map(|(_, (addon, _, _))| addon.as_str());
+    let own_id = ask_own.map(|(_, o)| o.addon.as_str());
     Some(match (r, addons) {
         (Ok(mut r), Some(a)) => {
             w.ask_addons(job, a, &mut r, own_id);

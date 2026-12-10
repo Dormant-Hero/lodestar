@@ -196,18 +196,42 @@ pub struct AddonMetadata {
     pub art: ArtRefs,
 }
 
+/// Why a game's own add-on gave no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnError {
+    /// It didn't start or ran out of time: the game is asked again another time (and the add-on
+    /// isn't asked again by id this session, so it can't hold every lookup up).
+    Unreachable,
+    /// It answered with an error (or failed): the other sources carry on.
+    Failed,
+}
+
+/// Add-ons that couldn't be reached when asked about their own games, this session.
+static UNREACHABLE: parking_lot::Mutex<std::collections::BTreeSet<String>> =
+    parking_lot::Mutex::new(std::collections::BTreeSet::new());
+
 /// A game's own add-on asked for it by its own id: `fetch {"id": <game id>, "name", "own": true}`
-/// (contract 2). Ok(None) when it knows nothing; Err when it failed (logged and kept as its last
-/// error). Blocks (up to the add-on's timeout): worker thread only.
+/// (contract 2). Ok(None) when it knows nothing. Failures are logged and kept as its last error.
+/// Blocks (up to the add-on's timeout): worker thread only.
 pub fn fetch_own(
     mgr: &AddonManager,
     cfg: &AddonsConfig,
     addon: &str,
     game_id: &str,
     name: &str,
-) -> anyhow::Result<Option<AddonMetadata>> {
-    let info = mgr.get(addon).ok_or_else(|| anyhow::anyhow!("add-on \"{addon}\" isn't installed"))?;
-    let found = mgr.call(addon, "fetch", serde_json::json!({ "id": game_id, "name": name, "own": true }), cfg)?;
+) -> Result<Option<AddonMetadata>, OwnError> {
+    if UNREACHABLE.lock().contains(addon) {
+        return Err(OwnError::Unreachable);
+    }
+    let info = mgr.get(addon).ok_or(OwnError::Failed)?;
+    let found = match mgr.call(addon, "fetch", serde_json::json!({ "id": game_id, "name": name, "own": true }), cfg) {
+        Ok(v) => v,
+        Err(e) if e.downcast_ref::<super::run::Unreachable>().is_some() => {
+            UNREACHABLE.lock().insert(addon.to_string());
+            return Err(OwnError::Unreachable);
+        }
+        Err(_) => return Err(OwnError::Failed),
+    };
     let meta = meta_from(&found);
     let art = art_from(&found, &info.dir);
     Ok((meta != Metadata::default() || art != ArtRefs::default()).then(|| AddonMetadata {
@@ -217,21 +241,36 @@ pub fn fetch_own(
     }))
 }
 
-/// The add-on a game belongs to, when it is switched on, valid and describes its own games
-/// (`metadata` capability): (add-on id, game id, may other sources look the game up by title).
+/// The add-on an add-on game belongs to, as far as its metadata goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnSource {
+    pub addon: String,
+    pub game: String,
+    /// May other sources look the game up by its title (`fill_missing_by_name`)? The add-on's
+    /// wish holds whether or not it describes its games itself or is switched on.
+    pub by_name: bool,
+    /// It describes its own games (`metadata`) and is switched on and valid: it is asked first.
+    pub answers: bool,
+}
+
+/// The installed add-on a game belongs to (None: not an add-on game, or its add-on is gone).
 pub fn own_source(
     mgr: &AddonManager,
     cfg: &AddonsConfig,
     source: crate::model::Source,
     source_id: &str,
-) -> Option<(String, String, bool)> {
+) -> Option<OwnSource> {
     if source != crate::model::Source::Addon {
         return None;
     }
     let (addon, game) = super::split_source_id(source_id)?;
     let info = mgr.get(addon)?;
-    let ok = info.is_usable() && super::is_enabled(addon, cfg) && info.manifest.has(super::manifest::CAP_METADATA);
-    ok.then(|| (addon.to_string(), game.to_string(), info.manifest.library.fill_missing_by_name))
+    Some(OwnSource {
+        addon: addon.to_string(),
+        game: game.to_string(),
+        by_name: info.manifest.library.fill_missing_by_name,
+        answers: info.is_usable() && super::is_enabled(addon, cfg) && info.manifest.has(super::manifest::CAP_METADATA),
+    })
 }
 
 /// Ask the enabled metadata add-ons (in name order) about `name`: `search`, pick the best result,

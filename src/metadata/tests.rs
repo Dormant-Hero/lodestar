@@ -1656,7 +1656,8 @@ fn own_addon_is_asked_first_by_id() {
     let r = ask_all(&mut w, &backfill, &cfg, Some(&a), true).unwrap().unwrap();
     assert_eq!((r.meta, r.only), (Metadata::default(), Some(OnlySource::Wikipedia)));
     let extra_only = Job { want: Wanted { extra: true, ..Default::default() }, ..job.clone() };
-    assert!(ask_all(&mut w, &extra_only, &cfg, Some(&a), false).is_none());
+    let r = ask_all(&mut w, &extra_only, &cfg, Some(&a), false).unwrap().unwrap();
+    assert_eq!(r.meta, Metadata::default(), "done, with nothing");
     assert_eq!(asked("own-shop") + &asked("name-meta"), "", "nobody asked");
     // A store the user picked for the game is asked even so (and name-searched add-ons too);
     // the add-on's answer fills what the picked store left.
@@ -1666,21 +1667,55 @@ fn own_addon_is_asked_first_by_id() {
     assert_eq!(r.meta.tags, ["Own"]);
     assert!(asked("name-meta").contains("search"));
 
-    // Its add-on fails: nothing is recorded (asked again later); a lookup the user waits for
-    // goes on with the other sources.
+    // Its add-on answers with an error: the other sources carry on.
     clear();
     write_exe(
         &addons_dir.join("own-shop/run.sh"),
-        "#!/bin/sh\ncat >/dev/null\necho \"fetch\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\nexit 3\n",
+        "#!/bin/sh\ncat >/dev/null\necho \"fetch\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\necho '{\"error\":\"not found\"}'\n",
     );
     std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(true)).unwrap();
     let a = sources(&["own-shop", "name-meta"]);
-    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    let r = ask_all(&mut w, &job, &cfg, Some(&a), false).unwrap().unwrap();
     assert!(asked("own-shop").contains("fetch"));
+    assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
+
+    // It can't be reached (out of time): nothing is recorded, so the game is asked again another
+    // time; it isn't asked by id again this session. A lookup the user waits for goes on.
+    clear();
+    write_exe(
+        &addons_dir.join("own-shop/run.sh"),
+        "#!/bin/sh\ncat >/dev/null\necho \"fetch\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\nsleep 5\n",
+    );
+    std::fs::write(
+        addons_dir.join("own-shop/addon.toml"),
+        own_toml(true).replace("timeout_secs = 5", "timeout_secs = 1"),
+    )
+    .unwrap();
+    let a = sources(&["own-shop", "name-meta"]);
+    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop").lines().count(), 1, "asked once this session");
     let lookup = Job { lookup: Some(LookupReq { token: 9, ..Default::default() }), ..job.clone() };
     let r = ask_all(&mut w, &lookup, &cfg, Some(&a), false).unwrap().unwrap();
     assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
     assert_eq!(r.lookup, Some(9));
+
+    // A library-only add-on that keeps its titles to itself: nothing looks them up, whether or
+    // not it is switched on.
+    clear();
+    std::fs::write(
+        addons_dir.join("own-shop/addon.toml"),
+        own_toml(false).replace("\"library\", \"metadata\"", "\"library\""),
+    )
+    .unwrap();
+    for enabled in [&["own-shop", "name-meta"][..], &["name-meta"][..]] {
+        let a = sources(enabled);
+        let r = ask_all(&mut w, &job, &cfg, Some(&a), false).unwrap().unwrap();
+        assert_eq!(r.meta, Metadata::default(), "done, with nothing");
+        assert!(ask_all(&mut w, &backfill, &cfg, Some(&a), true).unwrap().is_ok());
+        assert_eq!(asked("own-shop") + &asked("name-meta"), "");
+    }
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(true)).unwrap();
 
     // Its add-on switched off: only the name search, as before contract 2.
     clear();

@@ -30,6 +30,19 @@ pub const ADDON_ENV: [&str; 7] = [
 /// behind may hold the pipe open).
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
+/// A call that got no answer at all: the program didn't start, or ran out of time. Asking again
+/// later may work, unlike an add-on that answered with an error.
+#[derive(Debug)]
+pub struct Unreachable(pub String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
 pub struct Invocation<'a> {
     pub id: &'a str,
     pub exec: &'a Path,
@@ -82,7 +95,7 @@ pub fn invoke(inv: Invocation<'_>) -> anyhow::Result<serde_json::Value> {
         });
     }
     let mut child =
-        spawn_retrying(&mut cmd).map_err(|e| anyhow::anyhow!("could not start {}: {e}", inv.exec.display()))?;
+        spawn_retrying(&mut cmd).map_err(|e| Unreachable(format!("could not start {}: {e}", inv.exec.display())))?;
     let pid = child.id() as libc::pid_t;
     let _running = Running::new(pid);
     let started = Instant::now();
@@ -143,7 +156,7 @@ pub fn invoke(inv: Invocation<'_>) -> anyhow::Result<serde_json::Value> {
             if over {
                 break Err(anyhow::anyhow!("reply is larger than {} MB", MAX_STDOUT >> 20));
             }
-            break Err(anyhow::anyhow!("timed out after {} s", inv.timeout.as_secs_f32()));
+            break Err(Unreachable(format!("timed out after {} s", inv.timeout.as_secs_f32())).into());
         }
         std::thread::sleep(nap.min(deadline.saturating_duration_since(Instant::now())));
         nap = (nap * 2).min(Duration::from_millis(20));

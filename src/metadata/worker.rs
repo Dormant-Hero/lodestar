@@ -464,21 +464,20 @@ impl<H: Http> Worker<H> {
     /// The game's own add-on asked for it by its own id (`fetch` with `own: true`): its answer,
     /// art downloaded, as a result of its own (the caller puts it over the other sources').
     /// A failing add-on answers nothing (logged and kept as its last error).
-    /// None when the add-on failed.
+    /// Err: it gave no answer (see `OwnError`).
     pub(super) fn ask_own_addon(
         &mut self,
         job: &Job,
         a: &AddonSources,
         addon: &str,
         game: &str,
-    ) -> Option<FetchResult> {
+    ) -> Result<FetchResult, crate::addons::metadata::OwnError> {
         let mut res = FetchResult::empty(job);
-        let found = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name).ok()?;
-        if let Some(found) = found {
+        if let Some(found) = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name)? {
             log::info!("metadata: {} ({}) from its add-on {addon}", job.name, job.id);
             self.take_addon_answer(job, &found, &mut res);
         }
-        Some(res)
+        Ok(res)
     }
 
     /// Fill what the built-in sources left missing from the enabled metadata add-ons. Their
