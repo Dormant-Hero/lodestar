@@ -141,3 +141,6 @@ over the control; whatever comes before it, under.
 Text in a box is measured with its font, size, letter spacing, line spacing, case and alignment, as it is drawn,
 so a text sized to its content is drawn on the lines it was measured on, without a "…" it wasn't measured with.
 Its padding works as it does everywhere: the left padding on both sides, the top padding above and below.
+
+A `chips` text is measured as the row of pills it draws, with the padding inside each pill, and takes no space
+when every part comes out empty.

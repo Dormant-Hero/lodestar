@@ -175,3 +175,10 @@ repeat = "{game.name} fixture-box-repeat"
 type = "text"
 name = "copied"
 text = "{game.year} fixture-box-copied"
+
+# A chips text is measured as its pills.
+[[desktop.views.page.elements.children]]
+type = "text"
+name = "pills"
+chips = true
+text = "{game.year} | fixture-box-chips"

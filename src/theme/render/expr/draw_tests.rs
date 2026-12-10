@@ -184,6 +184,7 @@ fn the_walk_lists_every_text_the_renderer_reads() {
         ("{game.name} fixture-box-order", T),
         ("{game.name} fixture-box-repeat", T),
         ("{game.year} fixture-box-copied", T),
+        ("{game.year} | fixture-box-chips", Chips),
         ("{game.name} fixture-textlist-cond", C),
         ("{game.name} fixture-textlist-text", T),
         ("{theme.dir}/fixture-selector.png", T),

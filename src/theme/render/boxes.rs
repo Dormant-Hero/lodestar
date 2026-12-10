@@ -193,6 +193,12 @@ impl Renderer {
                     self.hash_layout_data(f, repeated, children, h);
                 }
                 _ if repeated => {}
+                // What a pill holds and whether it has an icon or a bar change its size.
+                Element::Text { text, .. } if c.chips => {
+                    for (part, icon) in stack::chip_parts(&b, text) {
+                        (part, icon.map(|i| std::mem::discriminant(&i))).hash(h);
+                    }
+                }
                 Element::Text { text, .. } if text.contains('{') => b.resolve(text, false).hash(h),
                 Element::DateTime { value, clock, format, .. } if *clock || value.contains('{') => {
                     datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
@@ -345,6 +351,18 @@ impl Renderer {
             }
         };
         match el {
+            Element::Text { common, text, style, background, .. }
+                if common.chips && !(repeated && text.contains('{')) =>
+            {
+                // Pills side by side, as `draw_chips` paints them, each with the padding inside.
+                let parts = stack::chip_parts(&f.base, text);
+                collapse_when(parts.is_empty(), n);
+                let [left, top, ..] = sides(common.padding.as_ref());
+                let family = f.fonts.family(f.theme, style.font.as_deref());
+                let px = style.font_size.get().max(4.0);
+                let size = chips_size(&f.painter, &parts, family, px, style, background.is_some(), vec2(left, top));
+                n.content = Content::Fixed([size.x, size.y]);
+            }
             Element::Text { common, text, style, overflow, max_lines, .. } => {
                 n.padding = text_padding(common);
                 let spec = text_spec("", style, overflow.wraps(), *max_lines);

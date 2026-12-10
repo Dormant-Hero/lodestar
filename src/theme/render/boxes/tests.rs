@@ -996,6 +996,174 @@ fn box_text_is_measured_as_it_is_drawn() {
     assert_eq!(wrapped.rows.len(), 2);
 }
 
+const PILLS: &str = "Alpha | Beta | Gamma";
+const PILL_FILL: Color32 = Color32::from_rgb(0x20, 0x40, 0x60);
+
+/// A `chips` text in table `table` (`"page.elements.children"`, say): pills on a background,
+/// with padding inside each.
+fn chips_in(table: &str, id: &str, text: &str, keys: &str) -> String {
+    format!(
+        "[[desktop.views.{table}]]\ntype = \"text\"\nid = \"{id}\"\nchips = true\ntext = \"{text}\"\n\
+         background = \"#204060\"\npadding = [6, 3, 6, 3]\nstyle = {{ font_size = 20 }}\n{keys}\n"
+    )
+}
+
+/// The pills a frame painted, left to right.
+fn pills(out: &egui::FullOutput) -> Vec<Rect> {
+    filled(out).into_iter().filter(|(_, c)| *c == PILL_FILL).map(|(r, _)| r).collect()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn a_chips_text_takes_the_room_of_the_pills_it_draws() {
+    let src = format!(
+        "{PAGE}type = \"box\"\ndirection = \"horizontal\"\nhalign = \"left\"\nvalign = \"top\"\n{}{}",
+        chips_in("page.elements.children", "chips", PILLS, ""),
+        child("after", "width = 10\nheight = 10"),
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(800.0, 400.0));
+    let p = pills(&out);
+    assert_eq!(p.len(), 3, "every pill is drawn");
+    let row = Rect::from_min_max(p[0].min, p[2].max);
+    let chips = rect_of("chips");
+    assert!(near(chips.left(), row.left()) && near(chips.width(), row.width()), "{chips:?} {row:?}");
+    assert!(near(chips.height(), row.height()), "{chips:?} {row:?}");
+    assert!(near(rect_of("after").left(), row.right()), "the next child starts where the last pill ends");
+}
+
+#[test]
+fn a_chips_text_sizes_its_place_in_each_layout() {
+    let kid = |id: &str, keys: &str| chips_in("page.elements.children", id, PILLS, keys);
+    let mut h =
+        Harness::new(&format!("{PAGE}type = \"box\"\nhalign = \"left\"\nvalign = \"top\"\n{}", kid("chips", "")));
+    h.draw(vec2(800.0, 400.0));
+    let [w, ht] = [arranged("chips").w, arranged("chips").h];
+    let lay_out = |src: String| {
+        Harness::new(&src).draw(vec2(800.0, 400.0));
+    };
+
+    lay_out(format!(
+        "{PAGE}type = \"box\"\nlayout = \"grid\"\ncolumn_sizes = [\"auto\", \"*\"]\n{}{}",
+        kid("chips", "cell = [0, 0]"),
+        child("value", "cell = [0, 1]"),
+    ));
+    assert!(near(arranged("value").x, w), "an automatic column is as wide as the pills");
+
+    let grid = |n: usize, first: String| {
+        format!(
+            "[[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"grid\"\nheight = 40\n\
+             column_sizes = [{{ size = \"auto\", share = \"label\" }}, \"*\"]\n{first}\
+             [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nid = \"value{n}\"\ncell = [0, 1]\n"
+        )
+    };
+    let rect = "[[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nwidth = 10\n".to_string();
+    lay_out(format!(
+        "{PAGE}type = \"box\"\n{}{}",
+        grid(1, chips_in("page.elements.children.children", "chips", PILLS, "")),
+        grid(2, rect)
+    ));
+    assert!(near(arranged("value2").x, w), "a shared track takes the pills' width in the other grid too");
+
+    let wrap = |width: f32| {
+        lay_out(format!(
+            "{PAGE}type = \"box\"\nlayout = \"wrap\"\ndirection = \"horizontal\"\nwidth = {width}\n\
+             halign = \"left\"\nvalign = \"top\"\n{}{}",
+            kid("chips", ""),
+            child("next", "width = 30\nheight = 10"),
+        ));
+        rect_of("next").min
+    };
+    assert_eq!(wrap((w + 40.0).ceil()), pos2(w, 0.0), "room for both on one line");
+    assert_eq!(wrap((w + 20.0).ceil()), pos2(0.0, ht), "the next one wraps");
+
+    lay_out(format!(
+        "{PAGE}type = \"box\"\nlayout = \"dock\"\n{}{}",
+        kid("chips", "dock = \"left\""),
+        child("rest", "dock = \"fill\""),
+    ));
+    assert!(near(arranged("rest").x, w), "a dock edge is as wide as the pills");
+
+    lay_out(format!("{PAGE}type = \"box\"\nlayout = \"canvas\"\n{}", kid("chips", "pos = [5, 7]")));
+    assert_eq!(rect_of("chips"), r(5.0, 7.0, w, ht), "a canvas without `size`");
+
+    lay_out(format!(
+        "{PAGE}type = \"scroll\"\ndirection = \"horizontal\"\nwidth = 50\nhalign = \"left\"\n{}",
+        kid("chips", "halign = \"left\"")
+    ));
+    assert!(near(arranged("chips").w, w), "a horizontal scroll lays the pills out at full width");
+
+    lay_out(format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\n{}{}{}",
+        child("first", "height = 10"),
+        chips_in("page.elements.children", "empty", "{game.developer} | {game.publisher}", ""),
+        child("last", "height = 10"),
+    ));
+    assert!(collapsed("empty"), "every part empty: no pills, no space");
+    assert_eq!(rect_of("last").min.y, 10.0);
+}
+
+#[test]
+fn a_chips_text_in_a_viewbox_draws_every_pill_it_was_measured_with() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"viewbox\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inside\"\nhalign = \"left\"\n{}",
+        chips_in("page.elements.children.children", "chips", PILLS, "halign = \"left\""),
+    );
+    let mut h = Harness::new(&src);
+    for size in [vec2(1600.0, 900.0), vec2(150.0, 100.0), vec2(333.0, 50.0)] {
+        let out = h.draw(size);
+        let p = pills(&out);
+        assert_eq!(p.len(), 3, "{size:?}");
+        let inside = rect_of("inside");
+        assert!(p[2].max.x <= inside.max.x + 0.5, "{size:?}: {p:?} {inside:?}");
+    }
+}
+
+#[test]
+fn in_a_tile_a_chips_text_with_a_binding_is_as_tall_as_a_line() {
+    let src = stacked(
+        "tile",
+        &[
+            chips_in("tile.elements.children", "bound", "{game.genrelist}", ""),
+            chips_in("tile.elements.children", "plain", PILLS, "halign = \"left\""),
+        ]
+        .concat(),
+    );
+    let mut h = Harness::new(&src);
+    h.part = DeskPart::Tile;
+    let out = h.draw(vec2(600.0, 300.0));
+    let line = line_height(20.0, TextStyle::default().line_spacing.get()) + 1.0 / 64.0;
+    assert_eq!(arranged("bound").h, line + 6.0, "one line and the padding above and below, whatever the game");
+    let p = pills(&out);
+    assert_eq!(p.len(), 3, "the game has no genres: only the text without a binding draws pills");
+    let (plain, row) = (rect_of("plain"), Rect::from_min_max(p[0].min, p[2].max));
+    assert!(near(plain.width(), row.width()) && near(plain.height(), row.height()), "{plain:?} {row:?}");
+}
+
+#[test]
+fn a_chips_text_lays_its_part_out_again_when_its_pills_change() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nvalign = \"top\"\n{}",
+        chips_in("page.elements.children", "chips", "{game.genrelist} | {game.controllershort}", "halign = \"left\"")
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    let size = vec2(400.0, 300.0);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
+    assert!(collapsed("chips"), "no genres and no controller: no pills");
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0, "nothing changed");
+    h.game.meta.genres = vec!["Puzzle".into()];
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1, "a pill came");
+    let one = arranged("chips").w;
+    h.game.meta.controller = Some(crate::model::ControllerSupport::Full);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1, "a pill with an icon came");
+    assert!(arranged("chips").w > one);
+}
+
 #[test]
 fn a_box_paints_its_shadow_background_and_border_then_its_children() {
     let src = format!(
