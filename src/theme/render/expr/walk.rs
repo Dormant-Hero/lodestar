@@ -69,6 +69,9 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
                     f(s, t);
                 }
             }
+            for s in [&keys.repeat, &keys.order].into_iter().flatten() {
+                f(s, t);
+            }
         }
         Element::Rect { fill: None, .. }
         | Element::Rail { .. }

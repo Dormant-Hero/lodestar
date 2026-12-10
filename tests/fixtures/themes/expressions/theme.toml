@@ -144,6 +144,7 @@ type = "box"
 name = "panel"
 size = [0.3, 0.3]
 height = "{ui.fixture_box_height}"
+order = "{game.name} fixture-box-order"
 visible_if = "!({game.name} contains fixture-box-cond)"
 
 [[desktop.views.page.elements.children]]
@@ -164,3 +165,13 @@ column_sizes = [{ size = " {ui.fixture_column} ", min = 10.0 }]
 type = "text"
 name = "cell"
 text = "{game.developer} fixture-grid-cell"
+
+[[desktop.views.page.elements.children]]
+type = "box"
+name = "copies"
+repeat = "{game.name} fixture-box-repeat"
+
+[[desktop.views.page.elements.children.children]]
+type = "text"
+name = "copied"
+text = "{game.year} fixture-box-copied"
