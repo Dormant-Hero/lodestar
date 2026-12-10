@@ -33,6 +33,13 @@
   Lodestar asks an add-on about its own games first, before looking them up anywhere else, and an add-on can ask
   that its games are never looked up elsewhere by name. An add-on can also hide Install for a single game its
   store no longer offers.
+- **An add-on can now claim a game another library already lists**, such as a game of its store that you
+  installed through Lutris: the game then appears once, as the add-on's game, keeps everything you gave it
+  (favourite, playtime, tags, collections) and still starts through Lutris. Switching the add-on off brings
+  Lutris's entry back.
+- **Add-ons can add their own menu items**, such as "Open on DLsite" in a game's right-click menu and in its
+  controller-mode menu, or "Sign in again" on the add-on's card. They appear after Lodestar's own items, only for
+  that add-on's games and only while it is switched on.
 - An add-on written for a newer Lodestar than yours is shown with "Needs a newer Lodestar" on its card and is
   never run.
 - **Switching on an add-on now always explains what it can do**, also when it asks for nothing special: an add-on

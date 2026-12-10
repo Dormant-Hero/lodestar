@@ -1053,8 +1053,10 @@ fn example_full_addon_works() {
     assert!(info.is_usable(), "{:?}", info.error);
     let man = &info.manifest;
     assert_eq!(man.contract, 2);
-    assert_eq!(man.capabilities, ["library", "metadata"]);
+    assert_eq!(man.capabilities, ["library", "metadata", "actions"]);
     assert_eq!(man.label(), "Demo Store");
+    let acts: Vec<(&str, &str)> = man.actions.iter().map(|a| (a.id.as_str(), a.scope.as_str())).collect();
+    assert_eq!(acts, [("open-page", "game"), ("hello", "addon")]);
     assert!(!man.offers_install(), "no `install` capability: no Install / Uninstall buttons");
     assert!(man.homepage_url().is_some());
     assert!(info.icon_path.as_ref().is_some_and(|p| p.ends_with("icon.svg")), "{:?}", info.icon_note);
@@ -1071,6 +1073,24 @@ fn example_full_addon_works() {
     assert_eq!(games[0].meta.extra.get("product_code").map(String::as_str), Some("DS-0001"));
     assert_eq!(games[1].meta.release_year, Some(2025), "a month gives the year");
     assert_eq!(games[1].meta.can_install, Some(false));
+    let claim = games[0].same_as.as_ref().unwrap();
+    assert_eq!(
+        (claim.source, claim.service.as_deref(), claim.id.as_str()),
+        (Source::Lutris, Some("demo-store"), "store-one")
+    );
+    assert!(claim.own_launch);
+    assert!(games[1].same_as.is_none());
+    // Its menu items answer.
+    let item = actions::MenuItem {
+        addon: "example-full".into(),
+        id: "open-page".into(),
+        label: "Open on Demo Store".into(),
+        game: Some("store-one".into()),
+    };
+    let out = m.run_action(&item, &cfg).unwrap();
+    assert_eq!(out.open_url.as_deref(), Some("https://example.org/demo-store/store-one"));
+    let hello = actions::addon_items(m.get("example-full").unwrap(), &cfg).remove(0);
+    assert_eq!(m.run_action(&hello, &cfg).unwrap().message.as_deref(), Some("Hello from the example add-on"));
     // Asked about its own game by id: it fills what the list entry left out.
     let own = metadata::fetch_own(&m, &cfg, "example-full", "store-two", "Demo Store Puzzle", false).unwrap().unwrap();
     assert_eq!(own.meta.publisher.as_deref(), Some("Demo Store"));

@@ -39,6 +39,8 @@ list)
     printf '"store_url":"https://example.org/demo-store/store-one",'
     printf '"links":[{"label":"Demo forum","url":"https://example.org/demo-store/forum"}],'
     printf '"extra":{"product_code":"DS-0001"},'
+    # A claim: if Lutris installed this game from "demo-store", that Lutris entry is this game.
+    printf '"same_as":{"source":"lutris","service":"demo-store","id":"store-one"},'
     printf '"description":"A demo game listed by the contract 2 example add-on. It waits two seconds and exits."}'
     printf ',{"id":"store-two","name":"%s Store Puzzle","installed":true,' "$prefix"
     printf '"developer":"Demo Studio","genres":["Demo","Puzzle"],"release_date":"2025-11",'
@@ -67,6 +69,18 @@ search)
     ;;
 launch)
     printf '{"launch":{"program":"sh","args":["-c","sleep 2"]}}\n'
+    ;;
+action)
+    # One of the [[actions]] in addon.toml: {"id": <action id>, "game": <our game id>} ("game"
+    # only for a "game" item). Answer {"ok": true}, {"open_url": "https://…"} or {"message": "…"}.
+    action=$(json_str id "$request")
+    game=$(json_str game "$request")
+    echo "example-full: action $action ${game:-}" >&2
+    case "$action" in
+    open-page) printf '{"open_url":"https://example.org/demo-store/%s"}\n' "$game" ;;
+    hello) printf '{"message":"Hello from the example add-on"}\n' ;;
+    *) printf '{"error":"unknown action: %s"}\n' "$action" ;;
+    esac
     ;;
 *)
     printf '{"error":"unknown command: %s"}\n' "$cmd"

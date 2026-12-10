@@ -12,8 +12,9 @@ The add-ons here are complete examples in plain POSIX `sh` with no dependencies:
 - `example-metadata/`: a **metadata** add-on written for contract 1. It answers `search` and
   `fetch` with fixed details.
 - `example-full/`: a library and metadata add-on written for **contract 2**. Its games appear as
-  their own library, "Demo Store", with its own icon, tags, links and an age rating, and it
-  answers `fetch` for its own games.
+  their own library, "Demo Store", with its own icon, tags, links and an age rating. It answers
+  `fetch` for its own games, claims a game Lutris may have installed (`same_as`) and adds two
+  menu items (`actions`).
 
 ## Installing
 
@@ -68,6 +69,11 @@ icon = "icon.svg"          # optional: a PNG or SVG inside the folder, at most 5
 label = "My Store"         # the source label of its games; the add-on's name when left out
 fill_missing_by_name = true  # may Lodestar look its games up by title elsewhere? (default true)
 
+[[actions]]                # optional, needs the actions capability: a menu item of its own
+id = "open-page"           # sent back in the `action` request (letters, digits, '-', '_')
+label = "Open on My Store" # the menu item's words
+scope = "game"             # game: its games' menus; addon: its card in Add-ons
+
 [[settings]]               # rendered by Lodestar on the add-on's settings page
 key = "api_key"
 label = "API key"
@@ -81,6 +87,7 @@ Capabilities:
 - `library`: answers `list`; its games appear in the library under the add-on's label and icon.
 - `metadata`: answers `search` and `fetch`.
 - `install`: its games get Install and Uninstall buttons; answers `install` and `uninstall`.
+- `actions`: adds its own menu items (`[[actions]]`); answers `action`. See "Menu items" below.
 
 One add-on may have several. Words Lodestar doesn't know are kept, ignored and shown greyed on
 the card as "needs a newer Lodestar". A contract 2 manifest without `capabilities` is an error.
@@ -190,6 +197,22 @@ counts as a failure. Replies are limited to 8 MB.
     longer offers), even with the `install` capability.
   - Reserved, not read yet: `description_rich`, `players`, `rating`. Don't use these names for
     anything else.
+- `same_as` (contract 2): the game is one another library already lists, for example a game of
+  your store that the user installed through Lutris. Lodestar then shows it once, as your game:
+  - `{"source": "lutris", "id": "42"}` names that library's own id of the game (Lutris's game
+    id), or
+  - `{"source": "lutris", "service": "dlsite", "id": "RJ01234567"}` names the store Lutris
+    installed it from and the game's id there (Lutris's `service` and `service_id`), so you don't
+    need to read Lutris's files.
+
+  `source` is one of Lodestar's library keys: `steam`, `lutris`, `heroic`,
+  `gog`, `epic`, `faugus`, `bottles`, `itch`, `desktop` and so on; another add-on's games can't be
+  claimed. The other library's entry leaves the library and what the user gave it (favourite,
+  playtime, tags, collections) moves to your game once. While that library has the game
+  installed, your game starts through it unless your entry has its own `launch`; its install
+  folder and any art your entry lacks are used too, and the larger of the two playtimes counts.
+  If two games claim the same one, the first keeps it. When your add-on is switched off or stops
+  claiming the game, the other library's entry comes back with the next scan.
 
 The other library commands:
 
@@ -230,6 +253,23 @@ What your `fetch` answer means to Lodestar:
 - Running out of `timeout_secs`: asked again in a later session. After three time-outs in a row
   your add-on is left alone for ten minutes.
 
+### Menu items (the `actions` capability)
+
+Each `[[actions]]` in `addon.toml` is a menu item. One with `scope = "game"` shows after
+Lodestar's own items in the right-click menu and the controller's game menu of your own games;
+one with `scope = "addon"` is a button on your card in Add-ons ("Sign in again"). They only show
+while your add-on is switched on. Clicking one runs `action` with `{"id": <action id>, "game":
+<your game id>}` (no `"game"` for an `addon` item), and you answer with one of:
+
+- `{"ok": true}`: done, nothing to show.
+- `{"open_url": "https://…"}`: Lodestar opens the page in the browser. Only https addresses
+  are opened; anything else is shown as an error.
+- `{"message": "…"}`: shown as a short notice under your add-on's name.
+- `{"error": "…"}`: shown as an error.
+
+At most 20 items; a scope other than `game` or `addon` is kept for a later Lodestar and not
+shown. Without the `actions` capability, `[[actions]]` is an error.
+
 ## Testing by hand
 
 ```sh
@@ -238,4 +278,5 @@ printf '{}' | LODESTAR_ADDON_SETTINGS='{"prefix":"Demo"}' ./main.sh list
 printf '{"name":"Celeste"}' | ../example-metadata/main.sh search
 printf '{}' | LODESTAR_CONTRACT=2 ../example-full/main.sh list
 printf '{"id":"store-two","own":true}' | LODESTAR_CONTRACT=2 ../example-full/main.sh fetch
+printf '{"id":"open-page","game":"store-one"}' | LODESTAR_CONTRACT=2 ../example-full/main.sh action
 ```
