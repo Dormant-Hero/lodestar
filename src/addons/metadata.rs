@@ -4,7 +4,7 @@
 //! `MetadataFetcher`'s worker calls [`lookup`] for a game after the built-in sources, fills the
 //! missing `Metadata` fields and downloads `ArtRefs::urls` like its other art.
 
-use super::{AddonKind, AddonManager};
+use super::AddonManager;
 use crate::config::AddonsConfig;
 use crate::model::{Art, GameLink, Metadata};
 use serde_json::Value;
@@ -196,11 +196,49 @@ pub struct AddonMetadata {
     pub art: ArtRefs,
 }
 
+/// A game's own add-on asked for it by its own id: `fetch {"id": <game id>, "name", "own": true}`
+/// (contract 2). None when the add-on fails (logged and kept as its last error) or knows nothing.
+/// Blocks (up to the add-on's timeout): worker thread only.
+pub fn fetch_own(
+    mgr: &AddonManager,
+    cfg: &AddonsConfig,
+    addon: &str,
+    game_id: &str,
+    name: &str,
+) -> Option<AddonMetadata> {
+    let info = mgr.get(addon)?;
+    let found = mgr.call(addon, "fetch", serde_json::json!({ "id": game_id, "name": name, "own": true }), cfg).ok()?;
+    let meta = meta_from(&found);
+    let art = art_from(&found, &info.dir);
+    (meta != Metadata::default() || art != ArtRefs::default()).then(|| AddonMetadata {
+        addon: addon.to_string(),
+        meta,
+        art,
+    })
+}
+
+/// The add-on a game belongs to, when it is switched on, valid and describes its own games
+/// (`metadata` capability): (add-on id, game id, may other sources look the game up by title).
+pub fn own_source(
+    mgr: &AddonManager,
+    cfg: &AddonsConfig,
+    source: crate::model::Source,
+    source_id: &str,
+) -> Option<(String, String, bool)> {
+    if source != crate::model::Source::Addon {
+        return None;
+    }
+    let (addon, game) = super::split_source_id(source_id)?;
+    let info = mgr.get(addon)?;
+    let ok = info.is_usable() && super::is_enabled(addon, cfg) && info.manifest.has(super::manifest::CAP_METADATA);
+    ok.then(|| (addon.to_string(), game.to_string(), info.manifest.library.fill_missing_by_name))
+}
+
 /// Ask the enabled metadata add-ons (in name order) about `name`: `search`, pick the best result,
 /// `fetch` it. The first add-on with an answer wins; failures are logged (and kept as the add-on's
 /// `last_error`) and the next one is asked. Blocks (each call up to its timeout): worker thread only.
 pub fn lookup(mgr: &AddonManager, cfg: &AddonsConfig, name: &str, year: Option<i32>) -> Option<AddonMetadata> {
-    for info in mgr.enabled_of_kind(AddonKind::Metadata, cfg) {
+    for info in mgr.enabled_with(super::manifest::CAP_METADATA, cfg) {
         let id = &info.manifest.id;
         let Ok(reply) = mgr.call(id, "search", serde_json::json!({ "name": name, "year": year }), cfg) else {
             continue;

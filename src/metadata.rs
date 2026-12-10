@@ -103,6 +103,24 @@ impl FetchResult {
             error: None,
         }
     }
+
+    /// `self` (a game's own add-on's answer) over `other` (what the other sources found): its
+    /// metadata and art first, theirs fill the gaps. When it answered, the other sources'
+    /// guesses by title (candidates to pick from) aren't offered.
+    fn over(self, mut other: FetchResult) -> FetchResult {
+        let answered = self.meta != Metadata::default();
+        let mut meta = self.meta;
+        meta.fill_from(&other.meta);
+        meta.looked_up = other.meta.looked_up;
+        let mut art = self.art;
+        art.fill_from(&other.art);
+        other.meta = meta;
+        other.art = art;
+        if answered {
+            other.candidates.clear();
+        }
+        other
+    }
 }
 
 /// A lookup the user asked for (Edit Game Details → Download metadata…): every source is asked
@@ -238,6 +256,8 @@ pub(crate) struct Job {
     /// The store the user picked for this game's metadata (`UserEdits::metadata_source`): the
     /// only store asked, by exact title when it doesn't know the game by id.
     pub source_pref: Option<MetaSource>,
+    /// The game's source and id: an add-on game's own add-on is asked first, by this id.
+    pub source: (Source, String),
 }
 
 /// The Wikipedia side of a job.
@@ -288,6 +308,7 @@ impl Job {
             pc_game: crate::art::sources::art_list(g) == crate::art::ArtList::Pc
                 && !matches!(g.source, Source::Emulator | Source::Romm),
             source_pref: g.edits.metadata_source,
+            source: (g.source, g.source_id.clone()),
         }
     }
 
@@ -405,7 +426,13 @@ struct AddonSources {
 
 impl AddonSources {
     fn any(&self) -> bool {
-        !self.mgr.enabled_of_kind(crate::addons::AddonKind::Metadata, &self.cfg).is_empty()
+        !self.mgr.enabled_with(crate::addons::manifest::CAP_METADATA, &self.cfg).is_empty()
+    }
+
+    /// The game's own add-on, when it describes its own games: (add-on id, game id, may the
+    /// other sources look the game up by title).
+    fn own(&self, job: &Job) -> Option<(String, String, bool)> {
+        crate::addons::metadata::own_source(&self.mgr, &self.cfg, job.source.0, &job.source.1)
     }
 }
 
@@ -739,6 +766,45 @@ fn addon_eligible(job: &Job) -> bool {
     w.meta || w.cover || w.hero || w.logo
 }
 
+/// Ask every source that applies to `job` (None: none does). An add-on game whose add-on
+/// describes its own games: that add-on first, by the game's own id, like a Steam game's store
+/// page; the other sources only fill what it left empty, and only when the add-on lets them look
+/// the game up by title (`fill_missing_by_name`). Metadata add-ons asked by name come last.
+fn ask_all(
+    w: &mut Worker<impl Http>,
+    job: &Job,
+    cfg: &MetadataConfig,
+    sources: Option<&AddonSources>,
+) -> Option<R<FetchResult>> {
+    let sources = sources.filter(|_| addon_eligible(job));
+    let own = sources.and_then(|a| Some((a, a.own(job)?)));
+    let by_title = own.as_ref().is_none_or(|(_, (_, _, by_name))| *by_name);
+    let addons = sources.filter(|a| a.any() && by_title);
+    let builtin = by_title && eligible(job, cfg);
+    if !builtin && addons.is_none() && own.is_none() {
+        return None;
+    }
+    let own_answer = own.map(|(a, (addon, game, _))| w.ask_own_addon(job, a, &addon, &game));
+    let r = if builtin { w.process(job, cfg) } else { Ok(FetchResult::empty(job)) };
+    let r = match (r, own_answer) {
+        // The own add-on's answer first; what the others found fills its gaps.
+        (Ok(r), Some(own)) => Ok(own.over(r)),
+        // The others couldn't be reached: the own add-on's answer still counts.
+        (Err(Transient(e)), Some(own)) => {
+            log::info!("metadata: {} ({}): {e}; keeping its add-on's answer", job.name, job.id);
+            Ok(own)
+        }
+        (r, None) => r,
+    };
+    Some(match (r, addons) {
+        (Ok(mut r), Some(a)) => {
+            w.ask_addons(job, a, &mut r);
+            Ok(r)
+        }
+        (r, _) => r,
+    })
+}
+
 fn run_worker(sh: &Shared, tx: &Sender<FetchResult>, ctx: &egui::Context, w: &mut Worker<impl Http>) {
     let mut offline_until: Option<Instant> = None;
     loop {
@@ -762,17 +828,8 @@ fn run_worker(sh: &Shared, tx: &Sender<FetchResult>, ctx: &egui::Context, w: &mu
         let cfg = sh.cfg.lock().clone();
         // The user waits for their own lookup: it is tried even while background lookups pause.
         let offline = job.lookup.is_none() && offline_until.is_some_and(|t| Instant::now() < t);
-        let addons = sh.addons.lock().clone().filter(|a| a.any() && addon_eligible(&job) && !background);
-        let builtin = eligible(&job, &cfg);
-        if !offline && (builtin || addons.is_some()) {
-            let r = if builtin { w.process(&job, &cfg) } else { Ok(FetchResult::empty(&job)) };
-            let r = match (r, &addons) {
-                (Ok(mut r), Some(a)) => {
-                    w.ask_addons(&job, a, &mut r);
-                    Ok(r)
-                }
-                (r, _) => r,
-            };
+        let sources = sh.addons.lock().clone().filter(|_| !background);
+        if let Some(r) = if offline { None } else { ask_all(w, &job, &cfg, sources.as_ref()) } {
             match r {
                 Ok(r)
                     if job.want.protondb_only()

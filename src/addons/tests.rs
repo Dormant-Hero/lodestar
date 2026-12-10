@@ -306,8 +306,6 @@ fn enabled_with_goes_by_capability() {
     assert_eq!(ids(m.enabled_with("metadata", &cfg)), ["both", "meta1"]);
     assert_eq!(ids(m.enabled_with("install", &cfg)), ["both"]);
     assert_eq!(ids(m.enabled_with("library", &enabled(&["meta1"]))), Vec::<String>::new());
-    assert_eq!(ids(m.enabled_of_kind(AddonKind::Metadata, &cfg)), ["both", "meta1"]);
-    assert!(m.enabled_of_kind(AddonKind::Generic, &cfg).is_empty());
     // One add-on can both list games and describe them.
     let r = registry::registered("both").unwrap();
     assert_eq!(r.capabilities, ["library", "metadata", "install"]);

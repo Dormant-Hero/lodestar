@@ -461,6 +461,18 @@ impl<H: Http> Worker<H> {
         Ok(page.and_then(wikipedia::text_of))
     }
 
+    /// The game's own add-on asked for it by its own id (`fetch` with `own: true`): its answer,
+    /// art downloaded, as a result of its own (the caller puts it over the other sources').
+    /// A failing add-on answers nothing (logged and kept as its last error).
+    pub(super) fn ask_own_addon(&mut self, job: &Job, a: &AddonSources, addon: &str, game: &str) -> FetchResult {
+        let mut res = FetchResult::empty(job);
+        if let Some(found) = crate::addons::metadata::fetch_own(&a.mgr, &a.cfg, addon, game, &job.name) {
+            log::info!("metadata: {} ({}) from its add-on {addon}", job.name, job.id);
+            self.take_addon_answer(job, &found, &mut res);
+        }
+        res
+    }
+
     /// Fill what the built-in sources left missing from the enabled metadata add-ons. Their
     /// failures never fail the job (logged and kept as the add-on's last error).
     pub(super) fn ask_addons(&mut self, job: &Job, a: &AddonSources, res: &mut FetchResult) {
@@ -475,6 +487,13 @@ impl<H: Http> Worker<H> {
             return;
         };
         log::info!("metadata: {} ({}) from add-on {}", job.name, job.id, found.addon);
+        self.take_addon_answer(job, &found, res);
+    }
+
+    /// An add-on's answer into the gaps of `res`: its metadata (when the job wants metadata),
+    /// its local art, and its art addresses downloaded into `<art_dir>/addon/<game id>/`.
+    fn take_addon_answer(&mut self, job: &Job, found: &crate::addons::metadata::AddonMetadata, res: &mut FetchResult) {
+        let w = job.want;
         if w.meta {
             res.meta.fill_from(&found.meta);
         }

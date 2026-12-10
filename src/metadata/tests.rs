@@ -95,6 +95,7 @@ fn igdb_fills_metadata_of_a_non_steam_game() {
         lookup: None,
         pc_game: true,
         source_pref: None,
+        source: (Source::Manual, String::new()),
     };
     let cfg = igdb_cfg(id, secret);
     assert!(eligible(&job, &cfg));
@@ -224,6 +225,7 @@ fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
         lookup: None,
         pc_game: true,
         source_pref: None,
+        source: (Source::Manual, String::new()),
     };
     let cfg = igdb_cfg(id, secret);
     let mut w = worker(
@@ -270,6 +272,7 @@ fn steam_job(appid: u32) -> Job {
         lookup: None,
         pc_game: true,
         source_pref: None,
+        source: (Source::Manual, String::new()),
     }
 }
 
@@ -842,6 +845,7 @@ fn sgdb_job() -> Job {
         lookup: None,
         pc_game: true,
         source_pref: None,
+        source: (Source::Manual, String::new()),
     }
 }
 
@@ -1222,6 +1226,7 @@ fn metadata_addons_fill_gaps() {
         lookup: None,
         pc_game: true,
         source_pref: None,
+        source: (Source::Manual, String::new()),
     };
     assert!(!eligible(&job, &cfg(true, None)) && addon_eligible(&job));
     let mut res = FetchResult::empty(&job);
@@ -1556,4 +1561,108 @@ fn a_game_igdb_settled_picks_its_own_wikipedia_article_without_asking() {
     assert!(r.candidates.is_empty(), "{:?}", r.candidates);
     assert_eq!(r.meta.release_year, Some(1993));
     assert!(r.meta.wikipedia.as_deref().is_some_and(|u| u.ends_with("Doom_(1993_video_game)")), "{:?}", r.meta);
+}
+
+/// An add-on game whose add-on describes its own games (contract 2, `metadata`): that add-on is
+/// asked first, by the game's own id with `own: true`; a metadata add-on asked by name only fills
+/// what it left empty, and not at all when the add-on says `fill_missing_by_name = false`.
+#[test]
+fn own_addon_is_asked_first_by_id() {
+    use crate::test_support::write_exe;
+    let tmp = tempfile::tempdir().unwrap();
+    let addons_dir = tmp.path().join("addons");
+    let make = |id: &str, toml: &str, script: &str| {
+        let dir = addons_dir.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("addon.toml"), toml).unwrap();
+        write_exe(
+            &dir.join("run.sh"),
+            format!("#!/bin/sh\nreq=$(cat)\necho \"$1 $req\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\n{script}\n"),
+        );
+    };
+    let own_toml = |by_name: bool| {
+        format!(
+            "contract = 2\nid = \"own-shop\"\nexec = \"run.sh\"\ntimeout_secs = 5\ncapabilities = [\"library\", \"metadata\"]\n\
+             [library]\nlabel = \"Own Shop\"\nfill_missing_by_name = {by_name}\n"
+        )
+    };
+    make(
+        "own-shop",
+        &own_toml(true),
+        "case \"$1\" in\nfetch) echo '{\"developer\":\"Own Dev\",\"tags\":[\"Own\"],\"cover\":\"https://img.test/o.png\"}' ;;\n\
+         search) echo '{\"results\":[]}' ;;\nesac",
+    );
+    make(
+        "name-meta",
+        "id = \"name-meta\"\nkind = \"metadata\"\nexec = \"run.sh\"\ntimeout_secs = 5\n",
+        "case \"$1\" in\nsearch) echo '{\"results\":[{\"id\":\"n1\",\"name\":\"Demo Thing\"}]}' ;;\n\
+         fetch) echo '{\"description\":\"By name.\",\"developer\":\"Name Dev\"}' ;;\nesac",
+    );
+    let asked = |id: &str| {
+        std::fs::read_to_string(tmp.path().join("addon-data").join(id).join("asked.log")).unwrap_or_default()
+    };
+    let clear = || {
+        for id in ["own-shop", "name-meta"] {
+            let _ = std::fs::remove_file(tmp.path().join("addon-data").join(id).join("asked.log"));
+        }
+    };
+    let sources = |enabled: &[&str]| {
+        let mut mgr = crate::addons::AddonManager::new(addons_dir.clone());
+        mgr.refresh();
+        let cfg = crate::config::AddonsConfig {
+            enabled: enabled.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        AddonSources { mgr, cfg }
+    };
+    let game = Game {
+        id: 42,
+        source: Source::Addon,
+        source_id: "own-shop:7".into(),
+        source_label: Some("Own Shop".into()),
+        ..Game::blank("Demo Thing")
+    };
+    let mut job = Job::from_game(&game);
+    job.want = Wanted { cover: true, meta: true, ..Default::default() };
+    assert_eq!(job.source, (Source::Addon, "own-shop:7".to_string()));
+    let art_dir = tmp.path().join("art");
+    let mut w = worker(FakeHttp::default().ok("https://img.test/o.png", PNG), &art_dir);
+    let cfg = cfg(true, None);
+
+    // Both on: its own add-on first (by id), the other fills the description it left empty.
+    let a = sources(&["own-shop", "name-meta"]);
+    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    let own = asked("own-shop");
+    assert!(own.starts_with("fetch ") && own.contains("\"own\":true") && own.contains("\"id\":\"7\""), "{own}");
+    assert!(!own.contains("search"), "its own add-on isn't searched by name: {own}");
+    assert_eq!(r.meta.developer.as_deref(), Some("Own Dev"), "its own add-on's answer wins");
+    assert_eq!(r.meta.tags, ["Own"]);
+    assert_eq!(r.meta.description.as_deref(), Some("By name."), "the gap is filled by name");
+    assert_eq!(r.art.cover, Some(art_dir.join("addon/42/cover.png")));
+    assert!(asked("name-meta").contains("search"));
+
+    // fill_missing_by_name = false: nothing else looks the game up by its title.
+    clear();
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(false)).unwrap();
+    let a = sources(&["own-shop", "name-meta"]);
+    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("Own Dev"));
+    assert_eq!(r.meta.description, None);
+    assert_eq!(asked("name-meta"), "", "not asked by name");
+
+    // Its add-on switched off: only the name search, as before contract 2.
+    clear();
+    let a = sources(&["name-meta"]);
+    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    assert_eq!(asked("own-shop"), "");
+    assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
+
+    // A game of another source never asks an add-on by id.
+    clear();
+    let steamless = Job { source: (Source::Manual, String::new()), ..job.clone() };
+    let a = sources(&["own-shop"]);
+    assert!(ask_all(&mut w, &steamless, &cfg, Some(&a)).unwrap().is_ok());
+    assert!(!asked("own-shop").contains("\"own\":true"));
+    // Nothing applies: no answer at all.
+    assert!(ask_all(&mut w, &steamless, &cfg, None).is_none());
 }

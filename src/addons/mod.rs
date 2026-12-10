@@ -303,16 +303,6 @@ impl AddonManager {
             .collect()
     }
 
-    /// Enabled, valid add-ons of `kind`: the capability `kind` stands for (callers not yet
-    /// moved to [`AddonManager::enabled_with`]).
-    pub fn enabled_of_kind(&self, kind: AddonKind, cfg: &AddonsConfig) -> Vec<&AddonInfo> {
-        match kind {
-            AddonKind::Library => self.enabled_with(manifest::CAP_LIBRARY, cfg),
-            AddonKind::Metadata => self.enabled_with(manifest::CAP_METADATA, cfg),
-            AddonKind::Generic => vec![],
-        }
-    }
-
     /// Install from a folder or .zip: validated and copied into `<addons_dir>/<id>/`, never run.
     /// Updating needs the same id, name and author; another add-on with the same id must be
     /// removed first. Returns the id. The add-on starts disabled (enabling is the caller's job).
