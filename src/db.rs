@@ -815,6 +815,23 @@ impl Db {
         Ok(())
     }
 
+    /// Is there a row for (source, source id)?
+    pub fn has_game(&self, source: Source, source_id: &str) -> bool {
+        self.has_game_key(source.key(), source_id)
+    }
+
+    /// [`Db::has_game`] by the library's key.
+    pub fn has_game_key(&self, source: &str, source_id: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM games WHERE source = ?1 AND source_id = ?2", params![source, source_id], |_| {
+                Ok(())
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub fn kv_get(&self, key: &str) -> Option<String> {
         self.conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten()
     }
@@ -1096,13 +1113,20 @@ fn upsert_scanned(
 }
 
 /// Entries another game took the place of (a RomM game downloaded: the ROM on disk is the
-/// game now): the user's data moves to that game's row and the old row goes, so no
+/// game now; a game an add-on claimed): the user's data moves to that game's row and the old row goes, so no
 /// "missing" ghost keeps the favourite, tags or collections.
 fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(Source, String)>) -> Result<()> {
     let mut id_of = conn.prepare_cached("SELECT id FROM games WHERE source = ?1 AND source_id = ?2")?;
     let mut id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
         Ok(id_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?)
     };
+    // Games an add-on's claim folded before: if one of their rows came back, its hours are
+    // already on the add-on game's row.
+    let folded: Vec<crate::scan::claims::Kept> = conn
+        .query_row("SELECT value FROM kv WHERE key = ?1", [crate::scan::claims::FOLDED_KV], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
     for g in games.iter().filter(|g| !g.absorbs.is_empty()) {
         let Some(to) = id_of(g.source, &g.source_id)? else { continue };
         for (src, sid) in &g.absorbs {
@@ -1110,7 +1134,14 @@ fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(So
                 continue; // still listed by its own source this scan
             }
             let Some(from) = id_of(*src, sid)?.filter(|f| *f != to) else { continue };
-            fold::fold_into(conn, from, to)?;
+            let addon = (g.source == Source::Addon).then(|| crate::addons::split_source_id(&g.source_id)).flatten();
+            let again = addon
+                .is_some_and(|(a, _)| folded.iter().any(|k| k.addon == a && k.source == src.key() && k.id == *sid));
+            if again {
+                fold::fold_claimed(conn, from, to)?; // claimed again (`scan::claims`)
+            } else {
+                fold::fold_into(conn, from, to)?;
+            }
             log::info!("library: {} {sid} is now {} (its data moved along)", src.key(), g.name);
         }
     }

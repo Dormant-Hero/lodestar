@@ -261,6 +261,18 @@ pub(crate) fn game_menu(
             actions.push(if g.missing.is_some() { Action::RemoveMissing(vec![g.id]) } else { Action::Remove(g.id) });
         }
     }
+    addon_entries(ui, caps, actions);
+}
+
+/// The menu items of an add-on game's add-on (`addons::actions`), after Lodestar's own.
+fn addon_entries(ui: &mut egui::Ui, caps: Option<&StoreCaps>, actions: &mut Vec<Action>) {
+    let Some(c) = caps.filter(|c| !c.addon_actions.is_empty()) else { return };
+    ui.separator();
+    for item in &c.addon_actions {
+        if ui.button(&item.label).clicked() {
+            actions.push(Action::AddonItem(item.clone()));
+        }
+    }
 }
 
 /// The game page's "•••" (More) menu.

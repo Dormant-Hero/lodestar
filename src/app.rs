@@ -106,6 +106,8 @@ enum BgMsg {
         elapsed: Duration,
     },
     ScanFailed(String),
+    /// One of an add-on's menu items answered (`addons::actions`).
+    AddonAction(crate::addons::actions::Done),
 }
 
 /// Options from the command line.
@@ -882,6 +884,16 @@ impl AppState {
 
     // ----- per-frame plumbing -----
 
+    /// Where a worker thread hands an add-on menu item's answer to this app (`addons::actions`).
+    pub(crate) fn addon_action_sender(&self) -> impl Fn(crate::addons::actions::Done) + Send + 'static {
+        let tx = self.bg_tx.clone();
+        let ctx = self.ctx.clone();
+        move |done| {
+            let _ = tx.send(BgMsg::AddonAction(done));
+            ctx.request_repaint();
+        }
+    }
+
     fn poll_background(&mut self) {
         if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
             self.notify_long(crate::theme::identities::AWAY_NOTICE);
@@ -904,6 +916,7 @@ impl AppState {
                     self.scan.addons_pending = true;
                     self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
                 }
+                BgMsg::AddonAction(done) => self.addon_action_done(done),
                 BgMsg::ScanFailed(e) => {
                     self.scan.running = false;
                     self.scan.known_before = None;
@@ -1271,7 +1284,31 @@ pub(crate) fn scan_into_library(
     if addons_on {
         first_ctx.config.disabled_sources.push(addon_key.to_string());
     }
+    // Games add-ons claimed in the last scan stay out of the built-in pass (`scan::claims`),
+    // also in a rescan that leaves the add-ons out.
+    let mut kept = scan::claims::load(db);
+    if kept.iter().any(|k| !scan_ctx.addons.enabled.contains(&k.addon)) {
+        // Switched off (or the add-on source is): its claims go, its claimed games come back.
+        kept.retain(|k| scan_ctx.addons.enabled.contains(&k.addon));
+        if let Err(e) = scan::claims::save(db, &kept) {
+            log::warn!("library: keeping the add-ons' claims: {e:#}");
+        }
+    }
     let mut report = scan::run_all(&first_ctx);
+    let mut aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
+    // A claimed game whose row is back (an older Lodestar listed it again) stays listed, so the
+    // row isn't marked missing; the add-on pass folds it.
+    if !aside.is_empty() {
+        let (back, still): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut aside).into_iter().partition(|g| db.has_game(g.source, &g.source_id));
+        aside = still;
+        report.games.extend(back);
+    }
+    for g in &aside {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == g.source) {
+            r.found = r.found.saturating_sub(1);
+        }
+    }
     let mut stats = db.merge_report(&report)?;
     report.games.retain(|g| !stats.held_shortcuts.iter().any(|(s, id)| *s == g.source && *id == g.source_id));
     report.duplicates_dropped += stats.held_shortcuts.len();
@@ -1287,8 +1324,62 @@ pub(crate) fn scan_into_library(
         let mut addon_ctx = scan_ctx.clone();
         addon_ctx.config.disabled_sources =
             Source::ALL.iter().filter(|s| **s != Source::Addon).map(|s| s.key().to_string()).collect();
-        let more = scan::run_all(&addon_ctx);
+        let mut more = scan::run_all(&addon_ctx);
+        // The add-ons' claims (a failed add-on pass keeps its games and the games they claimed).
+        let mut folded_now = vec![];
+        if more.ok_sources.contains(&Source::Addon) {
+            // A library with a failed part may hold a claimed game without listing it: its
+            // claims wait as for a library that didn't scan.
+            let scanned: Vec<Source> = report
+                .ok_sources
+                .iter()
+                .copied()
+                .filter(|s| !report.part_errors.iter().any(|e| e.part.source() == *s))
+                .collect();
+            // (The add-on pass only runs in a full scan: the libraries left out are the ones the
+            // user switched off.)
+            let off: Vec<Source> =
+                scan_ctx.config.disabled_sources.iter().filter_map(|k| Source::from_key(k)).collect();
+            let folded = scan::claims::load_folded(db);
+            let claims =
+                scan::claims::resolve(&mut more.games, &mut report.games, aside, &scanned, &off, &kept, &folded);
+            folded_now = claims.folded_now.iter().filter(|k| db.has_game_key(&k.source, &k.id)).cloned().collect();
+            if let Err(e) = scan::claims::save(db, &claims.kept) {
+                log::warn!("library: keeping the add-ons' claims: {e:#}");
+            }
+            if !claims.waiting.is_empty() {
+                let stored = db.load_all()?;
+                for &i in &claims.waiting {
+                    let g = &mut more.games[i];
+                    if let Some(row) = stored.iter().find(|r| r.source == g.source && r.source_id == g.source_id) {
+                        scan::claims::keep_stored(g, row);
+                    }
+                }
+            }
+            for src in &claims.claimed {
+                if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
+                    r.found = r.found.saturating_sub(1);
+                }
+            }
+            report.duplicates_dropped += claims.claimed.len();
+            if !claims.leftovers.is_empty() {
+                let back = db.merge_scan(&claims.leftovers, &[])?;
+                stats.added += back.added;
+                stats.updated += back.updated;
+                for g in &claims.leftovers {
+                    if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == g.source) {
+                        r.found += 1;
+                    }
+                }
+                report.games.extend(claims.leftovers);
+            }
+        }
         let st2 = db.merge_scan(&more.games, &more.ok_sources)?;
+        if more.ok_sources.contains(&Source::Addon)
+            && let Err(e) = scan::claims::remember_folded(db, &[scan::claims::load(db), folded_now].concat())
+        {
+            log::warn!("library: remembering claimed games: {e:#}");
+        }
         stats.added += st2.added;
         stats.updated += st2.updated;
         stats.removed += st2.removed;

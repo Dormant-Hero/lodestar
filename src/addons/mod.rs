@@ -44,13 +44,14 @@
 //! - A library game without `launch` is started by running `<exec> launch <game id>` directly as the
 //!   game process (env LODESTAR_ADDON_LAUNCH=1, empty stdin): the add-on starts the game itself,
 //!   ideally with `exec`, so Lodestar tracks it. See [`AddonManager::direct_launch`].
-//! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` calls.
+//! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` / `action` calls.
 //! - The add-on sees the user's environment plus the variables above; Lodestar's own
 //!   `LODESTAR_*` variables (test homes, screenshot hooks, probes) are kept from it (`run::ADDON_ENV`).
 //! - The newest 64 KB of each add-on's stderr is kept in memory (`run::kept_log`, "View log").
 //! - `install.toml` next to the manifest says where and when the add-on was installed (`install::Record`).
 //! - Files with the setuid or setgid bit are refused at install and when the executable is resolved.
 
+pub mod actions;
 pub mod install;
 pub mod manifest;
 pub mod metadata;
@@ -109,6 +110,25 @@ pub struct LibrarySection {
     pub fill_missing_by_name: bool,
 }
 
+/// `[[actions]]` of a contract 2 manifest (the `actions` capability): a menu item the add-on
+/// answers through the `action` command (`actions.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct ActionDecl {
+    /// Sent back as the request's `"id"`.
+    pub id: String,
+    /// The menu item's words ("Open on DLsite").
+    pub label: String,
+    /// "game": in the right-click menu and the controller's game menu of the add-on's games;
+    /// "addon": on the add-on's card. Other words are kept and not shown.
+    pub scope: String,
+}
+
+impl ActionDecl {
+    pub const GAME: &'static str = "game";
+    pub const ADDON: &'static str = "addon";
+}
+
 impl Default for LibrarySection {
     fn default() -> Self {
         LibrarySection { label: String::new(), fill_missing_by_name: true }
@@ -144,6 +164,8 @@ pub struct Manifest {
     pub licence: String,
     pub library: LibrarySection,
     pub settings: Vec<SettingField>,
+    /// Menu items of its own (contract 2, `actions` capability).
+    pub actions: Vec<ActionDecl>,
     /// A contract 1 library add-on: Install and Uninstall are offered for its games, as they
     /// were before capabilities existed (contract 2 says `install` instead). Not a manifest key.
     #[serde(skip)]
@@ -169,6 +191,7 @@ impl Default for Manifest {
             licence: String::new(),
             library: LibrarySection::default(),
             settings: vec![],
+            actions: vec![],
             v1_install_buttons: false,
         }
     }
@@ -246,8 +269,9 @@ pub struct AddonManager {
     no_launch: bool,
 }
 
-/// Commands that start, install or remove something (refused in no-launch runs).
-const LAUNCHING_COMMANDS: &[&str] = &["launch", "install", "uninstall"];
+/// Commands that start, install or remove something, or may show something (a menu item):
+/// refused in no-launch runs.
+const LAUNCHING_COMMANDS: &[&str] = &["launch", "install", "uninstall", "action"];
 
 impl AddonManager {
     pub fn new(addons_dir: PathBuf) -> AddonManager {

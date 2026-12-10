@@ -1995,3 +1995,39 @@ fn changed_off_text_for_one_or_several() {
     );
     assert_eq!(addons::changed_off_text(&[], true), "");
 }
+
+/// Write a switched-on add-on "shop" with one game menu item into the test app's add-ons folder.
+fn actions_addon_on(st: &mut AppState) {
+    let dir = st.addons.addons_dir().join("shop");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("addon.toml"),
+        "contract = 2\nid = \"shop\"\nexec = \"main.sh\"\ncapabilities = [\"library\", \"actions\"]\n\
+         [[actions]]\nid = \"open-page\"\nlabel = \"Open on Shop\"\n",
+    )
+    .unwrap();
+    crate::test_support::write_exe(&dir.join("main.sh"), "#!/bin/sh\necho '{}'\n");
+    st.config.addons.enabled = vec!["shop".into()];
+    st.refresh_addons();
+}
+
+/// An add-on game's right-click menu gets its add-on's items; other games and a switched-off
+/// add-on's games get none.
+#[test]
+fn add_on_menu_items_only_for_its_games_while_it_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    actions_addon_on(&mut st);
+    let mut own = fake_game(1, "Shop Game", Source::Addon);
+    own.source_id = "shop:RJ1".into();
+    let mut other = fake_game(2, "Other Game", Source::Addon);
+    other.source_id = "elsewhere:1".into();
+    st.library = Library::new(vec![own, other, fake_game(3, "Steam Game", Source::Steam)]);
+    let labels =
+        |st: &AppState, id| StoreCaps::compute(st, id).addon_actions.into_iter().map(|a| a.label).collect::<Vec<_>>();
+    assert_eq!(labels(&st, 1), ["Open on Shop"]);
+    assert_eq!(StoreCaps::compute(&st, 1).addon_actions[0].game.as_deref(), Some("RJ1"));
+    assert!(labels(&st, 2).is_empty() && labels(&st, 3).is_empty());
+    st.config.addons.enabled.clear();
+    assert!(labels(&st, 1).is_empty(), "switched off");
+}

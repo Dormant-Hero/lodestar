@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 pub mod addons;
 pub mod bottles;
+pub mod claims;
 pub mod clients;
 pub mod desktop;
 pub mod emulation;
@@ -82,7 +83,12 @@ impl ScanContext {
             xdg_cache_home: std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
             config: cfg.scan.clone(),
             data_dir: crate::config::Paths::detect().data_dir,
-            addons: cfg.addons.clone(),
+            // With the add-on source off no add-on lists games, and none claims any.
+            addons: if cfg.source_enabled(Source::Addon) {
+                cfg.addons.clone()
+            } else {
+                crate::config::AddonsConfig { enabled: vec![], ..cfg.addons.clone() }
+            },
             emulation: cfg.emulation.clone(),
             steam_names: steam::names::Shared::new(crate::config::Paths::detect().cache_dir),
             part_errors: PartErrors::default(),

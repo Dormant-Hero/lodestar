@@ -16,10 +16,14 @@ pub const CONTRACT_MIN: u32 = 1;
 pub const CONTRACT_MAX: u32 = 2;
 /// Capabilities this Lodestar understands. Unknown words are kept (`Manifest::unsupported`)
 /// and shown as "needs a newer Lodestar", never an error: a later contract may add them.
-pub const KNOWN_CAPABILITIES: [&str; 3] = [CAP_LIBRARY, CAP_METADATA, CAP_INSTALL];
+pub const KNOWN_CAPABILITIES: [&str; 4] = [CAP_LIBRARY, CAP_METADATA, CAP_INSTALL, CAP_ACTIONS];
 pub const CAP_LIBRARY: &str = "library";
 pub const CAP_METADATA: &str = "metadata";
 pub const CAP_INSTALL: &str = "install";
+/// Menu items of its own (`[[actions]]`, see `addons::actions`).
+pub const CAP_ACTIONS: &str = "actions";
+/// Most `[[actions]]` one add-on may declare.
+pub const MAX_ACTIONS: usize = 20;
 /// Largest add-on icon (PNG or SVG).
 pub const MAX_ICON_BYTES: u64 = 512 * 1024;
 const MAX_LABEL_LEN: usize = 60;
@@ -169,6 +173,42 @@ fn validate_v2(m: &mut Manifest) -> anyhow::Result<()> {
         m.library.label = m.name.clone();
     }
     m.library.label = super::run::clip(&m.library.label, MAX_LABEL_LEN);
+    validate_actions(m)
+}
+
+/// `[[actions]]`: each with an id (letters, digits, '-', '_'; once per add-on), a label (the
+/// id when left out) and a scope ("game" when left out). A scope this Lodestar doesn't know
+/// is kept and never shown (a later Lodestar may place it). Declaring actions needs the
+/// `actions` capability.
+fn validate_actions(m: &mut Manifest) -> anyhow::Result<()> {
+    if m.actions.is_empty() {
+        return Ok(());
+    }
+    if !m.has(CAP_ACTIONS) {
+        anyhow::bail!("{MANIFEST_FILE}: an add-on with [[actions]] lists \"actions\" among its `capabilities`");
+    }
+    if m.actions.len() > MAX_ACTIONS {
+        anyhow::bail!("{MANIFEST_FILE}: at most {MAX_ACTIONS} [[actions]]");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for a in &mut m.actions {
+        a.id = a.id.trim().to_string();
+        if !valid_setting_key(&a.id) {
+            anyhow::bail!("{MANIFEST_FILE}: action id \"{}\" may only use letters, digits, '-' and '_'", a.id);
+        }
+        if !seen.insert(a.id.clone()) {
+            anyhow::bail!("{MANIFEST_FILE}: action \"{}\" is declared twice", a.id);
+        }
+        a.label = a.label.trim().to_string();
+        if a.label.is_empty() || a.label.chars().any(hidden_char) {
+            a.label = a.id.clone();
+        }
+        a.label = super::run::clip(&a.label, MAX_LABEL_LEN);
+        a.scope = a.scope.trim().to_lowercase();
+        if a.scope.is_empty() {
+            a.scope = super::ActionDecl::GAME.into();
+        }
+    }
     Ok(())
 }
 
@@ -187,6 +227,8 @@ fn lenient_v1(t: &mut toml::Table) {
     if t.get("capabilities").is_some_and(|v| !str_list(v)) {
         t.remove("capabilities");
     }
+    // Contract 1 had no menu items: a key of that name was never read, and still isn't.
+    t.remove("actions");
     if let Some(lib) = t.get_mut("library").and_then(toml::Value::as_table_mut) {
         if lib.get("label").is_some_and(|v| !v.is_str()) {
             lib.remove("label");
@@ -233,6 +275,13 @@ pub fn contract_error(m: &Manifest) -> Option<String> {
             m.contract
         )
     })
+}
+
+/// A character that shows nothing or changes how the text around it reads (control
+/// characters, right-to-left overrides and isolates): kept out of what an add-on gets shown.
+pub fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// `exec` and `icon` must be plain relative paths inside the add-on folder.

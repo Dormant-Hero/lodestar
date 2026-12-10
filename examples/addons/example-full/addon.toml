@@ -5,12 +5,12 @@ id = "example-full"
 name = "Example Full"
 author = "Lodestar"
 version = "1.0.0"
-description = "Lists two demo games under its own name and icon, and describes them. Shows the contract 2 manifest."
+description = "Lists two demo games under its own name and icon, describes them and adds menu items. Shows the contract 2 manifest."
 homepage = "https://github.com/Dormant-Hero/Lodestar"
 licence = "MIT"
 exec = "main.sh"
 timeout_secs = 10
-capabilities = ["library", "metadata"]
+capabilities = ["library", "metadata", "actions"]
 permissions = []
 icon = "icon.svg"
 
@@ -24,3 +24,15 @@ label = "Name prefix"
 kind = "text"
 default = "Demo"
 help = "Put in front of the demo game names."
+
+# Menu items (the "actions" capability). A "game" item shows in the right-click menu and the
+# controller's game menu of this add-on's games; an "addon" item on its card in Add-ons.
+[[actions]]
+id = "open-page"
+label = "Open on Demo Store"
+scope = "game"
+
+[[actions]]
+id = "hello"
+label = "Say hello"
+scope = "addon"

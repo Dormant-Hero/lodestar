@@ -7,6 +7,8 @@
 //!   URLs are not downloaded here (a scan never touches the network): an add-on that wants its
 //!   art shown downloads it into `LODESTAR_ADDON_DATA` and returns those paths; otherwise the
 //!   regular art look-up (Steam / SteamGridDB) fills missing art by name.
+//! - Claims (contract 2): an entry's `"same_as": {"source", "id", "service"?}` names the game
+//!   another library lists that this one is; `scan::claims` folds that game into it.
 //! - One failing add-on is logged and kept as its `last_error`; the Addon source fails (keeping
 //!   its previous games in the DB) only when every enabled library add-on failed.
 
@@ -76,10 +78,11 @@ pub fn map_reply(mgr: &AddonManager, info: &AddonInfo, reply: &Value, ctx: &Scan
         let mut sg = ScannedGame::new(Source::Addon, format!("{addon}:{gid}"), name);
         sg.installed = g.get("installed").and_then(|v| v.as_bool()).unwrap_or(true);
         sg.install_dir = str_field(g, "install_dir", 4096).filter(|p| p.starts_with('/')).map(PathBuf::from);
-        sg.launch = g
-            .get("launch")
-            .and_then(|l| crate::addons::parse_launch(l, &info.dir))
-            .or_else(|| mgr.direct_launch(info, &gid, &ctx.addons));
+        let own_launch = g.get("launch").and_then(|l| crate::addons::parse_launch(l, &info.dir));
+        if info.manifest.contract >= 2 {
+            sg.same_as = same_as(g, own_launch.is_some());
+        }
+        sg.launch = own_launch.or_else(|| mgr.direct_launch(info, &gid, &ctx.addons));
         sg.art = art_from(g, &info.dir).local;
         sg.meta = meta_from(g);
         sg.playtime_secs = u64_field(g, "playtime_secs");
@@ -92,6 +95,19 @@ pub fn map_reply(mgr: &AddonManager, info: &AddonInfo, reply: &Value, ctx: &Scan
     out
 }
 
+/// An entry's claim, `"same_as": {"source": "lutris", "id": "42"}` (that library's own id) or
+/// `{"source": "lutris", "service": "dlsite", "id": "RJ123456"}` (the id in the store that
+/// library installed it from). Another add-on's games can't be claimed.
+fn same_as(g: &Value, own_launch: bool) -> Option<SameAs> {
+    let v = g.get("same_as")?;
+    let key = str_field(v, "source", 40)?.to_lowercase();
+    let source = Source::from_key(&key).filter(|s| *s != Source::Addon)?;
+    let id = game_id(v)?;
+    let service = str_field(v, "service", 64).map(|s| s.to_lowercase());
+    Some(SameAs { source, id, service, own_launch })
+}
+
+/// The `"id"` of `g`: a string or a number, 1 to 256 characters, no control characters.
 fn game_id(g: &Value) -> Option<String> {
     let id = match g.get("id")? {
         Value::String(s) => s.trim().to_string(),

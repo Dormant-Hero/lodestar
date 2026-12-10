@@ -4,7 +4,7 @@
 //! `~/.var/app/net.lutris.Lutris/data/lutris/pga.db` (Flatpak), opened read-only + immutable so a
 //! running Lutris never sees a lock. `games` table: id, name, slug, runner, platform, installed,
 //! playtime (hours, float), lastplayed (unix), directory, hidden (older versions), year,
-//! installer_slug …  Store clients / launchers (`scan::clients`) are skipped.
+//! installer_slug, service, service_id …  Store clients / launchers (`scan::clients`) are skipped.
 //! Columns are probed with `PRAGMA table_info`, so old and new schemas both work.
 //! Art: `coverart/<slug>.jpg` (data dir, or `~/.cache/lutris/coverart` in newer versions),
 //! `banners/<slug>.jpg` (data dir or cache dir), icons
@@ -77,7 +77,7 @@ fn read_db(ctx: &ScanContext, inst: &Install) -> anyhow::Result<Vec<ScannedGame>
         if cols.contains(c) { c.to_string() } else { "NULL".to_string() }
     };
     let sql = format!(
-        "SELECT id, name, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM games",
+        "SELECT id, name, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM games",
         col("slug"),
         col("runner"),
         col("platform"),
@@ -87,6 +87,8 @@ fn read_db(ctx: &ScanContext, inst: &Install) -> anyhow::Result<Vec<ScannedGame>
         col("directory"),
         col("year"),
         col("installer_slug"),
+        col("service"),
+        col("service_id"),
     );
     let mut st = conn.prepare(&sql)?;
     let rows = st.query_map([], |r| {
@@ -102,6 +104,8 @@ fn read_db(ctx: &ScanContext, inst: &Install) -> anyhow::Result<Vec<ScannedGame>
             directory: text(r, 8),
             year: r.get::<_, Option<i64>>(9).ok().flatten(),
             installer_slug: text(r, 10),
+            service: text(r, 11),
+            service_id: text(r, 12),
         })
     })?;
     let mut out = vec![];
@@ -148,6 +152,9 @@ struct Row {
     directory: String,
     year: Option<i64>,
     installer_slug: String,
+    /// The store Lutris installed the game from ("gog", "dlsite" …) and its id there.
+    service: String,
+    service_id: String,
 }
 
 impl Row {
@@ -175,6 +182,9 @@ impl Row {
         g.meta.release_year = self.year.filter(|y| (1950..3000).contains(y)).map(|y| y as i32);
         if !self.slug.is_empty() && !self.slug.contains('/') {
             g.art = art(inst, &self.slug);
+        }
+        if !self.service.is_empty() && !self.service_id.is_empty() {
+            g.service = Some((self.service.to_lowercase(), self.service_id));
         }
         g
     }
@@ -245,6 +255,8 @@ mod tests {
         assert_eq!(w3.art.cover, Some(data.join("coverart/the-witcher-3.jpg")));
         assert_eq!(w3.art.banner, Some(home.join(".cache/lutris/banners/the-witcher-3.jpg")));
         assert_eq!(w3.meta.release_year, Some(2015));
+        // Installed from GOG through Lutris: what an add-on's claim can name.
+        assert_eq!(w3.service, Some(("gog".into(), "1207664663".into())));
         assert_eq!(
             w3.launch,
             Some(LaunchSpec::Command {
@@ -257,6 +269,7 @@ mod tests {
         let stk = &games[1];
         assert_eq!(stk.platform.as_deref(), Some("linux"));
         assert_eq!(stk.playtime_secs, None);
+        assert_eq!(stk.service, None);
         assert!(stk.art.icon.is_some());
 
         let mut c = ctx(home);
