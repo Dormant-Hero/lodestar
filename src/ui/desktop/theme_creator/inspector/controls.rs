@@ -1,6 +1,6 @@
 //! The control each kind of setting is edited with, drawn from its descriptor row. A control
 //! never changes the theme itself: it asks for an `Edit` of its key, and only when the user
-//! acted this frame, so a control that rounds or clamps a value on its own can't change a
+//! acted (`Panel::emit`), so a control that rounds or clamps a value on its own can't change a
 //! theme nobody touched.
 
 use super::super::super::Pal;
@@ -48,6 +48,8 @@ pub struct Panel<'a> {
     /// The values picker's target, and the value picked in it.
     pub bind: &'a mut Option<BindTarget>,
     pub pick: &'a mut Option<(Id, String)>,
+    /// The field that took the picked value in this frame.
+    pub picked: Option<Id>,
     /// The element's own salt for widget ids.
     pub salt: Id,
     /// The element sits at the top of its view (not inside another).
@@ -147,12 +149,18 @@ impl Panel<'_> {
         }
     }
 
-    /// Ask for `key` to take `value`, when the user acted.
+    /// Ask for `key` to take `value`, when the user acted. A value picked for the control `id`
+    /// was chosen in the frame before, so it counts whatever this frame holds, as a gesture of
+    /// its own.
     pub fn emit(&mut self, ui: &Ui, id: Id, key: &str, value: Option<Value>) {
-        if acted(ui.ctx()) {
-            let gesture = gesture(ui, id);
-            self.edits.push(Edit { key: key.to_string(), value, gesture });
-        }
+        let gesture = if self.picked == Some(id) {
+            GESTURES.fetch_add(1, Ordering::Relaxed)
+        } else if acted(ui.ctx()) {
+            gesture(ui, id)
+        } else {
+            return;
+        };
+        self.edits.push(Edit { key: key.to_string(), value, gesture });
     }
 
     /// How the panel names a layer.
@@ -449,6 +457,7 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
     {
         s.push_str(picked);
         *p.pick = None;
+        p.picked = Some(id);
         changed = true;
     }
     ui.horizontal(|ui| {

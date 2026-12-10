@@ -61,6 +61,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 reading: units::Reading::Pixels,
                 bind: &mut bind,
                 pick: &mut pick,
+                picked: None,
                 salt: Id::unique("insp"),
                 top,
                 unfold: false,
@@ -151,6 +152,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 reading: units::Reading::Pixels,
                 bind: &mut bind,
                 pick: &mut pick,
+                picked: None,
                 salt: Id::unique("date"),
                 top: true,
                 unfold: false,
@@ -294,6 +296,27 @@ impl Frames {
             .into_iter()
             .filter(|(_, at, clip)| clip.contains(*at + egui::vec2(2.0, 6.0)))
             .map(|(t, at, _)| (t, at))
+            .collect()
+    }
+
+    /// One frame of the whole creator window, the values list over it when it is open, given
+    /// `events`: each text it painted and where.
+    fn window(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1480.0, 900.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let (st, pal) = (&mut self.st, &self.pal);
+        // The theme has no folder to save into: as while a save is under way, none is started.
+        d.saving = true;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            super::super::show(&ui.ctx().clone(), st, d, pal, &egui::FontFamily::Proportional);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                _ => None,
+            })
             .collect()
     }
 }
@@ -1106,6 +1129,119 @@ fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in()
     assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}{game.played}"));
     assert_eq!(now(&picked), ["Now: false · {game.favorite} is empty · {game.played} is empty"], "as put in");
     assert_eq!(next_row(&picked), next_row(&settled));
+}
+
+/// The last place `text` was painted: the panel is drawn after the preview, and the values list
+/// after the panel.
+fn last_painted(texts: &[(String, egui::Pos2)], text: &str) -> egui::Pos2 {
+    texts.iter().rfind(|(t, _)| t == text).unwrap_or_else(|| panic!("{text}\n{texts:?}")).1
+}
+
+/// In the whole window: "＋ Value" beside the field holding `field` is clicked.
+fn open_values(d: &mut CreatorDlg, frames: &mut Frames, field: &str) {
+    let settled = (0..4).map(|_| frames.window(d, vec![])).last().expect("a frame");
+    let line = last_painted(&settled, field).y;
+    let button = settled.iter().find(|(t, at)| t == "＋ Value" && (at.y - line).abs() < 8.0).expect("its button").1;
+    for events in click_at(button + egui::vec2(4.0, 4.0)) {
+        frames.window(d, events);
+    }
+}
+
+/// In the whole window, the values list open: `value` is clicked in it, and one more frame is
+/// drawn with no input at all, which is what a mouse leaves it. What that frame painted.
+fn click_value(d: &mut CreatorDlg, frames: &mut Frames, value: &str) -> Vec<(String, egui::Pos2)> {
+    let list = frames.window(d, vec![]);
+    for events in click_at(last_painted(&list, value) + egui::vec2(4.0, 4.0)) {
+        frames.window(d, events);
+    }
+    frames.window(d, vec![])
+}
+
+fn saved(d: &CreatorDlg) -> String {
+    d.doc.as_ref().and_then(|doc| doc.file.to_theme_toml(None).ok()).expect("saves")
+}
+
+#[test]
+fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() {
+    let element = |rest: &str| format!("[[games.elements]]\n{rest}\n");
+    // The theme, its own section when the field is in one, the field's key and what it holds,
+    // the value clicked and what the theme then holds.
+    let fields = [
+        (
+            element("type = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite}\""),
+            None,
+            "visible_if",
+            "{game.favorite}",
+            "Ever played",
+            "visible_if = \"{game.favorite}{game.played}\"",
+        ),
+        (
+            element("type = \"text\"\ntext = \"Made by \""),
+            None,
+            "text",
+            "Made by ",
+            "Developer",
+            "text = \"Made by {game.developer}\"",
+        ),
+        (
+            element("type = \"image\"\npath = \"shelf.png\""),
+            None,
+            "path",
+            "shelf.png",
+            "Banner",
+            "path = \"shelf.png{art.banner}\"",
+        ),
+        (
+            element("type = \"rating\"\nvalue = \"{game.rating}\"\nfilled_path = \"star.png\""),
+            None,
+            "filled_path",
+            "star.png",
+            "Icon",
+            "filled_path = \"star.png{art.icon}\"",
+        ),
+        (
+            SETS_ITS_OWN.to_string(),
+            Some("collection_art.snes"),
+            "collection_art.snes.card",
+            "art/probe.png",
+            "Banner",
+            "card = \"art/probe.png{art.banner}\"",
+        ),
+    ];
+    let undo = || vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)];
+    for (theme, section, key, held, value, written) in fields {
+        let mut d = creator(&theme, Layer::Base);
+        let mut frames = Frames::new();
+        if section.is_some() {
+            d.sel = None;
+            d.insp.section = section.map(str::to_string);
+        }
+        d.insp.reveal = Some(key.to_string());
+        let before = saved(&d);
+        open_values(&mut d, &mut frames, held);
+        let texts = click_value(&mut d, &mut frames, value);
+        assert!(saved(&d).contains(written), "{key}: the theme holds it\n{}", saved(&d));
+        let shown = written.split('"').nth(1).expect("the value");
+        assert!(texts.iter().any(|(t, _)| t == shown), "{key}: the field shows it\n{texts:?}");
+        frames.window(&mut d, undo());
+        assert_eq!(saved(&d), before, "{key}: one undo takes it out");
+        assert_eq!(d.doc.as_ref().and_then(Doc::undo_label), None, "{key}: and is all there is to undo");
+    }
+
+    // After typing in the same field, the click is a step of its own.
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+        frames.frame(&mut d, events);
+    }
+    frames.frame(&mut d, vec![key_press(egui::Key::End, egui::Modifiers::NONE), egui::Event::Text(" && ".into())]);
+    open_values(&mut d, &mut frames, "{game.favorite} && ");
+    click_value(&mut d, &mut frames, "Ever played");
+    let condition = |d: &CreatorDlg| first(d).common().visible_if.clone().unwrap_or_default();
+    assert_eq!(condition(&d), "{game.favorite} && {game.played}");
+    frames.window(&mut d, undo());
+    assert_eq!(condition(&d), "{game.favorite} && ", "the value is taken out, what was typed stays");
+    frames.window(&mut d, undo());
+    assert_eq!(condition(&d), "{game.favorite}");
 }
 
 /// The heading of "When it shows" and what is painted after it: how much of it is set while

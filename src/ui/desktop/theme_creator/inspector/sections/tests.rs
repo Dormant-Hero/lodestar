@@ -53,6 +53,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
             reading: units::Reading::Pixels,
             bind: &mut bind,
             pick: &mut pick,
+            picked: None,
             salt: Id::unique("sections"),
             top: false,
             unfold: true,

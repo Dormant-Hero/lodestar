@@ -641,6 +641,7 @@ fn settings(
         reading: d.insp.reading,
         bind: &mut d.bind,
         pick: &mut d.bind_pick,
+        picked: None,
         salt: Id::unique(("ls_creator_insp", d.view, p)),
         top: p.sub.is_empty(),
         unfold: false,

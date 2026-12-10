@@ -236,6 +236,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         reading: d.insp.reading,
         bind: &mut d.bind,
         pick: &mut d.bind_pick,
+        picked: None,
         salt: Id::unique(("ls_creator_section", path)),
         top: false,
         unfold: false,
