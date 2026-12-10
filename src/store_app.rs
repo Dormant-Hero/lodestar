@@ -39,6 +39,7 @@
 //!   Minecraft, Moonlight, Lutris, Bottles, Faugus, desktop, manual: none
 
 use crate::app::AppState;
+use crate::launch::scope::{self, Kind, Scope};
 use crate::model::*;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -653,7 +654,8 @@ fn spawn_detached(program: String, args: Vec<String>, env: Vec<(String, String)>
         if let Some(d) = cwd.filter(|d| d.is_dir()) {
             cmd.current_dir(d);
         }
-        match cmd.spawn() {
+        let name = Path::new(&program).file_name().map_or(program.clone(), |n| n.to_string_lossy().into_owned());
+        match scope::spawn(cmd, &Scope::new(Kind::Store, &name)) {
             Ok(mut child) => {
                 let _ = child.wait();
             }

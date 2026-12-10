@@ -496,21 +496,20 @@ pub fn checked_url(url: &str) -> Result<&str, String> {
 
 /// `xdg-open <target>` without blocking; the child is reaped on a helper thread.
 fn spawn_xdg_open(target: std::ffi::OsString) {
-    let spawned =
-        std::thread::Builder::new().name("xdg-open".into()).spawn(move || {
-            match std::process::Command::new("xdg-open")
-                .arg(&target)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
-                Ok(mut child) => {
-                    let _ = child.wait();
-                }
-                Err(e) => log::warn!("xdg-open {}: {e}", target.to_string_lossy()),
+    let spawned = std::thread::Builder::new().name("xdg-open".into()).spawn(move || {
+        use crate::launch::scope::{self, Kind, Scope};
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(&target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match scope::spawn(cmd, &Scope::new(Kind::Open, "xdg-open")) {
+            Ok(mut child) => {
+                let _ = child.wait();
             }
-        });
+            Err(e) => log::warn!("xdg-open {}: {e}", target.to_string_lossy()),
+        }
+    });
     if let Err(e) = spawned {
         log::warn!("couldn't start xdg-open: {e}");
     }

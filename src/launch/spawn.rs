@@ -114,7 +114,8 @@ impl SpawnJob {
                 Ok(())
             });
         }
-        let child = cmd.spawn().with_context(|| format!("couldn't start {}", r.program))?;
+        let child = scope::spawn(cmd, &scope::Scope::new(scope::Kind::Game(id), &name))
+            .with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
         let _ = monitor.send(track::Msg::Track { id, child, mode, log: log_path, tag, folder, announced });
         Ok(())

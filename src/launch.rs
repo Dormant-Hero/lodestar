@@ -42,6 +42,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) mod detached;
+pub(crate) mod scope;
 pub(crate) mod track;
 
 pub mod scripts;
