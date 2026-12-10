@@ -270,7 +270,7 @@ fn addon_entries(ui: &mut egui::Ui, caps: Option<&StoreCaps>, actions: &mut Vec<
     ui.separator();
     for item in &c.addon_actions {
         if ui.button(&item.label).clicked() {
-            actions.push(Action::AddonAction(item.clone()));
+            actions.push(Action::AddonItem(item.clone()));
         }
     }
 }
