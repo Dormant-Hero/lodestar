@@ -206,6 +206,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
              Only the labels change: the button in the same place always does the same thing.",
             pal,
         );
+        ch |= ui.checkbox(&mut c.prompts_follow_input, crate::ui::controller::settings::KEYBOARD_PROMPTS).changed();
         let prompts = Prompts::new(c.button_prompts.resolve(|| Some(detected)), c.swap_ab);
         let hints = [
             Hint::new(Button::A, "Select"),

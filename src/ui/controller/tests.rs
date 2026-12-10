@@ -378,6 +378,42 @@ fn button_prompts_setting_cycles_and_wins_over_detection() {
     assert_eq!(st.config.controller.button_prompts, ButtonPrompts::Auto);
 }
 
+#[test]
+fn keyboard_prompts_follow_the_device_in_use_only_when_on() {
+    use crate::input::ButtonStyle;
+    use crate::ui::controller::settings::KEYBOARD_PROMPTS;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    let pad = st.pad_prompts().style;
+    let value = |st: &AppState| {
+        ControllerUi::settings_items(st, 1).into_iter().find(|i| i.label == KEYBOARD_PROMPTS).and_then(|i| i.value)
+    };
+    // Off (the default): the keyboard changes nothing.
+    assert_eq!(value(&st).as_deref(), Some("Off"));
+    st.last_device.frame(false, true);
+    assert_eq!(st.prompts().style, pad);
+    // On, from the settings page: keys while the keyboard is in use, the pad from its first press.
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::KeyboardPrompts), 0.0);
+    assert!(crate::config::Config::load(&st.paths).controller.prompts_follow_input, "saved");
+    assert_eq!(value(&st).as_deref(), Some("On"));
+    assert_eq!(st.prompts().style, ButtonStyle::Keyboard);
+    assert_eq!(st.prompts().name(Button::A), "Enter");
+    // The Button prompts line keeps naming the pad's style.
+    assert!(
+        !ControllerUi::button_prompts_value(&st).contains("Keyboard"),
+        "{}",
+        ControllerUi::button_prompts_value(&st)
+    );
+    st.last_device.frame(true, false);
+    assert_eq!(st.prompts().style, pad);
+    // Swapped confirm / back is a pad matter: Enter still confirms.
+    ui.menu_act(&mut st, Act::ToggleSwapAb, 0.0);
+    st.last_device.frame(false, true);
+    assert_eq!(st.prompts().name(Button::A), "Enter");
+    assert_eq!(st.prompts().name(Button::B), "Esc");
+}
+
 fn emulated(id: i64, name: &str, platform: &str) -> Game {
     Game {
         source: Source::Emulator,
@@ -1386,4 +1422,45 @@ fn the_game_menu_ends_with_the_add_ons_items() {
     assert!(items.iter().any(|i| i.label == "Hide game"));
     st.config.addons.enabled.clear();
     assert!(!ui.game_option_items(&st, id).iter().any(|i| i.label == "Open on Shop"));
+}
+
+#[test]
+fn a_key_switches_the_hints_to_keys_and_any_pad_press_back_but_not_in_screenshot_runs() {
+    use crate::input::device::Device;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let ctx = egui::Context::default();
+    let frame = |st: &mut AppState, events: Vec<egui::Event>, pad: bool, scripted: bool| {
+        ctx.begin_pass(egui::RawInput { events, ..Default::default() });
+        ctx.input(|i| st.note_input(pad, scripted, i));
+        ctx.end_pass().textures_delta.clear();
+        st.last_device.device()
+    };
+    let key = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert_eq!(frame(&mut st, vec![key], false, false), Device::Keyboard);
+    // A real pad in a scripted screenshot run changes nothing.
+    assert_eq!(frame(&mut st, vec![], true, true), Device::Keyboard);
+    // Any pad press, the menu button too (`input::PadPass` counts it before taking it out).
+    assert_eq!(frame(&mut st, vec![], true, false), Device::Pad);
+}
+
+#[test]
+fn the_theme_menus_line_names_what_the_hints_show_after_a_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.prompts_follow_input = true;
+    let mut ui = ControllerUi::new();
+    ui.follow_prompts(&st);
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    let line = |ui: &ControllerUi| ui.menus.last().and_then(|m| m.subtitle.clone()).unwrap();
+    assert!(!line(&ui).contains("Enter"), "{}", line(&ui));
+    st.last_device.frame(false, true);
+    ui.follow_prompts(&st);
+    assert!(line(&ui).contains("Enter to keep · Esc to cancel"), "{}", line(&ui));
 }

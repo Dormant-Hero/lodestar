@@ -48,7 +48,7 @@ impl ControllerUi {
     pub(super) fn button_prompts_value(st: &AppState) -> String {
         use crate::config::ButtonPrompts;
         match st.config.controller.button_prompts {
-            ButtonPrompts::Auto => format!("Automatic ({})", st.prompts().style.label()),
+            ButtonPrompts::Auto => format!("Automatic ({})", st.pad_prompts().style.label()),
             p => p.label().to_string(),
         }
     }

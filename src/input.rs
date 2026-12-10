@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 mod pad;
 pub use pad::{PadConfig, PadInput, PadMapper, Recorded};
+pub mod device;
 pub mod gate;
 pub mod style;
 pub use gate::Gate;
@@ -114,6 +115,25 @@ const RECORD_LEASE: Duration = Duration::from_millis(1500);
 pub enum RecordPoll {
     Waiting(MenuCombo),
     Done(Recorded),
+}
+
+/// One pass of pad presses, the menu button taken out of the navigation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PadPass {
+    pub navs: Vec<Nav>,
+    /// The menu button (Home or the combination) was pressed.
+    pub guide: bool,
+    /// Any button was pressed, the menu button too (the hints follow the pad again).
+    pub pressed: bool,
+}
+
+impl PadPass {
+    pub fn of(mut navs: Vec<Nav>) -> PadPass {
+        let pressed = !navs.is_empty();
+        let guide = navs.contains(&Nav::Guide);
+        navs.retain(|n| *n != Nav::Guide);
+        PadPass { navs, guide, pressed }
+    }
 }
 
 /// A navigation from the pad thread and, for a hold-repeat, the repeat it belongs to (else 0).
@@ -521,6 +541,15 @@ mod tests {
         assert_eq!(map_key(Key::Backspace, n, true), None);
         assert_eq!(map_key(Key::F, n, true), None);
         assert_eq!(map_key(Key::ArrowDown, n, true), None);
+    }
+
+    #[test]
+    fn the_menu_button_alone_counts_as_a_press() {
+        let home = PadPass::of(vec![Nav::Guide]);
+        assert_eq!(home, PadPass { navs: vec![], guide: true, pressed: true });
+        let both = PadPass::of(vec![Nav::Down, Nav::Guide]);
+        assert_eq!(both, PadPass { navs: vec![Nav::Down], guide: true, pressed: true });
+        assert_eq!(PadPass::of(vec![]), PadPass { navs: vec![], guide: false, pressed: false });
     }
 
     #[test]

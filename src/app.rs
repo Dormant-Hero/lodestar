@@ -137,6 +137,8 @@ pub struct AppState {
     pub images: ImageCache,
     pub launcher: Launcher,
     pub input: InputHub,
+    /// The pad, or the keyboard and mouse, whichever was used last (for keyboard prompts).
+    pub last_device: input::device::LastDevice,
     pub metadata: MetadataFetcher,
     /// Achievements on game pages (worker + answers so far).
     pub achievements: crate::achievements::Hub,
@@ -274,6 +276,7 @@ impl AppState {
             images: ImageCache::new(ctx, paths.thumbs_dir()),
             launcher: Launcher::with_log_dir(ctx, paths.cache_dir.join("logs")),
             input: InputHub::new(ctx, &config.controller),
+            last_device: input::device::LastDevice::starting(std::env::var("LODESTAR_LAST_INPUT").ok().as_deref()),
             metadata: MetadataFetcher::new(ctx, paths.art_dir(), &config.metadata),
             achievements: crate::achievements::Hub::new(ctx, paths.cache_dir.join("achievements")),
             achievements_fake_for: None,
@@ -867,9 +870,26 @@ impl AppState {
         self.config.controller.fullscreen && !self.force_windowed
     }
 
-    /// Button prompts to draw: the manual choice, else the style of the pad used last
-    /// (`LODESTAR_FAKE_PAD` stands in for it; screenshot runs never look at real pads).
+    /// This frame's input, for the hints that follow the device in use: `pad`, a pad button
+    /// went down (the menu button too; pad presses count whatever the safety gate then does
+    /// with them, the pad was in the hand). A scripted screenshot run ignores real pads. `i`:
+    /// what egui saw, read before `keyboard_nav` takes the mapped keys out of it.
+    pub fn note_input(&mut self, pad: bool, scripted: bool, i: &egui::InputState) {
+        self.last_device.frame(pad && !scripted, input::device::keyboard_or_mouse_used(i));
+    }
+
+    /// Button prompts to draw: the pad's (`pad_prompts`), or the keys while the keyboard or
+    /// mouse is in use and the setting asks for them.
     pub fn prompts(&self) -> input::Prompts {
+        let keyboard =
+            self.config.controller.prompts_follow_input && self.last_device.device() == input::device::Device::Keyboard;
+        if keyboard { input::Prompts::new(input::ButtonStyle::Keyboard, false) } else { self.pad_prompts() }
+    }
+
+    /// The pad's button prompts: the manual choice, else the style of the pad used last
+    /// (`LODESTAR_FAKE_PAD` stands in for it; screenshot runs never look at real pads). The
+    /// theme creator's preview always shows these: a controller theme is designed for the pad.
+    pub fn pad_prompts(&self) -> input::Prompts {
         let c = &self.config.controller;
         input::Prompts::new(c.button_prompts.resolve(|| self.detected_button_style()), c.swap_ab)
     }

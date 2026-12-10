@@ -36,6 +36,9 @@ pub struct App {
     /// Gamepad navigation drained in `logic` (which also runs while the window is hidden, so
     /// the Home button can summon it) for the next `ui` pass.
     pad_navs: Vec<Nav>,
+    /// A pad button went down (the menu button too, which `pad_navs` leaves out) since the
+    /// last `ui` pass: the hints follow the pad again (`AppState::note_input`).
+    pad_pressed: bool,
     guide: input::gate::GuideDebounce,
     /// Screenshot-run performance probes (app/probe.rs).
     idle_probe: Option<probe::IdleProbe>,
@@ -165,6 +168,7 @@ impl App {
             desktop_pad_logged: None,
             main_win: Default::default(),
             pad_navs: vec![],
+            pad_pressed: false,
             guide: Default::default(),
             idle_probe: probe::IdleProbe::from_env().filter(|_| scripted),
             frame_stats: (scripted && probe::FrameStats::wanted()).then(Default::default),
@@ -276,30 +280,31 @@ impl App {
             && self.st.launcher.running().is_none()
             && self.opts.screenshot.is_none();
         crate::media::audio::sync_app(&self.st, audio_active);
-        let mut pads = self.st.input.drain();
-        if pads.contains(&Nav::Guide) {
-            pads.retain(|n| *n != Nav::Guide);
-            if self.guide.press(Instant::now()) {
-                let summon = !sit.is_focused();
-                if !summon || self.st.config.controller.guide_opens_lodestar {
-                    if summon {
-                        log::info!("menu button: bringing Lodestar to the front");
-                        self.st.show_window();
-                    }
-                    let now = ctx.input(|i| i.time);
-                    self.controller.on_guide(&mut self.st, summon, now);
-                    ctx.request_repaint();
+        let pads = input::PadPass::of(self.st.input.drain());
+        self.pad_pressed |= pads.pressed;
+        if pads.guide && self.guide.press(Instant::now()) {
+            let summon = !sit.is_focused();
+            if !summon || self.st.config.controller.guide_opens_lodestar {
+                if summon {
+                    log::info!("menu button: bringing Lodestar to the front");
+                    self.st.show_window();
                 }
+                let now = ctx.input(|i| i.time);
+                self.controller.on_guide(&mut self.st, summon, now);
+                ctx.request_repaint();
             }
         }
         // Only the latest pass's input: what came while the window was hidden is dropped.
-        self.pad_navs = pads;
+        self.pad_navs = pads.navs;
     }
 
     fn collect_navs(&mut self, ctx: &egui::Context) -> Vec<Nav> {
         let controller = self.st.mode == Mode::Controller;
         let sit = self.situation(ctx);
         let pads = std::mem::take(&mut self.pad_navs);
+        // Before `keyboard_nav` takes the mapped keys out of the events.
+        let pad = std::mem::take(&mut self.pad_pressed);
+        ctx.input(|i| self.st.note_input(pad, sit.scripted, i));
         let mut navs = if sit.scripted {
             // Scripted screenshot runs must never act on a real gamepad (evdev is read
             // regardless of which window has focus): a stray press could launch a real game.

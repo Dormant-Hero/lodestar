@@ -69,6 +69,8 @@ ENVIRONMENT
   LODESTAR_UI_TIMING=1      log desktop UI time per frame
   LODESTAR_FAKE_PAD=VID:NAME  act as if this gamepad were in use for button prompts, e.g.
                             054c:Wireless Controller (screenshot runs never look at real pads)
+  LODESTAR_LAST_INPUT=keyboard  act as if the keyboard had been used last (keyboard prompts,
+                            when that setting is on)
   RUST_LOG=lodestar=debug   more logging
 ";
 

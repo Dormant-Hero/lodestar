@@ -29,6 +29,9 @@ pub struct ControllerConfig {
     pub guide_opens_controller_mode: bool,
     /// Which controller's labels button prompts show. `auto` follows the pad last used.
     pub button_prompts: ButtonPrompts,
+    /// Button prompts show keyboard keys while the keyboard or mouse is in use, the pad's
+    /// buttons again from its first press. Off: always the pad's buttons.
+    pub prompts_follow_input: bool,
     /// The menu button (Home or the combination) brings Lodestar to the front (from the tray,
     /// minimised or behind other windows); while a game runs it opens the in-game menu.
     pub guide_opens_lodestar: bool,
@@ -249,6 +252,7 @@ impl Default for ControllerConfig {
             allow_quit: true,
             guide_opens_controller_mode: false,
             button_prompts: ButtonPrompts::Auto,
+            prompts_follow_input: false,
             guide_opens_lodestar: true,
             background_input: true,
             desktop_navigation: true,

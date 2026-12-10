@@ -62,6 +62,8 @@ pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodesta
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
 /// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
+/// Button prompts → keyboard keys, the same in both Settings.
+pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
 /// What prompts call the menu button ("L3 + R3", "Home").
 pub(crate) fn menu_button_name(st: &AppState) -> String {
@@ -166,6 +168,11 @@ impl ControllerUi {
                     Self::missing_items(&mut v, crate::media::deps::Need::Video);
                 }
                 v.push(Item::value("Button prompts", Self::button_prompts_value(st), Act::CycleButtonPrompts));
+                v.push(Item::value(
+                    KEYBOARD_PROMPTS,
+                    on(c.prompts_follow_input),
+                    Act::Setting(Setting::KeyboardPrompts),
+                ));
             }
             2 => {
                 v.push(Item::info(
@@ -463,6 +470,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::GuideDesktop => c.guide_opens_controller_mode = !c.guide_opens_controller_mode,
         Setting::HideCursor => c.hide_cursor = !c.hide_cursor,
         Setting::ForegroundOnly => c.background_input = !c.background_input,
+        Setting::KeyboardPrompts => c.prompts_follow_input = !c.prompts_follow_input,
         Setting::Videos => c.theme_videos = !c.theme_videos,
         Setting::NavSounds => c.nav_sounds = c.nav_sounds.next(),
         Setting::Music => c.music = c.music.next(),
@@ -638,6 +646,7 @@ text = "{system.battery}"
             Setting::GuideDesktop,
             Setting::HideCursor,
             Setting::ForegroundOnly,
+            Setting::KeyboardPrompts,
             Setting::Videos,
             Setting::MenuButton,
             Setting::Achievements,

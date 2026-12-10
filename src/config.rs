@@ -1340,6 +1340,20 @@ emu_sources_off = ["ScreenScraper", "Steam"]
     }
 
     #[test]
+    fn keyboard_prompts_setting() {
+        // Off for everyone until asked for: old configs and new ones alike.
+        let old: Config = toml::from_str("[controller]\nswap_ab = true\n").unwrap();
+        assert!(!old.controller.prompts_follow_input);
+        assert!(!Config::default().controller.prompts_follow_input);
+        let mut c = Config::default();
+        c.controller.prompts_follow_input = true;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("prompts_follow_input = true"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.controller.prompts_follow_input);
+    }
+
+    #[test]
     fn emulation_defaults_and_lenient_rom_folders() {
         let e = EmulationConfig::default();
         assert!(e.auto_emulators && e.auto_folders && e.fullscreen);

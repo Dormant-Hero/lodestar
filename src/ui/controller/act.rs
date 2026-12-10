@@ -319,13 +319,17 @@ impl ControllerUi {
         self.refresh_settings(st);
     }
 
+    /// The theme menu's line under its title, naming the buttons (or keys) the hints show now.
+    pub(super) fn theme_menu_subtitle(st: &AppState) -> String {
+        let p = st.prompts();
+        format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
+    }
+
     /// Menu → Controller theme: the themes, previewed live while the cursor moves.
     fn open_theme_menu(&mut self, st: &AppState, now: f64) {
         self.theme_preview = Some(ThemePreview { original: st.controller_theme.clone(), cache: HashMap::new() });
-        let mut m = Menu::new(MenuKind::Themes, "Controller theme", Self::theme_items(st), now).with_subtitle({
-            let p = st.prompts();
-            format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
-        });
+        let mut m = Menu::new(MenuKind::Themes, "Controller theme", Self::theme_items(st), now)
+            .with_subtitle(Self::theme_menu_subtitle(st));
         m.select_act(&Act::SetTheme(st.theme_key(Part::Controller).to_string()));
         self.menus.push(m);
     }

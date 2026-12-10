@@ -175,6 +175,8 @@ pub enum Setting {
     GuideDesktop,
     HideCursor,
     ForegroundOnly,
+    /// Settings → Visuals: keyboard keys as button prompts while the keyboard or mouse is used.
+    KeyboardPrompts,
     /// Settings → Visuals: theme videos.
     Videos,
     /// Settings → Audio.
