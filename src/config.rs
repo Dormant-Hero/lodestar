@@ -328,6 +328,17 @@ impl MetadataConfig {
     pub fn meta_source_on(&self, k: crate::metadata::MetaSource) -> bool {
         crate::metadata::MetaList.is_on(self, k) && (k != crate::metadata::MetaSource::Steam || self.steam_store)
     }
+    /// Why no metadata source can run, when none can: Settings and Edit Game Details grey their
+    /// title-matching controls with it, naming the step to take.
+    pub fn no_meta_source(&self) -> Option<NoMetaSource> {
+        if crate::metadata::MetaSource::ALL.iter().any(|k| self.meta_source_on(*k)) {
+            None
+        } else if !self.steam_store {
+            Some(NoMetaSource::SteamStoreOff)
+        } else {
+            Some(NoMetaSource::AllOff)
+        }
+    }
     /// Drop source names Lodestar doesn't have (a source that was removed, hand edits) from the
     /// order and on / off lists, so they aren't saved again.
     fn drop_unknown_sources(&mut self) {
@@ -341,6 +352,32 @@ impl MetadataConfig {
         let known_meta = |n: &String| crate::metadata::MetaList.named(n).is_some();
         self.meta_source_order.retain(known_meta);
         self.meta_sources_off.retain(known_meta);
+    }
+}
+
+/// Why no metadata source can run (`MetadataConfig::no_meta_source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoMetaSource {
+    /// The Steam store checkbox is off, which rules out Steam whatever its row says.
+    SteamStoreOff,
+    /// Every store in the Metadata sources list is switched off.
+    AllOff,
+}
+
+impl NoMetaSource {
+    /// The step to take, said on the Settings → Metadata page itself.
+    pub fn in_settings(self) -> &'static str {
+        match self {
+            NoMetaSource::SteamStoreOff => "Needs the Steam store checkbox at the top of this page.",
+            NoMetaSource::AllOff => "Switch a store on in Metadata sources first.",
+        }
+    }
+    /// The step to take, said anywhere else.
+    pub fn elsewhere(self) -> &'static str {
+        match self {
+            NoMetaSource::SteamStoreOff => "Needs the Steam store switched on in Settings → Metadata.",
+            NoMetaSource::AllOff => "No metadata source is switched on in Settings → Metadata.",
+        }
     }
 }
 

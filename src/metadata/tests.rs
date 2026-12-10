@@ -785,10 +785,15 @@ fn metadata_sources_order_and_switches() {
     assert_eq!(c.meta_sources_off, ["Steam"], "switched off once");
     MetaList.move_source(&mut c, MetaSource::Steam, true); // already first
     assert!(c.meta_source_order.is_empty());
-    // The Steam store switch still rules Steam as a whole.
+    // The Steam store switch still rules Steam as a whole; the reason names the right step.
+    use crate::config::NoMetaSource;
+    assert_eq!(c.no_meta_source(), Some(NoMetaSource::AllOff));
     MetaList.set_enabled(&mut c, MetaSource::Steam, true);
+    assert_eq!(c.no_meta_source(), None);
     c.steam_store = false;
     assert!(!c.meta_source_on(MetaSource::Steam));
+    assert_eq!(c.no_meta_source(), Some(NoMetaSource::SteamStoreOff));
+    assert_ne!(NoMetaSource::SteamStoreOff.elsewhere(), NoMetaSource::AllOff.elsewhere());
     // Saved and read back; unknown names (a removed source, hand edits) are dropped.
     let text = toml::to_string_pretty(&crate::config::Config { metadata: c.clone(), ..Default::default() }).unwrap();
     let back: crate::config::Config = toml::from_str(&text).unwrap();

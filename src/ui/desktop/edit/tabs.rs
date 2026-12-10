@@ -460,8 +460,8 @@ fn metadata_source_combo(ui: &mut Ui, st: &AppState, d: &mut EditDlg, w: f32) {
         choices.push(Some(cur));
     }
     // Nothing to pick while no source is on (a stored choice can still be cleared).
-    let any = choices.len() > 1;
-    ui.add_enabled_ui(any, |ui| {
+    let no_source = cfg.no_meta_source();
+    ui.add_enabled_ui(no_source.is_none(), |ui| {
         egui::ComboBox::from_id_salt("ls_edit_metadata_source")
             .width(w - RESET_W - ui.spacing().item_spacing.x)
             .selected_text(label(d.metadata_source))
@@ -479,7 +479,7 @@ fn metadata_source_combo(ui: &mut Ui, st: &AppState, d: &mut EditDlg, w: f32) {
                  game's own store, and other stores only with \"Also match non-Steam games by exact \
                  title\" on (Settings → Metadata). IGDB and Wikipedia fill what is left either way.",
             )
-            .on_disabled_hover_text("No metadata source is switched on in Settings → Metadata.");
+            .on_disabled_hover_text(no_source.map(|why| why.elsewhere()).unwrap_or_default());
     });
 }
 

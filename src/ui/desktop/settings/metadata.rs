@@ -62,14 +62,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch |= crate::ui::desktop::sources_ui::meta_source_list(ui, st, pal);
     ui.add_space(4.0);
     // Pointless while no source in the list can run; the reason is the step to take.
-    let m = &st.config.metadata;
-    let no_source = if m.meta_source_on(crate::metadata::MetaSource::Steam) {
-        None
-    } else if !m.steam_store {
-        Some("Needs the Steam store checkbox at the top of this page.")
-    } else {
-        Some("Switch a store on in Metadata sources first.")
-    };
+    let no_source = st.config.metadata.no_meta_source().map(|why| why.in_settings());
     ch |= ui
         .add_enabled(
             no_source.is_none(),
