@@ -943,6 +943,10 @@ fn layout_page(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, bo
 /// The values picker: every value a theme can show, grouped, with what it is for the game /
 /// collection the preview shows now.
 fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
+    // A value picked in the frame before was for the panel drawn just now. One that no field
+    // took has no field any more (an undo took its element away): it is not kept for a field
+    // drawn later at the same place.
+    d.bind_pick = None;
     let Some(target) = d.bind.clone() else { return };
     let mut open = true;
     let mut chosen = None;

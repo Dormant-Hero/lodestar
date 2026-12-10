@@ -1244,6 +1244,27 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
     assert_eq!(condition(&d), "{game.favorite}");
 }
 
+#[test]
+fn a_value_clicked_for_a_field_that_is_gone_goes_into_no_field() {
+    let mut d = creator("[[games.elements]]\ntype = \"text\"\ntext = \"a\"\n", Layer::Base);
+    let mut frames = Frames::new();
+    let added = element("type = 'text'\ntext = 'b'\nvisible_if = '{game.favorite}'");
+    d.doc.as_mut().expect("a theme").change("Add an element", |f| f.games.elements.push(added));
+    d.sel = Some(ElPath::top(1));
+    d.insp.reveal = Some("visible_if".into());
+    open_values(&mut d, &mut frames, "{game.favorite}");
+    // Undone while the list is open: the element is gone, and its field with it.
+    frames.window(&mut d, vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)]);
+    assert_eq!(d.sel, None);
+    click_value(&mut d, &mut frames, "Ever played");
+    // Back again and selected, it is as it was added.
+    frames.window(&mut d, vec![key_press(egui::Key::Y, egui::Modifiers::COMMAND)]);
+    d.sel = Some(ElPath::top(1));
+    (0..2).for_each(|_| _ = frames.window(&mut d, vec![]));
+    let back = d.doc.as_ref().and_then(|doc| doc.file.games.elements.get(1).cloned()).expect("the element");
+    assert_eq!(back.common().visible_if.as_deref(), Some("{game.favorite}"));
+}
+
 /// The heading of "When it shows" and what is painted after it: how much of it is set while
 /// it is closed, its first row while it is open.
 fn when_it_shows(texts: &[(String, egui::Pos2)]) -> [&str; 2] {
