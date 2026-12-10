@@ -1691,19 +1691,23 @@ fn an_add_on_goes_with_the_game_in_its_folder_only_when_nothing_says_otherwise()
     write_file(&sw.join("Hades/Hades.xci"), [0u8; 0x400]);
     write_file(&sw.join("Hades/0100535012974800.nsp"), nsp("0100535012974800"));
     write_file(&sw.join("Hades/[0100535012974800][v65536].nsp"), nsp("0100535012974800"));
+    // A DLC whose file has no ticket to read its title id from.
+    write_file(&sw.join("Hades/0100535012975001.nsp"), b"PFS0");
     let games = preview_folder(&c, &folder(&sw)).unwrap();
     assert_eq!(
         summary(&games),
         [
-            ("Hades".to_string(), 2),
+            ("Hades".to_string(), 3),
             ("Metroid Dread".to_string(), 0),
             ("Pokémon Scarlet".to_string(), 0),
             ("Super Mario Odyssey".to_string(), 1),
             ("Zelda Tears of the Kingdom".to_string(), 0)
         ]
     );
-    let hades = games.iter().find(|g| g.name == "Hades").unwrap().emu.as_ref().unwrap();
-    assert_eq!(hades.updates.len(), 2);
+    let hades = games.iter().find(|g| g.name == "Hades").unwrap();
+    let e = hades.emu.as_ref().unwrap();
+    assert_eq!((e.updates.len(), e.dlc.len()), (2, 1));
+    assert_eq!(play_file(vec![ryujinx()], hades), sw.join("Hades/Hades.xci"));
     let gba = tmp.path().join("gba");
     write_file(&gba.join("Translations/Mother 3 (Japan) (Patch).gba"), [1u8; 0x200]);
     write_file(&gba.join("Translations/Tales of Phantasia (Japan).gba"), [2u8; 0x200]);
@@ -1718,7 +1722,8 @@ fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
     let dlc = tmp.path().join("switch/Octopath Traveler II [0100A3501946F000][v0].nsp");
     let cia = tmp.path().join("3ds/Pokemon X (USA) [0004008C00055D00].cia");
     let game = tmp.path().join("switch/Octopath Traveler II [0100A3501946E000][v0].nsp");
-    for p in [&dlc, &cia, &game] {
+    let bare = tmp.path().join("switch/0100535012975001.nsp");
+    for p in [&dlc, &cia, &game, &bare] {
         write_file(p, [0u8; 16]);
     }
     // What an older version stored: the title id, but no role (or one read by 12 bits).
@@ -1729,6 +1734,7 @@ fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
             dlc.to_string_lossy(): entry("0100A3501946F000"),
             cia.to_string_lossy(): entry("0004008C00055D00"),
             game.to_string_lossy(): entry("0100A3501946E000"),
+            bare.to_string_lossy(): { "size": 16, "mtime": 7, "probe": {} },
         }
     });
     let cache_file = tmp.path().join("hash-cache.json");
@@ -1737,7 +1743,8 @@ fn add_ons_known_by_title_id_alone_are_found_in_an_older_scan_cache() {
     assert_eq!(cache.probe(&dlc, 16, 7).role, Some(Role::Dlc));
     assert_eq!(cache.probe(&cia, 16, 7).role, Some(Role::Dlc));
     assert_eq!(cache.probe(&game, 16, 7).role, None);
-    assert_eq!(cache.hits, 3);
+    assert_eq!(cache.probe(&bare, 16, 7).role, Some(Role::Dlc), "its name is its title id");
+    assert_eq!(cache.hits, 4);
 }
 
 /// A one-track PS1 disc: a raw .bin booting `serial` (made unique by `tag`) and its cue text.

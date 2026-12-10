@@ -463,11 +463,12 @@ pub fn uninformative(name: &str) -> bool {
         || serial_shaped
 }
 
-/// The 16-hex Switch title id in a name (`[0100ABF008968000]`).
+/// The 16-hex Switch title id in a name (`[0100ABF008968000]`), or the name itself when it is
+/// only a title id (`0100ABF008968000`).
 pub fn switch_title_id(name: &str) -> Option<String> {
-    split_tags(name)
-        .1
-        .into_iter()
+    let (title, tags) = split_tags(name);
+    std::iter::once(title.trim().to_string())
+        .chain(tags)
         .find(|t| t.len() == 16 && t.chars().all(|c| c.is_ascii_hexdigit()))
         .map(|t| t.to_ascii_uppercase())
 }
@@ -616,6 +617,9 @@ mod tests {
         assert_eq!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (USA) (Disc 3)"));
         assert_ne!(disc_group_key("FF7 (USA) (Disc 1)"), disc_group_key("FF7 (Europe) (Disc 2)"));
         assert_eq!(switch_title_id("Pokemon Sword[0100abf008968000][US][v0]").as_deref(), Some("0100ABF008968000"));
+        assert_eq!(switch_title_id("0100535012975001").as_deref(), Some("0100535012975001"));
+        assert_eq!(switch_title_id("0100535012974800 (1)").as_deref(), Some("0100535012974800"));
+        assert_eq!(switch_title_id("Hades 0100535012974000"), None);
         assert_eq!(
             addon_tag("Legend of Zelda, The - Breath of the Wild (USA) (Update)"),
             Some(super::super::Role::Update)
