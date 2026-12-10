@@ -274,7 +274,7 @@ pub(crate) fn switch_off_changed(st: &mut AppState) -> Vec<String> {
     changed
 }
 
-/// Add-ons that are on but were never asked about (before 0.19 one that asked for nothing was
+/// Add-ons that are on but were never asked about (before 0.18.10 one that asked for nothing was
 /// switched on without a prompt, and nothing was stored): what they ask for and do now counts as
 /// allowed, so they stay on and only a later change asks again. Run when the window opens, before
 /// any update is installed from it.

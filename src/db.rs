@@ -138,7 +138,7 @@ impl Db {
         if !has_installs {
             conn.execute_batch("ALTER TABLE games ADD COLUMN installs_json TEXT;")?;
         }
-        // 0.19: an add-on game's source label (`Game::source_label`).
+        // 0.18.10: an add-on game's source label (`Game::source_label`).
         let has_label: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'source_label'")?.exists([])?;
         if !has_label {

@@ -9,7 +9,7 @@ pub const MAX_TIMEOUT_SECS: u64 = 600;
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_ID_LEN: usize = 64;
 /// The oldest and the newest add-on contract this Lodestar speaks. A manifest without
-/// `contract` is contract 1 (the shape before 0.19); contract 2 added capabilities, the icon,
+/// `contract` is contract 1 (the shape before 0.18.10); contract 2 added capabilities, the icon,
 /// the library label and `LODESTAR_CONTRACT`. An add-on written for a newer contract is shown
 /// with an error and never run (see [`contract_error`]).
 pub const CONTRACT_MIN: u32 = 1;

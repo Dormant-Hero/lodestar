@@ -341,7 +341,7 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     assert!(!get("owned").installed);
 }
 
-/// A library from before 0.19 has no `source_label` column: it is added on open, its rows read
+/// A library from before 0.18.10 has no `source_label` column: it is added on open, its rows read
 /// with no label, and an add-on game scanned now stores its add-on's label.
 #[test]
 fn source_label_column_is_added_to_older_libraries() {

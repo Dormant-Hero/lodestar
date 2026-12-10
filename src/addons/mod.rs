@@ -27,7 +27,7 @@
 //!   refreshed by `AddonManager::refresh`.
 //!
 //! CONTRACT VERSIONS (manifest.rs `CONTRACT_MIN..=CONTRACT_MAX`): a manifest without `contract` is
-//! contract 1 and runs exactly as before 0.19 (`kind` decides what it is asked; Install / Uninstall
+//! contract 1 and runs exactly as before 0.18.10 (`kind` decides what it is asked; Install / Uninstall
 //! always offered for a library add-on's games). Contract 2 lists `capabilities` (library, metadata,
 //! install) and may add an icon, a homepage, a licence and a `[library]` label its games carry as
 //! their source. A newer contract loads with an error on its card and is never run or enabled.

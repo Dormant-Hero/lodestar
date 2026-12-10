@@ -4,7 +4,7 @@
 //! theme renderer. Also where an add-on game's label and icon are resolved:
 //!
 //! - [`source_label`]: the label stored on the game's row at scan time (so a removed add-on's
-//!   games still read "DLsite"), else the registry's (a library scanned before 0.19), else None
+//!   games still read "DLsite"), else the registry's (a library scanned before 0.18.10), else None
 //!   (`Source::Addon.display()`, "Add-on").
 //! - [`source_group_key`]: `addon:<addon id>`, one entry per add-on in Group by Source and the
 //!   Sources filter.
@@ -94,7 +94,7 @@ fn addon_of(g: &Game) -> Option<&str> {
 }
 
 /// The source label of an add-on game ("DLsite"): its row's label, else its add-on's current
-/// one. None for other games, and for an add-on game of an add-on that is gone before 0.19
+/// one. None for other games, and for an add-on game of an add-on that is gone before 0.18.10
 /// stored labels.
 pub fn source_label(g: &Game) -> Option<&'static str> {
     let addon = addon_of(g)?;

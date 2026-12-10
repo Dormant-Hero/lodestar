@@ -35,7 +35,7 @@ The **contract** is the version of the rules between Lodestar and the add-on. A 
 which contract it was written against; Lodestar compares and runs the add-on by that contract's
 rules, or says why it can't.
 
-- `contract = 1`, or no `contract` line at all: the shape described before Lodestar 0.19.
+- `contract = 1`, or no `contract` line at all: the shape described before Lodestar 0.18.10.
   **Contract 1 add-ons keep working unchanged.** Nothing in this guide takes anything away from
   them.
 - `contract = 2`: everything below. New fields are optional, so a contract 2 add-on is a contract
@@ -44,7 +44,7 @@ rules, or says why it can't.
   "Needs a newer Lodestar", but it can't be switched on and is never run.
 
 Lodestar tells the add-on which contract it is being run under in `LODESTAR_CONTRACT`. A Lodestar
-older than 0.19 doesn't set it and treats every add-on as contract 1, so treat a missing
+older than 0.18.10 doesn't set it and treats every add-on as contract 1, so treat a missing
 `LODESTAR_CONTRACT` as `1` and still answer sensibly: your games then show under the plain
 "Add-on" label with Install and Uninstall buttons, and the contract 2 manifest fields are ignored.
 
@@ -135,7 +135,7 @@ environment variables:
 | `LODESTAR_ADDON_SETTINGS` | the settings as a JSON object of strings (`"true"` / `"false"` for toggles), with your defaults filled in |
 | `LODESTAR_ADDON_COMMAND` | the command (same as `$1`) |
 | `LODESTAR_VERSION` | Lodestar's version |
-| `LODESTAR_CONTRACT` | the contract the add-on is run under (`1` or `2`); not set by Lodestar before 0.19 |
+| `LODESTAR_CONTRACT` | the contract the add-on is run under (`1` or `2`); not set by Lodestar before 0.18.10 |
 
 The add-on gets the user's environment apart from these; Lodestar's own `LODESTAR_*` variables
 for test runs are kept out of it.
@@ -180,7 +180,7 @@ counts as a failure. Replies are limited to 8 MB.
   Otherwise Lodestar's own art lookup fills in missing art by name.
 - If one library add-on fails, the other add-ons' games still update. If every enabled library
   add-on fails, the add-on games keep their previous state.
-- Fields Lodestar 0.19 added (all optional; a Lodestar that doesn't know them ignores them):
+- Fields Lodestar 0.18.10 added (all optional; a Lodestar that doesn't know them ignores them):
   - `tags`: your store's tags, at most 64 of at most 64 characters. They show on the game page
     as "Store tags" and never change the user's own Tags.
   - `release_date`: `"YYYY-MM-DD"`, or `"YYYY-MM"` when you only know the month (that gives the
@@ -229,7 +229,7 @@ The other library commands:
 
 - `search` `{"name", "year"}` returns `{"results": [{"id", "name", "year"}]}`.
 - `fetch` `{"id", "name"}` returns the same fields as a `list` entry: `description`, `developer`,
-  `publisher`, `genres`, `release_year`, the fields Lodestar 0.19 added, plus art (`cover`,
+  `publisher`, `genres`, `release_year`, the fields Lodestar 0.18.10 added, plus art (`cover`,
   `hero`, `logo`, `icon`, `banner`). Art can be paths or http(s) URLs.
 
 For games of other sources, Lodestar takes the `search` result whose name matches the game's
