@@ -1,14 +1,16 @@
 use super::*;
+use crate::test_support::PrivateBus;
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::process::Stdio;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 /// Records what it was asked, after waiting `delay`; then makes `marker` (the child checks it).
 struct Fake {
     delay: Duration,
     marker: Option<PathBuf>,
     fail: bool,
-    asked: Mutex<Vec<(String, Vec<(&'static str, Prop)>, u32)>>,
+    asked: Mutex<Vec<(String, u32)>>,
 }
 
 impl Fake {
@@ -18,9 +20,9 @@ impl Fake {
 }
 
 impl Placer for Fake {
-    fn place(&self, unit: &str, props: &[(&'static str, Prop)], pid: u32) -> Result<(), String> {
+    fn place(&self, _: &Scope, unit: &str, pid: u32) -> Result<(), String> {
         std::thread::sleep(self.delay);
-        self.asked.lock().push((unit.to_string(), props.to_vec(), pid));
+        self.asked.lock().push((unit.to_string(), pid));
         if let Some(m) = &self.marker {
             std::fs::write(m, "placed").unwrap();
         }
@@ -52,19 +54,52 @@ fn unit_names_say_what_runs() {
 }
 
 #[test]
-fn the_request_holds_the_child_a_description_and_the_app_slice() {
-    let props = Scope::new(Kind::Game(590), " Hollow Knight ").properties(4242);
+fn the_request_holds_the_child_a_description_and_the_slice() {
+    let game = Scope::new(Kind::Game(590), " Hollow Knight ");
     assert_eq!(
-        props,
+        game.properties(Target::PidFd(9), "app.slice"),
         vec![
             ("Description", Prop::Str("Hollow Knight, started by Lodestar".into())),
-            ("PIDs", Prop::Pids(vec![4242])),
+            ("PIDFDs", Prop::PidFds(vec![9])),
+            ("OOMPolicy", Prop::Str("continue".into())),
             ("Slice", Prop::Str("app.slice".into())),
             ("CollectMode", Prop::Str("inactive-or-failed".into())),
         ]
     );
-    let nameless = Scope::new(Kind::Open, "").properties(1);
+    // An older systemd: the pid, and no OOMPolicy (it would refuse the whole request).
+    assert_eq!(
+        game.properties(Target::Pid(4242), "games.slice"),
+        vec![
+            ("Description", Prop::Str("Hollow Knight, started by Lodestar".into())),
+            ("PIDs", Prop::Pids(vec![4242])),
+            ("Slice", Prop::Str("games.slice".into())),
+            ("CollectMode", Prop::Str("inactive-or-failed".into())),
+        ]
+    );
+    let nameless = Scope::new(Kind::Open, "").properties(Target::Pid(1), "app.slice");
     assert_eq!(nameless[0], ("Description", Prop::Str("A program, started by Lodestar".into())));
+}
+
+#[test]
+fn programs_go_into_lodestars_own_slice() {
+    let under = |path: &str| own_slice(&format!("0::{path}\n"));
+    assert_eq!(
+        under("/user.slice/user-1000.slice/user@1000.service/app.slice/app-lodestar@autostart.service"),
+        "app.slice"
+    );
+    assert_eq!(
+        under("/user.slice/user-1000.slice/user@1000.service/app.slice/app-games.slice/run-u12.scope"),
+        "app-games.slice"
+    );
+    // Not under the user manager (a login session's scope), or a cgroup namespace: the apps' slice.
+    assert_eq!(under("/user.slice/user-1000.slice/session-2.scope"), "app.slice");
+    assert_eq!(under("/"), "app.slice");
+    assert_eq!(own_slice(""), "app.slice");
+    // cgroup v1 hybrid: the unified line counts.
+    assert_eq!(
+        own_slice("1:name=systemd:/user.slice/x.slice\n0::/user.slice/user@1000.service/background.slice/a.scope\n"),
+        "background.slice"
+    );
 }
 
 #[test]
@@ -75,7 +110,7 @@ fn scopes_only_where_systemd_sees_our_pids() {
     assert!(Here { flatpak: true, ..host }.skip().unwrap().contains("Flatpak"));
     assert!(Here { systemd_pid1: false, ..host }.skip().unwrap().contains("container"));
     // Tests never reach the real user manager, whatever this machine is.
-    assert!(Systemd::connect(host).is_err());
+    assert!(session_builder().is_err());
     assert!(systemd().is_none());
 }
 
@@ -107,11 +142,7 @@ fn the_child_runs_only_once_it_is_placed() {
     let mut child = spawn_placed(sh(&script), &Scope::new(Kind::Game(7), "Seven"), fake.clone(), HOLD).unwrap();
     assert!(child.wait().unwrap().success(), "the program ran before it was placed");
     let asked = fake.asked.lock();
-    assert_eq!(asked.len(), 1);
-    let (unit, props, pid) = &asked[0];
-    assert_eq!(*pid, child.id());
-    assert_eq!(unit, &format!("app-lodestar-game-7-seven-{}.scope", child.id()));
-    assert!(props.contains(&("PIDs", Prop::Pids(vec![child.id()]))));
+    assert_eq!(*asked, vec![(format!("app-lodestar-game-7-seven-{}.scope", child.id()), child.id())]);
 }
 
 #[test]
@@ -142,16 +173,110 @@ fn a_program_that_cant_start_fails_as_before_without_hanging() {
 }
 
 #[test]
-fn what_the_child_starts_inherits_none_of_the_handshake() {
-    // The game's own descriptors are only stdio: the pipes are gone by exec.
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("fds");
-    let mut cmd = sh(&format!("ls /proc/$$/fd > '{}'", out.display()));
-    cmd.stdout(Stdio::null());
-    let fake = Fake::new(Duration::ZERO, None, false);
-    let mut child = spawn_placed(cmd, &Scope::new(Kind::Open, "x"), fake, HOLD).unwrap();
-    assert!(child.wait().unwrap().success());
-    let fds: Vec<String> = std::fs::read_to_string(&out).unwrap().split_whitespace().map(String::from).collect();
-    // 0-2, plus the one the shell opened for the redirection.
-    assert!(fds.len() <= 4, "{fds:?}");
+fn the_program_inherits_nothing_of_the_handshake() {
+    // The same command started plainly and placed: the same descriptors.
+    let fds = |placed: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("fds");
+        let cmd = sh(&format!("ls /proc/self/fd > '{}'", out.display()));
+        let mut child = if placed {
+            spawn_placed(cmd, &Scope::new(Kind::Open, "x"), Fake::new(Duration::ZERO, None, false), HOLD).unwrap()
+        } else {
+            let mut cmd = cmd;
+            cmd.spawn().unwrap()
+        };
+        assert!(child.wait().unwrap().success());
+        std::fs::read_to_string(&out).unwrap()
+    };
+    assert_eq!(fds(true), fds(false));
+}
+
+/// What a stand-in user manager on a private bus was asked: unit, mode, property names, and
+/// the pid the pidfd or pid names.
+type Asked = Arc<Mutex<Vec<(String, String, Vec<String>, u32)>>>;
+
+struct Manager {
+    asked: Asked,
+    /// Like an older systemd: no pidfds.
+    old: bool,
+}
+
+#[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+impl Manager {
+    fn start_transient_unit(
+        &self,
+        name: String,
+        mode: String,
+        properties: Vec<(String, OwnedValue)>,
+        aux: Vec<(String, Vec<(String, OwnedValue)>)>,
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        assert!(aux.is_empty());
+        let keys: Vec<String> = properties.iter().map(|(k, _)| k.clone()).collect();
+        let mut pid = 0;
+        for (k, v) in properties {
+            match k.as_str() {
+                "PIDFDs" if self.old => return Err(zbus::fdo::Error::InvalidArgs("Cannot set property PIDFDs".into())),
+                "PIDFDs" => {
+                    let Value::Array(fds) = &*v else { panic!("PIDFDs: {v:?}") };
+                    let Some(Value::Fd(fd)) = fds.iter().next() else { panic!("PIDFDs: {v:?}") };
+                    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).unwrap();
+                    pid = info.lines().find_map(|l| l.strip_prefix("Pid:")).unwrap().trim().parse().unwrap();
+                }
+                "PIDs" => pid = Vec::<u32>::try_from(v).unwrap()[0],
+                _ => {}
+            }
+        }
+        self.asked.lock().push((name, mode, keys, pid));
+        Ok(OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").unwrap())
+    }
+}
+
+/// A user manager stand-in (`old`: an older systemd) and Lodestar's side connected to it.
+fn stand_in(old: bool) -> Option<(PrivateBus, zbus::blocking::Connection, Asked, Systemd)> {
+    let Some(bus) = PrivateBus::start() else {
+        eprintln!("dbus-daemon not available; skipping");
+        return None;
+    };
+    let asked = Asked::default();
+    let server = zbus::blocking::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .name(SYSTEMD_NAME)
+        .unwrap()
+        .serve_at("/org/freedesktop/systemd1", Manager { asked: asked.clone(), old })
+        .unwrap()
+        .build()
+        .unwrap();
+    let ours = Systemd::connect(zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap()).unwrap();
+    Some((bus, server, asked, ours))
+}
+
+#[test]
+fn the_user_manager_gets_the_child_by_its_pidfd() {
+    let Some((_bus, _server, asked, systemd)) = stand_in(false) else { return };
+    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+    let scope = Scope::new(Kind::Game(5), "Five");
+    let unit = scope.unit_name(child.id());
+    // Nothing really moves it: the request is made, then the wait for the move gives up.
+    let placed = systemd.place(&scope, &unit, child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(placed.unwrap_err().contains("didn't move it"));
+    let asked = asked.lock();
+    let props = ["Description", "PIDFDs", "OOMPolicy", "Slice", "CollectMode"].map(String::from).to_vec();
+    assert_eq!(*asked, vec![(unit, "fail".to_string(), props, child.id())]);
+}
+
+#[test]
+fn an_older_user_manager_gets_the_childs_pid() {
+    let Some((_bus, _server, asked, systemd)) = stand_in(true) else { return };
+    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+    let scope = Scope::new(Kind::Client, "Battle.net");
+    let unit = scope.unit_name(child.id());
+    let placed = systemd.place(&scope, &unit, child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(placed.is_err());
+    let asked = asked.lock();
+    let props = ["Description", "PIDs", "Slice", "CollectMode"].map(String::from).to_vec();
+    assert_eq!(*asked, vec![(unit, "fail".to_string(), props, child.id())]);
 }
