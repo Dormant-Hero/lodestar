@@ -1,6 +1,6 @@
 # Test fixture: every element kind with every text the renderer reads as a template, a chips
 # text or a condition, each text used by no other test ("fixture-…"), in stacks, item templates and
-# a desktop page's box. Every condition holds for the test games, so every text is drawn
+# a desktop page's boxes. Every condition holds for the test games, so every text is drawn
 # (theme::render::expr::draw_tests).
 [theme]
 name = "Expressions"
@@ -143,9 +143,24 @@ item_subtext = "{game.year} fixture-rows-subtext"
 type = "box"
 name = "panel"
 size = [0.3, 0.3]
+height = "{ui.fixture_box_height}"
 visible_if = "!({game.name} contains fixture-box-cond)"
 
 [[desktop.views.page.elements.children]]
 type = "text"
 name = "inside"
 text = "{game.publisher} fixture-box-text"
+width = "{ui.fixture_text_width}"
+
+# A size word is resolved as the layout reads it, without the spaces around it.
+[[desktop.views.page.elements.children]]
+type = "box"
+name = "tracks"
+layout = "grid"
+row_sizes = ["{ui.fixture_row}", 20.0]
+column_sizes = [{ size = " {ui.fixture_column} ", min = 10.0 }]
+
+[[desktop.views.page.elements.children.children]]
+type = "text"
+name = "cell"
+text = "{game.developer} fixture-grid-cell"

@@ -1,7 +1,7 @@
 //! Every text of an element the renderer reads as a template, a chips text or a condition. A key
 //! that becomes a template adds one line here (and one to the list test in `draw_tests.rs`).
 
-use crate::theme::Element;
+use crate::theme::{Element, Length, LimitedTrack, Size, Track};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Use {
@@ -18,6 +18,9 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
     }
     for t in [&c.item_subtext, &c.item_caption].into_iter().flatten() {
         f(t, Use::Template);
+    }
+    for s in [&c.width, &c.height].into_iter().flatten().filter_map(setting) {
+        f(s, Use::Template);
     }
     let t = Use::Template;
     match e {
@@ -59,14 +62,29 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
             }
         }
         Element::DateTime { value, .. } => f(value, t),
+        Element::Box { keys, .. } | Element::Scroll { keys, .. } => {
+            for track in keys.row_sizes.iter().chain(&keys.column_sizes) {
+                let (Track::Size(l) | Track::Limited(LimitedTrack { size: l, .. })) = track;
+                if let Some(s) = setting(l) {
+                    f(s, t);
+                }
+            }
+        }
         Element::Rect { fill: None, .. }
         | Element::Rail { .. }
         | Element::Badges { .. }
         | Element::Stack { .. }
         | Element::HelpBar { .. }
-        | Element::Box { .. }
-        | Element::Scroll { .. }
         | Element::Slot { .. }
         | Element::Unknown { .. } => {}
+    }
+}
+
+/// The `{ui.…}` word of a size, the one text a box's layout resolves in it (`Sizes::read` in
+/// `boxes.rs`); a word that isn't one is laid out as `auto` and never resolved.
+fn setting(l: &Length) -> Option<&str> {
+    match l.size() {
+        Some(Size::Setting(word)) => Some(word),
+        _ => None,
     }
 }
