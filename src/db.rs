@@ -1105,7 +1105,7 @@ fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(So
     };
     // Games an add-on's claim folded before: if one of their rows came back, its hours are
     // already on the add-on game's row.
-    let folded: Vec<(String, String)> = conn
+    let folded: Vec<crate::scan::claims::Kept> = conn
         .query_row("SELECT value FROM kv WHERE key = ?1", [crate::scan::claims::FOLDED_KV], |r| r.get::<_, String>(0))
         .optional()?
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -1117,7 +1117,9 @@ fn absorb_replaced(conn: &Connection, games: &[&ScannedGame], seen: &HashSet<(So
                 continue; // still listed by its own source this scan
             }
             let Some(from) = id_of(*src, sid)?.filter(|f| *f != to) else { continue };
-            let again = g.source == Source::Addon && folded.iter().any(|(fs, fid)| fs == src.key() && fid == sid);
+            let addon = (g.source == Source::Addon).then(|| crate::addons::split_source_id(&g.source_id)).flatten();
+            let again = addon
+                .is_some_and(|(a, _)| folded.iter().any(|k| k.addon == a && k.source == src.key() && k.id == *sid));
             if again {
                 fold::fold_claimed(conn, from, to)?; // claimed again (`scan::claims`)
             } else {

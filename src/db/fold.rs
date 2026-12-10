@@ -112,11 +112,10 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
     let a = read(conn, from)?;
     let mut b = read(conn, to)?;
     b.favorite |= a.favorite;
-    let combine = |x: i64, y: i64| match count {
-        Count::Add => x.max(0).saturating_add(y.max(0)),
-        Count::Larger => x.max(y).max(0),
+    b.playtime = match count {
+        Count::Add => b.playtime.max(0).saturating_add(a.playtime.max(0)),
+        Count::Larger => b.playtime.max(a.playtime).max(0),
     };
-    b.playtime = combine(b.playtime, a.playtime);
     b.play_count = b.play_count.max(0).saturating_add(a.play_count.max(0));
     b.last_played = match (b.last_played, a.last_played) {
         (Some(x), Some(y)) => Some(x.max(y)),

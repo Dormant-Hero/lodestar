@@ -23,9 +23,11 @@ use std::collections::HashSet;
 
 /// Library key-value entry holding the claims of the last add-on pass.
 pub const KV: &str = "addons.claims";
-/// Library key-value entry holding every game a claim has folded once (`["lutris", "42"]`
-/// pairs). Should that game's row come back (the add-on stopped claiming it for a while) and be
-/// claimed again, its playtime is not added a second time (`Db::merge_scan`).
+/// Library key-value entry holding every game an add-on's claim has folded once (as [`Kept`]).
+/// Should that game's row come back (the add-on stopped claiming it for a while) and be claimed
+/// again by the same add-on, its playtime is not added a second time (`Db::merge_scan`); and
+/// from the second pass on, the add-on game takes that library's hours when they are larger
+/// (time played by starting the game there directly).
 pub const FOLDED_KV: &str = "addons.claims.folded";
 
 /// A claim the last add-on pass made: add-on `addon` holds the game `id` of library `source`.
@@ -43,19 +45,22 @@ pub fn load(db: &crate::db::Db) -> Vec<Kept> {
 
 /// Remember that the games of `kept` were folded by a claim (see [`FOLDED_KV`]).
 pub fn remember_folded(db: &crate::db::Db, kept: &[Kept]) -> anyhow::Result<()> {
-    let mut all: Vec<(String, String)> =
-        db.kv_get(FOLDED_KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut all = load_folded(db);
     let before = all.len();
     for k in kept {
-        let key = (k.source.clone(), k.id.clone());
-        if !all.contains(&key) {
-            all.push(key);
+        if !all.contains(k) {
+            all.push(k.clone());
         }
     }
     if all.len() == before {
         return Ok(());
     }
     db.kv_set(FOLDED_KV, &serde_json::to_string(&all)?)
+}
+
+/// The games claims have folded (see [`FOLDED_KV`]).
+pub fn load_folded(db: &crate::db::Db) -> Vec<Kept> {
+    db.kv_get(FOLDED_KV).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 /// Keep this add-on pass's claims for the next built-in pass.
@@ -101,13 +106,15 @@ pub struct Resolved {
 /// library left behind (the game was uninstalled there), but only when that library scanned
 /// fine (`ok`) and the claim names the library's own id. A claim on a library that didn't
 /// scan (it failed, or wasn't part of this scan) keeps the claims it made before (`old`) and
-/// waits. The first add-on game that claims a game gets it.
+/// waits. The first add-on game that claims a game gets it. `folded`: the games claims folded
+/// in earlier passes ([`FOLDED_KV`]), whose library's hours the add-on game now takes.
 pub fn resolve(
     addon_games: &mut [ScannedGame],
     listed: &mut Vec<ScannedGame>,
     aside: Vec<ScannedGame>,
     ok: &[Source],
     old: &[Kept],
+    folded: &[Kept],
 ) -> Resolved {
     let mut aside: Vec<Option<ScannedGame>> = aside.into_iter().map(Some).collect();
     let mut taken = vec![false; listed.len()];
@@ -128,8 +135,10 @@ pub fn resolve(
         match found {
             Some(other) => {
                 claimed_keys.insert((other.source, other.source_id.clone()));
-                out.kept.push(Kept { addon, source: other.source.key().to_string(), id: other.source_id.clone() });
-                lend(g, other, &claim);
+                let k = Kept { addon, source: other.source.key().to_string(), id: other.source_id.clone() };
+                let hours = folded.contains(&k);
+                out.kept.push(k);
+                lend(g, other, &claim, hours);
             }
             None if !ok.contains(&claim.source) => {
                 let source = claim.source.key();
@@ -170,7 +179,7 @@ fn matches(claim: &SameAs, c: &ScannedGame) -> bool {
 
 /// The add-on game `g` takes the place of `other`: `other`'s row (and the rows it takes over)
 /// fold into `g`'s, and `g` fills what its entry left out from `other`.
-fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs) {
+fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs, hours: bool) {
     g.absorbs.push((other.source, other.source_id.clone()));
     g.absorbs.extend(other.absorbs);
     // The game is installed through the other library: start it that way, unless the add-on
@@ -187,8 +196,13 @@ fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs) {
     a.logo = a.logo.take().or(other.art.logo);
     a.icon = a.icon.take().or(other.art.icon);
     a.banner = a.banner.take().or(other.art.banner);
-    // (Not the playtime: the claimed row's own hours move to the add-on game's row once, when
-    // it folds; the library's later count would only bring them back a second time.)
+    // The playtime only once the claimed row folded in an earlier pass: its hours moved then,
+    // and from now on the library's count (larger when the game was started there directly)
+    // replaces the stored one only when it is larger. Lent before that first fold, they would
+    // count twice.
+    if hours {
+        g.playtime_secs = g.playtime_secs.max(other.playtime_secs);
+    }
     g.last_played = g.last_played.max(other.last_played);
     g.size_bytes = g.size_bytes.or(other.size_bytes);
     g.platform = g.platform.take().or(other.platform);
@@ -207,6 +221,11 @@ pub fn keep_stored(g: &mut ScannedGame, stored: &crate::model::Game) {
         g.installed = stored.installed;
     }
     g.install_dir = g.install_dir.take().or_else(|| stored.install_dir.clone());
+    g.size_bytes = g.size_bytes.or(stored.size_bytes);
+    g.source_launch_options = g.source_launch_options.take().or_else(|| stored.source_launch_options.clone());
+    if g.installs.is_empty() {
+        g.installs = stored.installs.clone();
+    }
 }
 
 #[cfg(test)]

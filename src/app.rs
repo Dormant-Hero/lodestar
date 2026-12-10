@@ -1319,7 +1319,16 @@ pub(crate) fn scan_into_library(
         let mut more = scan::run_all(&addon_ctx);
         // The add-ons' claims (a failed add-on pass keeps its games and the games they claimed).
         if more.ok_sources.contains(&Source::Addon) {
-            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &report.ok_sources, &kept);
+            // A library with a failed part may hold a claimed game without listing it: its
+            // claims wait as for a library that didn't scan.
+            let scanned: Vec<Source> = report
+                .ok_sources
+                .iter()
+                .copied()
+                .filter(|s| !report.part_errors.iter().any(|e| e.part.source() == *s))
+                .collect();
+            let folded = scan::claims::load_folded(db);
+            let claims = scan::claims::resolve(&mut more.games, &mut report.games, aside, &scanned, &kept, &folded);
             if let Err(e) = scan::claims::save(db, &claims.kept) {
                 log::warn!("library: keeping the add-ons' claims: {e:#}");
             }
@@ -1342,6 +1351,11 @@ pub(crate) fn scan_into_library(
                 let back = db.merge_scan(&claims.leftovers, &[])?;
                 stats.added += back.added;
                 stats.updated += back.updated;
+                for g in &claims.leftovers {
+                    if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == g.source) {
+                        r.found += 1;
+                    }
+                }
                 report.games.extend(claims.leftovers);
             }
         }
