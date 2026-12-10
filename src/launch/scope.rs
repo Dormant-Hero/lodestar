@@ -102,17 +102,17 @@ impl Scope {
     }
 
     /// The properties `StartTransientUnit` gets: the description, the process, the slice, and
-    /// gone once it ended (also after it failed, so no failed unit is left behind). A systemd
-    /// that takes pidfds also takes `OOMPolicy` for scopes (both came with 253-254): one process
-    /// killed for memory doesn't stop the others. Older ones refuse either, and stop nothing on such a kill.
-    fn properties(&self, target: Target, slice: &str) -> Vec<(&'static str, Prop)> {
+    /// gone once it ended (also after it failed, so no failed unit is left behind). With
+    /// `oom_policy`, one process killed for memory doesn't stop the others; a systemd too old
+    /// for that property doesn't stop scopes on such a kill anyway.
+    fn properties(&self, target: Target, slice: &str, oom_policy: bool) -> Vec<(&'static str, Prop)> {
         let mut props = vec![("Description", Prop::Str(self.description()))];
-        match target {
-            Target::PidFd(fd) => {
-                props.push(("PIDFDs", Prop::PidFds(vec![fd])));
-                props.push(("OOMPolicy", Prop::Str("continue".into())));
-            }
-            Target::Pid(pid) => props.push(("PIDs", Prop::Pids(vec![pid]))),
+        props.push(match target {
+            Target::PidFd(fd) => ("PIDFDs", Prop::PidFds(vec![fd])),
+            Target::Pid(pid) => ("PIDs", Prop::Pids(vec![pid])),
+        });
+        if oom_policy {
+            props.push(("OOMPolicy", Prop::Str("continue".into())));
         }
         props.push(("Slice", Prop::Str(slice.into())));
         props.push(("CollectMode", Prop::Str("inactive-or-failed".into())));
@@ -169,6 +169,7 @@ fn spawn_placed(mut cmd: Command, scope: &Scope, placer: Arc<dyn Placer>, hold: 
             Ok(()) => log::info!("{}: runs in {unit}", placed.name),
             Err(e) => log::warn!("{}: couldn't start it in a scope of its own, it runs as before ({e})", placed.name),
         }
+        // MSG_NOSIGNAL: a `--play` run keeps SIGPIPE at its default, which would end it here.
         // SAFETY: plain syscall on our own open socket.
         unsafe { libc::send(ours.as_raw_fd(), [1u8].as_ptr().cast(), 1, libc::MSG_NOSIGNAL) };
     });
@@ -193,16 +194,23 @@ fn spawn_placed(mut cmd: Command, scope: &Scope, placer: Arc<dyn Placer>, hold: 
 /// In the child between fork and exec: send our pid, then wait (at most about `hold_ms`) until
 /// the helper says go or closes its end.
 fn wait_to_be_placed([ours, theirs]: [i32; 2], hold_ms: i32) {
-    // SAFETY: close/getpid/send/poll are async-signal-safe and touch no memory of the parent.
+    // SAFETY: close/getpid/send/poll/clock_gettime are async-signal-safe and touch no memory of the parent.
     unsafe {
         libc::close(ours);
         let pid = (libc::getpid() as u32).to_ne_bytes();
         let sent = libc::send(theirs, pid.as_ptr().cast(), pid.len(), libc::MSG_NOSIGNAL) == pid.len() as isize;
         if sent {
             let mut p = libc::pollfd { fd: theirs, events: libc::POLLIN, revents: 0 };
-            // A signal may cut the wait short; wait again (a few times at most).
-            for _ in 0..4 {
-                if libc::poll(&mut p, 1, hold_ms) >= 0 || *libc::__errno_location() != libc::EINTR {
+            let now_ms = || {
+                let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t);
+                t.tv_sec * 1000 + t.tv_nsec / 1_000_000
+            };
+            // A signal may cut the wait short: wait for the rest.
+            let end = now_ms() + hold_ms as i64;
+            loop {
+                let left = (end - now_ms()).clamp(0, i32::MAX as i64) as i32;
+                if libc::poll(&mut p, 1, left) >= 0 || *libc::__errno_location() != libc::EINTR || left == 0 {
                     break;
                 }
             }
@@ -301,10 +309,10 @@ impl Systemd {
     }
 
     /// Ask for `unit` holding `target`.
-    fn request(&self, scope: &Scope, unit: &str, target: Target) -> Result<(), String> {
+    fn request(&self, scope: &Scope, unit: &str, target: Target, oom_policy: bool) -> Result<(), Refusal> {
         use std::os::fd::BorrowedFd;
         use zbus::zvariant::{Fd, OwnedObjectPath, Value};
-        let props = scope.properties(target, &self.slice);
+        let props = scope.properties(target, &self.slice, oom_policy);
         let props: Vec<(&str, Value)> = props
             .iter()
             .map(|(k, v)| {
@@ -326,9 +334,9 @@ impl Systemd {
             "/org/freedesktop/systemd1",
             "org.freedesktop.systemd1.Manager",
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(Refusal::from)?;
         let _job: OwnedObjectPath =
-            proxy.call("StartTransientUnit", &(unit, "fail", props, aux)).map_err(|e| e.to_string())?;
+            proxy.call("StartTransientUnit", &(unit, "fail", props, aux)).map_err(Refusal::from)?;
         Ok(())
     }
 }
@@ -339,13 +347,28 @@ impl Placer for Systemd {
         let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
         // SAFETY: a new fd of our own when not negative.
         let pidfd = (pidfd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(pidfd as i32) });
-        let first = match &pidfd {
-            Some(fd) => self.request(scope, unit, Target::PidFd(fd.as_raw_fd())),
-            None => Err("no pidfd".into()),
-        };
-        // An older systemd takes neither pidfds nor OOMPolicy for scopes: by the pid, then.
-        if let Err(e) = first {
-            self.request(scope, unit, Target::Pid(pid)).map_err(|e2| format!("{e2}; with a pidfd: {e}"))?;
+        // Older systemd versions take no pidfds, and older ones still no OOMPolicy for scopes:
+        // each refusal tries the next, less exact request.
+        let mut tries = vec![(Target::Pid(pid), true), (Target::Pid(pid), false)];
+        if let Some(fd) = &pidfd {
+            tries.insert(0, (Target::PidFd(fd.as_raw_fd()), true));
+        }
+        let mut refused = vec![];
+        let asked = tries.into_iter().any(|(target, oom_policy)| match self.request(scope, unit, target, oom_policy) {
+            Ok(()) => true,
+            Err(Refusal::Refused(e)) => {
+                refused.push(e);
+                false
+            }
+            // A request that timed out may still be carried out: asking again would only clash,
+            // so see whether it moves.
+            Err(Refusal::NoAnswer(e)) => {
+                log::debug!("{unit}: {e}");
+                true
+            }
+        });
+        if !asked {
+            return Err(refused.join("; "));
         }
         // The job moves the child; wait until it has, so what the child starts lands there too.
         let t0 = Instant::now();
@@ -358,6 +381,26 @@ impl Placer for Systemd {
             }
         }
         Err(format!("systemd took the request but didn't move it within {SEEN_WITHIN:?}"))
+    }
+}
+
+/// Why a request didn't go through.
+#[derive(Debug)]
+enum Refusal {
+    /// systemd (or the bus) said no: a plainer request may do.
+    Refused(String),
+    /// No answer in time: systemd may still be doing it.
+    NoAnswer(String),
+}
+
+impl From<zbus::Error> for Refusal {
+    fn from(e: zbus::Error) -> Refusal {
+        match &e {
+            zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => {
+                Refusal::NoAnswer(e.to_string())
+            }
+            _ => Refusal::Refused(e.to_string()),
+        }
     }
 }
 

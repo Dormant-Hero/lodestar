@@ -107,12 +107,12 @@ pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
 
 impl Launcher {
     pub fn new(ctx: &egui::Context) -> Launcher {
-        scope::connect_early();
         let log_dir = crate::config::Paths::detect().cache_dir.join("logs");
         Launcher::with_log_dir(ctx, log_dir)
     }
 
     pub fn with_log_dir(ctx: &egui::Context, log_dir: PathBuf) -> Launcher {
+        scope::connect_early();
         let (ev_tx, ev_rx) = unbounded();
         let (notice_tx, notices) = unbounded();
         Launcher {

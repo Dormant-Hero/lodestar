@@ -57,7 +57,7 @@ fn unit_names_say_what_runs() {
 fn the_request_holds_the_child_a_description_and_the_slice() {
     let game = Scope::new(Kind::Game(590), " Hollow Knight ");
     assert_eq!(
-        game.properties(Target::PidFd(9), "app.slice"),
+        game.properties(Target::PidFd(9), "app.slice", true),
         vec![
             ("Description", Prop::Str("Hollow Knight, started by Lodestar".into())),
             ("PIDFDs", Prop::PidFds(vec![9])),
@@ -66,9 +66,9 @@ fn the_request_holds_the_child_a_description_and_the_slice() {
             ("CollectMode", Prop::Str("inactive-or-failed".into())),
         ]
     );
-    // An older systemd: the pid, and no OOMPolicy (it would refuse the whole request).
+    // The plainest request, for the oldest systemd versions.
     assert_eq!(
-        game.properties(Target::Pid(4242), "games.slice"),
+        game.properties(Target::Pid(4242), "games.slice", false),
         vec![
             ("Description", Prop::Str("Hollow Knight, started by Lodestar".into())),
             ("PIDs", Prop::Pids(vec![4242])),
@@ -76,7 +76,7 @@ fn the_request_holds_the_child_a_description_and_the_slice() {
             ("CollectMode", Prop::Str("inactive-or-failed".into())),
         ]
     );
-    let nameless = Scope::new(Kind::Open, "").properties(Target::Pid(1), "app.slice");
+    let nameless = Scope::new(Kind::Open, "").properties(Target::Pid(1), "app.slice", true);
     assert_eq!(nameless[0], ("Description", Prop::Str("A program, started by Lodestar".into())));
 }
 
@@ -178,11 +178,10 @@ fn the_program_inherits_nothing_of_the_handshake() {
     let fds = |placed: bool| {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("fds");
-        let cmd = sh(&format!("ls /proc/self/fd > '{}'", out.display()));
+        let mut cmd = sh(&format!("ls /proc/self/fd > '{}'", out.display()));
         let mut child = if placed {
             spawn_placed(cmd, &Scope::new(Kind::Open, "x"), Fake::new(Duration::ZERO, None, false), HOLD).unwrap()
         } else {
-            let mut cmd = cmd;
             cmd.spawn().unwrap()
         };
         assert!(child.wait().unwrap().success());
@@ -191,14 +190,14 @@ fn the_program_inherits_nothing_of_the_handshake() {
     assert_eq!(fds(true), fds(false));
 }
 
-/// What a stand-in user manager on a private bus was asked: unit, mode, property names, and
-/// the pid the pidfd or pid names.
-type Asked = Arc<Mutex<Vec<(String, String, Vec<String>, u32)>>>;
+/// What a stand-in user manager on a private bus was asked: unit, mode, property names, the
+/// pid the pidfd or pid names, and whether it said yes.
+type Asked = Arc<Mutex<Vec<(String, String, Vec<String>, u32, bool)>>>;
 
 struct Manager {
     asked: Asked,
-    /// Like an older systemd: no pidfds.
-    old: bool,
+    /// Properties it doesn't know, like an older systemd.
+    unknown: &'static [&'static str],
 }
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
@@ -213,70 +212,95 @@ impl Manager {
         assert!(aux.is_empty());
         let keys: Vec<String> = properties.iter().map(|(k, _)| k.clone()).collect();
         let mut pid = 0;
-        for (k, v) in properties {
+        for (k, v) in &properties {
             match k.as_str() {
-                "PIDFDs" if self.old => return Err(zbus::fdo::Error::InvalidArgs("Cannot set property PIDFDs".into())),
                 "PIDFDs" => {
-                    let Value::Array(fds) = &*v else { panic!("PIDFDs: {v:?}") };
+                    let Value::Array(fds) = &**v else { panic!("PIDFDs: {v:?}") };
                     let Some(Value::Fd(fd)) = fds.iter().next() else { panic!("PIDFDs: {v:?}") };
                     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).unwrap();
                     pid = info.lines().find_map(|l| l.strip_prefix("Pid:")).unwrap().trim().parse().unwrap();
                 }
-                "PIDs" => pid = Vec::<u32>::try_from(v).unwrap()[0],
+                "PIDs" => pid = Vec::<u32>::try_from(v.try_clone().unwrap()).unwrap()[0],
                 _ => {}
             }
         }
-        self.asked.lock().push((name, mode, keys, pid));
-        Ok(OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").unwrap())
+        let unknown = keys.iter().find(|k| self.unknown.contains(&k.as_str())).cloned();
+        self.asked.lock().push((name, mode, keys, pid, unknown.is_none()));
+        match unknown {
+            Some(k) => Err(zbus::fdo::Error::InvalidArgs(format!("Cannot set property {k}, or unknown property."))),
+            None => Ok(OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").unwrap()),
+        }
     }
 }
 
-/// A user manager stand-in (`old`: an older systemd) and Lodestar's side connected to it.
-fn stand_in(old: bool) -> Option<(PrivateBus, zbus::blocking::Connection, Asked, Systemd)> {
+/// Lodestar's side of a user manager stand-in that doesn't know `unknown`: what it was asked
+/// when a child is placed (nothing really moves it, so placing ends with an error).
+fn place_with(unknown: &'static [&'static str]) -> Option<(Result<(), String>, String, u32, Asked)> {
     let Some(bus) = PrivateBus::start() else {
         eprintln!("dbus-daemon not available; skipping");
         return None;
     };
     let asked = Asked::default();
-    let server = zbus::blocking::connection::Builder::address(bus.address.as_str())
+    let _server = zbus::blocking::connection::Builder::address(bus.address.as_str())
         .unwrap()
         .name(SYSTEMD_NAME)
         .unwrap()
-        .serve_at("/org/freedesktop/systemd1", Manager { asked: asked.clone(), old })
+        .serve_at("/org/freedesktop/systemd1", Manager { asked: asked.clone(), unknown })
         .unwrap()
         .build()
         .unwrap();
-    let ours = Systemd::connect(zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap()).unwrap();
-    Some((bus, server, asked, ours))
+    let systemd =
+        Systemd::connect(zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap()).unwrap();
+    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+    let scope = Scope::new(Kind::Game(5), "Five");
+    let unit = scope.unit_name(child.id());
+    let placed = systemd.place(&scope, &unit, child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    Some((placed, unit, child.id(), asked))
+}
+
+fn keys(k: &[&str]) -> Vec<String> {
+    k.iter().map(|k| k.to_string()).collect()
 }
 
 #[test]
 fn the_user_manager_gets_the_child_by_its_pidfd() {
-    let Some((_bus, _server, asked, systemd)) = stand_in(false) else { return };
-    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
-    let scope = Scope::new(Kind::Game(5), "Five");
-    let unit = scope.unit_name(child.id());
-    // Nothing really moves it: the request is made, then the wait for the move gives up.
-    let placed = systemd.place(&scope, &unit, child.id());
-    child.kill().unwrap();
-    child.wait().unwrap();
+    let Some((placed, unit, pid, asked)) = place_with(&[]) else { return };
     assert!(placed.unwrap_err().contains("didn't move it"));
-    let asked = asked.lock();
-    let props = ["Description", "PIDFDs", "OOMPolicy", "Slice", "CollectMode"].map(String::from).to_vec();
-    assert_eq!(*asked, vec![(unit, "fail".to_string(), props, child.id())]);
+    let want = keys(&["Description", "PIDFDs", "OOMPolicy", "Slice", "CollectMode"]);
+    assert_eq!(*asked.lock(), vec![(unit, "fail".to_string(), want, pid, true)]);
 }
 
 #[test]
-fn an_older_user_manager_gets_the_childs_pid() {
-    let Some((_bus, _server, asked, systemd)) = stand_in(true) else { return };
-    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
-    let scope = Scope::new(Kind::Client, "Battle.net");
-    let unit = scope.unit_name(child.id());
-    let placed = systemd.place(&scope, &unit, child.id());
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert!(placed.is_err());
+fn a_user_manager_without_pidfds_still_keeps_the_scope_after_an_oom_kill() {
+    let Some((placed, unit, pid, asked)) = place_with(&["PIDFDs"]) else { return };
+    assert!(placed.unwrap_err().contains("didn't move it"));
     let asked = asked.lock();
-    let props = ["Description", "PIDs", "Slice", "CollectMode"].map(String::from).to_vec();
-    assert_eq!(*asked, vec![(unit, "fail".to_string(), props, child.id())]);
+    let tried: Vec<_> = asked.iter().map(|(u, _, k, p, ok)| (u == &unit, k.clone(), *p, *ok)).collect();
+    assert_eq!(
+        tried,
+        vec![
+            (true, keys(&["Description", "PIDFDs", "OOMPolicy", "Slice", "CollectMode"]), pid, false),
+            (true, keys(&["Description", "PIDs", "OOMPolicy", "Slice", "CollectMode"]), pid, true),
+        ]
+    );
+}
+
+#[test]
+fn the_oldest_user_managers_get_the_plainest_request() {
+    let Some((placed, _, pid, asked)) = place_with(&["PIDFDs", "OOMPolicy"]) else { return };
+    assert!(placed.unwrap_err().contains("didn't move it"));
+    let asked = asked.lock();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[2].2, keys(&["Description", "PIDs", "Slice", "CollectMode"]));
+    assert_eq!((asked[2].3, asked[2].4), (pid, true));
+}
+
+#[test]
+fn a_user_manager_that_refuses_everything_leaves_the_program_as_before() {
+    let Some((placed, _, _, asked)) = place_with(&["Description"]) else { return };
+    let e = placed.unwrap_err();
+    assert!(e.contains("Cannot set property Description"), "{e}");
+    assert_eq!(asked.lock().len(), 3);
 }
