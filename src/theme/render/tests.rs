@@ -165,7 +165,7 @@ fn renders_all_builtin_views_headless() {
             .map(|b| Hint::new(b, format!("{b:?}")))
             .collect();
     use crate::input::{ButtonStyle, Prompts};
-    let styles = [ButtonStyle::Xbox, ButtonStyle::PlayStation, ButtonStyle::Nintendo];
+    let styles = [ButtonStyle::Xbox, ButtonStyle::PlayStation, ButtonStyle::Nintendo, ButtonStyle::Keyboard];
     for theme in &themes {
         let mut r = Renderer::new();
         for kind in [ViewKind::Collections, ViewKind::Games, ViewKind::Home] {
@@ -207,7 +207,7 @@ fn renders_all_builtin_views_headless() {
                     selected: sel,
                     list_id: 1,
                     hints: &hints,
-                    prompts: Prompts::new(styles[(frame + sel) % 3], sel % 2 == 1),
+                    prompts: Prompts::new(styles[(frame + sel) % styles.len()], sel % 2 == 1),
                     opacity: 1.0,
                     interactive: true,
                     extra,
