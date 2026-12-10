@@ -72,16 +72,6 @@ pub enum AddonKind {
     Generic,
 }
 
-impl AddonKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            AddonKind::Library => "Library",
-            AddonKind::Metadata => "Metadata source",
-            AddonKind::Generic => "Generic",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingKind {

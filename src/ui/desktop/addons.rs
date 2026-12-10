@@ -10,7 +10,8 @@ pub(crate) mod themes;
 use super::add::{Pick, PickKind};
 use super::dialogs::{Buttons, body_height, button_row, footer, hint_text, modal};
 use super::{DesktopUi, Pal};
-use crate::addons::{AddonInfo, AddonKind, SettingField, SettingKind};
+use crate::addons::manifest::{CAP_INSTALL, CAP_LIBRARY, CAP_METADATA};
+use crate::addons::{AddonInfo, AddonKind, Manifest, SettingField, SettingKind};
 use crate::app::AppState;
 use crate::model::Source;
 use crate::ui::widgets::{Icon, icon_button, initials_tile, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
@@ -50,6 +51,16 @@ impl Section {
             "updates" => Section::Updates,
             _ => Section::All,
         }
+    }
+}
+
+/// Which tree page an add-on belongs to, by what it does (an add-on that lists games and
+/// describes them is under Libraries and Metadata sources).
+fn in_section(m: &Manifest, k: AddonKind) -> bool {
+    match k {
+        AddonKind::Library => m.has(CAP_LIBRARY),
+        AddonKind::Metadata => m.has(CAP_METADATA),
+        AddonKind::Generic => !m.has(CAP_LIBRARY) && !m.has(CAP_METADATA),
     }
 }
 
@@ -357,7 +368,7 @@ fn poll_pick(st: &mut AppState, d: &mut AddonsDlg) -> bool {
 }
 
 fn mark_library_change(st: &AppState, d: &mut AddonsDlg, id: &str) {
-    let lib = st.addons.get(id).is_some_and(|a| a.manifest.kind == AddonKind::Library);
+    let lib = st.addons.get(id).is_some_and(|a| a.manifest.has(CAP_LIBRARY));
     if lib && crate::addons::is_enabled(id, &st.config.addons) {
         d.library_changed = true;
     }
@@ -413,7 +424,7 @@ fn start_remove(st: &AppState, d: &mut AddonsDlg, id: String) {
 fn tree(ui: &mut Ui, st: &AppState, d: &mut AddonsDlg, pal: &Pal) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let list = st.addons.list();
-    let n_kind = |k: AddonKind| list.iter().filter(|a| a.manifest.kind == k).count();
+    let n_kind = |k: AddonKind| list.iter().filter(|a| in_section(&a.manifest, k)).count();
     let n_builtin = super::libraries::builtin_libraries().count() + BUILTIN_METADATA.len();
     let count = |page| d.themes.list.as_ref().map(|l| themes::shown_on(page, l, themes::in_use(st, page)).len());
     let (n_themes, n_ctl) = (count(themes::Page::Desktop), count(themes::Page::Controller));
@@ -569,7 +580,7 @@ fn installed_page(
         .list()
         .iter()
         .filter(|a| match d.section {
-            Section::Kind(k) => a.manifest.kind == k,
+            Section::Kind(k) => in_section(&a.manifest, k),
             Section::BuiltIn => false,
             _ => true,
         })
@@ -719,7 +730,13 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
     let mut ch = false;
     let top = ui.horizontal_top(|ui| {
         let (tr, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-        initials_tile(ui.painter(), tr, &m.name, pal.surface_alt, pal.text);
+        let painted = c.info.icon_path.as_deref().is_some_and(|p| {
+            ui.painter().rect_filled(tr, 10.0, with_alpha(pal.text, 10));
+            crate::ui::addon_icons::paint(ui.painter(), tr.shrink(4.0), p, 255)
+        });
+        if !painted {
+            initials_tile(ui.painter(), tr, &m.name, pal.surface_alt, pal.text);
+        }
         ui.add_space(6.0);
         let text_w = ui.available_width() - 70.0;
         let text = ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -730,7 +747,7 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
                 if !m.version.is_empty() {
                     ui.label(RichText::new(&m.version).size(12.0).color(pal.dim));
                 }
-                kind_chip(ui, m.kind.label(), pal);
+                capability_chips(ui, m, pal);
             });
             let by = if m.author.is_empty() { m.id.clone() } else { format!("by {}", m.author) };
             ui.label(RichText::new(by).size(12.0).color(pal.dim));
@@ -766,7 +783,7 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
                 } else {
                     set_enabled(st, id, on);
                     ch = true;
-                    mark_library_change_kind(d, m.kind);
+                    mark_library_change_kind(d, m);
                 }
             }
         });
@@ -819,7 +836,7 @@ fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pa
                 set_enabled(st, &c.id, true);
                 ch = true;
                 d.confirm_enable = None;
-                mark_library_change_kind(d, m.kind);
+                mark_library_change_kind(d, m);
             }
             if f.cancel {
                 d.confirm_enable = None;
@@ -853,9 +870,10 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
         ui.label(RichText::new("Settings").size(13.0).strong().color(pal.text));
         if settings_form(ui, st, d, c.info, pal) {
             ch = true;
-            mark_library_change_kind_if_on(d, m.kind, c.enabled);
+            mark_library_change_kind_if_on(d, m, c.enabled);
         }
     }
+    about_lines(ui, st, c, pal);
     if let Some(s) = st.addons.status(id) {
         ui.add_space(6.0);
         let ago = s.at.elapsed().as_secs();
@@ -897,24 +915,77 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
     ch
 }
 
-fn mark_library_change_kind(d: &mut AddonsDlg, kind: AddonKind) {
-    if kind == AddonKind::Library {
+fn mark_library_change_kind(d: &mut AddonsDlg, m: &Manifest) {
+    if m.has(CAP_LIBRARY) {
         d.library_changed = true;
     }
 }
 
-fn mark_library_change_kind_if_on(d: &mut AddonsDlg, kind: AddonKind, on: bool) {
+fn mark_library_change_kind_if_on(d: &mut AddonsDlg, m: &Manifest, on: bool) {
     if on {
-        mark_library_change_kind(d, kind);
+        mark_library_change_kind(d, m);
     }
 }
 
-fn kind_chip(ui: &mut Ui, label: &str, pal: &Pal) {
-    let tint = mix(pal.text, pal.dim, 0.35);
+/// What the add-on does, one chip each ("Library", "Metadata", "Install"); a word this Lodestar
+/// doesn't know is greyed and says so on hover. "Generic" when it declares nothing.
+fn capability_chips(ui: &mut Ui, m: &Manifest, pal: &Pal) {
+    if m.capabilities.is_empty() {
+        kind_chip(ui, "Generic", pal);
+        return;
+    }
+    let unsupported = m.unsupported();
+    for c in &m.capabilities {
+        let known = !unsupported.contains(&c.as_str());
+        let label = match c.as_str() {
+            CAP_LIBRARY => "Library".to_string(),
+            CAP_METADATA => "Metadata".to_string(),
+            CAP_INSTALL => "Install".to_string(),
+            other => other.to_string(),
+        };
+        let r = if known { kind_chip(ui, &label, pal) } else { kind_chip_greyed(ui, &label, pal) };
+        if !known {
+            r.on_hover_text(format!("\"{c}\" needs a newer Lodestar; this version leaves it out."));
+        }
+    }
+}
+
+fn kind_chip(ui: &mut Ui, label: &str, pal: &Pal) -> egui::Response {
+    chip(ui, label, pal, false)
+}
+
+/// A chip for something this Lodestar leaves out.
+fn kind_chip_greyed(ui: &mut Ui, label: &str, pal: &Pal) -> egui::Response {
+    chip(ui, label, pal, true)
+}
+
+fn chip(ui: &mut Ui, label: &str, pal: &Pal, greyed: bool) -> egui::Response {
+    let tint = if greyed { mix(pal.dim, pal.bg, 0.3) } else { mix(pal.text, pal.dim, 0.35) };
     let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.0), tint);
-    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 18.0), Sense::hover());
-    ui.painter().rect_filled(r, 9.0, with_alpha(tint, 22));
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 18.0), Sense::hover());
+    ui.painter().rect_filled(r, 9.0, with_alpha(tint, if greyed { 14 } else { 22 }));
     ui.painter().galley(r.center() - g.size() / 2.0, g, tint);
+    resp
+}
+
+/// The expanded card's small print: contract, licence, homepage, why its icon isn't shown.
+fn about_lines(ui: &mut Ui, st: &mut AppState, c: &Card, pal: &Pal) {
+    let m = &c.info.manifest;
+    ui.add_space(8.0);
+    let mut line = format!("Add-on contract {}", m.contract);
+    if !m.licence.is_empty() {
+        line.push_str(&format!("  ·  Licence: {}", m.licence));
+    }
+    hint_text(ui, &line, pal);
+    if let Some(url) = m.homepage_url() {
+        let shown = url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/');
+        if super::dialogs::link_text(ui, shown, url, pal) {
+            st.open_url(url);
+        }
+    }
+    if let Some(note) = &c.info.icon_note {
+        hint_text(ui, &format!("Icon not shown: {note}."), pal);
+    }
 }
 
 /// The manifest's fields. Returns true when a value changed.
