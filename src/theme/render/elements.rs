@@ -30,6 +30,39 @@ pub(super) fn progress_room(px: f32) -> (f32, f32) {
     ((px * 0.15).max(2.0).round(), (px * 0.2).round())
 }
 
+/// The size of a row of chips as `draw_chips` lays it out at `px`: the pills side by side,
+/// spaced as on a background (`on_pills`) or as plain text, `pad` inside each, as tall as the
+/// tallest with the room a progress bar takes.
+pub(super) fn chips_size(
+    painter: &Painter,
+    parts: &[(String, Option<ChipIcon>)],
+    family: egui::FontFamily,
+    px: f32,
+    style: &TextStyle,
+    on_pills: bool,
+    pad: Vec2,
+) -> Vec2 {
+    let st = TextStyle { align: Align::Left, ..style.clone() };
+    let icon_w = px * 1.25 + px * 0.4;
+    let gap = if on_pills { px * 0.5 } else { px * 1.1 };
+    let mut total = 0.0f32;
+    let mut h = 0.0f32;
+    for (i, (p, icon)) in parts.iter().enumerate() {
+        let g = layout(painter, p, family.clone(), px, Color32::WHITE, &st, None, None);
+        let room = match icon {
+            Some(ChipIcon::Progress(_)) | None => 0.0,
+            Some(_) => icon_w,
+        };
+        total += g.size().x + room + pad.x * 2.0 + if i > 0 { gap } else { 0.0 };
+        h = h.max(g.size().y);
+    }
+    if parts.iter().any(|(_, i)| matches!(i, Some(ChipIcon::Progress(_)))) {
+        let (bar_h, bar_gap) = progress_room(px);
+        h += bar_h + bar_gap;
+    }
+    vec2(total, h + pad.y * 2.0)
+}
+
 impl Renderer {
     /// First usable image among `tpl` + `fallbacks` for this binder.
     pub(super) fn pick_image(

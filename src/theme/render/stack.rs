@@ -413,27 +413,10 @@ impl Renderer {
         let px = (style.font_size.get() * sh * f.ts).max(4.0);
         let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
         let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let st = TextStyle { align: Align::Left, ..style.clone() };
-        let icon_w = px * 1.25 + px * 0.4;
-        let gap = if background.is_some() { px * 0.5 } else { px * 1.1 };
-        let mut total = 0.0f32;
-        let mut h = 0.0f32;
-        for (i, (p, icon)) in parts.iter().enumerate() {
-            let g = layout(&f.painter, p, fam.clone(), px, Color32::WHITE, &st, None, None);
-            let room = match icon {
-                Some(ChipIcon::Progress(_)) | None => 0.0,
-                Some(_) => icon_w,
-            };
-            total += g.size().x + room + pad.x * 2.0 + if i > 0 { gap } else { 0.0 };
-            h = h.max(g.size().y);
-        }
-        if parts.iter().any(|(_, i)| matches!(i, Some(ChipIcon::Progress(_)))) {
-            let (bar_h, bar_gap) = super::elements::progress_room(px);
-            h += bar_h + bar_gap;
-        }
-        let w = boxed[0].unwrap_or_else(|| con.limit[0].map_or(total, |l| total.min(l)));
+        let size = chips_size(&f.painter, &parts, fam, px, style, background.is_some(), pad);
+        let w = boxed[0].unwrap_or_else(|| con.limit[0].map_or(size.x, |l| size.x.min(l)));
         Some(Sized {
-            size: vec2(w, boxed[1].unwrap_or(h + pad.y * 2.0)),
+            size: vec2(w, boxed[1].unwrap_or(size.y)),
             lines: None,
             auto_h: boxed[1].is_none(),
             auto_w: false,
