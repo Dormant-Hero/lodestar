@@ -132,21 +132,101 @@ impl AddonsDlg {
     }
 }
 
-/// DB kv key remembering that the user saw (and accepted) an add-on's permissions.
+/// DB kv key remembering that the user saw (and accepted) what an add-on asks for and does.
 fn ack_key(id: &str) -> String {
     format!("addons.ack.{id}")
 }
 
-fn perms_fingerprint(info: &AddonInfo) -> String {
-    let mut p = info.manifest.permissions.clone();
-    p.sort();
-    p.join("\n")
+/// What the user allowed: the add-on's permissions and capabilities at the time (sorted).
+/// Older versions stored the permissions alone, one per line.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Ack {
+    pub permissions: Vec<String>,
+    /// None: allowed by a version that didn't record capabilities (any are fine).
+    pub capabilities: Option<Vec<String>>,
 }
 
-/// The permissions were shown and accepted for this add-on (and haven't changed since).
+impl Ack {
+    pub fn of(m: &Manifest) -> Ack {
+        let mut p = m.permissions.clone();
+        p.sort();
+        p.dedup();
+        let mut c = m.capabilities.clone();
+        c.sort();
+        Ack { permissions: p, capabilities: Some(c) }
+    }
+
+    pub fn parse(text: &str) -> Ack {
+        if let Ok(a) = serde_json::from_str::<Ack>(text) {
+            return a;
+        }
+        let mut p: Vec<String> = text.lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
+        p.sort();
+        Ack { permissions: p, capabilities: None }
+    }
+
+    pub fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Does `self` (what was allowed) still cover `now`?
+    pub fn covers(&self, now: &Ack) -> bool {
+        self.permissions == now.permissions
+            && self.capabilities.as_ref().is_none_or(|c| Some(c) == now.capabilities.as_ref())
+    }
+
+    /// Plain lines saying what changed from `self` to `now` ("Now asks for: …").
+    pub fn changes(&self, now: &Ack) -> Vec<String> {
+        let mut out = vec![];
+        let diff =
+            |a: &[String], b: &[String]| -> Vec<String> { b.iter().filter(|x| !a.contains(x)).cloned().collect() };
+        for p in diff(&self.permissions, &now.permissions) {
+            out.push(format!("Now asks for: {}", permission_text(&p)));
+        }
+        for p in diff(&now.permissions, &self.permissions) {
+            out.push(format!("No longer asks for: {}", permission_text(&p)));
+        }
+        if let (Some(old), Some(new)) = (&self.capabilities, &now.capabilities) {
+            for c in diff(old, new) {
+                out.push(format!("Now does: {}", capability_text(&c)));
+            }
+            for c in diff(new, old) {
+                out.push(format!("No longer does: {}", capability_text(&c)));
+            }
+        }
+        out
+    }
+}
+
+/// What a permission word means, in Lodestar's words; other words as the add-on wrote them.
+pub(crate) fn permission_text(p: &str) -> String {
+    match p.trim().to_lowercase().as_str() {
+        "network" => "Connects to the internet".into(),
+        "home" => "Reads files in your home folder".into(),
+        "lutris" => "Reads Lutris's game list".into(),
+        "steam" => "Reads Steam's files".into(),
+        "keyring" => "Stores its own passwords in your keyring".into(),
+        _ => p.trim().to_string(),
+    }
+}
+
+fn capability_text(c: &str) -> String {
+    match c {
+        CAP_LIBRARY => "lists games (Library)".into(),
+        CAP_METADATA => "describes games (Metadata)".into(),
+        CAP_INSTALL => "installs and uninstalls its games (Install)".into(),
+        other => format!("{other} (needs a newer Lodestar)"),
+    }
+}
+
+fn stored_ack(st: &AppState, id: &str) -> Option<Ack> {
+    st.db.kv_get(&ack_key(id)).map(|t| Ack::parse(&t))
+}
+
+/// What the add-on asks for and does was shown and accepted, and hasn't changed since. Every
+/// add-on is asked once, also one that asks for nothing.
 fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
-    info.manifest.permissions.is_empty()
-        || st.db.kv_get(&ack_key(&info.manifest.id)).as_deref() == Some(perms_fingerprint(info).as_str())
+    stored_ack(st, &info.manifest.id).is_some_and(|a| a.covers(&Ack::of(&info.manifest)))
 }
 
 fn set_enabled(st: &mut AppState, id: &str, on: bool) {
@@ -312,8 +392,22 @@ fn poll_job(st: &mut AppState, d: &mut AddonsDlg) {
         Job::Installed(src, Ok(id)) => {
             let name = st.addons.get(&id).map(|a| a.manifest.name.clone()).unwrap_or_else(|| id.clone());
             let on = crate::addons::is_enabled(&id, &st.config.addons);
+            // An update that asks for more (or does more) than the user allowed goes off until
+            // they allow it again, and the prompt says what changed.
+            let changed = on && st.addons.get(&id).is_some_and(|a| !acknowledged(st, a));
+            if changed {
+                set_enabled(st, &id, false);
+                st.save_config();
+                d.confirm_enable = Some(id.clone());
+            }
             d.banner = Some((
-                if on { format!("Updated {name}.") } else { format!("Installed {name}. Switch it on to use it.") },
+                if changed {
+                    format!("Updated {name}. It asks for something new, so it is off until you switch it on again.")
+                } else if on {
+                    format!("Updated {name}.")
+                } else {
+                    format!("Installed {name}. Switch it on to use it.")
+                },
                 false,
             ));
             log::info!("add-on {id} installed from {}", src.display());
@@ -807,10 +901,31 @@ fn card_header(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal:
     ch
 }
 
-/// "Switch on …?" with what the add-on says it needs. True when it was switched on.
+/// The first line of the "Switch on?" prompt: name, author and version.
+pub(crate) fn prompt_title(m: &Manifest) -> String {
+    let mut s = format!("Switch on {}", m.name);
+    if !m.author.trim().is_empty() {
+        s.push_str(&format!(" by {}", m.author.trim()));
+    }
+    if !m.version.trim().is_empty() {
+        s.push_str(&format!(", version {}", m.version.trim()));
+    }
+    s.push('?');
+    s
+}
+
+/// What every add-on can do, said plainly: nothing technical holds it back.
+const RUNS_AS_YOU: &str = "It runs as you and can do anything you can: read your files, use your accounts, \
+                           connect to the internet. Lodestar can't limit that.";
+const TRUST: &str = "Only switch on add-ons from people you trust.";
+
+/// "Switch on …?" with what the add-on says it needs and, on an update, what changed since the
+/// user allowed it. True when it was switched on.
 fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal: &Pal) -> bool {
     let m = &c.info.manifest;
     let mut ch = false;
+    let now = Ack::of(m);
+    let changes = stored_ack(st, &c.id).map(|old| old.changes(&now)).unwrap_or_default();
     ui.add_space(10.0);
     egui::Frame::new()
         .fill(with_alpha(pal.accent, 22))
@@ -819,21 +934,31 @@ fn enable_prompt(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pa
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Switch on {}?", m.name)).size(14.0).strong().color(pal.text));
-            let needs = if m.permissions.is_empty() { "It asks for nothing special." } else { "It says it needs:" };
-            ui.label(RichText::new(needs).size(12.5).color(pal.dim));
-            for p in &m.permissions {
-                ui.label(RichText::new(format!("•  {p}")).size(13.0).color(pal.text));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(RichText::new(prompt_title(m)).size(14.0).strong().color(pal.text));
+            if !changes.is_empty() {
+                ui.label(RichText::new("Changed since you allowed it:").size(12.5).strong().color(pal.text));
+                for l in &changes {
+                    ui.label(RichText::new(format!("•  {l}")).size(13.0).color(pal.text));
+                }
             }
-            ui.label(
-                RichText::new("It runs as you, like any program you start. Only switch on add-ons you trust.")
-                    .size(12.0)
-                    .color(pal.dim),
-            );
+            ui.add(egui::Label::new(RichText::new(RUNS_AS_YOU).size(12.5).color(pal.text)).wrap());
+            if m.permissions.is_empty() {
+                ui.label(RichText::new("It says it needs nothing special.").size(12.5).color(pal.dim));
+            } else {
+                ui.label(RichText::new("It says it needs:").size(12.5).color(pal.dim));
+                for p in &m.permissions {
+                    ui.label(RichText::new(format!("•  {}", permission_text(p))).size(13.0).color(pal.text));
+                }
+            }
+            ui.label(RichText::new(TRUST).size(12.5).color(pal.text));
+            if let Some(r) = &c.info.install {
+                ui.label(RichText::new(format!("Installed from: {}", origin_text(r, st))).size(12.0).color(pal.dim));
+            }
             ui.add_space(6.0);
             let f = button_row(ui, pal, Buttons::primary("Switch on", true).cancel("Cancel"), |_| {});
             if f.primary {
-                if let Err(e) = st.db.kv_set(&ack_key(&c.id), &perms_fingerprint(c.info)) {
+                if let Err(e) = st.db.kv_set(&ack_key(&c.id), &now.to_text()) {
                     log::warn!("remembering that add-on {} was allowed: {e:#}", c.id);
                 }
                 set_enabled(st, &c.id, true);
@@ -861,10 +986,12 @@ fn card_details(ui: &mut Ui, st: &mut AppState, d: &mut AddonsDlg, c: &Card, pal
     if d.confirm_enable.as_deref() != Some(id.as_str()) {
         ui.label(RichText::new("Permissions").size(13.0).strong().color(pal.text));
         if m.permissions.is_empty() {
-            hint_text(ui, "Asks for nothing special.", pal);
+            hint_text(ui, "Says it needs nothing special. It still runs as you, like any program you start.", pal);
         } else {
             for p in &m.permissions {
-                ui.label(RichText::new(format!("•  {p}")).size(12.5).color(mix(pal.text, pal.dim, 0.2)));
+                ui.label(
+                    RichText::new(format!("•  {}", permission_text(p))).size(12.5).color(mix(pal.text, pal.dim, 0.2)),
+                );
             }
         }
     }

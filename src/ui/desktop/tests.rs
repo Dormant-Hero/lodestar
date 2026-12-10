@@ -1850,3 +1850,60 @@ fn the_scale_slider_follows_the_zoom_keys() {
         assert_eq!(value(&shown).as_deref(), Some("1.20"), "own windows {own_windows}");
     }
 }
+
+#[test]
+fn addon_trust_prompt_texts_and_changes() {
+    use crate::addons::Manifest;
+    use addons::{Ack, permission_text, prompt_title};
+    let m = Manifest {
+        name: "Shop".into(),
+        author: "Someone".into(),
+        version: "1.2".into(),
+        permissions: vec!["network".into(), "keyring".into(), "reads ~/.shop".into()],
+        capabilities: vec!["library".into()],
+        ..Default::default()
+    };
+    assert_eq!(prompt_title(&m), "Switch on Shop by Someone, version 1.2?");
+    assert_eq!(prompt_title(&Manifest { name: "Bare".into(), ..Default::default() }), "Switch on Bare?");
+    assert_eq!(permission_text("network"), "Connects to the internet");
+    assert_eq!(permission_text("Home"), "Reads files in your home folder");
+    assert_eq!(permission_text("lutris"), "Reads Lutris's game list");
+    assert_eq!(permission_text("steam"), "Reads Steam's files");
+    assert_eq!(permission_text("keyring"), "Stores its own passwords in your keyring");
+    assert_eq!(permission_text(" reads ~/.shop "), "reads ~/.shop");
+
+    let now = Ack::of(&m);
+    assert_eq!(now.permissions, ["keyring", "network", "reads ~/.shop"], "sorted");
+    assert_eq!(now.capabilities.as_deref(), Some(&["library".to_string()][..]));
+    assert_eq!(Ack::parse(&now.to_text()), now, "round trip");
+    assert!(now.covers(&now));
+    // What an older Lodestar stored: the permissions, one per line, no capabilities.
+    let legacy = Ack::parse("reads ~/.shop\nnetwork\nkeyring");
+    assert_eq!(legacy.capabilities, None);
+    assert!(legacy.covers(&now), "an old acknowledgement still counts when the permissions match");
+    assert!(legacy.changes(&now).is_empty());
+    // An update that asks for more, drops something and starts installing games.
+    let mut m2 = m.clone();
+    m2.permissions = vec!["network".into(), "steam".into(), "reads ~/.shop".into()];
+    m2.capabilities = vec!["library".into(), "install".into()];
+    let next = Ack::of(&m2);
+    assert!(!now.covers(&next));
+    assert_eq!(
+        now.changes(&next),
+        [
+            "Now asks for: Reads Steam's files",
+            "No longer asks for: Stores its own passwords in your keyring",
+            "Now does: installs and uninstalls its games (Install)",
+        ]
+    );
+    assert!(legacy.covers(&Ack::of(&Manifest {
+        capabilities: vec!["x".into()],
+        permissions: m.permissions.clone(),
+        ..Default::default()
+    })));
+    // Nothing asked for is still something to allow once.
+    let none = Ack::of(&Manifest::default());
+    assert!(none.permissions.is_empty());
+    assert!(!Ack::parse("").covers(&now));
+    assert!(Ack::parse("").covers(&none));
+}
