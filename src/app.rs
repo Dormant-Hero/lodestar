@@ -106,6 +106,8 @@ enum BgMsg {
         elapsed: Duration,
     },
     ScanFailed(String),
+    /// One of an add-on's menu items answered (`addons::actions`).
+    AddonAction(crate::addons::actions::Done),
 }
 
 /// Options from the command line.
@@ -882,6 +884,16 @@ impl AppState {
 
     // ----- per-frame plumbing -----
 
+    /// Where a worker thread hands an add-on menu item's answer to this app (`addons::actions`).
+    pub(crate) fn addon_action_sender(&self) -> impl Fn(crate::addons::actions::Done) + Send + 'static {
+        let tx = self.bg_tx.clone();
+        let ctx = self.ctx.clone();
+        move |done| {
+            let _ = tx.send(BgMsg::AddonAction(done));
+            ctx.request_repaint();
+        }
+    }
+
     fn poll_background(&mut self) {
         if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
             self.notify_long(crate::theme::identities::AWAY_NOTICE);
@@ -904,6 +916,7 @@ impl AppState {
                     self.scan.addons_pending = true;
                     self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
                 }
+                BgMsg::AddonAction(done) => self.addon_action_done(done),
                 BgMsg::ScanFailed(e) => {
                     self.scan.running = false;
                     self.scan.known_before = None;

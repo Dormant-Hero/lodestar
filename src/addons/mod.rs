@@ -51,6 +51,7 @@
 //! - `install.toml` next to the manifest says where and when the add-on was installed (`install::Record`).
 //! - Files with the setuid or setgid bit are refused at install and when the executable is resolved.
 
+pub mod actions;
 pub mod install;
 pub mod manifest;
 pub mod metadata;
@@ -109,6 +110,25 @@ pub struct LibrarySection {
     pub fill_missing_by_name: bool,
 }
 
+/// `[[actions]]` of a contract 2 manifest (the `actions` capability): a menu item the add-on
+/// answers through the `action` command (`actions.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct ActionDecl {
+    /// Sent back as the request's `"id"`.
+    pub id: String,
+    /// The menu item's words ("Open on DLsite").
+    pub label: String,
+    /// "game": in the right-click menu and the controller's game menu of the add-on's games;
+    /// "addon": on the add-on's card. Other words are kept and not shown.
+    pub scope: String,
+}
+
+impl ActionDecl {
+    pub const GAME: &'static str = "game";
+    pub const ADDON: &'static str = "addon";
+}
+
 impl Default for LibrarySection {
     fn default() -> Self {
         LibrarySection { label: String::new(), fill_missing_by_name: true }
@@ -144,6 +164,8 @@ pub struct Manifest {
     pub licence: String,
     pub library: LibrarySection,
     pub settings: Vec<SettingField>,
+    /// Menu items of its own (contract 2, `actions` capability).
+    pub actions: Vec<ActionDecl>,
     /// A contract 1 library add-on: Install and Uninstall are offered for its games, as they
     /// were before capabilities existed (contract 2 says `install` instead). Not a manifest key.
     #[serde(skip)]
@@ -169,6 +191,7 @@ impl Default for Manifest {
             licence: String::new(),
             library: LibrarySection::default(),
             settings: vec![],
+            actions: vec![],
             v1_install_buttons: false,
         }
     }
