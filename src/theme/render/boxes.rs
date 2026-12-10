@@ -224,7 +224,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        pieces(&root, None, 1.0, &mut out);
+        pieces(&root, None, 1.0, 0.5 / f.ppp, &mut out);
         out
     }
 
@@ -449,9 +449,9 @@ pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
 
 /// What a laid-out tree paints, in order: a box, then what is in it; within a box by `z`, file
 /// order among equals (as a view's own elements, `Prepared::order`). `clip` and `alpha` are what
-/// the boxes above cut to and fade by. A leaf under one point either way is left out: there is
-/// nothing to see.
-fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Piece>) {
+/// the boxes above cut to and fade by. A leaf under `least` points either way (half a pixel) is
+/// left out: there is nothing to see.
+fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, least: f32, out: &mut Vec<Piece>) {
     if n.vis == Vis::Collapsed {
         return;
     }
@@ -461,7 +461,7 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
         kids.sort_by_key(|k| k.data.index);
         kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
         for k in kids {
-            pieces(k, clip, alpha, out);
+            pieces(k, clip, alpha, least, out);
         }
     };
     match n.data.el {
@@ -486,7 +486,7 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
         }
         Some(el) => {
             let r = n.rect;
-            if r.w >= 1.0 && r.h >= 1.0 {
+            if r.w >= least && r.h >= least {
                 let el = points::place(el, [r.w, r.h], n.scale);
                 out.push(Piece { rect: r, clip, alpha, what: What::Leaf { key: n.data.key, el: Box::new(el) } });
             }

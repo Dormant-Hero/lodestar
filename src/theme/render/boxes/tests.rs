@@ -454,19 +454,56 @@ fn each_leaf_kind_takes_the_size_it_measures() {
 }
 
 #[test]
-fn a_leaf_with_no_room_is_not_drawn() {
+fn a_leaf_under_half_a_pixel_is_not_drawn() {
     let src = format!(
         "{PAGE}type = \"rect\"\nid = \"r\"\ncolor = \"#ff0000\"\n\
          {PAGE}type = \"rating\"\nid = \"stars\"\n\
          {PAGE}type = \"image\"\nid = \"i\"\npath = \"a.png\"\nwidth = 50\n"
     );
     let mut h = Harness::with_files(&src, &[("a.png", 10, 10)]);
-    for height in [0.0, 0.5] {
+    for height in [0.0, 0.25] {
         let out = h.draw(vec2(800.0, height));
         assert_eq!(rect_of("r").height(), height);
         assert!(out.shapes.iter().all(|s| !s.shape.visual_bounding_rect().any_nan()));
-        assert!(filled(&out).is_empty(), "nothing is drawn in less than a point");
+        assert!(filled(&out).is_empty(), "nothing is drawn in less than half a pixel");
         assert!(h.r.states.is_empty(), "the picture wasn't drawn either");
+    }
+}
+
+#[test]
+fn a_hairline_is_drawn_down_to_half_a_pixel() {
+    let line =
+        |h: f32| format!("type = \"rect\"\nid = \"line\"\ncolor = \"#ff0000\"\nheight = {h}\nvalign = \"top\"\n");
+    let in_viewbox = format!(
+        "{PAGE}type = \"box\"\nlayout = \"viewbox\"\n[[desktop.views.page.elements.children]]\ntype = \"box\"\n\
+         width = 400\nheight = 200\n[[desktop.views.page.elements.children.children]]\n{}",
+        line(1.0)
+    );
+    let drawn = |src: &str, ppp: f32, size: Vec2| {
+        let mut h = Harness::new(src);
+        h.ctx.set_pixels_per_point(ppp);
+        // egui settles a new scale over its next frames.
+        let mut out = h.draw(size);
+        for _ in 0..3 {
+            out = h.draw(size);
+        }
+        let red = filled(&out).into_iter().filter(|(_, c)| *c == Color32::RED).map(|(r, _)| r.height());
+        (arranged("line").h, red.collect::<Vec<f32>>())
+    };
+    for (src, ppp, size, line_h, shows) in [
+        (format!("{PAGE}{}", line(0.5)), 1.0, vec2(400.0, 200.0), 0.5, true),
+        (format!("{PAGE}{}", line(0.99)), 1.0, vec2(400.0, 200.0), 0.99, true),
+        (format!("{PAGE}{}", line(0.45)), 1.0, vec2(400.0, 200.0), 0.45, false),
+        (format!("{PAGE}{}", line(0.25)), 2.0, vec2(400.0, 200.0), 0.25, true),
+        (format!("{PAGE}{}", line(0.2)), 2.0, vec2(400.0, 200.0), 0.2, false),
+        (in_viewbox.clone(), 1.0, vec2(396.0, 198.0), 0.99, true),
+        (in_viewbox.clone(), 1.0, vec2(200.0, 100.0), 0.5, true),
+        (in_viewbox.clone(), 1.0, vec2(196.0, 98.0), 0.49, false),
+        (in_viewbox, 2.0, vec2(196.0, 98.0), 0.49, true),
+    ] {
+        let (laid_out, red) = drawn(&src, ppp, size);
+        assert_eq!(laid_out, line_h, "{size:?} at {ppp}");
+        assert_eq!(red, if shows { vec![line_h] } else { vec![] }, "{line_h} points at {ppp} pixels a point");
     }
 }
 

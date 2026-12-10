@@ -123,6 +123,10 @@ corners), then its children. Within a box, children are drawn in file order, the
 `opacity` on a box fades it and everything in it. `clip = true` cuts everything in the box at its edge, as a
 rectangle (rounded corners don't cut).
 
+An element that isn't a box is drawn as long as it has half a pixel or more each way, so a line half a point
+thick shows at a UI scale of 1 or more, and a line one point thick shows in a `viewbox` down to half its size.
+With less it draws nothing, though it keeps its place.
+
 A `scroll` lays its content out at its full length along its `direction` and always cuts it at its edge. It shows
 its content from the start.
 
