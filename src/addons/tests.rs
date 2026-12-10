@@ -274,6 +274,20 @@ fn icons_are_checked_but_never_break_the_addon() {
 }
 
 #[test]
+fn setid_executables_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = make_addon(tmp.path(), "suid", "library", 5, "echo {}");
+    std::fs::set_permissions(dir.join("main.sh"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+    let err = manifest::resolve_exec(&dir, "main.sh").unwrap_err().to_string();
+    assert!(err.contains("setuid"), "{err}");
+    std::fs::set_permissions(dir.join("main.sh"), std::fs::Permissions::from_mode(0o2755)).unwrap();
+    assert!(manifest::resolve_exec(&dir, "main.sh").is_err());
+    std::fs::set_permissions(dir.join("main.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(manifest::resolve_exec(&dir, "main.sh").is_ok());
+    assert!(manifest::is_setid(0o4755) && manifest::is_setid(0o2755) && !manifest::is_setid(0o1755));
+}
+
+#[test]
 fn enabled_with_goes_by_capability() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("data/addons");
@@ -588,6 +602,52 @@ fn install_from_zip() {
     // Not a zip, not a folder.
     std::fs::write(tmp.path().join("x.txt"), "x").unwrap();
     assert!(m.install_from(&tmp.path().join("x.txt")).is_err());
+}
+
+// ----- trust: install record, setuid files, the add-on's environment, its log -----
+
+#[test]
+fn install_records_where_the_addon_came_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = make_addon(&tmp.path().join("src"), "rec", "library", 5, "echo {}");
+    let mut m = manager(tmp.path());
+    m.install_from(&src).unwrap();
+    let info = m.get("rec").unwrap();
+    let r = info.install.clone().expect("install.toml written");
+    assert_eq!(r.origin, src.to_string_lossy());
+    assert_eq!(r.kind, "folder");
+    assert_eq!(r.lodestar, env!("CARGO_PKG_VERSION"));
+    assert_eq!(r.date.len(), 10, "{}", r.date);
+    assert!(r.date.starts_with("20"));
+    assert_eq!(r.origin_short(), r.origin);
+    assert!(info.dir.join(install::RECORD_FILE).is_file());
+    // A folder put there by hand has no record.
+    make_addon(&tmp.path().join("data/addons"), "byhand", "library", 5, "echo {}");
+    m.refresh();
+    assert_eq!(m.get("byhand").unwrap().install, None);
+    let zip =
+        install::Record { origin: "/home/me/Downloads/thing.zip".into(), kind: "zip".into(), ..Default::default() };
+    assert_eq!(zip.origin_short(), "thing.zip");
+    assert_eq!(install::Record::read(tmp.path()), None);
+}
+
+#[test]
+fn install_refuses_setid_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = make_addon(&tmp.path().join("src"), "sid", "library", 5, "echo {}");
+    std::fs::write(dir.join("helper"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(dir.join("helper"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+    let mut m = manager(tmp.path());
+    let err = m.install_from(&dir).unwrap_err().to_string();
+    assert!(err.contains("helper") && err.contains("setuid"), "{err}");
+    assert!(!tmp.path().join("data/addons/sid").exists());
+    std::fs::set_permissions(dir.join("helper"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    m.install_from(&dir).unwrap();
+    // Set after the install: the add-on is refused at the next refresh.
+    let installed = tmp.path().join("data/addons/sid/main.sh");
+    std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o2755)).unwrap();
+    m.refresh();
+    assert!(m.get("sid").unwrap().error.as_deref().unwrap().contains("setgid"));
 }
 
 // ----- calls -----

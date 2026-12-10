@@ -968,7 +968,14 @@ fn chip(ui: &mut Ui, label: &str, pal: &Pal, greyed: bool) -> egui::Response {
     resp
 }
 
-/// The expanded card's small print: contract, licence, homepage, why its icon isn't shown.
+/// Where an add-on came from: the .zip's name, or the folder (with ~ for the home folder).
+fn origin_text(r: &crate::addons::install::Record, st: &AppState) -> String {
+    let short = r.origin_short();
+    if r.kind == "zip" { short } else { crate::scan::winprefix::tilde(std::path::Path::new(&short), &st.paths.home) }
+}
+
+/// The expanded card's small print: contract, licence, homepage, where it was installed from,
+/// why its icon isn't shown.
 fn about_lines(ui: &mut Ui, st: &mut AppState, c: &Card, pal: &Pal) {
     let m = &c.info.manifest;
     ui.add_space(8.0);
@@ -982,6 +989,16 @@ fn about_lines(ui: &mut Ui, st: &mut AppState, c: &Card, pal: &Pal) {
         if super::dialogs::link_text(ui, shown, url, pal) {
             st.open_url(url);
         }
+    }
+    if let Some(r) = &c.info.install {
+        let mut line = format!("Installed from {}", origin_text(r, st));
+        if !r.date.is_empty() {
+            line.push_str(&format!(" on {}", r.date));
+        }
+        if !r.lodestar.is_empty() {
+            line.push_str(&format!(" with Lodestar {}", r.lodestar));
+        }
+        hint_text(ui, &format!("{line}."), pal);
     }
     if let Some(note) = &c.info.icon_note {
         hint_text(ui, &format!("Icon not shown: {note}."), pal);

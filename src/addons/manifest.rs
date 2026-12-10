@@ -183,6 +183,9 @@ pub fn resolve_exec(dir: &Path, exec: &str) -> anyhow::Result<PathBuf> {
     if meta.permissions().mode() & 0o111 == 0 {
         anyhow::bail!("\"{exec}\" is not executable (chmod +x {exec})");
     }
+    if is_setid(meta.permissions().mode()) {
+        anyhow::bail!("\"{exec}\" has the setuid or setgid bit set, which add-ons may not use");
+    }
     Ok(real)
 }
 
@@ -242,6 +245,11 @@ pub fn is_png_or_svg(head: &[u8]) -> bool {
             None => return false,
         }
     }
+}
+
+/// The setuid or setgid bit of a file mode.
+pub fn is_setid(mode: u32) -> bool {
+    mode & 0o6000 != 0
 }
 
 /// `<dir>/<rel>` canonicalised: must exist, be a regular file and lie inside `dir`.

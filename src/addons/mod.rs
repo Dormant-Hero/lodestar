@@ -45,6 +45,8 @@
 //!   game process (env LODESTAR_ADDON_LAUNCH=1, empty stdin): the add-on starts the game itself,
 //!   ideally with `exec`, so Lodestar tracks it. See [`AddonManager::direct_launch`].
 //! - `set_no_launch(true)` (screenshot runs) refuses `launch` / `install` / `uninstall` calls.
+//! - `install.toml` next to the manifest says where and when the add-on was installed (`install::Record`).
+//! - Files with the setuid or setgid bit are refused at install and when the executable is resolved.
 
 pub mod install;
 pub mod manifest;
@@ -212,6 +214,8 @@ pub struct AddonInfo {
     pub icon_path: Option<PathBuf>,
     /// Why the icon isn't shown (missing, too large, not a PNG or SVG). Not an error of the add-on.
     pub icon_note: Option<String>,
+    /// Where and when it was installed (`install.toml`); None for a folder put there by hand.
+    pub install: Option<install::Record>,
 }
 
 impl AddonInfo {
@@ -468,6 +472,7 @@ impl AddonManager {
 
 fn load_info(dir: &Path, folder: &str) -> AddonInfo {
     let last_error = STATUS.lock().get(dir).and_then(|s| s.error.clone());
+    let install = install::Record::read(dir);
     let broken = |manifest: Manifest, e: String| AddonInfo {
         manifest,
         dir: dir.to_path_buf(),
@@ -476,6 +481,7 @@ fn load_info(dir: &Path, folder: &str) -> AddonInfo {
         last_error: last_error.clone(),
         icon_path: None,
         icon_note: None,
+        install: install.clone(),
     };
     let fallback = Manifest { id: folder.to_string(), name: folder.to_string(), ..Default::default() };
     let m = match manifest::load(dir) {
@@ -504,6 +510,7 @@ fn load_info(dir: &Path, folder: &str) -> AddonInfo {
             last_error,
             icon_path,
             icon_note,
+            install,
         },
         Err(e) => AddonInfo { icon_path, icon_note, ..broken(m, format!("{e:#}")) },
     }
