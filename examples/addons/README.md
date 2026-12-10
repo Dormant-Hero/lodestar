@@ -23,6 +23,8 @@ writes an `install.toml` next to the manifest saying where and when it was insta
 runs anything while installing. Library add-ons are asked for their games on the next library
 scan.
 
+`install.toml` is Lodestar's own file: don't ship one in your add-on (it is replaced).
+
 Installing a `.zip` needs the `unzip` program. Without it, unpack the zip and choose the folder.
 Files with the setuid or setgid bit are refused.
 
