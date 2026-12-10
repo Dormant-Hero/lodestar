@@ -280,7 +280,8 @@ pub fn contract_error(m: &Manifest) -> Option<String> {
 /// A character that shows nothing or changes how the text around it reads (control
 /// characters, right-to-left overrides and isolates): kept out of what an add-on gets shown.
 pub fn hidden_char(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// `exec` and `icon` must be plain relative paths inside the add-on folder.
