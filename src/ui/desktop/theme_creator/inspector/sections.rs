@@ -230,7 +230,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         palette: &palette,
         fonts: &fonts,
         values: &values,
-        condition: &|_| String::new(),
+        condition: None,
         view: d.view,
         base: units::Base::new(parent, desktop, d.pv.shape.ratio()),
         reading: d.insp.reading,

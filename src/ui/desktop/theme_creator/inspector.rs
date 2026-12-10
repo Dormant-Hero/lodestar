@@ -635,7 +635,7 @@ fn settings(
         palette,
         fonts,
         values,
-        condition: &condition,
+        condition: Some(&condition),
         view: d.view,
         base: units::Base::new(place.parent, place.desktop, d.pv.shape.ratio()),
         reading: d.insp.reading,

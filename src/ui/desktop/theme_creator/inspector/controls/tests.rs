@@ -96,7 +96,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 palette,
                 fonts: &fonts,
                 values: &values,
-                condition: &|_| String::new(),
+                condition: None,
                 view: ViewKind::Games,
                 base: Base::new(place.parent, place.desktop, 16.0 / 9.0),
                 reading: Reading::Pixels,
@@ -388,7 +388,7 @@ fn a_click_on_a_control_asks_for_its_change() {
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
-                condition: &|_| String::new(),
+                condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),
                 reading: Reading::Pixels,
@@ -511,7 +511,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
-                condition: &|_| String::new(),
+                condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),
                 reading: Reading::Pixels,
@@ -575,4 +575,17 @@ fn a_condition_says_whether_it_holds_and_what_its_values_are() {
         "Now: true · {game.played} is “true” · {art.logo} is “…/logo.png”"
     );
     assert_eq!(condition_line(true, &[]), "Now: true");
+}
+
+#[test]
+fn a_condition_drawn_with_nothing_to_read_it_has_no_line_under_it() {
+    let place = Place { parent: Parent::Screen, desktop: false, base: true };
+    let groups = HashMap::new();
+    let shows = Shows { everything: true, all: true, groups: &groups, found: None };
+    let next = |toml: &str| {
+        let e = Element::from_table(toml::from_str(toml).expect("a table"));
+        let (_, texts) = frames(&e, &Palette::default(), place, true, true, vec![vec![]], shows, &[]);
+        texts.into_iter().find(|(t, _)| t == "Hidden when").expect("the row under the condition").1
+    };
+    assert_eq!(next("type = 'text'\nvisible_if = '{game.favorite}'"), next("type = 'text'"));
 }

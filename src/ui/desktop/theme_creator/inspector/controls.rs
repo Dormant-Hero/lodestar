@@ -41,7 +41,8 @@ pub struct Panel<'a> {
     /// What values like `{game.name}` show now, for the line under a text that has them.
     pub values: &'a HashMap<&'static str, String>,
     /// The line under a condition's field for the condition as typed (`condition_line`).
-    pub condition: &'a dyn Fn(&str) -> String,
+    /// None where no condition is drawn: no line.
+    pub condition: Option<&'a dyn Fn(&str) -> String>,
     pub view: ViewKind,
     pub base: Base,
     pub reading: Reading,
@@ -468,7 +469,7 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
         }
     });
     let line = match kinds {
-        Use::Flag => (!s.is_empty()).then(|| (p.condition)(s)),
+        Use::Flag => p.condition.filter(|_| !s.is_empty()).map(|line| line(s)),
         _ => s.contains('{').then(|| now_line(&super::resolve(p.values, s), kinds)),
     };
     if let Some(line) = line {
