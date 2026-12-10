@@ -15,6 +15,10 @@
 - Steam games get their play modes as Features (Single player, Co-operative, Split screen …) and, when IGDB
   gives no themes, the community's top tags as Themes. Your own Tags are never changed.
 
+### Theme creator
+- The Pinned to, Cell and Order settings of a box now say what they do when left unset, and the Check page says
+  when a box size names a palette number the theme doesn't have, which is then sized as if it weren't set.
+
 ### Fixes
 - The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
   installed (based on a patch by MagicOtto, made with Claude).
