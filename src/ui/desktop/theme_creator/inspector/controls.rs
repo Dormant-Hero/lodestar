@@ -41,7 +41,7 @@ pub struct Panel<'a> {
     /// What values like `{game.name}` show now, for the line under a text that has them.
     pub values: &'a HashMap<&'static str, String>,
     /// The line under a condition's field for the condition as typed (`condition_line`).
-    /// None where no condition is drawn: no line.
+    /// None in a panel that can't read a condition: its field gets no line.
     pub condition: Option<&'a dyn Fn(&str) -> String>,
     pub view: ViewKind,
     pub base: Base,
