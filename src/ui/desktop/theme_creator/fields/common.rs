@@ -341,17 +341,12 @@ pub static BOX_KEYS: &[Row] = &[
         "Repeat for",
         Group::Own,
         Widget::Binding,
-        "Lays its parts out once for each entry of a list, like {game.tags}.",
+        "Lays its parts out once when this has something in it, or not at all; a list such as {game.tags} \
+         counts as one entry.",
     )
     .ghost(Ghost::Absent("once")),
-    Row::new(
-        "order",
-        "Order",
-        Group::Own,
-        Widget::Text,
-        "The ids of its parts to lay out first, in this order; the rest follow.",
-    )
-    .ghost(Ghost::Absent("as the file has them")),
+    Row::new("order", "Order", Group::Own, Widget::Text, "The id of the part to lay out first; the rest follow.")
+        .ghost(Ghost::Absent("as the file has them")),
     Row::new("modal", "Holds focus", Group::Own, Widget::Bool, "While it shows, nothing behind it can be used."),
 ];
 
