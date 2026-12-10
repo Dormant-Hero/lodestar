@@ -18,6 +18,9 @@
 ### Fixes
 - The Play row no longer shows "Not installed" for a moment when the arrow keys move to a game that can be
   installed (based on a patch by MagicOtto, made with Claude).
+- A game started through a store link (such as itch or Lutris, or one you typed in) now ends when the game
+  closes, not when the store app the link opened is closed, so its playtime no longer counts the time that app
+  stayed open.
 - Time the PC was asleep no longer counts as playtime for a game that was still running when Lodestar was
   opened again, and "Playing for" in controller mode leaves it out for games Lodestar started.
 

@@ -1897,6 +1897,47 @@ fn store_client_games_end_with_the_game_not_the_client() {
     assert!(marker.exists(), "the store client was closed");
 }
 
+/// A store link (itch, Lutris, one typed in …) whose handler, the store client, is started by the
+/// link and stays open: the game is over when its folder is quiet, as for Heroic and Epic's
+/// launcher, not when the client is closed.
+#[test]
+fn store_link_games_end_with_the_game_not_the_client_the_link_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let game_dir = dir.path().join("itch/apps/Some Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    for link in ["itch://caves/7/launch", "lutris:rungameid/7", "heroic://launch?appName=x&runner=gog"] {
+        let r = finish("xdg-open".into(), vec![link.into()], vec![], None, ResolvedKind::OpenUrl, vec![]);
+        let mode = launch_mode(&r, &plan(TrackingMode::Default, Some(&game_dir)));
+        assert_eq!(mode, track::Mode::GameFolder, "{link}");
+    }
+    // A program of its own tracked by folder still counts its session too.
+    let r = finish("/opt/game/run".into(), vec![], vec![], None, ResolvedKind::Process, vec![]);
+    assert_eq!(launch_mode(&r, &plan(TrackingMode::Folder, Some(&game_dir))), track::Mode::Folder);
+
+    let marker = dir.path().join("client-alive");
+    let mut l = launcher(dir.path());
+    // The "client" the link started stays in the launch session (with its tag) for 6 s; after
+    // 0.5 s it starts the "game" (2 s) from the game folder, detached like Wine does.
+    let script = format!(
+        "(sleep 0.5; cd '{g}' && setsid -f sh -c 'sleep 2' >/dev/null 2>&1) & sleep 6; touch '{m}'",
+        g = game_dir.display(),
+        m = marker.display()
+    );
+    l.launch_planned(
+        41,
+        "Link game",
+        &sh(&script, ResolvedKind::OpenUrl),
+        &plan(TrackingMode::Default, Some(&game_dir)),
+    )
+    .unwrap();
+    let (evs, took) = wait_exit(&mut l, 41, Duration::from_secs(12));
+    assert!(evs.contains(&LaunchEvent::Started { id: 41 }), "{evs:?}");
+    assert!(took < Duration::from_millis(5500), "followed the client: {took:?} {evs:?}");
+    assert!((1..=3).contains(&exited_secs(&evs)), "{evs:?}");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(marker.exists(), "the store client was closed");
+}
+
 /// One game at a time may stop a store-client launch still waiting for its client (login …):
 /// the launch's own helper ends too, so it can't start that game later; a "client" it started in
 /// a process group of its own stays.

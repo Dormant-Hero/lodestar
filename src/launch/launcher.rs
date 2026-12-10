@@ -71,8 +71,6 @@ pub(super) fn track_mode(kind: ResolvedKind, tracking: TrackingMode, folder: Opt
     }
 }
 
-/// How the monitor follows the launch of `r` under `plan` (`track_mode` plus the store-client
-/// and Heroic cases).
 /// What a launch goes through, for "Starting X via Y…".
 pub(super) fn via_of(r: &Resolved, plan: &LaunchPlan) -> Via {
     if is_heroic_link(r) {
@@ -88,6 +86,8 @@ pub(super) fn via_of(r: &Resolved, plan: &LaunchPlan) -> Via {
     }
 }
 
+/// How the monitor follows the launch of `r` under `plan` (`track_mode` plus the store-client
+/// and store-link cases).
 pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
     let mut mode = track_mode(r.kind, plan.tracking, plan.install_dir.as_deref());
     if plan.via_client
@@ -97,9 +97,10 @@ pub(super) fn launch_mode(r: &Resolved, plan: &LaunchPlan) -> track::Mode {
     {
         mode = track::Mode::GameFolder;
     }
-    // Heroic and Epic's launcher stay open after the game too (and, started by the link, carry
-    // the launch tag): follow only the game's folder.
-    if (is_heroic_link(r) || is_epic_launcher_link(r)) && mode == track::Mode::Folder {
+    // A store link's handler is the store client (Heroic, Epic's launcher, itch, Lutris …): it
+    // stays open after the game and, started by the link, carries the launch tag. Follow only
+    // the game's folder, or the session would last until the client is closed.
+    if r.kind == ResolvedKind::OpenUrl && mode == track::Mode::Folder {
         mode = track::Mode::GameFolder;
     }
     mode
