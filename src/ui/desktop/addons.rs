@@ -223,6 +223,27 @@ fn stored_ack(st: &AppState, id: &str) -> Option<Ack> {
     st.db.kv_get(&ack_key(id)).map(|t| Ack::parse(&t))
 }
 
+/// Switch off every add-on that is on but asks for or does more than the user allowed (an
+/// update that wasn't asked about: the window closed before it finished, or the folder was
+/// replaced by hand). Returns their ids; the caller asks again.
+pub(crate) fn switch_off_changed(st: &mut AppState) -> Vec<String> {
+    let changed: Vec<String> = st
+        .addons
+        .list()
+        .iter()
+        .filter(|a| a.is_usable() && crate::addons::is_enabled(&a.manifest.id, &st.config.addons))
+        .filter(|a| stored_ack(st, &a.manifest.id).is_some_and(|ack| !ack.covers(&Ack::of(&a.manifest))))
+        .map(|a| a.manifest.id.clone())
+        .collect();
+    for id in &changed {
+        set_enabled(st, id, false);
+    }
+    if !changed.is_empty() {
+        st.save_config();
+    }
+    changed
+}
+
 /// Add-ons that are on but were never asked about (before 0.19 one that asked for nothing was
 /// switched on without a prompt, and nothing was stored): what they ask for and do now counts as
 /// allowed, so they stay on and only a later change asks again. Run when the window opens, before
@@ -233,7 +254,12 @@ pub(crate) fn keep_allowed(st: &mut AppState) {
         .list()
         .iter()
         .filter(|a| a.is_usable() && crate::addons::is_enabled(&a.manifest.id, &st.config.addons))
-        .filter(|a| stored_ack(st, &a.manifest.id).is_none())
+        // No answer stored, or one from before capabilities were recorded that still covers
+        // what it asks for (made complete, so a later change of capabilities asks again).
+        .filter(|a| {
+            stored_ack(st, &a.manifest.id)
+                .is_none_or(|old| old.capabilities.is_none() && old.covers(&Ack::of(&a.manifest)))
+        })
         .map(|a| (a.manifest.id.clone(), Ack::of(&a.manifest)))
         .collect();
     for (id, ack) in open {
@@ -245,7 +271,7 @@ pub(crate) fn keep_allowed(st: &mut AppState) {
 
 /// What the add-on asks for and does was shown and accepted, and hasn't changed since. Every
 /// add-on is asked once, also one that asks for nothing.
-fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
+pub(crate) fn acknowledged(st: &AppState, info: &AddonInfo) -> bool {
     stored_ack(st, &info.manifest.id).is_some_and(|a| a.covers(&Ack::of(&info.manifest)))
 }
 
@@ -273,6 +299,23 @@ impl DesktopUi {
             d.refreshed = true;
             st.refresh_addons();
             keep_allowed(st);
+            let changed = switch_off_changed(st);
+            if let Some(first) = changed.first() {
+                let names: Vec<String> = changed
+                    .iter()
+                    .map(|id| st.addons.get(id).map_or_else(|| id.clone(), |a| a.manifest.name.clone()))
+                    .collect();
+                d.banner = Some((
+                    format!(
+                        "{} changed since you allowed it, so it is off until you switch it on again.",
+                        names.join(", ")
+                    ),
+                    false,
+                ));
+                d.selected = Some(first.clone());
+                d.confirm_enable = Some(first.clone());
+                d.library_changed = true;
+            }
         }
         if let Some(p) = d.debug_install.take() {
             start_install(st, d, p);
@@ -356,7 +399,7 @@ impl DesktopUi {
                     }
                 });
             });
-            let f = footer(ui, &pal, Buttons::primary("Done", true), |ui| {
+            let f = footer(ui, &pal, Buttons::primary("Done", d.job.is_none()), |ui| {
                 if d.library_changed {
                     let label = if st.scan.running { "Scanning…" } else { "Rescan now" };
                     if ui.add_enabled(!st.scan.running, egui::Button::new(label).min_size(vec2(100.0, 30.0))).clicked()
@@ -376,12 +419,17 @@ impl DesktopUi {
                 out = AddonsOutcome::Close;
             }
         });
+        // An install or removal finishes here (an update may need asking again): the window
+        // stays until it has.
+        if d.job.is_some() {
+            out = AddonsOutcome::Keep;
+        }
         themes::report_window(ctx, st, &mut d.themes, &pal);
         if config_changed {
             self.mark_config_dirty();
         }
         let report_open = !d.themes.reports.is_empty();
-        if close && out == AddonsOutcome::Keep && d.confirm_enable.is_none() && !report_open {
+        if close && out == AddonsOutcome::Keep && d.confirm_enable.is_none() && !report_open && d.job.is_none() {
             out = AddonsOutcome::Close;
         } else if close {
             // Esc first cancels an open confirmation.
@@ -445,6 +493,10 @@ fn poll_job(st: &mut AppState, d: &mut AddonsDlg) {
         Job::Removed(id, Ok(())) => {
             let was_on = crate::addons::is_enabled(&id, &st.config.addons);
             set_enabled(st, &id, false);
+            // Whatever is installed under this id next is asked about again.
+            if let Err(e) = st.db.kv_delete(&ack_key(&id)) {
+                log::warn!("forgetting that add-on {id} was allowed: {e:#}");
+            }
             if was_on {
                 d.library_changed = true;
                 st.save_config();

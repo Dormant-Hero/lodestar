@@ -65,6 +65,8 @@ pub(crate) enum Action {
     Settings(settings::Tab),
     /// The Add-ons window on a page.
     Addons(addons::Section),
+    /// The Add-ons window with an add-on's "Switch on?" prompt open.
+    AddonPrompt(String),
     /// The theme creator: its start, or a user theme (key) open for editing.
     ThemeCreator(Option<String>),
     /// Uninstall through the game's store / add-on.
@@ -295,6 +297,12 @@ impl DesktopUi {
                 None => self.dlg.settings = Some(settings::SettingsDlg::new(tab)),
             },
             Action::Addons(section) => self.dlg.addons = Some(self.addons_dlg(section)),
+            Action::AddonPrompt(id) => {
+                let mut d = self.addons_dlg(addons::Section::All);
+                d.selected = Some(id.clone());
+                d.confirm_enable = Some(id);
+                self.dlg.addons = Some(d);
+            }
             Action::ThemeCreator(key) => match &mut self.dlg.creator {
                 Some(_) => self.own_focus(st, own_window::Win::Creator),
                 None => {

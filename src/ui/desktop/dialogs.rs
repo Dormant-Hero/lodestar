@@ -562,8 +562,12 @@ impl DesktopUi {
                 .unwrap_or(true);
             if keep {
                 self.dlg.settings = d;
-            } else if let Some(section) = d.and_then(|d| d.open_addons) {
-                self.push(super::Action::Addons(section));
+            } else if let Some(d) = d {
+                if let Some(id) = d.prompt_addon {
+                    self.push(super::Action::AddonPrompt(id));
+                } else if let Some(section) = d.open_addons {
+                    self.push(super::Action::Addons(section));
+                }
             }
         }
         if st.update.show_notes {

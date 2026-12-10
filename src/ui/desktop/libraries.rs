@@ -731,13 +731,16 @@ fn addon_row(
         sw.on_disabled_hover_text("This add-on has a problem (see Add-ons).")
     };
     if sw.changed() {
-        let list = &mut st.config.addons.enabled;
-        list.retain(|e| e != id);
-        if on {
-            list.push(id.to_string());
-            st.config.scan.disabled_sources.retain(|k| k != Source::Addon.key());
+        if on && !super::addons::acknowledged(st, info) {
+            // Never switched on before (or changed since): the Add-ons window asks first.
+            d.prompt_addon = Some(id.to_string());
+            c.open_addons = true;
+        } else {
+            set_addon_on(&mut st.config, id, on, |a| {
+                st.addons.get(a).is_some_and(|i| i.manifest.has(crate::addons::manifest::CAP_LIBRARY))
+            });
+            c.scan = true;
         }
-        c.scan = true;
     }
     let expanded = d.expanded_addons.iter().any(|e| e == id);
     if row_resp.clicked() && !sw.hovered() {
@@ -825,6 +828,24 @@ fn addon_row(
         });
     }
     c
+}
+
+/// Switch library add-on `id` on or off from its row. While the whole add-on source is off
+/// (an older Lodestar's single Add-ons row), every library add-on's row shows off: switching
+/// one on turns the source back on with only that library add-on on (`is_library` tells them
+/// apart), so the others stay off as they were shown.
+pub(crate) fn set_addon_on(cfg: &mut crate::config::Config, id: &str, on: bool, is_library: impl Fn(&str) -> bool) {
+    let key = Source::Addon.key();
+    let source_off = cfg.scan.disabled_sources.iter().any(|k| k == key);
+    let list = &mut cfg.addons.enabled;
+    list.retain(|e| e != id);
+    if on {
+        if source_off {
+            list.retain(|e| !is_library(e));
+            cfg.scan.disabled_sources.retain(|k| k != key);
+        }
+        list.push(id.to_string());
+    }
 }
 
 fn target_list(st: &mut AppState, t: PathTarget) -> &mut Vec<PathBuf> {

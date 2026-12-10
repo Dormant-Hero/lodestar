@@ -86,6 +86,8 @@ pub(crate) struct SettingsDlg {
     /// "Manage add-ons…" / "Get more themes" was clicked: close Settings and open
     /// the Add-ons window on that page.
     pub(super) open_addons: Option<super::addons::Section>,
+    /// Libraries: an add-on to switch on, which the Add-ons window asks about first.
+    pub(super) prompt_addon: Option<String>,
     show_key: bool,
     key_edit: Option<String>,
     /// Metadata: the SteamGridDB key was edited, or Check was clicked, so whether it works is
@@ -115,6 +117,7 @@ impl SettingsDlg {
             hidden_page: None,
             missing_page: None,
             open_addons: None,
+            prompt_addon: None,
             show_key: false,
             key_edit: None,
             check_key: false,

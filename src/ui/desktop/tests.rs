@@ -1933,5 +1933,41 @@ fn addons_switched_on_before_stay_allowed() {
     assert_eq!(stored.permissions, ["network"]);
     assert_eq!(stored.capabilities.as_deref(), Some(&["library".to_string()][..]));
     assert_eq!(ack(&st, "was-off"), None, "an add-on that is off is asked when switched on");
-    assert_eq!(ack(&st, "legacy").as_deref(), Some("network"), "what the user allowed before is kept as it was");
+    // What an older Lodestar stored (permissions only) is made complete when it still covers the
+    // add-on, so a later change of its capabilities asks again.
+    let legacy = addons::Ack::parse(&ack(&st, "legacy").unwrap());
+    assert_eq!(legacy.permissions, ["network"]);
+    assert_eq!(legacy.capabilities.as_deref(), Some(&["library".to_string()][..]));
+
+    // An add-on that changed since it was allowed is switched off and asked about again.
+    st.db
+        .kv_set(
+            "addons.ack.was-on",
+            &addons::Ack { permissions: vec![], capabilities: Some(vec!["library".into()]) }.to_text(),
+        )
+        .unwrap();
+    let off = addons::switch_off_changed(&mut st);
+    assert_eq!(off, ["was-on"]);
+    assert_eq!(st.config.addons.enabled, ["legacy"]);
+    assert!(addons::switch_off_changed(&mut st).is_empty(), "once");
+    st.db.kv_delete("addons.ack.legacy").unwrap();
+    assert_eq!(ack(&st, "legacy"), None);
+}
+
+/// Settings → Libraries: switching one library add-on on while the whole add-on source was off
+/// leaves the other library add-ons off, as their rows showed them; metadata add-ons stay on.
+#[test]
+fn libraries_switch_one_addon_on() {
+    let mut cfg = crate::config::Config::default();
+    cfg.addons.enabled = vec!["lib-a".into(), "lib-b".into(), "meta".into()];
+    cfg.scan.disabled_sources = vec!["addon".into(), "steam".into()];
+    let is_library = |a: &str| a.starts_with("lib-");
+    super::libraries::set_addon_on(&mut cfg, "lib-b", true, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-b"]);
+    assert_eq!(cfg.scan.disabled_sources, ["steam"]);
+    // With the source on, switching one on or off touches only that one.
+    super::libraries::set_addon_on(&mut cfg, "lib-a", true, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-b", "lib-a"]);
+    super::libraries::set_addon_on(&mut cfg, "lib-b", false, is_library);
+    assert_eq!(cfg.addons.enabled, ["meta", "lib-a"]);
 }

@@ -826,6 +826,11 @@ impl Db {
         )?;
         Ok(())
     }
+
+    pub fn kv_delete(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        Ok(())
+    }
 }
 
 /// SQL: the row carries something of the user's, so a scan that no longer finds the game keeps
