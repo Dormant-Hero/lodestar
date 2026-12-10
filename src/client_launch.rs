@@ -43,6 +43,7 @@ pub mod record;
 
 pub use record::{StartedClient, close_client, started_clients};
 
+use crate::launch::scope::{self, Scope};
 use crate::model::{LaunchSpec, Source};
 use crate::scan::winprefix::{self, Prefix, Runner};
 use procs::{Proc, ProcTable};
@@ -427,7 +428,10 @@ impl Ops for RealOps {
         if let Some(d) = cwd {
             cmd.current_dir(d);
         }
-        let mut child = cmd.spawn()?;
+        // Its own scope: the client outlives the game, and what it uses is never the game's.
+        let label = a.label();
+        let name = label.strip_prefix("the ").unwrap_or(&label);
+        let mut child = scope::spawn(cmd, &Scope::new(scope::Kind::Client, name))?;
         let pid = child.id() as i32;
         std::thread::spawn(move || {
             let _ = child.wait();

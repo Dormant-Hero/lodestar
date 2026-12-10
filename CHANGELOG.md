@@ -23,6 +23,9 @@
   stayed open.
 - Time the PC was asleep no longer counts as playtime for a game that was still running when Lodestar was
   opened again, and "Playing for" in controller mode leaves it out for games Lodestar started.
+- A game or store client that runs out of memory no longer takes Lodestar down with it. Games, store clients,
+  links and emulators opened on their own now each run apart from Lodestar, the way your desktop starts apps,
+  so the system's monitor and logs show them by name instead of as Lodestar.
 
 ## 0.18.9 — 10 December 2026
 

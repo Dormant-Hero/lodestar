@@ -113,6 +113,7 @@ impl Launcher {
     }
 
     pub fn with_log_dir(ctx: &egui::Context, log_dir: PathBuf) -> Launcher {
+        scope::connect_early();
         let (ev_tx, ev_rx) = unbounded();
         let (notice_tx, notices) = unbounded();
         Launcher {
@@ -290,6 +291,12 @@ impl Launcher {
             folder,
             announced,
             tag: tag.clone(),
+            // A Steam this launch starts runs on after the game: its scope is Steam's.
+            scope: if quiet.is_some() {
+                scope::Scope::new(scope::Kind::Client, "Steam")
+            } else {
+                scope::Scope::new(scope::Kind::Game(id), name)
+            },
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));

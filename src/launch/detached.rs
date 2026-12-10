@@ -12,6 +12,7 @@
 //! One that fails at once (exits non-zero within the same window as a failed Play) is reported,
 //! with what its log says, by [`take_failures`] (polled by the app, which shows it).
 
+use super::scope::{self, Kind, Scope};
 use super::track::{FAIL_WINDOW, log_tail, tilde};
 use crate::model::LaunchSpec;
 use parking_lot::Mutex;
@@ -164,7 +165,7 @@ fn start_with(
             cmd.current_dir(d);
         }
         let started = Instant::now();
-        let child = cmd.spawn();
+        let child = scope::spawn(cmd, &Scope::new(Kind::Open, &name));
         let ended = Arc::new(AtomicBool::new(false));
         let trimming = own.filter(|_| child.is_ok()).and_then(|f| {
             let ended = ended.clone();

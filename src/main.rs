@@ -110,6 +110,8 @@ fn rerun_headless() {
         .arg(me)
         .args(std::env::args_os().skip(1))
         .env("LODESTAR_HEADLESS_CHILD", "1")
+        // Nothing a headless run starts gets a scope on the desktop's user manager.
+        .env("LODESTAR_NO_SCOPES", "1")
         .env("XDG_SESSION_TYPE", "x11")
         .env("LIBGL_ALWAYS_SOFTWARE", "1")
         .env_remove("WAYLAND_DISPLAY")

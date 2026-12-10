@@ -56,12 +56,14 @@ pub(super) struct SpawnJob {
     pub(super) announced: bool,
     /// `track::TAG_VAR` value for this launch.
     pub(super) tag: String,
+    /// The systemd scope it runs in.
+    pub(super) scope: scope::Scope,
 }
 
 impl SpawnJob {
     pub(super) fn spawn(self, monitor: &Sender<track::Msg>) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        let SpawnJob { id, name, r, program, log_dir, log_path, mode, folder, announced, tag } = self;
+        let SpawnJob { id, name, r, program, log_dir, log_path, mode, folder, announced, tag, scope } = self;
         // The steam command may *become* the Steam client (when Steam wasn't running) and print
         // for as long as Steam runs; keep that out of the game log. Steam games' own output
         // goes to Steam anyway.
@@ -80,11 +82,14 @@ impl SpawnJob {
             }
         }
         // Lodestar's own helper (`--client-launch`) must write its client records under the
-        // same root the app reads them from; the clients it starts lose the variable again.
-        if is_self_program(&program)
-            && let Some(home) = std::env::var_os("LODESTAR_HOME")
-        {
-            cmd.env("LODESTAR_HOME", home);
+        // same root the app reads them from, and start clients in scopes only where the app
+        // does; the clients it starts lose the variables again.
+        if is_self_program(&program) {
+            for k in ["LODESTAR_HOME", "LODESTAR_NO_SCOPES"] {
+                if let Some(v) = std::env::var_os(k) {
+                    cmd.env(k, v);
+                }
+            }
         }
         cmd.envs(r.env.iter().map(|(k, v)| (k, v)));
         // Every process of this launch inherits the tag, including ones that detach into their
@@ -116,7 +121,7 @@ impl SpawnJob {
                 Ok(())
             });
         }
-        let child = cmd.spawn().with_context(|| format!("couldn't start {}", r.program))?;
+        let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
         let _ = monitor.send(track::Msg::Track { id, child, mode, log: log_path, tag, folder, announced });
         Ok(())
