@@ -469,14 +469,12 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
         Some(Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. }) => {
             let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
             let at = out.len();
-            let border = keys.border_color.as_ref().map(|c| (c.get().to_egui(), sides(keys.border_width.as_ref())));
-            let look = Look { background: keys.background.clone(), border, shadow: keys.shadow.clone() };
-            out.push(Piece {
-                rect: n.rect,
-                clip,
-                alpha,
-                what: What::Box { common: Box::new(common.clone()), look, end: 0 },
-            });
+            // Its rect comes scaled from the layout; its corners, border and shadow are scaled
+            // here, by the same viewboxes.
+            let mut common = common.clone();
+            points::common_lengths(&mut common, n.scale);
+            let what = What::Box { common: Box::new(common), look: look(keys, n.scale), end: 0 };
+            out.push(Piece { rect: n.rect, clip, alpha, what });
             // A scroll box always cuts its content to its rect.
             let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
             let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
@@ -494,6 +492,35 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, out: &mut Vec<Pie
             }
         }
     }
+}
+
+/// What a box with `keys` draws behind its children, its lengths times `k`. The pattern names
+/// every key, so a key added to boxes doesn't build until it is drawn here or left out on
+/// purpose.
+fn look(keys: &BoxKeys, k: f32) -> Look {
+    let BoxKeys {
+        background,
+        border_color,
+        border_width,
+        shadow,
+        // Laid out, and scaled by the layout.
+        layout: _,
+        row_sizes: _,
+        column_sizes: _,
+        direction: _,
+        gap: _,
+        // Not lengths.
+        clip: _,
+        repeat: _,
+        order: _,
+        modal: _,
+    } = keys;
+    let mut shadow = shadow.clone();
+    points::shadow_lengths(shadow.as_mut(), k);
+    // A gradient's stops, angle and centre are fractions of the box.
+    let background = background.clone();
+    let border = border_color.as_ref().map(|c| (c.get().to_egui(), sides(border_width.as_ref()).map(|w| w * k)));
+    Look { background, border, shadow }
 }
 
 /// The grid tracks of `n` that name a share: the share (its axis, 0 for columns, and its name),

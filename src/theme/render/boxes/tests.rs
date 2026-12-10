@@ -772,6 +772,74 @@ fn a_viewbox_scales_its_part_and_its_text_to_fit() {
     assert_eq!(font(&Harness::new(&shared).draw(vec2(800.0, 800.0))), 40.0);
 }
 
+fn rect_shapes(out: &egui::FullOutput) -> Vec<(&egui::epaint::RectShape, Rect)> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => Some((r, s.clip_rect)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_viewbox_scales_the_look_of_a_box_in_it_as_it_scales_its_leaves() {
+    // The viewbox's own border is drawn as written: the viewbox is not inside itself.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"viewbox\"\nborder_color = \"#0000ff\"\nborder_width = 3\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inside\"\nlayout = \"overlay\"\n\
+         width = 400\nheight = 200\nclip = true\nbackground = \"#102030\"\ncorner_radius = [10, 10, 10, 10]\n\
+         border_color = \"#ffffff\"\nborder_width = 2\n\
+         shadow = {{ color = \"#00000080\", blur = 12, offset = [4, 6], spread = 2 }}\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nid = \"leaf\"\ncolor = \"#ff0000\"\n\
+         corner_radius = [10, 10, 10, 10]\nborder_color = \"#00ff00\"\nborder_width = 2\n"
+    );
+    let mut h = Harness::new(&src);
+    for s in [1.0, 2.0, 4.0, 0.5] {
+        let out = h.draw(vec2(400.0 * s + 6.0, 200.0 * s + 6.0));
+        let inside = rect_of("inside");
+        assert_eq!(inside, r(3.0, 3.0, 400.0 * s, 200.0 * s));
+        let shapes = rect_shapes(&out);
+        let find = |what: &str, pick: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+            shapes.iter().find(|(r, _)| pick(r)).unwrap_or_else(|| panic!("x{s}: no {what} in {shapes:?}")).0
+        };
+        let shadow = find("shadow", &|r| r.blur_width > 0.0);
+        assert_eq!(shadow.blur_width, 12.0 * s, "x{s}");
+        assert_eq!(shadow.rect, inside.translate(vec2(4.0, 6.0) * s).expand(2.0 * s), "x{s}: offset and spread");
+        let corners = (10.0 * s) as u8;
+        let fill = find("background", &|r| r.fill == Color32::from_rgb(16, 32, 48));
+        assert_eq!((fill.rect, fill.corner_radius.nw), (inside, corners), "x{s}");
+        let border = find("border", &|r| r.stroke.color == Color32::WHITE);
+        assert_eq!((border.stroke.width, border.corner_radius.nw), (2.0 * s, corners), "x{s}");
+        let leaf = find("leaf border", &|r| r.stroke.color == Color32::GREEN);
+        assert_eq!((leaf.stroke.width, leaf.corner_radius.nw), (border.stroke.width, corners), "x{s}: as the box's");
+        let viewbox = find("viewbox border", &|r| r.stroke.color == Color32::BLUE);
+        assert_eq!(viewbox.stroke.width, 3.0, "x{s}");
+        let (_, clip) = shapes.iter().find(|(r, _)| r.fill == Color32::RED).unwrap();
+        assert_eq!(*clip, inside, "x{s}: cut to the box as scaled");
+    }
+}
+
+#[test]
+fn viewboxes_in_viewboxes_scale_a_box_look_by_both() {
+    // The outer one scales its 200 x 100 box by 4, in which the inner one scales a 100 x 50 box
+    // by 2; its sides of their own widths come out 8 times as wide.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"viewbox\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"viewbox\"\nwidth = 200\nheight = 100\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"box\"\nid = \"inside\"\nwidth = 100\n\
+         height = 50\nborder_color = \"#00ff00\"\nborder_width = [1, 2, 3, 4]\n"
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(vec2(800.0, 400.0));
+    assert_eq!(rect_of("inside"), r(0.0, 0.0, 800.0, 400.0));
+    let strips: Vec<Rect> = filled(&out).into_iter().filter(|(_, c)| *c == Color32::GREEN).map(|(r, _)| r).collect();
+    assert_eq!(
+        strips,
+        [r(0.0, 0.0, 8.0, 400.0), r(0.0, 0.0, 800.0, 16.0), r(776.0, 0.0, 24.0, 400.0), r(0.0, 368.0, 800.0, 32.0)]
+    );
+}
+
 #[test]
 fn a_size_names_a_palette_number_and_one_it_cant_read_is_automatic() {
     let src = format!(

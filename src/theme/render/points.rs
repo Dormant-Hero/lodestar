@@ -96,7 +96,7 @@ fn convert(el: &mut Element, k: f32) {
     }
 }
 
-fn common_lengths(c: &mut Common, k: f32) {
+pub(super) fn common_lengths(c: &mut Common, k: f32) {
     let len = |r: &mut Ref<f32>| r.set(r.get() * k);
     let Common {
         // Lengths.
@@ -187,7 +187,7 @@ fn style_lengths(s: &mut TextStyle, k: f32) {
     shadow_lengths(shadow.as_mut(), k);
 }
 
-fn shadow_lengths(s: Option<&mut Shadow>, k: f32) {
+pub(super) fn shadow_lengths(s: Option<&mut Shadow>, k: f32) {
     let len = |r: &mut Ref<f32>| r.set(r.get() * k);
     let Some(Shadow { color: _, blur, offset, spread }) = s else {
         return;

@@ -54,7 +54,8 @@ A track can be a table with limits: `{ size = "*", min = 200, max = 600 }`.
 - **`overlay`**: on top of each other.
 - **`canvas`**: each child at its `pos`, in points from the box's inner edge (inside its padding and border), as
   big as its `size` where it has no `width` or `height`.
-- **`viewbox`**: one child laid out at its own size, then scaled to fit the box, its text with it.
+- **`viewbox`**: one child laid out at its own size, then scaled to fit the box with all it draws: text,
+  borders, corners and shadows, of the boxes in it as of everything else. The viewbox's own look isn't scaled.
 
 In a grid, `share` lines tracks up across the part: every track with `share = "label"` in any grid of the part
 takes the size of the widest of them, so the label columns of separate rows of facts line up. A grid inside a
