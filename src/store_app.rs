@@ -382,7 +382,7 @@ impl AppState {
         }
         crate::addons::split_source_id(&g.source_id).is_some_and(|(addon, _)| {
             crate::addons::is_enabled(addon, &self.config.addons)
-                && self.addons.get(addon).is_some_and(|a| a.is_usable() && a.manifest.offers_install())
+                && self.addons.get(addon).is_some_and(|a| a.is_usable() && crate::addons::offers_install_for(a, g))
         })
     }
 

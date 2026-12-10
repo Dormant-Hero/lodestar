@@ -1134,6 +1134,35 @@ fn new_fields_fill_gaps_like_the_others() {
 }
 
 #[test]
+fn install_buttons_follow_the_addon_and_the_game() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("data/addons");
+    make_addon(&root, "v1-lib", "library", 5, "echo {}");
+    let v2 = make_addon(&root, "v2-lib", "library", 5, "echo {}");
+    std::fs::write(
+        v2.join("addon.toml"),
+        "contract = 2\nid = \"v2-lib\"\nexec = \"main.sh\"\ncapabilities = [\"library\"]\n",
+    )
+    .unwrap();
+    let inst = make_addon(&root, "v2-inst", "library", 5, "echo {}");
+    std::fs::write(
+        inst.join("addon.toml"),
+        "contract = 2\nid = \"v2-inst\"\nexec = \"main.sh\"\ncapabilities = [\"library\", \"install\"]\n",
+    )
+    .unwrap();
+    let m = manager(tmp.path());
+    let mut g = addon_game("x:1", None);
+    assert!(offers_install_for(m.get("v1-lib").unwrap(), &g), "contract 1: as before");
+    assert!(!offers_install_for(m.get("v2-lib").unwrap(), &g), "contract 2 without `install`");
+    assert!(offers_install_for(m.get("v2-inst").unwrap(), &g));
+    g.meta.can_install = Some(false);
+    assert!(!offers_install_for(m.get("v2-inst").unwrap(), &g), "this game can't be installed");
+    assert!(!offers_install_for(m.get("v1-lib").unwrap(), &g));
+    g.meta.can_install = Some(true);
+    assert!(!offers_install_for(m.get("v2-lib").unwrap(), &g), "a game can't add what the add-on can't do");
+}
+
+#[test]
 fn best_match_prefers_name_and_year() {
     let r = serde_json::json!([
         {"id": "a", "name": "Doom", "year": 1993},

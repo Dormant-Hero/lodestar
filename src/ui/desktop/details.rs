@@ -1306,6 +1306,10 @@ fn stats_grid(ui: &mut Ui, g: &Game, pal: &Pal, id: &str, acts: &mut Vec<Action>
     if !g.meta.themes.is_empty() {
         rows.push(("Themes", Val::Text(g.meta.themes.join(", "))));
     }
+    // A store's own tags (an add-on's), apart from the user's Tags below.
+    if !g.meta.tags.is_empty() {
+        rows.push(("Store tags", Val::Text(g.meta.tags.join(", "))));
+    }
     for (label, v, own, what) in [
         ("Critic score", g.meta.critic_score, g.edits.critic_score.is_some(), "the average of critics' reviews"),
         (
@@ -1327,9 +1331,11 @@ fn stats_grid(ui: &mut Ui, g: &Game, pal: &Pal, id: &str, acts: &mut Vec<Action>
     if !g.tags.is_empty() {
         rows.push(("Tags", Val::Links(g.tags.iter().map(|t| (t.clone(), FilterValue::Tag(t.clone()))).collect())));
     }
+    // The user's age rating, else the one the game's store gave (an add-on's).
+    let age_rating = g.edits.age_rating.clone().or_else(|| g.meta.age_rating.clone());
     for (label, v) in [
         ("Series", &g.meta.series),
-        ("Age rating", &g.edits.age_rating),
+        ("Age rating", &age_rating),
         ("Region", &g.edits.region),
         ("Version", &g.edits.version),
     ] {

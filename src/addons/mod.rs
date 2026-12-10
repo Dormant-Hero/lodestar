@@ -510,6 +510,13 @@ fn load_info(dir: &Path, folder: &str) -> AddonInfo {
     }
 }
 
+/// Do Install and Uninstall apply to add-on game `g` of add-on `info`? The add-on offers them
+/// (`install` capability, or a contract 1 library add-on) and the game's entry didn't say
+/// `"can_install": false` (a game the store no longer offers).
+pub fn offers_install_for(info: &AddonInfo, g: &crate::model::Game) -> bool {
+    info.manifest.offers_install() && g.meta.can_install != Some(false)
+}
+
 pub fn is_enabled(id: &str, cfg: &AddonsConfig) -> bool {
     cfg.enabled.iter().any(|e| e == id)
 }
