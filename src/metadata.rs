@@ -106,7 +106,8 @@ impl FetchResult {
 
     /// `self` (a game's own add-on's answer) over `other` (what the other sources found): its
     /// metadata and art first, theirs fill the gaps. When it answered, the other sources'
-    /// guesses by title (candidates to pick from) aren't offered.
+    /// guesses by title (candidates to pick from) aren't offered, except in a lookup the user
+    /// asked for (they may want another game).
     fn over(self, mut other: FetchResult) -> FetchResult {
         let answered = self.meta != Metadata::default();
         let mut meta = self.meta;
@@ -116,10 +117,17 @@ impl FetchResult {
         art.fill_from(&other.art);
         other.meta = meta;
         other.art = art;
-        if answered {
+        if answered && other.lookup.is_none() {
             other.candidates.clear();
         }
         other
+    }
+
+    /// `self` (what the user chose) first, `own` (the game's own add-on's answer) in its gaps.
+    fn filled_from(mut self, own: FetchResult) -> FetchResult {
+        self.meta.fill_from(&own.meta);
+        self.art.fill_from(&own.art);
+        self
     }
 }
 
@@ -766,39 +774,55 @@ fn addon_eligible(job: &Job) -> bool {
     w.meta || w.cover || w.hero || w.logo
 }
 
-/// Ask every source that applies to `job` (None: none does). An add-on game whose add-on
-/// describes its own games: that add-on first, by the game's own id, like a Steam game's store
-/// page; the other sources only fill what it left empty, and only when the add-on lets them look
-/// the game up by title (`fill_missing_by_name`). Metadata add-ons asked by name come last.
+/// Ask every source that applies to `job` (None: none does, or the game's own add-on failed
+/// and the game is asked again another time). An add-on game whose add-on describes its own games
+/// (`metadata`): that add-on first, by the game's own id, like a Steam game's store page; the other
+/// sources fill what it left empty, and only when the add-on lets them look the game up by title
+/// (`fill_missing_by_name`), whatever the job is for (background lookups by title included). What
+/// the user chose comes first: a store picked for the game, or a game picked from a lookup's
+/// candidates; the add-on then fills the gaps. Metadata add-ons asked by name come last.
 fn ask_all(
     w: &mut Worker<impl Http>,
     job: &Job,
     cfg: &MetadataConfig,
     sources: Option<&AddonSources>,
+    background: bool,
 ) -> Option<R<FetchResult>> {
-    let sources = sources.filter(|_| addon_eligible(job));
     let own = sources.and_then(|a| Some((a, a.own(job)?)));
-    let by_title = own.as_ref().is_none_or(|(_, (_, _, by_name))| *by_name);
-    let addons = sources.filter(|a| a.any() && by_title);
+    let user_choice = job.source_pref.is_some() || job.lookup.as_ref().is_some_and(|l| l.pick.is_some());
+    let by_title = user_choice || own.as_ref().is_none_or(|(_, (_, _, by_name))| *by_name);
+    if !by_title && job.only.is_some() {
+        // A background lookup by title for a game its add-on keeps to itself: done, with nothing.
+        return Some(Ok(FetchResult::empty(job)));
+    }
+    let foreground = addon_eligible(job) && !background;
+    let ask_own = own.as_ref().filter(|_| foreground);
+    let addons = sources.filter(|a| foreground && by_title && a.any());
     let builtin = by_title && eligible(job, cfg);
-    if !builtin && addons.is_none() && own.is_none() {
+    if !builtin && addons.is_none() && ask_own.is_none() {
         return None;
     }
-    let own_answer = own.map(|(a, (addon, game, _))| w.ask_own_addon(job, a, &addon, &game));
+    let own_answer = match ask_own {
+        Some((a, (addon, game, _))) => match w.ask_own_addon(job, a, addon, game) {
+            Some(r) => Some(r),
+            // It failed: nothing is recorded, so the game is asked again later. A lookup the
+            // user waits for goes on with the other sources.
+            None if job.lookup.is_none() => return None,
+            None => None,
+        },
+        None => None,
+    };
     let r = if builtin { w.process(job, cfg) } else { Ok(FetchResult::empty(job)) };
     let r = match (r, own_answer) {
-        // The own add-on's answer first; what the others found fills its gaps.
+        (Ok(r), Some(own)) if user_choice => Ok(r.filled_from(own)),
         (Ok(r), Some(own)) => Ok(own.over(r)),
-        // The others couldn't be reached: the own add-on's answer still counts.
-        (Err(Transient(e)), Some(own)) => {
-            log::info!("metadata: {} ({}): {e}; keeping its add-on's answer", job.name, job.id);
-            Ok(own)
-        }
-        (r, None) => r,
+        // The others couldn't be reached: the whole job is tried again later.
+        (r, _) => r,
     };
+    let own_id = own.as_ref().map(|(_, (addon, _, _))| addon.as_str());
     Some(match (r, addons) {
         (Ok(mut r), Some(a)) => {
-            w.ask_addons(job, a, &mut r);
+            w.ask_addons(job, a, &mut r, own_id);
             Ok(r)
         }
         (r, _) => r,
@@ -828,8 +852,8 @@ fn run_worker(sh: &Shared, tx: &Sender<FetchResult>, ctx: &egui::Context, w: &mu
         let cfg = sh.cfg.lock().clone();
         // The user waits for their own lookup: it is tried even while background lookups pause.
         let offline = job.lookup.is_none() && offline_until.is_some_and(|t| Instant::now() < t);
-        let sources = sh.addons.lock().clone().filter(|_| !background);
-        if let Some(r) = if offline { None } else { ask_all(w, &job, &cfg, sources.as_ref()) } {
+        let sources = sh.addons.lock().clone();
+        if let Some(r) = if offline { None } else { ask_all(w, &job, &cfg, sources.as_ref(), background) } {
             match r {
                 Ok(r)
                     if job.want.protondb_only()

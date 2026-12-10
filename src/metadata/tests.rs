@@ -1231,7 +1231,7 @@ fn metadata_addons_fill_gaps() {
     assert!(!eligible(&job, &cfg(true, None)) && addon_eligible(&job));
     let mut res = FetchResult::empty(&job);
     res.meta.developer = Some("Built-in".into());
-    w.ask_addons(&job, &a, &mut res);
+    w.ask_addons(&job, &a, &mut res, None);
     assert_eq!(res.meta.description.as_deref(), Some("From the add-on."));
     assert_eq!(res.meta.developer.as_deref(), Some("Built-in"), "built-in answers win");
     assert_eq!(res.art.hero, Some(dir.join("hero.png")));
@@ -1631,7 +1631,7 @@ fn own_addon_is_asked_first_by_id() {
 
     // Both on: its own add-on first (by id), the other fills the description it left empty.
     let a = sources(&["own-shop", "name-meta"]);
-    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    let r = ask_all(&mut w, &job, &cfg, Some(&a), false).unwrap().unwrap();
     let own = asked("own-shop");
     assert!(own.starts_with("fetch ") && own.contains("\"own\":true") && own.contains("\"id\":\"7\""), "{own}");
     assert!(!own.contains("search"), "its own add-on isn't searched by name: {own}");
@@ -1645,15 +1645,47 @@ fn own_addon_is_asked_first_by_id() {
     clear();
     std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(false)).unwrap();
     let a = sources(&["own-shop", "name-meta"]);
-    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    let r = ask_all(&mut w, &job, &cfg, Some(&a), false).unwrap().unwrap();
     assert_eq!(r.meta.developer.as_deref(), Some("Own Dev"));
     assert_eq!(r.meta.description, None);
     assert_eq!(asked("name-meta"), "", "not asked by name");
+    // … nor in a background lookup by title (Wikipedia, IGDB, Steam by title), which is done
+    // with nothing, nor in a lookup for IGDB's facts alone.
+    clear();
+    let backfill = Job { only: Some(OnlySource::Wikipedia), ..job.clone() };
+    let r = ask_all(&mut w, &backfill, &cfg, Some(&a), true).unwrap().unwrap();
+    assert_eq!((r.meta, r.only), (Metadata::default(), Some(OnlySource::Wikipedia)));
+    let extra_only = Job { want: Wanted { extra: true, ..Default::default() }, ..job.clone() };
+    assert!(ask_all(&mut w, &extra_only, &cfg, Some(&a), false).is_none());
+    assert_eq!(asked("own-shop") + &asked("name-meta"), "", "nobody asked");
+    // A store the user picked for the game is asked even so (and name-searched add-ons too);
+    // the add-on's answer fills what the picked store left.
+    let picked = Job { source_pref: Some(MetaSource::Steam), ..job.clone() };
+    let r = ask_all(&mut w, &picked, &cfg, Some(&a), false).unwrap().unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("Own Dev"), "the picked store had nothing: the add-on fills it");
+    assert_eq!(r.meta.tags, ["Own"]);
+    assert!(asked("name-meta").contains("search"));
+
+    // Its add-on fails: nothing is recorded (asked again later); a lookup the user waits for
+    // goes on with the other sources.
+    clear();
+    write_exe(
+        &addons_dir.join("own-shop/run.sh"),
+        "#!/bin/sh\ncat >/dev/null\necho \"fetch\" >> \"$LODESTAR_ADDON_DATA/asked.log\"\nexit 3\n",
+    );
+    std::fs::write(addons_dir.join("own-shop/addon.toml"), own_toml(true)).unwrap();
+    let a = sources(&["own-shop", "name-meta"]);
+    assert!(ask_all(&mut w, &job, &cfg, Some(&a), false).is_none());
+    assert!(asked("own-shop").contains("fetch"));
+    let lookup = Job { lookup: Some(LookupReq { token: 9, ..Default::default() }), ..job.clone() };
+    let r = ask_all(&mut w, &lookup, &cfg, Some(&a), false).unwrap().unwrap();
+    assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
+    assert_eq!(r.lookup, Some(9));
 
     // Its add-on switched off: only the name search, as before contract 2.
     clear();
     let a = sources(&["name-meta"]);
-    let r = ask_all(&mut w, &job, &cfg, Some(&a)).unwrap().unwrap();
+    let r = ask_all(&mut w, &job, &cfg, Some(&a), false).unwrap().unwrap();
     assert_eq!(asked("own-shop"), "");
     assert_eq!(r.meta.developer.as_deref(), Some("Name Dev"));
 
@@ -1661,8 +1693,8 @@ fn own_addon_is_asked_first_by_id() {
     clear();
     let steamless = Job { source: (Source::Manual, String::new()), ..job.clone() };
     let a = sources(&["own-shop"]);
-    assert!(ask_all(&mut w, &steamless, &cfg, Some(&a)).unwrap().is_ok());
+    assert!(ask_all(&mut w, &steamless, &cfg, Some(&a), false).unwrap().is_ok());
     assert!(!asked("own-shop").contains("\"own\":true"));
     // Nothing applies: no answer at all.
-    assert!(ask_all(&mut w, &steamless, &cfg, None).is_none());
+    assert!(ask_all(&mut w, &steamless, &cfg, None, false).is_none());
 }

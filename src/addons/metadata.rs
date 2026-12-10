@@ -197,24 +197,24 @@ pub struct AddonMetadata {
 }
 
 /// A game's own add-on asked for it by its own id: `fetch {"id": <game id>, "name", "own": true}`
-/// (contract 2). None when the add-on fails (logged and kept as its last error) or knows nothing.
-/// Blocks (up to the add-on's timeout): worker thread only.
+/// (contract 2). Ok(None) when it knows nothing; Err when it failed (logged and kept as its last
+/// error). Blocks (up to the add-on's timeout): worker thread only.
 pub fn fetch_own(
     mgr: &AddonManager,
     cfg: &AddonsConfig,
     addon: &str,
     game_id: &str,
     name: &str,
-) -> Option<AddonMetadata> {
-    let info = mgr.get(addon)?;
-    let found = mgr.call(addon, "fetch", serde_json::json!({ "id": game_id, "name": name, "own": true }), cfg).ok()?;
+) -> anyhow::Result<Option<AddonMetadata>> {
+    let info = mgr.get(addon).ok_or_else(|| anyhow::anyhow!("add-on \"{addon}\" isn't installed"))?;
+    let found = mgr.call(addon, "fetch", serde_json::json!({ "id": game_id, "name": name, "own": true }), cfg)?;
     let meta = meta_from(&found);
     let art = art_from(&found, &info.dir);
-    (meta != Metadata::default() || art != ArtRefs::default()).then(|| AddonMetadata {
+    Ok((meta != Metadata::default() || art != ArtRefs::default()).then(|| AddonMetadata {
         addon: addon.to_string(),
         meta,
         art,
-    })
+    }))
 }
 
 /// The add-on a game belongs to, when it is switched on, valid and describes its own games
@@ -237,8 +237,18 @@ pub fn own_source(
 /// Ask the enabled metadata add-ons (in name order) about `name`: `search`, pick the best result,
 /// `fetch` it. The first add-on with an answer wins; failures are logged (and kept as the add-on's
 /// `last_error`) and the next one is asked. Blocks (each call up to its timeout): worker thread only.
-pub fn lookup(mgr: &AddonManager, cfg: &AddonsConfig, name: &str, year: Option<i32>) -> Option<AddonMetadata> {
+/// `skip`: an add-on not to ask (the game's own, already asked by id).
+pub fn lookup(
+    mgr: &AddonManager,
+    cfg: &AddonsConfig,
+    name: &str,
+    year: Option<i32>,
+    skip: Option<&str>,
+) -> Option<AddonMetadata> {
     for info in mgr.enabled_with(super::manifest::CAP_METADATA, cfg) {
+        if skip == Some(info.manifest.id.as_str()) {
+            continue;
+        }
         let id = &info.manifest.id;
         let Ok(reply) = mgr.call(id, "search", serde_json::json!({ "name": name, "year": year }), cfg) else {
             continue;
