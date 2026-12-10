@@ -1566,6 +1566,24 @@ fn a_switch_update_known_by_its_version_alone_goes_with_its_game() {
     let games = preview_folder(&c, &folder(&sw)).unwrap();
     assert_eq!(games.len(), 8, "{:?}", summary(&games));
     assert!(games.iter().all(|g| g.emu.as_ref().unwrap().files.is_empty()), "{:?}", summary(&games));
+
+    // Every file has a version: the cartridge image is the game, else the lowest version.
+    let tmp = tempfile::tempdir().unwrap();
+    let sw = tmp.path().join("switch");
+    write_file(&sw.join("Zelda TotK v1.0.0.xci"), [1u8; 64]);
+    write_file(&sw.join("Zelda TotK v1.2.1.nsp"), [2u8; 128]);
+    write_file(&sw.join("Metroid/Metroid Dread v2.1.0.nsp"), [3u8; 128]);
+    write_file(&sw.join("Metroid/Metroid Dread v1.0.0.nsp"), [4u8; 64]);
+    let games = preview_folder(&c, &folder(&sw)).unwrap();
+    assert_eq!(games.len(), 2, "{:?}", summary(&games));
+    for (game, update) in [
+        ("Zelda TotK v1.0.0.xci", "Zelda TotK v1.2.1.nsp"),
+        ("Metroid/Metroid Dread v1.0.0.nsp", "Metroid/Metroid Dread v2.1.0.nsp"),
+    ] {
+        let g = games.iter().find(|g| g.emu.as_ref().unwrap().rom == sw.join(game)).expect(game);
+        assert_eq!(g.emu.as_ref().unwrap().updates, [sw.join(update)]);
+        assert_eq!(play_file(vec![ryujinx()], g), sw.join(game));
+    }
 }
 
 #[test]

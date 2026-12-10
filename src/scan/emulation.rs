@@ -286,41 +286,48 @@ fn scan_roots(
     (out, per_root)
 }
 
-/// A Switch file named like the game next to it plus an update's version ("Celeste v1.4.nsp"
-/// beside "Celeste.nsp") is that game's update when neither has a title id. A cartridge image
-/// (.xci, .xcz) is always a game.
+/// Switch files in one folder named alike but for an update's version, none with a title id,
+/// are a game and its updates: "Celeste.nsp" + "Celeste v1.4.nsp", "Zelda v1.0.0.xci" +
+/// "Zelda v1.2.1.nsp". The game is the one without a version, else the cartridge image (.xci,
+/// .xcz), else the lowest version. A cartridge image is always a game.
 fn version_named_updates(cands: &mut [Candidate]) {
     let plain = |c: &Candidate| c.platform.id == "nintendo_switch" && c.role.is_none() && c.probe.title_id.is_none();
-    let games: HashSet<(Option<PathBuf>, String)> = cands
-        .iter()
-        .filter(|c| plain(c))
-        .map(|c| (c.rom.parent().map(Path::to_path_buf), names::key(&c.name_src)))
-        .collect();
     let cartridge = |c: &Candidate| matches!(names::ext(&walk_name(&c.rom)).as_str(), "xci" | "xcz");
-    for c in cands.iter_mut().filter(|c| plain(c) && !cartridge(c)) {
-        if let Some(base) = without_update_version(&c.name_src)
-            && games.contains(&(c.rom.parent().map(Path::to_path_buf), names::key(base)))
-        {
-            c.role = Some(Role::Update);
+    let mut sets: HashMap<(Option<PathBuf>, String), Vec<usize>> = HashMap::new();
+    for (i, c) in cands.iter().enumerate().filter(|(_, c)| plain(c)) {
+        sets.entry((c.rom.parent().map(Path::to_path_buf), versionless_key(&c.name_src))).or_default().push(i);
+    }
+    for idx in sets.into_values().filter(|v| v.len() > 1) {
+        let version = |i: usize| without_update_version(&cands[i].name_src).map(|(_, v)| v);
+        let game = idx.iter().copied().min_by_key(|&i| (version(i).is_some(), !cartridge(&cands[i]), version(i)));
+        let updates: Vec<usize> =
+            idx.into_iter().filter(|&i| Some(i) != game && version(i).is_some() && !cartridge(&cands[i])).collect();
+        for i in updates {
+            cands[i].role = Some(Role::Update);
         }
     }
 }
 
-/// A name without the update version at its end: "Celeste v1.4" or "Celeste Update 2" ->
-/// "Celeste". A number alone is part of a title ("Danganronpa V3", "Kingdom Hearts 2.5").
-fn without_update_version(name: &str) -> Option<&str> {
+/// A name split from the update version at its end: "Celeste v1.4" -> ("Celeste", [1, 4]),
+/// "Celeste Update 2" -> ("Celeste", [2]). A number alone is part of a title ("Danganronpa
+/// V3", "Kingdom Hearts 2.5").
+fn without_update_version(name: &str) -> Option<(&str, Vec<u32>)> {
     let (head, last) = name.trim().rsplit_once(' ')?;
-    let numbers =
-        |w: &str| !w.is_empty() && w.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let numbers = |w: &str| -> Option<Vec<u32>> { w.split('.').map(|n| n.parse().ok()).collect() };
     let head = head.trim_end();
     if let Some((title, word)) = head.rsplit_once(' ')
         && ["update", "upd", "patch"].contains(&word.to_lowercase().as_str())
-        && numbers(last.trim_start_matches(['v', 'V']))
+        && let Some(v) = numbers(last.trim_start_matches(['v', 'V']))
     {
-        return Some(title.trim_end());
+        return Some((title.trim_end(), v));
     }
-    let dotted = last.strip_prefix(['v', 'V']).is_some_and(|v| v.contains('.') && numbers(v));
-    dotted.then_some(head)
+    let dotted = last.strip_prefix(['v', 'V']).filter(|v| v.contains('.'))?;
+    Some((head, numbers(dotted)?))
+}
+
+/// The key of a Switch file's name without its update version.
+fn versionless_key(name: &str) -> String {
+    names::key(without_update_version(name).map_or(name, |(title, _)| title))
 }
 
 /// Updates and DLC (Switch title ids, Wii U TMDs, PS3 patches, "(Update)" / "(DLC)" names) are
@@ -426,7 +433,7 @@ fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
         .split_whitespace()
         .all(|w| w.len() == 16 && w.chars().all(|c| c.is_ascii_hexdigit()));
     let names_another =
-        |g: &Candidate| !ids_only && !names::uninformative(own_name) && versionless != names::key(&g.name_src);
+        |g: &Candidate| !ids_only && !names::uninformative(own_name) && versionless != versionless_key(&g.name_src);
     let mut in_folder = games.iter().enumerate().filter(|(_, g)| own_folder(g)).map(|(i, _)| i);
     let by_folder = match (in_folder.next(), in_folder.next()) {
         (Some(i), None) if base_title(&games[i]).is_none() && !names_another(&games[i]) => Some(i),
@@ -441,7 +448,7 @@ fn game_nearby(games: &[Candidate], a: &Candidate) -> Option<usize> {
             *t == names::key(&g.name_src) || g.probe.title.as_deref().map(names::key).as_ref() == Some(t)
         })
     };
-    let same_name = |g: &Candidate| !versionless.is_empty() && names::key(&g.name_src) == versionless;
+    let same_name = |g: &Candidate| !versionless.is_empty() && versionless_key(&g.name_src) == versionless;
     by_folder.or_else(|| only(&|g| same_serial(g) || same_title(g))).or_else(|| only(&same_name))
 }
 
