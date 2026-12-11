@@ -137,7 +137,8 @@ impl DesktopUi {
                 pos2(hero_rect.center().x, hero_rect.bottom() - hero_h * 0.26),
                 vec2(w * 0.78, hero_h * 0.38),
             );
-            if !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) {
+            let title = st.config.desktop.panel_title;
+            if title.logo() && !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) && title.name() {
                 let font = FontId::new(
                     super::style::scaled_title(&st.desktop_theme.file.desktop, 24.0),
                     self.fonts.title.clone(),
@@ -300,11 +301,8 @@ impl DesktopUi {
             self.background_of(g),
             HeroLook::of(&st.desktop_theme.file.desktop),
         );
-        let title = if st.config.desktop.show_page_logo {
-            HeroTitle::Placed(self.paint_page_title(p, st, gi, l))
-        } else {
-            HeroTitle::Fixed
-        };
+        let shown = st.config.desktop.page_title();
+        let title = if shown.logo() { self.paint_page_title(p, st, gi, l, shown.name()) } else { HeroTitle::Fixed };
         if !narrow {
             let g = &st.library.games[gi];
             let cr = st.desktop_theme.file.desktop.cover_radius();
@@ -315,15 +313,22 @@ impl DesktopUi {
     }
 
     /// The logo above the hero's bottom edge, right of the cover, or where the user placed it
-    /// (Arrange mode: the placement being arranged right now); the name when there is no logo.
-    /// Nothing when the game's logo is hidden, except faintly while arranging. Returns the logo's
-    /// rect.
-    fn paint_page_title(&self, p: &egui::Painter, st: &mut AppState, gi: usize, l: &PageLayout) -> Option<Rect> {
+    /// (Arrange mode: the placement being arranged right now); the name when there is no logo
+    /// and `name` allows it (else nothing Arrange could hide: `HeroTitle::Fixed`). Nothing when
+    /// the game's logo is hidden, except faintly while arranging.
+    fn paint_page_title(
+        &self,
+        p: &egui::Painter,
+        st: &mut AppState,
+        gi: usize,
+        l: &PageLayout,
+        name: bool,
+    ) -> HeroTitle {
         let PageLayout { w, hero_h, hero_rect, narrow, margin, text_left, row_top, .. } = *l;
         let g = &st.library.games[gi];
         let (placement, hidden) = match &self.arrange {
             Some(a) if a.id == g.id => (a.live.logo, a.live.logo_hidden),
-            _ if g.edits.logo_hidden => return None,
+            _ if g.edits.logo_hidden => return HeroTitle::Placed(None),
             _ => (g.edits.logo_placement.map(LogoPlacement::clamped), false),
         };
         let mut p = p.clone();
@@ -345,6 +350,9 @@ impl DesktopUi {
             _ => None,
         };
         if drawn == LogoDraw::Missing {
+            if !name {
+                return HeroTitle::Fixed;
+            }
             let font = FontId::new(
                 super::style::scaled_title(&st.desktop_theme.file.desktop, if narrow { 28.0 } else { 34.0 }),
                 self.fonts.title.clone(),
@@ -355,7 +363,7 @@ impl DesktopUi {
             );
             title_text(&p, g.display_name(), font, r, &self.pal, Align::Min);
         }
-        logo_rect
+        HeroTitle::Placed(logo_rect)
     }
 
     /// Pencils and magnifiers: the cover's while over the cover, the background's elsewhere on
@@ -1615,6 +1623,27 @@ mod tests {
             logo
         }
 
+        /// The picture at `logo` is drawn, once it has decoded and the page has settled.
+        fn logo_shown(&mut self, logo: &std::path::Path) -> bool {
+            let start = std::time::Instant::now();
+            let tex = loop {
+                self.frame(vec![]);
+                if let Some(t) = self.st.images.get(logo, ImgSize::Medium) {
+                    break t;
+                }
+                assert!(start.elapsed().as_secs() < 20, "the logo never decoded");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            fn visit(s: &egui::Shape, id: egui::TextureId) -> bool {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().any(|s| visit(s, id)),
+                    s => s.texture_id() == id,
+                }
+            }
+            self.frame(vec![]);
+            self.frame(vec![]).shapes.iter().any(|c| visit(&c.shape, tex.id()))
+        }
+
         /// Frames until the text `label` shows (pictures decode in the background).
         fn wait_for(&mut self, label: &str) {
             let start = std::time::Instant::now();
@@ -1636,8 +1665,8 @@ mod tests {
         }
     }
 
-    /// Settings → Appearance → "Show the logo or name over the background": off, the hero
-    /// shows no name (wide and narrow pages).
+    /// Settings → Appearance → Game page → Neither (or the old switch off): the hero shows no
+    /// name (wide and narrow pages).
     #[test]
     fn page_logo_setting_hides_the_name() {
         for width in [1400.0, 760.0] {
@@ -1645,7 +1674,80 @@ mod tests {
             assert!(!page.titles().is_empty(), "{width}");
             page.st.config.desktop.show_page_logo = false;
             assert!(page.titles().is_empty(), "{width}");
+            page.st.config.desktop.show_page_logo = true;
+            assert!(!page.titles().is_empty(), "{width}");
+            page.st.config.desktop.set_page_title(crate::config::TitleShown::Neither);
+            assert!(page.titles().is_empty(), "{width}");
         }
+    }
+
+    /// Settings → Appearance → Details panel: the Grid and List views' panel shows the name of
+    /// a game without a logo unless Logo only or Neither is chosen; the game page keeps its own.
+    #[test]
+    fn panel_title_setting() {
+        use crate::config::{DesktopView, TitleShown};
+        for view in [DesktopView::Grid, DesktopView::List] {
+            let mut page = Page::new(1400.0);
+            page.st.config.desktop.view = view;
+            assert!(!page.titles().is_empty(), "{view:?}");
+            for t in [TitleShown::LogoOnly, TitleShown::Neither] {
+                page.st.config.desktop.panel_title = t;
+                assert!(page.titles().is_empty(), "{view:?} {t:?}");
+            }
+            page.st.config.desktop.view = DesktopView::Details;
+            assert!(!page.titles().is_empty(), "{view:?}");
+        }
+    }
+
+    /// A game with a logo: Neither hides it on the page and in the Grid and List views' panel,
+    /// Logo only and the logo or name show it; the page's Arrange has no logo to hide under
+    /// Neither.
+    #[test]
+    fn neither_hides_a_games_logo() {
+        use crate::config::{DesktopView, TitleShown};
+        let mut page = Page::new(1400.0);
+        let logo = page.give_logo();
+        for view in [DesktopView::Details, DesktopView::Grid, DesktopView::List] {
+            page.st.config.desktop.view = view;
+            for t in TitleShown::ALL {
+                if view == DesktopView::Details {
+                    page.st.config.desktop.set_page_title(t);
+                } else {
+                    page.st.config.desktop.panel_title = t;
+                }
+                assert_eq!(page.logo_shown(&logo), t != TitleShown::Neither, "{view:?} {t:?}");
+            }
+        }
+        page.st.config.desktop.view = DesktopView::Details;
+        page.st.config.desktop.set_page_title(TitleShown::Neither);
+        page.arrange();
+        assert!(!page.logo_frame());
+        assert!(page.find("Reset background").is_some() && page.find("Hide logo").is_none());
+        page.st.config.desktop.set_page_title(TitleShown::LogoOnly);
+        page.wait_for("Hide logo");
+        assert!(page.logo_frame());
+    }
+
+    /// Logo only: a game without a logo shows no name, and Arrange has no name to hide; a game
+    /// with one shows it, and Arrange still offers Hide logo.
+    #[test]
+    fn page_logo_only_never_shows_the_name() {
+        for width in [1400.0, 760.0] {
+            let mut page = Page::new(width);
+            page.st.config.desktop.set_page_title(crate::config::TitleShown::LogoOnly);
+            assert!(page.titles().is_empty(), "{width}");
+            page.arrange();
+            assert!(page.find("Reset background").is_some(), "{width}");
+            assert!(page.find("Hide name").is_none() && page.find("Show name").is_none(), "{width}");
+            page.press("Done");
+        }
+        let mut page = Page::new(1400.0);
+        page.st.config.desktop.set_page_title(crate::config::TitleShown::LogoOnly);
+        page.give_logo();
+        page.arrange();
+        page.wait_for("Hide logo");
+        assert!(page.logo_frame());
+        assert!(page.titles().is_empty());
     }
 
     /// Arrange → Hide name: saved at once, faint while arranging, gone after Done; Show name

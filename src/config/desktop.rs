@@ -226,9 +226,15 @@ pub struct DesktopConfig {
     pub background_image: Option<bool>,
     /// Small gamepad badge on covers of games with full controller support.
     pub controller_badge: bool,
-    /// The game's logo, or its name when it has no logo, over the background at the top of the
-    /// Details view's game page.
+    /// Something over the background at the top of the Details view's game page (false: neither
+    /// logo nor name). Kept for older versions, which read only this; `page_title` says which.
     pub show_page_logo: bool,
+    /// What the game page shows over its background. None in files from before it was a
+    /// choice: `show_page_logo` says (see [`DesktopConfig::page_title`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_title: Option<TitleShown>,
+    /// What the Grid and List views' side panel shows over the game's background.
+    pub panel_title: TitleShown,
     /// Settings, Add-ons, Edit game details, Emulated games… and the artwork editor open in their
     /// own windows (off: drawn inside the main window, as before).
     pub own_windows: bool,
@@ -239,6 +245,53 @@ pub struct DesktopConfig {
     /// What the sidebar leaves out (Settings → Appearance → Sidebar).
     #[serde(skip_serializing_if = "SidebarChoice::is_empty")]
     pub sidebar: SidebarChoice,
+}
+
+/// What shows over a game's background on its page or in the side panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleShown {
+    /// The logo, or the game's name when it has no logo.
+    #[default]
+    LogoOrName,
+    /// The logo; nothing for a game without one.
+    LogoOnly,
+    Neither,
+}
+
+impl TitleShown {
+    /// In menu order.
+    pub const ALL: [TitleShown; 3] = [TitleShown::LogoOrName, TitleShown::LogoOnly, TitleShown::Neither];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TitleShown::LogoOrName => "Logo, or the name when there's no logo",
+            TitleShown::LogoOnly => "Logo only, never the name",
+            TitleShown::Neither => "Neither",
+        }
+    }
+
+    pub fn logo(self) -> bool {
+        self != TitleShown::Neither
+    }
+
+    pub fn name(self) -> bool {
+        self == TitleShown::LogoOrName
+    }
+}
+
+impl DesktopConfig {
+    /// What the game page shows: the choice, or for a file from before it, the old switch's
+    /// (on: logo or name, off: neither).
+    pub fn page_title(&self) -> TitleShown {
+        self.page_title.unwrap_or(if self.show_page_logo { TitleShown::LogoOrName } else { TitleShown::Neither })
+    }
+
+    /// Choose what the game page shows; the old switch follows, for older versions.
+    pub fn set_page_title(&mut self, t: TitleShown) {
+        self.page_title = Some(t);
+        self.show_page_logo = t.logo();
+    }
 }
 
 /// Settings → Appearance → Sidebar: the LIBRARY entries ("installed", "favorites" …) and the
@@ -335,6 +388,8 @@ impl Default for DesktopConfig {
             background_image: None,
             controller_badge: true,
             show_page_logo: true,
+            page_title: None,
+            panel_title: TitleShown::LogoOrName,
             own_windows: true,
             windows: Default::default(),
             sidebar: SidebarChoice::default(),

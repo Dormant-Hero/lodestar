@@ -1295,6 +1295,72 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         assert!(!back.desktop.show_page_logo);
     }
 
+    /// A file from before the game page's title was a choice reads its old switch: on is the
+    /// logo or the name, off is neither.
+    #[test]
+    fn page_title_from_the_old_switch() {
+        assert_eq!(Config::default().desktop.page_title(), TitleShown::LogoOrName);
+        for (text, want) in [
+            ("[desktop]\nview = \"details\"\n", TitleShown::LogoOrName),
+            ("[desktop]\nshow_page_logo = true\n", TitleShown::LogoOrName),
+            ("[desktop]\nshow_page_logo = false\n", TitleShown::Neither),
+        ] {
+            let (c, problems) = Config::parse_lenient(text);
+            assert!(problems.is_empty(), "{text}: {problems:?}");
+            assert_eq!(c.desktop.page_title, None, "{text}");
+            assert_eq!(c.desktop.page_title(), want, "{text}");
+        }
+        // A choice this version can't read drops only itself: the old switch says.
+        let (c, problems) = Config::parse_lenient("[desktop]\nshow_page_logo = false\npage_title = \"maybe\"\n");
+        assert_eq!(c.desktop.page_title(), TitleShown::Neither);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    /// Each choice is saved and read back, and the old switch is written beside it so an older
+    /// Lodestar, which reads only that, shows the logo (or name) or nothing as near as it can.
+    #[test]
+    fn page_title_choice_roundtrips_and_keeps_the_old_switch() {
+        for (t, key, old) in [
+            (TitleShown::LogoOrName, "logo_or_name", true),
+            (TitleShown::LogoOnly, "logo_only", true),
+            (TitleShown::Neither, "neither", false),
+        ] {
+            let mut c = Config::default();
+            c.desktop.set_page_title(t);
+            let saved = toml::to_string_pretty(&c).unwrap();
+            let table: toml::Table = toml::from_str(&saved).unwrap();
+            let desk = table["desktop"].as_table().unwrap();
+            assert_eq!(desk["show_page_logo"].as_bool(), Some(old), "{saved}");
+            assert_eq!(desk["page_title"].as_str(), Some(key), "{saved}");
+            let (back, problems) = Config::parse_lenient(&saved);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(back.desktop.page_title(), t);
+            assert_eq!(back.desktop.show_page_logo, old);
+            // Written by hand or by a newer Lodestar: the choice wins over the old switch.
+            let text = format!("[desktop]\nshow_page_logo = {}\npage_title = \"{key}\"\n", !old);
+            assert_eq!(Config::parse_lenient(&text).0.desktop.page_title(), t, "{text}");
+        }
+    }
+
+    /// The side panel shows the logo or name unless chosen otherwise, in files from before too.
+    #[test]
+    fn panel_title_choice() {
+        assert_eq!(Config::default().desktop.panel_title, TitleShown::LogoOrName);
+        let old: Config = toml::from_str("[desktop]\nshow_page_logo = false\n").unwrap();
+        assert_eq!(old.desktop.panel_title, TitleShown::LogoOrName);
+        for t in TitleShown::ALL {
+            let mut c = Config::default();
+            c.desktop.panel_title = t;
+            let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+            assert_eq!(back.desktop.panel_title, t);
+            assert!(back.desktop.show_page_logo, "the page's switch stays as it was");
+        }
+        let (bad, problems) = Config::parse_lenient("[desktop]\npanel_title = \"maybe\"\nview = \"list\"\n");
+        assert_eq!(bad.desktop.panel_title, TitleShown::LogoOrName);
+        assert_eq!(bad.desktop.view, DesktopView::List);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
     #[test]
     fn desktop_navigation_defaults_on() {
         let old: Config = toml::from_str("[controller]\nswap_ab = true\n").unwrap();

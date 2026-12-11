@@ -1,6 +1,7 @@
 //! Settings → Appearance: the desktop theme, UI scale and how the library looks.
 
 use super::*;
+use crate::config::TitleShown;
 use crate::theme::ThemeInfo;
 use crate::theme::parts::{self, Part};
 
@@ -122,8 +123,23 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
 
     ui.add_space(8.0);
     heading(ui, "Game page", pal);
-    ch |= ui.checkbox(&mut st.config.desktop.show_page_logo, "Show the logo or name over the background").changed();
-    hint_text(ui, "To hide it for one game only, use Hide logo in Arrange mode on that game's page.", pal);
+    if let Some(t) = title_choice(ui, "ls_page_title", st.config.desktop.page_title()) {
+        st.config.desktop.set_page_title(t);
+        ch = true;
+    }
+    hint_text(
+        ui,
+        "To hide the logo or name for one game only, use Hide logo in Arrange mode on that game's page.",
+        pal,
+    );
+
+    ui.add_space(8.0);
+    heading(ui, "Details panel", pal);
+    if let Some(t) = title_choice(ui, "ls_panel_title", st.config.desktop.panel_title) {
+        st.config.desktop.panel_title = t;
+        ch = true;
+    }
+    hint_text(ui, "The panel beside the Grid and List views.", pal);
 
     ui.add_space(8.0);
     heading(ui, "Grid", pal);
@@ -157,6 +173,23 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         }
     });
     ch
+}
+
+/// "Over the background": what a game page or the details panel shows there. Returns a new
+/// choice.
+fn title_choice(ui: &mut Ui, id: &str, cur: TitleShown) -> Option<TitleShown> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.label("Over the background");
+        egui::ComboBox::from_id_salt(id).selected_text(cur.label()).show_ui(ui, |ui| {
+            for t in TitleShown::ALL {
+                if ui.selectable_label(t == cur, t.label()).clicked() && t != cur {
+                    picked = Some(t);
+                }
+            }
+        });
+    });
+    picked
 }
 
 /// The theme `part`'s mode uses now, from the list (what a closed picker shows).
