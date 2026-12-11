@@ -46,8 +46,9 @@
 //!   Games looked up before get one quiet Wikipedia-only background lookup each
 //!   (`MetadataFetcher::request_wikipedia_backfill`).
 //! - Rich descriptions (`rich_descriptions` on): the store's full description of a game whose
-//!   page is opened is fetched once in the background (`MetadataFetcher::request_rich`) and
-//!   kept apart from the short one (`rich`).
+//!   page is opened is fetched once in the background (`MetadataFetcher::request_rich`), its
+//!   pictures downloaded into `<art_dir>/desc/` (`rich::media`), and kept apart from the short
+//!   one (`rich`).
 
 pub mod backfill;
 pub(crate) mod fixture;
@@ -770,6 +771,16 @@ impl crate::app::AppState {
                 log::warn!("rich description of {id}: {e}");
                 None
             }
+        }
+    }
+
+    /// The page shows a rich description some of whose pictures aren't on disk (the picture
+    /// folder's budget removed them, or a download was cut off): fetched again, once a session.
+    pub(crate) fn rich_pictures_missing(&mut self, id: GameId) {
+        if let Some(g) = self.library.get(id)
+            && self.rich.asked.insert(id)
+        {
+            self.metadata.request_rich(g);
         }
     }
 

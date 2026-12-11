@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub(super) struct Doc {
     blocks: Vec<Block>,
     files: HashMap<String, PathBuf>,
+    /// A picture isn't on disk and didn't fail lately: the description is worth fetching again.
+    pub(super) pictures_missing: bool,
 }
 
 impl Doc {
@@ -33,11 +35,10 @@ impl Doc {
             }
         }
         let dir = media::dir(art_dir);
-        let files = rich::picture_urls(&blocks)
-            .into_iter()
-            .filter_map(|u| Some((u.to_string(), media::picture(&dir, u)?)))
-            .collect();
-        Doc { blocks, files }
+        let urls = rich::picture_urls(&blocks);
+        let pictures_missing = urls.iter().take(media::MAX_PICTURES).any(|u| media::wanted(&dir, u));
+        let files = urls.into_iter().filter_map(|u| Some((u.to_string(), media::picture(&dir, u)?))).collect();
+        Doc { blocks, files, pictures_missing }
     }
 }
 

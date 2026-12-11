@@ -686,7 +686,75 @@ impl<H: Http> Worker<H> {
             s if is_definitive(s) => String::new(),
             s => return Err(Transient(format!("appdetails: HTTP {s}"))),
         };
-        Ok(Some(rich::from_html(MetaSource::Steam, &html)))
+        let md = rich::from_html(MetaSource::Steam, &html);
+        self.rich_pictures(MetaSource::Steam, &md);
+        Ok(Some(md))
+    }
+
+    /// Download the pictures of a rich description (each once, at most `media::MAX_PICTURES`,
+    /// only from the store's own hosts) into the desc/ folder, then keep the folder within its
+    /// budget. A picture never fails the job (the page shows its caption instead); trouble
+    /// reaching the server stops the rest until the page is opened again.
+    fn rich_pictures(&mut self, store: MetaSource, md: &str) {
+        use rich::media;
+        let dir = media::dir(&self.art_dir);
+        let blocks = rich::parse(md);
+        let urls = rich::picture_urls(&blocks);
+        let mut kept = vec![];
+        for url in urls.into_iter().filter(|u| rich::allowed(store, rich::Use::Media, u)).take(media::MAX_PICTURES) {
+            match self.rich_picture(url, &dir) {
+                Ok(p) => kept.extend(p),
+                Err(Transient(e)) => {
+                    log::info!("metadata: description picture {url}: {e}");
+                    break;
+                }
+            }
+        }
+        media::keep_within(&dir, media::BUDGET, &kept);
+    }
+
+    /// One picture of a rich description (`rich_pictures`): the copy on disk, else downloaded
+    /// (AVIF converted to PNG). None for one that failed lately or fails now, which is then
+    /// not asked for again for a while.
+    fn rich_picture(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {
+        use rich::media;
+        let stem = media::cache_stem(url);
+        if let Some(p) = existing(dir, &stem) {
+            return Ok(Some(p));
+        }
+        if media::failed_recently(dir, &stem) {
+            return Ok(None);
+        }
+        let r = self.get(url, Host::Cdn, None, MAX_IMAGE_BYTES)?;
+        match r.status {
+            200 => {}
+            s if is_definitive(s) => {
+                media::mark_failed(dir, &stem);
+                return Ok(None);
+            }
+            s => return Err(Transient(format!("HTTP {s}"))),
+        }
+        let saved = if media::is_avif(&r.body) {
+            let dest = dir.join(format!("{stem}.png"));
+            media::avif_to_png(&r.body, &dest).map(|()| dest)
+        } else if let Some(ext) = parse::image_ext(&r.body) {
+            let dest = dir.join(format!("{stem}.{ext}"));
+            match write_atomic(&dest, &r.body) {
+                Ok(()) => Ok(dest),
+                // A local disk problem, not the picture's: tried again next time.
+                Err(e) => return Err(Transient(format!("writing {}: {e}", dest.display()))),
+            }
+        } else {
+            Err("not a picture".to_string())
+        };
+        match saved {
+            Ok(p) => Ok(Some(p)),
+            Err(e) => {
+                log::info!("metadata: description picture {url}: {e}");
+                media::mark_failed(dir, &stem);
+                Ok(None)
+            }
+        }
     }
 
     /// The app's metadata from the store's `appdetails` page (true when the store has the app;

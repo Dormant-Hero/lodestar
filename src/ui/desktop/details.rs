@@ -760,6 +760,9 @@ impl DesktopUi {
         let fresh = matches!(&self.rich_cache, Some((i, l, r, _)) if *i == id && *l == lgen && *r == rgen);
         if !fresh {
             let doc = st.rich_description(id).map(|md| std::rc::Rc::new(rich::Doc::new(&md, &st.paths.art_dir())));
+            if doc.as_ref().is_some_and(|d| d.pictures_missing) {
+                st.rich_pictures_missing(id);
+            }
             self.rich_cache = Some((id, lgen, rgen, doc));
         }
         self.rich_cache.as_ref().and_then(|c| c.3.clone())

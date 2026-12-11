@@ -1843,3 +1843,52 @@ fn rich_descriptions_show_only_when_switched_on() {
     st.db.replace_fetched(id, &Art::default(), &Metadata::default()).unwrap();
     assert_eq!(st.db.rich_description(id).unwrap(), None);
 }
+
+/// A rich description's pictures: downloaded once each from Steam's own hosts only, a refused
+/// or broken one remembered (not asked for again at once), trouble on the server not.
+#[test]
+fn rich_description_pictures_are_downloaded_from_the_store_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html = format!(
+        r#"<img src="{cdn}/a.jpg?t=1"><img src="{cdn}/a.jpg?t=2"><img src="http://{}/b.jpg">
+        <img src="https://192.168.1.2/c.jpg"><img src="{cdn}/gone.png"><img src="{cdn}/page.png">
+        <img src="{cdn}/busy.png"><img src="{cdn}/odd.avif">"#,
+        &cdn["https://".len()..]
+    );
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/a.jpg?t=1"), JPEG)
+            .status(&format!("{cdn}/gone.png"), 404)
+            .ok(&format!("{cdn}/page.png"), b"<html>")
+            .status(&format!("{cdn}/busy.png"), 503)
+            .ok(&format!("{cdn}/odd.avif"), b"\0\0\0\x1cftypavif not really"),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let job = Job::rich(&g).unwrap();
+    let md = w.process(&job, &on).unwrap().rich.unwrap();
+    assert!(!md.contains("192.168") && !md.contains("http://"), "{md}");
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(
+        asked[1..],
+        [format!("{cdn}/a.jpg?t=1"), format!("{cdn}/gone.png"), format!("{cdn}/page.png"), format!("{cdn}/busy.png")],
+        "each picture once, nothing after the server's trouble"
+    );
+    let dir = rich::media::dir(tmp.path());
+    assert!(rich::media::picture(&dir, &format!("{cdn}/a.jpg")).is_some());
+    for gone in ["gone.png", "page.png"] {
+        assert!(!rich::media::wanted(&dir, &format!("{cdn}/{gone}")), "{gone} is remembered");
+    }
+    assert!(rich::media::wanted(&dir, &format!("{cdn}/busy.png")), "tried again next time");
+    // Next time: the picture on disk and the failed ones aren't asked for again.
+    w.http.calls.clear();
+    w.http.routes.insert(format!("{cdn}/busy.png"), Ok((200, PNG.to_vec())));
+    w.process(&job, &on).unwrap();
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(asked[1..], [format!("{cdn}/busy.png"), format!("{cdn}/odd.avif")]);
+    assert!(!rich::media::wanted(&dir, &format!("{cdn}/odd.avif")), "an AVIF that won't convert is remembered");
+}

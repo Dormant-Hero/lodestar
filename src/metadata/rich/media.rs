@@ -1,8 +1,24 @@
 //! The pictures of rich descriptions on disk: `<art_dir>/desc/<cache_stem>.<ext>`, shared by
 //! every game that shows the same picture. Named by a hash of the address, never by text from
 //! the store.
+//!
+//! The folder is a cache: kept within `BUDGET` by removing the files downloaded longest ago
+//! (`keep_within`); a picture removed that way is downloaded again when its page is opened.
+//! A picture the server refused, or that isn't one, is remembered for `RETRY_AFTER`
+//! (`<stem>.failed`, empty) so it isn't asked for on every visit.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Most bytes the folder keeps.
+pub const BUDGET: u64 = 256 * 1024 * 1024;
+/// Most pictures downloaded for one description (store pages have a dozen or so).
+pub const MAX_PICTURES: usize = 24;
+/// How long a picture that failed isn't asked for again.
+const RETRY_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Longest an AVIF conversion may take.
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The folder of the downloaded pictures.
 pub fn dir(art_dir: &Path) -> PathBuf {
@@ -12,6 +28,115 @@ pub fn dir(art_dir: &Path) -> PathBuf {
 /// The downloaded copy of the picture at `url`, if there is one.
 pub fn picture(dir: &Path, url: &str) -> Option<PathBuf> {
     crate::metadata::existing(dir, &cache_stem(url))
+}
+
+/// The picture at `url` isn't on disk, and didn't fail lately: downloading it is worth a try.
+pub fn wanted(dir: &Path, url: &str) -> bool {
+    picture(dir, url).is_none() && !failed_recently(dir, &cache_stem(url))
+}
+
+fn failed_marker(dir: &Path, stem: &str) -> PathBuf {
+    dir.join(format!("{stem}.failed"))
+}
+
+/// The download of `stem` failed less than `RETRY_AFTER` ago.
+pub fn failed_recently(dir: &Path, stem: &str) -> bool {
+    std::fs::metadata(failed_marker(dir, stem))
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < RETRY_AFTER))
+}
+
+/// Remember that `stem` failed (see `failed_recently`).
+pub fn mark_failed(dir: &Path, stem: &str) {
+    if let Err(e) = crate::fsutil::write_atomic(&failed_marker(dir, stem), b"") {
+        log::info!("{}: {e}", dir.display());
+    }
+}
+
+/// An AVIF picture (an ISO media `ftyp` box with the `avif` / `avis` brand).
+pub fn is_avif(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"avif" | b"avis")
+}
+
+/// Convert an AVIF picture to a PNG at `dest` with the desktop's ffmpeg (Steam serves newer
+/// description pictures as AVIF, and the image decoder is built without it so that no C library
+/// is linked). Written beside `dest` and renamed, so a cut-off conversion leaves nothing behind.
+pub fn avif_to_png(bytes: &[u8], dest: &Path) -> Result<(), String> {
+    let ffmpeg = crate::media::ffmpeg().ok_or("ffmpeg isn't installed")?;
+    let dir = dest.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Dot names: `keep_within` leaves them to their writer.
+    let input = dir.join(format!(".{name}.{}.avif", std::process::id()));
+    let output = dir.join(format!(".{name}.{}.png", std::process::id()));
+    let result = std::fs::write(&input, bytes).map_err(|e| e.to_string()).and_then(|()| {
+        run_ffmpeg(ffmpeg, &input, &output)?;
+        match std::fs::metadata(&output) {
+            Ok(m) if m.len() > 0 => std::fs::rename(&output, dest).map_err(|e| e.to_string()),
+            _ => Err("ffmpeg wrote no picture".into()),
+        }
+    });
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&output);
+    result
+}
+
+fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path) -> Result<(), String> {
+    let mut child = Command::new(ffmpeg)
+        .args(["-nostdin", "-y", "-loglevel", "error", "-i"])
+        .arg(input)
+        .args(["-frames:v", "1"])
+        .arg(output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("ffmpeg didn't start: {e}"))?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return Ok(()),
+            Ok(Some(st)) => return Err(format!("ffmpeg failed ({st})")),
+            Ok(None) if start.elapsed() > FFMPEG_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("ffmpeg took too long".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// Keep the folder within `budget` bytes: the files downloaded longest ago go first, except
+/// `keep` (the description just fetched). Returns how many were removed.
+pub fn keep_within(dir: &Path, budget: u64, keep: &[PathBuf]) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= budget {
+        return 0;
+    }
+    files.sort();
+    let mut removed = 0;
+    for (_, len, path) in files {
+        if total <= budget {
+            break;
+        }
+        if keep.contains(&path) || std::fs::remove_file(&path).is_err() {
+            continue;
+        }
+        total -= len;
+        removed += 1;
+    }
+    removed
 }
 
 /// A stable file name stem for the downloaded copy of a picture or clip: 16 hex digits of FNV-1a
@@ -31,6 +156,54 @@ pub fn cache_stem(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn age(path: &Path, secs: u64) {
+        let t = SystemTime::now() - Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+    }
+
+    #[test]
+    fn failures_are_remembered_for_a_while() {
+        let tmp = tempfile::tempdir().unwrap();
+        let url = "https://shared.akamai.steamstatic.com/gone.jpg";
+        assert!(wanted(tmp.path(), url));
+        mark_failed(tmp.path(), &cache_stem(url));
+        assert!(!wanted(tmp.path(), url), "not asked again at once");
+        age(&tmp.path().join(format!("{}.failed", cache_stem(url))), RETRY_AFTER.as_secs() + 60);
+        assert!(wanted(tmp.path(), url), "asked again after a while");
+    }
+
+    #[test]
+    fn the_folder_keeps_within_its_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = |name: &str, len: usize, secs: u64| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, vec![0u8; len]).unwrap();
+            age(&p, secs);
+            p
+        };
+        let old = file("a.png", 400, 300);
+        let kept = file("b.png", 400, 200);
+        let newer = file("c.png", 400, 100);
+        let writing = file(".d.png.1.tmp", 400, 400);
+        assert_eq!(keep_within(tmp.path(), 1600, &[]), 0, "within the budget");
+        assert_eq!(keep_within(tmp.path(), 900, std::slice::from_ref(&kept)), 1);
+        assert!(!old.exists() && kept.exists() && newer.exists(), "oldest first, the kept one stays");
+        assert!(writing.exists(), "a file being written is its writer's");
+        assert_eq!(keep_within(&tmp.path().join("none"), 0, &[]), 0);
+    }
+
+    #[test]
+    fn avif_needs_ffmpeg_and_garbage_fails_cleanly() {
+        assert!(is_avif(b"\0\0\0\x1cftypavif\0\0\0\0"));
+        assert!(!is_avif(b"\0\0\0\x1cftypmp42\0\0\0\0"));
+        assert!(!is_avif(b"short"));
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("x.png");
+        assert!(avif_to_png(b"not an avif", &dest).is_err());
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "nothing left behind");
+    }
 
     #[test]
     fn cache_names_are_stable() {
