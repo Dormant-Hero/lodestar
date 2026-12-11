@@ -1857,6 +1857,28 @@ mod tests {
         }
     }
 
+    /// The panel's Arrange bar stays inside the hero, in a narrow window too (the panel gives
+    /// way down to 220 pt there): it wraps rather than run over the games or off the window.
+    #[test]
+    fn panel_arrange_bar_stays_inside_the_hero() {
+        use crate::config::DesktopView;
+        for (width, view) in [(600.0, DesktopView::Grid), (600.0, DesktopView::List), (1400.0, DesktopView::Grid)] {
+            let mut page = Page::new(width);
+            page.st.config.desktop.view = view;
+            page.give_logo();
+            page.arrange();
+            page.wait_for("Hide logo");
+            assert!(page.find("Reset background").is_some(), "{width} {view:?}");
+            let ctx = page.st.ctx().clone();
+            let hero = ctx.read_response(egui::Id::NULL.with(("ls_arrange_bg", page.id))).expect("the hero").rect;
+            let bar = ctx.memory(|m| m.area_rect(egui::Id::NULL.with(("ls_arrange_bar", page.id)))).expect("the bar");
+            if width < 1000.0 {
+                assert!(hero.width() < 240.0, "the narrowest panel: {hero:?}");
+            }
+            assert!(hero.contains_rect(bar), "{width} {view:?}: {bar:?} outside {hero:?}");
+        }
+    }
+
     /// The panel's Arrange offers Hide name / Hide logo (never Reset logo or a logo frame: the
     /// panel lays its logo out itself); a hide made there shows on the game page too.
     #[test]

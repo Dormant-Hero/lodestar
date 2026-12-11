@@ -296,6 +296,10 @@ impl DesktopUi {
             (Some(_), Some(true)) => (egui::Align2::RIGHT_BOTTOM, pos2(hero.right() - 12.0, hero.bottom() - 12.0)),
             (Some(_), _) => (egui::Align2::RIGHT_TOP, pos2(hero.right() - 12.0, hero.top() + 12.0)),
         };
+        // The Grid / List panel can be narrow (down to 220 pt): there the bar wraps onto more
+        // rows rather than run past the hero (its margins and the frame's left out). A game
+        // page's bar keeps one row.
+        let fit = (!matches!(title, HeroTitle::Placed(_))).then(|| (hero.width() - 24.0 - 18.0).max(0.0));
         egui::Area::new(egui::Id::NULL.with(("ls_arrange_bar", id)))
             .order(egui::Order::Foreground)
             .pivot(pivot)
@@ -308,7 +312,7 @@ impl DesktopUi {
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .shadow(ui.visuals().popup_shadow)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        let mut buttons = |ui: &mut Ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             done = super::super::dialogs::primary_button(ui, "Done", &pal, true)
                                 .on_hover_text("Esc")
@@ -330,7 +334,14 @@ impl DesktopUi {
                             reset_bg = ui
                                 .add_enabled(has_bg, egui::Button::new("Reset background").min_size(vec2(0.0, 30.0)))
                                 .clicked();
-                        });
+                        };
+                        match fit {
+                            Some(w) => {
+                                ui.set_max_width(w);
+                                ui.horizontal_wrapped(&mut buttons);
+                            }
+                            None => _ = ui.horizontal(&mut buttons),
+                        }
                     });
             });
         if let Some(a) = &mut self.arrange {
