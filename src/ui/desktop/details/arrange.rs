@@ -5,7 +5,8 @@
 //! the header), double-click to reset. A small floating bar: Done · Hide logo · Reset logo ·
 //! Reset background; Esc = Done. A hidden logo shows faintly while arranging, with no frame or
 //! handle. Saved per game (`logo_placement`, `logo_hidden`, `background_placement`) when a drag
-//! ends / a scroll pauses; Done offers Undo for the whole session.
+//! ends / a scroll pauses; Done offers Undo for the whole session. The Grid / List panel's
+//! Arrange moves only the background and hides or shows the logo (the same per-game choice).
 
 use super::super::{DesktopUi, UndoWhat};
 use crate::app::AppState;
@@ -62,9 +63,12 @@ impl Layout {
 /// The logo or name on a header, as Arrange sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HeroTitle {
-    /// Not Arrange's: the Grid / List panel lays its logo out itself, and game pages show none
-    /// while Settings turns it off (or a game without a logo, while Settings shows logos only).
+    /// Not Arrange's: none shows while Settings turns it off (or a game without a logo, while
+    /// Settings shows logos only).
     Fixed,
+    /// The Grid / List panel's: laid out automatically, so Arrange can only hide or show it.
+    /// The logo's rect when one is drawn (None: the name, or still loading).
+    Auto(Option<Rect>),
     /// The Details view's: the logo's rect when one is drawn (None: the name, or still loading).
     Placed(Option<Rect>),
 }
@@ -160,8 +164,13 @@ impl DesktopUi {
         if !self.arranging(id) {
             return;
         }
+        // The logo Arrange can move, and the logo drawn at all (Hide logo or Hide name).
         let logo = match title {
             HeroTitle::Placed(r) => r,
+            HeroTitle::Fixed | HeroTitle::Auto(_) => None,
+        };
+        let drawn = match title {
+            HeroTitle::Placed(r) | HeroTitle::Auto(r) => r,
             HeroTitle::Fixed => None,
         };
         let pal = self.pal;
@@ -304,8 +313,8 @@ impl DesktopUi {
                             done = super::super::dialogs::primary_button(ui, "Done", &pal, true)
                                 .on_hover_text("Esc")
                                 .clicked();
-                            if matches!(title, HeroTitle::Placed(_)) {
-                                let what = if logo.is_some() { "logo" } else { "name" };
+                            if !matches!(title, HeroTitle::Fixed) {
+                                let what = if drawn.is_some() { "logo" } else { "name" };
                                 let text = if hidden { format!("Show {what}") } else { format!("Hide {what}") };
                                 hide_logo = ui
                                     .add(egui::Button::new(text).min_size(vec2(0.0, 30.0)))
