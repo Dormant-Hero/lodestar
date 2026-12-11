@@ -223,6 +223,11 @@ pub struct MetadataConfig {
     /// title. Off by default: a title is sent to a store only when the user asked for that game
     /// (Download metadata…, a store picked in Edit Game Details) or switched this on.
     pub match_by_title: bool,
+    /// The game page shows a store's full description with its headings, pictures and clips
+    /// (kept apart from `Metadata::description`, which stays the short plain text everything
+    /// else shows). Off by default: it asks the store again and downloads pictures for every
+    /// game page opened.
+    pub rich_descriptions: bool,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -265,6 +270,7 @@ impl Default for MetadataConfig {
             meta_source_order: vec![],
             meta_sources_off: vec![],
             match_by_title: false,
+            rich_descriptions: false,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -287,6 +293,7 @@ impl std::fmt::Debug for MetadataConfig {
             .field("meta_source_order", &self.meta_source_order)
             .field("meta_sources_off", &self.meta_sources_off)
             .field("match_by_title", &self.match_by_title)
+            .field("rich_descriptions", &self.rich_descriptions)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)
@@ -1369,6 +1376,24 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         assert!(!off.controller.desktop_navigation);
         let (bad, problems) = Config::parse_lenient("[controller]\ndesktop_navigation = \"maybe\"\nswap_ab = true\n");
         assert!(bad.controller.desktop_navigation && bad.controller.swap_ab);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn rich_descriptions_default_off() {
+        let old: Config = toml::from_str("[metadata]\nwikipedia = true\n").unwrap();
+        assert!(!old.metadata.rich_descriptions);
+        assert!(!Config::default().metadata.rich_descriptions);
+        let on: Config = toml::from_str("[metadata]\nrich_descriptions = true\n").unwrap();
+        assert!(on.metadata.rich_descriptions);
+        let table: toml::Table = toml::from_str(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert_eq!(table["metadata"]["rich_descriptions"].as_bool(), Some(true));
+        // An older Lodestar reads it as a key it doesn't know, which the metadata table skips
+        // (as this one skips a newer version's key) without losing its other settings.
+        let newer: Config = toml::from_str("[metadata]\nnewer_key = true\nwikipedia = false\n").unwrap();
+        assert!(!newer.metadata.wikipedia);
+        let (back, problems) = Config::parse_lenient("[metadata]\nrich_descriptions = \"maybe\"\nwikipedia = false\n");
+        assert!(!back.metadata.rich_descriptions && !back.metadata.wikipedia);
         assert_eq!(problems.len(), 1, "{problems:?}");
     }
 

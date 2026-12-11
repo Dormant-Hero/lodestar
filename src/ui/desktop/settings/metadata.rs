@@ -77,6 +77,22 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         )
         .on_disabled_hover_text(no_source.unwrap_or_default())
         .changed();
+    ch |= ui
+        .add_enabled(
+            no_source.is_none(),
+            egui::Checkbox::new(
+                &mut st.config.metadata.rich_descriptions,
+                "Show store descriptions with their pictures and clips",
+            ),
+        )
+        .on_hover_text(
+            "Steam games: the game page shows the store's full description, with its headings, \
+             pictures and short clips, instead of the short summary. It is fetched from the store \
+             the first time you open a game's page; clips play only when ffmpeg is installed. \
+             Off: the short description, as before.",
+        )
+        .on_disabled_hover_text(no_source.unwrap_or_default())
+        .changed();
     ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);
     hint_text(
