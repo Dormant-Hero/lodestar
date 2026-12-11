@@ -106,7 +106,8 @@ pub struct LibrarySection {
     /// The source label of its games ("DLsite"); `name` when left out.
     pub label: String,
     /// May Lodestar look its games up by title elsewhere (Steam store, Wikipedia …)? Read by
-    /// the metadata worker once it asks an add-on for its own games (a later release).
+    /// the metadata worker (`metadata::ask_all`): off, no other source looks its games up,
+    /// unless the user picks a store or one of a lookup's candidates.
     pub fill_missing_by_name: bool,
 }
 
