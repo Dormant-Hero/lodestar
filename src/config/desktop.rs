@@ -231,10 +231,9 @@ pub struct DesktopConfig {
     pub show_page_logo: bool,
     /// What the game page shows over its background. None in files from before it was a
     /// choice: `show_page_logo` says (see [`DesktopConfig::page_title`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub page_title: Option<TitleShown>,
     /// What the Grid and List views' side panel shows over the game's background.
-    #[serde(default)]
     pub panel_title: TitleShown,
     /// Settings, Add-ons, Edit game details, Emulated games… and the artwork editor open in their
     /// own windows (off: drawn inside the main window, as before).

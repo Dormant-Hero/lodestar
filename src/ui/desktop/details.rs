@@ -137,8 +137,8 @@ impl DesktopUi {
                 pos2(hero_rect.center().x, hero_rect.bottom() - hero_h * 0.26),
                 vec2(w * 0.78, hero_h * 0.38),
             );
-            let shown = st.config.desktop.panel_title;
-            if shown.logo() && !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) && shown.name() {
+            let title = st.config.desktop.panel_title;
+            if title.logo() && !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) && title.name() {
                 let font = FontId::new(
                     super::style::scaled_title(&st.desktop_theme.file.desktop, 24.0),
                     self.fonts.title.clone(),

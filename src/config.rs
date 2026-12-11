@@ -1310,6 +1310,10 @@ emu_sources_off = ["ScreenScraper", "Steam"]
             assert_eq!(c.desktop.page_title, None, "{text}");
             assert_eq!(c.desktop.page_title(), want, "{text}");
         }
+        // A choice this version can't read drops only itself: the old switch says.
+        let (c, problems) = Config::parse_lenient("[desktop]\nshow_page_logo = false\npage_title = \"maybe\"\n");
+        assert_eq!(c.desktop.page_title(), TitleShown::Neither);
+        assert_eq!(problems.len(), 1, "{problems:?}");
     }
 
     /// Each choice is saved and read back, and the old switch is written beside it so an older
