@@ -139,7 +139,8 @@ fn combo_picker_items(current: MenuCombo) -> Vec<Item> {
 /// the pad it's the Back button alone.
 fn waiting_items(st: &AppState, held: MenuCombo) -> Vec<Item> {
     let now = if held.is_empty() { "Nothing yet".to_string() } else { held.label() };
-    let back = st.prompts().name(crate::theme::render::draw::Button::B);
+    // The pad's own Back button, whatever the hints show while the keyboard is in use.
+    let back = st.pad_prompts().name(crate::theme::render::draw::Button::B);
     vec![
         Item::info(
             now,
@@ -383,5 +384,18 @@ mod tests {
             (st.config.controller.menu_button, st.config.controller.menu_combo),
             (MenuButton::Combo, MenuCombo::SELECT_START)
         );
+    }
+
+    #[test]
+    fn the_recorder_names_the_pads_back_button_even_with_keyboard_prompts() {
+        use crate::theme::render::draw::Button;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.controller.prompts_follow_input = true;
+        st.last_device.frame(false, true);
+        assert_eq!(st.prompts().name(Button::B), "Esc", "the hints show keys");
+        let back = st.pad_prompts().name(Button::B);
+        let text = waiting_items(&st, MenuCombo::empty())[0].value.clone().unwrap_or_default();
+        assert!(text.contains(&format!("Press {back} on its own")) && !text.contains("Esc"), "{text}");
     }
 }

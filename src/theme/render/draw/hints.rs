@@ -50,6 +50,17 @@ pub fn mark_color(face: &Face, text: Color32) -> Color32 {
     }
 }
 
+/// A text mark's letters in a glyph of height `h` (single letters a little bigger).
+fn mark_galley(painter: &Painter, t: &str, h: f32, family: FontFamily, ink: Color32) -> Arc<Galley> {
+    let size = if t.chars().count() > 1 { h * 0.46 } else { h * 0.56 };
+    painter.layout_no_wrap(t.to_string(), FontId::new(size, family), ink)
+}
+
+/// Width of a pill of height `h` around letters `text_w` wide.
+fn pill_w(text_w: f32, h: f32) -> f32 {
+    (text_w + h * 0.6).max(h * 1.3)
+}
+
 /// Draw the button `b` (in `prompts`' style) centred at `c` with height `h`: a `fill` disc or
 /// pill with the mark in `text`; coloured face buttons are a dark disc ringed in `fill` with
 /// the mark in its own colour. Returns its width.
@@ -82,12 +93,8 @@ pub fn button_glyph(
     };
     match face.mark {
         Mark::Text(t) => {
-            let galley = painter.layout_no_wrap(
-                t.to_string(),
-                FontId::new(if t.chars().count() > 1 { h * 0.46 } else { h * 0.56 }, family),
-                ink,
-            );
-            let w = if face.round { h } else { (galley.size().x + h * 0.6).max(h * 1.3) };
+            let galley = mark_galley(painter, t, h, family, ink);
+            let w = if face.round { h } else { pill_w(galley.size().x, h) };
             let rect = Rect::from_center_size(c, vec2(w, h));
             if face.round {
                 disc();
@@ -150,6 +157,15 @@ pub fn button_glyph(
                 let d = vec2(a.to_radians().cos(), a.to_radians().sin());
                 painter.line_segment([base + d * h * 0.25, base + d * h * 0.43], stroke(0.085));
             }
+        }
+        Mark::Return => {
+            // ↵: down from the top right, left along the bottom, an arrowhead at the left end.
+            disc();
+            let (right, bottom, left, head) = (c.x + h * 0.17, c.y + h * 0.1, c.x - h * 0.19, h * 0.11);
+            painter.line_segment([pos2(right, c.y - h * 0.2), pos2(right, bottom)], stroke(0.08));
+            painter.line_segment([pos2(right, bottom), pos2(left, bottom)], stroke(0.08));
+            painter.line_segment([pos2(left, bottom), pos2(left + head, bottom - head)], stroke(0.08));
+            painter.line_segment([pos2(left, bottom), pos2(left + head, bottom + head)], stroke(0.08));
         }
         Mark::Plus | Mark::Minus => {
             disc();
@@ -220,9 +236,18 @@ pub fn fit_hints(n: usize, px: f32, room: f32, width: impl Fn(usize, f32) -> f32
     (n, px)
 }
 
-/// Slot a hint's glyph takes in the bar (pills are wider than discs).
-fn glyph_w(prompts: Prompts, b: Button, glyph_h: f32) -> f32 {
-    if prompts.face(b).round { glyph_h } else { glyph_h * 1.5 }
+/// Width the button `b`'s glyph takes: a disc's height; a pad's pill 1.5 × that (the slot it
+/// has always had, wider than it is drawn); a key's pill as wide as its letters ("Enter").
+pub fn glyph_width(painter: &Painter, prompts: Prompts, b: Button, glyph_h: f32, family: &FontFamily) -> f32 {
+    let face = prompts.face(b);
+    match face.mark {
+        _ if face.round => glyph_h,
+        Mark::Text(t) => {
+            let w = pill_w(mark_galley(painter, t, glyph_h, family.clone(), Color32::WHITE).size().x, glyph_h);
+            if prompts.style.is_keyboard() { w } else { w.max(glyph_h * 1.5) }
+        }
+        _ => glyph_h * 1.5,
+    }
 }
 
 /// Space between the two glyphs of a pair.
@@ -231,8 +256,9 @@ fn pair_gap(glyph_h: f32) -> f32 {
 }
 
 /// Slot a hint's glyphs take: its button's, and its second one's after a small gap.
-fn glyphs_w(prompts: Prompts, h: &Hint, glyph_h: f32) -> f32 {
-    glyph_w(prompts, h.button, glyph_h) + h.and.map_or(0.0, |b| pair_gap(glyph_h) + glyph_w(prompts, b, glyph_h))
+fn glyphs_w(painter: &Painter, prompts: Prompts, h: &Hint, glyph_h: f32, family: &FontFamily) -> f32 {
+    let w = |b| glyph_width(painter, prompts, b, glyph_h, family);
+    w(h.button) + h.and.map_or(0.0, |b| pair_gap(glyph_h) + w(b))
 }
 
 /// Width `paint_hints` needs for `hints` at `px`.
@@ -257,7 +283,7 @@ pub fn hints_width_with(
         .iter()
         .map(|h| {
             let g = painter.layout_no_wrap(h.label.clone(), FontId::new(px, family.clone()), Color32::WHITE);
-            glyphs_w(prompts, h, glyph_h) + gap + g.size().x
+            glyphs_w(painter, prompts, h, glyph_h, &family) + gap + g.size().x
         })
         .sum::<f32>()
         + spacing * (hints.len() - 1) as f32
@@ -301,9 +327,12 @@ pub fn paint_hints_shadow(
     let HintMetrics { glyph_h, gap, spacing } = m;
     let galleys: Vec<Arc<Galley>> =
         hints.iter().map(|h| painter.layout_no_wrap(h.label.clone(), FontId::new(px, family.clone()), text)).collect();
-    let total: f32 =
-        hints.iter().zip(&galleys).map(|(h, g)| glyphs_w(prompts, h, glyph_h) + gap + g.size().x).sum::<f32>()
-            + spacing * (hints.len().saturating_sub(1)) as f32;
+    let total: f32 = hints
+        .iter()
+        .zip(&galleys)
+        .map(|(h, g)| glyphs_w(painter, prompts, h, glyph_h, &family) + gap + g.size().x)
+        .sum::<f32>()
+        + spacing * (hints.len().saturating_sub(1)) as f32;
     let mut x = match align {
         Align::Left => rect.left(),
         Align::Center => rect.center().x - total / 2.0,
@@ -315,7 +344,7 @@ pub fn paint_hints_shadow(
             if i > 0 {
                 x += pair_gap(glyph_h);
             }
-            let w = glyph_w(prompts, b, glyph_h);
+            let w = glyph_width(painter, prompts, b, glyph_h, &family);
             let drawn =
                 button_glyph(painter, pos2(x + w / 2.0, cy), glyph_h, b, prompts, icon_fill, icon_text, family.clone());
             x += drawn.max(w);
@@ -355,14 +384,71 @@ mod tests {
         assert_eq!(button_named("up/down"), None);
     }
 
+    /// A painter with egui's fonts loaded, for measuring.
+    fn with_painter(f: impl FnOnce(&Painter)) {
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput::default());
+        f(&Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING));
+        ctx.end_pass().textures_delta.clear();
+    }
+
     #[test]
     fn a_pair_takes_both_glyphs() {
         let ps = Prompts::new(ButtonStyle::PlayStation, false);
         assert_eq!(ps.face(Button::LT).mark, Mark::Text("L2"));
         assert_eq!(ButtonStyle::Nintendo.face(Button::RT).mark, Mark::Text("ZR"));
-        let one = glyphs_w(ps, &Hint::new(Button::LB, "Filter"), 10.0);
-        let two = glyphs_w(ps, &Hint::pair(Button::LB, Button::RB, "Filter"), 10.0);
-        assert_eq!((one, two), (15.0, 15.0 + pair_gap(10.0) + 15.0));
+        with_painter(|p| {
+            let fam = FontFamily::Proportional;
+            let one = glyphs_w(p, ps, &Hint::new(Button::LB, "Filter"), 10.0, &fam);
+            let two = glyphs_w(p, ps, &Hint::pair(Button::LB, Button::RB, "Filter"), 10.0, &fam);
+            assert_eq!((one, two), (15.0, 15.0 + pair_gap(10.0) + 15.0));
+        });
+    }
+
+    #[test]
+    fn a_slot_holds_its_pill_and_pad_slots_keep_their_size() {
+        use ButtonStyle::*;
+        with_painter(|p| {
+            let fam = FontFamily::Proportional;
+            let h = 20.0;
+            let slot = |s: ButtonStyle, b| glyph_width(p, Prompts::new(s, false), b, h, &fam);
+            let drawn = |s: ButtonStyle, b| {
+                button_glyph(p, Pos2::ZERO, h, b, Prompts::new(s, false), Color32::GRAY, Color32::WHITE, fam.clone())
+            };
+            let all = [
+                Button::A,
+                Button::B,
+                Button::X,
+                Button::Y,
+                Button::Start,
+                Button::Select,
+                Button::LB,
+                Button::RB,
+                Button::LT,
+                Button::RT,
+            ];
+            for s in [Xbox, PlayStation, Nintendo, Keyboard] {
+                for b in all {
+                    assert!(slot(s, b) >= drawn(s, b), "{s:?} {b:?}: the glyph fits its slot");
+                }
+            }
+            // The pads' slots are what they always were: a disc or 1.5 × the height.
+            for s in [Xbox, PlayStation, Nintendo] {
+                for b in all {
+                    let want = if s.face(b).round { h } else { h * 1.5 };
+                    assert_eq!(slot(s, b), want, "{s:?} {b:?}");
+                }
+            }
+            // A key takes what it is drawn as: "Enter" more than a shoulder button's slot, "F" less.
+            for b in all {
+                assert_eq!(slot(Keyboard, b), drawn(Keyboard, b), "{b:?}");
+            }
+            assert!(slot(Keyboard, Button::A) > h * 1.5 && slot(Keyboard, Button::X) < h * 1.5);
+            let kb = Prompts::new(Keyboard, false);
+            let hint = [Hint::new(Button::A, "Select")];
+            let pad = Prompts::new(Xbox, false);
+            assert!(hints_width(p, &hint, kb, fam.clone(), 10.0) > hints_width(p, &hint, pad, fam.clone(), 10.0));
+        });
     }
 
     #[test]

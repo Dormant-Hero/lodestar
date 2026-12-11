@@ -8,7 +8,7 @@
 use super::look::Look;
 use crate::input::Nav;
 use crate::model::GameId;
-use crate::theme::render::draw::{cr, fade, layout_line};
+use crate::theme::render::draw::{Button, Hint, cr, fade, layout_line};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Color32, Rect, pos2, vec2};
 
@@ -392,10 +392,13 @@ impl Osk {
     }
 }
 
-/// The gamepad legend under the keys.
-fn paint_legend(p: &egui::Painter, look: &Look, rect: Rect) {
-    use crate::theme::render::draw::{Button, Hint, paint_hints};
-    let legend = [
+/// The legend under the keys: the pad's buttons for the key grid, or, while the hints show
+/// keys, the two keys that don't type into the field (Enter finishes, Esc closes).
+fn legend(prompts: crate::input::Prompts) -> Vec<Hint> {
+    if prompts.style.is_keyboard() {
+        return vec![Hint::new(Button::A, "Done"), Hint::new(Button::B, "Close")];
+    }
+    vec![
         Hint::new(Button::A, "Type"),
         Hint::new(Button::B, "Close"),
         Hint::new(Button::X, "Delete"),
@@ -403,11 +406,15 @@ fn paint_legend(p: &egui::Painter, look: &Look, rect: Rect) {
         Hint::new(Button::LB, "Shift"),
         Hint::new(Button::RB, "Symbols"),
         Hint::new(Button::Start, "Done"),
-    ];
+    ]
+}
+
+fn paint_legend(p: &egui::Painter, look: &Look, rect: Rect) {
+    use crate::theme::render::draw::paint_hints;
     paint_hints(
         p,
         rect,
-        &legend,
+        &legend(look.prompts),
         look.prompts,
         look.medium.clone(),
         look.h(0.0165),
@@ -454,6 +461,20 @@ mod tests {
         assert_eq!(k.nav(Nav::Accept, true, false), OskResult::Done);
         assert_eq!(k.nav(Nav::Back, false, false), OskResult::Cancel);
         assert_eq!(k.nav(Nav::Menu, false, false), OskResult::Done);
+    }
+
+    #[test]
+    fn with_keys_shown_the_legend_names_only_enter_and_esc() {
+        use crate::input::{ButtonStyle, Prompts};
+        let kb = Prompts::new(ButtonStyle::Keyboard, false);
+        let named: Vec<(&str, String)> = legend(kb).into_iter().map(|h| (kb.name(h.button), h.label)).collect();
+        // Every other key types into the field, so the legend leaves them out.
+        assert_eq!(named, [("Enter", "Done".to_string()), ("Esc", "Close".to_string())]);
+        let mut k = Osk::new(Purpose::Search, "Search", String::new(), 0.0);
+        assert_eq!(k.nav(Nav::Accept, true, false), OskResult::Done);
+        assert_eq!(k.nav(Nav::Back, false, true), OskResult::Cancel);
+        // The pad's buttons keep the whole grid legend.
+        assert_eq!(legend(Prompts::new(ButtonStyle::Xbox, false)).len(), 7);
     }
 
     #[test]

@@ -128,6 +128,8 @@ pub struct ControllerUi {
     overlay_hidden: bool,
     /// Button prompt style drawn last frame: the quick menu's "Automatic (…)" follows a change.
     prompt_style: Option<crate::input::ButtonStyle>,
+    /// Prompts drawn last frame (the pad's or the keys): text naming buttons follows a switch.
+    shown_prompts: Option<crate::input::Prompts>,
     /// `st.update.generation` the menus were last refreshed for (update.rs).
     update_gen: u64,
     /// The artwork viewer (details page → Artwork, or the game menu's "View artwork").
@@ -260,6 +262,7 @@ impl ControllerUi {
             debug_launch: std::env::var("LODESTAR_CONTROLLER_OPEN").ok().filter(|v| !v.is_empty()),
             overlay_hidden: false,
             prompt_style: None,
+            shown_prompts: None,
             update_gen: 0,
             viewer: None,
             achievements: None,
@@ -1121,11 +1124,23 @@ impl ControllerUi {
         self.poll_music_folder(st);
         self.sys.cursor.frame(ui.ctx(), st.config.controller.hide_cursor, has_input, now);
         // Another pad picked up (Automatic): the quick menu names the style it shows now.
-        let style = st.prompts().style;
+        let style = st.pad_prompts().style;
         if self.prompt_style.replace(style).is_some_and(|s| s != style) {
             self.refresh_quick(st);
         }
+        self.follow_prompts(st);
         self.refresh_update(st, now);
+    }
+
+    /// The hints switched between the pad's buttons and the keys: the theme menu's line naming
+    /// them follows, so it never names the other one.
+    fn follow_prompts(&mut self, st: &AppState) {
+        let prompts = st.prompts();
+        if self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts)
+            && let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes)
+        {
+            m.subtitle = Some(Self::theme_menu_subtitle(st));
+        }
     }
 
     /// The keyboard's launch-option preview (recomputed only when the text changes).

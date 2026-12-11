@@ -757,9 +757,10 @@ impl Renderer {
             spacing: entry_spacing.as_ref().map_or(px * 1.5, |s| s.get() * sw),
         };
         let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let width = |k: usize, px: f32| {
-            hints_width_with(&f.painter, &hints[..k], f.scene.prompts, fam.clone(), px, metrics(px))
-        };
+        // A theme's own prompt is a slot sized for a pad's button: keys go in as round keycaps.
+        let prompts = if *glyphs { f.scene.prompts.in_pad_slots() } else { f.scene.prompts };
+        let width =
+            |k: usize, px: f32| hints_width_with(&f.painter, &hints[..k], prompts, fam.clone(), px, metrics(px));
         // Room around the hints: the theme's padding, else 0.8 × the label size at each end.
         let pad = |px: f32| {
             common.padding.as_ref().map_or(vec2(px * 0.8, 0.0), |p| vec2(p.left.get() * sh, p.top.get() * sh))
@@ -796,7 +797,7 @@ impl Renderer {
             &f.painter,
             inner,
             hints,
-            f.scene.prompts,
+            prompts,
             fam,
             (px, metrics(px)),
             (text, style.shadow_color().map(|c| fade(c.to_egui(), common.opacity.get()))),

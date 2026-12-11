@@ -165,7 +165,7 @@ fn renders_all_builtin_views_headless() {
             .map(|b| Hint::new(b, format!("{b:?}")))
             .collect();
     use crate::input::{ButtonStyle, Prompts};
-    let styles = [ButtonStyle::Xbox, ButtonStyle::PlayStation, ButtonStyle::Nintendo];
+    let styles = [ButtonStyle::Xbox, ButtonStyle::PlayStation, ButtonStyle::Nintendo, ButtonStyle::Keyboard];
     for theme in &themes {
         let mut r = Renderer::new();
         for kind in [ViewKind::Collections, ViewKind::Games, ViewKind::Home] {
@@ -207,7 +207,7 @@ fn renders_all_builtin_views_headless() {
                     selected: sel,
                     list_id: 1,
                     hints: &hints,
-                    prompts: Prompts::new(styles[(frame + sel) % 3], sel % 2 == 1),
+                    prompts: Prompts::new(styles[(frame + sel) % styles.len()], sel % 2 == 1),
                     opacity: 1.0,
                     interactive: true,
                     extra,
@@ -869,4 +869,81 @@ fn a_patch_that_names_a_palette_entry_is_filled_with_the_view() {
     // on (which takes the element through a table and back).
     assert_eq!(paint(Some("big")), (Color::parse("#ff8a3d").unwrap(), Color::parse("#ffffff14")));
     assert_eq!(paint(None), (Color::parse("#ffffff14").unwrap(), None));
+}
+
+/// A theme's own button slot (an imported Playnite prompt: one glyph in a box sized for a pad's
+/// button) takes a key as a round keycap of the pad button's size, Enter as its arrow: nothing
+/// spills out of the slot onto the theme's label beside it.
+#[test]
+fn a_key_in_a_themes_button_slot_is_the_pads_size() {
+    use crate::input::{ButtonStyle, Prompts};
+    const SLOT: &str = r##"
+[theme]
+name = "Slot"
+[games]
+[[games.elements]]
+type = "helpbar"
+name = "slot"
+pos = [0.1, 0.9]
+size = [0.018, 0.04]
+buttons = ["a"]
+glyphs = true
+button_scale = 1.0
+padding = [0.0, 0.0]
+style = { font_size = 0.04, align = "center" }
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
+    let fonts = FontRegistry::new();
+    let games: Vec<Game> = (0..3).map(|i| fake_game(i, &format!("Game {i}"))).collect();
+    let indices: Vec<usize> = (0..games.len()).collect();
+    let theme = Theme::new("slot", ThemeFile::parse(SLOT).unwrap(), None);
+    let coll = CollectionItem {
+        collection: Collection { kind: CollectionKind::All, name: "All".into() },
+        name: "All".into(),
+        count: 3,
+        art: Default::default(),
+    };
+    let mut r = Renderer::new();
+    let p = r.prepare(&theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0));
+    let mut draw = |style: ButtonStyle| {
+        let scene = Scene {
+            kind: ViewKind::Games,
+            game: games.first(),
+            collection: Some(&coll),
+            items: Items::Games { games: &games, indices: &indices },
+            selected: 0,
+            list_id: 1,
+            hints: &[],
+            prompts: Prompts::new(style, false),
+            opacity: 1.0,
+            interactive: true,
+            extra: SceneExtra { games: &games, ..Default::default() },
+        };
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| {
+            r.draw(ui, screen, &theme, &p, &fonts, &mut images, &scene);
+        });
+        out.shapes
+    };
+    // The glyph's outer disc (a coloured face button also draws its dark body inside it).
+    let disc = |shapes: &[egui::epaint::ClippedShape]| {
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some((c.center, c.radius)),
+                _ => None,
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("a disc")
+    };
+    let pad = disc(&draw(ButtonStyle::Xbox));
+    let keys = draw(ButtonStyle::Keyboard);
+    assert_eq!(disc(&keys), pad, "the key's disc is the pad button's");
+    // The slot (29 px) is narrower than the 36 px glyph: the pad's button shrinks to it.
+    assert!(pad.1 * 2.0 <= 0.018 * 1600.0 + 0.01, "{pad:?}");
+    let enter = keys.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Enter"));
+    assert!(!enter, "the word doesn't fit the slot: its arrow is drawn");
 }
