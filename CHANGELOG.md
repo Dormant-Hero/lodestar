@@ -1,5 +1,24 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Themes
+- Theme conditions can group their parts in brackets, test whether a list holds an item (`contains`) or a value
+  is one of several (`in`), and texts can show one item of a list, such as a game's first genre. Built-in and
+  imported themes look as before.
+
+### Theme creator
+- The Check page points out a condition Lodestar can't read and a "!" that doesn't do what it seems to, with the
+  fix, and the condition's own setting is marked too; Show goes straight to it.
+- The line under a condition says whether it holds for the game in the preview and what each value in it is, and
+  the values list says "empty" where it showed a dash.
+- The values list offers a game's store key, players, ProtonDB rating and a few more, and the Check page no longer
+  calls them typos.
+- A value chosen with "＋ Value" in the settings panel now goes into its field (the list used to close with nothing
+  happening), and one undo takes it out again.
+- A settings group no longer folds away when you clear its last setting (it stays open for that element until you
+  select another), and Show opens a folded group to reach the setting.
+
 ## 0.18.10 — 10 December 2026
 
 ### Add-ons
