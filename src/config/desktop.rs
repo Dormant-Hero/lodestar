@@ -233,6 +233,9 @@ pub struct DesktopConfig {
     /// choice: `show_page_logo` says (see [`DesktopConfig::page_title`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_title: Option<TitleShown>,
+    /// What the Grid and List views' side panel shows over the game's background.
+    #[serde(default)]
+    pub panel_title: TitleShown,
     /// Settings, Add-ons, Edit game details, Emulated games… and the artwork editor open in their
     /// own windows (off: drawn inside the main window, as before).
     pub own_windows: bool,
@@ -387,6 +390,7 @@ impl Default for DesktopConfig {
             controller_badge: true,
             show_page_logo: true,
             page_title: None,
+            panel_title: TitleShown::LogoOrName,
             own_windows: true,
             windows: Default::default(),
             sidebar: SidebarChoice::default(),

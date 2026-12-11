@@ -130,6 +130,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     hint_text(ui, "To hide it for one game only, use Hide logo in Arrange mode on that game's page.", pal);
 
     ui.add_space(8.0);
+    heading(ui, "Details panel", pal);
+    if let Some(t) = title_choice(ui, "ls_panel_title", st.config.desktop.panel_title) {
+        st.config.desktop.panel_title = t;
+        ch = true;
+    }
+    hint_text(ui, "The panel beside the Grid and List views.", pal);
+
+    ui.add_space(8.0);
     heading(ui, "Grid", pal);
     let mut names = desk.show_names;
     if ui.checkbox(&mut names, "Show game names under covers").changed() {

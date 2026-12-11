@@ -137,7 +137,8 @@ impl DesktopUi {
                 pos2(hero_rect.center().x, hero_rect.bottom() - hero_h * 0.26),
                 vec2(w * 0.78, hero_h * 0.38),
             );
-            if !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) {
+            let shown = st.config.desktop.panel_title;
+            if shown.logo() && !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) && shown.name() {
                 let font = FontId::new(
                     super::style::scaled_title(&st.desktop_theme.file.desktop, 24.0),
                     self.fonts.title.clone(),
@@ -1656,6 +1657,24 @@ mod tests {
             assert!(!page.titles().is_empty(), "{width}");
             page.st.config.desktop.set_page_title(crate::config::TitleShown::Neither);
             assert!(page.titles().is_empty(), "{width}");
+        }
+    }
+
+    /// Settings → Appearance → Details panel: the Grid and List views' panel shows the name of
+    /// a game without a logo unless Logo only or Neither is chosen; the game page keeps its own.
+    #[test]
+    fn panel_title_setting() {
+        use crate::config::{DesktopView, TitleShown};
+        for view in [DesktopView::Grid, DesktopView::List] {
+            let mut page = Page::new(1400.0);
+            page.st.config.desktop.view = view;
+            assert!(!page.titles().is_empty(), "{view:?}");
+            for t in [TitleShown::LogoOnly, TitleShown::Neither] {
+                page.st.config.desktop.panel_title = t;
+                assert!(page.titles().is_empty(), "{view:?} {t:?}");
+            }
+            page.st.config.desktop.view = DesktopView::Details;
+            assert!(!page.titles().is_empty(), "{view:?}");
         }
     }
 

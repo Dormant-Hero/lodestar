@@ -1338,6 +1338,25 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         }
     }
 
+    /// The side panel shows the logo or name unless chosen otherwise, in files from before too.
+    #[test]
+    fn panel_title_choice() {
+        assert_eq!(Config::default().desktop.panel_title, TitleShown::LogoOrName);
+        let old: Config = toml::from_str("[desktop]\nshow_page_logo = false\n").unwrap();
+        assert_eq!(old.desktop.panel_title, TitleShown::LogoOrName);
+        for t in TitleShown::ALL {
+            let mut c = Config::default();
+            c.desktop.panel_title = t;
+            let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+            assert_eq!(back.desktop.panel_title, t);
+            assert!(back.desktop.show_page_logo, "the page's switch stays as it was");
+        }
+        let (bad, problems) = Config::parse_lenient("[desktop]\npanel_title = \"maybe\"\nview = \"list\"\n");
+        assert_eq!(bad.desktop.panel_title, TitleShown::LogoOrName);
+        assert_eq!(bad.desktop.view, DesktopView::List);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
     #[test]
     fn desktop_navigation_defaults_on() {
         let old: Config = toml::from_str("[controller]\nswap_ab = true\n").unwrap();
