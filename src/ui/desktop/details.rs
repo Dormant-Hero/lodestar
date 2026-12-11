@@ -1,6 +1,6 @@
 //! Game details: the right-hand panel of the Grid/List views and the large pane of the Details view.
 
-use super::{Action, DesktopUi, FEATURES, Facet, FilterValue, Pal, SrcKey, StoreCaps, more_menu};
+use super::{Action, DesktopUi, FEATURES, Facet, FilterValue, Pal, SrcKey, StoreCaps, more_menu, rich};
 use crate::app::AppState;
 use crate::art::ArtSlot;
 use crate::images::{ImageCache, ImgSize};
@@ -186,7 +186,9 @@ impl DesktopUi {
                 link_chips(ui, g, &pal, &mut acts);
                 let lgen = st.library.generation;
                 let desc = self.description(lgen, g).to_owned();
-                if !desc.is_empty() {
+                let rich = self.rich_doc(st, id);
+                if !desc.is_empty() || rich.is_some() {
+                    let g = &st.library.games[gi];
                     ui.add_space(12.0);
                     ui.separator();
                     ui.add_space(6.0);
@@ -198,9 +200,28 @@ impl DesktopUi {
                             .color(pal.text),
                     );
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(desc).size(13.5).color(mix(pal.text, pal.dim, 0.25)).line_height(Some(19.0)),
-                    );
+                    match &rich {
+                        Some(doc) => {
+                            let look = rich::Look {
+                                text_pt: 13.5,
+                                line_h: 19.0,
+                                heading_pt: 14.5,
+                                text: mix(pal.text, pal.dim, 0.25),
+                                dim: pal.dim,
+                                link: pal.accent,
+                                bold: self.fonts.bold.clone(),
+                            };
+                            acts.extend(rich::show(ui, doc, &mut st.images, &look).map(Action::OpenUrl));
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new(desc)
+                                    .size(13.5)
+                                    .color(mix(pal.text, pal.dim, 0.25))
+                                    .line_height(Some(19.0)),
+                            );
+                        }
+                    }
                     if let Some(url) = wiki_credit(ui, g, &pal) {
                         acts.push(Action::OpenUrl(url));
                     }
@@ -479,6 +500,7 @@ impl DesktopUi {
         let pal = self.pal;
         let (card, card_border, card_radius) = (self.fills.card, self.fills.card_border, self.fills.card_radius);
         let ach = crate::ui::achievements::for_game(st, st.library.games[gi].id);
+        let rich = self.rich_doc(st, st.library.games[gi].id);
         let g = &st.library.games[gi];
         let lgen = st.library.generation;
         let desc = self.description(lgen, g).to_owned();
@@ -501,10 +523,24 @@ impl DesktopUi {
             let mut images = images.borrow_mut();
             *ach_open.borrow_mut() = achievements::section(ui, &mut images, g.id, ach.as_ref(), &pal, &ach_look, 26.0);
         };
+        let rich_look = rich::Look {
+            text_pt: d_pt,
+            line_h: d_lh,
+            heading_pt: h_pt,
+            text: mix(pal.text, pal.dim, 0.2),
+            dim: pal.dim,
+            link: pal.accent,
+            bold: bold.clone(),
+        };
         let description = |ui: &mut Ui| {
             ui.label(RichText::new("Description").family(bold).size(h_pt).strong().color(pal.text));
             ui.add_space(6.0);
-            if desc.is_empty() {
+            if let Some(doc) = &rich {
+                let mut images = images.borrow_mut();
+                if let Some(url) = rich::show(ui, doc, &mut images, &rich_look) {
+                    *wiki_open.borrow_mut() = Some(url);
+                }
+            } else if desc.is_empty() {
                 ui.label(
                     RichText::new(
                         "No description yet. Edit game details (the pencil) → \
@@ -711,6 +747,22 @@ impl DesktopUi {
             self.toggle_arrange(g);
         }
         self.actions.extend(acts);
+    }
+
+    /// The rich description shown for a game instead of its plain one (`AppState::rich_description`),
+    /// parsed once and kept while the game, the library and the arrived descriptions stay the
+    /// same. Nothing is read while rich descriptions are off.
+    pub(super) fn rich_doc(&mut self, st: &mut AppState, id: crate::model::GameId) -> Option<std::rc::Rc<rich::Doc>> {
+        if !st.config.metadata.rich_descriptions {
+            return None;
+        }
+        let (lgen, rgen) = (st.library.generation, st.rich.generation);
+        let fresh = matches!(&self.rich_cache, Some((i, l, r, _)) if *i == id && *l == lgen && *r == rgen);
+        if !fresh {
+            let doc = st.rich_description(id).map(|md| std::rc::Rc::new(rich::Doc::new(&md, &st.paths.art_dir())));
+            self.rich_cache = Some((id, lgen, rgen, doc));
+        }
+        self.rich_cache.as_ref().and_then(|c| c.3.clone())
     }
 
     /// Plain-text description for `g` (HTML stripped), cached for the selected game.

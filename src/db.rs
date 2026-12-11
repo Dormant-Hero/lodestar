@@ -144,6 +144,13 @@ impl Db {
         if !has_label {
             conn.execute_batch("ALTER TABLE games ADD COLUMN source_label TEXT;")?;
         }
+        // Rich descriptions (`metadata::rich`), apart from the fetched metadata so themes,
+        // controller mode and an older Lodestar keep reading the short plain description.
+        let has_rich: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'rich_desc'")?.exists([])?;
+        if !has_rich {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN rich_desc TEXT;")?;
+        }
         // 0.10: games that vanished from a library that scanned fine (`Missing`).
         let has_missing: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'missing_since'")?.exists([])?;
@@ -703,8 +710,10 @@ impl Db {
     /// and wins over the scanner's values; art only fills empty slots.
     pub fn replace_fetched(&self, id: GameId, art: &Art, meta: &Metadata) -> Result<()> {
         let Some((a, m)) = self.replaced_fetched(id, art, meta)? else { return Ok(()) };
+        // The user replaced what was fetched: the rich description is fetched again too.
         self.conn.execute(
-            "UPDATE games SET fetched_art_json = ?2, fetched_meta_json = ?3, fetched_at = ?4 WHERE id = ?1",
+            "UPDATE games SET fetched_art_json = ?2, fetched_meta_json = ?3, fetched_at = ?4, rich_desc = NULL \
+             WHERE id = ?1",
             params![id, a, m, now_unix()],
         )?;
         Ok(())
@@ -775,6 +784,18 @@ impl Db {
             "UPDATE games SET fetched_art_json = ?2, fetched_at = NULL WHERE id = ?1",
             params![id, serde_json::to_string(art)?],
         )?;
+        Ok(())
+    }
+
+    /// A game's rich description (`metadata::rich`): None when it was never fetched, "" when its
+    /// store has none.
+    pub fn rich_description(&self, id: GameId) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT rich_desc FROM games WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Store a game's rich description ("" = its store has none).
+    pub fn set_rich_description(&self, id: GameId, md: &str) -> Result<()> {
+        self.conn.execute("UPDATE games SET rich_desc = ?2 WHERE id = ?1", params![id, md])?;
         Ok(())
     }
 

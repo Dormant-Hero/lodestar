@@ -1766,3 +1766,80 @@ fn own_addon_is_asked_first_by_id() {
     // Nothing applies: no answer at all.
     assert!(ask_all(&mut w, &steamless, &cfg, None, false).is_none());
 }
+
+/// Rich descriptions are fetched only with their switch on, only for a game a store knows by
+/// id, and the answer carries the store page's full description and nothing else (the game's
+/// metadata and art stay as they are).
+#[test]
+fn rich_descriptions_are_fetched_only_when_switched_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 7, source: Source::Steam, source_id: "1245620".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::rich(&g).unwrap();
+    assert!(!eligible(&job, &cfg(true, None)), "off by default");
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    assert!(eligible(&job, &on));
+    assert!(!eligible(&job, &MetadataConfig { rich_descriptions: true, ..cfg(false, None) }), "Steam store off");
+    let row_off = MetadataConfig { meta_sources_off: vec!["Steam".into()], ..on.clone() };
+    assert!(!eligible(&job, &row_off), "Steam's metadata switched off");
+    assert!(Job::rich(&Game { id: 8, source: Source::Gog, ..Game::blank("Other") }).is_none());
+
+    let mut w =
+        worker(FakeHttp::default().ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")), tmp.path());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.rich.as_deref(), Some("# Long text\n\nignored when short_description exists"));
+    assert_eq!((r.meta, r.art), (Metadata::default(), Art::default()));
+    // No page for it: "" (stored, so it isn't asked again). Trouble: tried again later.
+    w.http = FakeHttp::default().status(&appdetails_route(1245620), 404);
+    assert_eq!(w.process(&job, &on).unwrap().rich.as_deref(), Some(""));
+    w.http = FakeHttp::default().status(&appdetails_route(1245620), 429);
+    assert!(w.process(&job, &on).is_err());
+    w.http = FakeHttp::default().ok(&appdetails_route(1245620), b"null");
+    assert!(w.process(&job, &on).is_err());
+}
+
+#[test]
+fn appdetails_full_description() {
+    let html = appdetails_html(fixture!("appdetails_1245620.json"), 1245620).unwrap();
+    assert_eq!(html, "<h1>Long text</h1><p>ignored when short_description exists</p>");
+    // No detailed description: the "about" text.
+    let about = appdetails_html(fixture!("appdetails_about_only.json"), 440).unwrap();
+    assert!(about.starts_with("<p><img src="), "{about}");
+    assert_eq!(appdetails_html(fixture!("appdetails_fail.json"), 999999).as_deref(), Some(""));
+    assert_eq!(appdetails_html(b"null", 1), None);
+    // The converted text keeps nothing from an address that isn't Steam's.
+    assert!(!rich::from_html(MetaSource::Steam, &about).contains("example.invalid"));
+}
+
+/// The game page's rich description: only with the switch on, never over the user's own
+/// description or Wikipedia's, and one that arrives is stored and announced.
+#[test]
+fn rich_descriptions_show_only_when_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let scanned = [ScannedGame::new(Source::Steam, "1245620", "ELDEN RING")];
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&scanned, &[Source::Steam]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    let fetched_at = st.db.fetched_at(id).unwrap();
+    // (The Steam store is off in test states: nothing is asked online.)
+    assert_eq!(st.rich_description(id), None);
+    st.rich_answered(id, Some("## Rise\n\nText"));
+    assert_eq!(st.rich.generation, 1);
+    assert_eq!(st.rich_description(id), None, "switched off");
+    st.config.metadata.rich_descriptions = true;
+    assert_eq!(st.rich_description(id).as_deref(), Some("## Rise\n\nText"));
+    assert_eq!(st.db.fetched_at(id).unwrap(), fetched_at, "the metadata's fetch time stays");
+    st.rich_answered(id, Some(""));
+    assert_eq!(st.rich_description(id), None, "the store has none");
+    st.rich_answered(id, Some("Text"));
+    st.library.update(id, |g| g.meta.wikipedia = Some("https://en.wikipedia.org/wiki/Elden_Ring".into()));
+    assert_eq!(st.rich_description(id), None, "Wikipedia's text is shown");
+    st.library.update(id, |g| {
+        g.meta.wikipedia = None;
+        g.edits.description = Some("Mine".into());
+    });
+    assert_eq!(st.rich_description(id), None, "the user's own text wins");
+    // Download metadata… replaces what was fetched: the rich text is fetched again too.
+    st.db.replace_fetched(id, &Art::default(), &Metadata::default()).unwrap();
+    assert_eq!(st.db.rich_description(id).unwrap(), None);
+}

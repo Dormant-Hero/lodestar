@@ -373,3 +373,28 @@ fn source_label_column_is_added_to_older_libraries() {
     db.conn.execute("UPDATE games SET source_label = '' WHERE source_id = 'shop:2'", []).unwrap();
     assert!(db.load_all().unwrap().iter().find(|g| g.source_id == "shop:2").unwrap().source_label.is_none());
 }
+
+/// A library from before rich descriptions has no `rich_desc` column: it is added on open, and
+/// the games read as never fetched.
+#[test]
+fn rich_desc_column_is_added_to_older_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    {
+        let mut db = Db::open(&path).unwrap();
+        db.merge_scan(&[sg(Source::Steam, "1", "Steam Game")], &[Source::Steam]).unwrap();
+        db.conn.execute_batch("ALTER TABLE games DROP COLUMN rich_desc;").unwrap();
+    }
+    let db = Db::open(&path).unwrap();
+    let id = db.load_all().unwrap()[0].id;
+    let modified = || -> Option<i64> {
+        db.conn.query_row("SELECT modified FROM games WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    };
+    let before = modified();
+    assert_eq!(db.rich_description(id).unwrap(), None);
+    db.set_rich_description(id, "# Text").unwrap();
+    assert_eq!(db.rich_description(id).unwrap().as_deref(), Some("# Text"));
+    assert_eq!(db.rich_description(id + 1000).unwrap(), None, "no such game");
+    // Not the user's data: storing one doesn't count as a change to the game.
+    assert_eq!(modified(), before);
+}

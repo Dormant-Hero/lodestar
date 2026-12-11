@@ -45,12 +45,16 @@
 //!   article's URL travels with the text (`Metadata::wikipedia`) so the game page can credit it.
 //!   Games looked up before get one quiet Wikipedia-only background lookup each
 //!   (`MetadataFetcher::request_wikipedia_backfill`).
+//! - Rich descriptions (`rich_descriptions` on): the store's full description of a game whose
+//!   page is opened is fetched once in the background (`MetadataFetcher::request_rich`) and
+//!   kept apart from the short one (`rich`).
 
 pub mod backfill;
 pub(crate) mod fixture;
 mod lookup_app;
 pub mod parse;
 pub mod protondb;
+pub mod rich;
 mod sources;
 pub mod wikipedia;
 mod worker;
@@ -88,6 +92,9 @@ pub struct FetchResult {
     pub candidates: Vec<Candidate>,
     /// A lookup the user asked for that failed (network trouble …), in plain words.
     pub error: Option<String>,
+    /// The answer of a rich-description fetch (`OnlySource::Rich`): the description in
+    /// `rich`'s subset, "" when the store has none.
+    pub rich: Option<String>,
 }
 
 impl FetchResult {
@@ -101,6 +108,7 @@ impl FetchResult {
             lookup: job.lookup.as_ref().map(|l| l.token),
             candidates: vec![],
             error: None,
+            rich: None,
         }
     }
 
@@ -232,6 +240,9 @@ pub enum OnlySource {
     /// Exact-title matching switched on, or Steam picked for the game in Edit Game Details
     /// (`request_title_backfill`).
     SteamTitle,
+    /// The store's full description for the game page, rich descriptions on (`request_rich`).
+    /// Only that: the game's metadata and when it was fetched stay as they are.
+    Rich,
 }
 
 #[derive(Clone, Debug)]
@@ -391,6 +402,16 @@ impl Job {
         j.want = Wanted { meta: true, ..Wanted::default() };
         j.only = Some(OnlySource::SteamTitle);
         j.known = Some(Box::new(g.meta.clone()));
+        Some(j)
+    }
+
+    /// A rich-description fetch for the game's page (None when no store knows the game by id:
+    /// only Steam's descriptions are fetched so far).
+    pub fn rich(g: &Game) -> Option<Job> {
+        let mut j = Job::from_game(g);
+        j.steam_appid?;
+        j.want = Wanted::default();
+        j.only = Some(OnlySource::Rich);
         Some(j)
     }
 
@@ -619,6 +640,24 @@ impl MetadataFetcher {
         }
     }
 
+    /// Queue a background fetch of the game's full store description (no-op when rich
+    /// descriptions are off or no store knows the game by id). It replaces a rich fetch still
+    /// waiting for another game and goes ahead of the other background jobs: the page on screen
+    /// is the one that matters, so paging through games asks for one or two, not each one passed.
+    pub fn request_rich(&self, game: &Game) {
+        if crate::art::net::local_only() && !fixture::active() {
+            return; // screenshot runs never go online
+        }
+        let cfg = self.shared.cfg.lock().clone();
+        let Some(job) = Job::rich(game).filter(|j| rich_wanted(j, &cfg)) else {
+            return;
+        };
+        let mut q = self.shared.q.lock();
+        q.background.retain(|j| j.only != Some(OnlySource::Rich));
+        q.background.push_front(job);
+        self.shared.cv.notify_one();
+    }
+
     /// Queue a silent background ProtonDB refresh for a Steam game whose tier wasn't asked for
     /// in ~2 weeks (no-op otherwise, when disabled, or when the game is already queued).
     pub fn request_protondb(&self, game: &Game) {
@@ -707,6 +746,50 @@ impl crate::app::AppState {
     pub(crate) fn title_backfill_done(&mut self, id: GameId) {
         self.title_backfill.mark_done(&self.db, id);
     }
+
+    /// The rich description the game page shows for a game instead of its plain one: None
+    /// while rich descriptions are off, when the user wrote their own description or
+    /// Wikipedia's is shown (those win over the store's), or when the store has none. One never
+    /// fetched is asked for (once a session; a failed fetch is tried again next session) and
+    /// arrives later: `RichDescriptions::generation` changes.
+    pub(crate) fn rich_description(&mut self, id: GameId) -> Option<String> {
+        let g = self.library.get(id)?;
+        let own = g.edits.description.as_deref().is_some_and(|d| !d.trim().is_empty());
+        if !self.config.metadata.rich_descriptions || own || g.meta.wikipedia.is_some() {
+            return None;
+        }
+        match self.db.rich_description(id) {
+            Ok(Some(md)) => (!md.is_empty()).then_some(md),
+            Ok(None) => {
+                if self.rich.asked.insert(id) {
+                    self.metadata.request_rich(g);
+                }
+                None
+            }
+            Err(e) => {
+                log::warn!("rich description of {id}: {e}");
+                None
+            }
+        }
+    }
+
+    /// A rich-description fetch answered: stored ("" = the store has none, so it isn't asked
+    /// again), and the game page told.
+    pub(crate) fn rich_answered(&mut self, id: GameId, md: Option<&str>) {
+        if let Some(md) = md
+            && self.db.set_rich_description(id, md).is_ok()
+        {
+            self.rich.generation += 1;
+        }
+    }
+}
+
+/// Rich descriptions on the app's side: the games asked for this session, and a counter the
+/// game page compares with its own to know when one arrived.
+#[derive(Default)]
+pub struct RichDescriptions {
+    asked: HashSet<GameId>,
+    pub generation: u64,
 }
 
 /// The DB `kv` key of the title backfill's list (`backfill`).
@@ -730,6 +813,7 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
         Some(OnlySource::Igdb) => return igdb_wanted(job, cfg),
         Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
         Some(OnlySource::SteamTitle) => return title_wanted(job, cfg),
+        Some(OnlySource::Rich) => return rich_wanted(job, cfg),
         None => {}
     }
     let w = job.want;
@@ -756,6 +840,12 @@ fn title_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
 fn title_search(job: &Job, cfg: &MetadataConfig) -> bool {
     !job.name.trim().is_empty()
         && (job.source_pref.is_some() || (job.pc_game && (cfg.match_by_title || job.lookup.is_some())))
+}
+
+/// The game's full store description may be fetched: rich descriptions are on and a store that
+/// knows the game by id may supply its metadata.
+fn rich_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
+    cfg.rich_descriptions && job.steam_appid.is_some() && job.store_allowed(cfg, MetaSource::Steam)
 }
 
 /// Wikipedia is on and could supply this game's description.
@@ -896,8 +986,9 @@ fn run_worker(sh: &Shared, tx: &Sender<FetchResult>, ctx: &egui::Context, w: &mu
         }
         let idle = {
             let mut q = sh.q.lock();
-            if job.lookup.is_none() {
-                // (A lookup the user asked for never holds the game's place in the queue.)
+            if job.lookup.is_none() && job.only != Some(OnlySource::Rich) {
+                // (A lookup the user asked for and a rich-description fetch never hold the
+                // game's place in the queue.)
                 q.ids.remove(&job.id);
             }
             q.jobs.is_empty() && q.background.is_empty()

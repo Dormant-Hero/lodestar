@@ -195,6 +195,7 @@ impl<H: Http> Worker<H> {
                     res.meta.wikipedia = Some(url);
                 }
             }
+            Some(OnlySource::Rich) => res.rich = self.rich_description(job)?,
             Some(OnlySource::SteamTitle) => {
                 // (The tags only when the game has none: they would be dropped below.)
                 if let Some(appid) = self.steam_by_title(job, &mut want, &mut res)?
@@ -668,6 +669,24 @@ impl<H: Http> Worker<H> {
             s if is_definitive(s) => Ok(vec![]),
             s => Err(Transient(format!("Steam tags: HTTP {s}"))),
         }
+    }
+
+    /// The game's full store description in `rich`'s subset ("" when the store has none). Only
+    /// Steam supplies one so far: GOG and Epic join here, by the game's id in their store and
+    /// with their hosts in `rich::hosts`, once they supply metadata.
+    fn rich_description(&mut self, job: &Job) -> R<Option<String>> {
+        let Some(appid) = job.steam_appid else {
+            return Ok(None);
+        };
+        let url = format!("{STEAM_STORE}?appids={appid}&l=english");
+        let r = self.get(&url, Host::Store, None, MAX_JSON_BYTES)?;
+        let html = match r.status {
+            200 => parse::appdetails_html(&r.body, appid)
+                .ok_or_else(|| Transient("appdetails: unexpected response".into()))?,
+            s if is_definitive(s) => String::new(),
+            s => return Err(Transient(format!("appdetails: HTTP {s}"))),
+        };
+        Ok(Some(rich::from_html(MetaSource::Steam, &html)))
     }
 
     /// The app's metadata from the store's `appdetails` page (true when the store has the app;
