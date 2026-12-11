@@ -1623,6 +1623,27 @@ mod tests {
             logo
         }
 
+        /// The picture at `logo` is drawn, once it has decoded and the page has settled.
+        fn logo_shown(&mut self, logo: &std::path::Path) -> bool {
+            let start = std::time::Instant::now();
+            let tex = loop {
+                self.frame(vec![]);
+                if let Some(t) = self.st.images.get(logo, ImgSize::Medium) {
+                    break t;
+                }
+                assert!(start.elapsed().as_secs() < 20, "the logo never decoded");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            fn visit(s: &egui::Shape, id: egui::TextureId) -> bool {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().any(|s| visit(s, id)),
+                    s => s.texture_id() == id,
+                }
+            }
+            self.frame(vec![]);
+            self.frame(vec![]).shapes.iter().any(|c| visit(&c.shape, tex.id()))
+        }
+
         /// Frames until the text `label` shows (pictures decode in the background).
         fn wait_for(&mut self, label: &str) {
             let start = std::time::Instant::now();
@@ -1676,6 +1697,35 @@ mod tests {
             page.st.config.desktop.view = DesktopView::Details;
             assert!(!page.titles().is_empty(), "{view:?}");
         }
+    }
+
+    /// A game with a logo: Neither hides it on the page and in the Grid and List views' panel,
+    /// Logo only and the logo or name show it; the page's Arrange has no logo to hide under
+    /// Neither.
+    #[test]
+    fn neither_hides_a_games_logo() {
+        use crate::config::{DesktopView, TitleShown};
+        let mut page = Page::new(1400.0);
+        let logo = page.give_logo();
+        for view in [DesktopView::Details, DesktopView::Grid, DesktopView::List] {
+            page.st.config.desktop.view = view;
+            for t in TitleShown::ALL {
+                if view == DesktopView::Details {
+                    page.st.config.desktop.set_page_title(t);
+                } else {
+                    page.st.config.desktop.panel_title = t;
+                }
+                assert_eq!(page.logo_shown(&logo), t != TitleShown::Neither, "{view:?} {t:?}");
+            }
+        }
+        page.st.config.desktop.view = DesktopView::Details;
+        page.st.config.desktop.set_page_title(TitleShown::Neither);
+        page.arrange();
+        assert!(!page.logo_frame());
+        assert!(page.find("Reset background").is_some() && page.find("Hide logo").is_none());
+        page.st.config.desktop.set_page_title(TitleShown::LogoOnly);
+        page.wait_for("Hide logo");
+        assert!(page.logo_frame());
     }
 
     /// Logo only: a game without a logo shows no name, and Arrange has no name to hide; a game
