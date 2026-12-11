@@ -12,6 +12,11 @@
 - The "Quit Lodestar?" card keeps its buttons inside it, with its margin on both sides, in small windows and with
   large text.
 
+### Desktop
+- Settings → Appearance can show only games' logos, never their names, over the background on the game page, or
+  nothing there. The details panel beside the Grid and List views gets the same choice. Both keep showing the logo,
+  or the name when there's no logo, until you change them.
+
 ### Themes
 - Theme conditions can group their parts in brackets, test whether a list holds an item (`contains`) or a value
   is one of several (`in`), and texts can show one item of a list, such as a game's first genre. Built-in and
