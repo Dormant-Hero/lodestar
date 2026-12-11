@@ -1237,14 +1237,6 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
             "Icon",
             "filled_path = \"star.png{art.icon}\"",
         ),
-        (
-            SETS_ITS_OWN.to_string(),
-            Some("collection_art.snes"),
-            "collection_art.snes.card",
-            "art/probe.png",
-            "Banner",
-            "card = \"art/probe.png{art.banner}\"",
-        ),
     ];
     let undo = || vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)];
     for (theme, section, key, held, value, written) in fields {
@@ -1301,6 +1293,51 @@ fn a_value_clicked_for_a_field_that_is_gone_goes_into_no_field() {
     (0..2).for_each(|_| _ = frames.window(&mut d, vec![]));
     let back = d.doc.as_ref().and_then(|doc| doc.file.games.elements.get(1).cloned()).expect("the element");
     assert_eq!(back.common().visible_if.as_deref(), Some("{game.favorite}"));
+}
+
+/// The pictures only a file of the theme can be (the window's picture, a console's pictures)
+/// offer a file or none: no game or console pictures, no "＋ Value", no "Now:" line. An
+/// element's picture still offers the game's.
+#[test]
+fn a_picture_only_a_theme_file_can_be_offers_a_file_or_none() {
+    let theme = "[theme]\nname = \"Probe\"\n\n[[games.elements]]\ntype = \"image\"\npath = \"shelf.png\"\n\n\
+                 [desktop.background_picture]\npath = \"{art.cover}\"\n\n[collection_art.snes]\ncard = \"art/snes.png\"\n";
+    let fields = [
+        (Some("desktop.background_picture.path"), "Custom", false),
+        (Some("collection_art.snes.card"), "A file", false),
+        (None, "A file", true),
+    ];
+    for (key, now, game_pictures) in fields {
+        let mut d = creator(theme, Layer::Base);
+        let mut frames = Frames::new();
+        match key {
+            Some(key) => {
+                d.sel = None;
+                d.insp.section = sections::section_of(key).map(|(section, _)| section);
+                d.insp.reveal = Some(key.to_string());
+            }
+            None => d.insp.reveal = Some("path".into()),
+        }
+        let settled = (0..4).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+        let has = |texts: &[(String, egui::Pos2)], text: &str| texts.iter().any(|(t, _)| t == text);
+        assert_eq!(has(&settled, "＋ Value"), game_pictures, "{key:?}\n{settled:?}");
+        assert!(!settled.iter().any(|(t, _)| t.starts_with("Now:")), "{key:?}\n{settled:?}");
+        for events in click_at(painted(&settled, now, None)) {
+            frames.frame(&mut d, events);
+        }
+        let list = frames.frame(&mut d, vec![]);
+        // The element's list is longer than its popup: "None" is scrolled out of sight there.
+        let opened = if game_pictures { "Cover" } else { "None" };
+        assert!(has(&list, opened), "{key:?}: the list is open\n{list:?}");
+        for picture in ["Cover", "Logo", "Console card"] {
+            assert_eq!(has(&list, picture), game_pictures, "{key:?} {picture}\n{list:?}");
+        }
+        if !game_pictures {
+            // The list's "A file", besides the one the closed list shows for a file.
+            let files = list.iter().filter(|(t, _)| t == "A file").count();
+            assert_eq!(files, 1 + usize::from(now == "A file"), "{key:?}\n{list:?}");
+        }
+    }
 }
 
 /// The heading of "When it shows" and what is painted after it: how much of it is set while

@@ -288,7 +288,7 @@ pub fn control(ui: &mut Ui, p: &mut Panel, row: &Row, key: &str, shown: Option<&
             }
         }
         Widget::Picture => {
-            if let Some(s) = picture(ui, p, id, key, shown.and_then(Value::as_str).unwrap_or("")) {
+            if let Some(s) = picture(ui, p, id, key, shown.and_then(Value::as_str).unwrap_or(""), row.file_only) {
                 p.emit(ui, id, key, (!s.is_empty()).then_some(Value::String(s)));
             }
         }
@@ -590,11 +590,13 @@ fn picture_sources(view: ViewKind) -> Vec<(&'static str, &'static str)> {
 }
 
 /// A picture: one of the game's or the console's, a file of the theme (brought in with
-/// "File…"), or any value typed in. The new value when it changed.
-fn picture(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, now: &str) -> Option<String> {
-    let options = picture_sources(p.view);
+/// "File…"), or any value typed in. `file_only`: a file of the theme or none, nothing else
+/// offered. The new value when it changed.
+fn picture(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, now: &str, file_only: bool) -> Option<String> {
+    let options = if file_only { vec![] } else { picture_sources(p.view) };
     let mut s = now.to_string();
     let mut chosen = None;
+    let mut pick_file = false;
     ui.horizontal(|ui| {
         let cur = options.iter().find(|(k, _)| *k == s).map(|(_, l)| *l).unwrap_or(match s.trim() {
             "" => "None",
@@ -607,16 +609,27 @@ fn picture(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, now: &str) -> Option<S
                     chosen = Some(k.to_string());
                 }
             }
-            ui.separator();
+            if file_only {
+                if ui.selectable_label(cur == "A file", "A file").clicked() {
+                    pick_file = true;
+                }
+            } else {
+                ui.separator();
+            }
             if ui.selectable_label(s.is_empty(), "None").clicked() {
                 chosen = Some(String::new());
             }
         });
-        if ui.small_button("File…").on_hover_text("Pick a picture file (copied into the theme)").clicked() {
-            p.files.push((Asset::Picture, Slot::Key(key.to_string()), "Choose a picture"));
-        }
+        pick_file |= ui.small_button("File…").on_hover_text("Pick a picture file (copied into the theme)").clicked();
     });
-    let typed = text_with_values(ui, p, id, &mut s, Use::Picture);
+    if pick_file {
+        p.files.push((Asset::Picture, Slot::Key(key.to_string()), "Choose a picture"));
+    }
+    let typed = if file_only {
+        ui.add(egui::TextEdit::singleline(&mut s).desired_width(ui.available_width()).id(id)).changed()
+    } else {
+        text_with_values(ui, p, id, &mut s, Use::Picture)
+    };
     match chosen {
         Some(c) if c != now => Some(c),
         _ => typed.then_some(s),
@@ -628,7 +641,7 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
     let mut c: Chain = v.cloned().and_then(|v| v.try_into().ok()).unwrap_or_default();
     let (first, rest) = c.split();
     let (first, mut rest) = (first.to_string(), rest.join("\n"));
-    let picked = picture(ui, p, id, key, &first);
+    let picked = picture(ui, p, id, key, &first, false);
     ui.label(RichText::new("If it's missing, try (one per line)").size(11.5).color(p.pal.dim));
     let more = egui::TextEdit::multiline(&mut rest).desired_rows(1).desired_width(f32::INFINITY).id(id.with("rest"));
     let typed = ui.add(more).changed();

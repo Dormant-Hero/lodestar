@@ -48,6 +48,9 @@ pub struct Row {
     pub applies: Applies,
     /// The one row whose control keeps a fixed widget id (the bindings test hook finds it).
     pub fixed_id: Option<&'static str>,
+    /// A picture read only as a file of the theme folder, never through values: its control
+    /// offers no game or console pictures and no values.
+    pub file_only: bool,
 }
 
 impl Row {
@@ -69,6 +72,7 @@ impl Row {
             since: FORMAT_3_RELEASE,
             applies: Applies::Always,
             fixed_id: None,
+            file_only: false,
         }
     }
 
@@ -100,6 +104,12 @@ impl Row {
 
     pub const fn fixed_id(mut self, id: &'static str) -> Row {
         self.fixed_id = Some(id);
+        self
+    }
+
+    /// A picture that can only be a file of the theme.
+    pub const fn file_only(mut self) -> Row {
+        self.file_only = true;
         self
     }
 

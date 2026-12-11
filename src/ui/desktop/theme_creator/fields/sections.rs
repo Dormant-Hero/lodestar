@@ -194,7 +194,7 @@ static ROW_STYLE: &[Row] = &[
 ];
 
 static BACKGROUND_PICTURE: &[Row] = &[
-    row("path", "Picture", Group::Own, Widget::Picture, "A file of the theme, put in the theme folder."),
+    row("path", "Picture", Group::Own, Widget::Picture, "A file of the theme, put in the theme folder.").file_only(),
     row("fit", "Fit", Group::Own, Widget::Choice(FIT), "How it fills the window."),
     share("dim", "Darkened", "How much it is darkened: 0 not at all, 1 black."),
 ];
@@ -432,13 +432,17 @@ static COLOR_SCHEME: &[Row] = &[
 
 static COLLECTION_ART: &[Row] = &[
     row("card", "Card", Group::Own, Widget::Picture, "The console's card picture, a file of the theme.")
-        .ghost(Ghost::Absent("Lodestar's")),
+        .ghost(Ghost::Absent("Lodestar's"))
+        .file_only(),
     row("hero", "Background", Group::Own, Widget::Picture, "Its wide background, a file of the theme.")
-        .ghost(Ghost::Absent("Lodestar's")),
+        .ghost(Ghost::Absent("Lodestar's"))
+        .file_only(),
     row("mark", "Name badge", Group::Own, Widget::Picture, "Its name badge, a file of the theme.")
-        .ghost(Ghost::Absent("Lodestar's")),
+        .ghost(Ghost::Absent("Lodestar's"))
+        .file_only(),
     row("device", "Device", Group::Own, Widget::Picture, "A picture of the device, a file of the theme.")
-        .ghost(Ghost::Absent("Lodestar's")),
+        .ghost(Ghost::Absent("Lodestar's"))
+        .file_only(),
 ];
 
 /// A variant, screen shape or console look: changes to elements, by view and element id.
