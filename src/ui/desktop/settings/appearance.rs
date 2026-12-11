@@ -127,7 +127,11 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.config.desktop.set_page_title(t);
         ch = true;
     }
-    hint_text(ui, "To hide it for one game only, use Hide logo in Arrange mode on that game's page.", pal);
+    hint_text(
+        ui,
+        "To hide the logo or name for one game only, use Hide logo in Arrange mode on that game's page.",
+        pal,
+    );
 
     ui.add_space(8.0);
     heading(ui, "Details panel", pal);
