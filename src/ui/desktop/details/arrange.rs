@@ -63,7 +63,7 @@ impl Layout {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HeroTitle {
     /// Not Arrange's: the Grid / List panel lays its logo out itself, and game pages show none
-    /// while Settings turns it off.
+    /// while Settings turns it off (or a game without a logo, while Settings shows logos only).
     Fixed,
     /// The Details view's: the logo's rect when one is drawn (None: the name, or still loading).
     Placed(Option<Rect>),

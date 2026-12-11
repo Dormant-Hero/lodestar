@@ -300,11 +300,8 @@ impl DesktopUi {
             self.background_of(g),
             HeroLook::of(&st.desktop_theme.file.desktop),
         );
-        let title = if st.config.desktop.show_page_logo {
-            HeroTitle::Placed(self.paint_page_title(p, st, gi, l))
-        } else {
-            HeroTitle::Fixed
-        };
+        let shown = st.config.desktop.page_title();
+        let title = if shown.logo() { self.paint_page_title(p, st, gi, l, shown.name()) } else { HeroTitle::Fixed };
         if !narrow {
             let g = &st.library.games[gi];
             let cr = st.desktop_theme.file.desktop.cover_radius();
@@ -315,15 +312,22 @@ impl DesktopUi {
     }
 
     /// The logo above the hero's bottom edge, right of the cover, or where the user placed it
-    /// (Arrange mode: the placement being arranged right now); the name when there is no logo.
-    /// Nothing when the game's logo is hidden, except faintly while arranging. Returns the logo's
-    /// rect.
-    fn paint_page_title(&self, p: &egui::Painter, st: &mut AppState, gi: usize, l: &PageLayout) -> Option<Rect> {
+    /// (Arrange mode: the placement being arranged right now); the name when there is no logo
+    /// and `name` allows it (else nothing Arrange could hide: `HeroTitle::Fixed`). Nothing when
+    /// the game's logo is hidden, except faintly while arranging.
+    fn paint_page_title(
+        &self,
+        p: &egui::Painter,
+        st: &mut AppState,
+        gi: usize,
+        l: &PageLayout,
+        name: bool,
+    ) -> HeroTitle {
         let PageLayout { w, hero_h, hero_rect, narrow, margin, text_left, row_top, .. } = *l;
         let g = &st.library.games[gi];
         let (placement, hidden) = match &self.arrange {
             Some(a) if a.id == g.id => (a.live.logo, a.live.logo_hidden),
-            _ if g.edits.logo_hidden => return None,
+            _ if g.edits.logo_hidden => return HeroTitle::Placed(None),
             _ => (g.edits.logo_placement.map(LogoPlacement::clamped), false),
         };
         let mut p = p.clone();
@@ -345,6 +349,9 @@ impl DesktopUi {
             _ => None,
         };
         if drawn == LogoDraw::Missing {
+            if !name {
+                return HeroTitle::Fixed;
+            }
             let font = FontId::new(
                 super::style::scaled_title(&st.desktop_theme.file.desktop, if narrow { 28.0 } else { 34.0 }),
                 self.fonts.title.clone(),
@@ -355,7 +362,7 @@ impl DesktopUi {
             );
             title_text(&p, g.display_name(), font, r, &self.pal, Align::Min);
         }
-        logo_rect
+        HeroTitle::Placed(logo_rect)
     }
 
     /// Pencils and magnifiers: the cover's while over the cover, the background's elsewhere on
@@ -1636,8 +1643,8 @@ mod tests {
         }
     }
 
-    /// Settings → Appearance → "Show the logo or name over the background": off, the hero
-    /// shows no name (wide and narrow pages).
+    /// Settings → Appearance → Game page → Neither (or the old switch off): the hero shows no
+    /// name (wide and narrow pages).
     #[test]
     fn page_logo_setting_hides_the_name() {
         for width in [1400.0, 760.0] {
@@ -1645,7 +1652,33 @@ mod tests {
             assert!(!page.titles().is_empty(), "{width}");
             page.st.config.desktop.show_page_logo = false;
             assert!(page.titles().is_empty(), "{width}");
+            page.st.config.desktop.show_page_logo = true;
+            assert!(!page.titles().is_empty(), "{width}");
+            page.st.config.desktop.set_page_title(crate::config::TitleShown::Neither);
+            assert!(page.titles().is_empty(), "{width}");
         }
+    }
+
+    /// Logo only: a game without a logo shows no name, and Arrange has no name to hide; a game
+    /// with one shows it, and Arrange still offers Hide logo.
+    #[test]
+    fn page_logo_only_never_shows_the_name() {
+        for width in [1400.0, 760.0] {
+            let mut page = Page::new(width);
+            page.st.config.desktop.set_page_title(crate::config::TitleShown::LogoOnly);
+            assert!(page.titles().is_empty(), "{width}");
+            page.arrange();
+            assert!(page.find("Reset background").is_some(), "{width}");
+            assert!(page.find("Hide name").is_none() && page.find("Show name").is_none(), "{width}");
+            page.press("Done");
+        }
+        let mut page = Page::new(1400.0);
+        page.st.config.desktop.set_page_title(crate::config::TitleShown::LogoOnly);
+        page.give_logo();
+        page.arrange();
+        page.wait_for("Hide logo");
+        assert!(page.logo_frame());
+        assert!(page.titles().is_empty());
     }
 
     /// Arrange → Hide name: saved at once, faint while arranging, gone after Done; Show name
