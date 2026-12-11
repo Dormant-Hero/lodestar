@@ -34,10 +34,10 @@ pub(super) fn draw_prompt(ui: &egui::Ui, screen: Rect, look: &Look, ask: &Prompt
         .collect();
     let row_w = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
 
-    // Wider only where the buttons would run out of the card (keys' pills with a long answer or
-    // large text), then with the card's own margin, within the screen.
+    // Wider only where the buttons would come closer to the card's left edge than its margin
+    // (keys' pills with a long answer, or large text), within the screen.
     let w = (look.sw * 0.42).clamp(look.h(0.62), look.sw * 0.9);
-    let w = if row_w + pad > w { (row_w + 2.0 * pad).min(screen.width()) } else { w };
+    let w = if row_w + 2.0 * pad > w { (row_w + 2.0 * pad).min(screen.width()) } else { w };
     let inner_w = w - 2.0 * pad;
     let title = rd::layout_line(p, &ask.title, look.title(0.036), look.text, inner_w);
     let body = p.layout(ask.body.clone(), look.font(0.023), look.text, inner_w);
@@ -141,45 +141,64 @@ mod tests {
             assert!(gap >= btn_h * 0.2, "{key}: {gap} between the pill and its label");
         }
     }
-    /// The buttons stay on the card when keys, a long answer and the largest text meet in a
-    /// small window (the card grows to hold them).
+    /// The buttons keep the card's margin on both sides, with a pad or keys, at every window and
+    /// text size: where the row doesn't fit with the margin, the card grows to hold it.
     #[test]
-    fn the_buttons_stay_on_the_card() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = crate::app::AppState::for_test(dir.path());
-        st.config.controller.text_size = crate::config::TextSize::Larger;
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+    fn the_buttons_keep_the_cards_margin() {
+        use crate::config::TextSize;
         let ask = Prompt {
             kind: PromptKind::Close,
             title: "Quit Lodestar?".into(),
-            body: "A game is still running.".into(),
-            hint: String::new(),
+            body: "A game is still running. Keep Lodestar running in the system tray to record the session, \
+                   or quit now: the game keeps running and Lodestar picks it up again when it starts."
+                .into(),
+            hint: "Choose what closing does in Settings → General.".into(),
             primary: "Hide to the tray",
             alt: Some("Quit"),
             cancel: "Cancel",
         };
-        let mut look = Look::new(&st, screen);
-        look.prompts = Prompts::new(ButtonStyle::Keyboard, false);
-        let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let out = ctx.run_ui(input, |ui| {
-            draw_prompt(ui, screen, &look, &ask);
-        });
-        let rects: Vec<&egui::epaint::RectShape> = out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) => Some(r),
-                _ => None,
-            })
-            .collect();
-        let card = rects.iter().find(|r| r.fill == look.surface).expect("the card").rect;
-        let btn_h = look.h(0.058);
-        let buttons: Vec<Rect> =
-            rects.iter().filter(|r| (r.rect.height() - btn_h).abs() < 0.5).map(|r| r.rect).collect();
-        assert_eq!(buttons.len(), 3);
-        for b in buttons {
-            assert!(b.left() >= card.left() && b.right() <= card.right(), "{b:?} outside {card:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        let mut cases = 0;
+        for text_size in [TextSize::Small, TextSize::Normal, TextSize::Large, TextSize::Larger] {
+            st.config.controller.text_size = text_size;
+            for height in [600.0, 720.0, 800.0] {
+                for width in (640..=1920).step_by(16) {
+                    let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(width as f32, height));
+                    for style in [ButtonStyle::Keyboard, ButtonStyle::Xbox] {
+                        let mut look = Look::new(&st, screen);
+                        look.prompts = Prompts::new(style, false);
+                        let ctx = egui::Context::default();
+                        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                        let out = ctx.run_ui(input, |ui| {
+                            draw_prompt(ui, screen, &look, &ask);
+                        });
+                        let rects: Vec<&egui::epaint::RectShape> = out
+                            .shapes
+                            .iter()
+                            .filter_map(|s| match &s.shape {
+                                egui::Shape::Rect(r) => Some(r),
+                                _ => None,
+                            })
+                            .collect();
+                        let card = rects.iter().find(|r| r.fill == look.surface).expect("the card").rect;
+                        let (btn_h, pad) = (look.h(0.058), look.h(0.04));
+                        let buttons: Vec<Rect> =
+                            rects.iter().filter(|r| (r.rect.height() - btn_h).abs() < 0.5).map(|r| r.rect).collect();
+                        assert_eq!(buttons.len(), 3);
+                        // A card as wide as the screen can't keep its margin; its buttons stay on it.
+                        let margin = if card.width() < screen.width() - 0.5 { pad - 0.5 } else { 0.0 };
+                        for b in buttons {
+                            assert!(
+                                b.left() >= card.left() + margin && b.right() <= card.right() - margin,
+                                "{width}x{height} {text_size:?} {style:?}: {b:?} within {margin} of {card:?}'s edge"
+                            );
+                        }
+                        cases += 1;
+                    }
+                }
+            }
         }
+        assert_eq!(cases, 4 * 3 * 81 * 2);
     }
 }

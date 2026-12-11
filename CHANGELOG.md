@@ -9,6 +9,8 @@
   back to the controller's buttons at its first press. It is off by default.
 - In controller mode, Q and E page through the lists like the shoulder buttons, and Z and C jump by letter like the
   triggers.
+- The "Quit Lodestar?" card keeps its buttons inside it, with its margin on both sides, in small windows and with
+  large text.
 
 ### Themes
 - Theme conditions can group their parts in brackets, test whether a list holds an item (`contains`) or a value
