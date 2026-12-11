@@ -1202,12 +1202,11 @@ fn saved(d: &CreatorDlg) -> String {
 #[test]
 fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() {
     let element = |rest: &str| format!("[[games.elements]]\n{rest}\n");
-    // The theme, its own section when the field is in one, the field's key and what it holds,
-    // the value clicked and what the theme then holds.
+    // The theme, the field's key and what it holds, the value clicked and what the theme then
+    // holds.
     let fields = [
         (
             element("type = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite}\""),
-            None,
             "visible_if",
             "{game.favorite}",
             "Ever played",
@@ -1215,7 +1214,6 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
         ),
         (
             element("type = \"text\"\ntext = \"Made by \""),
-            None,
             "text",
             "Made by ",
             "Developer",
@@ -1223,7 +1221,6 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
         ),
         (
             element("type = \"image\"\npath = \"shelf.png\""),
-            None,
             "path",
             "shelf.png",
             "Banner",
@@ -1231,7 +1228,6 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
         ),
         (
             element("type = \"rating\"\nvalue = \"{game.rating}\"\nfilled_path = \"star.png\""),
-            None,
             "filled_path",
             "star.png",
             "Icon",
@@ -1239,13 +1235,9 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
         ),
     ];
     let undo = || vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)];
-    for (theme, section, key, held, value, written) in fields {
+    for (theme, key, held, value, written) in fields {
         let mut d = creator(&theme, Layer::Base);
         let mut frames = Frames::new();
-        if section.is_some() {
-            d.sel = None;
-            d.insp.section = section.map(str::to_string);
-        }
         d.insp.reveal = Some(key.to_string());
         let before = saved(&d);
         open_values(&mut d, &mut frames, held);
