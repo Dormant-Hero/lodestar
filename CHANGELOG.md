@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.11 — 11 December 2026
 
 ### Controller
 - **Button prompts can show keyboard keys.** With "Show keyboard keys when the keyboard or mouse is used" on

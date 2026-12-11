@@ -80,6 +80,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.11" date="2026-12-11" type="stable">
+      <description>
+        <p>Controller mode's button prompts can name keyboard keys while you use the keyboard or mouse (an option,
+          off by default), and Q / E and Z / C page and jump like the pad's shoulder buttons and triggers. Settings
+          can show just a game's logo, or nothing, over the background on the game page and in the details panel
+          beside the Grid and List views. Theme conditions can group their parts, test lists with contains and in,
+          and texts can show one item of a list; the theme creator's Check page points out conditions it can't read.</p>
+      </description>
+    </release>
     <release version="0.18.10" date="2026-12-10" type="stable">
       <description>
         <p>Add-ons that bring games appear as their own library with their own name and icon, describe their own
