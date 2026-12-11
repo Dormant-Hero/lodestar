@@ -1,5 +1,16 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- In the Grid and List views, Arrange in the details panel can hide a game's logo (or its name), like on the game
+  page. It is one choice per game: a logo hidden on the game page is hidden in the panel too.
+- Edit Game Details shows the age rating an add-on gives a game, instead of an empty field.
+- In the theme creator's panels, Ctrl+X takes the text out of a field, and text typed with an input method (such as
+  fcitx or ibus) goes in.
+- The theme creator no longer offers a game's pictures or "＋ Value" for the window picture and the console pictures,
+  which can only be picture files of the theme.
+
 ## 0.18.11 — 11 December 2026
 
 ### Controller

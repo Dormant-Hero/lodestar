@@ -5,7 +5,8 @@
 //! the header), double-click to reset. A small floating bar: Done · Hide logo · Reset logo ·
 //! Reset background; Esc = Done. A hidden logo shows faintly while arranging, with no frame or
 //! handle. Saved per game (`logo_placement`, `logo_hidden`, `background_placement`) when a drag
-//! ends / a scroll pauses; Done offers Undo for the whole session.
+//! ends / a scroll pauses; Done offers Undo for the whole session. The Grid / List panel's
+//! Arrange moves only the background and hides or shows the logo (the same per-game choice).
 
 use super::super::{DesktopUi, UndoWhat};
 use crate::app::AppState;
@@ -62,9 +63,12 @@ impl Layout {
 /// The logo or name on a header, as Arrange sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HeroTitle {
-    /// Not Arrange's: the Grid / List panel lays its logo out itself, and game pages show none
-    /// while Settings turns it off (or a game without a logo, while Settings shows logos only).
+    /// Not Arrange's: none shows while Settings turns it off (or a game without a logo, while
+    /// Settings shows logos only).
     Fixed,
+    /// The Grid / List panel's: laid out automatically, so Arrange can only hide or show it.
+    /// The logo's rect when one is drawn (None: the name, or still loading).
+    Auto(Option<Rect>),
     /// The Details view's: the logo's rect when one is drawn (None: the name, or still loading).
     Placed(Option<Rect>),
 }
@@ -160,8 +164,13 @@ impl DesktopUi {
         if !self.arranging(id) {
             return;
         }
+        // The logo Arrange can move, and the logo drawn at all (Hide logo or Hide name).
         let logo = match title {
             HeroTitle::Placed(r) => r,
+            HeroTitle::Fixed | HeroTitle::Auto(_) => None,
+        };
+        let drawn = match title {
+            HeroTitle::Placed(r) | HeroTitle::Auto(r) => r,
             HeroTitle::Fixed => None,
         };
         let pal = self.pal;
@@ -287,6 +296,10 @@ impl DesktopUi {
             (Some(_), Some(true)) => (egui::Align2::RIGHT_BOTTOM, pos2(hero.right() - 12.0, hero.bottom() - 12.0)),
             (Some(_), _) => (egui::Align2::RIGHT_TOP, pos2(hero.right() - 12.0, hero.top() + 12.0)),
         };
+        // The Grid / List panel can be narrow (down to 220 pt): there the bar wraps onto more
+        // rows rather than run past the hero (its margins and the frame's left out). A game
+        // page's bar keeps one row.
+        let fit = (!matches!(title, HeroTitle::Placed(_))).then(|| (hero.width() - 24.0 - 18.0).max(0.0));
         egui::Area::new(egui::Id::NULL.with(("ls_arrange_bar", id)))
             .order(egui::Order::Foreground)
             .pivot(pivot)
@@ -299,13 +312,13 @@ impl DesktopUi {
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .shadow(ui.visuals().popup_shadow)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        let mut buttons = |ui: &mut Ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             done = super::super::dialogs::primary_button(ui, "Done", &pal, true)
                                 .on_hover_text("Esc")
                                 .clicked();
-                            if matches!(title, HeroTitle::Placed(_)) {
-                                let what = if logo.is_some() { "logo" } else { "name" };
+                            if !matches!(title, HeroTitle::Fixed) {
+                                let what = if drawn.is_some() { "logo" } else { "name" };
                                 let text = if hidden { format!("Show {what}") } else { format!("Hide {what}") };
                                 hide_logo = ui
                                     .add(egui::Button::new(text).min_size(vec2(0.0, 30.0)))
@@ -321,7 +334,14 @@ impl DesktopUi {
                             reset_bg = ui
                                 .add_enabled(has_bg, egui::Button::new("Reset background").min_size(vec2(0.0, 30.0)))
                                 .clicked();
-                        });
+                        };
+                        match fit {
+                            Some(w) => {
+                                ui.set_max_width(w);
+                                ui.horizontal_wrapped(&mut buttons);
+                            }
+                            None => _ = ui.horizontal(&mut buttons),
+                        }
                     });
             });
         if let Some(a) = &mut self.arrange {

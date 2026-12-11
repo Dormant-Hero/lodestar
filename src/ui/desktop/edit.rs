@@ -270,7 +270,7 @@ impl EditDlg {
                 Some(opt_num(sm.release_year).unwrap_or_default()),
             ),
             series: Field::new(e.series.clone(), src(&sm.series)),
-            age_rating: Field::own(e.age_rating.clone()),
+            age_rating: Field::new(e.age_rating.clone(), src(&sm.age_rating)),
             region: Field::own(e.region.clone()),
             completion: e.completion,
             controller: g.controller_override,
@@ -409,6 +409,7 @@ impl EditDlg {
         self.release_date.follow(&fresh.release_date);
         self.features.follow(&fresh.features);
         self.series.follow(&fresh.series);
+        self.age_rating.follow(&fresh.age_rating);
         self.critic_score.follow(&fresh.critic_score);
         self.community_score.follow(&fresh.community_score);
         self.description.follow(&fresh.description);
@@ -1194,6 +1195,32 @@ mod tests {
         assert_eq!(d.typed_game(Some(&g)).edits.metadata_source, Some(MetaSource::Steam), "asked with the choice");
         g.edits.metadata_source = Some(MetaSource::Steam);
         assert_eq!(EditDlg::from_game(&g, 0).metadata_source, Some(MetaSource::Steam));
+    }
+
+    /// An add-on game's age rating shows in the field, follows the add-on until the user
+    /// types their own, and saves nothing of its own.
+    #[test]
+    fn the_age_rating_shows_the_add_ons_until_the_user_types_their_own() {
+        let mut g = Game { id: 4, source: Source::Addon, source_id: "demo:1".into(), ..Game::blank("Demo") };
+        g.meta.age_rating = Some("PEGI 3".into());
+        let g = g.with_edits_applied();
+        let mut d = EditDlg::from_game(&g, 0);
+        assert_eq!((d.age_rating.text.as_str(), d.age_rating.over), ("PEGI 3", false));
+        assert_eq!(d.build_edits(&g.edits).age_rating, None, "the add-on's stays the add-on's");
+        d.age_rating.text = "PEGI 7".into();
+        d.age_rating.touched();
+        assert_eq!(d.build_edits(&g.edits).age_rating.as_deref(), Some("PEGI 7"));
+        d.age_rating.reset();
+        assert_eq!((d.age_rating.text.as_str(), d.age_rating.over), ("PEGI 3", false));
+        let own = Game { edits: UserEdits { age_rating: Some("PEGI 7".into()), ..g.edits.clone() }, ..g.clone() };
+        let d = EditDlg::from_game(&own, 0);
+        assert_eq!((d.age_rating.text.as_str(), d.age_rating.over), ("PEGI 7", true));
+        // A rescan with a new rating: the field follows while the user left it alone.
+        let mut d = EditDlg::from_game(&g, 0);
+        let mut newer = g.clone();
+        newer.source_meta.age_rating = Some("PEGI 12".into());
+        d.age_rating.follow(&EditDlg::from_game(&newer, 0).age_rating);
+        assert_eq!(d.age_rating.text, "PEGI 12");
     }
 
     #[test]

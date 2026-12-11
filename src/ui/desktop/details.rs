@@ -133,28 +133,16 @@ impl DesktopUi {
                 self.background_of(g),
                 HeroLook::of(&st.desktop_theme.file.desktop),
             );
-            let logo_box = Rect::from_center_size(
-                pos2(hero_rect.center().x, hero_rect.bottom() - hero_h * 0.26),
-                vec2(w * 0.78, hero_h * 0.38),
-            );
-            let title = st.config.desktop.panel_title;
-            if title.logo() && !paint_logo(ui.painter(), &mut st.images, g, logo_box, vec2(0.5, 0.5)) && title.name() {
-                let font = FontId::new(
-                    super::style::scaled_title(&st.desktop_theme.file.desktop, 24.0),
-                    self.fonts.title.clone(),
-                );
-                title_text(
-                    ui.painter(),
-                    g.display_name(),
-                    font,
-                    hero_rect.shrink2(vec2(16.0, 12.0)),
-                    &pal,
-                    Align::Center,
-                );
-            }
         }
-        // The panel's logo is laid out automatically: Arrange moves only the background here.
-        self.arrange_hero(ui, st, id, hero_rect, pic, HeroTitle::Fixed);
+        let shown = st.config.desktop.panel_title;
+        let title = if shown.logo() {
+            self.paint_panel_title(ui.painter(), st, gi, hero_rect, shown.name())
+        } else {
+            HeroTitle::Fixed
+        };
+        // The panel's logo is laid out automatically: Arrange moves only the background here,
+        // and hides or shows the logo (or name) as on the game page.
+        self.arrange_hero(ui, st, id, hero_rect, pic, title);
         let over = (ui.rect_contains_pointer(hero_rect) || self.debug_pencil) && !arranging;
         if super::artwork::edit_art_button(ui, hero_rect, over, "panel_hero", "Edit artwork", &pal) {
             self.push(Action::EditArt(st.library.games[gi].id, ArtSlot::Hero));
@@ -326,16 +314,7 @@ impl DesktopUi {
     ) -> HeroTitle {
         let PageLayout { w, hero_h, hero_rect, narrow, margin, text_left, row_top, .. } = *l;
         let g = &st.library.games[gi];
-        let (placement, hidden) = match &self.arrange {
-            Some(a) if a.id == g.id => (a.live.logo, a.live.logo_hidden),
-            _ if g.edits.logo_hidden => return HeroTitle::Placed(None),
-            _ => (g.edits.logo_placement.map(LogoPlacement::clamped), false),
-        };
-        let mut p = p.clone();
-        if hidden {
-            // Faint while arranging, so it is clear what Show logo brings back.
-            p.multiply_opacity(0.3);
-        }
+        let Some((p, placement)) = self.title_painter(p, g) else { return HeroTitle::Placed(None) };
         let logo_box = Rect::from_min_max(
             pos2(text_left, hero_rect.top() + hero_h * 0.18),
             pos2((text_left + w.max(500.0) * 0.42).min(hero_rect.right() - margin), row_top - 12.0),
@@ -364,6 +343,56 @@ impl DesktopUi {
             title_text(&p, g.display_name(), font, r, &self.pal, Align::Min);
         }
         HeroTitle::Placed(logo_rect)
+    }
+
+    /// The panel's logo, centred low on the hero; the name when there is no logo and `name`
+    /// allows it (else nothing Arrange could hide: `HeroTitle::Fixed`). Nothing when the game's
+    /// logo is hidden, except faintly while arranging.
+    fn paint_panel_title(
+        &self,
+        p: &egui::Painter,
+        st: &mut AppState,
+        gi: usize,
+        hero_rect: Rect,
+        name: bool,
+    ) -> HeroTitle {
+        let g = &st.library.games[gi];
+        let Some((p, _)) = self.title_painter(p, g) else { return HeroTitle::Auto(None) };
+        let (w, hero_h) = (hero_rect.width(), hero_rect.height());
+        let logo_box = Rect::from_center_size(
+            pos2(hero_rect.center().x, hero_rect.bottom() - hero_h * 0.26),
+            vec2(w * 0.78, hero_h * 0.38),
+        );
+        let drawn = paint_logo_rect(&p, &mut st.images, g, logo_box, vec2(0.5, 0.5));
+        if drawn == LogoDraw::Missing {
+            if !name {
+                return HeroTitle::Fixed;
+            }
+            let font =
+                FontId::new(super::style::scaled_title(&st.desktop_theme.file.desktop, 24.0), self.fonts.title.clone());
+            title_text(&p, g.display_name(), font, hero_rect.shrink2(vec2(16.0, 12.0)), &self.pal, Align::Center);
+        }
+        HeroTitle::Auto(match drawn {
+            LogoDraw::Drawn(r) => Some(r),
+            _ => None,
+        })
+    }
+
+    /// The game's own Hide logo, for the page and the panel alike: None while it is hidden (no
+    /// logo or name), else the painter for them (faint while arranging a hidden logo, so it is
+    /// clear what Show logo brings back) and where the user placed the logo (live while
+    /// arranging).
+    fn title_painter(&self, p: &egui::Painter, g: &Game) -> Option<(egui::Painter, Option<LogoPlacement>)> {
+        let (placement, hidden) = match &self.arrange {
+            Some(a) if a.id == g.id => (a.live.logo, a.live.logo_hidden),
+            _ if g.edits.logo_hidden => return None,
+            _ => (g.edits.logo_placement.map(LogoPlacement::clamped), false),
+        };
+        let mut p = p.clone();
+        if hidden {
+            p.multiply_opacity(0.3);
+        }
+        Some((p, placement))
     }
 
     /// Pencils and magnifiers: the cover's while over the cover, the background's elsewhere on
@@ -863,24 +892,6 @@ fn paint_hero(
     let base = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max);
     p.rect_filled(base, 0.0, fade_to);
     drawn
-}
-
-/// Logo image letterboxed in `bounds`; false if the game has none (or it is still loading).
-fn paint_logo(p: &egui::Painter, images: &mut ImageCache, g: &Game, bounds: Rect, align: egui::Vec2) -> bool {
-    let Some(path) = &g.art.logo else {
-        return false;
-    };
-    match images.get(path, ImgSize::Medium) {
-        Some(tex) => {
-            // soft dark halo behind the logo for contrast on bright heroes
-            let r = crate::ui::widgets::contain_rect_aligned(tex.size_vec2(), bounds, align);
-            crate::ui::widgets::soft_shadow(p, r.shrink(r.height() * 0.2), 30, 40, 0, 60);
-            paint_contain(p, bounds, &tex, Color32::WHITE, align);
-            true
-        }
-        // While a logo is decoding, draw nothing rather than flashing the text title.
-        None => !images.is_failed(path, ImgSize::Medium),
-    }
 }
 
 /// What `paint_logo_rect` / `paint_logo_placed` did.
@@ -1820,6 +1831,94 @@ mod tests {
         page.wait_for("Show logo");
         // The hero is about 320 px tall under the 40 px top bar: the bar sits at its bottom.
         assert!(page.find("Done").unwrap().y > 200.0);
+    }
+
+    /// The Grid and List views' panel honours the game's own Hide logo (or name), set on the
+    /// game page or in the panel, while the setting shows one.
+    #[test]
+    fn panel_honours_a_games_hidden_logo() {
+        use crate::config::{DesktopView, TitleShown};
+        for view in [DesktopView::Grid, DesktopView::List] {
+            let mut page = Page::new(1400.0);
+            page.st.config.desktop.view = view;
+            assert!(!page.titles().is_empty(), "{view:?}");
+            let e = crate::model::UserEdits { logo_hidden: true, ..page.edits().clone() };
+            page.st.set_edits(page.id, e);
+            assert!(page.titles().is_empty(), "{view:?}");
+            let logo = page.give_logo();
+            assert!(!page.logo_shown(&logo), "{view:?}");
+            for t in [TitleShown::LogoOrName, TitleShown::LogoOnly] {
+                page.st.config.desktop.panel_title = t;
+                assert!(!page.logo_shown(&logo), "{view:?} {t:?}");
+            }
+            let e = crate::model::UserEdits { logo_hidden: false, ..page.edits().clone() };
+            page.st.set_edits(page.id, e);
+            assert!(page.logo_shown(&logo), "{view:?}");
+        }
+    }
+
+    /// The panel's Arrange bar stays inside the hero, in a narrow window too (the panel gives
+    /// way down to 220 pt there): it wraps rather than run over the games or off the window.
+    #[test]
+    fn panel_arrange_bar_stays_inside_the_hero() {
+        use crate::config::DesktopView;
+        for (width, view) in [(600.0, DesktopView::Grid), (600.0, DesktopView::List), (1400.0, DesktopView::Grid)] {
+            let mut page = Page::new(width);
+            page.st.config.desktop.view = view;
+            page.give_logo();
+            page.arrange();
+            page.wait_for("Hide logo");
+            assert!(page.find("Reset background").is_some(), "{width} {view:?}");
+            let ctx = page.st.ctx().clone();
+            let hero = ctx.read_response(egui::Id::NULL.with(("ls_arrange_bg", page.id))).expect("the hero").rect;
+            let bar = ctx.memory(|m| m.area_rect(egui::Id::NULL.with(("ls_arrange_bar", page.id)))).expect("the bar");
+            if width < 1000.0 {
+                assert!(hero.width() < 240.0, "the narrowest panel: {hero:?}");
+            }
+            assert!(hero.contains_rect(bar), "{width} {view:?}: {bar:?} outside {hero:?}");
+        }
+    }
+
+    /// The panel's Arrange offers Hide name / Hide logo (never Reset logo or a logo frame: the
+    /// panel lays its logo out itself); a hide made there shows on the game page too.
+    #[test]
+    fn panel_arrange_hides_the_logo_for_the_page_too() {
+        use crate::config::{DesktopView, TitleShown};
+        for view in [DesktopView::Grid, DesktopView::List] {
+            let mut page = Page::new(1400.0);
+            page.st.config.desktop.view = view;
+            page.arrange();
+            page.press("Hide name");
+            assert!(page.edits().logo_hidden, "{view:?}");
+            let faint = page.titles();
+            assert!(!faint.is_empty() && faint.iter().all(|&a| a < 100), "{view:?}: {faint:?}");
+            page.press("Show name");
+            assert!(!page.edits().logo_hidden, "{view:?}");
+            page.press("Done");
+
+            let logo = page.give_logo();
+            page.arrange();
+            page.wait_for("Hide logo");
+            assert!(!page.logo_frame() && page.find("Reset logo").is_none(), "{view:?}");
+            page.press("Hide logo");
+            assert!(page.edits().logo_hidden, "{view:?}");
+            assert!(page.find("Show logo").is_some(), "{view:?}");
+            page.press("Done");
+            assert!(page.ui.arrange.is_none(), "{view:?}");
+            assert!(!page.logo_shown(&logo), "{view:?}");
+            page.st.config.desktop.view = DesktopView::Details;
+            assert!(!page.logo_shown(&logo), "{view:?}");
+            assert!(page.titles().is_empty(), "{view:?}");
+
+            // Logo only, a game without a logo: no name to hide.
+            page.st.config.desktop.view = view;
+            page.st.config.desktop.panel_title = TitleShown::LogoOnly;
+            page.st.db.set_user_art(page.id, &crate::model::Art::default()).unwrap();
+            page.st.library = crate::library::Library::new(page.st.db.load_all().unwrap());
+            page.arrange();
+            assert!(page.find("Reset background").is_some(), "{view:?}");
+            assert!(page.find("Show name").is_none() && page.find("Hide name").is_none(), "{view:?}");
+        }
     }
 }
 
