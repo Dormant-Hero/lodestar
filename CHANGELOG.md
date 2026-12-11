@@ -13,9 +13,9 @@
   large text.
 
 ### Desktop
-- Settings → Appearance can show only games' logos, never their names, over the background on the game page, or
-  nothing there. The details panel beside the Grid and List views gets the same choice. Both keep showing the logo,
-  or the name when there's no logo, until you change them.
+- On the game page, Settings → Appearance can now show just a game's logo, never its name, over the background, or
+  nothing there. The details panel beside the Grid and List views gets the same choice. Nothing changes until you
+  pick something.
 
 ### Themes
 - Theme conditions can group their parts in brackets, test whether a list holds an item (`contains`) or a value
