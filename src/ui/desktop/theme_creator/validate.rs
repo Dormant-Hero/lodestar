@@ -583,10 +583,58 @@ pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
     check_with(&doc.file, Some(doc.folder()), Some(&doc.raw), doc.opened.iter().chain(&doc.filled))
 }
 
-/// The lines of the page that come from notes and from the values it can't read: the first
-/// `limits::NOTES` of the most severe level first, then one line counting the rest, as a list
-/// of notes keeps them. A problem found past the cap takes the place of a less severe line, so
-/// a thousand warnings never hide it.
+/// What is wrong with the conditions of an element whose common settings are `c`: for each
+/// problem, the key it is at and what to say about it. On the Check page it follows `who`, the
+/// element and its screen; with no `who` it is said under the setting itself.
+pub(super) fn condition_lines(c: &Common, who: Option<&str>) -> Vec<(&'static str, String)> {
+    use crate::theme::render::expr::{ConditionCheck, condition_problems};
+    let in_ = if who.is_some() { "in" } else { "In" };
+    let mut out = vec![];
+    for (key, cond, never) in [("visible_if", &c.visible_if, "shows"), ("hidden_if", &c.hidden_if, "hides")] {
+        for check in cond.as_deref().map(condition_problems).unwrap_or_default() {
+            let said = match check {
+                ConditionCheck::Unreadable(why) => {
+                    out.push((
+                        key,
+                        match who {
+                            Some(who) => {
+                                format!("{who} has a condition Lodestar can't read, so it never {never}: {why}.")
+                            }
+                            None => format!("Lodestar can't read this condition, so it never {never}: {why}."),
+                        },
+                    ));
+                    continue;
+                }
+                ConditionCheck::TextBang { term, fix, marks } => format!(
+                    "{in_} “{term}”, {} read as text, not as “not”. {}, write “{fix}”.",
+                    if marks > 1 { "the “!” marks are" } else { "the “!” is" },
+                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn the test around" }
+                ),
+                ConditionCheck::BangList { term, word, fix, marks } => format!(
+                    "{in_} “{term}”, “{word}” is read as plain text because of {} in front, so the test never holds. {}, write “{fix}”.",
+                    if marks > 1 { "the “!” marks" } else { "the “!”" },
+                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
+                ),
+                ConditionCheck::NeverHolds { term, fix, marks } => format!(
+                    "{in_} “{term}”, {} read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
+                    if marks > 1 { "only the first “!” is" } else { "the “!” is" },
+                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
+                ),
+            };
+            let line = match who {
+                Some(who) => format!("{who}: {said}"),
+                None => said,
+            };
+            out.push((key, line));
+        }
+    }
+    out
+}
+
+/// The lines of the page that come from notes and from the values and conditions of elements
+/// (each with its key, which Show goes to): the first `limits::NOTES` of the most severe level
+/// first, then one line counting the rest, as a list of notes keeps them. A problem found past
+/// the cap takes the place of a less severe line, so a thousand warnings never hide it.
 #[derive(Default)]
 struct Listed {
     /// By level, `Level::Problem` first.
@@ -723,6 +771,14 @@ fn check_with<'a>(
                             at.clone(),
                         );
                     }
+                }
+                for (key, text) in condition_lines(c, Some(&format!("{} ({vname})", label(e)))) {
+                    listed.add(Level::Warning, || Finding {
+                        level: Level::Warning,
+                        text,
+                        at: at.clone(),
+                        key: Some(key.to_string()),
+                    });
                 }
                 if let Some(d) = folder {
                     for f in files(e) {
@@ -1136,5 +1192,274 @@ id = "shelf"
         // Once every line is a problem, a later one is only counted: the first ones stay.
         assert_eq!(texts, (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
         assert!(more.is_some_and(|f| f.text.starts_with("…and 1001 more notes")));
+    }
+}
+
+#[cfg(test)]
+mod condition_tests {
+    use super::{Level, check};
+    use crate::theme::ThemeFile;
+
+    /// The Check page's lines about conditions for a games-view text with `key = cond`.
+    fn lines(key: &str, cond: &str) -> Vec<(Level, String)> {
+        let src = format!(
+            "[[games.elements]]\ntype = \"grid\"\nname = \"list\"\n\
+             [[games.elements]]\ntype = \"text\"\nname = \"Title\"\ntext = \"x\"\n{key} = {}\n",
+            toml::Value::String(cond.into())
+        );
+        let file = ThemeFile::parse(&src).unwrap();
+        check(&file, None)
+            .into_iter()
+            .filter(|f| f.text.contains("condition") || f.text.contains("“!”"))
+            .map(|f| {
+                assert!(f.at.is_some(), "Show goes to the element: {f:?}");
+                assert_eq!(f.key.as_deref(), Some(key), "and to the condition in it");
+                (f.level, f.text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_condition_lodestar_cant_read_is_a_warning() {
+        let deep = format!("{}{{game.name}}{}", "(".repeat(33), ")".repeat(33));
+        for (cond, why) in [
+            (deep.as_str(), "brackets nest more than 32 deep"),
+            ("({game.favorite} && {art.logo}", "a bracket isn't closed"),
+            ("({game.favorite}) {art.logo}", "something other than && or || follows a closing bracket"),
+        ] {
+            assert_eq!(
+                lines("visible_if", cond),
+                [(
+                    Level::Warning,
+                    format!("“Title” (Games) has a condition Lodestar can't read, so it never shows: {why}.")
+                )]
+            );
+            assert_eq!(
+                lines("hidden_if", cond),
+                [(
+                    Level::Warning,
+                    format!("“Title” (Games) has a condition Lodestar can't read, so it never hides: {why}.")
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_not_read_as_text_is_a_warning_with_the_fix() {
+        let line = |term: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, the “!” is read as text, not as “not”. To turn the test around, write “{fix}”."
+                ),
+            )]
+        };
+        assert_eq!(
+            lines("visible_if", "!{game.name} == Portal"),
+            line("!{game.name} == Portal", "{game.name} != Portal")
+        );
+        assert_eq!(
+            lines("hidden_if", "!{game.name} != Portal"),
+            line("!{game.name} != Portal", "{game.name} == Portal")
+        );
+        assert_eq!(
+            lines("visible_if", "{art.logo} && !{game.playcount} > 3"),
+            line("!{game.playcount} > 3", "!({game.playcount} > 3)")
+        );
+        // Each such term has its own line.
+        assert_eq!(
+            lines("visible_if", "!{game.name} == Portal || !{game.year} == 2011"),
+            [
+                line("!{game.name} == Portal", "{game.name} != Portal"),
+                line("!{game.year} == 2011", "{game.year} != 2011")
+            ]
+            .concat()
+        );
+        // An operator after `contains` still makes a comparison.
+        assert_eq!(
+            lines("visible_if", "!{game.genres} contains RPG == x"),
+            line("!{game.genres} contains RPG == x", "!({game.genres} contains RPG == x)")
+        );
+        // The comparison's own operator is swapped, not the same one inside a quoted side.
+        assert_eq!(
+            lines("visible_if", "!'a==b' == {game.name}"),
+            line("!'a==b' == {game.name}", "'a==b' != {game.name}")
+        );
+        // A `!` or `=` that ends the left side stays apart from the new `==`.
+        assert_eq!(
+            lines("visible_if", "!{game.name}!!=Portal"),
+            line("!{game.name}!!=Portal", "{game.name}! ==Portal")
+        );
+        // Each `!` turns the test around once: the fix holds no `!` read as text.
+        assert_eq!(
+            lines("visible_if", "!! !{game.name} == Portal"),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!! !{game.name} == Portal”, the “!” marks are read as text, not as “not”. To turn the test around, write “{game.name} != Portal”.".to_string()
+            )]
+        );
+        assert_eq!(
+            lines("visible_if", "!!{game.name} == Portal"),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!!{game.name} == Portal”, the “!” marks are read as text, not as “not”. As the “!” marks cancel out, write “{game.name} == Portal”.".to_string()
+            )]
+        );
+        assert_eq!(
+            lines("visible_if", "!!{game.genres} contains RPG"),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!!{game.genres} contains RPG”, “contains” is read as plain text because of the “!” marks in front, so the test never holds. As the “!” marks cancel out, write “{game.genres} contains RPG”.".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn every_fix_reads_as_the_marks_mean() {
+        use crate::theme::render::Binder;
+        use crate::theme::render::expr::{ConditionCheck, condition_problems};
+        let game = |name: &str, genre: &str, plays: u32| crate::model::Game {
+            meta: crate::model::Metadata { genres: vec![genre.into()], ..Default::default() },
+            play_count: plays,
+            ..crate::model::Game::blank(name)
+        };
+        let games =
+            [game("Portal", "RPG", 5), game("a==b", "Puzzle", 0), game("x != y", "", 3), game("=Portal", "", 0)];
+        // Each condition with a `!` that doesn't do what it seems to, and what its `!` marks
+        // mean when read as "not".
+        for (cond, means) in [
+            ("!{game.name} == Portal", "!({game.name} == Portal)"),
+            ("!{game.name} != Portal", "!({game.name} != Portal)"),
+            ("!'a==b' == {game.name}", "!('a==b' == {game.name})"),
+            ("!\"x != y\" != {game.name}", "!(\"x != y\" != {game.name})"),
+            ("!{game.name} == 'a==b'", "!({game.name} == 'a==b')"),
+            ("!{game.playcount} > 3", "!({game.playcount} > 3)"),
+            ("!{game.genres} contains RPG", "!({game.genres} contains RPG)"),
+            ("!{game.name} in [Portal, 'a==b']", "!({game.name} in [Portal, 'a==b'])"),
+            ("!{game.name}!!=Portal", "!({game.name}!!=Portal)"),
+            ("!{game.name}=!=Portal", "!({game.name}=!=Portal)"),
+            ("!!{game.name} == Portal", "!(!({game.name} == Portal))"),
+            ("!! !{game.name} != Portal", "!(!(!({game.name} != Portal)))"),
+            ("!!{game.playcount} > 3", "!(!({game.playcount} > 3))"),
+            ("!!{game.genres} contains RPG", "!(!({game.genres} contains RPG))"),
+            ("!!{game.genres}", "!(!({game.genres}))"),
+            ("!! !{game.genres}", "!(!(!({game.genres})))"),
+            ("!!'{game.genres}'", "!(!('{game.genres}'))"),
+            ("!!({game.genres} contains RPG)", "!(!({game.genres} contains RPG))"),
+            ("!! !({game.genres} contains RPG)", "!(!(!({game.genres} contains RPG)))"),
+            ("!!({game.playcount} > 3)", "!(!({game.playcount} > 3))"),
+            ("!!!({game.name} == Portal)", "!(!(!({game.name} == Portal)))"),
+        ] {
+            let fix = match &condition_problems(cond)[..] {
+                [
+                    ConditionCheck::TextBang { fix, .. }
+                    | ConditionCheck::BangList { fix, .. }
+                    | ConditionCheck::NeverHolds { fix, .. },
+                ] => fix.clone(),
+                _ => panic!("one line for {cond}"),
+            };
+            assert!(condition_problems(&fix).is_empty(), "{cond}: {fix}");
+            for g in &games {
+                let b = Binder::default().with_game(Some(g));
+                assert_eq!(b.condition(&fix), b.condition(means), "{cond}: {fix} for {}", g.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_test_after_a_not_is_a_warning_with_the_fix() {
+        let line = |term: &str, word: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, “{word}” is read as plain text because of the “!” in front, so the test never holds. To turn it around, write “{fix}”."
+                ),
+            )]
+        };
+        assert_eq!(
+            lines("visible_if", "!{game.genres} contains RPG"),
+            line("!{game.genres} contains RPG", "contains", "!({game.genres} contains RPG)")
+        );
+        assert_eq!(
+            lines("visible_if", "!{game.sourcekey} in [steam, gog]"),
+            line("!{game.sourcekey} in [steam, gog]", "in", "!({game.sourcekey} in [steam, gog])")
+        );
+        // What the line says: the term never holds, whatever the game.
+        let g = crate::model::Game {
+            meta: crate::model::Metadata { genres: vec!["Puzzle".into()], ..Default::default() },
+            ..crate::model::Game::blank("Portal 2")
+        };
+        let b = crate::theme::render::Binder::default().with_game(Some(&g));
+        for cond in ["!{game.genres} contains RPG", "!{game.genres} contains Puzzle", "!{game.name} in [Portal 2]"] {
+            assert!(!b.condition(cond), "{cond}");
+        }
+    }
+
+    #[test]
+    fn several_marks_before_a_value_or_a_group_are_a_warning() {
+        let line = |term: &str, how: &str, fix: &str| {
+            vec![(
+                Level::Warning,
+                format!(
+                    "“Title” (Games): in “{term}”, only the first “!” is read as “not”, and what follows it as plain text, so the test never holds. {how}, write “{fix}”."
+                ),
+            )]
+        };
+        let cancel = "As the “!” marks cancel out";
+        assert_eq!(lines("visible_if", "!!{game.favorite}"), line("!!{game.favorite}", cancel, "{game.favorite}"));
+        assert_eq!(
+            lines("visible_if", "!!({game.favorite})"),
+            line("!!({game.favorite})", cancel, "({game.favorite})")
+        );
+        assert_eq!(
+            lines("hidden_if", "!! !({game.favorite})"),
+            line("!! !({game.favorite})", "To turn it around", "!({game.favorite})")
+        );
+        // `&&` cuts the group, so no fix of it could be read.
+        assert_eq!(lines("visible_if", "!!({game.favorite} && {art.logo})"), []);
+        // A single `!` before a quote turns around everything after it, read as one quoted text.
+        assert_eq!(
+            lines("visible_if", "!\"{game.name}\" == \"Portal\""),
+            vec![(
+                Level::Warning,
+                "“Title” (Games): in “!\"{game.name}\" == \"Portal\"”, the “!” is read as “not”, and what follows it as plain text, so the test never holds. To turn it around, write “\"{game.name}\" != \"Portal\"”.".to_string()
+            )]
+        );
+        // What the line says: the term never holds, whatever the game.
+        let g = crate::model::Game { favorite: true, ..crate::model::Game::blank("Portal") };
+        let b = crate::theme::render::Binder::default().with_game(Some(&g));
+        for (cond, fix) in [("!!{game.favorite}", "{game.favorite}"), ("!!({game.name})", "({game.name})")] {
+            assert!(!b.condition(cond), "{cond}");
+            assert!(b.condition(fix), "{fix}");
+        }
+    }
+
+    #[test]
+    fn marks_with_nothing_to_turn_around_say_nothing() {
+        // The `!` of `!=` is the operator's, and a lone `!` is the value compared.
+        for cond in ["! != x", "!!=Portal", "!!== x", "!! == x", "!!", "! !"] {
+            assert_eq!(lines("visible_if", cond), [], "{cond}");
+        }
+    }
+
+    #[test]
+    fn conditions_that_read_well_say_nothing() {
+        for cond in [
+            "{game.name} == Baldur's Gate",
+            "{game.name} == \"x",
+            "!{game.favorite}",
+            "!({game.favorite} && {art.logo})",
+            "{game.genres} contains RPG || ({game.year} > 2000)",
+            "!{game.favorite} && {art.logo}",
+        ] {
+            assert_eq!(lines("visible_if", cond), [], "{cond}");
+        }
+        for (key, file) in crate::theme::builtin::all() {
+            let found = check(&file, None);
+            assert!(
+                !found.iter().any(|f| f.text.contains("can't read, so it never") || f.text.contains("“!”")),
+                "{key}: {found:?}"
+            );
+        }
     }
 }

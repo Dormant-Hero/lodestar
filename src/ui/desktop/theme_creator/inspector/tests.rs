@@ -55,11 +55,13 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
+                condition: None,
                 view: ViewKind::Games,
                 base: units::Base::new(parent, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
                 bind: &mut bind,
                 pick: &mut pick,
+                picked: None,
                 salt: Id::unique("insp"),
                 top,
                 unfold: false,
@@ -69,6 +71,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 drawn: vec![],
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
+                held: vec![],
                 marks: None,
                 problems: &[],
                 flash: None,
@@ -143,11 +146,13 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 palette: &palette,
                 fonts: &fonts,
                 values: &values,
+                condition: None,
                 view: ViewKind::Games,
                 base: units::Base::new(Parent::Screen, false, 16.0 / 9.0),
                 reading: units::Reading::Pixels,
                 bind: &mut bind,
                 pick: &mut pick,
+                picked: None,
                 salt: Id::unique("date"),
                 top: true,
                 unfold: false,
@@ -157,6 +162,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 drawn: vec![],
                 shows: Shows { everything: true, all: true, groups: &HashMap::new(), found: None },
                 toggled: None,
+                held: vec![],
                 marks: None,
                 problems: &[],
                 flash: None,
@@ -290,6 +296,27 @@ impl Frames {
             .into_iter()
             .filter(|(_, at, clip)| clip.contains(*at + egui::vec2(2.0, 6.0)))
             .map(|(t, at, _)| (t, at))
+            .collect()
+    }
+
+    /// One frame of the whole creator window, the values list over it when it is open, given
+    /// `events`: each text it painted and where.
+    fn window(&mut self, d: &mut CreatorDlg, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1480.0, 900.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let (st, pal) = (&mut self.st, &self.pal);
+        // The theme has no folder to save into: as while a save is under way, none is started.
+        d.saving = true;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            super::super::show(&ui.ctx().clone(), st, d, pal, &egui::FontFamily::Proportional);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                _ => None,
+            })
             .collect()
     }
 }
@@ -1040,4 +1067,329 @@ fn a_search_of_the_whole_theme_lists_the_elements_it_finds_settings_of() {
     assert_eq!(d.insp.search, "names under the covers", "the search is kept");
     let texts = (0..2).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
     assert!(texts.iter().any(|(t, _)| t.starts_with("Showing 2 of ")), "what it found there\n{texts:?}");
+}
+
+#[test]
+fn a_condition_says_under_its_field_whether_it_holds_now() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\n\
+                 visible_if = \"({game.installed} && {game.favorite})\"\nhidden_if = \"!{game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("hidden_if".into());
+    let texts: Vec<String> = (0..4).flat_map(|_| frames.frame(&mut d, vec![])).map(|(t, _)| t).collect();
+    let said = |line: &str| texts.iter().any(|t| t == line);
+    assert!(said("Now: false · {game.installed} is empty · {game.favorite} is empty"), "{texts:?}");
+    assert!(said("Now: true · {game.favorite} is empty"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.starts_with("Now: (")),
+        "the values aren't put in the condition's place: {texts:?}"
+    );
+}
+
+/// A text shown by `condition`, its "Shows when" row scrolled to: the creator, its frames and
+/// what the settled panel shows.
+fn shown_when(condition: &str) -> (CreatorDlg, Frames, Vec<(String, egui::Pos2)>) {
+    let theme = format!("[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"{condition}\"\n");
+    let mut d = creator(&theme, Layer::Base);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("visible_if".into());
+    let settled = (0..4).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+    (d, frames, settled)
+}
+
+fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+#[test]
+fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in() {
+    let now = |texts: &[(String, egui::Pos2)]| -> Vec<String> {
+        texts.iter().filter(|(t, _)| t.starts_with("Now:")).map(|(t, _)| t.clone()).collect()
+    };
+    let next_row = |texts: &[(String, egui::Pos2)]| texts.iter().find(|(t, _)| t == "Hidden when").expect("it").1.y;
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    assert_eq!(now(&settled), ["Now: false · {game.favorite} is empty"]);
+    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+        frames.frame(&mut d, events);
+    }
+    let end = key_press(egui::Key::End, egui::Modifiers::NONE);
+    let typed = frames.frame(&mut d, vec![end, egui::Event::Text(" && {game.name}".into())]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite} && {game.name}"));
+    assert_eq!(now(&typed), ["Now: false · {game.favorite} is empty · {game.name} is empty"], "as typed");
+    assert_eq!(next_row(&typed), next_row(&settled), "the rows under it stay where they are");
+
+    // A value put in from the values list.
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    for events in click_at(painted(&settled, "＋ Value", Some("{game.favorite}"))) {
+        frames.frame(&mut d, events);
+    }
+    let field = d.bind.take().expect("the list was asked for").id;
+    d.bind_pick = Some((field, "{game.played}".into()));
+    let picked = frames.frame(&mut d, vec![]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}{game.played}"));
+    assert_eq!(now(&picked), ["Now: false · {game.favorite} is empty · {game.played} is empty"], "as put in");
+    assert_eq!(next_row(&picked), next_row(&settled));
+}
+
+/// The last place `text` was painted: the panel is drawn after the preview, and the values list
+/// after the panel.
+fn last_painted(texts: &[(String, egui::Pos2)], text: &str) -> egui::Pos2 {
+    texts.iter().rfind(|(t, _)| t == text).unwrap_or_else(|| panic!("{text}\n{texts:?}")).1
+}
+
+/// In the whole window: "＋ Value" beside the field holding `field` is clicked.
+fn open_values(d: &mut CreatorDlg, frames: &mut Frames, field: &str) {
+    let settled = (0..4).map(|_| frames.window(d, vec![])).last().expect("a frame");
+    let line = last_painted(&settled, field).y;
+    let button = settled.iter().find(|(t, at)| t == "＋ Value" && (at.y - line).abs() < 8.0).expect("its button").1;
+    for events in click_at(button + egui::vec2(4.0, 4.0)) {
+        frames.window(d, events);
+    }
+}
+
+/// In the whole window, the values list open: `value` is clicked in it, and one more frame is
+/// drawn with no input at all, which is what a mouse leaves it. What that frame painted.
+fn click_value(d: &mut CreatorDlg, frames: &mut Frames, value: &str) -> Vec<(String, egui::Pos2)> {
+    let list = frames.window(d, vec![]);
+    for events in click_at(last_painted(&list, value) + egui::vec2(4.0, 4.0)) {
+        frames.window(d, events);
+    }
+    frames.window(d, vec![])
+}
+
+fn saved(d: &CreatorDlg) -> String {
+    d.doc.as_ref().and_then(|doc| doc.file.to_theme_toml(None).ok()).expect("saves")
+}
+
+#[test]
+fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() {
+    let element = |rest: &str| format!("[[games.elements]]\n{rest}\n");
+    // The theme, its own section when the field is in one, the field's key and what it holds,
+    // the value clicked and what the theme then holds.
+    let fields = [
+        (
+            element("type = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite}\""),
+            None,
+            "visible_if",
+            "{game.favorite}",
+            "Ever played",
+            "visible_if = \"{game.favorite}{game.played}\"",
+        ),
+        (
+            element("type = \"text\"\ntext = \"Made by \""),
+            None,
+            "text",
+            "Made by ",
+            "Developer",
+            "text = \"Made by {game.developer}\"",
+        ),
+        (
+            element("type = \"image\"\npath = \"shelf.png\""),
+            None,
+            "path",
+            "shelf.png",
+            "Banner",
+            "path = \"shelf.png{art.banner}\"",
+        ),
+        (
+            element("type = \"rating\"\nvalue = \"{game.rating}\"\nfilled_path = \"star.png\""),
+            None,
+            "filled_path",
+            "star.png",
+            "Icon",
+            "filled_path = \"star.png{art.icon}\"",
+        ),
+        (
+            SETS_ITS_OWN.to_string(),
+            Some("collection_art.snes"),
+            "collection_art.snes.card",
+            "art/probe.png",
+            "Banner",
+            "card = \"art/probe.png{art.banner}\"",
+        ),
+    ];
+    let undo = || vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)];
+    for (theme, section, key, held, value, written) in fields {
+        let mut d = creator(&theme, Layer::Base);
+        let mut frames = Frames::new();
+        if section.is_some() {
+            d.sel = None;
+            d.insp.section = section.map(str::to_string);
+        }
+        d.insp.reveal = Some(key.to_string());
+        let before = saved(&d);
+        open_values(&mut d, &mut frames, held);
+        let texts = click_value(&mut d, &mut frames, value);
+        assert!(saved(&d).contains(written), "{key}: the theme holds it\n{}", saved(&d));
+        let shown = written.split('"').nth(1).expect("the value");
+        assert!(texts.iter().any(|(t, _)| t == shown), "{key}: the field shows it\n{texts:?}");
+        frames.window(&mut d, undo());
+        assert_eq!(saved(&d), before, "{key}: one undo takes it out");
+        assert_eq!(d.doc.as_ref().and_then(Doc::undo_label), None, "{key}: and is all there is to undo");
+    }
+
+    // After typing in the same field, the click is a step of its own.
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+        frames.frame(&mut d, events);
+    }
+    frames.frame(&mut d, vec![key_press(egui::Key::End, egui::Modifiers::NONE), egui::Event::Text(" && ".into())]);
+    open_values(&mut d, &mut frames, "{game.favorite} && ");
+    click_value(&mut d, &mut frames, "Ever played");
+    let condition = |d: &CreatorDlg| first(d).common().visible_if.clone().unwrap_or_default();
+    assert_eq!(condition(&d), "{game.favorite} && {game.played}");
+    frames.window(&mut d, undo());
+    assert_eq!(condition(&d), "{game.favorite} && ", "the value is taken out, what was typed stays");
+    frames.window(&mut d, undo());
+    assert_eq!(condition(&d), "{game.favorite}");
+}
+
+#[test]
+fn a_value_clicked_for_a_field_that_is_gone_goes_into_no_field() {
+    let mut d = creator("[[games.elements]]\ntype = \"text\"\ntext = \"a\"\n", Layer::Base);
+    let mut frames = Frames::new();
+    let added = element("type = 'text'\ntext = 'b'\nvisible_if = '{game.favorite}'");
+    d.doc.as_mut().expect("a theme").change("Add an element", |f| f.games.elements.push(added));
+    d.sel = Some(ElPath::top(1));
+    d.insp.reveal = Some("visible_if".into());
+    open_values(&mut d, &mut frames, "{game.favorite}");
+    // Undone while the list is open: the element is gone, and its field with it.
+    frames.window(&mut d, vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)]);
+    assert_eq!(d.sel, None);
+    click_value(&mut d, &mut frames, "Ever played");
+    // Back again and selected, it is as it was added.
+    frames.window(&mut d, vec![key_press(egui::Key::Y, egui::Modifiers::COMMAND)]);
+    d.sel = Some(ElPath::top(1));
+    (0..2).for_each(|_| _ = frames.window(&mut d, vec![]));
+    let back = d.doc.as_ref().and_then(|doc| doc.file.games.elements.get(1).cloned()).expect("the element");
+    assert_eq!(back.common().visible_if.as_deref(), Some("{game.favorite}"));
+}
+
+/// The heading of "When it shows" and what is painted after it: how much of it is set while
+/// it is closed, its first row while it is open.
+fn when_it_shows(texts: &[(String, egui::Pos2)]) -> [&str; 2] {
+    let at = texts.iter().position(|(t, _)| t.ends_with("When it shows")).expect("the group");
+    [&texts[at].0, &texts[at + 1].0]
+}
+
+const OPEN: [&str; 2] = ["▾ When it shows", "Shown"];
+const CLOSED: [&str; 2] = ["▸ When it shows", "0 of 3 set"];
+
+/// The one condition of a text is taken out by `take_out`: "When it shows" stays open in every
+/// frame after, and not as a heading someone clicked.
+fn stays_open_when(way: &str, take_out: impl Fn(&mut CreatorDlg, &mut Frames, &[(String, egui::Pos2)])) {
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    take_out(&mut d, &mut frames, &settled);
+    assert_eq!(first(&d).common().visible_if, None, "{way}: the condition is taken out");
+    for _ in 0..3 {
+        assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), OPEN, "{way}");
+    }
+    assert!(d.insp.groups.is_empty(), "{way}: nobody clicked a heading");
+}
+
+#[test]
+fn taking_out_the_last_setting_of_a_group_leaves_the_group_open_for_that_element() {
+    stays_open_when("the field emptied", |d, frames, settled| {
+        for events in click_at(painted(settled, "{game.favorite}", None)) {
+            frames.frame(d, events);
+        }
+        let select_all = key_press(egui::Key::A, egui::Modifiers::COMMAND);
+        frames.frame(d, vec![select_all, key_press(egui::Key::Backspace, egui::Modifiers::NONE)]);
+    });
+    stays_open_when("Always chosen", |d, frames, settled| {
+        for events in click_at(painted(settled, "When a value is there", None)) {
+            frames.frame(d, events);
+        }
+        let list = frames.frame(d, vec![]);
+        for events in click_at(painted(&list, "Always", None)) {
+            frames.frame(d, events);
+        }
+    });
+    stays_open_when("taken back from the row's menu", |d, frames, settled| {
+        for events in click_at(painted(settled, "Shows when", None)) {
+            frames.frame(d, events);
+        }
+        let menu = frames.frame(d, vec![]);
+        for events in click_at(painted(&menu, "Back to the default", None)) {
+            frames.frame(d, events);
+        }
+    });
+}
+
+#[test]
+fn a_change_in_a_group_of_one_element_opens_the_group_of_no_other() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite}\"\n\n\
+                 [[games.elements]]\ntype = \"text\"\ntext = \"y\"\n\n\
+                 [[collections.elements]]\ntype = \"text\"\ntext = \"z\"\n";
+    let end = key_press(egui::Key::End, egui::Modifiers::NONE);
+    let select_all = key_press(egui::Key::A, egui::Modifiers::COMMAND);
+    let backspace = key_press(egui::Key::Backspace, egui::Modifiers::NONE);
+    // One that leaves the condition set, and one that takes it out.
+    let changes = [vec![end, egui::Event::Text(" && y".into())], vec![select_all, backspace]];
+    // The next element of the screen, and the one at the same place on another screen.
+    let others = [(ViewKind::Games, ElPath::top(1)), (ViewKind::Collections, ElPath::top(0))];
+    for (change, (view, other)) in changes.iter().flat_map(|c| others.iter().map(move |o| (c, o))) {
+        let mut d = creator(theme, Layer::Base);
+        let mut frames = Frames::new();
+        d.insp.reveal = Some("visible_if".into());
+        let settled = (0..4).map(|_| frames.frame(&mut d, vec![])).last().expect("a frame");
+        for events in click_at(painted(&settled, "{game.favorite}", None)) {
+            frames.frame(&mut d, events);
+        }
+        frames.frame(&mut d, change.clone());
+        assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), OPEN, "the one changed");
+        let set = first(&d).common().visible_if.is_some();
+        (d.view, d.sel) = (*view, Some(other.clone()));
+        assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), CLOSED, "the other, in its first frame");
+        (d.view, d.sel) = (ViewKind::Games, Some(ElPath::top(0)));
+        let again = if set { OPEN } else { CLOSED };
+        assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), again, "selected again, it is as any other");
+        assert!(d.insp.groups.is_empty(), "nobody clicked a heading");
+    }
+}
+
+#[test]
+fn a_group_is_held_open_only_by_the_change_that_takes_out_its_last_setting() {
+    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
+    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+        frames.frame(&mut d, events);
+    }
+    let end = key_press(egui::Key::End, egui::Modifiers::NONE);
+    frames.frame(&mut d, vec![end, egui::Event::Text(" && y".into())]);
+    assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), OPEN);
+    // Taken out elsewhere (the element's TOML, an undo): the group is as it was never touched.
+    d.doc.as_mut().expect("a theme").change("Take the condition out", |f| {
+        f.games.elements[0].common_mut().visible_if = None;
+    });
+    assert_eq!(when_it_shows(&frames.frame(&mut d, vec![])), CLOSED);
+}
+
+#[test]
+fn show_opens_the_closed_group_its_setting_is_in() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"({game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    d.insp.groups.insert(Group::WhenItShows, false);
+    let mut frames = Frames::new();
+    d.insp.reveal = Some("visible_if".into());
+    let texts = (0..4).map(|_| frames.seen(&mut d, vec![])).last().expect("a frame");
+    assert!(texts.iter().any(|(t, _)| t == "Shows when"), "{texts:?}");
+    assert_eq!(d.insp.reveal, None, "the row was scrolled to");
+    assert_eq!(d.insp.groups.get(&Group::WhenItShows), Some(&true), "and its group stays open");
+}
+
+#[test]
+fn a_condition_that_cant_be_read_is_said_under_it_and_at_the_foot() {
+    let theme =
+        "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\nvisible_if = \"({game.installed} && {game.favorite}\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    let texts = frames.frame(&mut d, vec![]);
+    let show = painted(&texts, "Show", None);
+    assert!(texts.iter().any(|(t, _)| t.starts_with("⚠ 1 problem ")), "{texts:?}");
+    for events in click_at(show) {
+        frames.frame(&mut d, events);
+    }
+    let texts = (0..3).map(|_| frames.seen(&mut d, vec![])).last().expect("a frame");
+    let under = "Lodestar can't read this condition, so it never shows: a bracket isn't closed.";
+    assert!(texts.iter().any(|(t, _)| t == "Shows when") && texts.iter().any(|(t, _)| t == under), "{texts:?}");
 }

@@ -1,6 +1,6 @@
 //! The control each kind of setting is edited with, drawn from its descriptor row. A control
 //! never changes the theme itself: it asks for an `Edit` of its key, and only when the user
-//! acted this frame, so a control that rounds or clamps a value on its own can't change a
+//! acted (`Panel::emit`), so a control that rounds or clamps a value on its own can't change a
 //! theme nobody touched.
 
 use super::super::super::Pal;
@@ -40,12 +40,17 @@ pub struct Panel<'a> {
     pub fonts: &'a [String],
     /// What values like `{game.name}` show now, for the line under a text that has them.
     pub values: &'a HashMap<&'static str, String>,
+    /// The line under a condition's field for the condition as typed (`condition_line`).
+    /// None in a panel that can't read a condition: its field gets no line.
+    pub condition: Option<&'a dyn Fn(&str) -> String>,
     pub view: ViewKind,
     pub base: Base,
     pub reading: Reading,
     /// The values picker's target, and the value picked in it.
     pub bind: &'a mut Option<BindTarget>,
     pub pick: &'a mut Option<(Id, String)>,
+    /// The field that took the picked value in this frame.
+    pub picked: Option<Id>,
     /// The element's own salt for widget ids.
     pub salt: Id,
     /// The element sits at the top of its view (not inside another).
@@ -63,6 +68,8 @@ pub struct Panel<'a> {
     pub shows: Shows<'a>,
     /// A group's heading was clicked: it is to be open (true) or closed.
     pub toggled: Option<(Group, bool)>,
+    /// The groups held open for this element with nothing set in them (`Memory::held`).
+    pub held: Vec<Group>,
     /// Where each value comes from, when the layers are known.
     pub marks: Option<Marks<'a>>,
     /// What there is to say about the element's keys.
@@ -143,12 +150,18 @@ impl Panel<'_> {
         }
     }
 
-    /// Ask for `key` to take `value`, when the user acted.
+    /// Ask for `key` to take `value`, when the user acted. A value picked for the control `id`
+    /// was chosen in the frame before, so it counts whatever this frame holds, as a gesture of
+    /// its own.
     pub fn emit(&mut self, ui: &Ui, id: Id, key: &str, value: Option<Value>) {
-        if acted(ui.ctx()) {
-            let gesture = gesture(ui, id);
-            self.edits.push(Edit { key: key.to_string(), value, gesture });
-        }
+        let gesture = if self.picked == Some(id) {
+            GESTURES.fetch_add(1, Ordering::Relaxed)
+        } else if acted(ui.ctx()) {
+            gesture(ui, id)
+        } else {
+            return;
+        };
+        self.edits.push(Edit { key: key.to_string(), value, gesture });
     }
 
     /// How the panel names a layer.
@@ -445,6 +458,7 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
     {
         s.push_str(picked);
         *p.pick = None;
+        p.picked = Some(id);
         changed = true;
     }
     ui.horizontal(|ui| {
@@ -454,29 +468,52 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
             *p.bind = Some(BindTarget { id, kinds: vec![kinds] });
         }
     });
-    if s.contains('{') {
-        let line = now_line(&super::resolve(p.values, s), kinds);
+    let line = match kinds {
+        Use::Flag => p.condition.filter(|_| !s.is_empty()).map(|line| line(s)),
+        _ => s.contains('{').then(|| now_line(&super::resolve(p.values, s), kinds)),
+    };
+    if let Some(line) = line {
         ui.label(RichText::new(line).size(11.5).color(p.pal.dim));
     }
     changed
 }
 
+/// A file's name, without the folders it is in.
+fn file_name(path: &str) -> Option<String> {
+    std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// A whole path by its file's name: "…/run.sh". None for anything else.
+fn short_path(s: &str) -> Option<String> {
+    let whole = s
+        .strip_prefix('/')
+        .is_some_and(|rest| rest.contains('/') && rest.split('/').all(|part| !part.is_empty() && part.trim() == part));
+    whole.then(|| file_name(s).map_or_else(|| s.to_string(), |n| format!("…/{n}")))
+}
+
 /// "Now: …", what a text with values shows for the selected game: a picture, or any other
 /// whole path, by its file's name, not the folders it is in.
 fn now_line(now: &str, kinds: Use) -> String {
-    let name = |path: &str| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
-    let whole_path = |s: &str| {
-        s.strip_prefix('/').is_some_and(|rest| {
-            rest.contains('/') && rest.split('/').all(|part| !part.is_empty() && part.trim() == part)
-        })
-    };
     let now = match (now.trim(), kinds) {
         ("", _) => "(empty for this game)".to_string(),
-        (path, Use::Picture) => format!("a picture ({})", name(path).unwrap_or_default()),
-        (path, _) if whole_path(path) => name(path).map_or_else(|| path.to_string(), |n| format!("…/{n}")),
-        _ => now.to_string(),
+        (path, Use::Picture) => format!("a picture ({})", file_name(path).unwrap_or_default()),
+        (path, _) => short_path(path).unwrap_or_else(|| now.to_string()),
     };
     format!("Now: {now}").chars().take(120).collect()
+}
+
+/// The line under a condition: whether it holds for the selected game, and what each value in
+/// it is ("Now: false · {game.installed} is empty").
+pub fn condition_line(holds: bool, values: &[(String, String)]) -> String {
+    let mut line = format!("Now: {holds}");
+    for (key, value) in values {
+        let value = match value.trim() {
+            "" => "empty".to_string(),
+            v => format!("“{}”", short_path(v).unwrap_or_else(|| v.to_string())),
+        };
+        line.push_str(&format!(" · {{{key}}} is {value}"));
+    }
+    line.chars().take(120).collect()
 }
 
 /// The mode of `visible_if` / `hidden_if`: always, while a value is there, while it is

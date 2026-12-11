@@ -68,7 +68,9 @@ plain words, with what each one shows right now in the preview, so you never hav
 a name. Under a text field, *Now:* shows the text as it will read.
 
 **When it shows** makes an element appear only when a value is there ("only when the game
-has a logo"), only when it's missing, or on a condition like `{game.year} > 2010`.
+has a logo"), only when it's missing, or on a condition like `{game.year} > 2010`. Under a
+condition, *Now:* says whether it holds for the game in the preview and what each value in it
+is (`Now: false · {game.year} is “2004”`), so you can see why an element shows or stays hidden.
 
 ### Changes for one variant, screen shape or console
 

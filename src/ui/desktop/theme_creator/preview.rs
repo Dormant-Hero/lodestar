@@ -11,13 +11,20 @@ use crate::app::AppState;
 use crate::library::{CollectionKind, Library};
 use crate::theme::render::draw::Hint;
 use crate::theme::render::{
-    CollectionItem, FocusKind, Items, Prepared, RailScene, Renderer, RowScene, Scene, SceneExtra, ViewOpts,
+    Binder, CollectionItem, FocusKind, Items, Prepared, RailScene, Renderer, RowScene, Scene, SceneExtra, ViewOpts,
     prepare_view_for, view_frame,
 };
 use crate::theme::{Element, Theme, ThemeFile, ViewKind};
 use egui::{Color32, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// A condition for what the preview shows now.
+pub struct ConditionNow {
+    pub holds: bool,
+    /// Each value it reads (`game.installed`) and what that is now, once each, in order.
+    pub values: Vec<(String, String)>,
+}
 
 /// Screen shapes to preview at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -256,22 +263,10 @@ impl Preview {
     /// Every value of the values picker for what the preview shows now.
     pub fn binding_values(&self, st: &AppState, doc: Option<&Doc>, view: ViewKind) -> HashMap<&'static str, String> {
         let mut out = HashMap::new();
-        let Some(data) = &self.data else { return out };
-        let ci = self.coll_index(view);
-        let coll = data.colls.get(ci);
-        let list = data.games.get(self.game_coll).map(Vec::as_slice).unwrap_or(&[]);
-        let game =
-            if view == ViewKind::Collections { None } else { list.get(self.game_sel).map(|&i| &st.library.games[i]) };
-        let b = crate::theme::render::Binder {
-            game,
-            collection: coll,
-            theme_dir: doc.map(|d| d.dir()),
-            list: Some((self.game_sel, list.len())),
-            section: None,
-            focused: true,
-            page: view == ViewKind::Details,
-            collection_art: doc.and(self.theme.as_deref()).map(Theme::own_art),
-        };
+        if self.data.is_none() {
+            return out;
+        }
+        let b = self.binder(st, doc, view);
         for k in super::bindings::ALL {
             let mut s = String::new();
             b.value(k.key, false, &mut s);
@@ -279,6 +274,38 @@ impl Preview {
             out.insert(k.key, s.replace('\n', " "));
         }
         out
+    }
+
+    /// Whether the condition `cond` holds for what the preview shows now, and what each value
+    /// in it is, once each, in order.
+    pub fn condition_now(&self, st: &AppState, doc: Option<&Doc>, view: ViewKind, cond: &str) -> ConditionNow {
+        let b = self.binder(st, doc, view);
+        let mut values: Vec<(String, String)> = vec![];
+        for key in crate::theme::render::expr::bindings_in(cond) {
+            if !values.iter().any(|(k, _)| k == key) {
+                let value: String = b.resolve(&format!("{{{key}}}"), false).chars().take(80).collect();
+                values.push((key.to_string(), value.replace('\n', " ")));
+            }
+        }
+        ConditionNow { holds: b.condition(cond), values }
+    }
+
+    /// The values the preview's renderer reads for what it shows now.
+    fn binder<'a>(&'a self, st: &'a AppState, doc: Option<&'a Doc>, view: ViewKind) -> Binder<'a> {
+        let data = self.data.as_ref();
+        let list = data.and_then(|d| d.games.get(self.game_coll)).map(Vec::as_slice).unwrap_or(&[]);
+        let game =
+            if view == ViewKind::Collections { None } else { list.get(self.game_sel).map(|&i| &st.library.games[i]) };
+        Binder {
+            game,
+            collection: data.and_then(|d| d.colls.get(self.coll_index(view))),
+            theme_dir: doc.map(|d| d.dir()),
+            list: Some((self.game_sel, list.len())),
+            section: None,
+            focused: true,
+            page: view == ViewKind::Details,
+            collection_art: doc.and(self.theme.as_deref()).map(Theme::own_art),
+        }
     }
 
     /// What the preview shows for `view` while `layer` is being edited. The settings panel's layer

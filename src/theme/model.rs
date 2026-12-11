@@ -49,10 +49,7 @@
 //! share, `track` behind the rest); a stack child with `shrink = true` gives way to the
 //! children after it (a title next to a badge).
 //! `visible_if` / `hidden_if` (every element, also inside stacks and item templates) are
-//! conditions: a binding is true when it resolves to something non-empty; `!{x}` negates;
-//! `{a} == b`, `{a} != b` (numbers or text ignoring case, quotes optional; `== false` /
-//! `== true` compare truth values), `{a} > 3`, `<`,
-//! `>=`, `<=` (numbers); `&&` / `||` combine (`&&` first, no brackets).
+//! conditions, read as `theme/render/expr/cond.rs` describes.
 //! Containers and motion: element `stack` (children flow down or across with a gap; hidden or
 //! empty children take no space; see `Element::Stack`), `Common::item_elements` (item
 //! templates over every item of a grid / carousel / rows), `Common::transitions` (focus /

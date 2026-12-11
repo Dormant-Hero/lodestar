@@ -37,7 +37,7 @@ pub struct Shows<'a> {
     /// Every setting drawn, not only those shown before "All settings" is opened.
     pub all: bool,
     /// The groups the author opened or closed; the others are open when the element sets
-    /// anything in them.
+    /// anything in them, or while the panel holds them open.
     pub groups: &'a HashMap<Group, bool>,
     /// What a search found: only these are drawn, in open groups.
     pub found: Option<&'a [Found]>,
@@ -154,10 +154,12 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
         let keys = drawn.iter().flat_map(|w| &w.keys);
         let (set, all) = (keys.clone().filter(|k| k.set).count(), keys.count());
         let top = ui.cursor().top();
-        if !group_heading(ui, p, group, kind.label, set, all) {
+        let revealing = p.reveal.is_some_and(|r| drawn.iter().any(|w| w.keys.iter().any(|k| overlaps(r, &k.key))));
+        if !group_heading(ui, p, group, kind.label, set, all, revealing) {
             continue;
         }
         let opened = p.toggled == Some((group, true));
+        let (edits, reset) = (p.edits.len(), p.reset.is_some());
         for Walked { row, verdict, keys } in drawn {
             if let Widget::Table(_) = row.widget
                 && group == Group::Motion
@@ -182,6 +184,15 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             }
             one(ui, p, place, row, row.path, value, default, 0, verdict);
             extras(ui, p, kind, row.path, value);
+        }
+        // A change that takes out the last setting of a group doesn't fold the group away
+        // under the pointer: it is held open until something in it is set again.
+        if p.edits.len() > edits || p.reset.is_some() != reset {
+            if !p.held.contains(&group) {
+                p.held.push(group);
+            }
+        } else if set > 0 {
+            p.held.retain(|held| *held != group);
         }
         for f in elsewhere {
             not_here(ui, p, f);
@@ -213,14 +224,28 @@ fn not_here(ui: &mut Ui, p: &Panel, f: &Found) {
 
 /// A group's heading: the first two groups are always open; the others fold, saying how much
 /// of them is set while closed. Whether the group's rows are drawn: a click opens or closes
-/// it at once.
-fn group_heading(ui: &mut Ui, p: &mut Panel, group: Group, own: &'static str, set: usize, all: usize) -> bool {
+/// it at once, and a closed group holding the row to scroll to (`revealing`) opens.
+fn group_heading(
+    ui: &mut Ui,
+    p: &mut Panel,
+    group: Group,
+    own: &'static str,
+    set: usize,
+    all: usize,
+    revealing: bool,
+) -> bool {
     let title = group.title(own);
     if matches!(group, Group::Own | Group::Items) {
         heading(ui, title, p.pal);
         return true;
     }
-    let open = p.shows.everything || p.shows.found.is_some() || p.shows.groups.get(&group).copied().unwrap_or(set > 0);
+    let mut open = p.shows.everything
+        || p.shows.found.is_some()
+        || p.shows.groups.get(&group).copied().unwrap_or_else(|| set > 0 || p.held.contains(&group));
+    if revealing && !open && p.toggled.is_none() {
+        p.toggled = Some((group, true));
+        open = true;
+    }
     ui.add_space(6.0);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
     let chevron = if open { "▾" } else { "▸" };

@@ -250,8 +250,12 @@ pub struct Memory {
     /// How lengths read: in pixels or as shares.
     pub reading: super::units::Reading,
     /// The groups the author opened or closed, by name: the same for every element. A group
-    /// not in here is open when the element sets anything in it.
+    /// not in here is open when the element sets anything in it, or while it is `held`.
     pub groups: HashMap<Group, bool>,
+    /// The groups of one element of a screen held open with nothing set in them, since a
+    /// change in the panel took out their last setting. A group joins with a change in it and
+    /// leaves once it is drawn with something set; another selection lets go of them all.
+    pub held: Option<((ViewKind, ElPath), Vec<Group>)>,
     /// The header's count was clicked: every group is open and every setting drawn.
     pub everything: bool,
     /// The kinds "All settings" is open for.

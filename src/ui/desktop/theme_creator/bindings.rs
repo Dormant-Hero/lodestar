@@ -32,13 +32,17 @@ pub const ALL: &[Binding] = &[
     b("Game", "game.publisher", "Publisher", Text),
     b("Game", "game.genre", "Genres (comma separated)", Text),
     b("Game", "game.genrelist", "Genres (one pill each)", Text),
+    b("Game", "game.genres", "Genres (a list: [0] is the first)", Text),
     b("Game", "game.year", "Release year", Text),
     b("Game", "game.platform", "Platform", Text),
     b("Game", "game.source", "Store / library", Text),
+    b("Game", "game.sourcekey", "Store / library key (steam, gog …)", Text),
     b("Game", "game.tags", "Tags", Text),
     b("Game", "game.letter", "First letter", Text),
     b("Game", "game.size", "Install size", Text),
     b("Game", "game.status", "Install status", Text),
+    b("Game", "game.players", "Number of players", Text),
+    b("Game", "game.id", "Lodestar's number for the game", Text),
     b("Play", "game.playtimelabel", "Play time (“12h 30m played”)", Text),
     b("Play", "game.playtime", "Play time", Text),
     b("Play", "game.lastplayedlabel", "Last played (“Last played today”)", Text),
@@ -67,6 +71,9 @@ pub const ALL: &[Binding] = &[
     b("Controller", "game.deck", "Steam Deck rating (verified / playable / unsupported)", Flag),
     b("Controller", "game.decklabel", "Steam Deck rating (“Deck Verified”)", Text),
     b("Controller", "game.deckshort", "Steam Deck rating (“Verified”)", Text),
+    b("Controller", "game.protondb", "ProtonDB tier (platinum / gold …)", Flag),
+    b("Controller", "game.protondblabel", "ProtonDB tier (“ProtonDB Gold”)", Text),
+    b("Controller", "game.protondbshort", "ProtonDB tier (“Gold”)", Text),
     b("Game art", "art.cover", "Cover", Picture),
     b("Game art", "art.hero", "Background", Picture),
     b("Game art", "art.logo", "Logo", Picture),
@@ -103,6 +110,20 @@ pub fn find(key: &str) -> Option<&'static Binding> {
     ALL.iter().find(|b| b.key == key)
 }
 
+/// A value as the picker shows it beside its binding: a file by its name only, and an empty
+/// value as "empty", with what that means in a condition for a value made for conditions.
+pub fn shown(b: &Binding, value: &str) -> String {
+    if value.is_empty() {
+        return if b.kind == Flag { "empty (false)" } else { "empty" }.to_string();
+    }
+    if b.kind == Picture || b.key == "theme.dir" {
+        return std::path::Path::new(value)
+            .file_name()
+            .map_or_else(|| value.to_string(), |n| n.to_string_lossy().into_owned());
+    }
+    value.to_string()
+}
+
 /// The groups in order.
 pub fn groups() -> Vec<&'static str> {
     let mut g: Vec<&str> = vec![];
@@ -122,10 +143,47 @@ pub fn unknown_in(text: &str) -> Vec<String> {
         let after = &rest[open + 1..];
         let Some(close) = after.find('}') else { break };
         let key = after[..close].trim();
-        if !key.is_empty() && find(key).is_none() && !key.starts_with("game.genres") && !out.iter().any(|k| k == key) {
+        // `{game.tags[0]}`: an item of a known value.
+        let named = key
+            .strip_suffix(']')
+            .and_then(|k| k.rsplit_once('['))
+            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            .map_or(key, |(k, _)| k);
+        if !key.is_empty() && find(named).is_none() && !out.iter().any(|k| k == key) {
             out.push(key.to_string());
         }
         rest = &after[close + 1..];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find, shown, unknown_in};
+
+    #[test]
+    fn an_empty_value_says_so_and_what_it_means_in_a_condition() {
+        let at = |key| find(key).expect("a value");
+        assert_eq!(shown(at("game.favorite"), ""), "empty (false)");
+        assert_eq!(shown(at("game.played"), "true"), "true");
+        assert_eq!(shown(at("game.completion"), ""), "empty");
+        assert_eq!(shown(at("art.logo"), "/home/someone/art/logo.png"), "logo.png");
+        assert_eq!(shown(at("theme.dir"), "/home/someone/themes/mine"), "mine");
+    }
+
+    #[test]
+    fn an_item_of_a_known_value_is_no_typo() {
+        assert!(unknown_in("{game.tags[0]} {game.name[2]} {game.genres[1]} {game.genres}").is_empty());
+        assert_eq!(
+            unknown_in("{game.nmae[0]} {game.tags[x]} {game.nmae}"),
+            ["game.nmae[0]", "game.tags[x]", "game.nmae"]
+        );
+    }
+
+    #[test]
+    fn every_value_a_theme_can_bind_is_known() {
+        for key in crate::theme::render::bind::KEYS {
+            assert!(super::find(key).is_some(), "{key}");
+        }
+    }
 }

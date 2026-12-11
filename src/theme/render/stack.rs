@@ -48,21 +48,7 @@ pub(super) struct StackLayout {
 /// A `chips` text's parts: each "|"-separated template part resolved on its own (an empty
 /// binding drops its chip; a binding giving several values gives one pill each).
 pub(super) fn chip_parts(b: &Binder, text: &str) -> Vec<(String, Option<ChipIcon>)> {
-    let game = b.game;
-    text.split('|')
-        .flat_map(|p| {
-            let p = p.trim();
-            // Achievements get a bar under their text (how far along, page or library count).
-            let icon = if p.contains("game.achievements") {
-                b.resolve("{game.achievementspercent}", false).trim().parse::<f32>().ok().map(ChipIcon::Progress)
-            } else {
-                ChipIcon::of(p, game)
-            };
-            let v = b.resolve(p, false);
-            v.split('|').map(|x| (x.trim().to_string(), icon)).collect::<Vec<_>>()
-        })
-        .filter(|(p, _)| !p.is_empty())
-        .collect()
+    super::expr::chips(text).parts(b)
 }
 
 fn pos_px(v: f32, len: f32) -> Option<f32> {

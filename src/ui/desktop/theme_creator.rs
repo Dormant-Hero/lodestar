@@ -943,6 +943,10 @@ fn layout_page(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, bo
 /// The values picker: every value a theme can show, grouped, with what it is for the game /
 /// collection the preview shows now.
 fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
+    // A value picked in the frame before was for the panel drawn just now. One that no field
+    // took has no field any more (an undo took its element away): it is not kept for a field
+    // drawn later at the same place.
+    d.bind_pick = None;
     let Some(target) = d.bind.clone() else { return };
     let mut open = true;
     let mut chosen = None;
@@ -989,19 +993,10 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
                             let r = ui
                                 .add(egui::Button::new(RichText::new(b.label).size(12.5)).min_size(vec2(230.0, 22.0)));
                             ui.label(RichText::new(format!("{{{}}}", b.key)).monospace().size(11.0).color(pal.dim));
-                            let v = binder_vals.get(b.key).cloned().unwrap_or_default();
-                            let v = if v.is_empty() {
-                                "—".to_string()
-                            } else if b.kind == bindings::Use::Picture || b.key == "theme.dir" {
-                                // Files by their name only.
-                                std::path::Path::new(&v)
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or(v)
-                            } else {
-                                v
-                            };
-                            ui.add(egui::Label::new(RichText::new(v).size(11.5).color(pal.text)).truncate());
+                            let v = binder_vals.get(b.key).map_or("", String::as_str);
+                            let color = if v.is_empty() { pal.dim } else { pal.text };
+                            let v = bindings::shown(b, v);
+                            ui.add(egui::Label::new(RichText::new(v).size(11.5).color(color)).truncate());
                             if r.clicked() {
                                 chosen = Some(format!("{{{}}}", b.key));
                             }

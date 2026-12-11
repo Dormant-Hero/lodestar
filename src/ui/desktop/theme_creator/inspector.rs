@@ -469,6 +469,9 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
     let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
+    // A group is held open for one element: another selection, or none, lets go of it.
+    let selected = d.sel.as_ref().map(|p| (d.view, p));
+    d.insp.held.take_if(|(of, _)| Some((of.0, &of.1)) != selected);
     let Some(p) = d.sel.clone() else {
         let desktop_theme = &st.desktop_theme;
         let elsewhere = (desktop_theme.key != doc.key).then(|| match desktop_theme.file.theme.name.trim() {
@@ -524,7 +527,7 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let console = console.map(|k| super::preview::console_label(&k, st));
     let problems = d.doc.as_ref().map(|doc| kept::problems(doc, d.view, &p, &shown)).unwrap_or_default();
     let look = Look { values: &values, fonts: &fonts, palette: &palette, console, problems: &problems };
-    let asked = settings(ui, d, kind, &p, look, pal);
+    let asked = settings(ui, st, d, kind, &p, look, pal);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if nested {
@@ -599,7 +602,15 @@ struct Look<'a> {
 
 /// The settings of the element at `p`, drawn from the rows of its `kind`, and what they asked
 /// for.
-fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, look: Look, pal: &Pal) -> Option<Asked> {
+fn settings(
+    ui: &mut Ui,
+    st: &AppState,
+    d: &mut CreatorDlg,
+    kind: &'static Kind,
+    p: &ElPath,
+    look: Look,
+    pal: &Pal,
+) -> Option<Asked> {
     let Look { values, fonts, palette, console, problems } = look;
     let shown = shown_stack(d);
     let doc = d.doc.as_ref()?;
@@ -615,16 +626,22 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
             d.insp.search.clear();
         }
     }
+    let condition = |cond: &str| {
+        let now = d.pv.condition_now(st, Some(doc), d.view, cond);
+        controls::condition_line(now.holds, &now.values)
+    };
     let mut panel = Panel {
         pal,
         palette,
         fonts,
         values,
+        condition: Some(&condition),
         view: d.view,
         base: units::Base::new(place.parent, place.desktop, d.pv.shape.ratio()),
         reading: d.insp.reading,
         bind: &mut d.bind,
         pick: &mut d.bind_pick,
+        picked: None,
         salt: Id::unique(("ls_creator_insp", d.view, p)),
         top: p.sub.is_empty(),
         unfold: false,
@@ -639,6 +656,7 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
             found: found.as_deref(),
         },
         toggled: None,
+        held: d.insp.held.take().map(|(_, groups)| groups).unwrap_or_default(),
         marks: Some(layers::Marks {
             layered: layers::Layered::Element(&tables),
             editing: layers::Source::of(&d.layer),
@@ -654,10 +672,11 @@ fn settings(ui: &mut Ui, d: &mut CreatorDlg, kind: &'static Kind, p: &ElPath, lo
         gutter_unlinks: false,
     };
     row::element(ui, &mut panel, kind, place, &tables.shown, &tables.defaults);
-    let (toggled, asked) = (panel.toggled, panel.asked());
+    let (toggled, held, asked) = (panel.toggled, std::mem::take(&mut panel.held), panel.asked());
     if let Some((group, open)) = toggled {
         d.insp.groups.insert(group, open);
     }
+    d.insp.held = (!held.is_empty()).then(|| ((d.view, p.clone()), held));
     let hidden = row::hidden(kind, place, &tables.shown, &tables.defaults, problems);
     all_settings(ui, d, kind, hidden, pal);
     if found.is_some() {

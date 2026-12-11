@@ -137,7 +137,13 @@ Any element can have `visible_if` or `hidden_if`:
 visible_if = "{game.installed}"                      # shown when not empty
 hidden_if  = "{art.logo}"                            # hide the title text when there is a logo
 visible_if = "{game.achievementstotal} > 0 && {game.installed} == true"
+visible_if = "({game.favorite} || {game.playcount} > 3) && {game.genres} contains RPG"
+visible_if = "{game.sourcekey} in [steam, gog]"
 ```
+
+Conditions compare with `==`, `!=`, `<`, `<=`, `>`, `>=`, test whether a list holds an item with `contains` and
+whether a value is one of several with `in`, join parts with `&&` and `||`, and group them in brackets; `!` turns a
+value or a group around. The rules, quoting included, are in [expressions.md](docs/themes/expressions.md).
 
 ### Progress bars
 

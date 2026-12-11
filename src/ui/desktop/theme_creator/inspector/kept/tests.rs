@@ -123,3 +123,25 @@ fn a_value_that_couldnt_be_read_shows_what_is_used_in_its_rows_unit() {
     let field = texts.iter().filter(|(t, _)| t == "100").count();
     assert_eq!(field, 1, "the field shows what is used, not 0");
 }
+
+#[test]
+fn a_condition_that_cant_be_read_or_never_turns_around_is_marked_at_its_setting() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"x\"\n\
+                 visible_if = \"({game.installed} && {game.favorite}\"\nhidden_if = \"!{game.name} == Portal\"\n";
+    let doc = Doc::new("t".into(), "/nonexistent/kept".into(), theme).expect("a theme");
+    let said: Vec<(String, String, bool)> = problems(&doc, ViewKind::Games, &ElPath::top(0), &element(&doc))
+        .into_iter()
+        .map(|p| (p.key.clone(), p.words.clone(), p.marked()))
+        .collect();
+    let line = |key: &str, words: &str| (key.to_string(), words.to_string(), true);
+    assert_eq!(
+        said,
+        [
+            line("visible_if", "Lodestar can't read this condition, so it never shows: a bracket isn't closed."),
+            line(
+                "hidden_if",
+                "In “!{game.name} == Portal”, the “!” is read as text, not as “not”. To turn the test around, write “{game.name} != Portal”."
+            ),
+        ]
+    );
+}
