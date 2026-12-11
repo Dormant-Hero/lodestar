@@ -200,13 +200,22 @@ pub fn note(ui: &mut Ui, text: &str, pal: &Pal) {
 
 /// The user pressed, released or typed something this frame. Edits from the panels' widgets
 /// are taken only then: a widget that rounds or clamps a value on its own (a slider showing
-/// whole pixels) never changes a theme nobody touched.
+/// whole pixels) never changes a theme nobody touched. A cut comes without a key event, and an
+/// input method's text (fcitx, ibus) as `Ime` events: its composing text too, which a field
+/// shows while it is composed and the commit then replaces.
 pub fn user_acted(ctx: &egui::Context) -> bool {
     ctx.input(|i| {
         i.pointer.any_down()
             || i.pointer.any_released()
-            || i.events
-                .iter()
-                .any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)))
+            || i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Cut
+                        | egui::Event::Ime(_)
+                )
+            })
     })
 }

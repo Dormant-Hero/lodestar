@@ -1101,6 +1101,44 @@ fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
 }
 
+/// The text of a condition field `condition`, after a click in it and then `events`, one
+/// frame each.
+fn typed_in_condition(condition: &str, events: Vec<Vec<egui::Event>>) -> (CreatorDlg, Frames) {
+    let (mut d, mut frames, settled) = shown_when(condition);
+    for events in click_at(painted(&settled, condition, None)) {
+        frames.frame(&mut d, events);
+    }
+    for events in events {
+        frames.frame(&mut d, events);
+    }
+    (d, frames)
+}
+
+#[test]
+fn a_cut_in_a_field_takes_the_text_out() {
+    let select_all = key_press(egui::Key::A, egui::Modifiers::COMMAND);
+    let (d, _) = typed_in_condition("{game.favorite} && x", vec![vec![select_all], vec![egui::Event::Cut]]);
+    assert_eq!(first(&d).common().visible_if, None, "the cut text is gone from the theme");
+}
+
+#[test]
+fn text_from_an_input_method_goes_into_a_field_as_one_step_to_undo() {
+    let end = key_press(egui::Key::End, egui::Modifiers::NONE);
+    let preedit = |text: &str| {
+        let n = text.chars().count();
+        vec![egui::Event::Ime(egui::ImeEvent::Preedit { text: text.into(), active_range_chars: Some(n..n) })]
+    };
+    let commit = vec![egui::Event::Ime(egui::ImeEvent::Commit("你".into()))];
+    let (mut d, mut frames) =
+        typed_in_condition("{game.favorite}", vec![vec![end], preedit("n"), preedit("ni"), commit]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}你"));
+    // Composed and committed text stays after the frames that follow.
+    (0..2).for_each(|_| _ = frames.frame(&mut d, vec![]));
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}你"));
+    frames.window(&mut d, vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)]);
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}"));
+}
+
 #[test]
 fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in() {
     let now = |texts: &[(String, egui::Pos2)]| -> Vec<String> {
