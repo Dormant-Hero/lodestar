@@ -784,6 +784,13 @@ impl crate::app::AppState {
         }
     }
 
+    /// The game's stored rich description was cleared (`Db::replace_fetched`): asked for again
+    /// the next time its page shows, this session too.
+    pub(crate) fn rich_forget(&mut self, id: GameId) {
+        self.rich.asked.remove(&id);
+        self.rich.generation += 1;
+    }
+
     /// A rich-description fetch answered: stored ("" = the store has none, so it isn't asked
     /// again), and the game page told.
     pub(crate) fn rich_answered(&mut self, id: GameId, md: Option<&str>) {

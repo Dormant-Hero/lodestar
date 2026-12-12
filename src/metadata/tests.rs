@@ -1854,9 +1854,19 @@ fn rich_descriptions_show_only_when_switched_on() {
         g.edits.description = Some("Mine".into());
     });
     assert_eq!(st.rich_description(id), None, "the user's own text wins");
-    // Download metadata… replaces what was fetched: the rich text is fetched again too.
+    // Download metadata… replaces what was fetched: the rich text is fetched again too, this
+    // session (it was asked for once already).
+    st.library.update(id, |g| g.edits.description = None);
     st.db.replace_fetched(id, &Art::default(), &Metadata::default()).unwrap();
+    assert_eq!(st.rich_description(id), None, "not fetched yet");
+    assert!(st.rich.asked.contains(&id));
+    st.rich_answered(id, Some("Text"));
+    let generation = st.rich.generation;
+    let g = st.library.get(id).unwrap().clone();
+    st.store_lookup(id, &FetchResult::empty(&Job::from_game(&g)));
     assert_eq!(st.db.rich_description(id).unwrap(), None);
+    assert!(!st.rich.asked.contains(&id), "asked for again");
+    assert!(st.rich.generation > generation, "the page lets go of the old text");
 }
 
 /// A rich description's pictures: downloaded once each from Steam's own hosts only, a refused

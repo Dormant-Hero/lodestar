@@ -70,6 +70,7 @@ impl AppState {
         if r.wiki_backfill {
             self.wikipedia_backfill_done(id);
         }
+        self.rich_forget(id);
         if let Ok(Some(g)) = self.db.get(id) {
             self.library.update(id, |old| *old = g);
         }
