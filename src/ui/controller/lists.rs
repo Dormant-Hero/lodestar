@@ -189,9 +189,12 @@ impl ControllerUi {
     /// hiding the stores is how a player asks for PC in their place.
     pub(super) fn added_categories(&self) -> Vec<usize> {
         let c = &self.categories;
-        // Hiding Emulators, RomM or streamed games isn't asking for PC games instead.
+        // Hiding Emulators, RomM or streamed games isn't asking for PC games instead; hiding a
+        // library add-on is, like hiding any store.
         let stores_hidden = c.hidden.iter().any(|k| {
-            Source::from_key(k).is_some_and(|s| !matches!(s, Source::Emulator | Source::Romm | Source::Moonlight))
+            k.starts_with("addon:")
+                || Source::from_key(k)
+                    .is_some_and(|s| !matches!(s, Source::Emulator | Source::Romm | Source::Moonlight))
         });
         (0..self.colls.len())
             .filter(|&i| {

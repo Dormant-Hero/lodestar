@@ -19,7 +19,7 @@ pub fn rail_entries(entries: &[RailEntry]) -> &[RailEntry] {
 fn row_group(k: &CollectionKind) -> &'static str {
     match k {
         CollectionKind::Platform(_) | CollectionKind::Pc => "platforms",
-        CollectionKind::Source(_) => "sources",
+        CollectionKind::Source(_) | CollectionKind::Addon(_) => "sources",
         CollectionKind::User(_) | CollectionKind::Tag(_) => "collections",
         CollectionKind::All => "all",
         CollectionKind::Recent | CollectionKind::Favorites | CollectionKind::Installed | CollectionKind::Controller => {
@@ -67,7 +67,7 @@ pub fn pick_rows(specs: &[String], colls: &[CollectionItem], max: usize, added: 
             "controller" => kinds(&|k| matches!(k, CollectionKind::Controller), false),
             "all" => kinds(&|k| matches!(k, CollectionKind::All), false),
             "platforms" => kinds(&|k| matches!(k, CollectionKind::Platform(_)), true),
-            "sources" => kinds(&|k| matches!(k, CollectionKind::Source(_)), true),
+            "sources" => kinds(&|k| matches!(k, CollectionKind::Source(_) | CollectionKind::Addon(_)), true),
             "collections" => kinds(&|k| matches!(k, CollectionKind::User(_)), false),
             _ => colls.iter().position(|c| c.collection.key().eq_ignore_ascii_case(raw)).into_iter().collect(),
         };

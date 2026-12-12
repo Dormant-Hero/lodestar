@@ -89,7 +89,7 @@ pub fn intern(s: &str) -> &'static str {
 }
 
 /// The add-on id of an add-on game.
-fn addon_of(g: &Game) -> Option<&str> {
+pub fn addon_of(g: &Game) -> Option<&str> {
     (g.source == Source::Addon).then(|| super::split_source_id(&g.source_id).map(|(a, _)| a)).flatten()
 }
 

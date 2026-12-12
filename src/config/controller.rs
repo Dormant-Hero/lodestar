@@ -95,6 +95,9 @@ pub struct ControllerConfig {
 /// Settings → Categories: the player's changes to the categories controller mode lists, by
 /// collection key ("steam", "recent", "pc", "platform:pc_linux", "coll:7"). A key the library
 /// doesn't have (a store that was removed) is simply not shown. All games is always listed.
+/// Each library add-on is a category of its own ("addon:dlsite"); "addon" is the one category
+/// earlier versions had for all of them, and a player who hid it still has every add-on's
+/// category hidden until they show one (see [`Categories::shows`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Categories {
@@ -113,18 +116,30 @@ impl Categories {
 
     /// Is the category `key` listed? `default`: listed when the player chose nothing.
     pub fn shows(&self, key: &str, default: bool) -> bool {
-        if default { !self.hidden.iter().any(|k| k == key) } else { self.added.iter().any(|k| k == key) }
+        if self.default_for(key, default) {
+            !self.hidden.iter().any(|k| k == key)
+        } else {
+            self.added.iter().any(|k| k == key)
+        }
     }
 
     /// List the category `key` or not. Only differences from the default are kept, so a
     /// category back at its default leaves no trace.
     pub fn set(&mut self, key: &str, default: bool, show: bool) {
+        let default = self.default_for(key, default);
         self.hidden.retain(|k| k != key);
         self.added.retain(|k| k != key);
         if show != default {
             let list = if default { &mut self.hidden } else { &mut self.added };
             list.push(key.to_string());
         }
+    }
+
+    /// An add-on's category is not listed by default while the player has the old all-add-ons
+    /// category ("addon") hidden: that choice keeps hiding them, and an earlier Lodestar still
+    /// reads it.
+    fn default_for(&self, key: &str, default: bool) -> bool {
+        default && !(key.starts_with("addon:") && self.hidden.iter().any(|k| k == "addon"))
     }
 }
 

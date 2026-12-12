@@ -54,6 +54,12 @@ impl Library {
             push(CollectionKind::User(u.clone()), u.name.clone(), true);
         }
         for s in self.sources_present() {
+            if s == Source::Addon {
+                for (id, name, n) in self.addons_present() {
+                    push(CollectionKind::Addon(id), name, n >= MIN_STORE_GAMES);
+                }
+                continue;
+            }
             let n = visible().filter(|g| g.source == s).count();
             let default = n >= MIN_STORE_GAMES || matches!(s, Source::Emulator | Source::Romm);
             push(CollectionKind::Source(s), s.display().into(), default);
@@ -76,6 +82,26 @@ impl Library {
             .filter(|c| !c.hideable() || choice.shows(&c.collection.key(), c.default))
             .map(|c| c.collection)
             .collect()
+    }
+
+    /// The library add-ons with visible games, as (add-on id, the name of their games' source,
+    /// number of visible games), in name order: each is a store category of its own.
+    fn addons_present(&self) -> Vec<(String, String, usize)> {
+        let mut v: Vec<(String, String, usize)> = vec![];
+        for g in self.games.iter().filter(|g| !g.hidden) {
+            let Some(id) = crate::addons::registry::addon_of(g) else { continue };
+            match v.iter_mut().find(|(a, _, _)| a == id) {
+                Some(e) => e.2 += 1,
+                None => {
+                    let name = crate::addons::source_label(g)
+                        .or_else(|| crate::addons::registry::group_label(&format!("addon:{id}")))
+                        .unwrap_or(id);
+                    v.push((id.to_string(), name.to_string(), 1));
+                }
+            }
+        }
+        v.sort_by_cached_key(|(id, name, _)| (crate::names::folded(name).collect::<String>(), id.clone()));
+        v
     }
 
     /// The PC platforms (Playnite ids "pc_linux", "pc_windows" …) the PC category's visible
@@ -232,5 +258,66 @@ mod tests {
         assert_eq!(ids(&pc), [1, 2]);
         assert_eq!(ids(&win), [2]);
         assert!(l.collections().iter().any(|c| c.kind == CollectionKind::Pc), "not everything is PC");
+    }
+
+    /// A game of library add-on `addon` whose source is named `label` (None: unnamed).
+    fn addon_game(id: GameId, addon: &str, label: Option<&str>) -> Game {
+        let mut g = game(id, Source::Addon, Some("linux"));
+        g.source_id = format!("{addon}:g{id}");
+        g.source_label = label.map(String::from);
+        g
+    }
+
+    /// Two add-ons' games next to Steam's: each add-on is a store of its own, named by its
+    /// label and listed by default from three games on, like any store.
+    fn addon_library() -> Library {
+        let mut games: Vec<Game> = (1..=3).map(|i| game(i, Source::Steam, Some("linux"))).collect();
+        games.extend((10..=12).map(|i| addon_game(i, "zz-dlsite", Some("DLsite"))));
+        games.extend((20..=21).map(|i| addon_game(i, "demo", Some("Demo Store"))));
+        Library::new(games)
+    }
+
+    #[test]
+    fn every_addon_is_a_store_of_its_own() {
+        let l = addon_library();
+        let offered: Vec<(String, String, bool)> =
+            l.categories().iter().map(|c| (c.collection.key(), c.collection.name.clone(), c.default)).collect();
+        let stores: Vec<_> = offered.iter().filter(|(k, _, _)| k == "steam" || k.starts_with("addon")).collect();
+        assert_eq!(
+            stores,
+            [
+                &("steam".to_string(), "Steam".to_string(), true),
+                &("addon:demo".to_string(), "Demo Store".to_string(), false),
+                &("addon:zz-dlsite".to_string(), "DLsite".to_string(), true),
+            ],
+            "where the one Add-on store was, in name order"
+        );
+        assert_eq!(keys(&l.collections()), ["all", "steam", "addon:zz-dlsite"]);
+        let dlsite = &l.collections()[2];
+        let ids: Vec<GameId> = l.collection_games(dlsite).into_iter().map(|i| l.games[i].id).collect();
+        assert_eq!(ids, [10, 11, 12], "only its own add-on's games");
+        assert!(!dlsite.contains(&l.games[0]) && !dlsite.contains(&l.games[6]));
+    }
+
+    /// The one "addon" category earlier versions had: a player who hid it keeps every add-on
+    /// hidden, can show one of them, and other stores' choices don't change.
+    #[test]
+    fn the_old_addon_choice_still_hides_every_addon() {
+        let l = addon_library();
+        let mut c = Categories { hidden: vec!["addon".into(), "steam".into()], added: vec![] };
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all"]);
+        c.set("addon:zz-dlsite", true, true);
+        assert_eq!(c.added, ["addon:zz-dlsite"]);
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all", "addon:zz-dlsite"]);
+        c.set("addon:zz-dlsite", true, false);
+        assert!(c.added.is_empty());
+        assert_eq!(c.hidden, ["addon", "steam"], "the old choice stays for an earlier Lodestar");
+        c.set("steam", true, true);
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all", "steam"]);
+        // Without the old choice an add-on is hidden or added like any store.
+        let mut c = Categories::default();
+        c.set("addon:zz-dlsite", true, false);
+        c.set("addon:demo", false, true);
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all", "steam", "addon:demo"]);
     }
 }

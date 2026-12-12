@@ -148,6 +148,7 @@ pub fn key_for(c: &Collection) -> Option<&str> {
         CollectionKind::Favorites => "favorites",
         CollectionKind::Recent => "recent",
         CollectionKind::Source(s) => s.key(),
+        CollectionKind::Addon(_) => crate::model::Source::Addon.key(),
         CollectionKind::Platform(id) => id.as_str(),
         CollectionKind::Tag(_) | CollectionKind::User(_) => return None,
     };
