@@ -2071,3 +2071,25 @@ fn rich_description_media_have_a_share_of_the_folder() {
     let got: Vec<bool> = (0..4).map(|i| rich::media::picture(&dir, &format!("{cdn}/{i}.png")).is_some()).collect();
     assert_eq!(got, [true, true, true, false]);
 }
+
+/// With rich descriptions off, their pictures and clips leave the disk; the stored text stays,
+/// and switched on again the page fetches the pictures again.
+#[test]
+fn rich_description_pictures_go_when_switched_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    st.config.metadata.rich_descriptions = true;
+    let desc = rich::media::dir(&st.paths.art_dir());
+    std::fs::create_dir_all(&desc).unwrap();
+    std::fs::write(desc.join("0123456789abcdef.png"), b"x").unwrap();
+    st.rich.asked.insert(7);
+    st.rich_prune();
+    assert!(desc.exists(), "kept while on");
+    st.config.metadata.rich_descriptions = false;
+    let generation = st.rich.generation;
+    st.rich_prune();
+    assert!(!desc.exists());
+    assert!(st.rich.asked.is_empty() && st.rich.generation > generation, "asked again once on");
+    st.rich_prune();
+    assert!(!desc.exists(), "nothing there: nothing to do");
+}

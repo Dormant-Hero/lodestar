@@ -791,6 +791,26 @@ impl crate::app::AppState {
         }
     }
 
+    /// Rich descriptions are off: their pictures and clips are removed from disk, as nothing
+    /// shows them (at start and when the switch goes off). The stored texts stay, a few
+    /// kilobytes each; switched on again, a page shows its text at once and fetches the
+    /// pictures again, as it is told the folder changed.
+    pub(crate) fn rich_prune(&mut self) {
+        if self.config.metadata.rich_descriptions {
+            return;
+        }
+        let dir = rich::media::dir(&self.paths.art_dir());
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {
+                log::info!("metadata: rich descriptions are off: removed {}", dir.display());
+                self.rich.asked.clear();
+                self.rich.generation += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("metadata: removing {}: {e}", dir.display()),
+        }
+    }
+
     /// The game's stored rich description was cleared (`Db::replace_fetched`): asked for again
     /// the next time its page shows, this session too.
     pub(crate) fn rich_forget(&mut self, id: GameId) {

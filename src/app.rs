@@ -273,7 +273,7 @@ impl AppState {
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         addons.refresh();
-        let st = AppState {
+        let mut st = AppState {
             addons,
             images: ImageCache::new(ctx, paths.thumbs_dir()),
             launcher: Launcher::with_log_dir(ctx, paths.cache_dir.join("logs")),
@@ -344,6 +344,7 @@ impl AppState {
             config,
             db,
         };
+        st.rich_prune();
         (st, problem)
     }
 
@@ -680,6 +681,7 @@ impl AppState {
         self.metadata.set_config(&self.config.metadata);
         self.metadata.set_addons(&self.addons, &self.config.addons);
         self.art.set_config(&self.config.metadata);
+        self.rich_prune();
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
