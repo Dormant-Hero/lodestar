@@ -383,7 +383,9 @@ fn rich_desc_column_is_added_to_older_libraries() {
     {
         let mut db = Db::open(&path).unwrap();
         db.merge_scan(&[sg(Source::Steam, "1", "Steam Game")], &[Source::Steam]).unwrap();
-        db.conn.execute_batch("ALTER TABLE games DROP COLUMN rich_desc;").unwrap();
+        db.conn
+            .execute_batch("ALTER TABLE games DROP COLUMN rich_desc; ALTER TABLE games DROP COLUMN rich_desc_at;")
+            .unwrap();
     }
     let db = Db::open(&path).unwrap();
     let id = db.load_all().unwrap()[0].id;
@@ -392,8 +394,10 @@ fn rich_desc_column_is_added_to_older_libraries() {
     };
     let before = modified();
     assert_eq!(db.rich_description(id).unwrap(), None);
+    assert_eq!(db.rich_description_at(id).unwrap(), None);
     db.set_rich_description(id, "# Text").unwrap();
     assert_eq!(db.rich_description(id).unwrap().as_deref(), Some("# Text"));
+    assert!(db.rich_description_at(id).unwrap().is_some_and(|t| t > 0), "when it was fetched");
     assert_eq!(db.rich_description(id + 1000).unwrap(), None, "no such game");
     // Not the user's data: storing one doesn't count as a change to the game.
     assert_eq!(modified(), before);

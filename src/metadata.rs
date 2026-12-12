@@ -752,7 +752,8 @@ impl crate::app::AppState {
     /// while rich descriptions are off, when the user wrote their own description or
     /// Wikipedia's is shown (those win over the store's), or when the store has none. One never
     /// fetched is asked for (once a session; a failed fetch is tried again next session) and
-    /// arrives later: `RichDescriptions::generation` changes.
+    /// arrives later: `RichDescriptions::generation` changes. One older than `RICH_REFRESH` is
+    /// shown and asked for again, so a store page edited later is picked up.
     pub(crate) fn rich_description(&mut self, id: GameId) -> Option<String> {
         let g = self.library.get(id)?;
         let own = g.edits.description.as_deref().is_some_and(|d| !d.trim().is_empty());
@@ -760,7 +761,13 @@ impl crate::app::AppState {
             return None;
         }
         match self.db.rich_description(id) {
-            Ok(Some(md)) => (!md.is_empty()).then_some(md),
+            Ok(Some(md)) => {
+                let at = self.db.rich_description_at(id).ok().flatten().unwrap_or(0);
+                if crate::model::now_unix() - at > RICH_REFRESH && self.rich.asked.insert(id) {
+                    self.metadata.request_rich(g);
+                }
+                (!md.is_empty()).then_some(md)
+            }
             Ok(None) => {
                 if self.rich.asked.insert(id) {
                     self.metadata.request_rich(g);
@@ -801,6 +808,9 @@ impl crate::app::AppState {
         }
     }
 }
+
+/// How old a stored rich description may get (seconds) before its page asks for it again.
+const RICH_REFRESH: i64 = 30 * 24 * 3600;
 
 /// Rich descriptions on the app's side: the games asked for this session, and a counter the
 /// game page compares with its own to know when one arrived.

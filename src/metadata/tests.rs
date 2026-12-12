@@ -1854,9 +1854,16 @@ fn rich_descriptions_show_only_when_switched_on() {
         g.edits.description = Some("Mine".into());
     });
     assert_eq!(st.rich_description(id), None, "the user's own text wins");
+    // A description fetched over a month ago is shown, and asked for again (once).
+    st.library.update(id, |g| g.edits.description = None);
+    assert_eq!(st.rich_description(id).as_deref(), Some("Text"));
+    assert!(!st.rich.asked.contains(&id), "fetched lately");
+    let conn = rusqlite::Connection::open(st.paths.db_file()).unwrap();
+    conn.execute("UPDATE games SET rich_desc_at = 1 WHERE id = ?1", [id]).unwrap();
+    assert_eq!(st.rich_description(id).as_deref(), Some("Text"));
+    assert!(st.rich.asked.contains(&id), "asked for again");
     // Download metadata… replaces what was fetched: the rich text is fetched again too, this
     // session (it was asked for once already).
-    st.library.update(id, |g| g.edits.description = None);
     st.db.replace_fetched(id, &Art::default(), &Metadata::default()).unwrap();
     assert_eq!(st.rich_description(id), None, "not fetched yet");
     assert!(st.rich.asked.contains(&id));
