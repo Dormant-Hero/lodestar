@@ -1914,8 +1914,13 @@ fn rich_description_pictures_are_downloaded_from_the_store_only() {
     w.http.routes.insert(format!("{cdn}/busy.png"), Ok((200, PNG.to_vec())));
     w.process(&job, &on).unwrap();
     let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
-    assert_eq!(asked[1..], [format!("{cdn}/busy.png"), format!("{cdn}/odd.avif")]);
-    assert!(!rich::media::wanted(&dir, &format!("{cdn}/odd.avif")), "an AVIF that won't convert is remembered");
+    if crate::media::ffmpeg().is_some() {
+        assert_eq!(asked[1..], [format!("{cdn}/busy.png"), format!("{cdn}/odd.avif")]);
+        assert!(rich::media::failed_recently(&dir, &rich::media::cache_stem(&format!("{cdn}/odd.avif"))));
+    } else {
+        assert_eq!(asked[1..], [format!("{cdn}/busy.png")], "an AVIF waits for ffmpeg");
+    }
+    assert!(!rich::media::wanted(&dir, &format!("{cdn}/odd.avif")), "an AVIF that won't convert isn't asked again");
 }
 
 /// A rich description's clips are downloaded only where ffmpeg can play them, kept only when

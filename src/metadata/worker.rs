@@ -857,7 +857,7 @@ impl<H: Http> Worker<H> {
         if let Some(p) = existing(dir, &stem) {
             return Ok(Some(p));
         }
-        if media::failed_recently(dir, &stem) {
+        if media::failed_recently(dir, &stem) || media::waits_for_ffmpeg(url) {
             return Ok(None);
         }
         let Some(r) = self.rich_get(store, url, dir, &stem, MAX_IMAGE_BYTES)? else {

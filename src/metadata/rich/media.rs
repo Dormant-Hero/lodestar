@@ -42,7 +42,15 @@ pub fn picture(dir: &Path, url: &str) -> Option<PathBuf> {
 
 /// The picture at `url` isn't on disk, and didn't fail lately: downloading it is worth a try.
 pub fn wanted(dir: &Path, url: &str) -> bool {
-    picture(dir, url).is_none() && !failed_recently(dir, &cache_stem(url))
+    picture(dir, url).is_none() && !failed_recently(dir, &cache_stem(url)) && !waits_for_ffmpeg(url)
+}
+
+/// An AVIF picture (by its address) while ffmpeg isn't installed: not downloaded, as it couldn't
+/// be shown, and not remembered as failed either, so installing ffmpeg brings it at the next
+/// visit. (One served as AVIF under another name fails as it comes.)
+pub fn waits_for_ffmpeg(url: &str) -> bool {
+    url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase().ends_with(".avif")
+        && crate::media::ffmpeg().is_none()
 }
 
 /// Clips are worth downloading: ffmpeg is there to play them.
@@ -266,6 +274,12 @@ mod tests {
         assert!(avif_to_png(b"not an avif", &dest).is_err());
         assert!(!dest.exists());
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "nothing left behind");
+        let url = "https://shared.akamai.steamstatic.com/a.AVIF?t=1";
+        let ffmpeg = crate::media::ffmpeg().is_some();
+        assert_eq!(waits_for_ffmpeg(url), !ffmpeg);
+        assert_eq!(wanted(tmp.path(), url), ffmpeg, "without ffmpeg an AVIF waits, not marked failed");
+        assert!(!failed_recently(tmp.path(), &cache_stem(url)));
+        assert!(!waits_for_ffmpeg("https://shared.akamai.steamstatic.com/a.png"));
     }
 
     #[test]
