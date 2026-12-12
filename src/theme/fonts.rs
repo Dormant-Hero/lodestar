@@ -463,6 +463,19 @@ pub(crate) fn value_data(value: &str) -> Option<FontData> {
     load_source(&src)
 }
 
+/// The built-in symbols font (Latin, Greek, Cyrillic, arrows …), for text Lodestar outlines
+/// itself (a library add-on's name on its console card).
+pub(crate) fn builtin_symbols() -> &'static [u8] {
+    BUILTIN_SYMBOLS_TTF
+}
+
+/// The host's Chinese / Japanese / Korean font, loaded (memory-mapped) the first time text
+/// Lodestar outlines itself needs it; None when the computer has none.
+pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
+    static CJK: std::sync::OnceLock<Option<FontData>> = std::sync::OnceLock::new();
+    CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
+}
+
 fn load_source(src: &FontSource) -> Option<FontData> {
     match src {
         FontSource::File(p) => read_font(p).map(FontData::from_owned),

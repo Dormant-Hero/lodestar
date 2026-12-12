@@ -154,10 +154,12 @@ fn xml_attr(s: &str) -> String {
 
 /// The name on the card, as outlines (Lodestar's SVG renderer draws no text): Titillium Web
 /// SemiBold, 64 px down to 38 px, on one line or two, as `tools/gen-console-art.py` sets names.
+/// Letters it lacks come from the built-in symbols font (Greek, Cyrillic), then the computer's
+/// CJK font; a name with a letter none of them has gets no card.
 mod name {
     use skrifa::instance::{LocationRef, Size};
     use skrifa::outline::{DrawSettings, OutlinePen};
-    use skrifa::{FontRef, MetadataProvider};
+    use skrifa::{FontRef, GlyphId, MetadataProvider};
     use std::fmt::Write as _;
 
     const LEFT: f32 = 46.0;
@@ -165,35 +167,75 @@ mod name {
     /// Baseline of the last line: the line under the name (21 px at 748) and a gap.
     const BASE: f32 = 748.0 - 21.0 - 16.0;
 
-    /// Write the name's paths; returns the top of its first line (cap height), None when the
-    /// typeface is missing.
+    /// The typefaces, in the order a letter is looked up.
+    struct Faces(Vec<FontRef<'static>>);
+
+    impl Faces {
+        /// The faces that write every letter of `name`; None when one has no face.
+        fn for_name(name: &str) -> Option<Faces> {
+            let card = FontRef::new(crate::theme::fonts::bundled::data("titillium-web-semibold")?).ok()?;
+            let mut faces = Faces(vec![card]);
+            faces.0.extend(FontRef::new(crate::theme::fonts::builtin_symbols()).ok());
+            let has = |f: &Faces, c: char| c.is_whitespace() || f.glyph(c).is_some();
+            if !name.chars().all(|c| has(&faces, c)) {
+                let cjk = crate::theme::fonts::cjk_fallback()?;
+                faces.0.push(FontRef::from_index((*cjk.font).as_ref(), cjk.index).ok()?);
+            }
+            name.chars().all(|c| has(&faces, c)).then_some(faces)
+        }
+
+        /// The face and glyph that write `c`.
+        fn glyph(&self, c: char) -> Option<(&FontRef<'static>, GlyphId)> {
+            self.0.iter().find_map(|f| f.charmap().map(c).map(|g| (f, g)))
+        }
+
+        fn advance(&self, c: char, size: f32) -> f32 {
+            match self.glyph(c) {
+                Some((f, g)) => {
+                    f.glyph_metrics(Size::new(size), LocationRef::default()).advance_width(g).unwrap_or(0.0)
+                }
+                None => self.0[0]
+                    .glyph_metrics(Size::new(size), LocationRef::default())
+                    .advance_width(GlyphId::new(0))
+                    .unwrap_or(0.0),
+            }
+        }
+    }
+
+    /// Write the name's paths; returns the top of its first line (cap height). None when no
+    /// typeface writes one of its letters (the card would show a gap there), so the add-on
+    /// gets no card and themes write its name as text.
     pub(super) fn draw(out: &mut String, name: &str) -> Option<f32> {
-        let font = FontRef::new(crate::theme::fonts::bundled::data("titillium-web-semibold")?).ok()?;
-        let (size, lines) = fit(&font, name.trim());
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let faces = Faces::for_name(name)?;
+        let (size, lines) = fit(&faces, name);
         let lh = size * 1.02;
         let mut y = BASE;
         for line in lines.iter().rev() {
-            let d = outline(&font, line, LEFT, y, size);
+            let d = outline(&faces, line, LEFT, y, size);
             let _ =
                 write!(out, "<path d=\"{d}\" fill=\"#000000\" fill-opacity=\"0.35\" transform=\"translate(0 3)\"/>");
             let _ = write!(out, "<path d=\"{d}\" fill=\"#f6f8fb\"/>");
             y -= lh;
         }
-        let cap = font.metrics(Size::new(size), LocationRef::default()).cap_height.unwrap_or(size * 0.69);
+        let cap = faces.0[0].metrics(Size::new(size), LocationRef::default()).cap_height.unwrap_or(size * 0.69);
         Some(y + lh - cap)
     }
 
     /// The biggest size at which `text` fits on one line, or on two split at a space; else the
     /// smallest size, cut short with "…".
-    fn fit(font: &FontRef, text: &str) -> (f32, Vec<String>) {
+    fn fit(faces: &Faces, text: &str) -> (f32, Vec<String>) {
         let words: Vec<&str> = text.split_whitespace().collect();
         for size in (38..=64).rev().step_by(2).map(|s| s as f32) {
-            if width(font, text, size) <= MAX_W {
+            if width(faces, text, size) <= MAX_W {
                 return (size, vec![text.to_string()]);
             }
             let best = (1..words.len())
                 .map(|i| (words[..i].join(" "), words[i..].join(" ")))
-                .map(|(a, b)| (width(font, &a, size).max(width(font, &b, size)), a, b))
+                .map(|(a, b)| (width(faces, &a, size).max(width(faces, &b, size)), a, b))
                 .filter(|(w, _, _)| *w <= MAX_W)
                 .min_by(|x, y| x.0.total_cmp(&y.0));
             if let Some((_, a, b)) = best {
@@ -201,30 +243,26 @@ mod name {
             }
         }
         let mut short: String = text.to_string();
-        while !short.is_empty() && width(font, &format!("{short}…"), 38.0) > MAX_W {
+        while !short.is_empty() && width(faces, &format!("{short}…"), 38.0) > MAX_W {
             short.pop();
         }
         (38.0, vec![format!("{}…", short.trim_end())])
     }
 
-    fn width(font: &FontRef, text: &str, size: f32) -> f32 {
-        let map = font.charmap();
-        let m = font.glyph_metrics(Size::new(size), LocationRef::default());
-        text.chars().filter_map(|c| m.advance_width(map.map(c).unwrap_or_default())).sum()
+    fn width(faces: &Faces, text: &str, size: f32) -> f32 {
+        text.chars().map(|c| faces.advance(c, size)).sum()
     }
 
     /// SVG path data of `text` at `size` px, its left edge at `x`, on baseline `y`.
-    fn outline(font: &FontRef, text: &str, x: f32, y: f32, size: f32) -> String {
-        let map = font.charmap();
-        let glyphs = font.outline_glyphs();
-        let m = font.glyph_metrics(Size::new(size), LocationRef::default());
+    fn outline(faces: &Faces, text: &str, x: f32, y: f32, size: f32) -> String {
         let mut pen = Pen { d: String::new(), x, y };
         for c in text.chars() {
-            let gid = map.map(c).unwrap_or_default();
-            if let Some(g) = glyphs.get(gid) {
-                let _ = g.draw(DrawSettings::unhinted(Size::new(size), LocationRef::default()), &mut pen);
+            if let Some((f, g)) = faces.glyph(c)
+                && let Some(o) = f.outline_glyphs().get(g)
+            {
+                let _ = o.draw(DrawSettings::unhinted(Size::new(size), LocationRef::default()), &mut pen);
             }
-            pen.x += m.advance_width(gid).unwrap_or(0.0);
+            pen.x += faces.advance(c, size);
         }
         pen.d
     }
@@ -318,6 +356,36 @@ mod tests {
         let pm = renders(&card, None);
         let lit = (46..400).filter(|&x| (650..712).any(|y| pm.pixel(x, y).unwrap().red() > 230)).count();
         assert!(lit > 100, "{lit} columns of the name lit");
+    }
+
+    /// Letters the card's typeface lacks would leave a gap where the name is: no card then,
+    /// so the theme draws its own with the name as text.
+    #[test]
+    fn a_name_the_typeface_cannot_write_gets_no_card() {
+        let g = generic();
+        for name in ["தமிழ் கடை", "Store \u{13000}", "   "] {
+            assert_eq!(card_svg(&g, &Picture::Drawing, name), None, "{name}");
+        }
+        assert_eq!(make("art-test-tamil", None, "தமிழ்").card, None);
+    }
+
+    /// Greek and Cyrillic come from the built-in symbols font, Japanese from the computer's CJK
+    /// font when it has one: the name is lit where "Add-on" was.
+    #[test]
+    fn other_scripts_are_written_too() {
+        let g = generic();
+        let mut names = vec!["Café Ünïcode Store", "Книжный магазин", "Ελληνικά"];
+        if crate::theme::fonts::cjk_fallback().is_some() {
+            names.push("メロンブックス");
+        } else {
+            assert_eq!(card_svg(&g, &Picture::Drawing, "メロンブックス"), None);
+        }
+        for name in names {
+            let card = card_svg(&g, &Picture::Drawing, name).unwrap_or_else(|| panic!("{name}"));
+            let pm = renders(&card, None);
+            let lit = (46..400).filter(|&x| (650..712).any(|y| pm.pixel(x, y).unwrap().red() > 230)).count();
+            assert!(lit > 60, "{name}: {lit} columns lit");
+        }
     }
 
     #[test]

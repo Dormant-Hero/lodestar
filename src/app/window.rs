@@ -736,10 +736,14 @@ impl App {
             self.st.fonts.ensure(&ctx, &[&d, &c]);
         }
         if self.coverage_gen != self.st.library.generation {
-            // Both modes: load the CJK fallback font when a game name needs it (no-op otherwise).
+            // Both modes: load the CJK fallback font when a game name or an add-on's name (a
+            // controller-mode category) needs it (no-op otherwise).
             self.coverage_gen = self.st.library.generation;
             for g in &self.st.library.games {
                 self.st.fonts.request_coverage(g.display_name());
+                if g.source == crate::model::Source::Addon {
+                    self.st.fonts.request_coverage(g.source_name());
+                }
             }
         }
         let navs = self.collect_navs(&ctx);
