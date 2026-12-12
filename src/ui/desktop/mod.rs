@@ -37,6 +37,7 @@ mod own_window;
 mod pad;
 mod persist;
 mod random;
+mod rich;
 mod romm_ui;
 mod score;
 mod scroll;
@@ -225,6 +226,11 @@ pub struct DesktopUi {
     undo: Option<Undo>,
     /// (game id, library generation) → plain-text description.
     desc_cache: Option<(GameId, u64, String)>,
+    /// (game id, library generation, `RichDescriptions::generation`) → its rich description,
+    /// parsed (None: the plain one shows).
+    rich_cache: Option<(GameId, u64, u64, Option<std::rc::Rc<rich::Doc>>)>,
+    /// The clips playing in rich descriptions (rich.rs).
+    desc_videos: crate::media::video::Videos,
     /// `LODESTAR_UI_TIMING=1`: log the average time spent in `show()` every 120 frames.
     timing: Option<(Duration, u32, Duration)>,
     debug_open: Option<String>,
@@ -318,6 +324,8 @@ impl Default for DesktopUi {
             pad: Default::default(),
             undo: None,
             desc_cache: None,
+            rich_cache: None,
+            desc_videos: Default::default(),
             timing: None,
             debug_open: None,
             debug_menu: None,

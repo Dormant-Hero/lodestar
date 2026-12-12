@@ -157,6 +157,8 @@ pub struct AppState {
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
     /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
     pub title_backfill: crate::metadata::backfill::Backfill<()>,
+    /// Rich descriptions asked for this session and arrived (`AppState::rich_description`).
+    pub rich: crate::metadata::RichDescriptions,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
     pub lookups: crate::metadata::Lookups,
     /// "Scan for games" import checklist (addgame.rs).
@@ -271,7 +273,7 @@ impl AppState {
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         addons.refresh();
-        let st = AppState {
+        let mut st = AppState {
             addons,
             images: ImageCache::new(ctx, paths.thumbs_dir()),
             launcher: Launcher::with_log_dir(ctx, paths.cache_dir.join("logs")),
@@ -295,6 +297,7 @@ impl AppState {
                 "Wikipedia",
             ),
             title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
+            rich: Default::default(),
             lookups: Default::default(),
             import_state: Default::default(),
             merge_suggestions: vec![],
@@ -341,6 +344,7 @@ impl AppState {
             config,
             db,
         };
+        st.rich_prune();
         (st, problem)
     }
 
@@ -677,6 +681,7 @@ impl AppState {
         self.metadata.set_config(&self.config.metadata);
         self.metadata.set_addons(&self.addons, &self.config.addons);
         self.art.set_config(&self.config.metadata);
+        self.rich_prune();
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
@@ -1146,6 +1151,10 @@ impl AppState {
             match r.only {
                 Some(crate::metadata::OnlySource::Igdb) => self.igdb_backfill_done(r.id),
                 Some(crate::metadata::OnlySource::SteamTitle) => self.title_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::Rich) => {
+                    self.rich_answered(r.id, r.rich.as_deref());
+                    continue;
+                }
                 Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {

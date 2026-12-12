@@ -45,6 +45,7 @@ use draw::*;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
 use lists::*;
+pub use motion::desktop_reduces_motion;
 use motion::*;
 use plan::Step;
 use std::collections::HashMap;

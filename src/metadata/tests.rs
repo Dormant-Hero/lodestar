@@ -28,6 +28,11 @@ impl FakeHttp {
         self.routes.insert(url.to_string(), Ok((s, vec![])));
         self
     }
+    /// A 302 to `to` (kept as the route's body).
+    fn redirect(mut self, url: &str, to: &str) -> Self {
+        self.routes.insert(url.to_string(), Ok((302, to.as_bytes().to_vec())));
+        self
+    }
     fn net_err(mut self, url: &str) -> Self {
         self.routes.insert(url.to_string(), Err("connection refused".into()));
         self
@@ -35,13 +40,23 @@ impl FakeHttp {
 }
 
 impl Http for FakeHttp {
-    fn get(&mut self, url: &str, bearer: Option<&str>, _limit: u64) -> Result<HttpResponse, String> {
+    /// Like `UreqHttp`, a body larger than `limit` is `TOO_BIG`.
+    fn get(&mut self, url: &str, bearer: Option<&str>, limit: u64) -> Result<HttpResponse, String> {
         self.calls.push((url.to_string(), bearer.map(str::to_string)));
         match self.routes.get(url) {
+            Some(Ok((200, body))) if body.len() as u64 > limit => Err(worker::TOO_BIG.to_string()),
             Some(Ok((status, body))) => Ok(HttpResponse { status: *status, body: body.clone() }),
             Some(Err(e)) => Err(e.clone()),
             None => Ok(HttpResponse { status: 404, body: vec![] }),
         }
+    }
+
+    fn get_once(&mut self, url: &str, limit: u64) -> Result<(HttpResponse, Option<String>), String> {
+        let r = self.get(url, None, limit)?;
+        Ok(match r.status {
+            300..400 => (HttpResponse { status: r.status, body: vec![] }, String::from_utf8(r.body).ok()),
+            _ => (r, None),
+        })
     }
 
     /// Routed as "POST <url>\n<body>" (the Authorization header goes in `calls`' second field).
@@ -359,6 +374,17 @@ fn appdetails_failures() {
     assert_eq!(parse_appdetails(b"null", 1), AppDetails::Invalid);
     assert_eq!(parse_appdetails(b"<html>", 1), AppDetails::Invalid);
     assert_eq!(parse_appdetails(fixture!("appdetails_1245620.json"), 1), AppDetails::Invalid);
+}
+
+/// Text full of bare `&` signs (no `;` anywhere) decodes in linear time: each `&` looks for its
+/// `;` only as far as the longest entity name. Searching the whole rest took about 15 s for 1 MB.
+#[test]
+fn bare_ampersands_decode_quickly() {
+    let text = "&amp".repeat(250_000);
+    let start = std::time::Instant::now();
+    assert_eq!(decode_entities(&text), text);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(decode_entities("&amp;&verylongname;x"), "&&verylongname;x");
 }
 
 #[test]
@@ -1765,4 +1791,316 @@ fn own_addon_is_asked_first_by_id() {
     assert!(!asked("own-shop").contains("\"own\":true"));
     // Nothing applies: no answer at all.
     assert!(ask_all(&mut w, &steamless, &cfg, None, false).is_none());
+}
+
+/// Rich descriptions are fetched only with their switch on, only for a game a store knows by
+/// id, and the answer carries the store page's full description and nothing else (the game's
+/// metadata and art stay as they are).
+#[test]
+fn rich_descriptions_are_fetched_only_when_switched_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 7, source: Source::Steam, source_id: "1245620".into(), ..Game::blank("ELDEN RING") };
+    let job = Job::rich(&g).unwrap();
+    assert!(!eligible(&job, &cfg(true, None)), "off by default");
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    assert!(eligible(&job, &on));
+    assert!(!eligible(&job, &MetadataConfig { rich_descriptions: true, ..cfg(false, None) }), "Steam store off");
+    let row_off = MetadataConfig { meta_sources_off: vec!["Steam".into()], ..on.clone() };
+    assert!(!eligible(&job, &row_off), "Steam's metadata switched off");
+    assert!(Job::rich(&Game { id: 8, source: Source::Gog, ..Game::blank("Other") }).is_none());
+
+    let mut w =
+        worker(FakeHttp::default().ok(&appdetails_route(1245620), fixture!("appdetails_1245620.json")), tmp.path());
+    let r = w.process(&job, &on).unwrap();
+    assert_eq!(r.rich.as_deref(), Some("# Long text\n\nignored when short_description exists"));
+    assert_eq!((r.meta, r.art), (Metadata::default(), Art::default()));
+    // No page for it: "" (stored, so it isn't asked again). Trouble: tried again later.
+    w.http = FakeHttp::default().status(&appdetails_route(1245620), 404);
+    assert_eq!(w.process(&job, &on).unwrap().rich.as_deref(), Some(""));
+    w.http = FakeHttp::default().status(&appdetails_route(1245620), 429);
+    assert!(w.process(&job, &on).is_err());
+    w.http = FakeHttp::default().ok(&appdetails_route(1245620), b"null");
+    assert!(w.process(&job, &on).is_err());
+}
+
+#[test]
+fn appdetails_full_description() {
+    let html = appdetails_html(fixture!("appdetails_1245620.json"), 1245620).unwrap();
+    assert_eq!(html, "<h1>Long text</h1><p>ignored when short_description exists</p>");
+    // No detailed description: the "about" text.
+    let about = appdetails_html(fixture!("appdetails_about_only.json"), 440).unwrap();
+    assert!(about.starts_with("<p><img src="), "{about}");
+    assert_eq!(appdetails_html(fixture!("appdetails_fail.json"), 999999).as_deref(), Some(""));
+    assert_eq!(appdetails_html(b"null", 1), None);
+    // The converted text keeps nothing from an address that isn't Steam's.
+    assert!(!rich::from_html(MetaSource::Steam, &about).contains("example.invalid"));
+}
+
+/// The game page's rich description: only with the switch on, never over the user's own
+/// description or Wikipedia's, and one that arrives is stored and announced.
+#[test]
+fn rich_descriptions_show_only_when_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let scanned = [ScannedGame::new(Source::Steam, "1245620", "ELDEN RING")];
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&scanned, &[Source::Steam]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    let fetched_at = st.db.fetched_at(id).unwrap();
+    // (The Steam store is off in test states: nothing is asked online.)
+    assert_eq!(st.rich_description(id), None);
+    st.rich_answered(id, Some("## Rise\n\nText"));
+    assert_eq!(st.rich.generation, 1);
+    assert_eq!(st.rich_description(id), None, "switched off");
+    st.config.metadata.rich_descriptions = true;
+    assert_eq!(st.rich_description(id).as_deref(), Some("## Rise\n\nText"));
+    assert_eq!(st.db.fetched_at(id).unwrap(), fetched_at, "the metadata's fetch time stays");
+    st.rich_answered(id, Some(""));
+    assert_eq!(st.rich_description(id), None, "the store has none");
+    st.rich_answered(id, Some("Text"));
+    st.library.update(id, |g| g.meta.wikipedia = Some("https://en.wikipedia.org/wiki/Elden_Ring".into()));
+    assert_eq!(st.rich_description(id), None, "Wikipedia's text is shown");
+    st.library.update(id, |g| {
+        g.meta.wikipedia = None;
+        g.edits.description = Some("Mine".into());
+    });
+    assert_eq!(st.rich_description(id), None, "the user's own text wins");
+    // A description fetched over a month ago is shown, and asked for again (once).
+    st.library.update(id, |g| g.edits.description = None);
+    assert_eq!(st.rich_description(id).as_deref(), Some("Text"));
+    assert!(!st.rich.asked.contains(&id), "fetched lately");
+    let conn = rusqlite::Connection::open(st.paths.db_file()).unwrap();
+    conn.execute("UPDATE games SET rich_desc_at = 1 WHERE id = ?1", [id]).unwrap();
+    assert_eq!(st.rich_description(id).as_deref(), Some("Text"));
+    assert!(st.rich.asked.contains(&id), "asked for again");
+    // Download metadata… replaces what was fetched: the rich text is fetched again too, this
+    // session (it was asked for once already).
+    st.db.replace_fetched(id, &Art::default(), &Metadata::default()).unwrap();
+    assert_eq!(st.rich_description(id), None, "not fetched yet");
+    assert!(st.rich.asked.contains(&id));
+    st.rich_answered(id, Some("Text"));
+    let generation = st.rich.generation;
+    let g = st.library.get(id).unwrap().clone();
+    st.store_lookup(id, &FetchResult::empty(&Job::from_game(&g)));
+    assert_eq!(st.db.rich_description(id).unwrap(), None);
+    assert!(!st.rich.asked.contains(&id), "asked for again");
+    assert!(st.rich.generation > generation, "the page lets go of the old text");
+}
+
+/// A rich description's pictures: downloaded once each from Steam's own hosts only, a refused
+/// or broken one remembered (not asked for again at once), trouble on the server not.
+#[test]
+fn rich_description_pictures_are_downloaded_from_the_store_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html = format!(
+        r#"<img src="{cdn}/a.jpg?t=1"><img src="{cdn}/a.jpg?t=2"><img src="http://{}/b.jpg">
+        <img src="https://192.168.1.2/c.jpg"><img src="{cdn}/gone.png"><img src="{cdn}/page.png">
+        <img src="{cdn}/busy.png"><img src="{cdn}/odd.avif">"#,
+        &cdn["https://".len()..]
+    );
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/a.jpg?t=1"), JPEG)
+            .status(&format!("{cdn}/gone.png"), 404)
+            .ok(&format!("{cdn}/page.png"), b"<html>")
+            .status(&format!("{cdn}/busy.png"), 503)
+            .ok(&format!("{cdn}/odd.avif"), b"\0\0\0\x1cftypavif not really"),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let job = Job::rich(&g).unwrap();
+    let md = w.process(&job, &on).unwrap().rich.unwrap();
+    assert!(!md.contains("192.168") && !md.contains("http://"), "{md}");
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(
+        asked[1..],
+        [format!("{cdn}/a.jpg?t=1"), format!("{cdn}/gone.png"), format!("{cdn}/page.png"), format!("{cdn}/busy.png")],
+        "each picture once, nothing after the server's trouble"
+    );
+    let dir = rich::media::dir(tmp.path());
+    assert!(rich::media::picture(&dir, &format!("{cdn}/a.jpg")).is_some());
+    for gone in ["gone.png", "page.png"] {
+        assert!(!rich::media::wanted(&dir, &format!("{cdn}/{gone}")), "{gone} is remembered");
+    }
+    assert!(rich::media::wanted(&dir, &format!("{cdn}/busy.png")), "tried again next time");
+    // Next time: the picture on disk and the failed ones aren't asked for again.
+    w.http.calls.clear();
+    w.http.routes.insert(format!("{cdn}/busy.png"), Ok((200, PNG.to_vec())));
+    w.process(&job, &on).unwrap();
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    if crate::media::ffmpeg().is_some() {
+        assert_eq!(asked[1..], [format!("{cdn}/busy.png"), format!("{cdn}/odd.avif")]);
+        assert!(rich::media::failed_recently(&dir, &rich::media::cache_stem(&format!("{cdn}/odd.avif"))));
+    } else {
+        assert_eq!(asked[1..], [format!("{cdn}/busy.png")], "an AVIF waits for ffmpeg");
+    }
+    assert!(!rich::media::wanted(&dir, &format!("{cdn}/odd.avif")), "an AVIF that won't convert isn't asked again");
+}
+
+/// A rich description's clips are downloaded only where ffmpeg can play them, kept only when
+/// they are video files, and never from another host.
+#[test]
+fn rich_description_clips_need_ffmpeg() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://video.akamai.steamstatic.com/store_trailers/1";
+    let html = format!(
+        r#"<video poster="{cdn}/p.jpg"><source src="{cdn}/a.webm?t=1"></video>
+        <video><source src="{cdn}/b.mp4"></video><video><source src="https://example.com/c.webm"></video>"#
+    );
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/p.jpg"), JPEG)
+            .ok(&format!("{cdn}/a.webm?t=1"), &[0x1A, 0x45, 0xDF, 0xA3, 0, 0])
+            .ok(&format!("{cdn}/b.mp4"), b"<html>"),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let md = w.process(&Job::rich(&g).unwrap(), &on).unwrap().rich.unwrap();
+    assert!(!md.contains("example.com"), "{md}");
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    let dir = rich::media::dir(tmp.path());
+    if rich::media::clips_wanted() {
+        assert_eq!(asked[1..], [format!("{cdn}/p.jpg"), format!("{cdn}/a.webm?t=1"), format!("{cdn}/b.mp4")]);
+        assert!(rich::media::clip(&dir, &format!("{cdn}/a.webm")).is_some());
+        assert!(!rich::media::clip_wanted(&dir, &format!("{cdn}/b.mp4")), "not a video: remembered");
+    } else {
+        assert_eq!(asked[1..], [format!("{cdn}/p.jpg")], "no ffmpeg: the still only");
+    }
+}
+
+/// A picture larger than the download cap is not kept, is remembered like a refused one (it is
+/// still that large next time), and doesn't stop the pictures after it.
+#[test]
+fn rich_description_pictures_over_the_cap_are_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html = format!(r#"<img src="{cdn}/huge.png"><img src="{cdn}/a.jpg">"#);
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut huge = PNG.to_vec();
+    huge.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/huge.png"), &huge)
+            .ok(&format!("{cdn}/a.jpg"), JPEG),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let job = Job::rich(&g).unwrap();
+    w.process(&job, &on).unwrap();
+    let dir = rich::media::dir(tmp.path());
+    assert!(rich::media::picture(&dir, &format!("{cdn}/huge.png")).is_none());
+    assert!(!rich::media::wanted(&dir, &format!("{cdn}/huge.png")), "remembered");
+    assert!(rich::media::picture(&dir, &format!("{cdn}/a.jpg")).is_some(), "the next one still comes");
+    w.http.calls.clear();
+    w.process(&job, &on).unwrap();
+    assert_eq!(w.http.calls.len(), 1, "only the description: {:?}", w.http.calls);
+}
+
+/// A description's picture is followed through a redirect only to where the description itself
+/// may point: https on the store's hosts. A redirect elsewhere is not followed and remembered.
+#[test]
+fn rich_description_redirects_stay_on_the_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html =
+        format!(r#"<img src="{cdn}/a.jpg"><img src="{cdn}/b.jpg"><img src="{cdn}/c.jpg"><img src="{cdn}/d.jpg">"#);
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .redirect(&format!("{cdn}/a.jpg"), "https://192.168.1.2/a.jpg")
+            .redirect(&format!("{cdn}/b.jpg"), "http://shared.akamai.steamstatic.com/b.jpg")
+            .redirect(&format!("{cdn}/c.jpg"), "/store_item_assets/c2.jpg")
+            .ok("https://shared.akamai.steamstatic.com/store_item_assets/c2.jpg", JPEG)
+            .redirect(&format!("{cdn}/d.jpg"), &format!("{cdn}/d.jpg")),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    w.process(&Job::rich(&g).unwrap(), &on).unwrap();
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    assert!(!asked.iter().any(|u| u.contains("192.168") || u.starts_with("http:")), "{asked:?}");
+    let dir = rich::media::dir(tmp.path());
+    for (name, kept) in [("a", false), ("b", false), ("c", true), ("d", false)] {
+        assert_eq!(rich::media::picture(&dir, &format!("{cdn}/{name}.jpg")).is_some(), kept, "{name}");
+        assert!(!rich::media::wanted(&dir, &format!("{cdn}/{name}.jpg")), "{name} isn't asked for again");
+    }
+    assert_eq!(asked.iter().filter(|u| u.ends_with("/d.jpg")).count(), 4, "a redirect loop ends");
+}
+
+/// The real client's `get_once` hands a redirect back instead of following it.
+#[test]
+fn get_once_never_follows_a_redirect() {
+    use std::io::{Read, Write};
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let to = format!("http://{}/elsewhere", other.local_addr().unwrap());
+    let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/start", first.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = first.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = s.read(&mut buf);
+        let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        s.write_all(answer.as_bytes()).unwrap();
+    });
+    let (r, location) = worker::UreqHttp::new().get_once(&url, 1024).unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 302);
+    assert!(location.is_some_and(|l| l.ends_with("/elsewhere")));
+    assert!(other.accept().is_err(), "the other host was never asked");
+}
+
+/// One description's pictures take at most their share of the folder: the downloads stop once
+/// it is reached.
+#[test]
+fn rich_description_media_have_a_share_of_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html: String = (0..4).map(|i| format!(r#"<img src="{cdn}/{i}.png">"#)).collect();
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut big = PNG.to_vec();
+    big.resize((rich::media::PER_DESCRIPTION / 3 + 1) as usize, 0);
+    let mut http = FakeHttp::default().ok(&appdetails_route(1), body.as_bytes());
+    for i in 0..4 {
+        http = http.ok(&format!("{cdn}/{i}.png"), &big);
+    }
+    let mut w = worker(http, tmp.path());
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    w.process(&Job::rich(&g).unwrap(), &on).unwrap();
+    let dir = rich::media::dir(tmp.path());
+    let got: Vec<bool> = (0..4).map(|i| rich::media::picture(&dir, &format!("{cdn}/{i}.png")).is_some()).collect();
+    assert_eq!(got, [true, true, true, false]);
+}
+
+/// With rich descriptions off, their pictures and clips leave the disk; the stored text stays,
+/// and switched on again the page fetches the pictures again.
+#[test]
+fn rich_description_pictures_go_when_switched_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    st.config.metadata.rich_descriptions = true;
+    let desc = rich::media::dir(&st.paths.art_dir());
+    std::fs::create_dir_all(&desc).unwrap();
+    std::fs::write(desc.join("0123456789abcdef.png"), b"x").unwrap();
+    st.rich.asked.insert(7);
+    st.rich_prune();
+    assert!(desc.exists(), "kept while on");
+    st.config.metadata.rich_descriptions = false;
+    let generation = st.rich.generation;
+    st.rich_prune();
+    assert!(!desc.exists());
+    assert!(st.rich.asked.is_empty() && st.rich.generation > generation, "asked again once on");
+    st.rich_prune();
+    assert!(!desc.exists(), "nothing there: nothing to do");
 }

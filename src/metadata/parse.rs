@@ -18,21 +18,37 @@ pub enum AppDetails {
     Invalid,
 }
 
-/// Parse `https://store.steampowered.com/api/appdetails?appids=<appid>`.
-pub fn parse_appdetails(body: &[u8], appid: u32) -> AppDetails {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return AppDetails::Invalid;
+/// What an `appdetails` answer holds for one app (see `AppDetails`).
+enum AppData {
+    Found(Value),
+    NotFound,
+    Invalid,
+}
+
+fn app_data(body: &[u8], appid: u32) -> AppData {
+    let Ok(mut v) = serde_json::from_slice::<Value>(body) else {
+        return AppData::Invalid;
     };
-    let Some(entry) = v.get(appid.to_string()) else {
-        return AppDetails::Invalid;
+    let Some(entry) = v.get_mut(appid.to_string()) else {
+        return AppData::Invalid;
     };
     match entry.get("success").and_then(Value::as_bool) {
         Some(true) => {}
-        Some(false) => return AppDetails::NotFound,
-        None => return AppDetails::Invalid,
+        Some(false) => return AppData::NotFound,
+        None => return AppData::Invalid,
     }
-    let Some(d) = entry.get("data").filter(|d| d.is_object()) else {
-        return AppDetails::NotFound;
+    match entry.get_mut("data").filter(|d| d.is_object()) {
+        Some(d) => AppData::Found(d.take()),
+        None => AppData::NotFound,
+    }
+}
+
+/// Parse `https://store.steampowered.com/api/appdetails?appids=<appid>`.
+pub fn parse_appdetails(body: &[u8], appid: u32) -> AppDetails {
+    let d = match app_data(body, appid) {
+        AppData::Found(d) => d,
+        AppData::NotFound => return AppDetails::NotFound,
+        AppData::Invalid => return AppDetails::Invalid,
     };
     let text = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("");
     let short = strip_html(text("short_description"));
@@ -90,6 +106,20 @@ pub fn parse_appdetails(body: &[u8], appid: u32) -> AppDetails {
         features: crate::model::features_from_steam_categories(&cats),
         ..Default::default()
     }))
+}
+
+/// The store page's full description as the store wrote it (`detailed_description`, else
+/// `about_the_game`; HTML), for rich descriptions: "" when the store has no such app or text,
+/// None when the answer isn't one (`AppDetails::Invalid`).
+pub fn appdetails_html(body: &[u8], appid: u32) -> Option<String> {
+    let d = match app_data(body, appid) {
+        AppData::Found(d) => d,
+        AppData::NotFound => return Some(String::new()),
+        AppData::Invalid => return None,
+    };
+    let text = |k: &str| d.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let detailed = text("detailed_description");
+    Some(if detailed.is_empty() { text("about_the_game") } else { detailed }.to_string())
 }
 
 /// At most this many of the community's tags are kept (the hover page lists Steam's top 20,
@@ -244,7 +274,9 @@ pub fn decode_entities(s: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let semi = after.find(';').filter(|&i| i <= 10);
+        // An entity name is at most 10 bytes, so look for its `;` only that far: searching the
+        // whole rest made text full of bare `&` signs quadratic.
+        let semi = after.bytes().take(11).position(|b| b == b';');
         let decoded = semi.and_then(|i| entity(&after[..i]).map(|c| (c, i)));
         match decoded {
             Some((c, i)) => {

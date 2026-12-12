@@ -111,6 +111,26 @@ fn the_play_row_never_uses_another_games_store_state() {
     assert_eq!(ui.caps_now(&st, 1), *ui.caps_for(1).unwrap());
 }
 
+/// A rich description is parsed once per game, not every frame: the same parsed copy comes back
+/// until another one arrives, and nothing is read while rich descriptions are off.
+#[test]
+fn rich_descriptions_are_parsed_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let scanned = [crate::model::ScannedGame::new(Source::Steam, "1", "Game")];
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&scanned, &[Source::Steam]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    st.rich_answered(id, Some("## One\n\nText"));
+    let mut ui = DesktopUi::new();
+    assert!(ui.rich_doc(&mut st, id).is_none(), "switched off");
+    st.config.metadata.rich_descriptions = true;
+    let first = ui.rich_doc(&mut st, id).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&first, &ui.rich_doc(&mut st, id).unwrap()), "parsed once");
+    st.rich_answered(id, Some("## Two"));
+    assert!(!std::rc::Rc::ptr_eq(&first, &ui.rich_doc(&mut st, id).unwrap()), "the new one is parsed");
+}
+
 /// The right-click menu's first entry says what it does for a game only Epic's own launcher
 /// had: Open in Epic, never Install.
 #[test]

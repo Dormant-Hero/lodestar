@@ -55,6 +55,10 @@ impl Http for FixtureHttp {
         Ok(self.answer(url))
     }
 
+    fn get_once(&mut self, url: &str, _limit: u64) -> Result<(HttpResponse, Option<String>), String> {
+        Ok((self.answer(url), None))
+    }
+
     fn post(
         &mut self,
         url: &str,
