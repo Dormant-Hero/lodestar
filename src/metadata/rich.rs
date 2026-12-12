@@ -582,11 +582,20 @@ impl Converter {
                 }
             }
             ("a", false) => {
+                // Bold or italic open around the link is closed first: a marker that opened
+                // before the link and closed inside it would pair across the link's brackets,
+                // and an empty pair removed there would cut into the link's text.
+                self.end_inline();
                 self.link = self.url(tag, "href", Use::Link).map(|href| (href, self.out.len()));
             }
             ("a", true) => {
                 let Some((href, start)) = self.link.take() else { return };
                 self.end_inline();
+                // Nothing before the link is ever taken back (see the opening tag); if a later
+                // change breaks that, the link stays text instead of cutting a character.
+                if !self.out.is_char_boundary(start) {
+                    return;
+                }
                 let label = self.out[start..].trim();
                 // A linked picture or clip stays one (it sits on lines of its own): a link is
                 // text on one line.

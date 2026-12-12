@@ -130,6 +130,15 @@ fn text_may_start_with_any_character() {
 }
 
 #[test]
+fn bold_or_italic_around_a_link_start() {
+    let s = "https://store.steampowered.com/app/1";
+    assert_eq!(md(&format!("x<b><a href=\"{s}\"></b></a>")), "x");
+    assert_eq!(md(&format!("x<b><a href=\"{s}\"></b>abc</a>")), format!("x[abc]({s})"));
+    assert_eq!(md(&format!("x<i><a href=\"{s}\"></i>a\u{e9}</a>")), format!("x[a\u{e9}]({s})"));
+    assert_eq!(md(&format!("<b>Key: <a href=\"{s}\">store</a></b> y")), format!("**Key:** [store]({s}) y"));
+}
+
+#[test]
 fn steam_clips_become_clip_blocks() {
     let html = format!(
         r#"<p>Before</p><video class="bb_img" autoplay muted loop playsinline poster="{CDN}/x.poster.avif?t=1">
