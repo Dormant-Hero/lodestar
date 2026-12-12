@@ -119,6 +119,17 @@ fn a_lone_less_than_sign_is_text() {
 }
 
 #[test]
+fn text_may_start_with_any_character() {
+    // A character of more than one byte at the start or right after a tag.
+    assert_eq!(md("\u{e9}lan"), "\u{e9}lan");
+    assert_eq!(md("Features:<br>\u{2022} Fast<br>\u{2022} Fun"), "Features:\n\u{2022} Fast\n\u{2022} Fun");
+    assert_eq!(md("<p>\u{201c}Great\u{201d}</p>"), "\u{201c}Great\u{201d}");
+    assert_eq!(md("<h2>\u{65e5}\u{672c}</h2>"), "## \u{65e5}\u{672c}");
+    assert_eq!(md("a <\u{e9}"), "a <\u{e9}");
+    assert_eq!(md("<b>\u{1f600}</b>\u{2122}"), "**\u{1f600}**\u{2122}");
+}
+
+#[test]
 fn steam_clips_become_clip_blocks() {
     let html = format!(
         r#"<p>Before</p><video class="bb_img" autoplay muted loop playsinline poster="{CDN}/x.poster.avif?t=1">

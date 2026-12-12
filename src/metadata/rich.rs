@@ -434,8 +434,10 @@ pub fn from_html(store: MetaSource, html: &str) -> String {
             c.tag(&name, closing, tag);
             continue;
         }
-        // Text up to the next `<` (a `<` that isn't a known tag is text too).
-        let next = rest[1..].find('<').map_or(rest.len(), |n| n + 1);
+        // Text up to the next `<` (a `<` that isn't a known tag is text too). The search starts
+        // after the first character, whole: it may be `é`, `•` or `“`, more than one byte.
+        let w = rest.chars().next().map_or(1, char::len_utf8);
+        let next = rest[w..].find('<').map_or(rest.len(), |n| n + w);
         c.text(&rest[..next]);
         rest = &rest[next..];
     }
