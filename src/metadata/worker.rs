@@ -693,7 +693,12 @@ impl<H: Http> Worker<H> {
             s if is_definitive(s) => String::new(),
             s => return Err(Transient(format!("appdetails: HTTP {s}"))),
         };
-        let md = rich::from_html(MetaSource::Steam, &html);
+        // The text is the store's: should it still find a bug in the converter, that game has no
+        // rich description, and the metadata thread (every later lookup) carries on.
+        let md = std::panic::catch_unwind(|| rich::from_html(MetaSource::Steam, &html)).unwrap_or_else(|_| {
+            log::warn!("metadata: the description of Steam app {appid} couldn't be converted");
+            String::new()
+        });
         self.rich_media(MetaSource::Steam, &md);
         Ok(Some(md))
     }

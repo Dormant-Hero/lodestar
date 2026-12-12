@@ -295,3 +295,111 @@ fn store_text_is_escaped() {
     );
     assert_eq!(escape("a*b"), "a\\*b");
 }
+
+/// Many generated descriptions (tags, entities, markup characters, text of every width) go
+/// through the converter and the parser without a panic, and stay within the length limit.
+#[test]
+fn generated_descriptions_never_panic() {
+    const PIECES: &[&str] = &[
+        "<b>",
+        "</b>",
+        "<i>",
+        "</i>",
+        "<strong>",
+        "</em>",
+        "<p>",
+        "</p>",
+        "<br>",
+        "<br/>",
+        "<li>",
+        "</li>",
+        "<ul>",
+        "<h2>",
+        "</h2>",
+        "<hr>",
+        "<a href=\"https://store.steampowered.com/app/1\">",
+        "<a href='https://evil.example/'>",
+        "</a>",
+        "<img src=\"https://shared.akamai.steamstatic.com/a.jpg\" alt=\"\u{e9}\">",
+        "<img src=http://x/y.png>",
+        "<video poster=\"https://shared.akamai.steamstatic.com/p.jpg\">",
+        "<source src=\"https://shared.akamai.steamstatic.com/v.webm\">",
+        "</video>",
+        "<script>",
+        "</script>",
+        "<style>",
+        "<iframe>",
+        "<!--",
+        "-->",
+        "<",
+        ">",
+        "<b",
+        "<a ",
+        "</",
+        "<Enter>",
+        "&amp;",
+        "&lt;",
+        "&#x1F600;",
+        "&#99999999;",
+        "&",
+        "&nbsp;",
+        "\u{e9}",
+        "\u{65e5}\u{672c}",
+        "\u{1f600}",
+        "\u{2122}",
+        "\u{2022}",
+        "\u{201c}",
+        "\u{201d}",
+        "\u{2014}",
+        "\\",
+        "*",
+        "**",
+        "[",
+        "](",
+        "![",
+        "[![](",
+        ")",
+        "#",
+        "- ",
+        "---",
+        "\n",
+        " ",
+        "  ",
+        "word",
+        "x",
+        "\u{a0}",
+    ];
+    // Every other description only nests bold, italic and links, where markers and links
+    // interact.
+    const NESTING: &[&str] = &[
+        "<b>",
+        "</b>",
+        "<i>",
+        "</i>",
+        "<a href=\"https://store.steampowered.com/app/1\">",
+        "</a>",
+        "x",
+        "\u{e9}",
+        " ",
+    ];
+    let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for i in 0..20_000 {
+        let pieces = if i % 2 == 0 { PIECES } else { NESTING };
+        let len = 1 + next(40);
+        let html: String = (0..len).map(|_| pieces[next(pieces.len())]).collect();
+        let run = std::panic::catch_unwind(|| {
+            let out = md(&html);
+            assert!(out.chars().count() <= MAX_CHARS);
+            let _ = parse(&out);
+            // Stored text could also come from another version: the parser takes anything.
+            let _ = parse(&html);
+        });
+        assert!(run.is_ok(), "panicked on {html:?}");
+    }
+}
