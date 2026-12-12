@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.12" date="2026-12-12" type="stable">
+      <description>
+        <p>Controller mode lists each add-on's games under the add-on's own name and icon. An option (off by
+          default) shows a Steam game's full store description with its pictures and clips. The details panel
+          beside the Grid and List views can hide a game's logo or name like the game page, Edit Game Details shows
+          an add-on's age rating, and the theme creator's fields take Ctrl+X and input-method text.</p>
+      </description>
+    </release>
     <release version="0.18.11" date="2026-12-11" type="stable">
       <description>
         <p>Controller mode's button prompts can name keyboard keys while you use the keyboard or mouse (an option,

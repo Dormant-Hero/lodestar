@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.12 — 12 December 2026
 
 ### Metadata (based on patches by MagicOtto, made with Claude)
 - **Show store descriptions with their pictures and clips** (Settings → Metadata, off by default): a Steam game's
