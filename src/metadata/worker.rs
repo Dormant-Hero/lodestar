@@ -687,25 +687,30 @@ impl<H: Http> Worker<H> {
             s => return Err(Transient(format!("appdetails: HTTP {s}"))),
         };
         let md = rich::from_html(MetaSource::Steam, &html);
-        self.rich_pictures(MetaSource::Steam, &md);
+        self.rich_media(MetaSource::Steam, &md);
         Ok(Some(md))
     }
 
-    /// Download the pictures of a rich description (each once, at most `media::MAX_PICTURES`,
-    /// only from the store's own hosts) into the desc/ folder, then keep the folder within its
-    /// budget. A picture never fails the job (the page shows its caption instead); trouble
+    /// Download the pictures and clips of a rich description (each once, at most
+    /// `media::MAX_PICTURES` and `media::MAX_CLIPS`, only from the store's own hosts, clips only
+    /// where ffmpeg can play them) into the desc/ folder, then keep the folder within its budget.
+    /// Neither fails the job (the page shows a caption or the clip's still instead); trouble
     /// reaching the server stops the rest until the page is opened again.
-    fn rich_pictures(&mut self, store: MetaSource, md: &str) {
+    fn rich_media(&mut self, store: MetaSource, md: &str) {
         use rich::media;
         let dir = media::dir(&self.art_dir);
         let blocks = rich::parse(md);
-        let urls = rich::picture_urls(&blocks);
+        let ours = |u: &&str| rich::allowed(store, rich::Use::Media, u);
+        let pictures = rich::picture_urls(&blocks).into_iter().filter(ours).take(media::MAX_PICTURES);
+        let clips = rich::clip_urls(&blocks).into_iter().filter(ours).take(media::MAX_CLIPS);
+        let clips = clips.filter(|_| media::clips_wanted());
         let mut kept = vec![];
-        for url in urls.into_iter().filter(|u| rich::allowed(store, rich::Use::Media, u)).take(media::MAX_PICTURES) {
-            match self.rich_picture(url, &dir) {
+        for (url, clip) in pictures.map(|u| (u, false)).chain(clips.map(|u| (u, true))) {
+            let got = if clip { self.rich_clip(url, &dir) } else { self.rich_picture(url, &dir) };
+            match got {
                 Ok(p) => kept.extend(p),
                 Err(Transient(e)) => {
-                    log::info!("metadata: description picture {url}: {e}");
+                    log::info!("metadata: description media {url}: {e}");
                     break;
                 }
             }
@@ -713,7 +718,35 @@ impl<H: Http> Worker<H> {
         media::keep_within(&dir, media::BUDGET, &kept);
     }
 
-    /// One picture of a rich description (`rich_pictures`): the copy on disk, else downloaded
+    /// One clip of a rich description (`rich_media`), like `rich_picture`: kept as it comes
+    /// when it is a WebM / MP4 file the player can open.
+    fn rich_clip(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {
+        use rich::media;
+        let Some(dest) = media::clip_path(dir, url) else {
+            return Ok(None);
+        };
+        let stem = media::cache_stem(url);
+        if media::clip(dir, url).is_some() {
+            return Ok(Some(dest));
+        }
+        if media::failed_recently(dir, &stem) {
+            return Ok(None);
+        }
+        let r = self.get(url, Host::Cdn, None, media::MAX_CLIP_BYTES)?;
+        match r.status {
+            200 if media::is_video(&r.body) => match write_atomic(&dest, &r.body) {
+                Ok(()) => Ok(Some(dest)),
+                Err(e) => Err(Transient(format!("writing {}: {e}", dest.display()))),
+            },
+            s if s == 200 || is_definitive(s) => {
+                media::mark_failed(dir, &stem);
+                Ok(None)
+            }
+            s => Err(Transient(format!("HTTP {s}"))),
+        }
+    }
+
+    /// One picture of a rich description (`rich_media`): the copy on disk, else downloaded
     /// (AVIF converted to PNG). None for one that failed lately or fails now, which is then
     /// not asked for again for a while.
     fn rich_picture(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {

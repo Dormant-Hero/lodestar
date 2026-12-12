@@ -774,9 +774,9 @@ impl crate::app::AppState {
         }
     }
 
-    /// The page shows a rich description some of whose pictures aren't on disk (the picture
+    /// The page shows a rich description some of whose pictures or clips aren't on disk (the
     /// folder's budget removed them, or a download was cut off): fetched again, once a session.
-    pub(crate) fn rich_pictures_missing(&mut self, id: GameId) {
+    pub(crate) fn rich_media_missing(&mut self, id: GameId) {
         if let Some(g) = self.library.get(id)
             && self.rich.asked.insert(id)
         {

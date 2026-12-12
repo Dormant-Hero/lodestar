@@ -1892,3 +1892,37 @@ fn rich_description_pictures_are_downloaded_from_the_store_only() {
     assert_eq!(asked[1..], [format!("{cdn}/busy.png"), format!("{cdn}/odd.avif")]);
     assert!(!rich::media::wanted(&dir, &format!("{cdn}/odd.avif")), "an AVIF that won't convert is remembered");
 }
+
+/// A rich description's clips are downloaded only where ffmpeg can play them, kept only when
+/// they are video files, and never from another host.
+#[test]
+fn rich_description_clips_need_ffmpeg() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://video.akamai.steamstatic.com/store_trailers/1";
+    let html = format!(
+        r#"<video poster="{cdn}/p.jpg"><source src="{cdn}/a.webm?t=1"></video>
+        <video><source src="{cdn}/b.mp4"></video><video><source src="https://example.com/c.webm"></video>"#
+    );
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/p.jpg"), JPEG)
+            .ok(&format!("{cdn}/a.webm?t=1"), &[0x1A, 0x45, 0xDF, 0xA3, 0, 0])
+            .ok(&format!("{cdn}/b.mp4"), b"<html>"),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let md = w.process(&Job::rich(&g).unwrap(), &on).unwrap().rich.unwrap();
+    assert!(!md.contains("example.com"), "{md}");
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    let dir = rich::media::dir(tmp.path());
+    if rich::media::clips_wanted() {
+        assert_eq!(asked[1..], [format!("{cdn}/p.jpg"), format!("{cdn}/a.webm?t=1"), format!("{cdn}/b.mp4")]);
+        assert!(rich::media::clip(&dir, &format!("{cdn}/a.webm")).is_some());
+        assert!(!rich::media::clip_wanted(&dir, &format!("{cdn}/b.mp4")), "not a video: remembered");
+    } else {
+        assert_eq!(asked[1..], [format!("{cdn}/p.jpg")], "no ffmpeg: the still only");
+    }
+}

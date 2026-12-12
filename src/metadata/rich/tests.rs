@@ -46,6 +46,7 @@ fn pictures_and_clips_become_blocks() {
     );
     let b = parse("![a](https://u/1) ![b](https://u/1) [![](https://u/2)](https://u/v.mp4) [![]()](https://u/w.mp4)");
     assert_eq!(picture_urls(&b), vec!["https://u/1", "https://u/2"]);
+    assert_eq!(clip_urls(&b), vec!["https://u/v.mp4", "https://u/w.mp4"]);
 }
 
 #[test]

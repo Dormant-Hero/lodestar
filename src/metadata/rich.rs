@@ -327,6 +327,19 @@ pub fn picture_urls(blocks: &[Block]) -> Vec<&str> {
     out
 }
 
+/// Every clip of a description, each once, in order.
+pub fn clip_urls(blocks: &[Block]) -> Vec<&str> {
+    let mut out: Vec<&str> = vec![];
+    for b in blocks {
+        if let Block::Video { url, .. } = b
+            && !out.contains(&url.as_str())
+        {
+            out.push(url);
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------------------------- HTML
 
 /// Tags the converter understands; any other `<…>` is text. Tags it doesn't draw (`span`,

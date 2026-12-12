@@ -1,9 +1,12 @@
 //! Draws a rich description (`metadata::rich`) on the game page and in the details panel:
-//! headings, paragraphs with bold, italic and links, lists, rules and pictures. The pictures are
-//! files the metadata worker downloaded (`metadata::rich::media`); one that isn't there shows its
-//! caption instead. A description is parsed once per game (`Doc`), never per frame.
+//! headings, paragraphs with bold, italic and links, lists, rules, pictures and clips. Pictures
+//! and clips are files the metadata worker downloaded (`metadata::rich::media`); a picture that
+//! isn't there shows its caption instead, a clip its still. Clips play in place, silently and
+//! looping like the store's, only while on screen (`media::video` caps how many decode at once).
+//! A description is parsed once per game (`Doc`), never per frame.
 
 use crate::images::{ImageCache, ImgSize};
+use crate::media::video::Videos;
 use crate::metadata::rich::{self, Block, Span, media};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CursorIcon, FontFamily, FontId, RichText, Sense, Stroke, Ui, vec2};
@@ -14,8 +17,11 @@ use std::path::{Path, PathBuf};
 pub(super) struct Doc {
     blocks: Vec<Block>,
     files: HashMap<String, PathBuf>,
-    /// A picture isn't on disk and didn't fail lately: the description is worth fetching again.
-    pub(super) pictures_missing: bool,
+    /// The downloaded clip of each clip address.
+    clips: HashMap<String, PathBuf>,
+    /// A picture or clip isn't on disk and didn't fail lately: the description is worth fetching
+    /// again.
+    pub(super) media_missing: bool,
 }
 
 impl Doc {
@@ -36,9 +42,12 @@ impl Doc {
         }
         let dir = media::dir(art_dir);
         let urls = rich::picture_urls(&blocks);
-        let pictures_missing = urls.iter().take(media::MAX_PICTURES).any(|u| media::wanted(&dir, u));
+        let clip_urls = rich::clip_urls(&blocks);
+        let media_missing = urls.iter().take(media::MAX_PICTURES).any(|u| media::wanted(&dir, u))
+            || media::clips_wanted() && clip_urls.iter().take(media::MAX_CLIPS).any(|u| media::clip_wanted(&dir, u));
         let files = urls.into_iter().filter_map(|u| Some((u.to_string(), media::picture(&dir, u)?))).collect();
-        Doc { blocks, files, pictures_missing }
+        let clips = clip_urls.into_iter().filter_map(|u| Some((u.to_string(), media::clip(&dir, u)?))).collect();
+        Doc { blocks, files, clips, media_missing }
     }
 }
 
@@ -57,7 +66,13 @@ pub(super) struct Look {
 const MAX_PICTURE_W: f32 = 760.0;
 
 /// Draw `doc`. Returns the address of a link the user clicked (the caller opens it).
-pub(super) fn show(ui: &mut Ui, doc: &Doc, images: &mut ImageCache, look: &Look) -> Option<String> {
+pub(super) fn show(
+    ui: &mut Ui,
+    doc: &Doc,
+    images: &mut ImageCache,
+    videos: &mut Videos,
+    look: &Look,
+) -> Option<String> {
     let mut clicked = None;
     let gap = look.line_h * 0.45;
     for (i, block) in doc.blocks.iter().enumerate() {
@@ -86,7 +101,7 @@ pub(super) fn show(ui: &mut Ui, doc: &Doc, images: &mut ImageCache, look: &Look)
                 });
             }
             Block::Image { alt, url } => picture(ui, doc.files.get(url), alt, images, look),
-            Block::Video { poster, .. } => picture(ui, doc.files.get(poster), "", images, look),
+            Block::Video { poster, url } => clip(ui, doc.files.get(poster), doc.clips.get(url), images, videos, look),
             Block::Rule => {
                 ui.separator();
             }
@@ -154,4 +169,41 @@ fn picture(ui: &mut Ui, file: Option<&PathBuf>, alt: &str, images: &mut ImageCac
     let w = ui.available_width().min(MAX_PICTURE_W).min(natural.x).max(1.0);
     let size = natural * (w / natural.x.max(1.0));
     ui.add(egui::Image::new(&tex).fit_to_exact_size(size).corner_radius(6.0));
+}
+
+/// A clip: its newest frame while it plays, else its still picture. Without a still it is a
+/// dark 16:9 box until the first frame arrives; with neither still nor clip, nothing.
+fn clip(
+    ui: &mut Ui,
+    still: Option<&PathBuf>,
+    file: Option<&PathBuf>,
+    images: &mut ImageCache,
+    videos: &mut Videos,
+    look: &Look,
+) {
+    let tex = still.and_then(|f| images.get(f, ImgSize::Medium));
+    if tex.is_none() && file.is_none() {
+        return;
+    }
+    let column = ui.available_width().clamp(1.0, MAX_PICTURE_W);
+    let size = match &tex {
+        Some(t) => {
+            let natural = t.size_vec2();
+            natural * (column.min(natural.x) / natural.x.max(1.0))
+        }
+        None => vec2(column, column * 9.0 / 16.0),
+    };
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    // Played only while on screen, and not when the desktop asks for no animations.
+    let frame =
+        file.filter(|_| ui.is_rect_visible(rect) && !crate::theme::render::desktop_reduces_motion()).and_then(|f| {
+            let ppp = ui.ctx().pixels_per_point();
+            videos.frame(ui.ctx(), f, [rect.width() * ppp, rect.height() * ppp])
+        });
+    match frame.or(tex) {
+        Some(t) => egui::Image::new(&t).fit_to_exact_size(rect.size()).corner_radius(6.0).paint_at(ui, rect),
+        None => {
+            ui.painter().rect_filled(rect, 6.0, look.dim.gamma_multiply(0.25));
+        }
+    }
 }

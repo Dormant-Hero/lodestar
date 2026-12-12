@@ -211,7 +211,8 @@ impl DesktopUi {
                                 link: pal.accent,
                                 bold: self.fonts.bold.clone(),
                             };
-                            acts.extend(rich::show(ui, doc, &mut st.images, &look).map(Action::OpenUrl));
+                            let videos = &mut self.desc_videos;
+                            acts.extend(rich::show(ui, doc, &mut st.images, videos, &look).map(Action::OpenUrl));
                         }
                         None => {
                             ui.label(
@@ -518,6 +519,7 @@ impl DesktopUi {
             icon: super::style::scaled(ds, 40.0),
         };
         let images = std::cell::RefCell::new(&mut st.images);
+        let videos = &mut self.desc_videos;
         let ach_open = std::cell::RefCell::new(None);
         let achievements = |ui: &mut Ui| {
             let mut images = images.borrow_mut();
@@ -537,7 +539,7 @@ impl DesktopUi {
             ui.add_space(6.0);
             if let Some(doc) = &rich {
                 let mut images = images.borrow_mut();
-                if let Some(url) = rich::show(ui, doc, &mut images, &rich_look) {
+                if let Some(url) = rich::show(ui, doc, &mut images, videos, &rich_look) {
                     *wiki_open.borrow_mut() = Some(url);
                 }
             } else if desc.is_empty() {
@@ -760,8 +762,8 @@ impl DesktopUi {
         let fresh = matches!(&self.rich_cache, Some((i, l, r, _)) if *i == id && *l == lgen && *r == rgen);
         if !fresh {
             let doc = st.rich_description(id).map(|md| std::rc::Rc::new(rich::Doc::new(&md, &st.paths.art_dir())));
-            if doc.as_ref().is_some_and(|d| d.pictures_missing) {
-                st.rich_pictures_missing(id);
+            if doc.as_ref().is_some_and(|d| d.media_missing) {
+                st.rich_media_missing(id);
             }
             self.rich_cache = Some((id, lgen, rgen, doc));
         }

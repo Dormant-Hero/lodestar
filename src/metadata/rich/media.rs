@@ -1,10 +1,11 @@
-//! The pictures of rich descriptions on disk: `<art_dir>/desc/<cache_stem>.<ext>`, shared by
-//! every game that shows the same picture. Named by a hash of the address, never by text from
+//! The pictures and clips of rich descriptions on disk: `<art_dir>/desc/<cache_stem>.<ext>`,
+//! shared by every game that shows the same one. Clips are kept only where ffmpeg can play
+//! them (`clips_wanted`). Named by a hash of the address, never by text from
 //! the store.
 //!
 //! The folder is a cache: kept within `BUDGET` by removing the files downloaded longest ago
 //! (`keep_within`); a picture removed that way is downloaded again when its page is opened.
-//! A picture the server refused, or that isn't one, is remembered for `RETRY_AFTER`
+//! A picture or clip the server refused, or that isn't one, is remembered for `RETRY_AFTER`
 //! (`<stem>.failed`, empty) so it isn't asked for on every visit.
 
 use std::path::{Path, PathBuf};
@@ -15,6 +16,10 @@ use std::time::{Duration, Instant, SystemTime};
 pub const BUDGET: u64 = 256 * 1024 * 1024;
 /// Most pictures downloaded for one description (store pages have a dozen or so).
 pub const MAX_PICTURES: usize = 24;
+/// Most clips downloaded for one description.
+pub const MAX_CLIPS: usize = 8;
+/// Largest clip kept (store clips are a few MB; a trailer-sized file is skipped).
+pub const MAX_CLIP_BYTES: u64 = 25 * 1024 * 1024;
 /// How long a picture that failed isn't asked for again.
 const RETRY_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Longest an AVIF conversion may take.
@@ -33,6 +38,33 @@ pub fn picture(dir: &Path, url: &str) -> Option<PathBuf> {
 /// The picture at `url` isn't on disk, and didn't fail lately: downloading it is worth a try.
 pub fn wanted(dir: &Path, url: &str) -> bool {
     picture(dir, url).is_none() && !failed_recently(dir, &cache_stem(url))
+}
+
+/// Clips are worth downloading: ffmpeg is there to play them.
+pub fn clips_wanted() -> bool {
+    crate::media::ffmpeg().is_some()
+}
+
+/// Where the clip at `url` is kept (None: not a clip container the player knows).
+pub fn clip_path(dir: &Path, url: &str) -> Option<PathBuf> {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    let ext = ["webm", "mp4", "m4v", "mov"].into_iter().find(|e| path.ends_with(&format!(".{e}")))?;
+    Some(dir.join(format!("{}.{ext}", cache_stem(url))))
+}
+
+/// The downloaded copy of the clip at `url`, if there is one.
+pub fn clip(dir: &Path, url: &str) -> Option<PathBuf> {
+    clip_path(dir, url).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
+/// The clip at `url` isn't on disk, and didn't fail lately (see `wanted`).
+pub fn clip_wanted(dir: &Path, url: &str) -> bool {
+    clip_path(dir, url).is_some() && clip(dir, url).is_none() && !failed_recently(dir, &cache_stem(url))
+}
+
+/// A WebM / Matroska file (EBML header) or an MP4-family one (an `ftyp` box that isn't AVIF).
+pub fn is_video(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && !is_avif(bytes))
 }
 
 fn failed_marker(dir: &Path, stem: &str) -> PathBuf {
@@ -191,6 +223,19 @@ mod tests {
         assert!(!old.exists() && kept.exists() && newer.exists(), "oldest first, the kept one stays");
         assert!(writing.exists(), "a file being written is its writer's");
         assert_eq!(keep_within(&tmp.path().join("none"), 0, &[]), 0);
+    }
+
+    #[test]
+    fn clips_are_known_by_their_container() {
+        let dir = Path::new("/d");
+        let p = clip_path(dir, "https://c/x.WEBM?t=1").unwrap();
+        assert_eq!(p, dir.join(format!("{}.webm", cache_stem("https://c/x.WEBM"))));
+        assert_eq!(clip_path(dir, "https://c/x.avif"), None);
+        assert_eq!(clip_path(dir, "https://c/x.gif"), None);
+        assert!(is_video(&[0x1A, 0x45, 0xDF, 0xA3, 1]));
+        assert!(is_video(b"\0\0\0\x18ftypmp42\0\0\0\0"));
+        assert!(!is_video(b"\0\0\0\x1cftypavif\0\0\0\0"));
+        assert!(!is_video(b"<html>"));
     }
 
     #[test]
