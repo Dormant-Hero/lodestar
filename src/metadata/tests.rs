@@ -2036,3 +2036,26 @@ fn get_once_never_follows_a_redirect() {
     assert!(location.is_some_and(|l| l.ends_with("/elsewhere")));
     assert!(other.accept().is_err(), "the other host was never asked");
 }
+
+/// One description's pictures take at most their share of the folder: the downloads stop once
+/// it is reached.
+#[test]
+fn rich_description_media_have_a_share_of_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html: String = (0..4).map(|i| format!(r#"<img src="{cdn}/{i}.png">"#)).collect();
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut big = PNG.to_vec();
+    big.resize((rich::media::PER_DESCRIPTION / 3 + 1) as usize, 0);
+    let mut http = FakeHttp::default().ok(&appdetails_route(1), body.as_bytes());
+    for i in 0..4 {
+        http = http.ok(&format!("{cdn}/{i}.png"), &big);
+    }
+    let mut w = worker(http, tmp.path());
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    w.process(&Job::rich(&g).unwrap(), &on).unwrap();
+    let dir = rich::media::dir(tmp.path());
+    let got: Vec<bool> = (0..4).map(|i| rich::media::picture(&dir, &format!("{cdn}/{i}.png")).is_some()).collect();
+    assert_eq!(got, [true, true, true, false]);
+}

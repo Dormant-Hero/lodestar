@@ -742,7 +742,8 @@ impl<H: Http> Worker<H> {
 
     /// Download the pictures and clips of a rich description (each once, at most
     /// `media::MAX_PICTURES` and `media::MAX_CLIPS`, only from the store's own hosts, clips only
-    /// where ffmpeg can play them) into the desc/ folder, then keep the folder within its budget.
+    /// where ffmpeg can play them, together at most `media::PER_DESCRIPTION`) into the desc/
+    /// folder, then keep the folder within its budget.
     /// Neither fails the job (the page shows a caption or the clip's still instead); trouble
     /// reaching the server stops the rest until the page is opened again.
     fn rich_media(&mut self, store: MetaSource, md: &str) {
@@ -753,11 +754,19 @@ impl<H: Http> Worker<H> {
         let pictures = rich::picture_urls(&blocks).into_iter().filter(ours).take(media::MAX_PICTURES);
         let clips = rich::clip_urls(&blocks).into_iter().filter(ours).take(media::MAX_CLIPS);
         let clips = clips.filter(|_| media::clips_wanted());
-        let mut kept = vec![];
+        let mut kept: Vec<PathBuf> = vec![];
+        let mut bytes = 0;
         for (url, clip) in pictures.map(|u| (u, false)).chain(clips.map(|u| (u, true))) {
+            if bytes >= media::PER_DESCRIPTION {
+                log::info!("metadata: description media: this description's share of the folder is full");
+                break;
+            }
             let got = if clip { self.rich_clip(store, url, &dir) } else { self.rich_picture(store, url, &dir) };
             match got {
-                Ok(p) => kept.extend(p),
+                Ok(p) => {
+                    bytes += p.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+                    kept.extend(p);
+                }
                 Err(Transient(e)) => {
                     log::info!("metadata: description media {url}: {e}");
                     break;

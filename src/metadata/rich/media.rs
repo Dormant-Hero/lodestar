@@ -14,6 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// Most bytes the folder keeps.
 pub const BUDGET: u64 = 256 * 1024 * 1024;
+/// Most bytes one description's downloads may take: the rest of the folder keeps room for
+/// other games' pages.
+pub const PER_DESCRIPTION: u64 = BUDGET / 4;
 /// Most pictures downloaded for one description (store pages have a dozen or so).
 pub const MAX_PICTURES: usize = 24;
 /// Most clips downloaded for one description.
@@ -22,6 +25,8 @@ pub const MAX_CLIPS: usize = 8;
 pub const MAX_CLIP_BYTES: u64 = 25 * 1024 * 1024;
 /// How long a picture that failed isn't asked for again.
 const RETRY_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
+/// A dot file (a write in progress) older than this was left by a write that was cut off.
+const LEFTOVER_AFTER: Duration = Duration::from_secs(3600);
 /// Longest an AVIF conversion may take.
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -141,40 +146,47 @@ fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path) -> Result<(), String> 
 }
 
 /// Keep the folder within `budget` bytes: the files downloaded longest ago go first, except
-/// `keep` (the description just fetched). Returns how many were removed.
-pub fn keep_within(dir: &Path, budget: u64, keep: &[PathBuf]) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(|e| {
-            let m = e.metadata().ok().filter(|m| m.is_file())?;
-            Some((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), e.path()))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
-    if total <= budget {
-        return 0;
+/// `keep` (the description just fetched). A failure marker stays until it expires: it takes no
+/// room, and removing it would have the failed download asked for again. A dot file is a write
+/// in progress, its writer's, unless it is older than `LEFTOVER_AFTER`: then a write was cut off
+/// and it goes.
+pub fn keep_within(dir: &Path, budget: u64, keep: &[PathBuf]) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = vec![];
+    for e in entries.flatten() {
+        let Some(m) = e.metadata().ok().filter(|m| m.is_file()) else { continue };
+        let modified = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let age = modified.elapsed().unwrap_or_default();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let expired = if name.starts_with('.') {
+            age > LEFTOVER_AFTER
+        } else if name.ends_with(".failed") {
+            age >= RETRY_AFTER
+        } else {
+            files.push((modified, m.len(), e.path()));
+            continue;
+        };
+        if expired {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
     files.sort();
-    let mut removed = 0;
     for (_, len, path) in files {
         if total <= budget {
             break;
         }
-        if keep.contains(&path) || std::fs::remove_file(&path).is_err() {
-            continue;
+        if !keep.contains(&path) && std::fs::remove_file(&path).is_ok() {
+            total -= len;
         }
-        total -= len;
-        removed += 1;
     }
-    removed
 }
 
 /// A stable file name stem for the downloaded copy of a picture or clip: 16 hex digits of FNV-1a
 /// over the address without its query (stores add a cache-busting `?t=` that changes). The same
 /// address gives the same stem in every run and version, so the downloader and the game page
-/// agree, and a file name never carries text from the store.
+/// agree, and a file name never carries text from the store. So a picture the store replaces
+/// under the same address keeps its old copy until the folder's budget removes it.
 pub fn cache_stem(url: &str) -> String {
     let base = url.split(['?', '#']).next().unwrap_or(url);
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -218,11 +230,17 @@ mod tests {
         let kept = file("b.png", 400, 200);
         let newer = file("c.png", 400, 100);
         let writing = file(".d.png.1.tmp", 400, 400);
-        assert_eq!(keep_within(tmp.path(), 1600, &[]), 0, "within the budget");
-        assert_eq!(keep_within(tmp.path(), 900, std::slice::from_ref(&kept)), 1);
+        let cut_off = file(".e.png.1.tmp", 400, LEFTOVER_AFTER.as_secs() + 60);
+        let failed = file("f.failed", 0, 500);
+        let expired = file("g.failed", 0, RETRY_AFTER.as_secs() + 60);
+        keep_within(tmp.path(), 1200, &[]);
+        assert!(old.exists() && kept.exists() && newer.exists(), "within the budget");
+        assert!(!cut_off.exists() && !expired.exists(), "a cut-off write and an expired marker go");
+        keep_within(tmp.path(), 900, std::slice::from_ref(&kept));
         assert!(!old.exists() && kept.exists() && newer.exists(), "oldest first, the kept one stays");
         assert!(writing.exists(), "a file being written is its writer's");
-        assert_eq!(keep_within(&tmp.path().join("none"), 0, &[]), 0);
+        assert!(failed.exists(), "a failure marker stays while it counts");
+        keep_within(&tmp.path().join("none"), 0, &[]);
     }
 
     #[test]
