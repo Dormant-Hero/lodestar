@@ -98,7 +98,9 @@ pub fn addon_of(g: &Game) -> Option<&str> {
 /// stored labels.
 pub fn source_label(g: &Game) -> Option<&'static str> {
     let addon = addon_of(g)?;
-    if let Some(l) = g.source_label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+    // A row scanned before labels were filtered may still hold hidden characters.
+    let row = g.source_label.as_deref().map(super::manifest::visible_text);
+    if let Some(l) = row.as_deref().filter(|l| !l.is_empty()) {
         let l = intern(l);
         if REMEMBERED.read().get(addon) != Some(&l) {
             REMEMBERED.write().insert(addon.to_string(), l);

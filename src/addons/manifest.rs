@@ -168,9 +168,9 @@ fn validate_v2(m: &mut Manifest) -> anyhow::Result<()> {
     }
     m.homepage = m.homepage.trim().to_string();
     m.licence = m.licence.trim().to_string();
-    m.library.label = m.library.label.trim().to_string();
+    m.library.label = visible_text(&m.library.label);
     if m.library.label.is_empty() {
-        m.library.label = m.name.clone();
+        m.library.label = visible_text(&m.name);
     }
     m.library.label = super::run::clip(&m.library.label, MAX_LABEL_LEN);
     validate_actions(m)
@@ -282,6 +282,11 @@ pub fn contract_error(m: &Manifest) -> Option<String> {
 pub fn hidden_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// `s` without [`hidden_char`]s, trimmed: a source label as it may be shown.
+pub fn visible_text(s: &str) -> String {
+    s.chars().filter(|c| !hidden_char(*c)).collect::<String>().trim().to_string()
 }
 
 /// `exec` and `icon` must be plain relative paths inside the add-on folder.

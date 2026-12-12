@@ -394,6 +394,15 @@ fn addon_games_carry_their_addons_label_and_key() {
             && !registry::is_group_key("addon:Bad")
             && !registry::is_group_key("steam")
     );
+    // Characters that show nothing or turn the text around never reach the label.
+    let odd = addon_game("reg-store:3", Some("\u{202e}Reg\u{200b} Store\u{7}"));
+    assert_eq!(source_label(&odd), Some("Reg Store"));
+    let m2 = super::manifest::parse(
+        "contract = 2\nid = \"odd\"\nname = \"Odd\"\nexec = \"main.sh\"\ncapabilities = [\"library\"]\n\
+         [library]\nlabel = \"\u{2067}DL\u{200f}site\u{2069}\"\n",
+    )
+    .unwrap();
+    assert_eq!(m2.label(), "DLsite");
     // A row from before labels were stored: the installed add-on's label.
     let old = addon_game("reg-store:2", None);
     assert_eq!(old.source_name(), "Reg Store");
