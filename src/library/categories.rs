@@ -93,10 +93,10 @@ impl Library {
             match v.iter_mut().find(|(a, _, _)| a == id) {
                 Some(e) => e.2 += 1,
                 None => {
-                    let name = crate::addons::source_label(g)
-                        .or_else(|| crate::addons::registry::group_label(&format!("addon:{id}")))
-                        .unwrap_or(id);
-                    v.push((id.to_string(), name.to_string(), 1));
+                    // The label the row carries is learnt first (an add-on no longer installed);
+                    // the name is then the one its card and the desktop's Sources filter show.
+                    crate::addons::source_label(g);
+                    v.push((id.to_string(), crate::addons::registry::addon_label(id).to_string(), 1));
                 }
             }
         }

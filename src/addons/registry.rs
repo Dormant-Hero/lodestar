@@ -129,8 +129,12 @@ pub fn source_group_key(g: &Game) -> &'static str {
 /// The label for a Sources entry `addon:<id>` (a saved filter, the explorer's rows); the id
 /// itself when nothing names the add-on any more.
 pub fn group_label(key: &str) -> Option<&'static str> {
-    let addon = key.strip_prefix("addon:")?;
-    Some(label_of_addon(addon).unwrap_or_else(|| intern(addon)))
+    Some(addon_label(key.strip_prefix("addon:")?))
+}
+
+/// The name of add-on `addon`'s games' source: its label ([`label_of_addon`]), else its id.
+pub fn addon_label(addon: &str) -> &'static str {
+    label_of_addon(addon).unwrap_or_else(|| intern(addon))
 }
 
 /// Does Sources entry `key` hold game `g`? Its group key, or the plain "addon" that a smart

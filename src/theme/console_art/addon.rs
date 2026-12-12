@@ -11,16 +11,13 @@
 //! The icon is drawn once into a PNG (`ui::addon_icons`, which never reads files an SVG icon
 //! names), and the card written next to it, in this version's art folder under `addon/`.
 
-use super::{ArtKind, extracted, has, path, svg};
+use super::{ADDON_KEY, ArtKind, extracted, has, path, svg};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Pixel size of an icon drawn for the art.
 const ICON_PX: u32 = 512;
-
-/// The art key of Lodestar's generic add-on pictures.
-const KEY: &str = "addon";
 
 /// One add-on's written pictures, for the icon file and name they were made from.
 #[derive(Clone)]
@@ -38,8 +35,8 @@ static MADE: Mutex<Option<HashMap<String, Made>>> = Mutex::new(None);
 pub fn addon_path(addon: &str, kind: ArtKind) -> Option<PathBuf> {
     match kind {
         ArtKind::Mark => None,
-        ArtKind::Hero => path(KEY, ArtKind::Hero),
-        ArtKind::Device => made(addon).png.or_else(|| path(KEY, ArtKind::Device)),
+        ArtKind::Hero => path(ADDON_KEY, ArtKind::Hero),
+        ArtKind::Device => made(addon).png.or_else(|| path(ADDON_KEY, ArtKind::Device)),
         ArtKind::Card => made(addon).card,
     }
 }
@@ -48,7 +45,7 @@ pub fn addon_path(addon: &str, kind: ArtKind) -> Option<PathBuf> {
 /// file or its name changes).
 fn made(addon: &str) -> Made {
     let icon = crate::addons::registry::icon_of_group(addon);
-    let name = crate::addons::registry::group_label(&format!("addon:{addon}")).unwrap_or(addon);
+    let name = crate::addons::registry::addon_label(addon);
     if let Some(m) = MADE.lock().as_ref().and_then(|m| m.get(addon)).filter(|m| m.icon == icon && m.name == name) {
         return m.clone();
     }
@@ -60,7 +57,7 @@ fn made(addon: &str) -> Made {
 fn make(addon: &str, icon: Option<PathBuf>, name: &str) -> Made {
     let none = Made { icon: icon.clone(), name: name.to_string(), png: None, card: None };
     let Some(dir) = extracted().map(|d| d.join("addon")) else { return none };
-    if !has(KEY, ArtKind::Card) || std::fs::create_dir_all(&dir).is_err() {
+    if !has(ADDON_KEY, ArtKind::Card) || std::fs::create_dir_all(&dir).is_err() {
         return none;
     }
     let png_bytes = icon.as_deref().and_then(icon_png);
@@ -69,7 +66,7 @@ fn make(addon: &str, icon: Option<PathBuf>, name: &str) -> Made {
         Some(p) => Picture::Icon(p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
         None => Picture::Drawing,
     };
-    let card = svg(KEY, ArtKind::Card).and_then(|generic| card_svg(&generic, &picture, name)).and_then(|svg| {
+    let card = svg(ADDON_KEY, ArtKind::Card).and_then(|generic| card_svg(&generic, &picture, name)).and_then(|svg| {
         write(&dir.join(format!("{addon}-{:016x}.svg", crate::db::fnv1a(svg.as_bytes()))), svg.as_bytes())
     });
     Made { png, card, ..none }
@@ -321,7 +318,7 @@ mod tests {
     use super::*;
 
     fn generic() -> String {
-        svg(KEY, ArtKind::Card).expect("the add-on card")
+        svg(ADDON_KEY, ArtKind::Card).expect("the add-on card")
     }
 
     /// The `d` of every path that sets a name line (the white fill after its shadow).
