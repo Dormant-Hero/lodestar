@@ -274,7 +274,9 @@ pub fn decode_entities(s: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let semi = after.find(';').filter(|&i| i <= 10);
+        // An entity name is at most 10 bytes, so look for its `;` only that far: searching the
+        // whole rest made text full of bare `&` signs quadratic.
+        let semi = after.bytes().take(11).position(|b| b == b';');
         let decoded = semi.and_then(|i| entity(&after[..i]).map(|c| (c, i)));
         match decoded {
             Some((c, i)) => {

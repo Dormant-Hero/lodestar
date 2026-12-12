@@ -376,6 +376,17 @@ fn appdetails_failures() {
     assert_eq!(parse_appdetails(fixture!("appdetails_1245620.json"), 1), AppDetails::Invalid);
 }
 
+/// Text full of bare `&` signs (no `;` anywhere) decodes in linear time: each `&` looks for its
+/// `;` only as far as the longest entity name. Searching the whole rest took about 15 s for 1 MB.
+#[test]
+fn bare_ampersands_decode_quickly() {
+    let text = "&amp".repeat(250_000);
+    let start = std::time::Instant::now();
+    assert_eq!(decode_entities(&text), text);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(decode_entities("&amp;&verylongname;x"), "&&verylongname;x");
+}
+
 #[test]
 fn html_and_text_helpers() {
     assert_eq!(strip_html("a<br>b<br/>c"), "a\nb\nc");
