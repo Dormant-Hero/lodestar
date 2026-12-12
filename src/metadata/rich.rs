@@ -610,7 +610,9 @@ impl Converter {
             ("hr", _) => self.block("\n\n---\n\n"),
             ("img", false) => {
                 if let Some(src) = self.url(tag, "src", Use::Media) {
-                    let alt = attr(tag, "alt").map(|a| escape(a.trim())).unwrap_or_default();
+                    // On one line: a caption with a line break would end the picture's markup.
+                    let alt = attr(tag, "alt").map(|a| escape(&a.split_whitespace().collect::<Vec<_>>().join(" ")));
+                    let alt = alt.unwrap_or_default();
                     self.block(&format!("\n\n![{alt}]({src})\n\n"));
                 }
             }

@@ -275,6 +275,13 @@ fn unclosed_tags_take_linear_time() {
 }
 
 #[test]
+fn captions_stay_on_one_line() {
+    let out = md(&format!("<img alt=\"a\n\n# H\tb\" src=\"{CDN}/a.jpg\">"));
+    assert_eq!(out, format!("![a \\# H b]({CDN}/a.jpg)"));
+    assert_eq!(parse(&out), vec![Block::Image { alt: "a # H b".into(), url: format!("{CDN}/a.jpg") }]);
+}
+
+#[test]
 fn long_text_is_cut_at_a_paragraph() {
     let para = "word ".repeat(40);
     let long: String = (0..400).map(|_| format!("<p>{para}</p>")).collect();
