@@ -7,7 +7,7 @@
 //! The subset (what `from_html` writes and `parse` reads):
 //! - `# Heading` … `###### Heading`, `- item`, `---` (a rule), blank-line separated paragraphs
 //!   whose single line breaks are kept;
-//! - `**bold**`, `*italic*` and `[text](url)` inside them;
+//! - `**bold**`, `*italic*`, `[text](url)` and `[**text**](url)` (a bold link) inside them;
 //! - `![alt](url)` a picture, `[![](poster)](clip)` a clip with its still picture;
 //! - `\x` a markup character `x` written as itself.
 //!
@@ -32,7 +32,12 @@ pub enum Span {
     Text(String),
     Bold(String),
     Italic(String),
-    Link { text: String, url: String },
+    /// `bold`: the whole link is bold (`[**text**](url)`, Steam's bold links).
+    Link {
+        text: String,
+        url: String,
+        bold: bool,
+    },
 }
 
 /// One block of a description, in reading order.
@@ -292,8 +297,10 @@ fn inline(s: &str) -> Vec<Span> {
             && plain_url(&r[close + 2..close + 2 + end])
         {
             flush(&mut text, &mut out);
-            let label: String = inline(&r[..close]).iter().map(span_text).collect();
-            out.push(Span::Link { text: label, url: r[close + 2..close + 2 + end].to_string() });
+            let label = inline(&r[..close]);
+            let bold = !label.is_empty() && label.iter().all(|s| matches!(s, Span::Bold(_)));
+            let text = label.iter().map(span_text).collect();
+            out.push(Span::Link { text, url: r[close + 2..close + 2 + end].to_string(), bold });
             rest = &r[close + 2 + end + 1..];
         } else {
             text.push(c);
@@ -452,11 +459,22 @@ struct OpenVideo {
     src: Option<String>,
 }
 
+/// An open `<a>` whose address is allowed.
+struct OpenLink {
+    href: String,
+    /// Where its text starts in `out`.
+    start: usize,
+    /// It opened inside bold text: its text is bold.
+    bold: bool,
+    /// That bold text goes on after the link (its `</b>` hasn't come yet): opened again then.
+    bold_after: bool,
+}
+
 struct Converter {
     store: MetaSource,
     out: String,
-    /// An open `<a>` whose address is allowed: (address, where its text starts in `out`).
-    link: Option<(String, usize)>,
+    /// An open `<a>` whose address is allowed.
+    link: Option<OpenLink>,
     /// An open `**` / `*`: where its text starts in `out`.
     bold: Option<usize>,
     italic: Option<usize>,
@@ -471,13 +489,8 @@ impl Converter {
         let decoded = decode_entities(raw);
         // HTML: any run of white space is one space (line breaks come from tags), and none is
         // needed at the start of a line.
-        let gap = |out: &mut String| {
-            if !out.is_empty() && !out.ends_with([' ', '\n']) {
-                out.push(' ');
-            }
-        };
         if decoded.starts_with(char::is_whitespace) {
-            gap(&mut self.out);
+            self.gap();
         }
         let words: Vec<&str> = decoded.split_whitespace().collect();
         if words.is_empty() {
@@ -485,7 +498,29 @@ impl Converter {
         }
         self.out.push_str(&escape(&words.join(" ")));
         if decoded.ends_with(char::is_whitespace) {
-            gap(&mut self.out);
+            self.gap();
+        }
+    }
+
+    /// One space, unless the line or a space is already there. It goes before bold / italic
+    /// markers that have just opened: `** a**` isn't bold to the parser.
+    fn gap(&mut self) {
+        let mut at = self.out.len();
+        loop {
+            if self.italic == Some(at) {
+                at -= 1;
+            } else if self.bold == Some(at) {
+                at -= 2;
+            } else {
+                break;
+            }
+        }
+        if at == 0 || self.out[..at].ends_with([' ', '\n']) {
+            return;
+        }
+        self.out.insert(at, ' ');
+        for open in [&mut self.bold, &mut self.italic].into_iter().flatten().filter(|o| **o >= at) {
+            *open += 1;
         }
     }
 
@@ -552,6 +587,14 @@ impl Converter {
                 self.out.push(' ');
             }
             ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => self.block("\n\n"),
+            ("strong" | "b", true) if self.bold.is_none() && self.link.as_ref().is_some_and(|l| l.bold_after) => {
+                // The bold around a link ends inside it (closed when the link opened): the
+                // link is bold only if some of its text was.
+                if let Some(l) = self.link.as_mut() {
+                    l.bold_after = false;
+                    l.bold &= self.out.get(l.start..).is_some_and(|t| !t.trim().is_empty());
+                }
+            }
             ("strong" | "b", _) if closing == self.bold.is_some() => self.toggle("**", true),
             ("em" | "i", _) if closing == self.italic.is_some() => self.toggle("*", false),
             ("ul" | "ol", _) => self.block("\n\n"),
@@ -584,25 +627,31 @@ impl Converter {
             ("a", false) => {
                 // Bold or italic open around the link is closed first: a marker that opened
                 // before the link and closed inside it would pair across the link's brackets,
-                // and an empty pair removed there would cut into the link's text.
+                // and an empty pair removed there would cut into the link's text. A bold link
+                // is marked bold inside its brackets instead, and the bold goes on after it.
+                let Some(href) = self.url(tag, "href", Use::Link) else {
+                    self.link = None;
+                    return;
+                };
+                let bold = self.bold.is_some();
                 self.end_inline();
-                self.link = self.url(tag, "href", Use::Link).map(|href| (href, self.out.len()));
+                self.link = Some(OpenLink { href, start: self.out.len(), bold, bold_after: bold });
             }
             ("a", true) => {
-                let Some((href, start)) = self.link.take() else { return };
+                let Some(OpenLink { href, start, bold, bold_after }) = self.link.take() else { return };
                 self.end_inline();
                 // Nothing before the link is ever taken back (see the opening tag); if a later
                 // change breaks that, the link stays text instead of cutting a character.
-                if !self.out.is_char_boundary(start) {
-                    return;
-                }
-                let label = self.out[start..].trim();
+                let label = self.out.get(start..).map(str::trim).unwrap_or_default();
                 // A linked picture or clip stays one (it sits on lines of its own): a link is
                 // text on one line.
                 if !label.is_empty() && !label.contains('\n') && !label.contains("![") {
-                    let label = label.to_string();
+                    let label = if bold && !label.contains("**") { format!("**{label}**") } else { label.to_string() };
                     self.out.truncate(start);
                     self.out.push_str(&format!("[{label}]({href})"));
+                }
+                if bold_after {
+                    self.toggle("**", true);
                 }
             }
             _ => {}

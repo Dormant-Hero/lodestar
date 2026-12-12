@@ -55,7 +55,7 @@ fn links_and_unbalanced_markers() {
         parse("See [the **site**](https://a.b/c) now"),
         vec![Block::Para(vec![
             t("See "),
-            Span::Link { text: "the site".into(), url: "https://a.b/c".into() },
+            Span::Link { text: "the site".into(), url: "https://a.b/c".into(), bold: false },
             t(" now"),
         ])]
     );
@@ -135,7 +135,38 @@ fn bold_or_italic_around_a_link_start() {
     assert_eq!(md(&format!("x<b><a href=\"{s}\"></b></a>")), "x");
     assert_eq!(md(&format!("x<b><a href=\"{s}\"></b>abc</a>")), format!("x[abc]({s})"));
     assert_eq!(md(&format!("x<i><a href=\"{s}\"></i>a\u{e9}</a>")), format!("x[a\u{e9}]({s})"));
-    assert_eq!(md(&format!("<b>Key: <a href=\"{s}\">store</a></b> y")), format!("**Key:** [store]({s}) y"));
+    assert_eq!(md(&format!("<b>Key: <a href=\"{s}\">store</a></b> y")), format!("**Key:** [**store**]({s}) y"));
+}
+
+#[test]
+fn bold_links_stay_bold_links() {
+    let s = "https://store.steampowered.com/app/1";
+    let link = |text: &str, bold| Span::Link { text: text.into(), url: s.into(), bold };
+    let spans = |html: &str| match parse(&md(html)).as_slice() {
+        [Block::Para(spans)] => spans.clone(),
+        b => panic!("{b:?}"),
+    };
+    // Steam's [b][url=...]text[/url][/b] and its kin.
+    assert_eq!(
+        spans(&format!("See <b><a href=\"{s}\">Buy now</a></b> today")),
+        [t("See "), link("Buy now", true), t(" today")]
+    );
+    assert_eq!(
+        spans(&format!("<strong>Key: <a href=\"{s}\">store</a> and more</strong>")),
+        [Span::Bold("Key:".into()), t(" "), link("store", true), t(" "), Span::Bold("and more".into())]
+    );
+    assert_eq!(spans(&format!("<i><a href=\"{s}\">x</a></i>")), [link("x", false)]);
+    assert_eq!(spans(&format!("<a href=\"{s}\"><b>x</b></a>")), [link("x", true)]);
+    // The bold ends inside the link: nothing after it is bold.
+    assert_eq!(spans(&format!("<b><a href=\"{s}\">x</b>y</a> z")), [link("xy", true), t(" z")]);
+    // A space before bold text goes before its marker.
+    assert_eq!(md("x<b> y</b>"), "x **y**");
+    // A link that isn't kept leaves its text in the bold around it.
+    assert_eq!(spans("<b>a <a href=\"https://example.com/\">b</a> c</b>"), [Span::Bold("a b c".into())]);
+    for html in [format!("<b><a href=\"{s}\">Buy</a></b>"), format!("<i>see <a href=\"{s}\">x</a></i>")] {
+        let out = md(&html);
+        assert!(parse(&out).iter().all(|b| !format!("{b:?}").contains("](")), "{out}");
+    }
 }
 
 #[test]

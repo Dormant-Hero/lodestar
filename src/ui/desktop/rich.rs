@@ -32,7 +32,7 @@ impl Doc {
         for b in &mut blocks {
             if let Block::Heading(_, spans) | Block::Para(spans) | Block::Bullet(spans) = b {
                 for s in spans.iter_mut() {
-                    if let Span::Link { text, url } = s
+                    if let Span::Link { text, url, .. } = s
                         && !rich::link_allowed(url)
                     {
                         *s = Span::Text(std::mem::take(text));
@@ -132,7 +132,10 @@ fn text(ui: &mut Ui, spans: &[Span], size: f32, line_h: f32, look: &Look, headin
                 format.italics = true;
                 t
             }
-            Span::Link { text, url } => {
+            Span::Link { text, url, bold } => {
+                if *bold {
+                    format.font_id = FontId::new(size, look.bold.clone());
+                }
                 format.color = look.link;
                 format.underline = Stroke::new(1.0, look.link);
                 let n = text.chars().count();
