@@ -28,6 +28,11 @@ impl FakeHttp {
         self.routes.insert(url.to_string(), Ok((s, vec![])));
         self
     }
+    /// A 302 to `to` (kept as the route's body).
+    fn redirect(mut self, url: &str, to: &str) -> Self {
+        self.routes.insert(url.to_string(), Ok((302, to.as_bytes().to_vec())));
+        self
+    }
     fn net_err(mut self, url: &str) -> Self {
         self.routes.insert(url.to_string(), Err("connection refused".into()));
         self
@@ -44,6 +49,14 @@ impl Http for FakeHttp {
             Some(Err(e)) => Err(e.clone()),
             None => Ok(HttpResponse { status: 404, body: vec![] }),
         }
+    }
+
+    fn get_once(&mut self, url: &str, limit: u64) -> Result<(HttpResponse, Option<String>), String> {
+        let r = self.get(url, None, limit)?;
+        Ok(match r.status {
+            300..400 => (HttpResponse { status: r.status, body: vec![] }, String::from_utf8(r.body).ok()),
+            _ => (r, None),
+        })
     }
 
     /// Routed as "POST <url>\n<body>" (the Authorization header goes in `calls`' second field).
@@ -1957,4 +1970,59 @@ fn rich_description_pictures_over_the_cap_are_skipped() {
     w.http.calls.clear();
     w.process(&job, &on).unwrap();
     assert_eq!(w.http.calls.len(), 1, "only the description: {:?}", w.http.calls);
+}
+
+/// A description's picture is followed through a redirect only to where the description itself
+/// may point: https on the store's hosts. A redirect elsewhere is not followed and remembered.
+#[test]
+fn rich_description_redirects_stay_on_the_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html =
+        format!(r#"<img src="{cdn}/a.jpg"><img src="{cdn}/b.jpg"><img src="{cdn}/c.jpg"><img src="{cdn}/d.jpg">"#);
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .redirect(&format!("{cdn}/a.jpg"), "https://192.168.1.2/a.jpg")
+            .redirect(&format!("{cdn}/b.jpg"), "http://shared.akamai.steamstatic.com/b.jpg")
+            .redirect(&format!("{cdn}/c.jpg"), "/store_item_assets/c2.jpg")
+            .ok("https://shared.akamai.steamstatic.com/store_item_assets/c2.jpg", JPEG)
+            .redirect(&format!("{cdn}/d.jpg"), &format!("{cdn}/d.jpg")),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    w.process(&Job::rich(&g).unwrap(), &on).unwrap();
+    let asked: Vec<&str> = w.http.calls.iter().map(|c| c.0.as_str()).collect();
+    assert!(!asked.iter().any(|u| u.contains("192.168") || u.starts_with("http:")), "{asked:?}");
+    let dir = rich::media::dir(tmp.path());
+    for (name, kept) in [("a", false), ("b", false), ("c", true), ("d", false)] {
+        assert_eq!(rich::media::picture(&dir, &format!("{cdn}/{name}.jpg")).is_some(), kept, "{name}");
+        assert!(!rich::media::wanted(&dir, &format!("{cdn}/{name}.jpg")), "{name} isn't asked for again");
+    }
+    assert_eq!(asked.iter().filter(|u| u.ends_with("/d.jpg")).count(), 4, "a redirect loop ends");
+}
+
+/// The real client's `get_once` hands a redirect back instead of following it.
+#[test]
+fn get_once_never_follows_a_redirect() {
+    use std::io::{Read, Write};
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let to = format!("http://{}/elsewhere", other.local_addr().unwrap());
+    let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/start", first.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = first.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = s.read(&mut buf);
+        let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        s.write_all(answer.as_bytes()).unwrap();
+    });
+    let (r, location) = worker::UreqHttp::new().get_once(&url, 1024).unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 302);
+    assert!(location.is_some_and(|l| l.ends_with("/elsewhere")));
+    assert!(other.accept().is_err(), "the other host was never asked");
 }

@@ -17,6 +17,10 @@ pub(crate) struct HttpResponse {
 pub(crate) trait Http {
     /// Err = network-level failure (DNS, connect, TLS, timeout, body too large).
     fn get(&mut self, url: &str, bearer: Option<&str>, limit: u64) -> Result<HttpResponse, String>;
+    /// GET that doesn't follow a redirect: a 3xx answer comes back with its `Location`, for the
+    /// caller to check before going on (a rich description's media, whose every hop must pass
+    /// the store's allow-list). Otherwise like `get`, without a key.
+    fn get_once(&mut self, url: &str, limit: u64) -> Result<(HttpResponse, Option<String>), String>;
     /// POST with extra headers (IGDB, Twitch). Body only read for 200.
     fn post(&mut self, url: &str, headers: &[(&str, String)], body: &str, limit: u64) -> Result<HttpResponse, String> {
         let _ = (url, headers, body, limit);
@@ -26,19 +30,35 @@ pub(crate) trait Http {
 
 pub(super) struct UreqHttp {
     agent: ureq::Agent,
+    /// The same, following no redirect (`get_once`).
+    once: ureq::Agent,
 }
 
 impl UreqHttp {
     pub(super) fn new() -> UreqHttp {
-        let cfg = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(USER_AGENT)
-            .http_status_as_error(false)
-            .max_redirects(5)
-            .build();
-        UreqHttp { agent: ureq::Agent::new_with_config(cfg) }
+        let agent = |redirects| {
+            let cfg = ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(5)))
+                .timeout_global(Some(Duration::from_secs(20)))
+                .user_agent(USER_AGENT)
+                .http_status_as_error(false)
+                .max_redirects(redirects)
+                .build();
+            ureq::Agent::new_with_config(cfg)
+        };
+        UreqHttp { agent: agent(5), once: agent(0) }
     }
+}
+
+/// The body of a 200 answer (others have none here), at most `limit` bytes (`TOO_BIG`).
+fn read_body(resp: &mut ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>, String> {
+    if resp.status().as_u16() != 200 {
+        return Ok(Vec::new());
+    }
+    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| match e {
+        ureq::Error::BodyExceedsLimit(_) => TOO_BIG.to_string(),
+        e => e.to_string(),
+    })
 }
 
 impl Http for UreqHttp {
@@ -49,16 +69,16 @@ impl Http for UreqHttp {
             req = req.header("Authorization", format!("Bearer {k}"));
         }
         let mut resp = req.call().map_err(|e| e.to_string())?;
-        let status = resp.status().as_u16();
-        let body = if status == 200 {
-            resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| match e {
-                ureq::Error::BodyExceedsLimit(_) => TOO_BIG.to_string(),
-                e => e.to_string(),
-            })?
-        } else {
-            Vec::new()
-        };
-        Ok(HttpResponse { status, body })
+        let body = read_body(&mut resp, limit)?;
+        Ok(HttpResponse { status: resp.status().as_u16(), body })
+    }
+
+    fn get_once(&mut self, url: &str, limit: u64) -> Result<(HttpResponse, Option<String>), String> {
+        crate::art::net::check_allowed(url)?;
+        let mut resp = self.once.get(url).call().map_err(|e| e.to_string())?;
+        let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let body = read_body(&mut resp, limit)?;
+        Ok((HttpResponse { status: resp.status().as_u16(), body }, location))
     }
 
     fn post(&mut self, url: &str, headers: &[(&str, String)], body: &str, limit: u64) -> Result<HttpResponse, String> {
@@ -162,6 +182,23 @@ impl Throttle {
 pub(crate) struct Transient(pub String);
 
 pub(super) type R<T> = Result<T, Transient>;
+
+/// Where a redirect from `from` to `location` goes: an absolute address as it is, one starting
+/// with `//` over https, one starting with `/` on `from`'s host; anything else is left for the
+/// allow-list to refuse.
+fn redirect_target(from: &str, location: &str) -> String {
+    let location = location.trim();
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("https://{rest}");
+    }
+    if location.starts_with('/')
+        && let Some(after) = from.split_once("://")
+    {
+        let host = after.1.split(['/', '?', '#']).next().unwrap_or("");
+        return format!("{}://{host}{location}", after.0);
+    }
+    location.to_string()
+}
 
 /// What `Http::get` answers for a body larger than its limit. It is still that large next
 /// time, so a caller that can tell it apart remembers it as failed (`Worker::rich_get`).
@@ -718,7 +755,7 @@ impl<H: Http> Worker<H> {
         let clips = clips.filter(|_| media::clips_wanted());
         let mut kept = vec![];
         for (url, clip) in pictures.map(|u| (u, false)).chain(clips.map(|u| (u, true))) {
-            let got = if clip { self.rich_clip(url, &dir) } else { self.rich_picture(url, &dir) };
+            let got = if clip { self.rich_clip(store, url, &dir) } else { self.rich_picture(store, url, &dir) };
             match got {
                 Ok(p) => kept.extend(p),
                 Err(Transient(e)) => {
@@ -730,23 +767,51 @@ impl<H: Http> Worker<H> {
         media::keep_within(&dir, media::BUDGET, &kept);
     }
 
-    /// Download one picture or clip of a rich description. None, remembered as failed like a
-    /// refused one, when it is larger than `limit`: a trailer-sized clip would otherwise be
-    /// asked for on every visit and stop the downloads after it.
-    fn rich_get(&mut self, url: &str, dir: &Path, stem: &str, limit: u64) -> R<Option<HttpResponse>> {
-        match self.get(url, Host::Cdn, None, limit) {
-            Err(Transient(e)) if e == TOO_BIG => {
-                log::info!("metadata: description media {url}: {e}");
-                rich::media::mark_failed(dir, stem);
-                Ok(None)
+    /// Download one picture or clip of a rich description, following at most `MAX_HOPS`
+    /// redirects, each only to where the description itself may point (`rich::allowed`: https,
+    /// the store's own hosts); a server can't send the download elsewhere. None, remembered as
+    /// failed like a refused one, for a redirect elsewhere and for a file larger than `limit`: a
+    /// trailer-sized clip would otherwise be asked for on every visit and stop the downloads
+    /// after it.
+    fn rich_get(
+        &mut self,
+        store: MetaSource,
+        url: &str,
+        dir: &Path,
+        stem: &str,
+        limit: u64,
+    ) -> R<Option<HttpResponse>> {
+        const MAX_HOPS: usize = 3;
+        let mut at = url.to_string();
+        for _ in 0..=MAX_HOPS {
+            self.throttle.wait(Host::Cdn);
+            let (r, location) = match self.http.get_once(&at, limit) {
+                Ok(answer) => answer,
+                Err(e) if e == TOO_BIG => {
+                    log::info!("metadata: description media {url}: {e}");
+                    rich::media::mark_failed(dir, stem);
+                    return Ok(None);
+                }
+                Err(e) => return Err(Transient(e)),
+            };
+            if !(300..400).contains(&r.status) {
+                return Ok(Some(r));
             }
-            r => r.map(Some),
+            match location.map(|l| redirect_target(&at, &l)) {
+                Some(next) if rich::allowed(store, rich::Use::Media, &next) => at = next,
+                next => {
+                    log::info!("metadata: description media {url}: not following a redirect to {next:?}");
+                    break;
+                }
+            }
         }
+        rich::media::mark_failed(dir, stem);
+        Ok(None)
     }
 
     /// One clip of a rich description (`rich_media`), like `rich_picture`: kept as it comes
     /// when it is a WebM / MP4 file the player can open.
-    fn rich_clip(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {
+    fn rich_clip(&mut self, store: MetaSource, url: &str, dir: &Path) -> R<Option<PathBuf>> {
         use rich::media;
         let Some(dest) = media::clip_path(dir, url) else {
             return Ok(None);
@@ -758,7 +823,7 @@ impl<H: Http> Worker<H> {
         if media::failed_recently(dir, &stem) {
             return Ok(None);
         }
-        let Some(r) = self.rich_get(url, dir, &stem, media::MAX_CLIP_BYTES)? else {
+        let Some(r) = self.rich_get(store, url, dir, &stem, media::MAX_CLIP_BYTES)? else {
             return Ok(None);
         };
         match r.status {
@@ -777,7 +842,7 @@ impl<H: Http> Worker<H> {
     /// One picture of a rich description (`rich_media`): the copy on disk, else downloaded
     /// (AVIF converted to PNG). None for one that failed lately or fails now, which is then
     /// not asked for again for a while.
-    fn rich_picture(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {
+    fn rich_picture(&mut self, store: MetaSource, url: &str, dir: &Path) -> R<Option<PathBuf>> {
         use rich::media;
         let stem = media::cache_stem(url);
         if let Some(p) = existing(dir, &stem) {
@@ -786,7 +851,7 @@ impl<H: Http> Worker<H> {
         if media::failed_recently(dir, &stem) {
             return Ok(None);
         }
-        let Some(r) = self.rich_get(url, dir, &stem, MAX_IMAGE_BYTES)? else {
+        let Some(r) = self.rich_get(store, url, dir, &stem, MAX_IMAGE_BYTES)? else {
             return Ok(None);
         };
         match r.status {
