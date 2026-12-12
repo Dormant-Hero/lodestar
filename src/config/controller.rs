@@ -135,11 +135,12 @@ impl Categories {
         }
     }
 
-    /// An add-on's category is not listed by default while the player has the old all-add-ons
-    /// category ("addon") hidden: that choice keeps hiding them, and an earlier Lodestar still
-    /// reads it.
+    /// The old all-add-ons category ("addon") still speaks for every add-on's category: while
+    /// the player has it hidden, none is listed by default; while they have it added, each is.
+    /// The choice stays as it was, so an earlier Lodestar still reads it.
     fn default_for(&self, key: &str, default: bool) -> bool {
-        default && !(key.starts_with("addon:") && self.hidden.iter().any(|k| k == "addon"))
+        let old = |list: &[String]| key.starts_with("addon:") && list.iter().any(|k| k == "addon");
+        if old(&self.hidden) { false } else { default || old(&self.added) }
     }
 }
 

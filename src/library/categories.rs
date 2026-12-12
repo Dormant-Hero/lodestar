@@ -319,5 +319,12 @@ mod tests {
         c.set("addon:zz-dlsite", true, false);
         c.set("addon:demo", false, true);
         assert_eq!(keys(&l.chosen_collections(&c)), ["all", "steam", "addon:demo"]);
+        // A player who added the old Add-on category (a small one) gets every add-on listed,
+        // and can still hide one.
+        let mut c = Categories { hidden: vec![], added: vec!["addon".into()] };
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all", "steam", "addon:demo", "addon:zz-dlsite"]);
+        c.set("addon:demo", false, false);
+        assert_eq!(c.hidden, ["addon:demo"]);
+        assert_eq!(keys(&l.chosen_collections(&c)), ["all", "steam", "addon:zz-dlsite"]);
     }
 }
