@@ -15,6 +15,9 @@
   fcitx or ibus) goes in.
 - The theme creator no longer offers a game's pictures or "＋ Value" for the window picture and the console pictures,
   which can only be picture files of the theme.
+- Controller mode lists the games an add-on brings under the add-on's own name and icon, one category per add-on,
+  instead of together under "Add-on". If you had hidden the Add-on category, every add-on stays hidden until you
+  show it in Settings → General → Categories.
 
 ## 0.18.11 — 11 December 2026
 

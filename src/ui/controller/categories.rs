@@ -64,7 +64,16 @@ impl ControllerUi {
         let choice = &st.config.controller.categories;
         let cats = st.library.categories();
         let present = |keys: &[String]| keys.iter().filter(|k| cats.iter().any(|c| c.collection.key() == **k)).count();
-        match (present(&choice.hidden), present(&choice.added)) {
+        // Add-ons hidden by the one "addon" category earlier versions had for all of them.
+        let addons_hidden = cats
+            .iter()
+            .filter(|c| matches!(c.collection.kind, CollectionKind::Addon(_)) && c.default)
+            .filter(|c| {
+                let key = c.collection.key();
+                !choice.hidden.contains(&key) && !choice.shows(&key, true)
+            })
+            .count();
+        match (present(&choice.hidden) + addons_hidden, present(&choice.added)) {
             (0, 0) => String::new(),
             (h, 0) => format!("{h} hidden"),
             (0, a) => format!("{a} added"),
@@ -261,5 +270,43 @@ mod tests {
         ui.refresh_collections(&st.library);
         assert_eq!(keys(&ui), ["all", "steam", "gog"]);
         assert_eq!(ControllerUi::categories_summary(&st), "");
+    }
+
+    /// The one "addon" category an earlier version had, hidden: each add-on's own card stays
+    /// hidden, Settings counts them, and hiding an add-on counts as hiding a store.
+    #[test]
+    fn an_old_hidden_addon_category_hides_each_addon() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = st_with_stores(dir.path());
+        let mut games = st.library.games.clone();
+        for i in 0..3 {
+            let mut g = Game::blank(&format!("A{i}"));
+            g.id = 100 + i;
+            g.source = Source::Addon;
+            g.source_id = format!("dlsite:{i}");
+            g.source_label = Some("DLsite".into());
+            g.installed = false;
+            games.push(g);
+        }
+        st.library.replace(games);
+        let mut ui = ControllerUi::new();
+        ui.refresh_collections(&st.library);
+        assert_eq!(keys(&ui), ["all", "steam", "gog", "addon:dlsite"]);
+        assert_eq!(card_name(&ui.colls[3].collection), "DLsite");
+        let sources = checklist(&st.library).into_iter().find(|(h, _)| *h == "Sources").unwrap().1;
+        assert!(sources.iter().any(|(_, label)| label == "DLsite (3)"), "listed with the stores");
+
+        st.config.controller.categories.hidden = vec!["addon".into()];
+        ui.categories.clone_from(&st.config.controller.categories);
+        ui.refresh_collections(&st.library);
+        assert_eq!(keys(&ui), ["all", "steam", "gog"]);
+        assert_eq!(ControllerUi::categories_summary(&st), "1 hidden");
+
+        st.config.controller.categories.hidden = vec!["addon:dlsite".into()];
+        ui.categories.clone_from(&st.config.controller.categories);
+        ui.refresh_collections(&st.library);
+        assert_eq!(ControllerUi::categories_summary(&st), "1 hidden");
+        let pc = ui.colls.iter().position(|c| c.collection.kind == CollectionKind::Pc);
+        assert_eq!(ui.added_categories(), pc.into_iter().collect::<Vec<_>>(), "PC takes a hidden store's place");
     }
 }

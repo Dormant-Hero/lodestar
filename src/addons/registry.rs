@@ -89,7 +89,7 @@ pub fn intern(s: &str) -> &'static str {
 }
 
 /// The add-on id of an add-on game.
-fn addon_of(g: &Game) -> Option<&str> {
+pub fn addon_of(g: &Game) -> Option<&str> {
     (g.source == Source::Addon).then(|| super::split_source_id(&g.source_id).map(|(a, _)| a)).flatten()
 }
 
@@ -98,7 +98,9 @@ fn addon_of(g: &Game) -> Option<&str> {
 /// stored labels.
 pub fn source_label(g: &Game) -> Option<&'static str> {
     let addon = addon_of(g)?;
-    if let Some(l) = g.source_label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+    // A row scanned before labels were filtered may still hold hidden characters.
+    let row = g.source_label.as_deref().map(super::manifest::visible_text);
+    if let Some(l) = row.as_deref().filter(|l| !l.is_empty()) {
         let l = intern(l);
         if REMEMBERED.read().get(addon) != Some(&l) {
             REMEMBERED.write().insert(addon.to_string(), l);
@@ -127,8 +129,12 @@ pub fn source_group_key(g: &Game) -> &'static str {
 /// The label for a Sources entry `addon:<id>` (a saved filter, the explorer's rows); the id
 /// itself when nothing names the add-on any more.
 pub fn group_label(key: &str) -> Option<&'static str> {
-    let addon = key.strip_prefix("addon:")?;
-    Some(label_of_addon(addon).unwrap_or_else(|| intern(addon)))
+    Some(addon_label(key.strip_prefix("addon:")?))
+}
+
+/// The name of add-on `addon`'s games' source: its label ([`label_of_addon`]), else its id.
+pub fn addon_label(addon: &str) -> &'static str {
+    label_of_addon(addon).unwrap_or_else(|| intern(addon))
 }
 
 /// Does Sources entry `key` hold game `g`? Its group key, or the plain "addon" that a smart

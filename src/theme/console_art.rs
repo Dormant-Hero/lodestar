@@ -148,10 +148,47 @@ pub fn key_for(c: &Collection) -> Option<&str> {
         CollectionKind::Favorites => "favorites",
         CollectionKind::Recent => "recent",
         CollectionKind::Source(s) => s.key(),
+        CollectionKind::Addon(_) => ADDON_KEY,
         CollectionKind::Platform(id) => id.as_str(),
         CollectionKind::Tag(_) | CollectionKind::User(_) => return None,
     };
     has(k, ArtKind::Card).then_some(k)
+}
+
+/// The art key of a library add-on's collection; [`collection_path`] makes the pictures the
+/// add-on's own.
+const ADDON_KEY: &str = "addon";
+
+/// Lodestar's picture `kind` for collection `c` (`key`: its [`key_for`]): an add-on's own
+/// pictures for one library add-on's games, else the art key's.
+pub fn collection_path(c: &Collection, key: &str, kind: ArtKind) -> Option<PathBuf> {
+    match &c.kind {
+        CollectionKind::Addon(id) => addon_path(id, kind),
+        _ => path(key, kind),
+    }
+}
+
+/// A theme's own pictures for collection key `key` in `art` (`[collection_art]`): its own entry,
+/// else, for one add-on ("addon:<id>"), the theme's pictures for every add-on ("addon").
+pub fn own_entry<'a, T>(art: &'a std::collections::BTreeMap<String, T>, key: &str) -> Option<&'a T> {
+    art.get(key).or_else(|| key.strip_prefix("addon:").and_then(|_| art.get(ADDON_KEY)))
+}
+
+/// Lodestar's picture `kind` for art key `key`, or for the add-on of an "addon:<id>" key.
+pub fn path_by_key(key: &str, kind: ArtKind) -> Option<PathBuf> {
+    match key.strip_prefix("addon:") {
+        Some(id) => addon_path(id, kind),
+        None => path(key, kind),
+    }
+}
+
+/// Lodestar's picture `kind` for game `g`'s console (`key`: its [`key_for_game`]); a library
+/// add-on's game without a console gets its add-on's pictures, as its collection does.
+pub fn game_path(g: &Game, key: &str, kind: ArtKind) -> Option<PathBuf> {
+    match crate::addons::registry::addon_of(g) {
+        Some(id) if key == ADDON_KEY => addon_path(id, kind),
+        _ => path(key, kind),
+    }
 }
 
 /// The art key of a game's console: its emulated platform or the platform set on it
@@ -169,7 +206,6 @@ pub fn key_for_game(g: &Game) -> Option<&'static str> {
 }
 
 /// The SVG text of one picture.
-#[cfg(test)]
 pub fn svg(key: &str, kind: ArtKind) -> Option<String> {
     let all = inflate()?;
     let &(off, len) = pack().files.get(file_name(key, kind).as_str())?;
@@ -265,6 +301,9 @@ pub fn path(key: &str, kind: ArtKind) -> Option<PathBuf> {
     }
     Some(extracted()?.join(file_name(key, kind)))
 }
+
+mod addon;
+pub use addon::addon_path;
 
 #[cfg(test)]
 mod tests;

@@ -460,6 +460,9 @@ pub enum CollectionKind {
     Favorites,
     Recent,
     Source(Source),
+    /// One library add-on's games (its add-on id): each add-on is a store of its own, named by
+    /// its source label ("DLsite"), not one "Add-on" store for all of them.
+    Addon(String),
     Tag(String),
     /// One console's games (Playnite platform id, e.g. "sony_playstation2"): emulated games of
     /// that platform and games whose platform is set to its name.
@@ -486,6 +489,7 @@ impl Collection {
             // `db::trusted_last_played`).
             CollectionKind::Recent => g.last_played.is_some(),
             CollectionKind::Source(s) => g.source == *s,
+            CollectionKind::Addon(id) => crate::addons::registry::addon_of(g) == Some(id.as_str()),
             CollectionKind::Tag(t) => has_tag(g, t),
             CollectionKind::Platform(id) => {
                 g.emu.as_ref().is_some_and(|e| e.platform == *id) || named_platform(g) == Some(id.as_str())
@@ -504,6 +508,7 @@ impl Collection {
             CollectionKind::Favorites => "favorites".into(),
             CollectionKind::Recent => "recent".into(),
             CollectionKind::Source(s) => s.key().into(),
+            CollectionKind::Addon(id) => format!("addon:{id}"),
             CollectionKind::Tag(t) => format!("tag:{t}"),
             CollectionKind::Platform(id) => format!("platform:{id}"),
             CollectionKind::User(u) => format!("coll:{}", u.id),

@@ -206,3 +206,31 @@ card = "rpg.png"
     assert_eq!(b.resolve("{collection.art.card}", false), file_of("rpg.png"));
     assert_eq!(b.resolve("{collection.art.hero}", false), "");
 }
+
+/// A library add-on's collection and its games: the add-on's own card (its name drawn), the
+/// generic add-on drawing (no icon) and background, no wordmark; a theme's own "addon"
+/// pictures stand for every add-on unless it has some for that one.
+#[test]
+fn an_addons_pictures_are_its_own() {
+    let c = coll(CollectionKind::Addon("art-bind-test".into()));
+    let b = Binder { collection: Some(&c), ..Default::default() };
+    let card = b.resolve("{collection.art.card}", false).into_owned();
+    assert!(card.contains("/addon/art-bind-test-") && card.ends_with(".svg"), "{card}");
+    assert!(Path::new(&card).is_file());
+    assert_eq!(b.resolve("{collection.art.mark}", false), "");
+    assert!(b.resolve("{collection.art.device}", false).ends_with("device/addon.svg"));
+    assert!(b.resolve("{collection.art.hero}", false).ends_with("hero/addon.svg"));
+    let mut g = Game::blank("x");
+    g.source = Source::Addon;
+    g.source_id = "art-bind-test:1".into();
+    let gb = Binder::default().with_game(Some(&g));
+    assert_eq!(gb.resolve("{game.consoleart.card}", false), card);
+    assert_eq!(gb.resolve("{game.consoleart.mark}", false), "");
+
+    let mut art = std::collections::BTreeMap::new();
+    art.insert("addon".to_string(), 1);
+    assert_eq!(own_entry(&art, "addon:art-bind-test"), Some(&1));
+    assert_eq!(own_entry(&art, "steam"), None);
+    art.insert("addon:art-bind-test".to_string(), 2);
+    assert_eq!(own_entry(&art, "addon:art-bind-test"), Some(&2));
+}

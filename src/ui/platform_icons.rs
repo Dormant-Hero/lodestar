@@ -266,19 +266,29 @@ pub fn collection_shape(c: &Collection) -> Option<Shape> {
 }
 
 /// Controller themes: a collection card without artwork (the theme has no console art for it)
-/// gets its outline above the label. Returns the rect to centre the label in (moved down when
-/// an icon was drawn).
+/// gets its outline above the label, a library add-on's card its add-on's icon. Returns the
+/// rect to centre the label in (moved down when an icon was drawn).
 pub fn theme_card_icon(p: &Painter, rect: Rect, c: Option<&Collection>, color: Color32, angle: f32) -> Rect {
-    let Some(shape) = c.and_then(collection_shape) else {
-        return rect;
+    let addon_icon = match c.map(|c| &c.kind) {
+        Some(CollectionKind::Addon(id)) => crate::addons::registry::icon_of_group(id),
+        _ => None,
     };
-    if angle != 0.0 || rect.height() < 24.0 {
+    let shape = c.and_then(collection_shape);
+    if (addon_icon.is_none() && shape.is_none()) || angle != 0.0 || rect.height() < 24.0 {
         return rect;
     }
     let side = (rect.width().min(rect.height()) * 0.36).min(rect.height() * 0.42);
     let c = pos2(rect.center().x, rect.top() + rect.height() * 0.38);
-    paint(p, Rect::from_center_size(c, vec2(side, side)), shape, color);
-    rect.translate(vec2(0.0, rect.height() * 0.2))
+    let r = Rect::from_center_size(c, vec2(side, side));
+    let drawn = match (addon_icon, shape) {
+        (Some(icon), _) => crate::ui::addon_icons::paint(p, r, &icon, color.a()),
+        (None, Some(shape)) => {
+            paint(p, r, shape, color);
+            true
+        }
+        (None, None) => false,
+    };
+    if drawn { rect.translate(vec2(0.0, rect.height() * 0.2)) } else { rect }
 }
 
 #[cfg(test)]

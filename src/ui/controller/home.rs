@@ -22,7 +22,7 @@ impl Group {
         match &c.kind {
             CollectionKind::All => Group::All,
             CollectionKind::Platform(_) | CollectionKind::Pc => Group::Platforms,
-            CollectionKind::Source(_) => Group::Sources,
+            CollectionKind::Source(_) | CollectionKind::Addon(_) => Group::Sources,
             CollectionKind::User(_) => Group::Collections,
             CollectionKind::Tag(_) if is_hidden_collection(c) => Group::Filters,
             CollectionKind::Tag(_) => Group::Collections,

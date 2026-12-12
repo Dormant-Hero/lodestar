@@ -19,7 +19,7 @@ pub fn rail_entries(entries: &[RailEntry]) -> &[RailEntry] {
 fn row_group(k: &CollectionKind) -> &'static str {
     match k {
         CollectionKind::Platform(_) | CollectionKind::Pc => "platforms",
-        CollectionKind::Source(_) => "sources",
+        CollectionKind::Source(_) | CollectionKind::Addon(_) => "sources",
         CollectionKind::User(_) | CollectionKind::Tag(_) => "collections",
         CollectionKind::All => "all",
         CollectionKind::Recent | CollectionKind::Favorites | CollectionKind::Installed | CollectionKind::Controller => {
@@ -67,7 +67,7 @@ pub fn pick_rows(specs: &[String], colls: &[CollectionItem], max: usize, added: 
             "controller" => kinds(&|k| matches!(k, CollectionKind::Controller), false),
             "all" => kinds(&|k| matches!(k, CollectionKind::All), false),
             "platforms" => kinds(&|k| matches!(k, CollectionKind::Platform(_)), true),
-            "sources" => kinds(&|k| matches!(k, CollectionKind::Source(_)), true),
+            "sources" => kinds(&|k| matches!(k, CollectionKind::Source(_) | CollectionKind::Addon(_)), true),
             "collections" => kinds(&|k| matches!(k, CollectionKind::User(_)), false),
             _ => colls.iter().position(|c| c.collection.key().eq_ignore_ascii_case(raw)).into_iter().collect(),
         };
@@ -529,6 +529,23 @@ mod tests {
         assert_eq!(pick_rows(&s(&["Platform:nintendo_gamecube", "steam", "pc", "nope"]), &colls, 6, &[]), vec![4, 3]);
         assert_eq!(pick_rows(&s(&["all", "all"]), &colls, 6, &[]), vec![2]);
         assert!(pick_rows(&s(&["recent"]), &colls, 0, &[]).is_empty());
+    }
+
+    /// Each library add-on is one of the stores: in a theme's "sources" rows, by games, and an
+    /// added one sits with the stores.
+    #[test]
+    fn addons_are_sources_rows() {
+        let colls = vec![
+            item(CollectionKind::All, "All Games", 40),
+            item(CollectionKind::Source(Source::Steam), "Steam", 30),
+            item(CollectionKind::Addon("dlsite".into()), "DLsite", 12),
+            item(CollectionKind::Platform("sony_playstation2".into()), "PlayStation 2", 7),
+            item(CollectionKind::Addon("demo".into()), "Demo Store", 2),
+        ];
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_rows(&s(&["sources", "all"]), &colls, 6, &[]), vec![1, 2, 4, 0]);
+        assert_eq!(pick_rows(&s(&["sources:2", "platforms", "all"]), &colls, 6, &[4]), vec![1, 2, 4, 3, 0]);
+        assert_eq!(pick_rows(&s(&["addon:dlsite"]), &colls, 6, &[]), vec![2]);
     }
 
     /// Categories the player added go beside the theme's rows of their kind, else last, and
