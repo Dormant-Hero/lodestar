@@ -103,7 +103,10 @@ pub(super) fn show(
             Block::Image { alt, url } => picture(ui, doc.files.get(url), alt, images, look),
             Block::Video { poster, url } => clip(ui, doc.files.get(poster), doc.clips.get(url), images, videos, look),
             Block::Rule => {
-                ui.separator();
+                // A plain separator is too faint on a game page's background.
+                let w = ui.available_width().min(MAX_PICTURE_W);
+                let (rect, _) = ui.allocate_exact_size(vec2(w, look.line_h * 0.5), Sense::hover());
+                ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, look.dim.gamma_multiply(0.7)));
             }
         }
     }
@@ -119,6 +122,7 @@ fn text(ui: &mut Ui, spans: &[Span], size: f32, line_h: f32, look: &Look, headin
     // Each link's characters (not bytes: the galley counts characters) and address.
     let mut links: Vec<(std::ops::Range<usize>, &str)> = vec![];
     let mut chars = 0;
+    let mut after_italic = false;
     for span in spans {
         let mut format =
             TextFormat { font_id: regular.clone(), color: look.text, line_height: Some(line_h), ..Default::default() };
@@ -144,7 +148,10 @@ fn text(ui: &mut Ui, spans: &[Span], size: f32, line_h: f32, look: &Look, headin
             }
         };
         chars += t.chars().count();
-        job.append(t, 0.0, format);
+        // Slanted letters lean into the space after them: the next piece moves over a little.
+        let lead = if after_italic { size * 0.15 } else { 0.0 };
+        after_italic = format.italics;
+        job.append(t, lead, format);
     }
     let galley = ui.painter().layout_job(job);
     let sense = if links.is_empty() { Sense::hover() } else { Sense::click() };
