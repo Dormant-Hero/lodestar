@@ -754,7 +754,9 @@ fn consoles(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let cols = ((ui.available_width() / (cell.x + 8.0)).floor() as usize).max(1);
     egui::Grid::new("ls_creator_consoles").spacing([8.0, 8.0]).show(ui, |ui| {
         for (i, (label, key, builtin)) in items.iter().enumerate() {
-            let own = doc.file.collection_art.get(key).and_then(|a| a.get(&slot)).map(|p| dir.join(p));
+            let own = crate::theme::console_art::own_entry(&doc.file.collection_art, key)
+                .and_then(|a| a.get(&slot))
+                .map(|p| dir.join(p));
             let shown = own
                 .clone()
                 .or_else(|| builtin.as_deref().and_then(|b| crate::theme::console_art::path_by_key(b, kind)));

@@ -531,6 +531,23 @@ mod tests {
         assert!(pick_rows(&s(&["recent"]), &colls, 0, &[]).is_empty());
     }
 
+    /// Each library add-on is one of the stores: in a theme's "sources" rows, by games, and an
+    /// added one sits with the stores.
+    #[test]
+    fn addons_are_sources_rows() {
+        let colls = vec![
+            item(CollectionKind::All, "All Games", 40),
+            item(CollectionKind::Source(Source::Steam), "Steam", 30),
+            item(CollectionKind::Addon("dlsite".into()), "DLsite", 12),
+            item(CollectionKind::Platform("sony_playstation2".into()), "PlayStation 2", 7),
+            item(CollectionKind::Addon("demo".into()), "Demo Store", 2),
+        ];
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_rows(&s(&["sources", "all"]), &colls, 6, &[]), vec![1, 2, 4, 0]);
+        assert_eq!(pick_rows(&s(&["sources:2", "platforms", "all"]), &colls, 6, &[4]), vec![1, 2, 4, 3, 0]);
+        assert_eq!(pick_rows(&s(&["addon:dlsite"]), &colls, 6, &[]), vec![2]);
+    }
+
     /// Categories the player added go beside the theme's rows of their kind, else last, and
     /// never push the theme's own rows out.
     #[test]

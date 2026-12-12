@@ -168,6 +168,12 @@ pub fn collection_path(c: &Collection, key: &str, kind: ArtKind) -> Option<PathB
     }
 }
 
+/// A theme's own pictures for collection key `key` in `art` (`[collection_art]`): its own entry,
+/// else, for one add-on ("addon:<id>"), the theme's pictures for every add-on ("addon").
+pub fn own_entry<'a, T>(art: &'a std::collections::BTreeMap<String, T>, key: &str) -> Option<&'a T> {
+    art.get(key).or_else(|| key.strip_prefix("addon:").and_then(|_| art.get(ADDON_KEY)))
+}
+
 /// Lodestar's picture `kind` for art key `key`, or for the add-on of an "addon:<id>" key.
 pub fn path_by_key(key: &str, kind: ArtKind) -> Option<PathBuf> {
     match key.strip_prefix("addon:") {
