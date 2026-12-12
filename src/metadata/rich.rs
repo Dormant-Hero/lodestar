@@ -419,8 +419,8 @@ fn tag_at(s: &str, gt: Option<usize>) -> Option<(String, bool, &str, usize)> {
 }
 
 /// Convert a store's HTML into the subset: text escaped, pictures, clips and links kept only
-/// when `allowed` for `store`, unknown markup left as text, `<script>` / `<style>` dropped.
-/// Cut to `MAX_CHARS` at a paragraph.
+/// when `allowed` for `store`, unknown markup left as text, `<script>`, `<style>` and
+/// `<iframe>` dropped. Cut to `MAX_CHARS` at a paragraph.
 pub fn from_html(store: MetaSource, html: &str) -> String {
     let mut c = Converter { store, out: String::new(), link: None, bold: None, italic: None, video: None };
     let mut rest = html;
@@ -440,8 +440,9 @@ pub fn from_html(store: MetaSource, html: &str) -> String {
             && let Some((name, closing, tag, len)) = tag_at(rest, gt.map(|g| g - at))
         {
             rest = &rest[len..];
-            if !closing && (name == "script" || name == "style") {
-                // Their content is code, never text.
+            if !closing && matches!(name.as_str(), "script" | "style" | "iframe") {
+                // Their content is code, never text (an iframe's is what a browser shows only
+                // when it can't show the frame).
                 rest = find_ignoring_case(rest, &format!("</{name}")).map_or("", |e| &rest[e..]);
                 continue;
             }

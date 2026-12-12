@@ -251,6 +251,7 @@ fn html_edge_cases() {
     assert_eq!(md(""), "");
     assert_eq!(md("<script>alert(1)</script>Hi<STYLE>p{}</style>!"), "Hi!");
     assert_eq!(md("<script>never closed"), "");
+    assert_eq!(md("a<iframe src=\"https://evil.example/\">fallback text</IFRAME>b"), "ab");
     assert_eq!(md("plain &#8217; &#x41; &unknown; text"), "plain \u{2019} A &unknown; text");
     assert_eq!(md("a &copy; b &trade;"), "a \u{a9} b \u{2122}");
     // Markers never stay open past a block, and empty ones vanish.
