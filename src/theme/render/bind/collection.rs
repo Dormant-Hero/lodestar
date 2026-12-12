@@ -57,13 +57,20 @@ impl Binder<'_> {
             let Some(c) = self.collection else { return };
             (c.collection.key(), console_art::key_for(&c.collection))
         };
+        // A theme's own art goes by the collection's key ("addon:dlsite"), then the art key
+        // ("addon"); Lodestar's by the art key, an add-on's made its own.
         if let Some(map) = self.collection_art
             && let Some(own) = map.get(&full).or_else(|| key.and_then(|k| map.get(k))).and_then(|a| a.get(art_kind))
         {
             out.push_str(&own.to_string_lossy());
             return;
         }
-        if let Some(p) = key.and_then(|k| console_art::path(k, art_kind)) {
+        let lodestar = |k: &str| match (game, self.game, self.collection) {
+            (true, Some(g), _) => console_art::game_path(g, k, art_kind),
+            (false, _, Some(c)) => console_art::collection_path(&c.collection, k, art_kind),
+            _ => None,
+        };
+        if let Some(p) = key.and_then(lodestar) {
             out.push_str(&p.to_string_lossy());
         }
     }

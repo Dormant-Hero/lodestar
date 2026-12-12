@@ -27,7 +27,7 @@ fn cache_id() -> egui::Id {
 const MAX_BYTES: u64 = 2 << 20;
 
 /// Decode `path` into a `px` × `px` picture (PNG or SVG), centred and kept in proportion.
-fn rasterize(path: &Path, px: u32) -> Option<egui::ColorImage> {
+pub(crate) fn rasterize(path: &Path, px: u32) -> Option<egui::ColorImage> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return None;

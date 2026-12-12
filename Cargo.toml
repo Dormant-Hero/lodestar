@@ -24,6 +24,9 @@ miniz_oxide = "0.8"
 parking_lot = "0.13"
 resvg = { version = "0.50", default-features = false, features = ["raster-images"] }
 rfd = "0.18"
+# A library add-on's console card: its name drawn as outlines in the card's typeface (already
+# in the tree through egui; no new crate).
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
 roxmltree = "0.21"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

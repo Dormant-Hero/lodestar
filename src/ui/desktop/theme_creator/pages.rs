@@ -705,7 +705,11 @@ fn consoles(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
             crate::library::CollectionKind::Platform(id) => crate::ui::platform_icons::console_name(id),
             _ => c.name.clone(),
         };
-        let builtin = crate::theme::console_art::key_for(&c).map(str::to_string);
+        // A library add-on's pictures are its own ("addon:<id>"), not the generic add-on's.
+        let builtin = match &c.kind {
+            crate::library::CollectionKind::Addon(_) => Some(c.key()),
+            _ => crate::theme::console_art::key_for(&c).map(str::to_string),
+        };
         items.push((label, files::art_key(&c), builtin));
     }
     if d.consoles.all {
@@ -751,8 +755,9 @@ fn consoles(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     egui::Grid::new("ls_creator_consoles").spacing([8.0, 8.0]).show(ui, |ui| {
         for (i, (label, key, builtin)) in items.iter().enumerate() {
             let own = doc.file.collection_art.get(key).and_then(|a| a.get(&slot)).map(|p| dir.join(p));
-            let shown =
-                own.clone().or_else(|| builtin.as_deref().and_then(|b| crate::theme::console_art::path(b, kind)));
+            let shown = own
+                .clone()
+                .or_else(|| builtin.as_deref().and_then(|b| crate::theme::console_art::path_by_key(b, kind)));
             egui::Frame::new().fill(pal.surface_alt).corner_radius(6).inner_margin(6).show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(cell.x);
