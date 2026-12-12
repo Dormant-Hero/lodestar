@@ -130,6 +130,16 @@ fn text_may_start_with_any_character() {
 }
 
 #[test]
+fn list_items_with_their_own_bullet_get_one() {
+    assert_eq!(
+        md("<ul><li>\u{2022} Fast</li><li> \u{2022}Fun</li><li>\u{2022}</li><li>a \u{2022} b</li></ul>"),
+        "- Fast\n- Fun\n-\n- a \u{2022} b"
+    );
+    // (The empty item is dropped when the page reads it.)
+    assert_eq!(parse("- Fast\n-\n- b").len(), 2);
+}
+
+#[test]
 fn bold_or_italic_around_a_link_start() {
     let s = "https://store.steampowered.com/app/1";
     assert_eq!(md(&format!("x<b><a href=\"{s}\"></b></a>")), "x");

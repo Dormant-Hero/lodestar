@@ -493,7 +493,12 @@ impl Converter {
         if self.video.is_some() {
             return; // "Your browser can't play this video" fallbacks
         }
-        let decoded = decode_entities(raw);
+        let mut decoded = decode_entities(raw);
+        if self.out.ends_with("\n- ") {
+            // A list item that writes its own bullet ("<li>• Fast") gets one bullet, not two.
+            decoded =
+                decoded.trim_start().trim_start_matches(['\u{2022}', '\u{25e6}', '\u{25aa}', '\u{2023}']).to_string();
+        }
         // HTML: any run of white space is one space (line breaks come from tags), and none is
         // needed at the start of a line.
         if decoded.starts_with(char::is_whitespace) {
