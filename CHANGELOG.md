@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Metadata (based on patches by MagicOtto, made with Claude)
+- **Show store descriptions with their pictures and clips** (Settings → Metadata, off by default): a Steam game's
+  page shows the store's full description, with its headings, lists, pictures and short clips, instead of the short
+  summary.
+
 ### Fixes
 - In the Grid and List views, Arrange in the details panel can hide a game's logo (or its name), like on the game
   page. It is one choice per game: a logo hidden on the game page is hidden in the panel too.
