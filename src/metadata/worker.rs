@@ -51,7 +51,10 @@ impl Http for UreqHttp {
         let mut resp = req.call().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         let body = if status == 200 {
-            resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| e.to_string())?
+            resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| match e {
+                ureq::Error::BodyExceedsLimit(_) => TOO_BIG.to_string(),
+                e => e.to_string(),
+            })?
         } else {
             Vec::new()
         };
@@ -159,6 +162,10 @@ impl Throttle {
 pub(crate) struct Transient(pub String);
 
 pub(super) type R<T> = Result<T, Transient>;
+
+/// What `Http::get` answers for a body larger than its limit. It is still that large next
+/// time, so a caller that can tell it apart remembers it as failed (`Worker::rich_get`).
+pub(super) const TOO_BIG: &str = "the answer is larger than the size limit";
 
 /// SteamGridDB said the key is invalid.
 pub(super) enum SgdbOutcome {
@@ -718,6 +725,20 @@ impl<H: Http> Worker<H> {
         media::keep_within(&dir, media::BUDGET, &kept);
     }
 
+    /// Download one picture or clip of a rich description. None, remembered as failed like a
+    /// refused one, when it is larger than `limit`: a trailer-sized clip would otherwise be
+    /// asked for on every visit and stop the downloads after it.
+    fn rich_get(&mut self, url: &str, dir: &Path, stem: &str, limit: u64) -> R<Option<HttpResponse>> {
+        match self.get(url, Host::Cdn, None, limit) {
+            Err(Transient(e)) if e == TOO_BIG => {
+                log::info!("metadata: description media {url}: {e}");
+                rich::media::mark_failed(dir, stem);
+                Ok(None)
+            }
+            r => r.map(Some),
+        }
+    }
+
     /// One clip of a rich description (`rich_media`), like `rich_picture`: kept as it comes
     /// when it is a WebM / MP4 file the player can open.
     fn rich_clip(&mut self, url: &str, dir: &Path) -> R<Option<PathBuf>> {
@@ -732,7 +753,9 @@ impl<H: Http> Worker<H> {
         if media::failed_recently(dir, &stem) {
             return Ok(None);
         }
-        let r = self.get(url, Host::Cdn, None, media::MAX_CLIP_BYTES)?;
+        let Some(r) = self.rich_get(url, dir, &stem, media::MAX_CLIP_BYTES)? else {
+            return Ok(None);
+        };
         match r.status {
             200 if media::is_video(&r.body) => match write_atomic(&dest, &r.body) {
                 Ok(()) => Ok(Some(dest)),
@@ -758,7 +781,9 @@ impl<H: Http> Worker<H> {
         if media::failed_recently(dir, &stem) {
             return Ok(None);
         }
-        let r = self.get(url, Host::Cdn, None, MAX_IMAGE_BYTES)?;
+        let Some(r) = self.rich_get(url, dir, &stem, MAX_IMAGE_BYTES)? else {
+            return Ok(None);
+        };
         match r.status {
             200 => {}
             s if is_definitive(s) => {

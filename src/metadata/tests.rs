@@ -35,9 +35,11 @@ impl FakeHttp {
 }
 
 impl Http for FakeHttp {
-    fn get(&mut self, url: &str, bearer: Option<&str>, _limit: u64) -> Result<HttpResponse, String> {
+    /// Like `UreqHttp`, a body larger than `limit` is `TOO_BIG`.
+    fn get(&mut self, url: &str, bearer: Option<&str>, limit: u64) -> Result<HttpResponse, String> {
         self.calls.push((url.to_string(), bearer.map(str::to_string)));
         match self.routes.get(url) {
+            Some(Ok((200, body))) if body.len() as u64 > limit => Err(worker::TOO_BIG.to_string()),
             Some(Ok((status, body))) => Ok(HttpResponse { status: *status, body: body.clone() }),
             Some(Err(e)) => Err(e.clone()),
             None => Ok(HttpResponse { status: 404, body: vec![] }),
@@ -1925,4 +1927,34 @@ fn rich_description_clips_need_ffmpeg() {
     } else {
         assert_eq!(asked[1..], [format!("{cdn}/p.jpg")], "no ffmpeg: the still only");
     }
+}
+
+/// A picture larger than the download cap is not kept, is remembered like a refused one (it is
+/// still that large next time), and doesn't stop the pictures after it.
+#[test]
+fn rich_description_pictures_over_the_cap_are_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let html = format!(r#"<img src="{cdn}/huge.png"><img src="{cdn}/a.jpg">"#);
+    let body = serde_json::json!({ "1": { "success": true, "data": { "detailed_description": html } } }).to_string();
+    let mut huge = PNG.to_vec();
+    huge.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&appdetails_route(1), body.as_bytes())
+            .ok(&format!("{cdn}/huge.png"), &huge)
+            .ok(&format!("{cdn}/a.jpg"), JPEG),
+        tmp.path(),
+    );
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let on = MetadataConfig { rich_descriptions: true, ..cfg(true, None) };
+    let job = Job::rich(&g).unwrap();
+    w.process(&job, &on).unwrap();
+    let dir = rich::media::dir(tmp.path());
+    assert!(rich::media::picture(&dir, &format!("{cdn}/huge.png")).is_none());
+    assert!(!rich::media::wanted(&dir, &format!("{cdn}/huge.png")), "remembered");
+    assert!(rich::media::picture(&dir, &format!("{cdn}/a.jpg")).is_some(), "the next one still comes");
+    w.http.calls.clear();
+    w.process(&job, &on).unwrap();
+    assert_eq!(w.http.calls.len(), 1, "only the description: {:?}", w.http.calls);
 }
