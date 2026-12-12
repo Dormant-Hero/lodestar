@@ -395,9 +395,10 @@ const KNOWN_TAGS: &[&str] = &[
     "video",
 ];
 
-/// A tag at the start of `s` (which starts with `<`): (lower-case name, closing, the tag's
-/// text between `<` and `>`, its length). None when it isn't a known tag: the `<` is text.
-fn tag_at(s: &str) -> Option<(String, bool, &str, usize)> {
+/// A tag at the start of `s` (which starts with `<`), whose first `>` is at `gt` (None: there is
+/// none): (lower-case name, closing, the tag's text between `<` and `>`, its length). None when
+/// it isn't a known tag: the `<` is text.
+fn tag_at(s: &str, gt: Option<usize>) -> Option<(String, bool, &str, usize)> {
     let body = &s[1..];
     let (closing, name_from) = match body.strip_prefix('/') {
         Some(r) => (true, r),
@@ -413,7 +414,7 @@ fn tag_at(s: &str) -> Option<(String, bool, &str, usize)> {
     if !after.starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>') {
         return None;
     }
-    let end = s.find('>')?;
+    let end = gt?;
     Some((name, closing, &s[1..end], end + 1))
 }
 
@@ -423,19 +424,25 @@ fn tag_at(s: &str) -> Option<(String, bool, &str, usize)> {
 pub fn from_html(store: MetaSource, html: &str) -> String {
     let mut c = Converter { store, out: String::new(), link: None, bold: None, italic: None, video: None };
     let mut rest = html;
+    // Where the next `>` is, kept from one tag to the next: looking for it again at every `<`
+    // would take time growing with the square of the length when it never comes.
+    let mut gt = html.find('>');
     while !rest.is_empty() {
         if let Some(r) = rest.strip_prefix("<!--") {
             rest = r.find("-->").map_or("", |e| &r[e + 3..]);
             continue;
         }
+        let at = html.len() - rest.len();
+        if gt.is_some_and(|g| g < at) {
+            gt = html[at..].find('>').map(|g| g + at);
+        }
         if rest.starts_with('<')
-            && let Some((name, closing, tag, len)) = tag_at(rest)
+            && let Some((name, closing, tag, len)) = tag_at(rest, gt.map(|g| g - at))
         {
             rest = &rest[len..];
             if !closing && (name == "script" || name == "style") {
                 // Their content is code, never text.
-                let close = format!("</{name}");
-                rest = rest.to_ascii_lowercase().find(&close).map_or("", |e| &rest[e..]);
+                rest = find_ignoring_case(rest, &format!("</{name}")).map_or("", |e| &rest[e..]);
                 continue;
             }
             c.tag(&name, closing, tag);
@@ -657,6 +664,11 @@ impl Converter {
             _ => {}
         }
     }
+}
+
+/// Byte offset of the first ASCII `needle` in `hay`, in any case.
+fn find_ignoring_case(hay: &str, needle: &str) -> Option<usize> {
+    hay.as_bytes().windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// The value of `name="…"` (or `'…'`, or unquoted) in a tag's text, entities decoded.

@@ -264,6 +264,17 @@ fn html_edge_cases() {
 }
 
 #[test]
+fn unclosed_tags_take_linear_time() {
+    // About a megabyte each of what made the converter look ahead to the end at every tag.
+    for html in ["a <".repeat(350_000), "<b ".repeat(350_000), "<script></SCRIPT>".repeat(60_000)] {
+        let t = std::time::Instant::now();
+        let _ = md(&html);
+        assert!(t.elapsed() < std::time::Duration::from_secs(2), "{:?} for {}", t.elapsed(), &html[..20]);
+    }
+    assert_eq!(md("<SCRIPT>x</Script>y<b"), "y<b");
+}
+
+#[test]
 fn long_text_is_cut_at_a_paragraph() {
     let para = "word ".repeat(40);
     let long: String = (0..400).map(|_| format!("<p>{para}</p>")).collect();
