@@ -461,7 +461,6 @@ pub fn from_html(store: MetaSource, html: &str) -> String {
 }
 
 /// An open `<video>`: its still picture and first clip address.
-#[derive(Default)]
 struct OpenVideo {
     poster: Option<String>,
     src: Option<String>,
