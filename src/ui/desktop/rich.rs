@@ -210,3 +210,37 @@ fn clip(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page checks stored links again (a foreign one becomes text), and knows when a picture
+    /// is worth fetching again.
+    #[test]
+    fn stored_text_is_checked_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = "https://store.steampowered.com/app/1";
+        let pic = "https://shared.akamai.steamstatic.com/a/p.png?t=1";
+        let md = format!("[x](https://example.com/) [y]({store})\n\n![]({pic})");
+        let doc = Doc::new(&md, tmp.path());
+        assert_eq!(
+            doc.blocks[0],
+            Block::Para(vec![
+                Span::Text("x".into()),
+                Span::Text(" ".into()),
+                Span::Link { text: "y".into(), url: store.into(), bold: false },
+            ])
+        );
+        assert!(doc.media_missing && doc.files.is_empty(), "the picture isn't there");
+        let dir = media::dir(tmp.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{}.png", media::cache_stem(pic)));
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        let doc = Doc::new(&md, tmp.path());
+        assert!(!doc.media_missing && doc.files.get(pic) == Some(&file), "downloaded");
+        std::fs::remove_file(&file).unwrap();
+        media::mark_failed(&dir, &media::cache_stem(pic));
+        assert!(!Doc::new(&md, tmp.path()).media_missing, "failed lately: not asked again");
+    }
+}
