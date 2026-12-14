@@ -462,7 +462,10 @@ impl Worker {
                     return Ok(None);
                 }
             }
-            Err(why) => self.fallback = Some(why),
+            // Only a keyring that is there can stop answering (without one there is nothing to
+            // fall back from).
+            Err(why) if self.keyring.is_some() => self.fallback = Some(why),
+            Err(_) => {}
         }
         // Never read back into use; removed at a start that can reach it.
         self.cleared.insert(name.to_string());

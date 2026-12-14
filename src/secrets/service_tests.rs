@@ -1225,3 +1225,23 @@ fn settings_line_while_the_keyring_is_away() {
     assert!(text.starts_with("Waiting for your desktop's keyring to respond. Meanwhile"), "{text}");
     assert_eq!(button, None);
 }
+
+/// Clearing a key config.toml says the keyring holds while no keyring is on the bus: the keys
+/// file loses it and Settings says a copy may still be in the keyring, but not that the keyring
+/// stopped answering (there is none to answer).
+#[test]
+fn clearing_a_key_without_a_keyring_says_no_keyring_stopped_answering() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    keys.put("steam-web-api-key", "TESTKEY123").unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert_eq!(next(&k).place, Some(Place::File(keys.path.clone())));
+    k.sync(BTreeMap::new());
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::File(keys.path.clone())), "{r:?}");
+    assert!(r.notice.is_none(), "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("an old copy is still there"), "{problem}");
+    assert!(!keys.exists());
+}
