@@ -1605,3 +1605,21 @@ fn the_choice_to_keep_keys_in_the_file_is_saved_and_can_be_undone() {
     assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
     assert!(!std::fs::read_to_string(&config).unwrap().contains("private_file_only"));
 }
+
+/// Clearing a key a working keyring holds: it leaves the keyring and the record, and nothing
+/// says the keyring lost it.
+#[test]
+fn clearing_a_key_from_a_working_keyring_is_not_called_missing() {
+    let shared = holding(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]);
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), mock.bus(), &["steam-web-api-key", "romm-token"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    let forgotten = |st: &crate::app::AppState| !st.config.keys_in_keyring.contains("steam-web-api-key");
+    assert!(st.poll_until(Duration::from_secs(20), forgotten), "{:?}", st.config.keys_in_keyring);
+    assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
+    assert_eq!(st.keyring_missing_text(), None);
+    assert_eq!(toasts_with(&st, "didn't give back"), 0);
+}

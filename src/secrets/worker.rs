@@ -525,6 +525,8 @@ impl Worker {
             Some(names) => names.contains(name),
             None => self.recorded.contains(name),
         };
+        // Out of use, as the user chose: no longer one the keyring should give back.
+        self.recorded.remove(name);
         if !in_keyring {
             return Ok(None);
         }
