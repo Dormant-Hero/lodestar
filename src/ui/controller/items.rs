@@ -4,23 +4,38 @@
 use super::*;
 
 impl ControllerUi {
-    /// The quick menu (Start), Playnite Fullscreen's right menu: the running game, random game,
-    /// desktop mode, rescan, hide the focused category, sort, hidden games, settings, power
-    /// options, quit. Everything to set up lives in Settings (settings.rs).
+    /// The quick menu (Start), Playnite Fullscreen's right menu, short enough not to scroll:
+    /// the running game, the theme, Library (library.rs's page), Lodestar's update, Settings
+    /// (settings.rs; its Lodestar tab has going back and About), desktop mode, Power (the power
+    /// options' page) and quit.
     pub(super) fn quick_items(&self, st: &AppState) -> Vec<Item> {
         let c = &st.config.controller;
-        let on = |b: bool| if b { "On" } else { "Off" };
         let mut v = vec![];
         if let Some(id) = crate::ui::launching::running(st) {
             let name = crate::ui::game_name(st, id);
             v.push(Item::value(quit_label(st, id), name, Act::StopGame(id)).danger());
         }
-        if !st.library.games.is_empty() {
-            v.push(Item::action("Random game", Act::RandomGame));
-        }
+        v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));
+        v.push(Item::action("Library", Act::LibraryMenu));
+        v.push(Self::update_item(st));
+        v.push(Item::action("Settings", Act::SettingsMenu));
         v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        if !super::power::menu_items(&c.power, super::power::has_tool).is_empty() {
+            v.push(Item::action("Power", Act::PowerMenu));
+        }
+        if c.allow_quit {
+            v.push(Item::action("Quit Lodestar", Act::Quit).danger());
+        }
+        v
+    }
+
+    /// Menu → Library: rescan, hide the focused category or sort the list on screen, hidden
+    /// games, and a random game (also the Random button's, see random.rs).
+    pub(super) fn library_items(&self, st: &AppState) -> Vec<Item> {
+        let on = |b: bool| if b { "On" } else { "Off" };
+        let mut v = vec![];
         v.push(Item::value("Rescan library", if st.scan.running { "Scanning…" } else { "" }, Act::Rescan));
-        // Not first: a quick A after opening the menu shouldn't hide what is under the focus.
+        // Not first: a quick A after opening the page shouldn't hide what is under the focus.
         if let Some(c) = self.focused_category() {
             v.push(Item::value("Hide category", card_name(&c), Act::AskHideCategory(c.key())));
         }
@@ -31,17 +46,18 @@ impl ControllerUi {
         if hidden > 0 || self.show_hidden {
             v.push(Item::value(format!("Show hidden games ({hidden})"), on(self.show_hidden), Act::ToggleShowHidden));
         }
-        v.push(Item::action("Settings", Act::SettingsMenu));
-        v.push(Self::update_item(st));
-        v.extend(Self::go_back_item(st));
-        v.push(Item::action("About Lodestar", Act::Credits));
-        for p in super::power::menu_items(&c.power, super::power::has_tool) {
-            v.push(Item::action(p.label(), Act::PowerAsk(p)));
-        }
-        if c.allow_quit {
-            v.push(Item::action("Quit Lodestar", Act::Quit).danger());
+        if !st.library.games.is_empty() {
+            v.push(Item::action("Random game", Act::RandomGame));
         }
         v
+    }
+
+    /// Menu → Power: the power options Settings → Menus shows; each asks first.
+    pub(super) fn power_items(st: &AppState) -> Vec<Item> {
+        super::power::menu_items(&st.config.controller.power, super::power::has_tool)
+            .into_iter()
+            .map(|p| Item::action(p.label(), Act::PowerAsk(p)))
+            .collect()
     }
 
     /// "Automatic (PlayStation)" / "Nintendo": the setting, with what Automatic picked.

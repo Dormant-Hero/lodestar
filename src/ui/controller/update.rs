@@ -1,6 +1,7 @@
-//! Quick menu → Update Lodestar: "What's new in <version>" (the release notes) with Update now
-//! for the AppImage, the download's progress, Restart now; the release page for other installs.
-//! Quick menu → Go back to <version>, the version the last update replaced.
+//! Menu (and Settings → Lodestar) → Update Lodestar: "What's new in <version>" (the release
+//! notes) with Update now for the AppImage, the download's progress, Restart now; the release
+//! page for other installs.
+//! Settings → Lodestar → Go back to <version>, the version the last update replaced.
 
 use super::*;
 use crate::ui::whats_new::{self, Block};
@@ -151,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_quick_menu_goes_back_and_then_offers_the_restart() {
+    fn settings_goes_back_and_then_offers_the_restart() {
         use crate::update::{self, Install, Version};
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
@@ -164,14 +165,17 @@ mod tests {
         st.update.install = Install::AppImage { path: target, writable: true };
         st.update.kept = st.update.install.appimage().and_then(update::kept).map(|(_, v)| v);
         let mut ui = ControllerUi::new();
-        let rows = |ui: &ControllerUi, st: &AppState| -> Vec<(String, Option<Act>)> {
-            ui.quick_items(st).into_iter().map(|i| (i.label, i.act)).collect()
+        let rows = |_: &ControllerUi, st: &AppState| -> Vec<(String, Option<Act>)> {
+            ControllerUi::settings_items(st, 5).into_iter().map(|i| (i.label, i.act)).collect()
         };
         let back = ("Go back to 0.1.0".to_string(), Some(Act::GoBack));
         let restart = ("Restart now".to_string(), Some(Act::UpdateRestart));
         let got = rows(&ui, &st);
         let at = got.iter().position(|r| *r == back).expect("offered");
         assert_eq!(got[at - 1].1, Some(Act::CheckUpdates), "right after the update row");
+        let menu = ui.quick_items(&st);
+        assert!(menu.iter().any(|i| i.act == Some(Act::CheckUpdates)), "the update row is on the menu too");
+        assert!(!menu.iter().any(|i| i.act == Some(Act::GoBack)), "going back is in Settings only");
         ui.menu_act(&mut st, Act::GoBack, 0.0);
         let got = rows(&ui, &st);
         assert!(got.contains(&restart) && !got.contains(&back), "{got:?}");

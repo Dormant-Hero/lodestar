@@ -903,9 +903,11 @@ impl ControllerUi {
     /// Rebuild the open menus whose lines show values (after something changed).
     fn refresh_quick(&mut self, st: &AppState) {
         self.refresh_settings(st);
-        for kind in [MenuKind::Quick, MenuKind::RandomAsk] {
+        for kind in [MenuKind::Quick, MenuKind::Library, MenuKind::Power, MenuKind::RandomAsk] {
             let items = match kind {
                 MenuKind::Quick => self.quick_items(st),
+                MenuKind::Library => self.library_items(st),
+                MenuKind::Power => Self::power_items(st),
                 _ => self.random_ask_items(st),
             };
             if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == kind) {

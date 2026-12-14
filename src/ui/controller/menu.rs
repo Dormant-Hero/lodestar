@@ -111,8 +111,12 @@ pub enum Act {
     Uninstall(GameId),
     /// One of an add-on's own menu items for its game (`addons::actions`).
     AddonAction(crate::addons::actions::MenuItem),
-    /// Quick menu: a random game of the current list (else of all games).
+    /// Menu → Library / the Random button: a random game of the current list (else of all games).
     RandomGame,
+    /// Menu → Library: rescan, hide category, sort, hidden games, random game.
+    LibraryMenu,
+    /// Menu → Power: the power options.
+    PowerMenu,
     /// Quick menu → Settings (tabs).
     SettingsMenu,
     /// A settings switch / choice (settings.rs).
@@ -122,17 +126,18 @@ pub enum Act {
     PowerDo(Power),
     /// "Cancel" of a confirmation: close it.
     CloseMenu,
-    /// Quick menu → About Lodestar (credits.rs).
+    /// Settings → Lodestar → About Lodestar (credits.rs).
     Credits,
-    /// Quick menu → Update Lodestar (update.rs): its page, Update now, cancel, restart.
+    /// Menu → Update Lodestar (update.rs): its page, Update now, cancel, restart.
     Update,
-    /// Quick menu → Check for updates (no newer version known yet).
+    /// Menu → Check for updates (no newer version known yet).
     CheckUpdates,
     UpdateSkip,
     UpdateNow,
     UpdateCancel,
     UpdateRestart,
-    /// Quick menu → Go back to <version>: the version the last update replaced goes back in place.
+    /// Settings → Lodestar → Go back to <version>: the version the last update replaced goes
+    /// back in place.
     GoBack,
     /// A text block of a reading page (About): selectable so ↑ / ↓ scroll, does nothing.
     Read,
@@ -237,6 +242,10 @@ impl Item {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuKind {
     Quick,
+    /// Menu → Library.
+    Library,
+    /// Menu → Power.
+    Power,
     Themes,
     Variants,
     Schemes,

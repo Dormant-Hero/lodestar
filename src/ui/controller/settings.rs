@@ -1,6 +1,7 @@
 //! The controller settings screen (quick menu → Settings): tabs General, Visuals, Menus,
-//! Input and Audio, each a list of switches; LB / RB (or a click) change the tab, ← / → / A change a
-//! value. The same settings are in desktop Settings → Controller.
+//! Input and Audio, each a list of switches, and Lodestar (its update, going back to the version
+//! before, About); LB / RB (or a click) change the tab, ← / → / A change a value. The same
+//! settings are in desktop Settings → Controller.
 
 use super::power::{self, Power};
 use super::*;
@@ -8,7 +9,7 @@ use crate::config::StartMode;
 use crate::theme::parts::Part;
 use menu::Setting;
 
-pub(super) const TABS: [&str; 5] = ["General", "Visuals", "Menus", "Input", "Audio"];
+pub(super) const TABS: [&str; 6] = ["General", "Visuals", "Menus", "Input", "Audio", "Lodestar"];
 
 /// Settings → Audio → Music folder: the folder picker's answer (it runs on its own thread so
 /// the screen never waits for it). `Some(None)`: closed without a choice.
@@ -177,7 +178,8 @@ impl ControllerUi {
             2 => {
                 v.push(Item::info(
                     "Power options",
-                    "Which of these the menu offers. Each one asks before it does anything.",
+                    "Which of these the menu offers: the power options under Power, each asking before it \
+                     does anything, and Quit Lodestar.",
                 ));
                 for p in Power::ALL {
                     if power::available(p, power::has_tool) {
@@ -187,6 +189,11 @@ impl ControllerUi {
                 v.push(Item::value("Quit Lodestar", shown(c.allow_quit), Act::Setting(Setting::AllowQuit)));
             }
             4 => Self::audio_items(st, &mut v),
+            5 => {
+                v.push(Self::update_item(st));
+                v.extend(Self::go_back_item(st));
+                v.push(Item::action("About Lodestar", Act::Credits));
+            }
             _ => {
                 v.push(Item::value("Swap confirm / back buttons", on(c.swap_ab), Act::ToggleSwapAb));
                 Self::menu_button_items(st, &mut v);
@@ -705,13 +712,17 @@ text = "{system.battery}"
         assert_eq!(value(&ui, "Only use the controller when Lodestar is the active window"), "On");
         let saved = crate::config::Config::load(&st.paths);
         assert!(!saved.controller.background_input);
-        // LB / RB wrap around the tabs.
+        // LB / RB wrap around the tabs: LB from the first one goes to Lodestar's.
         ui.menu_nav(&mut st, Nav::PageDown, 0.0);
         assert_eq!(ui.menus.last().unwrap().tab, 4);
+        ui.menu_nav(&mut st, Nav::PageDown, 0.0);
+        assert_eq!(ui.menus.last().unwrap().tab, 5);
+        assert!(labels(&ui).contains(&"About Lodestar".to_string()));
         ui.menu_nav(&mut st, Nav::PageDown, 0.0);
         assert_eq!(ui.menus.last().unwrap().tab, 0);
         ui.menu_nav(&mut st, Nav::PageUp, 0.0);
-        assert_eq!(ui.menus.last().unwrap().tab, 4);
+        assert_eq!(ui.menus.last().unwrap().tab, 5);
+        ui.menu_nav(&mut st, Nav::PageUp, 0.0);
         ui.menu_nav(&mut st, Nav::PageUp, 0.0);
         assert_eq!(ui.menus.last().unwrap().tab, 3);
         // ← / → change values in the settings too.

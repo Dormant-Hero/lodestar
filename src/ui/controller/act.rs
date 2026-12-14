@@ -268,6 +268,17 @@ impl ControllerUi {
                 self.close_menus(st);
                 self.random_game(st, now);
             }
+            Act::LibraryMenu => {
+                let games = st.library.games.iter().filter(|g| !g.hidden).count();
+                let m = Menu::new(MenuKind::Library, "Library", self.library_items(st), now)
+                    .with_subtitle(format!("{games} games"));
+                self.menus.push(m);
+            }
+            Act::PowerMenu => {
+                self.menus.push(
+                    Menu::new(MenuKind::Power, "Power", Self::power_items(st), now).with_subtitle("This computer"),
+                );
+            }
             Act::SettingsMenu => self.open_settings(st, now),
             Act::Setting(s) => self.apply_setting(st, s),
             Act::PowerAsk(p) => self.ask_power(st, p, now),
@@ -397,7 +408,7 @@ impl ControllerUi {
         self.hide_armed = None;
         let name = game_name(st, id);
         st.set_hidden(id, true);
-        st.notify(format!("Hid {name} · to undo: Menu → Show hidden games"));
+        st.notify(format!("Hid {name} · to undo: Menu → Library → Show hidden games"));
         self.close_menus(st);
         if self.screen == Screen::Details {
             self.go(self.details_back(), now);
