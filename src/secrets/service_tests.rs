@@ -1284,9 +1284,13 @@ fn a_keyring_that_never_comes_up_says_which_keys_it_did_not_give_back() {
     assert!(r.watching && r.missing.is_none(), "{r:?}");
     let r = next(&k);
     assert!(!r.watching && !r.loaded, "{r:?}");
-    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NotThere }));
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NeverCame }));
     assert_eq!(r.place, Some(Place::File(dir.path().join("secrets.toml"))));
     assert!(r.notice.is_none(), "{r:?}");
+    // Looked for again from Settings, without a wait: only that none is running.
+    k.use_keyring();
+    let r = next(&k);
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NotThere }));
 }
 
 /// No waiting asked for (a command-line run): what is missing is said at once.
@@ -1427,9 +1431,8 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
         st.keyring_missing_text().unwrap(),
         "Your desktop's keyring (KDE Wallet) didn't give back your IGDB client ID (Settings, Metadata) and your \
          Steam Web API key (Settings, Achievements), which Lodestar saved there. This is a problem with the keyring, \
-         not with Lodestar. They may still be in the keyring. No keyring was running when Lodestar started, and none \
-         started in the minute after. You can check that the keyring program is running and is set to start when \
-         you log in. Until then, keys you change are kept in a private file only your account can read."
+         not with Lodestar. They may still be in the keyring. No keyring was running when Lodestar looked for it. You \
+         can check that the keyring program is running and is set to start when you log in. Until then, keys you change are kept in a private file only your account can read."
     );
     let (text, button) = st.keys_place_text();
     assert!(text.starts_with("Your desktop's keyring isn't running"), "{text}");

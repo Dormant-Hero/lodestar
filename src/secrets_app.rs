@@ -372,8 +372,12 @@ impl AppState {
             format!("This is a problem with the keyring, not with Lodestar. {they} may still be in the keyring"),
         ];
         match why {
-            MissingWhy::NotThere => text.extend([
+            MissingWhy::NeverCame => text.extend([
                 "No keyring was running when Lodestar started, and none started in the minute after".into(),
+                "You can check that the keyring program is running and is set to start when you log in".into(),
+            ]),
+            MissingWhy::NotThere => text.extend([
+                "No keyring was running when Lodestar looked for it".into(),
                 "You can check that the keyring program is running and is set to start when you log in".into(),
             ]),
             MissingWhy::NoAnswer => text.extend([

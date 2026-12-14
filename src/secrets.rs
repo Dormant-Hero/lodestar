@@ -603,6 +603,8 @@ pub struct Missing {
 /// What Lodestar saw of the keyring that didn't give keys back (never a guess at the cause).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissingWhy {
+    /// No keyring came up in the time Lodestar waited for one after its start.
+    NeverCame,
     /// No keyring was on the bus, and none came up in the time waited for one.
     NotThere,
     /// The keyring didn't answer, or answered with an error.

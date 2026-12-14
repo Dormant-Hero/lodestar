@@ -55,6 +55,8 @@ struct Worker {
     watching: bool,
     /// Another collection than the default was left locked: keys in it aren't missing.
     left_locked: bool,
+    /// The wait after the start ran out with no keyring, and none was looked for since.
+    waited_out: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// Reads of the store reported (`Report::loaded`).
@@ -80,6 +82,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         own_file: start.own_file,
         watching: false,
         left_locked: false,
+        waited_out: false,
         said: Cell::new(None),
         loads: 0,
         file_trouble: RefCell::new(None),
@@ -158,6 +161,7 @@ impl Worker {
         self.keyring = None;
         self.fallback = None;
         self.left_locked = false;
+        self.waited_out = false;
         if self.own_file {
             return;
         }
@@ -229,6 +233,7 @@ impl Worker {
     fn stop_watching(&mut self) {
         log::info!("the desktop's keyring didn't come up after the start");
         self.watching = false;
+        self.waited_out = true;
         self.send(Report::default());
     }
 
@@ -242,6 +247,7 @@ impl Worker {
         let why = match (&self.keyring, self.fallback) {
             (_, Some(Fallback::Locked | Fallback::NotSetUp)) => return None,
             (_, Some(Fallback::Failed)) => MissingWhy::NoAnswer,
+            (None, None) if self.waited_out => MissingWhy::NeverCame,
             (None, None) => MissingWhy::NotThere,
             (Some(_), None) => MissingWhy::WithoutThem,
         };
