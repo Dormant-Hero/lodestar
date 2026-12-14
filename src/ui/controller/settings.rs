@@ -199,7 +199,7 @@ impl ControllerUi {
                 Self::menu_button_items(st, &mut v);
                 let name = c.menu_button_name();
                 v.push(
-                    Item::value("Random game button asks first", on(c.random_asks), Act::Setting(Setting::RandomAsks))
+                    Item::value("Ask before a random game", on(c.random_asks), Act::Setting(Setting::RandomAsks))
                         .with_help(super::random::random_button_help(st)),
                 );
                 v.push(Item::value("Hide the mouse pointer", on(c.hide_cursor), Act::Setting(Setting::HideCursor)));

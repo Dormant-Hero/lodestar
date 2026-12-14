@@ -5,10 +5,14 @@
 use super::menu::Setting;
 use super::*;
 
-/// What Settings → Input's switch says about the button, in the pad's own names.
+/// What Settings → Input's switch says about the button, named for the device in use (the
+/// pad's or the keyboard's, never both).
 pub(super) fn random_button_help(st: &AppState) -> String {
-    let stick = st.pad_prompts().face(Button::R3).name;
-    format!("{stick} (the right stick pressed in) or R on the keyboard picks a random game. On: it asks first.")
+    let prompts = st.prompts();
+    let name = prompts.face(Button::R3).name;
+    let button =
+        if prompts.style.is_keyboard() { name.to_string() } else { format!("{name} (the right stick pressed in)") };
+    format!("{button} picks a random game. On: it asks first.")
 }
 
 impl ControllerUi {
@@ -115,6 +119,9 @@ mod tests {
         let (_d, st, mut ui) = setup();
         let text = |ui: &ControllerUi| ui.random_ask_items(&st)[0].value.clone().unwrap();
         assert!(text(&ui).contains("all your games"));
+        // The switch's help names the pad's button only, never a key beside it.
+        let help = random_button_help(&st);
+        assert!(help.contains("(the right stick pressed in)") && !help.contains("keyboard"), "{help}");
         ui.enter_collection(&st.library, 0, 0.0);
         assert_eq!(ui.screen, Screen::Games);
         assert!(text(&ui).contains("the list on screen"));
