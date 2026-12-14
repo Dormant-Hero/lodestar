@@ -70,6 +70,8 @@ pub enum Nav {
     JumpDown,
     /// Guide / home button
     Guide,
+    /// The right stick pressed in on its own (R3) / R: a random game
+    Random,
 }
 
 struct Shared {
@@ -427,6 +429,7 @@ pub fn map_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Nav> 
         K::Tab => Nav::Select,
         K::F => Nav::Favorite,
         K::Slash => Nav::Search,
+        K::R => Nav::Random,
         // Q / E and Z / C sit under the left hand like the shoulder buttons and triggers under
         // the fingers; the keyboard prompts show them.
         K::PageUp | K::Q => Nav::PageUp,
@@ -438,9 +441,10 @@ pub fn map_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Nav> 
 }
 
 /// Navigation keys that would also type a character: the text goes with the key.
-const TYPING_KEYS: [(egui::Key, &str); 7] = [
+const TYPING_KEYS: [(egui::Key, &str); 8] = [
     (egui::Key::Slash, "/"),
     (egui::Key::F, "f"),
+    (egui::Key::R, "r"),
     (egui::Key::Space, " "),
     (egui::Key::Q, "q"),
     (egui::Key::E, "e"),
@@ -523,6 +527,8 @@ mod tests {
         assert_eq!(map_key(Key::F, n, false), Some(Nav::Favorite));
         assert_eq!(map_key(Key::F, Modifiers::CTRL, false), Some(Nav::Search));
         assert_eq!(map_key(Key::Slash, n, false), Some(Nav::Search));
+        assert_eq!(map_key(Key::R, n, false), Some(Nav::Random));
+        assert_eq!(map_key(Key::R, n, true), None, "typing an r");
         assert_eq!(map_key(Key::Home, n, false), Some(Nav::JumpUp));
         assert_eq!(map_key(Key::End, n, false), Some(Nav::JumpDown));
         assert_eq!(map_key(Key::PageDown, n, false), Some(Nav::PageDown));

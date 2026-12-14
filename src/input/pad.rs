@@ -7,6 +7,10 @@
 //! L3 + R3 in a game never opens Lodestar. Its buttons keep their own meaning otherwise (Select,
 //! Start …); while only Guide gets through (a game runs), they produce nothing else.
 //!
+//! RANDOM: the right stick pressed in on its own (R3) is `Nav::Random`, sent when it is let go
+//! and only if no other button went down on that pad meanwhile, so the L3 + R3 combination
+//! (or any press with R3) never also counts as one.
+//!
 //! RECORDING a combination (Settings → "Record a combination"): while on, and only while all of
 //! the pad reaches Lodestar, the mapper owns the pad. Nothing comes out; the most buttons held at
 //! once until all are let go is the take (`take_recording`), and recording ends by itself.
@@ -246,6 +250,8 @@ pub struct PadMapper {
     repeat: Option<Repeat>,
     sticks: HashMap<usize, Stick>,
     last_press: Option<(usize, Nav, Instant)>,
+    /// The pad whose right stick is pressed in on its own: `Nav::Random` when it is let go.
+    lone_r3: Option<usize>,
 }
 
 impl PadMapper {
@@ -262,6 +268,7 @@ impl PadMapper {
             repeat: None,
             sticks: HashMap::new(),
             last_press: None,
+            lone_r3: None,
         }
     }
 
@@ -366,6 +373,7 @@ impl PadMapper {
             s.dir = None;
         }
         self.last_press = None;
+        self.lone_r3 = None;
         self.combos.clear();
         if let Some(r) = &mut self.recorder {
             *r = Recorder::START;
@@ -395,11 +403,20 @@ impl PadMapper {
                 }
                 self.sticks.remove(&pad);
                 self.combos.remove(&pad);
+                if self.lone_r3 == Some(pad) {
+                    self.lone_r3 = None;
+                }
             }
             _ if !self.enabled => {}
             _ if self.recording_owns_input() => self.record(input),
             PadInput::Pressed(pad, b) => {
+                if self.lone_r3 == Some(pad) && b != Button::RightThumb {
+                    self.lone_r3 = None;
+                }
                 let joins_combo = self.combo_press(pad, b, now);
+                if b == Button::RightThumb && !self.guide_only {
+                    self.lone_r3 = self.r3_alone(pad).then_some(pad);
+                }
                 let home = map_button(b, false) == Some(Nav::Guide);
                 if home && !self.home {
                     // Left to Steam (settings): Lodestar ignores it.
@@ -416,6 +433,10 @@ impl PadMapper {
                 }
             }
             PadInput::Released(pad, b) => {
+                if b == Button::RightThumb && self.lone_r3 == Some(pad) {
+                    self.lone_r3 = None;
+                    out.push(Nav::Random);
+                }
                 self.combo_release(pad, b);
                 if !self.guide_only {
                     self.release(pad, Src::Button(b), now);
@@ -487,6 +508,14 @@ impl PadMapper {
 
     /// Track a press for the menu combination. True when `b` joins a combination already being
     /// pressed (in time after its first button).
+    /// The right stick just went down on `pad` with no other button held there (a button with a
+    /// meaning of its own, or another one of the menu combination).
+    fn r3_alone(&self, pad: usize) -> bool {
+        let others_held = self.held.iter().any(|h| h.0 == pad && matches!(h.1, Src::Button(_)));
+        let combo_others = self.combos.get(&pad).is_some_and(|c| !c.down.without(PadButton::R3).is_empty());
+        !others_held && !combo_others
+    }
+
     fn combo_press(&mut self, pad: usize, b: Button, now: Instant) -> bool {
         let Some(combo) = self.cfg.menu_combo else { return false };
         let Some(pb) = pad_button(b).filter(|pb| combo.contains(*pb)) else { return false };
@@ -853,6 +882,49 @@ mod tests {
         assert_eq!(m.next_deadline(), None);
         // Home only (no combination): nothing.
         assert!(hold(&mut PadMapper::new(cfg()), t0, &[(0, L3), (10, R3)], &[], 2000).is_empty());
+    }
+
+    #[test]
+    fn the_right_stick_alone_is_random_when_let_go() {
+        use Button::{LeftThumb as L3, RightThumb as R3, South as A};
+        let t0 = Instant::now();
+        for c in [None, Some(MenuCombo::STICKS), Some(MenuCombo::SELECT_START)] {
+            let fresh = || PadMapper::new(PadConfig { menu_combo: c, ..cfg() });
+            assert_eq!(hold(&mut fresh(), t0, &[(0, R3)], &[(80, R3)], 1000), vec![Nav::Random], "{c:?}: a click");
+            assert!(hold(&mut fresh(), t0, &[(0, R3)], &[], 1000).is_empty(), "{c:?}: nothing until let go");
+            // Another button with it: not on its own, whichever went down first.
+            assert_eq!(hold(&mut fresh(), t0, &[(0, R3), (50, A)], &[(80, R3)], 1000), vec![Nav::Accept], "{c:?}");
+            assert_eq!(hold(&mut fresh(), t0, &[(0, A), (50, R3)], &[(80, R3)], 1000), vec![Nav::Accept], "{c:?}");
+        }
+        // The menu combination, either stick first, opens the menu and nothing else.
+        let sticks = || PadMapper::new(combo_cfg(MenuCombo::STICKS));
+        assert_eq!(hold(&mut sticks(), t0, &[(0, R3), (40, L3)], &[(700, R3), (700, L3)], 1000), vec![Nav::Guide]);
+        assert_eq!(hold(&mut sticks(), t0, &[(0, L3), (40, R3)], &[(700, R3), (700, L3)], 1000), vec![Nav::Guide]);
+        // Tapped together too quickly for the menu: nothing either.
+        assert!(hold(&mut sticks(), t0, &[(0, R3), (20, L3)], &[(90, R3), (90, L3)], 1000).is_empty());
+        // While a game has the pad: nothing.
+        let mut m = sticks();
+        m.set_guide_only(true);
+        assert!(hold(&mut m, t0, &[(0, R3)], &[(80, R3)], 1000).is_empty());
+        // Pressed, then the gate changed (a game started): forgotten.
+        let mut m = fresh_plain();
+        let mut out = vec![];
+        m.feed(PadInput::Pressed(0, R3), t0, &mut out);
+        m.set_enabled(false);
+        m.set_enabled(true);
+        m.feed(PadInput::Released(0, R3), ms(t0, 80), &mut out);
+        assert!(out.is_empty());
+        // Steam Input's virtual pad mirroring the real one: once.
+        let mut m = fresh_plain();
+        for (pad, b, down) in [(0, R3, true), (1, R3, true), (0, R3, false), (1, R3, false)] {
+            let input = if down { PadInput::Pressed(pad, b) } else { PadInput::Released(pad, b) };
+            m.feed(input, ms(t0, 5), &mut out);
+        }
+        assert_eq!(out, vec![Nav::Random]);
+    }
+
+    fn fresh_plain() -> PadMapper {
+        PadMapper::new(cfg())
     }
 
     /// Like [`hold`], with the hold-repeats too (the pad thread runs both ticks on every wake).
