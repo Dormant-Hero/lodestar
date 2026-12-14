@@ -27,9 +27,11 @@ use std::time::{Duration, Instant};
 mod gallery;
 
 mod bulk;
+mod video_tab;
 
 pub(crate) use bulk::*;
 use gallery::*;
+pub(crate) use video_tab::size_text as video_size_text;
 
 // ------------------------------------------------------------------------------- helpers
 
@@ -198,6 +200,12 @@ pub(crate) struct ArtDlg {
     pub debug_reset: bool,
     /// The background preview being dragged / zoomed: the crop so far (saved when it ends).
     bg_live: Option<(Option<BackgroundPlacement>, Option<f64>)>,
+    /// The Video tab is open (in place of the picture slot `slot`).
+    pub video: bool,
+    /// Native file picker running for the video.
+    video_picker: Option<Receiver<Option<PathBuf>>>,
+    /// The video playing in the Video tab's box (clicked to play).
+    preview: Option<crate::media::video::Videos>,
 }
 
 /// What the edit dialog wants after this frame.
@@ -232,6 +240,9 @@ impl ArtDlg {
             debug_input: None,
             debug_reset: false,
             bg_live: None,
+            video: false,
+            video_picker: None,
+            preview: None,
         }
     }
 
@@ -269,8 +280,13 @@ impl ArtDlg {
                 st.set_art_from_url(self.id, self.slot, &u);
             }
             Some(ArtInput::File(p)) => {
-                if p.is_file() {
+                if p.is_file() && crate::art::video::is_video_name(&p) {
                     self.input_error = None;
+                    self.video = true;
+                    st.add_videos(vec![(self.id, p)]);
+                } else if p.is_file() {
+                    self.input_error = None;
+                    self.video = false;
                     st.set_art_from_file(self.id, self.slot, &p);
                 } else {
                     self.input_error = Some(format!("File not found: {}", p.display()));
@@ -429,7 +445,8 @@ pub(crate) fn art_editor(
     }
     let hovering_files = take_outside_input(&ctx, st, d);
     // Switching tabs after asking for online results searches the new slot as well.
-    if d.online && d.searched_for(d.slot).is_none() && !st.art_state.searches.contains_key(&(d.id, d.slot)) {
+    if !d.video && d.online && d.searched_for(d.slot).is_none() && !st.art_state.searches.contains_key(&(d.id, d.slot))
+    {
         d.search(st);
     }
 
@@ -437,6 +454,11 @@ pub(crate) fn art_editor(
     let gallery_h = (body_h - 462.0).clamp(150.0, 420.0);
     egui::ScrollArea::vertical().id_salt("ls_art_body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
         slot_tabs(ui, d, &edited.art, pal);
+        if d.video {
+            video_tab::video_panel(ui, st, d, pal, fam);
+            return;
+        }
+        d.preview = None;
         current_image(ui, st, d, &edited, pal, fam);
         ui.add_space(16.0);
         if online_section(ui, st, d, edited.console, gallery_h, pal, fam) {
@@ -444,7 +466,8 @@ pub(crate) fn art_editor(
         }
     });
     if hovering_files {
-        drop_highlight(ui, d.slot, pal);
+        let what = if d.video { "video".to_string() } else { d.slot.label().to_lowercase() };
+        drop_highlight(ui, &what, pal);
     }
     out
 }
@@ -454,6 +477,7 @@ pub(crate) fn art_editor(
 /// field focused (a copied file's file:// URI, a path or an image URL). Returns whether files
 /// are being dragged over the window.
 fn take_outside_input(ctx: &egui::Context, st: &mut AppState, d: &mut ArtDlg) -> bool {
+    video_tab::poll_video_picker(st, d);
     if let Some((slot, rx)) = &d.picker {
         match rx.try_recv() {
             Ok(Some(p)) => {
@@ -472,7 +496,14 @@ fn take_outside_input(ctx: &egui::Context, st: &mut AppState, d: &mut ArtDlg) ->
         && let Some(p) = dropped
     {
         d.input_error = None;
-        st.set_art_from_file(d.id, d.slot, &p);
+        // A video goes to the Video tab whatever tab is open; a picture to the open slot.
+        if crate::art::video::is_video_name(&p) {
+            d.video = true;
+            st.add_videos(vec![(d.id, p)]);
+        } else {
+            d.video = false;
+            st.set_art_from_file(d.id, d.slot, &p);
+        }
     }
     if !d.covered
         && !ctx.text_edit_focused()
@@ -494,11 +525,13 @@ fn slot_tabs(ui: &mut Ui, d: &mut ArtDlg, art: &Art, pal: &Pal) {
         ui.spacing_mut().item_spacing.x = 4.0;
         for slot in ArtSlot::ALL {
             let has = slot.get(art).is_some();
-            if slot_tab(ui, slot.label(), d.slot == slot, has, pal).clicked() {
+            if slot_tab(ui, slot.label(), !d.video && d.slot == slot, has, pal).clicked() {
                 d.slot = slot;
+                d.video = false;
                 d.input_error = None;
             }
         }
+        video_tab::video_slot_tab(ui, d, art, pal);
     });
     let sep_y = ui.cursor().top();
     ui.painter().hline(ui.max_rect().x_range(), sep_y, Stroke::new(1.0, with_alpha(pal.border, 160)));
@@ -826,7 +859,7 @@ fn results_line(ui: &mut Ui, search: Option<&SearchState>, n: usize, pal: &Pal) 
 }
 
 /// Files dragged over the window: a highlight over the whole editor.
-fn drop_highlight(ui: &Ui, slot: ArtSlot, pal: &Pal) {
+fn drop_highlight(ui: &Ui, what: &str, pal: &Pal) {
     let r = ui.min_rect().expand(10.0);
     let p = ui.painter();
     p.rect_filled(r, 8.0, with_alpha(pal.bg, 215));
@@ -836,7 +869,7 @@ fn drop_highlight(ui: &Ui, slot: ArtSlot, pal: &Pal) {
     p.text(
         r.center() + vec2(0.0, 14.0),
         egui::Align2::CENTER_CENTER,
-        format!("Drop to use as the {}", slot.label().to_lowercase()),
+        format!("Drop to use as the {what}"),
         egui::FontId::proportional(17.0),
         pal.text,
     );

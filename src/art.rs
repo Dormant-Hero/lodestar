@@ -23,6 +23,7 @@ mod limits_tests;
 pub(crate) mod net;
 pub mod sources;
 pub mod tidy;
+pub mod video;
 mod worker;
 
 use crate::config::MetadataConfig;

@@ -149,6 +149,8 @@ pub struct AppState {
     /// Artwork search / download service (see art.rs) and the UI-facing state it feeds.
     pub art: crate::art::ArtService,
     pub art_state: crate::art_app::ArtState,
+    /// The games' own videos being brought in (video_app.rs).
+    pub videos: crate::video_app::VideoImports,
     /// Automatic artwork for games without any after a scan (art_app.rs).
     pub auto_art: crate::art_app::AutoArt,
     /// IGDB-only background lookups of games looked up before IGDB was set up.
@@ -290,6 +292,7 @@ impl AppState {
                 &config.metadata,
             ),
             art_state: Default::default(),
+            videos: Default::default(),
             auto_art: Default::default(),
             igdb_backfill: crate::metadata::backfill::Backfill::new(crate::igdb::BACKFILL_KV, "IGDB"),
             wiki_backfill: crate::metadata::backfill::Backfill::new(
@@ -926,6 +929,7 @@ impl AppState {
         self.achievements.poll();
         self.sync_achievement_counts();
         self.poll_art();
+        self.poll_videos();
         self.poll_addgame();
         self.poll_store();
         self.poll_romm();

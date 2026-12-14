@@ -84,6 +84,8 @@ pub(crate) enum Action {
     ViewArt(GameId, crate::art::ArtSlot),
     /// Open the bulk "Download artwork" dialog.
     BulkArt(artwork::BulkScope),
+    /// Edit Game Details on the Media tab's Video tab.
+    EditVideo(GameId),
     /// Ctrl+click: add / remove a game from the multi-selection.
     SelectToggle(GameId),
     /// Shift+click: select the range from the anchor to this game.
@@ -243,6 +245,13 @@ impl DesktopUi {
                 if let Some(g) = st.library.get(id) {
                     let mut d = edit::EditDlg::for_game(st, g);
                     d.set_tab(st, tab);
+                    self.dlg.edit = Some(d);
+                }
+            }
+            Action::EditVideo(id) => {
+                if let Some(g) = st.library.get(id) {
+                    let mut d = edit::EditDlg::for_game(st, g);
+                    d.show_video(st);
                     self.dlg.edit = Some(d);
                 }
             }

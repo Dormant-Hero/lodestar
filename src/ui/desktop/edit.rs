@@ -392,6 +392,15 @@ impl EditDlg {
     pub fn set_art_slot(&mut self, slot: ArtSlot) {
         if let Some(a) = &mut self.art {
             a.slot = slot;
+            a.video = false;
+        }
+    }
+
+    /// Open the Media tab's Video tab.
+    pub fn show_video(&mut self, st: &AppState) {
+        self.set_tab(st, Tab::Media);
+        if let Some(a) = &mut self.art {
+            a.video = true;
         }
     }
 

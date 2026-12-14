@@ -439,6 +439,7 @@ impl DesktopUi {
         self.debug_next_key(&ctx, st);
         self.handle_keys(&ctx, st);
         self.debug_tick(&ctx, st);
+        self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);
 

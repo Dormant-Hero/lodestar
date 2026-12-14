@@ -58,6 +58,7 @@ mod tray_app;
 mod ui;
 mod update;
 mod update_app;
+mod video_app;
 mod welcome_app;
 mod winctl;
 

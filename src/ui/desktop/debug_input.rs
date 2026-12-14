@@ -236,6 +236,7 @@ impl DesktopUi {
     /// art[-cover|-hero|-logo|-icon|-banner][-online][-pick][-reset][-close][:term] (with
     /// LODESTAR_DESKTOP_ART_INPUT=<path or URL> submitted through the field), bulkart[-run], pencil,
     /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
+    /// edit-video (its Media tab's Video tab),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
     /// add-scan[:<folder>], merge-banner, settings-libraries, settings-hidden[:<search>],
     /// notagame-like (the "…and everything named like this" dialog), bulk-options,
@@ -262,6 +263,8 @@ impl DesktopUi {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
+        } else if what == "edit-video" {
+            self.actions.push(Action::EditVideo(id));
         } else if let Some(rest) = what.strip_prefix("edit") {
             // edit[-general|-advanced|-media|-links|-installation|-actions|-scripts]
             let tab = edit::Tab::from_key(rest.trim_start_matches('-'));
