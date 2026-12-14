@@ -1565,3 +1565,25 @@ fn the_random_hint_ends_the_library_bars() {
     assert_eq!(last(ui.hints(&st)), random, "home");
 }
 
+/// An open Library page follows what changes under it (Show hidden games' count and value).
+#[test]
+fn the_library_page_follows_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut games = vec![g(1, "Alpha"), g(2, "Bravo")];
+    games[1].hidden = true;
+    st.library.replace(games);
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    // On takes the player to the hidden games (as before); off stays on the page.
+    ui.show_hidden = true;
+    ui.menu_act(&mut st, Act::LibraryMenu, 0.0);
+    let value = |ui: &ControllerUi| {
+        let m = ui.menus.last().unwrap();
+        m.items.iter().find(|i| i.act == Some(Act::ToggleShowHidden)).and_then(|i| i.value.clone())
+    };
+    assert_eq!(value(&ui).as_deref(), Some("On"));
+    ui.menu_act(&mut st, Act::ToggleShowHidden, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Library));
+    assert_eq!(value(&ui).as_deref(), Some("Off"));
+}

@@ -529,6 +529,13 @@ mod tests {
         assert_eq!(map_key(Key::Slash, n, false), Some(Nav::Search));
         assert_eq!(map_key(Key::R, n, false), Some(Nav::Random));
         assert_eq!(map_key(Key::R, n, true), None, "typing an r");
+        // Every letter that moves Lodestar also drops the text it would type.
+        for c in 'A'..='Z' {
+            let k = Key::from_name(&c.to_string()).unwrap();
+            if map_key(k, n, false).is_some() {
+                assert!(TYPING_KEYS.iter().any(|(t, _)| *t == k), "{c}");
+            }
+        }
         assert_eq!(map_key(Key::Home, n, false), Some(Nav::JumpUp));
         assert_eq!(map_key(Key::End, n, false), Some(Nav::JumpDown));
         assert_eq!(map_key(Key::PageDown, n, false), Some(Nav::PageDown));
