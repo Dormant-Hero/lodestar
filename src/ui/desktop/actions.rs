@@ -86,6 +86,8 @@ pub(crate) enum Action {
     BulkArt(artwork::BulkScope),
     /// Edit Game Details on the Media tab's Video tab.
     EditVideo(GameId),
+    /// Open "Add videos", reading these files / folders.
+    AddVideos(Vec<std::path::PathBuf>),
     /// Ctrl+click: add / remove a game from the multi-selection.
     SelectToggle(GameId),
     /// Shift+click: select the range from the anchor to this game.
@@ -177,6 +179,10 @@ impl DesktopUi {
             Action::BulkArt(scope) => {
                 let d = self.bulk_dlg(st, scope);
                 self.dlg.bulk = Some(d);
+            }
+            Action::AddVideos(paths) => {
+                let d = self.dlg.add_videos.get_or_insert_with(|| add_videos::AddVideosDlg::new(st));
+                d.add_paths(st, paths);
             }
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),

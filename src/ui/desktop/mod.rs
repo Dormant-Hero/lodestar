@@ -8,6 +8,7 @@
 mod actions;
 mod add;
 mod add_cloud;
+mod add_videos;
 mod addons;
 mod ambient;
 mod artwork;
@@ -439,6 +440,7 @@ impl DesktopUi {
         self.debug_next_key(&ctx, st);
         self.handle_keys(&ctx, st);
         self.debug_tick(&ctx, st);
+        self.videos_dropped(&ctx, st);
         self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);

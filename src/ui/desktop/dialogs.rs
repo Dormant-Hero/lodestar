@@ -44,6 +44,8 @@ pub(crate) struct Dialogs {
     pub settings: Option<SettingsDlg>,
     pub art: Option<super::artwork::ArtDlg>,
     pub bulk: Option<super::artwork::BulkDlg>,
+    /// "Add videos" (add_videos.rs).
+    pub add_videos: Option<super::add_videos::AddVideosDlg>,
     pub addons: Option<super::addons::AddonsDlg>,
     /// A theme install / import still running after the Add-ons window closed (finishes in the
     /// background with a notice; reopening Add-ons picks it up again).
@@ -76,6 +78,7 @@ impl Dialogs {
             || self.settings.is_some()
             || self.art.is_some()
             || self.bulk.is_some()
+            || self.add_videos.is_some()
             || self.addons.is_some()
             || self.creator.is_some()
             || self.exclude_like.is_some()
@@ -495,6 +498,11 @@ impl DesktopUi {
                     self.push(super::Action::Settings(super::settings::Tab::Metadata));
                 }
             }
+        }
+        if let Some(mut d) = self.dlg.add_videos.take()
+            && let super::add_videos::Outcome::Keep = super::add_videos::add_videos_dialog(ctx, st, &mut d, &pal, &fam)
+        {
+            self.dlg.add_videos = Some(d);
         }
         if let Some(mut d) = self.dlg.addons.take() {
             use super::addons::AddonsOutcome;

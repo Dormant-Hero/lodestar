@@ -236,7 +236,7 @@ impl DesktopUi {
     /// art[-cover|-hero|-logo|-icon|-banner][-online][-pick][-reset][-close][:term] (with
     /// LODESTAR_DESKTOP_ART_INPUT=<path or URL> submitted through the field), bulkart[-run], pencil,
     /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
-    /// edit-video (its Media tab's Video tab),
+    /// edit-video (its Media tab's Video tab), add-videos[:<folder or file>] (Add videos),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
     /// add-scan[:<folder>], merge-banner, settings-libraries, settings-hidden[:<search>],
     /// notagame-like (the "…and everything named like this" dialog), bulk-options,
@@ -265,6 +265,10 @@ impl DesktopUi {
             self.stats = Some(stats::StatsPage::debug(rest));
         } else if what == "edit-video" {
             self.actions.push(Action::EditVideo(id));
+        } else if let Some(rest) = what.strip_prefix("add-videos") {
+            // add-videos[:<folder or file>]: the Add videos screen, reading that path.
+            let paths = rest.strip_prefix(':').map(|p| vec![std::path::PathBuf::from(p)]).unwrap_or_default();
+            self.actions.push(Action::AddVideos(paths));
         } else if let Some(rest) = what.strip_prefix("edit") {
             // edit[-general|-advanced|-media|-links|-installation|-actions|-scripts]
             let tab = edit::Tab::from_key(rest.trim_start_matches('-'));

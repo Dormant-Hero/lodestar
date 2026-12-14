@@ -24,6 +24,7 @@ pub(crate) mod net;
 pub mod sources;
 pub mod tidy;
 pub mod video;
+pub mod video_match;
 mod worker;
 
 use crate::config::MetadataConfig;
