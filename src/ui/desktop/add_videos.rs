@@ -82,7 +82,8 @@ struct Scanned {
 
 pub(crate) struct AddVideosDlg {
     rows: Vec<Row>,
-    scanning: Option<Receiver<Scanned>>,
+    /// Files and folders being read (each drop or pick reads on its own).
+    scanning: Vec<Receiver<Scanned>>,
     picker: Option<Receiver<Vec<PathBuf>>>,
     /// A note under the drop area ("3 files weren't videos").
     note: Option<String>,
@@ -183,6 +184,16 @@ fn one_per_game(rows: &mut [Row]) {
     }
 }
 
+/// A game that has a video keeps it unless the user ticks the file: a folder of snaps never
+/// replaces trailers picked by hand.
+fn keep_their_videos(rows: &mut [Row], st: &AppState) {
+    for r in rows {
+        if r.game.and_then(|g| st.library.get(g)).is_some_and(|g| g.art.video.is_some()) {
+            r.ticked = false;
+        }
+    }
+}
+
 /// The files that will be added, one per game.
 fn chosen(rows: &[Row]) -> Vec<(GameId, PathBuf)> {
     rows.iter().filter(|r| r.ticked).filter_map(|r| Some((r.game?, r.path.clone()))).collect()
@@ -192,7 +203,7 @@ impl AddVideosDlg {
     pub fn new(st: &AppState) -> AddVideosDlg {
         AddVideosDlg {
             rows: vec![],
-            scanning: None,
+            scanning: vec![],
             picker: None,
             note: None,
             search: String::new(),
@@ -216,7 +227,7 @@ impl AddVideosDlg {
             ctx.request_repaint();
         });
         match started {
-            Ok(_) => self.scanning = Some(rx),
+            Ok(_) => self.scanning.push(rx),
             Err(e) => self.note = Some(format!("Couldn't read the files: {e}")),
         }
     }
@@ -232,24 +243,29 @@ impl AddVideosDlg {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(rx) = &self.scanning {
-            match rx.try_recv() {
-                Ok(s) => {
-                    self.scanning = None;
-                    let new = s.rows.len();
-                    self.rows.extend(s.rows);
-                    one_per_game(&mut self.rows);
-                    self.note = match (new, s.skipped, s.capped) {
-                        (_, _, true) => Some(format!("Only the first {MAX_FILES} videos of that folder were read.")),
-                        (0, 0, _) => Some("No new videos there.".into()),
-                        (0, n, _) => Some(format!("No videos there ({n} other file{}).", plural(n))),
-                        (_, n, _) if n > 0 => Some(format!("{n} file{} weren't videos.", plural(n))),
-                        _ => None,
-                    };
-                }
-                Err(TryRecvError::Disconnected) => self.scanning = None,
-                Err(TryRecvError::Empty) => {}
+        let mut arrived = vec![];
+        self.scanning.retain(|rx| match rx.try_recv() {
+            Ok(s) => {
+                arrived.push(s);
+                false
             }
+            Err(TryRecvError::Disconnected) => false,
+            Err(TryRecvError::Empty) => true,
+        });
+        for s in arrived {
+            let known: HashSet<PathBuf> = self.rows.iter().map(|r| r.path.clone()).collect();
+            let mut rows: Vec<Row> = s.rows.into_iter().filter(|r| !known.contains(&r.path)).collect();
+            keep_their_videos(&mut rows, st);
+            let new = rows.len();
+            self.rows.extend(rows);
+            one_per_game(&mut self.rows);
+            self.note = match (new, s.skipped, s.capped) {
+                (_, _, true) => Some(format!("Only the first {MAX_FILES} videos of that folder were read.")),
+                (0, 0, _) => Some("No new videos there.".into()),
+                (0, n, _) => Some(format!("No videos there ({n} other file{}).", plural(n))),
+                (_, n, _) if n > 0 => Some(format!("{n} file{} weren't videos.", plural(n))),
+                _ => None,
+            };
         }
     }
 
@@ -376,7 +392,7 @@ fn drop_area(ui: &mut Ui, d: &mut AddVideosDlg, pal: &Pal) {
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
             paint_icon(ui.painter(), r, Icon::Download, pal.dim);
             ui.label(RichText::new("Drop video files or a folder here").size(14.0).color(pal.text));
-            if d.scanning.is_some() {
+            if !d.scanning.is_empty() {
                 lazy_spinner(ui, 12.0, pal.accent);
                 ui.label(RichText::new("Reading the files…").size(12.0).color(pal.dim));
             } else if let Some(n) = &d.note {
@@ -398,7 +414,7 @@ fn drop_area(ui: &mut Ui, d: &mut AddVideosDlg, pal: &Pal) {
 /// The files, in three groups.
 fn files_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pal: &Pal) {
     if d.rows.is_empty() {
-        let msg = if d.scanning.is_some() {
+        let msg = if !d.scanning.is_empty() {
             "Reading the files…"
         } else {
             "No videos yet. Drop some here, or choose files or a folder. Videos named after the game \
@@ -506,8 +522,10 @@ fn file_row(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, i: usize, pal:
                         if row.how == How::Guess {
                             ui.label(RichText::new("Best guess").size(11.0).color(GUESS));
                         }
-                        if had && row.ticked {
-                            ui.label(RichText::new("replaces its video").size(11.0).color(pal.dim));
+                        if had {
+                            let note =
+                                if row.ticked { "replaces its video" } else { "has a video: tick to replace it" };
+                            ui.label(RichText::new(note).size(11.0).color(pal.dim));
                         }
                         let change = if picking { "Picking…" } else { "Change…" };
                         if ui
