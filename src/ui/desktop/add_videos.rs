@@ -716,7 +716,7 @@ fn drop_note(ctx: &egui::Context, pal: &Pal) {
 
 impl DesktopUi {
     /// Video files (or folders) dropped on the main window with no dialog open: the Add videos
-    /// screen opens with them.
+    /// screen opens, and reads them itself (it takes the window's drops this same frame).
     pub(super) fn videos_dropped(&mut self, ctx: &egui::Context, st: &AppState) {
         if self.dlg.any_open() || self.dlg.add_videos.is_some() {
             return;
@@ -727,9 +727,7 @@ impl DesktopUi {
         if !dropped.iter().any(|p| p.is_dir() || crate::art::video::is_video_name(p)) {
             return;
         }
-        let mut d = AddVideosDlg::new(st);
-        d.add_paths(st, dropped);
-        self.dlg.add_videos = Some(d);
+        self.dlg.add_videos = Some(AddVideosDlg::new(st));
     }
 }
 
