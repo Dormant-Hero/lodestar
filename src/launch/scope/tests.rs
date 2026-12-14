@@ -53,6 +53,46 @@ fn unit_names_say_what_runs() {
     }
 }
 
+/// Run by [`programs_start_without_lodestars_own_variables`] in a test binary of its own, whose
+/// environment is Lodestar's as an AppImage: starts a program the way the app does and has it
+/// write its environment to the file named.
+#[test]
+fn program_environment_helper() {
+    let Some(out) = std::env::var_os("LODESTAR_TEST_ENV_OUT") else { return };
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c").arg("env > \"$0\"").arg(&out).env("LODESTAR_HOME", "/set/for/the/helper");
+    spawn(cmd, &Scope::new(Kind::Store, "env")).unwrap().wait().unwrap();
+}
+
+#[test]
+fn programs_start_without_lodestars_own_variables() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("env.txt");
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "launch::scope::tests::program_environment_helper", "--test-threads=1"])
+        .env("LODESTAR_TEST_ENV_OUT", &out)
+        // What the AppImage runtime sets, Lodestar's own and the user's.
+        .env("APPDIR", "/tmp/.mount_LodestXYZ")
+        .env("APPIMAGE", "/home/u/Applications/Lodestar.AppImage")
+        .env("ARGV0", "Lodestar.AppImage")
+        .env("OWD", "/home/u")
+        .env("LODESTAR_HOME", dir.path())
+        .env("RUST_LOG", "debug")
+        .env("MANGOHUD", "1")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+    let env = std::fs::read_to_string(&out).unwrap();
+    let names: Vec<&str> = env.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k)).collect();
+    for gone in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "LODESTAR_TEST_ENV_OUT", "RUST_LOG"] {
+        assert!(!names.contains(&gone), "{gone} reached the program:\n{env}");
+    }
+    // The user's own variables stay, and so does what the caller set for the program, with the
+    // caller's value (Lodestar's own helper gets the app's root).
+    assert!(env.lines().any(|l| l == "MANGOHUD=1"), "{env}");
+    assert!(env.lines().any(|l| l == "LODESTAR_HOME=/set/for/the/helper"), "{env}");
+}
+
 #[test]
 fn the_request_holds_the_child_a_description_and_the_slice() {
     let game = Scope::new(Kind::Game(590), " Hollow Knight ");

@@ -135,12 +135,6 @@ fn start_with(
     std::thread::Builder::new().name("emulator-open".into()).spawn(move || {
         use std::os::unix::process::CommandExt as _;
         let mut cmd = std::process::Command::new(&program);
-        // The controllers' evdev handles would stay open for as long as the program runs.
-        for (k, _) in std::env::vars_os() {
-            if k.to_str().is_some_and(super::strip_env_var) {
-                cmd.env_remove(&k);
-            }
-        }
         let steam = starts_steam(&program, &args);
         let mut files = open_log(&log, &name, &program, &args);
         if steam && let Some((_, mut f)) = files.take() {
@@ -154,6 +148,7 @@ fn start_with(
             None => (Stdio::null(), Stdio::null(), None),
         };
         cmd.args(&args).envs(env).stdin(Stdio::null()).stdout(out).stderr(err).process_group(0);
+        // The controllers' evdev handles would stay open for as long as the program runs.
         // SAFETY: only async-signal-safe syscalls between fork and exec.
         unsafe {
             cmd.pre_exec(|| {
