@@ -76,11 +76,6 @@ impl SpawnJob {
         }
         let mut cmd = std::process::Command::new(&program);
         cmd.args(&r.args).stdin(std::process::Stdio::null());
-        for (k, _) in std::env::vars_os() {
-            if k.to_str().is_some_and(strip_env_var) {
-                cmd.env_remove(&k);
-            }
-        }
         // Lodestar's own helper (`--client-launch`) must write its client records under the
         // same root the app reads them from, and start clients in scopes only where the app
         // does; the clients it starts lose the variables again.
