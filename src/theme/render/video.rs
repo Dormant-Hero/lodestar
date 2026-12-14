@@ -16,7 +16,12 @@ impl Renderer {
         if !self.opts.videos || !crate::media::videos_available() {
             return false;
         }
-        let Some(path) = self.pick_video(f, video) else {
+        // A game's own video (`{art.video}`) plays for the selected game only, never for every
+        // tile of a list: one decoder for the screen, as the decode budget assumes.
+        if video.contains("{art.") && f.base.game.map(|g| g.id) != f.scene.game.map(|g| g.id) {
+            return false;
+        }
+        let Some(path) = self.pick_video(f.theme, &f.base, video) else {
             return false;
         };
         let (sw, sh) = (f.sw(), f.sh());
@@ -46,13 +51,15 @@ impl Renderer {
         true
     }
 
-    /// The first existing file among the video's candidates.
-    fn pick_video(&mut self, f: &Frame, video: &str) -> Option<PathBuf> {
+    /// The first existing file among the video's candidates: the game's own video
+    /// (`{art.video}`, a stored path), or a file of the theme's folder, bindings filled in
+    /// (`videos/{game.name}.mp4`). None when there is none, so the pictures show.
+    pub(super) fn pick_video(&mut self, theme: &Theme, base: &Binder, video: &str) -> Option<PathBuf> {
         let mut cands = std::mem::take(&mut self.candidates);
         cands.clear();
-        f.base.path_candidates(video, &mut cands);
+        base.path_candidates(video, &mut cands);
         let stored = super::expr::template(video).stored();
-        let found = cands.iter().find_map(|c| self.candidate_path(f.theme, stored, c));
+        let found = cands.iter().find_map(|c| self.candidate_path(theme, stored, c));
         self.candidates = cands;
         found
     }

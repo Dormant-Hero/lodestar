@@ -212,7 +212,7 @@ fn art(inst: &Install, slug: &str) -> Art {
         .iter()
         .find_map(|s| image_with_stem(&inst.icons.join(s).join("apps"), &icon_name))
         .or_else(|| image_with_stem(&inst.data.join("icons"), slug));
-    Art { cover, hero: None, logo: None, icon, banner }
+    Art { cover, hero: None, logo: None, icon, banner, video: None }
 }
 
 #[cfg(test)]

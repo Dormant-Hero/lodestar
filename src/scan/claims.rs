@@ -203,6 +203,7 @@ fn lend(g: &mut ScannedGame, other: ScannedGame, claim: &SameAs, hours: bool) {
     a.logo = a.logo.take().or(other.art.logo);
     a.icon = a.icon.take().or(other.art.icon);
     a.banner = a.banner.take().or(other.art.banner);
+    a.video = a.video.take().or(other.art.video);
     // The playtime only once the claimed row folded in an earlier pass: its hours moved then,
     // and from now on the library's count (larger when the game was started there directly)
     // replaces the stored one only when it is larger. Lent before that first fold, they would

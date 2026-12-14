@@ -958,6 +958,7 @@ fn eligibility_and_wanted() {
         logo: Some("/c".into()),
         icon: None,
         banner: Some("/d".into()),
+        video: None,
     };
     g.meta = Metadata {
         description: Some("x".into()),
@@ -1138,6 +1139,7 @@ fn protondb_jobs_for_games() {
             logo: Some("/c".into()),
             icon: None,
             banner: Some("/d".into()),
+            video: None,
         },
         meta: Metadata {
             description: Some("x".into()),

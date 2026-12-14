@@ -1775,6 +1775,7 @@ fn the_cover_viewers_hint_fits_beside_every_kind_of_art() {
         logo: art("logo"),
         icon: art("icon"),
         banner: art("banner"),
+        video: None,
     };
     st.library = Library::new(vec![g.clone()]);
     let ctx = st.ctx().clone();
