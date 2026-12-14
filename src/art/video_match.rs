@@ -141,9 +141,10 @@ pub fn match_file(stem: &str, games: &[Named]) -> Found {
     }
     // The name, with the noise words put back one by one, the longest name first: "Pokémon
     // Snap" ends in one, and "Cyberpunk 2077 official trailer" names Cyberpunk 2077.
+    // The whole name first, brackets and all: "Prey (2006)" is that game, not "Prey".
     let names: Vec<(GameId, String)> = games.iter().map(|g| (g.id, clean(&g.name))).collect();
-    for n in (kept(&words)..=words.len()).rev() {
-        let file = words[..n].join(" ");
+    let tries = (kept(&words)..=words.len()).rev().map(|n| words[..n].join(" "));
+    for file in std::iter::once(whole.clone()).chain(tries) {
         let hit: Vec<GameId> =
             names.iter().filter(|(_, name)| without_the(name) == without_the(&file)).map(|(id, _)| *id).collect();
         match hit.as_slice() {
@@ -217,6 +218,8 @@ mod tests {
             },
             g(30, "Pokémon Snap"),
             g(31, "Cyberpunk 2077"),
+            g(32, "Prey"),
+            g(33, "Prey (2006)"),
         ]
     }
 
@@ -246,6 +249,8 @@ mod tests {
         assert_eq!(match_file("Witcher 3 - Wild Hunt - Remastered", &l), Found::Sure(10));
         assert_eq!(match_file("Pokemon Snap", &l), Found::Sure(30), "accents fold");
         assert_eq!(match_file("Cyberpunk 2077 official trailer", &l), Found::Sure(31), "2077 is no year");
+        assert_eq!(match_file("Prey (2006)", &l), Found::Sure(33), "brackets of the game's own name");
+        assert_eq!(match_file("Prey [1080p]", &l), Found::Sure(32));
     }
 
     #[test]
