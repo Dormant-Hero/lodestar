@@ -309,7 +309,8 @@ pub(crate) fn value_field(
 }
 
 /// Where the keys are kept (under the key fields in Settings), with a button when the desktop's
-/// keyring can't be used now (unlock it, or try it again).
+/// keyring can't be used now (unlock it, or try it again), and the notice about keys the keyring
+/// didn't give back.
 pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     use crate::secrets::Place;
     let (text, button) = st.keys_place_text();
@@ -325,6 +326,29 @@ pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     if st.keys_lost_text().is_some() && ui.small_button("Dismiss").clicked() {
         st.dismiss_lost_keys();
     }
+    keyring_missing(ui, st, pal);
+}
+
+/// The notice about keys the desktop's keyring didn't give back, with what the user can do.
+fn keyring_missing(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    let Some(text) = st.keyring_missing_text() else { return };
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, pal.danger))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.text)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Try the keyring again").clicked() {
+                    st.use_keyring();
+                }
+                if ui.small_button("Dismiss").clicked() {
+                    st.dismiss_keyring_missing();
+                }
+            });
+        });
 }
 
 /// A collapsible section header: "<name>  ·  <status>".

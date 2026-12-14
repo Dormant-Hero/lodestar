@@ -519,6 +519,10 @@ pub struct Config {
     /// once the keyring lets Lodestar (secrets.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub keys_cleared: std::collections::BTreeSet<String>,
+    /// The desktop keyring's everyday name the last time Lodestar used it ("KDE Wallet"), so
+    /// Settings can name it when it is gone (secrets_app.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_program: Option<String>,
     /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
     /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
     /// them, so a key is never lost on the way.
@@ -880,6 +884,7 @@ impl Default for Config {
             welcome_pending: false,
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
+            wallet_program: None,
             secrets_in_file: Default::default(),
             keys_lost: Default::default(),
         }

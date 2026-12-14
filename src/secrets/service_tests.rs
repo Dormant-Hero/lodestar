@@ -1138,7 +1138,7 @@ fn a_keyring_that_starts_after_lodestar_is_read_when_it_comes_up() {
     let r = next(&k);
     let keys = file::KeysFile::in_dir(dir.path());
     assert_eq!(r.place, Some(Place::File(keys.path.clone())));
-    assert!(r.loaded && r.watching && r.notice.is_none(), "{r:?}");
+    assert!(r.loaded && r.watching && r.missing.is_none() && r.notice.is_none(), "{r:?}");
     assert_eq!(r.in_keyring, None, "the record of the keyring's keys is kept");
     // A key typed while the keyring isn't there goes to the private file.
     k.sync(map(&[("thegamesdb-key", "TESTKEY-tgdb")]));
@@ -1148,7 +1148,7 @@ fn a_keyring_that_starts_after_lodestar_is_read_when_it_comes_up() {
     let mock = Mock::serve(bus, shared);
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)));
-    assert!(r.loaded && !r.watching && r.problems.is_empty(), "{r:?}");
+    assert!(r.loaded && !r.watching && r.missing.is_none() && r.problems.is_empty(), "{r:?}");
     assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123"), ("thegamesdb-key", "TESTKEY-tgdb")]));
     assert_eq!(r.in_keyring, Some(names(&["steam-web-api-key", "thegamesdb-key"])));
     assert_eq!(mock.stored()["thegamesdb-key"].1, "TESTKEY-tgdb");
@@ -1166,13 +1166,13 @@ fn a_keyring_the_bus_cannot_start_yet_is_waited_for_too() {
     let r = next(&k);
     let keys = file::KeysFile::in_dir(dir.path());
     assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
-    assert!(r.watching, "{r:?}");
+    assert!(r.watching && r.missing.is_none(), "{r:?}");
     assert!(r.notice.is_none(), "not said while waiting for it: {r:?}");
     let shared = holding(&[("steam-web-api-key", "TESTKEY123")]);
     let _mock = Mock::serve(bus, shared);
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)));
-    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert!(r.loaded && r.missing.is_none(), "{r:?}");
     assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
 }
 
@@ -1190,7 +1190,7 @@ fn toasts_with(st: &crate::app::AppState, words: &str) -> usize {
 }
 
 /// The tester's login through the app: Settings says it waits for the keyring, and when the
-/// keyring comes up its keys fill the settings, with nothing more said.
+/// keyring comes up its keys fill the settings, with nothing said about missing keys.
 #[test]
 fn the_app_fills_in_the_keys_of_a_keyring_that_comes_up_late() {
     let Some(bus) = PrivateBus::start() else { return };
@@ -1205,6 +1205,7 @@ fn the_app_fills_in_the_keys_of_a_keyring_that_comes_up_late() {
     let back = |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY123");
     assert!(st.poll_until(Duration::from_secs(20), back));
     assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
+    assert_eq!(st.keyring_missing_text(), None);
     assert_eq!(
         toasts_with(&st, "keyring"),
         0,
@@ -1213,8 +1214,9 @@ fn the_app_fills_in_the_keys_of_a_keyring_that_comes_up_late() {
     );
 }
 
-/// Settings' line about where keys go while waiting for the keyring Lodestar used: one the bus
-/// lists but can't start doesn't respond yet.
+/// Settings' line about where keys go while the keyring Lodestar used is away: waiting for one
+/// the bus lists but can't start ("to respond"), and once every key it didn't give back was typed
+/// again, the plain line with its button.
 #[test]
 fn settings_line_while_the_keyring_is_away() {
     let Some(bus) = PrivateBus::listing_broken("org.freedesktop.secrets") else { return };
@@ -1224,6 +1226,22 @@ fn settings_line_while_the_keyring_is_away() {
     let (text, button) = st.keys_place_text();
     assert!(text.starts_with("Waiting for your desktop's keyring to respond. Meanwhile"), "{text}");
     assert_eq!(button, None);
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), Bus::Address(bus.address.clone()), &["steam-web-api-key"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert_eq!(st.keyring_missing_text(), None);
+    assert_eq!(
+        st.keys_place_text(),
+        (
+            "Your desktop's keyring isn't running, so keys you change are kept for now in a private file only your \
+             account can read"
+                .into(),
+            Some("Try the keyring again")
+        )
+    );
 }
 
 /// Clearing a key config.toml says the keyring holds while no keyring is on the bus: the keys
@@ -1244,4 +1262,228 @@ fn clearing_a_key_without_a_keyring_says_no_keyring_stopped_answering() {
     let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
     assert!(problem.contains("an old copy is still there"), "{problem}");
     assert!(!keys.exists());
+}
+
+/// A keyring that doesn't come up in time: the keys config.toml says it holds that nothing else
+/// has are said to be missing, with what Lodestar saw; the one kept in the private file isn't.
+#[test]
+fn a_keyring_that_never_comes_up_says_which_keys_it_did_not_give_back() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    file::KeysFile::in_dir(dir.path()).put("romm-token", "TESTKEY-rmm").unwrap();
+    // The waiting ends by the clock: what is asserted is what it says after.
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key", "romm-token"], Duration::from_millis(300));
+    let r = next(&k);
+    assert!(r.watching && r.missing.is_none(), "{r:?}");
+    let r = next(&k);
+    assert!(!r.watching && !r.loaded, "{r:?}");
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NotThere }));
+    assert_eq!(r.place, Some(Place::File(dir.path().join("secrets.toml"))));
+    assert!(r.notice.is_none(), "{r:?}");
+}
+
+/// No waiting asked for (a command-line run): what is missing is said at once.
+#[test]
+fn without_waiting_a_missing_keyring_says_at_once() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let r = next(&keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::ZERO));
+    assert!(!r.watching && r.loaded, "{r:?}");
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NotThere }));
+    // A key the user cleared isn't asked for, though a copy may be in the keyring.
+    let k = Keeper::start(Start {
+        bus: Some(Bus::Address(bus.address.clone())),
+        config_dir: dir.path().to_path_buf(),
+        application: "lodestar".into(),
+        from_config: BTreeMap::new(),
+        recorded: names(&["steam-web-api-key", "romm-token"]),
+        cleared: names(&["steam-web-api-key"]),
+        watch_for: Duration::ZERO,
+        wake: Box::new(|| {}),
+    });
+    assert_eq!(next(&k).missing, Some(Missing { names: names(&["romm-token"]), why: MissingWhy::NotThere }));
+}
+
+/// The keyring answers but without a key config.toml says it holds: it is said to be missing, its
+/// name stays recorded (it may still be in there), and nothing is written over or removed from
+/// the keyring; typing it again stores it, and the notice goes.
+#[test]
+fn a_keyring_that_answers_without_a_recorded_key_keeps_its_name_and_its_items() {
+    let shared = holding(&[("romm-token", "TESTKEY-rmm")]);
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "romm-token"], Duration::from_secs(60));
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(!r.watching, "a keyring that answers isn't waited for");
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::WithoutThem }));
+    assert_eq!(r.in_keyring, Some(names(&["romm-token", "steam-web-api-key"])));
+    // Saving the settings without it removes nothing.
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    let r = next(&k);
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.missing.map(|l| l.names), Some(names(&["steam-web-api-key"])));
+    assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
+    // Typed again: stored, and no longer missing.
+    k.sync(map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY-new")]));
+    let r = next(&k);
+    assert_eq!(r.missing, None);
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY-new");
+}
+
+/// "Dismiss": the names leave the record, nothing in the keyring changes.
+#[test]
+fn dismissing_missing_keys_forgets_their_names_only() {
+    let shared = holding(&[("romm-token", "TESTKEY-rmm")]);
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "romm-token"], Duration::ZERO);
+    assert!(next(&k).missing.is_some());
+    k.forget_missing(names(&["steam-web-api-key"]));
+    let r = next(&k);
+    assert_eq!(r.missing, None);
+    assert_eq!(r.in_keyring, Some(names(&["romm-token"])));
+    assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
+}
+
+/// The keyring's everyday name is remembered while it is in use, to name it when it is gone; one
+/// without a known name doesn't make Lodestar forget it.
+#[test]
+fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let wallet = Place::Keyring(Some("KDE Wallet".into()));
+    assert!(st.note_place(Some(&wallet)), "changed: to be saved");
+    assert_eq!(st.config.wallet_program.as_deref(), Some("KDE Wallet"));
+    assert!(!st.note_place(Some(&wallet)), "unchanged: nothing to save");
+    assert!(!st.note_place(Some(&Place::Keyring(None))));
+    assert!(!st.note_place(Some(&Place::File(tmp.path().join("secrets.toml")))));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("KDE Wallet"));
+}
+
+/// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
+/// of the plain "didn't respond" notice.
+#[test]
+fn a_keyring_that_does_not_answer_says_which_keys_it_holds() {
+    let shared = Shared { hang_secrets: true, ..holding(&[("steam-web-api-key", "TESTKEY123")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let r = next(&keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO));
+    assert_eq!(r.missing, Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::NoAnswer }));
+    assert!(r.notice.is_none(), "{r:?}");
+    assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY123");
+}
+
+/// Keys in another collection the user left locked aren't missing (their answer), nor are the
+/// keys of a keyring the user left locked.
+#[test]
+fn keys_behind_a_lock_the_user_kept_are_not_missing() {
+    let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
+    shared.next = 1;
+    shared.items.insert(1, item_in(OLD, "steam-web-api-key", "TESTKEY-old"));
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert_eq!(r.missing, None, "{r:?}");
+    let shared = Shared { locked: true, accept_unlock: false, ..holding(&[("steam-web-api-key", "TESTKEY123")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert!(next(&k).waiting);
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Locked, .. })), "{r:?}");
+    assert_eq!(r.missing, None, "{r:?}");
+    // Nor those of a keyring never set up (Settings offers to set it up).
+    let Some(mock) = Mock::start(Shared { no_default: true, ..Default::default() }) else { return };
+    let r = next(&keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO));
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::NotSetUp, .. })), "{r:?}");
+    assert_eq!(r.missing, None, "{r:?}");
+}
+
+/// No keyring came up: Settings names the keyring Lodestar used last, says it is the keyring's
+/// trouble, not Lodestar's, and what Lodestar saw; the banner is shown once. A key typed again
+/// leaves the notice; "Dismiss" forgets the rest by name only.
+#[test]
+fn settings_says_a_missing_keyring_did_not_give_keys_back() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.keys_in_keyring = names(&["steam-web-api-key", "igdb-client-id"]);
+    st.config.wallet_program = Some("KDE Wallet".into());
+    st.secrets.watch_for = Some(Duration::ZERO);
+    st.start_secrets(Some(Bus::Address(bus.address.clone())), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    assert_eq!(
+        st.keyring_missing_text().unwrap(),
+        "Your desktop's keyring (KDE Wallet) didn't give back your IGDB client ID (Settings, Metadata) and your \
+         Steam Web API key (Settings, Achievements), which Lodestar saved there. This is a problem with the keyring, \
+         not with Lodestar. They may still be in the keyring. No keyring was running when Lodestar started, and none \
+         started in the minute after. You can check that the keyring program is running and is set to start when \
+         you log in. Until then, keys you change are kept in a private file only your account can read."
+    );
+    let (text, button) = st.keys_place_text();
+    assert!(text.starts_with("Your desktop's keyring isn't running"), "{text}");
+    assert_eq!(button, None, "the notice has its own buttons");
+    let banner = "Your desktop's keyring (KDE Wallet) didn't give back keys Lodestar saved there. This is a problem \
+                  with the keyring, not with Lodestar: the keys may still be in it. Settings, Metadata says more";
+    assert_eq!(st.toasts.iter().filter(|t| t.text == banner).count(), 1);
+    // Typed again: no longer asked for. Saving reports again; the banner isn't shown again.
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(
+        st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some_and(|t| !t.contains("Steam")))
+    );
+    let text = st.keyring_missing_text().unwrap();
+    assert!(
+        text.contains("didn't give back your IGDB client ID (Settings, Metadata), which")
+            && text.contains(". It may still be in the keyring."),
+        "{text}"
+    );
+    assert_eq!(toasts_with(&st, "didn't give back"), 1);
+    // Dismissed: the name leaves the record (and config.toml); nothing else changes.
+    st.dismiss_keyring_missing();
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_in_keyring.is_empty()));
+    assert_eq!(st.keyring_missing_text(), None);
+    let saved = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(!saved.contains("keys_in_keyring") && saved.contains("wallet_program = \"KDE Wallet\""), "{saved}");
+    assert!(st.keys_place_text().0.starts_with("Your desktop has no keyring"));
+}
+
+/// The other two things Lodestar may see, each in its own words.
+#[test]
+fn settings_says_what_the_keyring_did_when_it_answered() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Answered without the key; it has no name Lodestar knows, so none is said (not the one
+    // used last, which may be another).
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.config.wallet_program = Some("KDE Wallet".into());
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    assert_eq!(
+        st.keyring_missing_text().unwrap(),
+        "Your desktop's keyring didn't give back your Steam Web API key (Settings, Achievements), which Lodestar \
+         saved there. This is a problem with the keyring, not with Lodestar. It may still be in the keyring. The \
+         keyring responded, but without it. You can look for it in the keyring's own program."
+    );
+    assert_eq!(st.keys_place_text(), ("Kept in your desktop's keyring".into(), None));
+    // Didn't answer.
+    let shared =
+        Shared { hang_secrets: true, ..holding(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), mock.bus(), &["steam-web-api-key", "romm-token"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    let text = st.keyring_missing_text().unwrap();
+    assert!(
+        text.contains(
+            "The keyring didn't respond when Lodestar asked for them. You can check that the keyring program is \
+             running"
+        ) && text.ends_with("Until then, keys you change are kept in a private file only your account can read."),
+        "{text}"
+    );
+    assert_eq!(toasts_with(&st, "didn't respond"), 0, "the notice says it, not a second toast");
 }

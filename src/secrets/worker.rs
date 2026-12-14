@@ -12,10 +12,14 @@
 //! and the keyring are often both started at login, and a bus that can't start the keyring
 //! itself leaves Lodestar first. So for a while after the start ([`Start::watch_for`]) the
 //! thread waits for the keyring to come up, and reads it then as the next start would.
+//!
+//! Keys config.toml says the keyring holds that it doesn't give back are never taken for
+//! deleted: they are said to be missing ([`Missing`]), their names stay recorded, and nothing is
+//! written over them.
 
 use super::file::KeysFile;
 use super::service::{self, Answer, Bus, Keyring, Removed};
-use super::{Fallback, Job, Place, Report, Start, is_ours, label, said};
+use super::{Fallback, Job, Missing, MissingWhy, Place, Report, Start, is_ours, label, said};
 use crossbeam_channel::{Receiver, Sender};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,8 +48,11 @@ struct Worker {
     /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
     /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
     cleared: BTreeSet<String>,
-    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up: what is
+    /// missing isn't said meanwhile.
     watching: bool,
+    /// Another collection than the default was left locked: keys in it aren't missing.
+    left_locked: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// The last trouble with the keys file that was logged (each said once).
@@ -67,6 +74,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         recorded: start.recorded,
         cleared: start.cleared,
         watching: false,
+        left_locked: false,
         said: Cell::new(None),
         file_trouble: RefCell::new(None),
         reports: reports.clone(),
@@ -117,6 +125,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
                 w.watching = false;
                 w.use_keyring();
             }
+            Job::ForgetMissing(names) => w.forget_missing(&names),
         }
     }
 }
@@ -137,6 +146,7 @@ impl Worker {
     fn find_keyring(&mut self) {
         self.keyring = None;
         self.fallback = None;
+        self.left_locked = false;
         let Some(bus) = &self.bus else { return };
         match service::connect(bus) {
             // No bus at all, or nothing on it keeps secrets: the keys file.
@@ -201,10 +211,41 @@ impl Worker {
         false
     }
 
-    /// The keyring didn't come up in time: Settings says where the keys go now.
+    /// The keyring didn't come up in time: what that leaves missing is said now.
     fn stop_watching(&mut self) {
         log::info!("the desktop's keyring didn't come up after the start");
         self.watching = false;
+        self.send(Report::default());
+    }
+
+    /// Keys config.toml says the keyring holds that it didn't give back, and why. None while
+    /// waiting for it, or when the user left it (or another collection) locked or never set it
+    /// up: those are the user's own answers.
+    fn missing(&self) -> Option<Missing> {
+        if self.watching || self.left_locked {
+            return None;
+        }
+        let why = match (&self.keyring, self.fallback) {
+            (_, Some(Fallback::Locked | Fallback::NotSetUp)) => return None,
+            (_, Some(Fallback::Failed)) => MissingWhy::NoAnswer,
+            (None, None) => MissingWhy::NotThere,
+            (Some(_), None) => MissingWhy::WithoutThem,
+        };
+        let held = self.values.as_ref();
+        let names: BTreeSet<String> = self
+            .recorded
+            .iter()
+            .filter(|n| !self.cleared.contains(*n) && !held.is_some_and(|v| v.contains_key(*n)))
+            .cloned()
+            .collect();
+        (!names.is_empty()).then_some(Missing { names, why })
+    }
+
+    /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
+    /// Their copies in the keyring, if any, are left alone, and are read again if it gives them
+    /// back.
+    fn forget_missing(&mut self, names: &BTreeSet<String>) {
+        self.recorded.retain(|n| !names.contains(n));
         self.send(Report::default());
     }
 
@@ -225,14 +266,20 @@ impl Worker {
     fn send(&self, mut r: Report) {
         r.place = Some(self.place());
         r.watching = self.watching;
+        r.missing = self.missing();
         if self.keyring().is_some() {
-            r.in_keyring.clone_from(&self.in_keyring);
+            // The names it didn't give back stay recorded: they may still be in it.
+            r.in_keyring = self.in_keyring.clone().map(|mut n| {
+                n.extend(r.missing.iter().flat_map(|l| l.names.iter().cloned()));
+                n
+            });
         }
         r.cleared = Some(self.cleared.clone());
         // A keyring that stopped answering is said once (leaving it locked was the user's own
-        // answer); not while waiting for it to come up.
+        // answer); not while waiting for it to come up, and not next to the notice about the
+        // keys it didn't give back, which says more.
         if !self.watching {
-            if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
+            if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback && r.missing.is_none() {
                 r.notice = Some(NOT_ANSWERING.into());
             }
             self.said.set(self.fallback);
@@ -353,7 +400,8 @@ impl Worker {
                 Ok(()) => {}
                 // Only another collection stays locked: keys go to the default one all the same.
                 Err(Fallback::Locked) if !k.locked().map_err(locked)? => {
-                    log::info!("keyring: keys in a collection left locked stay there, unread")
+                    log::info!("keyring: keys in a collection left locked stay there, unread");
+                    self.left_locked = true;
                 }
                 Err(why) => return Err(why),
             }

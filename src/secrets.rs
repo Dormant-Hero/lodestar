@@ -16,6 +16,9 @@
 //! - A keyring that can't be used now (left locked, not answering) never leaves a key without a
 //!   place: the keys file takes it until the keyring can (see worker.rs). One that isn't there
 //!   at start may only be starting: it is waited for a while, and read when it comes up.
+//! - Keys config.toml says the keyring holds that it doesn't give back are never taken for
+//!   deleted: Settings says the keyring didn't give them back ([`Missing`]), and nothing is
+//!   written over them.
 //! - A config.toml that can't be read as settings gives no key: none is taken from it, and when
 //!   it mentions any ([`mentions`]), no copy of it is kept either. Settings names the keys it
 //!   named to type again ([`KeysLost`]).
@@ -587,6 +590,25 @@ pub enum Fallback {
     Failed,
 }
 
+/// Keys config.toml says the keyring holds (`Start::recorded`) that it didn't give back. They
+/// may still be in it: nothing takes them for deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    pub names: BTreeSet<String>,
+    pub why: MissingWhy,
+}
+
+/// What Lodestar saw of the keyring that didn't give keys back (never a guess at the cause).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingWhy {
+    /// No keyring was on the bus, and none came up in the time waited for one.
+    NotThere,
+    /// The keyring didn't answer, or answered with an error.
+    NoAnswer,
+    /// The keyring answered, without them.
+    WithoutThem,
+}
+
 /// What the keeper says after a step. `Debug` shows the keys' names only.
 #[derive(Clone, Default)]
 pub struct Report {
@@ -596,6 +618,8 @@ pub struct Report {
     pub waiting: bool,
     /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
     pub watching: bool,
+    /// Keys the keyring should hold that it didn't give back (None: none).
+    pub missing: Option<Missing>,
     /// A (re)load finished: `holds` is what was read.
     pub loaded: bool,
     /// What the store holds now (None: unknown).
@@ -620,6 +644,7 @@ impl std::fmt::Debug for Report {
             .field("place", &self.place)
             .field("waiting", &self.waiting)
             .field("watching", &self.watching)
+            .field("missing", &self.missing)
             .field("loaded", &self.loaded)
             .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
@@ -635,6 +660,8 @@ enum Job {
     Sync(BTreeMap<String, String>),
     /// Settings' button: unlock the keyring, set it up, or try it again.
     UseKeyring,
+    /// Settings' "Dismiss": stop saying these keys weren't given back.
+    ForgetMissing(BTreeSet<String>),
 }
 
 /// How a keeper starts.
@@ -709,6 +736,12 @@ impl Keeper {
     /// after it didn't answer; then read it and move into it the keys kept in the file meanwhile.
     pub fn use_keyring(&self) {
         let _ = self.jobs.send(Job::UseKeyring);
+    }
+
+    /// Stop saying the keys `names` weren't given back (their names leave the record; any copy
+    /// in the keyring stays).
+    pub fn forget_missing(&self, names: BTreeSet<String>) {
+        let _ = self.jobs.send(Job::ForgetMissing(names));
     }
 
     /// Reports since the last call.
