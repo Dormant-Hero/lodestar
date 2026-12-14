@@ -1645,3 +1645,23 @@ fn a_keyring_asking_to_be_unlocked_is_not_said_to_have_lost_keys() {
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
     assert_eq!(toasts_with(&st, "didn't give back"), 0);
 }
+
+/// Settings saved before the app took the keeper's last read (here: while the keyring was read
+/// again) lack the keys it found: they remove none of them, and a key typed with them is kept.
+#[test]
+fn settings_saved_before_the_last_read_remove_no_key() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert!(next(&k).loaded);
+    k.use_keyring();
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(next(&k).loaded);
+    let r = next(&k);
+    assert_eq!(r.holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY123")]));
+    assert!(mock.stored().contains_key("steam-web-api-key"));
+    // Sent after taking it, clearing a key removes it.
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    assert_eq!(next(&k).holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
+    assert!(!mock.stored().contains_key("steam-web-api-key"));
+}

@@ -34,7 +34,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Changed keys that no store can take (the keys file couldn't be read).
@@ -659,7 +659,9 @@ impl std::fmt::Debug for Report {
 }
 
 enum Job {
-    Sync(BTreeMap<String, String>),
+    /// What the settings hold, and how many reads of the store (`Report::loaded`) the app had
+    /// taken when it sent them.
+    Sync(BTreeMap<String, String>, u64),
     /// Settings' button: unlock the keyring, set it up, or try it again.
     UseKeyring,
     /// Settings' button: keep keys in the keys file from now on.
@@ -698,6 +700,9 @@ pub struct Keeper {
     done: Receiver<()>,
     /// Set when quitting stops waiting: from then on the thread leaves the keys file alone.
     handed_over: Arc<AtomicBool>,
+    /// Reads of the store (`Report::loaded`) handed to the caller, which fills the settings
+    /// from each: a sync sent before the last one can't know the keys it read.
+    loads_taken: AtomicU64,
 }
 
 impl Keeper {
@@ -717,7 +722,7 @@ impl Keeper {
             log::warn!("couldn't start the secrets thread: {e}");
             let _ = failed.send(Report { problems: vec![NOT_KEPT.into()], ..Default::default() });
         }
-        Keeper { jobs, reports, done, handed_over }
+        Keeper { jobs, reports, done, handed_over, loads_taken: AtomicU64::new(0) }
     }
 
     /// Quitting: take no more jobs, and wait up to `timeout` for the ones handed over already.
@@ -725,7 +730,7 @@ impl Keeper {
     /// is the caller's: what the thread hadn't stored goes there (`keep_for_later`), and the
     /// thread, if it is still busy, changes the file no more.
     pub fn finish(self, timeout: Duration) -> (bool, Vec<Report>) {
-        let Keeper { jobs, reports, done, handed_over } = self;
+        let Keeper { jobs, reports, done, handed_over, .. } = self;
         drop(jobs);
         let finished = !matches!(done.recv_timeout(timeout), Err(crossbeam_channel::RecvTimeoutError::Timeout));
         handed_over.store(true, Ordering::SeqCst);
@@ -733,9 +738,10 @@ impl Keeper {
     }
 
     /// Store what changed in `wanted` (every secret the config holds) and remove the ones that
-    /// were cleared.
+    /// were cleared. Keys read since the last report taken (a keyring unlocked or come up
+    /// meanwhile) aren't in `wanted` yet: those are not removed.
     pub fn sync(&self, wanted: BTreeMap<String, String>) {
-        let _ = self.jobs.send(Job::Sync(wanted));
+        let _ = self.jobs.send(Job::Sync(wanted, self.loads_taken.load(Ordering::SeqCst)));
     }
 
     /// Use the keyring again: unlock it or set it up (the desktop asks), or look for it again
@@ -758,12 +764,18 @@ impl Keeper {
 
     /// Reports since the last call.
     pub fn reports(&self) -> Vec<Report> {
-        self.reports.try_iter().collect()
+        self.reports.try_iter().inspect(|r| self.taken(r)).collect()
     }
 
     /// Wait for the next report (command-line runs and tests).
     pub fn wait(&self, timeout: Duration) -> Option<Report> {
-        self.reports.recv_timeout(timeout).ok()
+        self.reports.recv_timeout(timeout).ok().inspect(|r| self.taken(r))
+    }
+
+    fn taken(&self, r: &Report) {
+        if r.loaded {
+            self.loads_taken.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 

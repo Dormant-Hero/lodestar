@@ -57,6 +57,8 @@ struct Worker {
     left_locked: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
+    /// Reads of the store reported (`Report::loaded`).
+    loads: u64,
     /// The last trouble with the keys file that was logged (each said once).
     file_trouble: RefCell<Option<String>>,
     reports: Sender<Report>,
@@ -79,6 +81,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         watching: false,
         left_locked: false,
         said: Cell::new(None),
+        loads: 0,
         file_trouble: RefCell::new(None),
         reports: reports.clone(),
         wake: start.wake,
@@ -122,7 +125,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
             }
         };
         match job {
-            Job::Sync(wanted) => w.sync(wanted),
+            Job::Sync(wanted, loads_seen) => w.sync(wanted, loads_seen),
             Job::UseKeyring => {
                 late = None;
                 w.watching = false;
@@ -413,6 +416,7 @@ impl Worker {
         // A key kept again since it was cleared is the user's newer one.
         self.cleared.retain(|n| !values.contains_key(n));
         self.values = Some(values.clone());
+        self.loads += 1;
         self.send(Report { loaded: true, holds: Some(values), moved, problems, ..Default::default() });
     }
 
@@ -561,7 +565,9 @@ impl Worker {
     }
 
     /// Store what changed in `wanted` (every secret the config holds), remove what was cleared.
-    fn sync(&mut self, wanted: BTreeMap<String, String>) {
+    /// Settings sent before the app took the last read (`loads_seen`) lack the keys it found, so
+    /// nothing is removed for them: only a key the user typed is stored.
+    fn sync(&mut self, wanted: BTreeMap<String, String>, loads_seen: u64) {
         let Some(mut values) = self.values.take() else {
             // The keys file couldn't be read: nothing is written over it.
             self.send(Report { problems: vec![super::NOT_KEPT.into()], ..Default::default() });
@@ -586,7 +592,12 @@ impl Worker {
                 moved.push(name.clone());
             }
         }
-        let cleared: Vec<String> = values.keys().filter(|n| is_ours(n) && !wanted.contains_key(*n)).cloned().collect();
+        let cleared: Vec<String> = if loads_seen < self.loads {
+            log::info!("keys: settings sent before the last read of the store; nothing removed");
+            vec![]
+        } else {
+            values.keys().filter(|n| is_ours(n) && !wanted.contains_key(*n)).cloned().collect()
+        };
         for name in cleared {
             match self.remove(&name) {
                 Ok(said) => {
