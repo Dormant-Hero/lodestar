@@ -355,8 +355,6 @@ impl Mock {
         let state: State = Arc::new(Mutex::new(shared));
         let conn = zbus::blocking::connection::Builder::address(bus.address.as_str())
             .unwrap()
-            .name("org.freedesktop.secrets")
-            .unwrap()
             .serve_at(ROOT, Service(state.clone()))
             .unwrap()
             .serve_at(LOGIN, Collection(state.clone()))
@@ -368,6 +366,8 @@ impl Mock {
         for (n, collection) in existing {
             conn.object_server().at(format!("{collection}/{n}"), Item(state.clone(), n)).unwrap();
         }
+        // Named last, as a keyring that comes up is whole once it has its name.
+        conn.request_name("org.freedesktop.secrets").unwrap();
         Mock { bus, state, conn }
     }
 
@@ -1130,15 +1130,18 @@ fn a_keyring_that_comes_up_before_it_is_ready_is_looked_at_again() {
     let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
     assert!(next(&k).watching);
     let mock = Mock::serve(bus, Shared { not_ready: true, ..holding(&[("steam-web-api-key", "TESTKEY123")]) });
-    // Heard (it refused a session), and still waited for: no report until it can be read.
+    // Heard (it refused a session), and still waited for: no report until it can be read, and
+    // that is when it is looked at again, two seconds later (not at once, over and over).
     let t0 = Instant::now();
     while mock.state.lock().refused == 0 {
         assert!(t0.elapsed() < Duration::from_secs(20), "the keyring coming up is looked at");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(k.wait(Duration::from_millis(100)).is_none());
+    let refused = Instant::now();
     mock.state.lock().not_ready = false;
     let r = next(&k);
+    assert!(refused.elapsed() >= Duration::from_millis(1500), "looked at again after {:?}", refused.elapsed());
+    assert_eq!(mock.state.lock().refused, 1);
     assert_eq!(r.place, Some(Place::Keyring(None)));
     assert!(r.loaded && !r.watching, "{r:?}");
     assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
@@ -1737,4 +1740,18 @@ fn a_keyring_that_hangs_is_not_waited_for() {
     assert!(!r.watching, "{r:?}");
     assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
     assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::NoAnswer));
+}
+
+/// A desktop with no keyring, for a user who never kept keys in one: Lodestar waits for one all
+/// the same (keys added later would go in), but Settings says plainly there is none, not that
+/// it waits.
+#[test]
+fn without_a_keyring_used_before_settings_doesnt_say_it_waits() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), Bus::Address(bus.address.clone()), &[], Duration::from_secs(60));
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    let (text, _) = st.keys_place_text();
+    assert!(text.starts_with("Your desktop has no keyring"), "{text}");
+    assert_eq!(st.keyring_missing_text(), None);
 }
