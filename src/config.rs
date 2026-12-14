@@ -519,8 +519,8 @@ pub struct Config {
     /// once the keyring lets Lodestar (secrets.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub keys_cleared: std::collections::BTreeSet<String>,
-    /// The desktop keyring's everyday name the last time Lodestar used it ("KDE Wallet"), so
-    /// Settings can name it when it is gone (secrets_app.rs).
+    /// The desktop keyring Lodestar used last, as a plain word ("kde", "gnome", "keepassxc"), so
+    /// Settings can name it when it is gone (secrets_app.rs, `secrets::provider_named`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallet_program: Option<String>,
     /// The user chose to keep keys in Lodestar's own private file, not the desktop's keyring

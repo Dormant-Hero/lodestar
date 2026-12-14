@@ -394,13 +394,24 @@ fn provider_name(conn: &Connection) -> Option<String> {
 /// "KDE Wallet" for kwalletd6 … (None: unknown).
 pub fn provider_for(program: &str) -> Option<&'static str> {
     let p = program.to_ascii_lowercase();
-    Some(if p.starts_with("kwalletd") || p.starts_with("ksecretd") {
-        "KDE Wallet"
-    } else if p.starts_with("gnome-keyring") {
-        "GNOME Keyring"
-    } else if p.starts_with("keepassxc") {
-        "KeePassXC"
-    } else {
-        return None;
-    })
+    PROVIDERS.iter().find(|(starts, ..)| starts.iter().any(|s| p.starts_with(s))).map(|&(_, _, name)| name)
+}
+
+/// The keyring programs Lodestar can name: how their program names start, a plain word for
+/// config.toml (`Config::wallet_program`; the everyday name may have a credential word in it,
+/// which would make a broken config.toml look like it held a key), and the everyday name.
+const PROVIDERS: &[(&[&str], &str, &str)] = &[
+    (&["kwalletd", "ksecretd"], "kde", "KDE Wallet"),
+    (&["gnome-keyring"], "gnome", "GNOME Keyring"),
+    (&["keepassxc"], "keepassxc", "KeePassXC"),
+];
+
+/// The plain word config.toml keeps for the keyring `name` ([`provider_for`]'s).
+pub fn provider_word(name: &str) -> Option<&'static str> {
+    PROVIDERS.iter().find(|&&(_, _, n)| n == name).map(|&(_, word, _)| word)
+}
+
+/// The everyday name of the keyring config.toml calls `word`.
+pub fn provider_named(word: &str) -> Option<&'static str> {
+    PROVIDERS.iter().find(|&&(_, w, _)| w == word).map(|&(_, _, name)| name)
 }

@@ -27,7 +27,7 @@ mod file;
 mod service;
 mod worker;
 
-pub use service::Bus;
+pub use service::{Bus, provider_named, provider_word};
 
 use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};

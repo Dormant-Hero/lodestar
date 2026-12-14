@@ -287,9 +287,10 @@ impl AppState {
     pub(crate) fn note_place(&mut self, place: Option<&Place>) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(Some(name))) = place
-            && self.config.wallet_program.as_ref() != Some(name)
+            && let Some(word) = secrets::provider_word(name)
+            && self.config.wallet_program.as_deref() != Some(word)
         {
-            self.config.wallet_program = Some(name.clone());
+            self.config.wallet_program = Some(word.into());
             changed = true;
         }
         // From the keeper's answer, not the button: a keys file that couldn't take the keys
@@ -350,8 +351,8 @@ impl AppState {
     /// of the one Lodestar used last.
     fn keyring_named(&self) -> String {
         let name = match &self.secrets.place {
-            Some(Place::Keyring(name)) => name.as_ref(),
-            _ => self.config.wallet_program.as_ref(),
+            Some(Place::Keyring(name)) => name.as_deref(),
+            _ => self.config.wallet_program.as_deref().and_then(secrets::provider_named),
         };
         match name {
             Some(name) => format!("Your desktop's keyring ({name})"),

@@ -1436,6 +1436,14 @@ fn the_lists_of_key_names_lodestar_writes_mention_no_key() {
     let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
     let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/bar/pin".to_string()]).collect();
     assert_eq!(mentions(&text, &names), Mentions::default(), "{text}");
+    // Nor what it says of the keyring: the one used last, and the choice of the keys file.
+    for program in ["kwalletd6", "gnome-keyring-daemon", "keepassxc"] {
+        let name = service::provider_for(program).unwrap();
+        let c = Config { wallet_program: provider_word(name).map(String::from), private_file_only: true, ..c.clone() };
+        assert_eq!(c.wallet_program.as_deref().and_then(provider_named), Some(name));
+        let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
+        assert_eq!(mentions(&text, &names), Mentions::default(), "{text}");
+    }
 }
 
 /// `text` as a file saved in UTF-16 or UTF-32 (little or big endian, with or without a byte

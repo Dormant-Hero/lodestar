@@ -1362,11 +1362,11 @@ fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     let mut st = crate::app::AppState::for_test(tmp.path());
     let wallet = Place::Keyring(Some("KDE Wallet".into()));
     assert!(st.note_place(Some(&wallet)), "changed: to be saved");
-    assert_eq!(st.config.wallet_program.as_deref(), Some("KDE Wallet"));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
     assert!(!st.note_place(Some(&wallet)), "unchanged: nothing to save");
     assert!(!st.note_place(Some(&Place::Keyring(None))));
     assert!(!st.note_place(Some(&Place::File(tmp.path().join("secrets.toml")))));
-    assert_eq!(st.config.wallet_program.as_deref(), Some("KDE Wallet"));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
 }
 
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
@@ -1419,7 +1419,7 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
     st.config.keys_in_keyring = names(&["steam-web-api-key", "igdb-client-id"]);
-    st.config.wallet_program = Some("KDE Wallet".into());
+    st.config.wallet_program = Some("kde".into());
     st.secrets.watch_for = Some(Duration::ZERO);
     st.start_secrets(Some(Bus::Address(bus.address.clone())), false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
@@ -1455,7 +1455,7 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
     assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_in_keyring.is_empty()));
     assert_eq!(st.keyring_missing_text(), None);
     let saved = std::fs::read_to_string(st.paths.config_file()).unwrap();
-    assert!(!saved.contains("keys_in_keyring") && saved.contains("wallet_program = \"KDE Wallet\""), "{saved}");
+    assert!(!saved.contains("keys_in_keyring") && saved.contains("wallet_program = \"kde\""), "{saved}");
     assert!(st.keys_place_text().0.starts_with("Your desktop has no keyring"));
 }
 
@@ -1468,7 +1468,7 @@ fn settings_says_what_the_keyring_did_when_it_answered() {
     let Some(mock) = Mock::start(Shared::default()) else { return };
     let mut st = crate::app::AppState::for_test(tmp.path());
     st.config.keys_in_keyring = names(&["steam-web-api-key"]);
-    st.config.wallet_program = Some("KDE Wallet".into());
+    st.config.wallet_program = Some("kde".into());
     st.start_secrets(Some(mock.bus()), false);
     assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
     assert_eq!(
