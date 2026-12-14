@@ -143,6 +143,16 @@ pictures shown while it starts, or instead of it.
 - Other values are filled in too, but then still name a file of the theme's folder:
   `"video:videos/{game.name}.mp4"` finds `videos/Portal 2.mp4` inside the theme, spelled exactly as the
   game's name.
+- Several `video:` entries at the start are tried in order: `["video:{art.video}",
+  "video:videos/default.mp4", "{art.hero}"]` plays the game's own video, else the theme's.
+
+How it plays, on the same `image` (all optional; leaving them out plays at once, looping):
+
+| Key | What it does |
+| --- | --- |
+| `video_delay = 1.5` | Seconds the picture shows first, each time the game is selected, before the video starts |
+| `video_fade = 1` | Seconds the video takes to fade in over the picture |
+| `video_plays = 2` | Times the video plays before the picture shows again (`0` loops) |
 
 ### Showing things only sometimes
 

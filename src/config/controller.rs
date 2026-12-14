@@ -73,9 +73,6 @@ pub struct ControllerConfig {
     pub music_folder: Option<String>,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).
     pub theme_videos: bool,
-    /// The Random button (the right stick pressed in, R) asks "Pick a random game?" first.
-    /// Off from that box's "Don't ask again"; Settings → Input turns it on again.
-    pub random_asks: bool,
     /// The games lists' Sort by (None: each list's own order) and Reverse order, kept between
     /// launches.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -292,7 +289,6 @@ impl Default for ControllerConfig {
             volume: 70,
             music_folder: None,
             theme_videos: true,
-            random_asks: true,
             sort: None,
             sort_descending: false,
             categories: Categories::default(),

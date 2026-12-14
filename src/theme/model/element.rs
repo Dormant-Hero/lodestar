@@ -3,7 +3,7 @@
 
 use super::{
     Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Ref, Shadow, Sides,
-    StackAlign, TextStyle, Tile, is_false, is_zero,
+    StackAlign, TextStyle, Tile, is_false, is_zero, is_zero_u32,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 #[serde(remote = "Self", tag = "type", rename_all = "lowercase")]
 pub enum Element {
     /// A picture: the first of `path`'s entries that gives one (each a binding such as
-    /// `{art.cover}`, or a theme file), or the video its first entry names (`"video:<file>"`),
-    /// played when videos can play (ffmpeg installed, Settings → Visuals → Theme videos).
+    /// `{art.cover}`, or a theme file), or the first video its leading `"video:<file>"` entries
+    /// name that exists (the game's own, then a default), played when videos can play (ffmpeg
+    /// installed, Settings → Visuals → Theme videos) as `video_delay` / `video_fade` /
+    /// `video_plays` say.
     Image {
         #[serde(flatten)]
         common: Common,
@@ -43,6 +45,16 @@ pub enum Element {
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shadow: Option<Shadow>,
+        /// Seconds the picture shows before the video starts, each time the video's game is
+        /// selected (0 = at once).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        video_delay: f32,
+        /// Seconds the video takes to fade in over the picture (0 = at once).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        video_fade: f32,
+        /// Times the video plays before the picture shows again (0 = it loops).
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        video_plays: u32,
     },
     /// Text with bindings. Long text wraps inside `size`; `scroll` auto-scrolls overflow slowly.
     Text {

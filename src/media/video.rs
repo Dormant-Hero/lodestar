@@ -5,7 +5,8 @@
 //! A video plays only while something draws it: not drawn for half a second → the helper stops
 //! reading (ffmpeg waits, using no CPU); for 8 seconds → ffmpeg is closed. At most
 //! `MAX_PLAYING` decode at once. Until the first frame arrives, or without ffmpeg, the caller
-//! draws the element's still picture.
+//! draws the element's still picture. A video may also play a set number of times
+//! (`frame_plays`); once it has, it gives no frames (the still shows) until `rewind`.
 
 use super::ppm;
 use egui::{ColorImage, TextureHandle, TextureOptions};
@@ -40,9 +41,10 @@ pub fn decode_size(px: [f32; 2]) -> [u32; 2] {
     [q(w), q(h)]
 }
 
-/// ffmpeg's arguments: `path` looped, video only, `fps` frames a second, scaled to fit inside
-/// `size` (aspect kept), as PPM pictures on stdout, quiet.
-pub fn ffmpeg_args(path: &Path, size: [u32; 2], fps: u32) -> Vec<OsString> {
+/// ffmpeg's arguments: `path` played `plays` times (0 = looped), video only, `fps` frames a
+/// second, scaled to fit inside `size` (aspect kept), as PPM pictures on stdout, quiet.
+pub fn ffmpeg_args(path: &Path, size: [u32; 2], fps: u32, plays: u32) -> Vec<OsString> {
+    let repeats = if plays == 0 { "-1".to_string() } else { (plays - 1).to_string() };
     let mut v: Vec<OsString> = [
         "-nostdin",
         "-hide_banner",
@@ -54,7 +56,7 @@ pub fn ffmpeg_args(path: &Path, size: [u32; 2], fps: u32) -> Vec<OsString> {
         "-skip_loop_filter",
         "all",
         "-stream_loop",
-        "-1",
+        &repeats,
         "-i",
     ]
     .iter()
@@ -83,6 +85,8 @@ struct Shared {
     done: AtomicBool,
     /// It ended without ever giving a frame: don't try this file again.
     failed: AtomicBool,
+    /// It played to its end (a video set to play a number of times).
+    finished: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -119,10 +123,10 @@ impl Drop for Ffmpeg {
 }
 
 /// Runs on the video's helper thread (starting a process never holds up a frame).
-fn spawn_ffmpeg(ffmpeg: &Path, path: &Path, size: [u32; 2]) -> Option<Box<dyn Source>> {
+fn spawn_ffmpeg(ffmpeg: &Path, path: &Path, size: [u32; 2], plays: u32) -> Option<Box<dyn Source>> {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(ffmpeg_args(path, size, FPS)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(ffmpeg_args(path, size, FPS, plays)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     // SAFETY: setpriority is async-signal-safe and takes no pointers. Lowering the priority
     // before ffmpeg runs means its decoding threads (created later) inherit it too.
     unsafe {
@@ -136,18 +140,28 @@ fn spawn_ffmpeg(ffmpeg: &Path, path: &Path, size: [u32; 2]) -> Option<Box<dyn So
     Some(Box::new(Ffmpeg { child, out }))
 }
 
-/// A moving test picture as a PPM stream (never ends).
+/// A moving test picture as a PPM stream: endless, or `FAKE_PLAY` frames per play.
 pub struct FakeSource {
     w: usize,
     h: usize,
     n: usize,
     buf: Vec<u8>,
     at: usize,
+    /// Frames before it ends (None = never).
+    end: Option<usize>,
 }
+
+/// Frames in one play of the test picture (two seconds).
+pub const FAKE_PLAY: usize = 2 * FPS as usize;
 
 impl FakeSource {
     pub fn new(size: [u32; 2]) -> FakeSource {
-        FakeSource { w: size[0] as usize, h: size[1] as usize, n: 0, buf: vec![], at: 0 }
+        FakeSource { w: size[0] as usize, h: size[1] as usize, n: 0, buf: vec![], at: 0, end: None }
+    }
+
+    /// The test picture played `plays` times (0 = endless), like ffmpeg's `-stream_loop`.
+    pub fn plays(size: [u32; 2], plays: u32) -> FakeSource {
+        FakeSource { end: (plays > 0).then(|| plays as usize * FAKE_PLAY), ..FakeSource::new(size) }
     }
 
     /// Frame `n`: a diagonal colour wash with a white bar that moves across.
@@ -171,6 +185,9 @@ impl FakeSource {
 impl Read for FakeSource {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if self.at >= self.buf.len() {
+            if self.end.is_some_and(|e| self.n >= e) {
+                return Ok(0);
+            }
             self.buf = ppm::encode(&Self::frame(self.w, self.h, self.n));
             self.n += 1;
             self.at = 0;
@@ -218,6 +235,8 @@ fn pump(mut src: Box<dyn Source>, sh: &Shared, fps: u32, on_frame: &dyn Fn()) {
             Ok(None) | Err(_) => {
                 if frames == 0 {
                     sh.failed.store(true, Ordering::Relaxed);
+                } else {
+                    sh.finished.store(true, Ordering::Relaxed);
                 }
                 break;
             }
@@ -245,6 +264,8 @@ pub struct Videos {
     slots: HashMap<PathBuf, Slot>,
     /// Files that gave no picture (not tried again this session).
     failed: Vec<PathBuf>,
+    /// Files that played the times they were set to, showing the still until `rewind`.
+    ended: Vec<PathBuf>,
 }
 
 impl Drop for Videos {
@@ -265,20 +286,29 @@ impl Videos {
     /// The newest frame of `path` drawn at `px` physical pixels, starting it if needed. None
     /// while it starts, when it can't play, or when `MAX_PLAYING` others are on screen.
     pub fn frame(&mut self, ctx: &egui::Context, path: &Path, px: [f32; 2]) -> Option<TextureHandle> {
-        if !super::videos_available() || self.failed.iter().any(|f| f == path) {
+        self.frame_plays(ctx, path, px, 0)
+    }
+
+    /// `frame` for a video that plays `plays` times (0 = loops): once it has, None (the still
+    /// shows) until `rewind`.
+    pub fn frame_plays(&mut self, ctx: &egui::Context, path: &Path, px: [f32; 2], plays: u32) -> Option<TextureHandle> {
+        if !super::videos_available() || self.failed.iter().any(|f| f == path) || self.ended.iter().any(|f| f == path) {
             return None;
         }
-        // Clear out ended helpers (a failed one is remembered).
-        let failed = &mut self.failed;
+        // Clear out ended helpers (a failed one is remembered, and one that played out).
+        let (failed, ended) = (&mut self.failed, &mut self.ended);
         self.slots.retain(|p, s| {
             let done = s.shared.done.load(Ordering::Acquire);
             if done && s.shared.failed.load(Ordering::Relaxed) {
                 log::info!("video: {} gave no picture (shown as a still instead)", p.display());
                 failed.push(p.clone());
             }
+            if done && s.shared.finished.load(Ordering::Relaxed) {
+                ended.push(p.clone());
+            }
             !done
         });
-        if self.failed.iter().any(|f| f == path) {
+        if self.failed.iter().any(|f| f == path) || self.ended.iter().any(|f| f == path) {
             return None;
         }
         if !self.slots.contains_key(path) {
@@ -305,8 +335,8 @@ impl Videos {
             let file = path.to_path_buf();
             let spawned = std::thread::Builder::new().name("lodestar-video".into()).spawn(move || {
                 let src: Option<Box<dyn Source>> = match ffmpeg {
-                    None => Some(Box::new(FakeSource::new(size))),
-                    Some(f) => spawn_ffmpeg(f, &file, size),
+                    None => Some(Box::new(FakeSource::plays(size, plays))),
+                    Some(f) => spawn_ffmpeg(f, &file, size, plays),
                 };
                 match src {
                     Some(src) => pump(src, &sh, FPS, &|| c.request_repaint()),
@@ -339,6 +369,14 @@ impl Videos {
         }
         slot.tex.clone()
     }
+
+    /// Play `path` again from the start next time it is drawn (its game was selected again).
+    pub fn rewind(&mut self, path: &Path) {
+        self.ended.retain(|f| f != path);
+        if let Some(s) = self.slots.remove(path) {
+            s.shared.stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -357,15 +395,31 @@ mod tests {
 
     #[test]
     fn ffmpeg_argv() {
-        let a = ffmpeg_args(Path::new("/t/my theme/bg.mp4"), [640, 368], 24);
+        let a = ffmpeg_args(Path::new("/t/my theme/bg.mp4"), [640, 368], 24, 0);
         let s: Vec<String> = a.iter().map(|x| x.to_string_lossy().into_owned()).collect();
         let at = |k: &str| s.iter().position(|x| x == k).unwrap();
         assert_eq!(s[at("-i") + 1], "/t/my theme/bg.mp4", "the path is one argument, spaces kept");
         assert!(at("-stream_loop") < at("-i"), "looping is an input option");
+        assert_eq!(s[at("-stream_loop") + 1], "-1", "0 plays = loops");
+        let twice = ffmpeg_args(Path::new("/v.mp4"), [64, 64], 24, 2);
+        let twice: Vec<String> = twice.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert_eq!(twice[twice.iter().position(|x| x == "-stream_loop").unwrap() + 1], "1", "played twice = 1 repeat");
         assert_eq!(s[at("-loglevel") + 1], "quiet");
         assert!(s.contains(&"-an".to_string()), "no audio");
         assert!(s[at("-vf") + 1].starts_with("fps=24,scale=640:368:force_original_aspect_ratio=decrease"));
         assert_eq!(s[s.len() - 5..], ["-f", "image2pipe", "-c:v", "ppm", "-"]);
+    }
+
+    #[test]
+    fn a_video_set_to_play_twice_ends_after_two_plays() {
+        let sh = Arc::new(Shared::default());
+        sh.want();
+        let s2 = sh.clone();
+        // 1000 frames a second: two plays of the test picture are over in a moment.
+        let t = std::thread::spawn(move || pump(Box::new(FakeSource::plays([16, 16], 2)), &s2, 1000, &|| s2.want()));
+        t.join().unwrap();
+        assert!(sh.finished.load(Ordering::Relaxed) && !sh.failed.load(Ordering::Relaxed));
+        assert_eq!(sh.serial.load(Ordering::Relaxed), 2 * FAKE_PLAY as u64);
     }
 
     #[test]
@@ -395,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_missing_ffmpeg_gives_no_source() {
-        assert!(spawn_ffmpeg(Path::new("/nonexistent/ffmpeg"), Path::new("/t/bg.mp4"), [64, 32]).is_none());
+        assert!(spawn_ffmpeg(Path::new("/nonexistent/ffmpeg"), Path::new("/t/bg.mp4"), [64, 32], 0).is_none());
     }
 
     #[test]

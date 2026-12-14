@@ -358,6 +358,9 @@ fn every_kind() -> Vec<Element> {
             fallback_text: Some(text()),
             fallback_style: Some(text_style()),
             shadow: Some(shadow()),
+            video_delay: 1.5,
+            video_fade: 0.5,
+            video_plays: 2,
         },
         Element::Text {
             common: c(),
@@ -567,7 +570,7 @@ fn every_kind_has_one_row_per_key_of_its_own_and_no_more() {
             }
         }
     }
-    assert_eq!(own, 120, "the kinds' own keys");
+    assert_eq!(own, 123, "the kinds' own keys");
 }
 
 #[test]

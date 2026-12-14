@@ -282,7 +282,7 @@ static IMAGE: &[Row] = &[
         Group::Own,
         Widget::Chain,
         "A theme file or a value like {art.hero}; more than one are tried in order. A first entry \
-         \"video:<file>\" plays a video.",
+         \"video:<file>\" plays a video; more \"video:\" entries after it are tried when it's missing.",
     ),
     Row::new("fit", "Fit", Group::Own, Widget::Choice(FIT), "How the picture fills its box."),
     Row::new(
@@ -322,6 +322,33 @@ static IMAGE: &[Row] = &[
     .applies(Applies::While("fallback_text", Test::Set))
     .ghost(Ghost::Absent("the theme's text")),
     shadow("A shadow under the picture."),
+    Row::new(
+        "video_delay",
+        "Video waits",
+        Group::Own,
+        number(span(0.0, 15.0), 0.1),
+        "Seconds the picture shows first, each time the game is selected, before its video starts.",
+    )
+    .ghost(Ghost::Absent("starts at once"))
+    .adds("1.5"),
+    Row::new(
+        "video_fade",
+        "Video fades in",
+        Group::Own,
+        number(span(0.0, 8.0), 0.1),
+        "Seconds the video takes to fade in over the picture.",
+    )
+    .ghost(Ghost::Absent("at once"))
+    .adds("1"),
+    Row::new(
+        "video_plays",
+        "Video plays",
+        Group::Own,
+        number(span(0.0, 10.0), 1.0),
+        "How many times the video plays before the picture shows again; 0 loops it.",
+    )
+    .ghost(Ghost::Absent("loops"))
+    .adds("1"),
 ];
 
 static TEXT: &[Row] = &[

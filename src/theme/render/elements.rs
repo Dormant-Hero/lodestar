@@ -776,8 +776,7 @@ impl Renderer {
         // Too many / too long hints for the box (or the screen): smaller, then fewer, never
         // overflowing.
         let room = (r.intersect(f.screen).width() - pad(px0).x * 2.0).max(1.0);
-        let keep = drop_extras(hints, px0, room, width);
-        let (count, px) = fit_hints(keep, px0, room, width);
+        let (count, px) = fit_hints(hints.len(), px0, room, width);
         let fitted = (count, px) != (hints.len(), px0);
         let hints = &hints[..count];
         let r = if common.size[0] <= 0.0 && fitted {

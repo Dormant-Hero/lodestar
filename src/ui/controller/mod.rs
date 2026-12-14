@@ -25,7 +25,6 @@ mod menu;
 mod osk;
 mod power;
 mod prompt;
-mod random;
 pub(crate) mod settings;
 mod sounds;
 mod update;
@@ -392,10 +391,6 @@ impl ControllerUi {
                 return;
             }
             _ => {}
-        }
-        if nav == Nav::Random && !self.colls.is_empty() {
-            self.random_button(st, now);
-            return;
         }
         if self.colls.is_empty() {
             // Empty library: A rescans right here (the screen says how).
@@ -900,19 +895,11 @@ impl ControllerUi {
         }
     }
 
-    /// Rebuild the open menus whose lines show values (after something changed).
     fn refresh_quick(&mut self, st: &AppState) {
         self.refresh_settings(st);
-        for kind in [MenuKind::Quick, MenuKind::Library, MenuKind::Power, MenuKind::RandomAsk] {
-            let items = match kind {
-                MenuKind::Quick => self.quick_items(st),
-                MenuKind::Library => self.library_items(st),
-                MenuKind::Power => Self::power_items(st),
-                _ => self.random_ask_items(st),
-            };
-            if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == kind) {
-                m.replace_items(items);
-            }
+        let items = self.quick_items(st);
+        if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::Quick) {
+            m.replace_items(items);
         }
     }
 
@@ -920,10 +907,6 @@ impl ControllerUi {
 
     fn hints(&self, st: &AppState) -> Vec<Hint> {
         let mut h = self.screen_hints(st);
-        // No game to pick: the Random button does nothing, so the bar doesn't name it.
-        if self.colls.is_empty() {
-            h.retain(|x| x.button != Button::R3);
-        }
         // Browsing from the in-game menu: B on the first screen goes back to that menu.
         if self.sys.library && self.screen == self.first_screen(st) && !self.home.rail_focus {
             h.retain(|x| x.button != Button::B);
@@ -939,12 +922,9 @@ impl ControllerUi {
         let fav = self.selected_game(st).is_some_and(|g| g.favorite);
         match self.screen {
             Screen::Home => vec![],
-            Screen::Collections => vec![
-                Hint::new(Button::A, "Open"),
-                Hint::new(Button::Y, "Search"),
-                Hint::new(Button::Start, "Menu"),
-                random_hint(),
-            ],
+            Screen::Collections => {
+                vec![Hint::new(Button::A, "Open"), Hint::new(Button::Y, "Search"), Hint::new(Button::Start, "Menu")]
+            }
             Screen::Games => {
                 let mut v = vec![
                     Hint::new(Button::A, "Details"),
@@ -959,7 +939,6 @@ impl ControllerUi {
                 if !theme_tab_keys(theme).is_empty() && !theme_prompts_shoulders(theme) {
                     v.push(Hint::new(Button::LB, "Tabs"));
                 }
-                v.push(random_hint());
                 v
             }
             Screen::Details => {
@@ -1303,11 +1282,6 @@ impl ControllerUi {
             (None, None) => {}
         }
     }
-}
-
-/// The Random button's hint: last on a bar, and left out before the others get smaller.
-fn random_hint() -> Hint {
-    Hint::new(Button::R3, "Random").extra()
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ fn files(e: &Element) -> Vec<&str> {
             if !first.is_empty() && !first.contains('{') {
                 v.push(first);
             }
-            v.extend(path.video().filter(|p| !p.contains('{')));
+            v.extend(path.videos().filter(|p| !p.contains('{')));
         }
         Element::TextList { selector_image: Some(p), .. } => v.push(p),
         Element::Rating { filled_path, unfilled_path, .. } => {

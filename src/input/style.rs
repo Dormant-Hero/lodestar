@@ -27,8 +27,6 @@ pub enum Button {
     RB,
     LT,
     RT,
-    /// The right stick pressed in.
-    R3,
 }
 
 /// Which controller's labels prompts show. `Keyboard`: the keys instead (never detected from
@@ -63,8 +61,6 @@ pub enum Mark {
     Minus,
     /// The return key's arrow (↵): Enter where its name has no room.
     Return,
-    /// A stick pressed in (RS, R3): its letters inside a ring, like the stick's cap.
-    Stick(&'static str),
 }
 
 /// One button in one style.
@@ -151,9 +147,6 @@ impl ButtonStyle {
             (ButtonStyle::Keyboard, B::RB) => pill("E"),
             (ButtonStyle::Keyboard, B::LT) => pill("Z"),
             (ButtonStyle::Keyboard, B::RT) => pill("C"),
-            (ButtonStyle::Xbox | ButtonStyle::Nintendo, B::R3) => round(Mark::Stick("RS"), None, "RS"),
-            (ButtonStyle::PlayStation, B::R3) => round(Mark::Stick("R3"), None, "R3"),
-            (ButtonStyle::Keyboard, B::R3) => pill("R"),
         }
     }
 
@@ -353,10 +346,6 @@ mod tests {
         assert_eq!(ps.face(Y).mark, Mark::Triangle);
         assert_eq!(ButtonStyle::Nintendo.face(Start).mark, Mark::Plus);
         assert_eq!(ButtonStyle::Nintendo.face(A).mark, Mark::Text("B"));
-        // The right stick is round, as the stick is: its letters in a ring.
-        assert_eq!(ps.face(R3), Face { mark: Mark::Stick("R3"), color: None, round: true, name: "R3" });
-        assert_eq!(ButtonStyle::Xbox.face(R3).mark, Mark::Stick("RS"));
-        assert_eq!(ButtonStyle::Keyboard.face(R3).mark, Mark::Text("R"), "a key stays a key");
         // Coloured letters / shapes on Xbox and PlayStation face buttons; Nintendo is plain.
         for b in [A, B, X, Y] {
             assert!(ButtonStyle::Xbox.face(b).color.is_some());

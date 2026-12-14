@@ -1,6 +1,6 @@
 //! Tests for the store-client helper: arguments, log markers, process tables (temp `/proc`-like
 //! folders), the launch flows against a fake system, and closing a started client. Nothing here
-//! starts a real client or signals a process; one test starts a shell script standing in for Wine.
+//! starts or signals a real process.
 
 use super::record::{self, CloseSys, RecordedPid, StartedClient};
 use super::*;
@@ -760,51 +760,4 @@ fn close_client_that_closed_politely_or_is_gone() {
     assert_eq!(r.found, 0);
     assert_eq!(sys.polite_calls, 1, "no polite close for a client that isn't there");
     assert!(!stale.record.exists());
-}
-
-// ---------------------------------------------------------------------------------------------
-// The real cold start's environment
-
-/// Run by [`a_game_the_helper_starts_keeps_the_launchs_tag`] in a test binary of its own whose
-/// environment is the helper's during a launch: cold-starts the game itself (`--exe-is-game`).
-#[test]
-fn cold_start_environment_helper() {
-    let Some(dir) = std::env::var_os("LODESTAR_TEST_COLD_START") else { return };
-    let dir = PathBuf::from(dir);
-    let mut a = Args::new(Kind::Generic, &dir, &dir.join("game.exe"), &Runner::Wine { path: dir.join("wine") });
-    a.exe_is_game = true;
-    RealOps::new().cold_start(&a, &[], None).unwrap();
-}
-
-#[test]
-fn a_game_the_helper_starts_keeps_the_launchs_tag() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("env.txt");
-    // Stands in for Wine: writes the environment the game would get, whole at once.
-    let wine = dir.path().join("wine");
-    std::fs::write(&wine, format!("#!/bin/sh\nenv > \"$0.part\" && mv \"$0.part\" '{}'\n", out.display())).unwrap();
-    std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let run = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "client_launch::tests::cold_start_environment_helper", "--test-threads=1"])
-        .env("LODESTAR_TEST_COLD_START", dir.path())
-        .env("LODESTAR_HOME", dir.path())
-        .env(crate::launch::track::TAG_VAR, "123-590-1700000000")
-        .env(crate::awake::LAUNCH_VAR, "42")
-        .env("APPDIR", "/tmp/.mount_LodestXYZ")
-        .output()
-        .unwrap();
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
-    // The script runs on after the helper returned: wait for its file (a backstop, not a bound).
-    let t0 = std::time::Instant::now();
-    while !out.exists() && t0.elapsed() < Duration::from_secs(20) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let env = std::fs::read_to_string(&out).unwrap();
-    assert!(env.lines().any(|l| l == "LODESTAR_GAME_TAG=123-590-1700000000"), "tag lost:\n{env}");
-    assert!(env.lines().any(|l| l == "LODESTAR_LAUNCH_AWAKE_MS=42"), "awake clock lost:\n{env}");
-    let names: Vec<&str> = env.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k)).collect();
-    for gone in ["APPDIR", "LODESTAR_HOME", "LODESTAR_TEST_COLD_START"] {
-        assert!(!names.contains(&gone), "{gone} reached the game:\n{env}");
-    }
 }

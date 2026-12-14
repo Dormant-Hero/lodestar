@@ -80,14 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.13" date="2026-12-15" type="stable">
-      <description>
-        <p>Controller mode's menu is grouped so it no longer scrolls, with a Power group and a Lodestar tab in
-          Settings, and the right stick (or R) picks a random game. A game can have its own video, added one by one
-          or many at once, which controller themes can play. Games, clients and emulators Lodestar starts show in
-          the taskbar under their own name and icon instead of as a second Lodestar.</p>
-      </description>
-    </release>
     <release version="0.18.12" date="2026-12-12" type="stable">
       <description>
         <p>Controller mode lists each add-on's games under the add-on's own name and icon. An option (off by

@@ -681,23 +681,12 @@ fn is_self_program(program: &str) -> bool {
     std::env::current_exe().is_ok_and(|me| Path::new(program) == me)
 }
 
-/// Environment variables that belong to Lodestar and must not leak into games. The AppImage
-/// runtime's (`APPDIR` and the rest) describe Lodestar's AppImage, never the program: Plasma's task
-/// manager reads `APPDIR` from a window's process when the window's own id matches no app, and
-/// would show the program as Lodestar.
+/// Environment variables that belong to Lodestar and must not leak into games.
 pub(crate) fn strip_env_var(k: &str) -> bool {
     k.starts_with("LODESTAR_")
         || matches!(
             k,
-            "RUST_LOG"
-                | "RUST_BACKTRACE"
-                | "RUST_LIB_BACKTRACE"
-                | "XDG_ACTIVATION_TOKEN"
-                | "DESKTOP_STARTUP_ID"
-                | "APPDIR"
-                | "APPIMAGE"
-                | "ARGV0"
-                | "OWD"
+            "RUST_LOG" | "RUST_BACKTRACE" | "RUST_LIB_BACKTRACE" | "XDG_ACTIVATION_TOKEN" | "DESKTOP_STARTUP_ID"
         )
 }
 

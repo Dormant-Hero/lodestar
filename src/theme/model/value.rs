@@ -348,9 +348,15 @@ impl Chain {
         self.0.first()?.strip_prefix("video:")
     }
 
+    /// Every video the leading entries name, tried in order: `["video:{art.video}",
+    /// "video:videos/default.mp4", "{art.hero}"]` plays the game's own, else the theme's.
+    pub fn videos(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map_while(|e| e.strip_prefix("video:"))
+    }
+
     /// The entries tried for a picture, in order.
     pub fn pictures(&self) -> &[String] {
-        &self.0[usize::from(self.video().is_some())..]
+        &self.0[self.videos().count()..]
     }
 
     /// The first picture entry ("" when there is none) and the ones tried after it.
@@ -366,8 +372,15 @@ impl Chain {
         self.0.iter().any(|e| e.contains('{'))
     }
 
+    /// Put `video` in place of the first video (the ones after it stay: a default for games
+    /// without one); None takes every video off.
     pub fn set_video(&mut self, video: Option<String>) {
-        let mut entries: Vec<String> = video.map(|v| format!("video:{v}")).into_iter().collect();
+        let mut entries: Vec<String> = match video {
+            Some(v) => std::iter::once(format!("video:{v}"))
+                .chain(self.videos().skip(1).map(|v| format!("video:{v}")))
+                .collect(),
+            None => vec![],
+        };
         entries.extend(self.pictures().iter().cloned());
         self.0 = entries;
     }
@@ -384,10 +397,10 @@ impl Chain {
         self.set_pictures(std::iter::once(first.to_string()).chain(rest).collect());
     }
 
-    /// Put `pictures` in place of the entries tried for a picture, keeping the video.
+    /// Put `pictures` in place of the entries tried for a picture, keeping the videos.
     pub fn set_pictures(&mut self, pictures: Vec<String>) {
-        let video = self.video().map(|v| format!("video:{v}"));
-        self.0 = Chain::from_entries(video.into_iter().chain(pictures).collect()).0;
+        let videos: Vec<String> = self.videos().map(|v| format!("video:{v}")).collect();
+        self.0 = Chain::from_entries(videos.into_iter().chain(pictures).collect()).0;
     }
 }
 
@@ -524,6 +537,15 @@ mod tests {
         c.set_video(Some("w.mp4".into()));
         c.set_rest(vec![]);
         assert_eq!(c.0, ["video:w.mp4", "x.png"]);
+        // The game's own video, then the theme's for games without one.
+        let mut two = read("[\"video:{art.video}\", \"video:videos/default.mp4\", \"{art.hero}\"]").unwrap();
+        assert_eq!(two.videos().collect::<Vec<_>>(), ["{art.video}", "videos/default.mp4"]);
+        assert_eq!(two.pictures(), ["{art.hero}".to_string()]);
+        two.set_first("{art.cover}".into());
+        two.set_video(Some("{art.video}".into()));
+        assert_eq!(two.0, ["video:{art.video}", "video:videos/default.mp4", "{art.cover}"]);
+        two.set_video(None);
+        assert_eq!(two.0, ["{art.cover}"]);
     }
 
     #[test]

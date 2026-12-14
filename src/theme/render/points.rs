@@ -55,6 +55,9 @@ fn convert(el: &mut Element, k: f32) {
             fallback_text: _,
             fallback_style,
             shadow,
+            video_delay: _,
+            video_fade: _,
+            video_plays: _,
         } => {
             common_lengths(common, k);
             if let Some(size) = tile.as_mut().and_then(|t| t.size.as_mut()) {

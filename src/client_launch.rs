@@ -424,14 +424,6 @@ impl Ops for RealOps {
                 .env_remove(crate::launch::track::TAG_VAR)
                 .env_remove(crate::awake::LAUNCH_VAR)
                 .process_group(0);
-        } else {
-            // The game itself is the launch's: it keeps the launch's tag and clock, which the
-            // scope spawn would leave out with the rest of Lodestar's variables.
-            for k in [crate::launch::track::TAG_VAR, crate::awake::LAUNCH_VAR] {
-                if let Some(v) = std::env::var_os(k) {
-                    cmd.env(k, v);
-                }
-            }
         }
         if let Some(d) = cwd {
             cmd.current_dir(d);

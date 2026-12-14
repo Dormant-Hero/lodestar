@@ -16,10 +16,6 @@
 //! Where there is no systemd user manager (another init system, inside Flatpak or a container),
 //! or `LODESTAR_NO_SCOPES` is set, programs start just as before, with one log line; a request
 //! that fails starts that one program as before, with a warning.
-//!
-//! Either way the program starts without Lodestar's own environment variables
-//! ([`super::strip_env_var`]), as it would from the desktop's launcher: above all without the
-//! AppImage's `APPDIR`, by which the desktop's taskbar would show it as Lodestar.
 
 use crate::model::GameId;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -129,24 +125,11 @@ trait Placer: Send + Sync {
     fn place(&self, scope: &Scope, unit: &str, pid: u32) -> Result<(), String>;
 }
 
-/// Start `cmd` (spawned once: it is taken) in its own `scope`, without Lodestar's own variables;
-/// like `cmd.spawn()` otherwise.
+/// Start `cmd` (spawned once: it is taken) in its own `scope`; like `cmd.spawn()` otherwise.
 pub(crate) fn spawn(mut cmd: Command, scope: &Scope) -> std::io::Result<Child> {
-    leave_ours_out(&mut cmd, std::env::vars_os().map(|(k, _)| k));
     match systemd() {
         Some(p) => spawn_placed(cmd, scope, p.clone(), HOLD),
         None => cmd.spawn(),
-    }
-}
-
-/// Remove from `cmd` each of `vars` (Lodestar's environment) that is Lodestar's own, unless the
-/// caller set it for the program (a game's tag, a helper's `LODESTAR_HOME`).
-fn leave_ours_out(cmd: &mut Command, vars: impl Iterator<Item = std::ffi::OsString>) {
-    let set: Vec<std::ffi::OsString> = cmd.get_envs().map(|(k, _)| k.to_owned()).collect();
-    for k in vars {
-        if k.to_str().is_some_and(super::strip_env_var) && !set.contains(&k) {
-            cmd.env_remove(&k);
-        }
     }
 }
 

@@ -652,6 +652,10 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn is_one(v: &f32) -> bool {
     *v == 1.0
 }
@@ -907,7 +911,7 @@ impl ThemeFile {
         let mut yes = false;
         self.each_element(&mut |_, e| {
             if let Element::Image { path, .. } = e
-                && path.video().is_some_and(|v| v.contains("{art.video}"))
+                && path.videos().any(|v| v.contains("{art.video}"))
             {
                 yes = true;
             }
@@ -947,10 +951,27 @@ mod tests {
         assert!(with(r#"["video:{art.video}", "{art.hero}"]"#).plays_game_videos());
         assert!(!with(r#"["video:intro.mp4", "{art.hero}"]"#).plays_game_videos());
         assert!(!with(r#"["{art.hero}"]"#).plays_game_videos());
+        assert!(with(r#"["video:videos/default.mp4", "video:{art.video}"]"#).plays_game_videos());
         // None of Lodestar's own themes does: nothing changes for anyone who adds no video.
         for (key, t) in crate::theme::builtin::all() {
             assert!(!t.plays_game_videos(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_video_waits_fades_and_plays_as_the_theme_says_and_writes_nothing_unset() {
+        let text = "[[details.elements]]\ntype = \"image\"\npath = [\"video:{art.video}\", \"{art.hero}\"]\n";
+        let t = ThemeFile::parse(&format!("{text}video_delay = 1.5\nvideo_fade = 1\nvideo_plays = 2\n")).unwrap();
+        let Element::Image { video_delay, video_fade, video_plays, .. } = &t.details.as_ref().unwrap().elements[0]
+        else {
+            panic!()
+        };
+        assert_eq!((*video_delay, *video_fade, *video_plays), (1.5, 1.0, 2), "a whole number of seconds reads too");
+        let written = t.to_theme_toml(None).unwrap();
+        assert!(written.contains("video_delay = 1.5") && written.contains("video_plays = 2"), "{written}");
+        // A theme that sets none of them writes none of them.
+        let plain = ThemeFile::parse(text).unwrap().to_theme_toml(None).unwrap();
+        assert!(!plain.contains("video_"), "{plain}");
     }
 
     #[test]

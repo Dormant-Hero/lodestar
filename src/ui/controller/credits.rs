@@ -1,5 +1,5 @@
-//! Settings → Lodestar → About Lodestar: the Credits page for the controller (thanks,
-//! services, fonts, built-in data, the libraries by licence). The same content as desktop About → Credits, read
+//! Quick menu → About Lodestar: the Credits page for the controller (thanks, services, fonts,
+//! built-in data, the libraries by licence). The same content as desktop About → Credits, read
 //! from the embedded THIRD_PARTY_NOTICES.md; the full licence texts are pointed at, not shown
 //! (thousands of lines are no reading for a gamepad).
 //!

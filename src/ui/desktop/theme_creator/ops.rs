@@ -358,6 +358,9 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             fallback_text: None,
             fallback_style: None,
             shadow: None,
+            video_delay: 0.0,
+            video_fade: 0.0,
+            video_plays: 0,
         },
         Kind::Picture | Kind::Video => Element::Image {
             common: common([0.4, 0.35], [0.2, 0.0]),
@@ -369,6 +372,9 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             fallback_text: None,
             fallback_style: None,
             shadow: None,
+            video_delay: 0.0,
+            video_fade: 0.0,
+            video_plays: 0,
         },
         Kind::GameArt => Element::Image {
             common: Common {
@@ -384,6 +390,9 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             fallback_text: None,
             fallback_style: None,
             shadow: None,
+            video_delay: 0.0,
+            video_fade: 0.0,
+            video_plays: 0,
         },
         Kind::Logo => Element::Image {
             common: Common { origin: [0.0, 1.0], ..common([0.05, 0.4], [0.3, 0.16]) },
@@ -395,6 +404,9 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             fallback_text: Some(title_text.into()),
             fallback_style: Some(style(Some("title"), 0.06, pal.text)),
             shadow: None,
+            video_delay: 0.0,
+            video_fade: 0.0,
+            video_plays: 0,
         },
         Kind::Text | Kind::Title | Kind::Description => {
             let (text, st, pos, size, overflow) = match kind {

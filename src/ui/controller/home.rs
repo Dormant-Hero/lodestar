@@ -573,7 +573,6 @@ impl ControllerUi {
                     Hint::new(Button::Y, "Search"),
                     Hint::new(Button::Select, "Options"),
                     Hint::new(Button::Start, "Menu"),
-                    super::random_hint(),
                 ])
             }
             Screen::Collections if self.home.group.is_some() => Some(vec![

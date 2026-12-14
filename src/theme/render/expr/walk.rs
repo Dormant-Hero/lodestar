@@ -26,7 +26,7 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
     match e {
         Element::Image { path, fallback_text, .. } => {
             let pictures = path.pictures().iter().map(String::as_str);
-            for s in path.video().into_iter().chain(pictures).chain(fallback_text.as_deref()) {
+            for s in path.videos().chain(pictures).chain(fallback_text.as_deref()) {
                 f(s, t);
             }
         }

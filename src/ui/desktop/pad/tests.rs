@@ -1,7 +1,7 @@
 use super::*;
 use egui::RawInput;
 
-const ALL: [Nav; 16] = [
+const ALL: [Nav; 15] = [
     Nav::Up,
     Nav::Down,
     Nav::Left,
@@ -17,7 +17,6 @@ const ALL: [Nav; 16] = [
     Nav::JumpUp,
     Nav::JumpDown,
     Nav::Guide,
-    Nav::Random,
 ];
 const MODES: [Mode; 3] = [Mode::Library, Mode::Dialog, Mode::Menu];
 const FOCUSED: [Focused; 4] = [Focused::Nothing, Focused::Value, Focused::Text, Focused::Other];

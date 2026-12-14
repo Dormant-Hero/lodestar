@@ -118,11 +118,10 @@ Controller. The quick menu (Start) in controller mode switches back.
 | Y | search |
 | LB / RB | page |
 | LT / RT | previous / next letter |
-| Start | menu (theme, library, updates, settings, desktop mode, power, quit) |
+| Start | quick menu (desktop mode, rescan, theme, swap A/B, fullscreen, quit) |
 | Select | game options (launch options, hide, sort…) |
-| Right stick pressed in | random game (asks first; Settings → Input) |
 
-Keyboard works too: arrows, Enter, Esc, Tab, F1, F, `/`, R, PgUp/PgDn, Home/End.
+Keyboard works too: arrows, Enter, Esc, Tab, F1, F, `/`, PgUp/PgDn, Home/End.
 
 ### Launch options
 

@@ -49,8 +49,7 @@ USAGE: lodestar [OPTIONS]
   --screenshot FILE.png     render, save a screenshot, exit (for testing)
       --frames N            settle frames before the screenshot (default 30)
       --inject a,b,..       controller inputs to send first (up,down,left,right,accept,back,menu,
-                            select,favorite,search,pageup,pagedown,jumpup,jumpdown,guide,
-                            random;
+                            select,favorite,search,pageup,pagedown,jumpup,jumpdown,guide;
                             right*20 = twenty times)
   -h, --help                this help
 
@@ -608,7 +607,6 @@ pub(crate) fn parse_navs(s: &str) -> Vec<Nav> {
             "jumpup" | "lt" => Some(Nav::JumpUp),
             "jumpdown" | "rt" => Some(Nav::JumpDown),
             "guide" => Some(Nav::Guide),
-            "random" | "r3" => Some(Nav::Random),
             _ => None,
         })
         .collect()
@@ -636,7 +634,6 @@ mod tests {
     #[test]
     fn navs() {
         assert_eq!(parse_navs("right, accept,bogus,LB,guide"), vec![Nav::Right, Nav::Accept, Nav::PageUp, Nav::Guide]);
-        assert_eq!(parse_navs("r3,random"), vec![Nav::Random, Nav::Random]);
         assert!(parse_navs("").is_empty());
     }
 

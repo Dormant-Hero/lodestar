@@ -97,7 +97,7 @@ fn each_kind_has_this_many_settings_on_a_screen() {
     assert_eq!(
         counts,
         [
-            ("image", 28),
+            ("image", 31),
             ("text", 21),
             ("rect", 20),
             ("carousel", 47),
