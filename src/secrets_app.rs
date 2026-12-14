@@ -372,7 +372,11 @@ impl AppState {
         let said: Vec<String> = names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
         let (they, them) = if names.len() == 1 { ("It", "it") } else { ("They", "them") };
         let mut text = vec![
-            format!("{} didn't give back {}, which Lodestar saved there", self.keyring_named(), and_list(&said)),
+            format!(
+                "{} didn't give back {}, which Lodestar saved there",
+                self.keyring_named(),
+                crate::emulation::bios::join_and(&said)
+            ),
             format!("This is a problem with the keyring, not with Lodestar. {they} may still be in the keyring"),
         ];
         match why {
@@ -525,15 +529,6 @@ impl AppState {
         let lost: Vec<String> =
             still.names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
         still.tells_of_a_file().then(|| secrets::lost_words(&still, &lost))
-    }
-}
-
-/// "a, b and c".
-fn and_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [init @ .., last] => format!("{} and {last}", init.join(", ")),
     }
 }
 
