@@ -636,6 +636,9 @@ fn picture(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, now: &str, file_only: 
     }
 }
 
+/// A picture's video entry that plays the game's own video.
+const GAME_VIDEO: &str = "{art.video}";
+
 /// Pictures tried in order: the first as a picture, the ones after it one per line.
 fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
     let mut c: Chain = v.cloned().and_then(|v| v.try_into().ok()).unwrap_or_default();
@@ -645,11 +648,23 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
     ui.label(RichText::new("If it's missing, try (one per line)").size(11.5).color(p.pal.dim));
     let more = egui::TextEdit::multiline(&mut rest).desired_rows(1).desired_width(f32::INFINITY).id(id.with("rest"));
     let typed = ui.add(more).changed();
-    if key == "path" && ui.small_button("Video…").on_hover_text("Pick a video file (copied into the theme)").clicked()
-    {
-        p.files.push((Asset::Video, Slot::Video, "Choose a video"));
+    let mut game_video = false;
+    if key == "path" {
+        ui.horizontal(|ui| {
+            if ui.small_button("Video…").on_hover_text("Pick a video file (copied into the theme)").clicked() {
+                p.files.push((Asset::Video, Slot::Video, "Choose a video"));
+            }
+            let has = c.video() == Some(GAME_VIDEO);
+            let tip = "Play the game's own clip or trailer (players add them in Lodestar); games without one \
+                       show the pictures";
+            if ui.add_enabled(!has, egui::Button::new("The game's video").small()).on_hover_text(tip).clicked() {
+                game_video = true;
+            }
+        });
     }
-    if picked.is_none() && !typed {
+    if game_video {
+        c.set_video(Some(GAME_VIDEO.to_string()));
+    } else if picked.is_none() && !typed {
         return;
     }
     if let Some(first) = picked {
