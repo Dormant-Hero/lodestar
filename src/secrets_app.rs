@@ -29,7 +29,7 @@ pub struct SecretsState {
     /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
     watching: bool,
     /// Keys the keyring should hold that it didn't give back, as last reported.
-    missing: Option<secrets::Missing>,
+    pub(crate) missing: Option<secrets::Missing>,
     /// The banner about them was shown (once a session).
     missing_said: bool,
     /// How long to wait for a keyring that isn't there at start (None: [`KEYRING_WAIT`]).
@@ -37,7 +37,7 @@ pub struct SecretsState {
     /// The problems last reported (each is said once).
     problems: Vec<String>,
     /// What the store holds, as last reported.
-    held: BTreeMap<String, String>,
+    pub(crate) held: BTreeMap<String, String>,
     /// The scan on start waits for the first report.
     scan_when_ready: bool,
     /// Settings files that are links Lodestar can't keep private, in plain words.
@@ -330,10 +330,14 @@ impl AppState {
     /// Only their names are forgotten; any copy in the keyring stays, and is read again if the
     /// keyring gives it back.
     pub(crate) fn dismiss_keyring_missing(&mut self) {
-        let Some(missing) = self.secrets.missing.take() else { return };
-        self.config.keys_in_keyring.retain(|n| !missing.names.contains(n));
+        // The ones the notice names: a key typed again since stays recorded (a copy of it may
+        // still be in the keyring).
+        let Some((names, _)) = self.keys_not_given_back() else { return };
+        let names: BTreeSet<String> = names.into_iter().collect();
+        self.config.keys_in_keyring.retain(|n| !names.contains(n));
+        self.secrets.missing = None;
         if let Some(k) = &self.secrets.keeper {
-            k.forget_missing(missing.names);
+            k.forget_missing(names);
         }
         self.save_config();
     }

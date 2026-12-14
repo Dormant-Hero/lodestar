@@ -1454,9 +1454,8 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
     // Typed again: no longer asked for. Saving reports again; the banner isn't shown again.
     st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
     st.save_config();
-    assert!(
-        st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some_and(|t| !t.contains("Steam")))
-    );
+    let answered = |st: &crate::app::AppState| st.secrets.held.contains_key("steam-web-api-key");
+    assert!(st.poll_until(Duration::from_secs(20), answered));
     let text = st.keyring_missing_text().unwrap();
     assert!(
         text.contains("didn't give back your IGDB client ID (Settings, Metadata), which")
@@ -1464,13 +1463,25 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
         "{text}"
     );
     assert_eq!(toasts_with(&st, "didn't give back"), 1);
-    // Dismissed: the name leaves the record (and config.toml); nothing else changes.
+    // Dismissed: the name it shows leaves the record (and config.toml); the key typed again
+    // stays recorded, a copy of it may still be in the keyring. Nothing else changes.
     st.dismiss_keyring_missing();
-    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_in_keyring.is_empty()));
+    assert_eq!(st.config.keys_in_keyring, names(&["steam-web-api-key"]));
+    // The keeper's answer (in order, before the one to this save) says nothing more is missing.
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-newer".into());
+    st.save_config();
+    let answered = |st: &crate::app::AppState| {
+        st.secrets.held.get("steam-web-api-key").map(String::as_str) == Some("TESTKEY-newer")
+    };
+    assert!(st.poll_until(Duration::from_secs(20), answered));
+    assert_eq!(st.secrets.missing, None);
     assert_eq!(st.keyring_missing_text(), None);
+    assert_eq!(toasts_with(&st, "didn't give back"), 1);
     let saved = std::fs::read_to_string(st.paths.config_file()).unwrap();
-    assert!(!saved.contains("keys_in_keyring") && saved.contains("wallet_program = \"kde\""), "{saved}");
-    assert!(st.keys_place_text().0.starts_with("Your desktop has no keyring"));
+    assert!(
+        saved.contains("keys_in_keyring = [\"steam-web-api-key\"]") && saved.contains("wallet_program = \"kde\""),
+        "{saved}"
+    );
 }
 
 /// The other two things Lodestar may see, each in its own words.
