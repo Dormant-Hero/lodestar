@@ -166,6 +166,16 @@ pub fn button_glyph(
                 painter.line_segment([base + d * h * 0.25, base + d * h * 0.43], stroke(0.085));
             }
         }
+        Mark::Stick(t) => {
+            disc();
+            painter.circle_stroke(c, h * 0.39, stroke(0.065));
+            let galley = painter.layout_no_wrap(t.to_string(), FontId::new(h * 0.44, family), ink);
+            // Centred on the letters' own shape, not the line around them (which has room for
+            // descenders below), so they sit in the middle of the ring.
+            let shape = galley.mesh_bounds;
+            let at = if shape.is_positive() { shape.center().to_vec2() } else { galley.size() / 2.0 };
+            painter.galley(c - at, galley, ink);
+        }
         Mark::Return => {
             // ↵: down from the top right, left along the bottom, an arrowhead at the left end.
             disc();
