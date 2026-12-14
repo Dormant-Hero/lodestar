@@ -920,6 +920,10 @@ impl ControllerUi {
 
     fn hints(&self, st: &AppState) -> Vec<Hint> {
         let mut h = self.screen_hints(st);
+        // No game to pick: the Random button does nothing, so the bar doesn't name it.
+        if self.colls.is_empty() {
+            h.retain(|x| x.button != Button::R3);
+        }
         // Browsing from the in-game menu: B on the first screen goes back to that menu.
         if self.sys.library && self.screen == self.first_screen(st) && !self.home.rail_focus {
             h.retain(|x| x.button != Button::B);
@@ -1301,9 +1305,9 @@ impl ControllerUi {
     }
 }
 
-/// The Random button's hint: last on a bar, so a narrow one leaves it out first.
+/// The Random button's hint: last on a bar, and left out before the others get smaller.
 fn random_hint() -> Hint {
-    Hint::new(Button::R3, "Random")
+    Hint::new(Button::R3, "Random").extra()
 }
 
 #[cfg(test)]

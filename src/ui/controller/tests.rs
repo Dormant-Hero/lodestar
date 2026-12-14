@@ -1542,3 +1542,26 @@ fn library_and_power_open_from_the_menu_and_back() {
     ui.menu_nav(&mut st, Nav::Back, 0.0);
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Quick));
 }
+
+/// The Random button's hint ends the home, category and game-list bars (extra: a narrow bar
+/// leaves it out first), and only when there is a game to pick.
+#[test]
+fn the_random_hint_ends_the_library_bars() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    ui.screen = Screen::Collections;
+    assert!(!ui.hints(&st).iter().any(|h| h.button == Button::R3), "no games: no hint");
+    st.library.replace(vec![g(1, "Alpha"), g(2, "Bravo")]);
+    ui.refresh_collections(&st.library);
+    let last = |v: Vec<Hint>| v.last().map(|h| (h.button, h.label.clone(), h.extra));
+    let random = Some((Button::R3, "Random".to_string(), true));
+    assert_eq!(last(ui.hints(&st)), random, "categories");
+    ui.enter_collection(&st.library, 0, 0.0);
+    assert_eq!(last(ui.hints(&st)), random, "game list");
+    ui.screen = Screen::Home;
+    ui.home.rows = vec![(0, vec![0, 1])];
+    assert_eq!(last(ui.hints(&st)), random, "home");
+}
+

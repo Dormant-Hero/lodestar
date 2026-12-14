@@ -19,11 +19,13 @@ pub struct Hint {
     /// The only way out of where the user is (B back to the in-game menu): shown even by a
     /// theme help bar that lists only some buttons and not this one.
     pub always: bool,
+    /// Nice to have (the Random button): left out before the other hints get smaller.
+    pub extra: bool,
 }
 
 impl Hint {
     pub fn new(button: Button, label: impl Into<String>) -> Hint {
-        Hint { button, and: None, label: label.into(), always: false }
+        Hint { button, and: None, label: label.into(), always: false, extra: false }
     }
 
     /// Two buttons for one label (LB / RB, the one going back and the one going on).
@@ -34,6 +36,12 @@ impl Hint {
     /// This hint must show whatever buttons a theme's help bars list (`always`).
     pub fn always(mut self) -> Hint {
         self.always = true;
+        self
+    }
+
+    /// The bar leaves this hint out rather than shrink the others (`extra`).
+    pub fn extra(mut self) -> Hint {
+        self.extra = true;
         self
     }
 }
@@ -210,6 +218,16 @@ pub fn button_named(name: &str) -> Option<Button> {
     })
 }
 
+/// How many of `hints` stay before `fit_hints` sizes them: the extras at the end go, last
+/// first, while the bar doesn't fit at `px`, so they never make the others smaller.
+pub fn drop_extras(hints: &[Hint], px: f32, room: f32, width: impl Fn(usize, f32) -> f32) -> usize {
+    let mut n = hints.len();
+    while n > 0 && hints[n - 1].extra && width(n, px) > room {
+        n -= 1;
+    }
+    n
+}
+
 /// How many hints (the first ones: they are listed most important first) a bar shows and at
 /// what label size, given `width(count, px)` and the `room` it has: all at `px` when they fit;
 /// else all, smaller, down to 80 % of `px`; else fewer at the largest size that fits (down to
@@ -380,6 +398,21 @@ mod tests {
         assert_eq!(k, 1);
         assert!(px <= 5.0 + 1e-4);
         assert_eq!(fit_hints(0, 10.0, 1.0, w), (0, 10.0));
+    }
+
+    /// An extra hint at the end goes before the others get smaller; with room it stays.
+    #[test]
+    fn extra_hints_go_before_the_others_shrink() {
+        let w = |k: usize, px: f32| k as f32 * px * 10.0;
+        let hints =
+            [Hint::new(Button::A, "Open"), Hint::new(Button::Y, "Search"), Hint::new(Button::R3, "Random").extra()];
+        assert_eq!(drop_extras(&hints, 10.0, 300.0, w), 3);
+        assert_eq!(drop_extras(&hints, 10.0, 299.0, w), 2);
+        let (k, px) = fit_hints(drop_extras(&hints, 10.0, 250.0, w), 10.0, 250.0, w);
+        assert_eq!((k, px), (2, 10.0), "the two others keep their size");
+        // Only extras at the end go: a bar of plain hints still shrinks as before.
+        let plain = [Hint::new(Button::A, "Open"), Hint::new(Button::Y, "Search")];
+        assert_eq!(drop_extras(&plain, 10.0, 150.0, w), 2);
         assert_eq!(button_named(" Start "), Some(Button::Start));
         assert_eq!(button_named("up/down"), None);
     }
