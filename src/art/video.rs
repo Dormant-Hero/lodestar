@@ -58,8 +58,12 @@ pub fn sniff(head: &[u8], own_ext: Option<&str>) -> Option<&'static str> {
     None
 }
 
-/// Bring `src` into the game's art folder (hard link, else copy); returns the new path.
+/// Bring `src` into the game's art folder (hard link, else copy); returns the new path. A
+/// symlink is followed first: the link or copy is of the video itself, so deleting or moving
+/// the user's file later changes nothing.
 pub fn import(art_dir: &Path, game: GameId, src: &Path) -> Result<PathBuf> {
+    let given = src;
+    let src = &std::fs::canonicalize(src).with_context(|| format!("can't open {}", src.display()))?;
     let meta = std::fs::metadata(src).with_context(|| format!("can't open {}", src.display()))?;
     if !meta.is_file() {
         bail!("{} is not a file", src.display());
@@ -73,29 +77,53 @@ pub fn import(art_dir: &Path, game: GameId, src: &Path) -> Result<PathBuf> {
         bail!("{} is not a video Lodestar can play (MP4, MKV, WebM, MOV, AVI or OGV)", src.display());
     };
     let dir = user_art_dir(art_dir, game);
-    if is_user_video(art_dir, game, src) {
-        return Ok(src.to_path_buf());
-    }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let mut dest = dir.join(format!("{STEM}-{stamp}.{ext}"));
-    let mut n = 0;
-    while dest.exists() {
-        n += 1;
-        dest = dir.join(format!("{STEM}-{stamp}-{n}.{ext}"));
+    if is_user_video(art_dir, game, given) {
+        return Ok(given.to_path_buf());
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("can't create {}", dir.display()))?;
-    let tmp = dir.join(format!(".{STEM}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
+    // A name of its own for every import, made new (never a file that is already there), so
+    // two imports for one game at once never write into each other's file or the user's.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{TMP}{}-{n}.tmp", std::process::id()));
     if std::fs::hard_link(src, &tmp).is_err() {
         // Another drive, or a link the system refuses: a copy (on a copy-on-write drive the
         // system may share the blocks all the same).
-        if let Err(e) = std::fs::copy(src, &tmp) {
+        if let Err(e) = copy_new(src, &tmp) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e).with_context(|| format!("can't copy {} into {}", src.display(), dir.display()));
         }
     }
-    std::fs::rename(&tmp, &dest).with_context(|| format!("can't write {}", dest.display()))?;
-    Ok(dest)
+    let placed = place(&tmp, &dir, ext);
+    let _ = std::fs::remove_file(&tmp);
+    placed
+}
+
+/// Temporary files of an import in progress (a quit midway leaves one; art tidy removes it).
+pub const TMP: &str = ".video-import-";
+
+/// Copy `src` to `dest`, which must not exist yet.
+fn copy_new(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(src)?;
+    let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.sync_all()
+}
+
+/// Give the finished file `tmp` its lasting name, `video-<ms>.<ext>`, taking a name no other
+/// file has (a link refuses a name that exists).
+fn place(tmp: &Path, dir: &Path, ext: &str) -> Result<PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    for n in 0..1000 {
+        let name = if n == 0 { format!("{STEM}-{stamp}.{ext}") } else { format!("{STEM}-{stamp}-{n}.{ext}") };
+        let dest = dir.join(name);
+        match std::fs::hard_link(tmp, &dest) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("can't write {}", dest.display())),
+        }
+    }
+    bail!("can't name the video in {}", dir.display())
 }
 
 /// A video file `import` made for `game` (so Lodestar may delete it).
@@ -166,6 +194,33 @@ mod tests {
         assert_eq!(import(&art, 7, &got).unwrap(), got);
         let names: Vec<_> = std::fs::read_dir(art.join("user/7")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(names, vec![got.file_name().unwrap().to_os_string()]);
+    }
+
+    #[test]
+    fn a_linked_file_brings_in_the_video_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let art = tmp.path().join("art");
+        let media = tmp.path().join("media");
+        std::fs::create_dir_all(media.join("videos")).unwrap();
+        let real = media.join("real.mp4");
+        std::fs::write(&real, MP4).unwrap();
+        // ES-DE folders may be made of links, relative ones too.
+        let link = media.join("videos/Halo.mp4");
+        std::os::unix::fs::symlink("../real.mp4", &link).unwrap();
+        let got = import(&art, 2, &link).unwrap();
+        assert!(!got.symlink_metadata().unwrap().file_type().is_symlink());
+        std::fs::remove_file(&real).unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), MP4, "the user's file can go");
+        // The same file brought in twice gets two names, and nothing temporary stays.
+        std::fs::write(&real, MP4).unwrap();
+        let again = import(&art, 2, &real).unwrap();
+        assert_ne!(got, again);
+        let left: Vec<_> = std::fs::read_dir(art.join("user/2"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
