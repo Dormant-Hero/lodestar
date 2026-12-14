@@ -59,6 +59,8 @@ struct Shared {
     shown: Option<crossbeam_channel::Sender<()>>,
     /// Searching finds nothing while locked (as a closed KDE Wallet may).
     hide_when_locked: bool,
+    /// Opening a session never answers.
+    hang_sessions: bool,
     /// It has its name but can't open a session yet (still starting) …
     not_ready: bool,
     /// … and how often it said so.
@@ -96,7 +98,15 @@ struct Service(State);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Service")]
 impl Service {
-    fn open_session(&self, algorithm: String, _input: OwnedValue) -> zbus::fdo::Result<(OwnedValue, OwnedObjectPath)> {
+    async fn open_session(
+        &self,
+        algorithm: String,
+        _input: OwnedValue,
+    ) -> zbus::fdo::Result<(OwnedValue, OwnedObjectPath)> {
+        let hang = self.0.lock().hang_sessions;
+        if hang {
+            std::future::pending::<()>().await;
+        }
         {
             let mut s = self.0.lock();
             if s.not_ready {
@@ -1703,4 +1713,17 @@ fn the_banner_in_controller_mode_points_to_desktop_mode() {
     let shown = |st: &crate::app::AppState| toasts_with(st, "didn't give back") == 1;
     assert!(st.poll_until(Duration::from_secs(20), shown));
     assert_eq!(toasts_with(&st, "the keys may still be in it. In desktop mode, Settings, Metadata says more"), 1);
+}
+
+/// A keyring that has its name but never answers is set aside for the run, as one that stops
+/// answering always was: it isn't waited for, so it holds the start up once only.
+#[test]
+fn a_keyring_that_hangs_is_not_waited_for() {
+    let Some(mock) = Mock::start(Shared { hang_sessions: true, ..Default::default() }) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    let r = next(&k);
+    assert!(!r.watching, "{r:?}");
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::NoAnswer));
 }

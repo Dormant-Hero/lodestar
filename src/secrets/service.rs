@@ -28,7 +28,7 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// that runs out of time puts the keyring aside for the run (worker.rs), so a start waits for
 /// this once at most.
 #[cfg(not(test))]
-const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// The stand-in keyring answers at once; one that hangs on purpose holds a test up only briefly.
 #[cfg(test)]
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(3);

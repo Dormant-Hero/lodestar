@@ -89,8 +89,10 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         reports: reports.clone(),
         wake: start.wake,
     };
+    let looked = Instant::now();
     w.find_keyring();
-    let mut late = w.watch(start.watch_for);
+    // One that ran out of time hangs rather than starts: set aside for the run, not waited for.
+    let mut late = if looked.elapsed() < service::CALL_TIMEOUT { w.watch(start.watch_for) } else { None };
     w.load();
     loop {
         let job = match &mut late {
@@ -216,7 +218,13 @@ impl Worker {
     /// True: still waiting (it can't be used yet, so look again a little later).
     fn look_again(&mut self, late: &mut Late) -> bool {
         late.again = None;
+        let looked = Instant::now();
         self.find_keyring();
+        if self.unreachable() && looked.elapsed() >= service::CALL_TIMEOUT {
+            // It came up but hangs: set aside for the run, as at the start.
+            self.stop_watching();
+            return false;
+        }
         if self.unreachable() {
             late.again = Some(Instant::now() + LOOK_AGAIN);
             return true;
