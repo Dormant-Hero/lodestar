@@ -98,6 +98,46 @@ fn bus_name() -> Result<zbus::names::BusName<'static>> {
     Ok(zbus::names::BusName::try_from(BUS_NAME)?)
 }
 
+/// Waits for a keyring to start on `bus`: a keyring that starts a moment after Lodestar (both
+/// started at login, where the bus can't start the keyring itself). The keyring's name gets an
+/// owner (`NameOwnerChanged`). It stops listening when dropped.
+pub struct Watch {
+    conn: Connection,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Listen on `bus` for a keyring to start: `appeared` hears once when it does, or at once when
+/// one is running already (it may have started between the last look and this one).
+pub fn watch(bus: &Bus, appeared: crossbeam_channel::Sender<()>) -> Result<Watch> {
+    let conn = connection(bus)?;
+    let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+    // Listening before looking, so a keyring that starts in between isn't missed.
+    let changes = dbus.receive_name_owner_changed_with_args(&[(0, BUS_NAME)])?;
+    let running = dbus.name_has_owner(bus_name()?)?;
+    let thread = std::thread::Builder::new().name("keyring-watch".into()).spawn(move || {
+        let started = running
+            || changes
+                .into_iter()
+                .any(|c| c.args().is_ok_and(|a| a.name.as_str() == BUS_NAME && a.new_owner.is_some()));
+        if started {
+            let _ = appeared.send(());
+        }
+    })?;
+    Ok(Watch { conn, thread: Some(thread) })
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Closing the connection ends the signals, and with them the thread.
+        if let Err(e) = self.conn.clone().close() {
+            log::debug!("keyring watch: closing its bus connection: {e}");
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 #[cfg(not(test))]
 fn session_builder() -> Result<zbus::blocking::connection::Builder<'static>> {
     Ok(zbus::blocking::connection::Builder::session()?)

@@ -11,6 +11,10 @@ use std::time::Duration;
 /// How long quitting waits for the secrets thread to store what it was handed.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
 
+/// How long to wait at start for a desktop keyring that isn't there yet, or doesn't answer
+/// (one started at login with Lodestar may come up a moment later).
+const KEYRING_WAIT: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct SecretsState {
     keeper: Option<Keeper>,
@@ -22,6 +26,10 @@ pub struct SecretsState {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring.
     waiting: bool,
+    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    watching: bool,
+    /// How long to wait for a keyring that isn't there at start (None: [`KEYRING_WAIT`]).
+    pub(crate) watch_for: Option<Duration>,
     /// The problems last reported (each is said once).
     problems: Vec<String>,
     /// What the store holds, as last reported.
@@ -47,6 +55,15 @@ fn application() -> String {
         Some(home) => format!("lodestar-test:{}", home.to_string_lossy()),
         None => "lodestar".into(),
     }
+}
+
+/// How long to wait for a keyring that isn't there at start. A test home may set it
+/// (`LODESTAR_KEYRING_WAIT_MS`), for headless pictures of what Settings says afterwards.
+fn keyring_wait() -> Duration {
+    let test_wait = std::env::var_os("LODESTAR_HOME")
+        .and_then(|_| std::env::var("LODESTAR_KEYRING_WAIT_MS").ok())
+        .and_then(|ms| ms.parse().ok());
+    test_wait.map_or(KEYRING_WAIT, Duration::from_millis)
 }
 
 impl AppState {
@@ -89,6 +106,7 @@ impl AppState {
             from_config: self.config.secrets_in_file.values().clone(),
             recorded: self.config.keys_in_keyring.clone(),
             cleared: self.config.keys_cleared.clone(),
+            watch_for: self.secrets.watch_for.unwrap_or_else(keyring_wait),
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.secrets.scan_when_ready = scan;
@@ -112,7 +130,11 @@ impl AppState {
         }
         let first = !self.secrets.ready;
         if first {
-            let waiting = if r.waiting { " (asking to unlock it)" } else { "" };
+            let waiting = match (r.waiting, r.watching) {
+                (true, _) => " (asking to unlock it)",
+                (_, true) => " (waiting for the desktop's keyring to come up)",
+                _ => "",
+            };
             match &r.place {
                 Some(Place::Keyring(name)) => {
                     log::info!(
@@ -122,13 +144,14 @@ impl AppState {
                 }
                 Some(Place::File(path)) => log::info!("keys are kept in {}", path.display()),
                 Some(Place::FileForNow { path, why }) => {
-                    log::info!("keys are kept in {} for now (the keyring: {why:?})", path.display())
+                    log::info!("keys are kept in {} for now (the keyring: {why:?}){waiting}", path.display())
                 }
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
         self.secrets.place = r.place;
         self.secrets.waiting = r.waiting;
+        self.secrets.watching = r.watching;
         self.secrets.problems = r.problems;
         self.secrets.ready = true;
         if let Some(held) = r.holds {
@@ -261,7 +284,21 @@ impl AppState {
         if s.waiting {
             return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
+        // Lodestar kept keys in it before: it may only be starting.
+        let had_keyring = !self.config.keys_in_keyring.is_empty();
         let (place, button) = match &s.place {
+            Some(Place::File(_)) if s.watching && had_keyring => (
+                "Waiting for your desktop's keyring to start. Meanwhile, keys you change are kept in a private file \
+                 only your account can read"
+                    .into(),
+                None,
+            ),
+            Some(Place::FileForNow { why: Fallback::Failed, .. }) if s.watching && had_keyring => (
+                "Waiting for your desktop's keyring to respond. Meanwhile, keys you change are kept in a private \
+                 file only your account can read"
+                    .into(),
+                None,
+            ),
             Some(Place::Keyring(Some(name))) => (format!("Kept in your desktop's keyring ({name})"), None),
             Some(Place::Keyring(None)) => ("Kept in your desktop's keyring".into(), None),
             Some(Place::File(_)) => (
@@ -366,6 +403,8 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         from_config: Default::default(),
         recorded: config.keys_in_keyring.clone(),
         cleared: config.keys_cleared.clone(),
+        // A command-line run doesn't wait for a keyring to start.
+        watch_for: Duration::ZERO,
         wake: Box::new(|| {}),
     });
     // A locked keyring asks first; the user's answer may take a while.

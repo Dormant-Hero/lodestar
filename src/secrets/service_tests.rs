@@ -59,6 +59,10 @@ struct Shared {
     shown: Option<crossbeam_channel::Sender<()>>,
     /// Searching finds nothing while locked (as a closed KDE Wallet may).
     hide_when_locked: bool,
+    /// It has its name but can't open a session yet (still starting) …
+    not_ready: bool,
+    /// … and how often it said so.
+    refused: u32,
     /// CreateItem makes a new item even when asked to replace one.
     never_replace: bool,
     /// The keyring's clock for `Modified`.
@@ -91,6 +95,13 @@ struct Service(State);
 #[zbus::interface(name = "org.freedesktop.Secret.Service")]
 impl Service {
     fn open_session(&self, algorithm: String, _input: OwnedValue) -> zbus::fdo::Result<(OwnedValue, OwnedObjectPath)> {
+        {
+            let mut s = self.0.lock();
+            if s.not_ready {
+                s.refused += 1;
+                return Err(zbus::fdo::Error::Failed("not ready yet".into()));
+            }
+        }
         if algorithm != "plain" {
             return Err(zbus::fdo::Error::NotSupported(algorithm));
         }
@@ -385,6 +396,7 @@ fn keeper(mock: &Mock, config_dir: &Path, from_config: BTreeMap<String, String>)
         from_config,
         recorded: Default::default(),
         cleared: Default::default(),
+        watch_for: Duration::ZERO,
         wake: Box::new(|| {}),
     })
 }
@@ -436,6 +448,7 @@ fn no_keyring_on_the_bus_means_the_private_file() {
         from_config: map(&[("steam-web-api-key", "TESTKEY123")]),
         recorded: Default::default(),
         cleared: Default::default(),
+        watch_for: Duration::ZERO,
         wake: Box::new(|| {}),
     });
     let r = next(&k);
@@ -1014,6 +1027,7 @@ fn a_late_answer_after_quitting_never_overwrites_the_kept_key() {
         from_config: BTreeMap::new(),
         recorded: Default::default(),
         cleared: Default::default(),
+        watch_for: Duration::ZERO,
         wake: Box::new(move || {
             let _ = woke.send(());
         }),
@@ -1032,4 +1046,182 @@ fn a_late_answer_after_quitting_never_overwrites_the_kept_key() {
     wakes.recv_timeout(Duration::from_secs(20)).expect("the thread's report after the answer");
     let keys = file::KeysFile::in_dir(dir.path());
     assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY-newest")]));
+}
+
+/// A stand-in keyring holding `items` (name, value) in the default collection.
+fn holding(items: &[(&str, &str)]) -> Shared {
+    let mut shared = Shared { next: items.len() as u32, ..Default::default() };
+    for (n, (name, value)) in (1..).zip(items) {
+        shared.items.insert(n, item(name, value));
+    }
+    shared
+}
+
+/// A keeper on `bus` that remembers `recorded` in the keyring and waits `watch_for` for one.
+fn keeper_on(bus: &PrivateBus, config_dir: &Path, recorded: &[&str], watch_for: Duration) -> Keeper {
+    Keeper::start(Start {
+        bus: Some(Bus::Address(bus.address.clone())),
+        config_dir: config_dir.to_path_buf(),
+        application: "lodestar".into(),
+        from_config: BTreeMap::new(),
+        recorded: recorded.iter().map(|n| n.to_string()).collect(),
+        cleared: Default::default(),
+        watch_for,
+        wake: Box::new(|| {}),
+    })
+}
+
+fn names(v: &[&str]) -> BTreeSet<String> {
+    v.iter().map(|n| n.to_string()).collect()
+}
+
+/// The watch hears a keyring that starts after it, and one that is running already; dropping
+/// it ends its thread.
+#[test]
+fn a_watch_hears_a_keyring_come_up() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let addr = Bus::Address(bus.address.clone());
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let watch = service::watch(&addr, tx).unwrap();
+    assert!(rx.try_recv().is_err(), "nothing is running yet");
+    let mock = Mock::serve(bus, Shared::default());
+    rx.recv_timeout(Duration::from_secs(20)).expect("the keyring coming up is heard");
+    drop(watch);
+    // Already running: heard at once.
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let watch = service::watch(&mock.bus(), tx).unwrap();
+    rx.recv_timeout(Duration::from_secs(20)).expect("a running keyring is heard at once");
+    // Dropping one that heard nothing yet returns (its thread ends with the connection).
+    let Some(quiet) = PrivateBus::start() else { return };
+    let (tx, _rx) = crossbeam_channel::bounded(1);
+    let waiting = service::watch(&Bus::Address(quiet.address.clone()), tx).unwrap();
+    let (done_tx, done) = crossbeam_channel::bounded(1);
+    std::thread::spawn(move || {
+        drop(waiting);
+        drop(watch);
+        let _ = done_tx.send(());
+    });
+    done.recv_timeout(Duration::from_secs(20)).expect("dropping a watch ends it");
+}
+
+/// A keyring that takes its name before it can open a session (still starting): nothing is said
+/// then, and it is looked at again a moment later and read.
+#[test]
+fn a_keyring_that_comes_up_before_it_is_ready_is_looked_at_again() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(next(&k).watching);
+    let mock = Mock::serve(bus, Shared { not_ready: true, ..holding(&[("steam-web-api-key", "TESTKEY123")]) });
+    // Heard (it refused a session), and still waited for: no report until it can be read.
+    let t0 = Instant::now();
+    while mock.state.lock().refused == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(20), "the keyring coming up is looked at");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(k.wait(Duration::from_millis(100)).is_none());
+    mock.state.lock().not_ready = false;
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && !r.watching, "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+}
+
+/// The tester's login: Lodestar starts before the keyring (not on the bus, and the bus can't
+/// start it). Keys go to the private file meanwhile; when the keyring comes up, it is read as the
+/// next start would, and the key typed meanwhile moves into it.
+#[test]
+fn a_keyring_that_starts_after_lodestar_is_read_when_it_comes_up() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    let r = next(&k);
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::File(keys.path.clone())));
+    assert!(r.loaded && r.watching && r.notice.is_none(), "{r:?}");
+    assert_eq!(r.in_keyring, None, "the record of the keyring's keys is kept");
+    // A key typed while the keyring isn't there goes to the private file.
+    k.sync(map(&[("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert!(next(&k).problems.is_empty());
+    assert_eq!(keys.read_all().unwrap(), map(&[("thegamesdb-key", "TESTKEY-tgdb")]));
+    let shared = holding(&[("steam-web-api-key", "TESTKEY123")]);
+    let mock = Mock::serve(bus, shared);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && !r.watching && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    assert_eq!(r.in_keyring, Some(names(&["steam-web-api-key", "thegamesdb-key"])));
+    assert_eq!(mock.stored()["thegamesdb-key"].1, "TESTKEY-tgdb");
+    assert!(!keys.exists());
+}
+
+/// A bus that lists a keyring it can't start (a service file whose program is gone): asking it
+/// fails, and the keyring that comes up later is read too.
+#[test]
+fn a_keyring_the_bus_cannot_start_yet_is_waited_for_too() {
+    let Some(bus) = PrivateBus::listing_broken("org.freedesktop.secrets") else { return };
+    assert!(service::connect(&Bus::Address(bus.address.clone())).unwrap().is_some(), "listed as one it can start");
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    let r = next(&k);
+    let keys = file::KeysFile::in_dir(dir.path());
+    assert_eq!(r.place, Some(Place::FileForNow { path: keys.path.clone(), why: Fallback::Failed }));
+    assert!(r.watching, "{r:?}");
+    assert!(r.notice.is_none(), "not said while waiting for it: {r:?}");
+    let shared = holding(&[("steam-web-api-key", "TESTKEY123")]);
+    let _mock = Mock::serve(bus, shared);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)));
+    assert!(r.loaded && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+}
+
+/// The app with keys recorded in the keyring, waiting `watch_for` for one on `bus`.
+fn app_on(root: &Path, bus: Bus, recorded: &[&str], watch_for: Duration) -> crate::app::AppState {
+    let mut st = crate::app::AppState::for_test(root);
+    st.config.keys_in_keyring = names(recorded);
+    st.secrets.watch_for = Some(watch_for);
+    st.start_secrets(Some(bus), false);
+    st
+}
+
+fn toasts_with(st: &crate::app::AppState, words: &str) -> usize {
+    st.toasts.iter().filter(|t| t.text.contains(words)).count()
+}
+
+/// The tester's login through the app: Settings says it waits for the keyring, and when the
+/// keyring comes up its keys fill the settings, with nothing more said.
+#[test]
+fn the_app_fills_in_the_keys_of_a_keyring_that_comes_up_late() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), Bus::Address(bus.address.clone()), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    let (text, button) = st.keys_place_text();
+    assert!(text.starts_with("Waiting for your desktop's keyring to start"), "{text}");
+    assert_eq!(button, None);
+    let shared = holding(&[("steam-web-api-key", "TESTKEY123")]);
+    let _mock = Mock::serve(bus, shared);
+    let back = |st: &crate::app::AppState| st.config.achievements.steam_web_api_key.as_deref() == Some("TESTKEY123");
+    assert!(st.poll_until(Duration::from_secs(20), back));
+    assert_eq!(st.keys_place_text().0, "Kept in your desktop's keyring");
+    assert_eq!(
+        toasts_with(&st, "keyring"),
+        0,
+        "nothing to say: {:?}",
+        st.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+    );
+}
+
+/// Settings' line about where keys go while waiting for the keyring Lodestar used: one the bus
+/// lists but can't start doesn't respond yet.
+#[test]
+fn settings_line_while_the_keyring_is_away() {
+    let Some(bus) = PrivateBus::listing_broken("org.freedesktop.secrets") else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), Bus::Address(bus.address.clone()), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    let (text, button) = st.keys_place_text();
+    assert!(text.starts_with("Waiting for your desktop's keyring to respond. Meanwhile"), "{text}");
+    assert_eq!(button, None);
 }

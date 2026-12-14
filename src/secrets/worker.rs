@@ -7,6 +7,11 @@
 //! the next start, or Settings' button, moves them into the keyring. So a key always has
 //! somewhere to go, and nothing asks the user anything at start except to unlock a keyring
 //! that holds Lodestar's keys (or should take some).
+//!
+//! A keyring that isn't on the bus at start, or doesn't answer, may only be starting: Lodestar
+//! and the keyring are often both started at login, and a bus that can't start the keyring
+//! itself leaves Lodestar first. So for a while after the start ([`Start::watch_for`]) the
+//! thread waits for the keyring to come up, and reads it then as the next start would.
 
 use super::file::KeysFile;
 use super::service::{self, Answer, Bus, Keyring, Removed};
@@ -14,6 +19,10 @@ use super::{Fallback, Job, Place, Report, Start, is_ours, label, said};
 use crossbeam_channel::{Receiver, Sender};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+/// After a keyring came up but couldn't be used yet, how soon to look again.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 struct Worker {
     bus: Option<Bus>,
@@ -35,6 +44,8 @@ struct Worker {
     /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
     /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
     cleared: BTreeSet<String>,
+    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    watching: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// The last trouble with the keys file that was logged (each said once).
@@ -55,19 +66,70 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         to_move: start.from_config,
         recorded: start.recorded,
         cleared: start.cleared,
+        watching: false,
         said: Cell::new(None),
         file_trouble: RefCell::new(None),
         reports: reports.clone(),
         wake: start.wake,
     };
     w.find_keyring();
+    let mut late = w.watch(start.watch_for);
     w.load();
-    for job in jobs {
+    loop {
+        let job = match &mut late {
+            None => match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => break,
+            },
+            Some(l) => {
+                let wake_at = l.again.map_or(l.until, |a| a.min(l.until));
+                crossbeam_channel::select! {
+                    recv(jobs) -> job => match job {
+                        Ok(job) => job,
+                        Err(_) => break,
+                    },
+                    recv(l.appeared) -> _ => {
+                        // Heard once: from now on only the clock.
+                        l.appeared = crossbeam_channel::never();
+                        if !w.look_again(l) {
+                            late = None;
+                        }
+                        continue;
+                    },
+                    recv(crossbeam_channel::at(wake_at)) -> _ => {
+                        if Instant::now() < l.until {
+                            if !w.look_again(l) {
+                                late = None;
+                            }
+                        } else {
+                            late = None;
+                            w.stop_watching();
+                        }
+                        continue;
+                    },
+                }
+            }
+        };
         match job {
             Job::Sync(wanted) => w.sync(wanted),
-            Job::UseKeyring => w.use_keyring(),
+            Job::UseKeyring => {
+                late = None;
+                w.watching = false;
+                w.use_keyring();
+            }
         }
     }
+}
+
+/// Waiting for a keyring to come up (see the top of this file).
+struct Late {
+    _watch: service::Watch,
+    /// Hears once when the keyring comes up.
+    appeared: Receiver<()>,
+    /// When to stop waiting.
+    until: Instant,
+    /// When to look again: it came up but couldn't be used yet.
+    again: Option<Instant>,
 }
 
 impl Worker {
@@ -93,6 +155,59 @@ impl Worker {
         }
     }
 
+    /// The keyring can't be reached now: it isn't on the bus, or it didn't answer. (Left locked
+    /// and not set up are the user's to change.)
+    fn unreachable(&self) -> bool {
+        self.keyring.is_none() || self.fallback == Some(Fallback::Failed)
+    }
+
+    /// At start, when the keyring found (`find_keyring`) can't be reached: wait up to `watch_for`
+    /// for it to come up. None: no waiting (it is reachable, there is no bus at all, or
+    /// `watch_for` is zero).
+    fn watch(&mut self, watch_for: Duration) -> Option<Late> {
+        if watch_for.is_zero() || !self.unreachable() {
+            return None;
+        }
+        let bus = self.bus.as_ref()?;
+        let (tx, appeared) = crossbeam_channel::bounded(1);
+        match service::watch(bus, tx) {
+            Ok(watch) => {
+                log::info!("waiting up to {}s for the desktop's keyring to start", watch_for.as_secs());
+                self.watching = true;
+                Some(Late { _watch: watch, appeared, until: Instant::now() + watch_for, again: None })
+            }
+            // No bus to watch: nothing will come up.
+            Err(e) => {
+                log::info!("not waiting for a keyring: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// The keyring came up (or it is time to look again): read it as the next start would.
+    /// True: still waiting (it can't be used yet, so look again a little later).
+    fn look_again(&mut self, late: &mut Late) -> bool {
+        late.again = None;
+        self.find_keyring();
+        if self.unreachable() {
+            late.again = Some(Instant::now() + LOOK_AGAIN);
+            return true;
+        }
+        log::info!("the desktop's keyring came up after the start: reading it");
+        self.watching = false;
+        // A keyring that doesn't answer now is said as at any start.
+        self.said.set(None);
+        self.load();
+        false
+    }
+
+    /// The keyring didn't come up in time: Settings says where the keys go now.
+    fn stop_watching(&mut self) {
+        log::info!("the desktop's keyring didn't come up after the start");
+        self.watching = false;
+        self.send(Report::default());
+    }
+
     /// The keyring, when keys go there now.
     fn keyring(&self) -> Option<&Keyring> {
         self.keyring.as_ref().filter(|_| self.fallback.is_none())
@@ -109,16 +224,19 @@ impl Worker {
 
     fn send(&self, mut r: Report) {
         r.place = Some(self.place());
+        r.watching = self.watching;
         if self.keyring().is_some() {
             r.in_keyring.clone_from(&self.in_keyring);
         }
         r.cleared = Some(self.cleared.clone());
         // A keyring that stopped answering is said once (leaving it locked was the user's own
-        // answer).
-        if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
-            r.notice = Some(NOT_ANSWERING.into());
+        // answer); not while waiting for it to come up.
+        if !self.watching {
+            if self.fallback == Some(Fallback::Failed) && self.said.get() != self.fallback {
+                r.notice = Some(NOT_ANSWERING.into());
+            }
+            self.said.set(self.fallback);
         }
-        self.said.set(self.fallback);
         let _ = self.reports.send(r);
         (self.wake)();
     }

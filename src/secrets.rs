@@ -14,7 +14,8 @@
 //! - After that the app hands it every secret the config has whenever the settings are saved
 //!   (`Keeper::sync`), and it stores what changed and removes what was cleared.
 //! - A keyring that can't be used now (left locked, not answering) never leaves a key without a
-//!   place: the keys file takes it until the keyring can (see worker.rs).
+//!   place: the keys file takes it until the keyring can (see worker.rs). One that isn't there
+//!   at start may only be starting: it is waited for a while, and read when it comes up.
 //! - A config.toml that can't be read as settings gives no key: none is taken from it, and when
 //!   it mentions any ([`mentions`]), no copy of it is kept either. Settings names the keys it
 //!   named to type again ([`KeysLost`]).
@@ -593,6 +594,8 @@ pub struct Report {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring; a later report has the answer.
     pub waiting: bool,
+    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    pub watching: bool,
     /// A (re)load finished: `holds` is what was read.
     pub loaded: bool,
     /// What the store holds now (None: unknown).
@@ -616,6 +619,7 @@ impl std::fmt::Debug for Report {
         f.debug_struct("Report")
             .field("place", &self.place)
             .field("waiting", &self.waiting)
+            .field("watching", &self.watching)
             .field("loaded", &self.loaded)
             .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
@@ -646,6 +650,9 @@ pub struct Start {
     pub recorded: BTreeSet<String>,
     /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`).
     pub cleared: BTreeSet<String>,
+    /// How long to wait for a keyring that isn't there at start, or doesn't answer, to come up
+    /// (zero: not at all).
+    pub watch_for: Duration,
     /// Called after each report (the app's repaint).
     pub wake: Box<dyn Fn() + Send>,
 }

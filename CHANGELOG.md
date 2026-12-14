@@ -7,6 +7,10 @@
   copy of the background over the screen; if you had Sharp, or had turned off the old **Blur the background**,
   blurred backgrounds are now hidden.
 
+### Fixes
+- When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it
+  for up to a minute and reads your keys from it, instead of showing them as empty until its next start.
+
 ## 0.18.14 — 15 December 2026
 
 ### Game videos
