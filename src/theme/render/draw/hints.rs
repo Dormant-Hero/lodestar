@@ -426,6 +426,7 @@ mod tests {
                 Button::RB,
                 Button::LT,
                 Button::RT,
+                Button::R3,
             ];
             for s in [Xbox, PlayStation, Nintendo, Keyboard] {
                 for b in all {

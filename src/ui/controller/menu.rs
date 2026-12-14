@@ -193,6 +193,8 @@ pub enum Setting {
     Achievements,
     /// Settings → Visuals: achievement counts in the library (game lists, covers).
     AchievementCounts,
+    /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
+    RandomAsks,
 }
 
 #[derive(Clone, Debug)]
@@ -258,6 +260,8 @@ pub enum MenuKind {
     Update,
     /// A confirmation (power items).
     Confirm,
+    /// "Pick a random game?": the Random button's question.
+    RandomAsk,
     InGame,
     /// "Quit <game>?" of the in-game menu.
     InGameConfirm,

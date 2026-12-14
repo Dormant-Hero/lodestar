@@ -191,6 +191,10 @@ impl ControllerUi {
                 v.push(Item::value("Swap confirm / back buttons", on(c.swap_ab), Act::ToggleSwapAb));
                 Self::menu_button_items(st, &mut v);
                 let name = c.menu_button_name();
+                v.push(
+                    Item::value("Random game button asks first", on(c.random_asks), Act::Setting(Setting::RandomAsks))
+                        .with_help(super::random::random_button_help(st)),
+                );
                 v.push(Item::value("Hide the mouse pointer", on(c.hide_cursor), Act::Setting(Setting::HideCursor)));
                 v.push(Item::value(
                     "Only use the controller when Lodestar is the active window",
@@ -484,6 +488,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
+        Setting::RandomAsks => c.random_asks = !c.random_asks,
     }
 }
 
@@ -651,6 +656,7 @@ text = "{system.battery}"
             Setting::MenuButton,
             Setting::Achievements,
             Setting::AchievementCounts,
+            Setting::RandomAsks,
         ];
         for s in all {
             let a = format!("{cfg:?}");

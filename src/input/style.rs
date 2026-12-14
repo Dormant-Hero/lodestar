@@ -27,6 +27,8 @@ pub enum Button {
     RB,
     LT,
     RT,
+    /// The right stick pressed in.
+    R3,
 }
 
 /// Which controller's labels prompts show. `Keyboard`: the keys instead (never detected from
@@ -147,6 +149,9 @@ impl ButtonStyle {
             (ButtonStyle::Keyboard, B::RB) => pill("E"),
             (ButtonStyle::Keyboard, B::LT) => pill("Z"),
             (ButtonStyle::Keyboard, B::RT) => pill("C"),
+            (ButtonStyle::Xbox | ButtonStyle::Nintendo, B::R3) => pill("RS"),
+            (ButtonStyle::PlayStation, B::R3) => pill("R3"),
+            (ButtonStyle::Keyboard, B::R3) => pill("R"),
         }
     }
 
