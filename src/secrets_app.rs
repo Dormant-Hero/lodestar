@@ -389,9 +389,9 @@ impl AppState {
                 format!("You can look for {them} in the keyring's own program"),
             ]),
         }
-        if why != MissingWhy::WithoutThem {
-            text.push("Until then, keys you change are kept in a private file only your account can read".into());
-        }
+        text.push(format!(
+            "If you choose to keep keys in Lodestar's own file instead, you'll need to type {them} again"
+        ));
         Some(text.join(". ") + ".")
     }
 

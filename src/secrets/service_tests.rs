@@ -1432,7 +1432,8 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
         "Your desktop's keyring (KDE Wallet) didn't give back your IGDB client ID (Settings, Metadata) and your \
          Steam Web API key (Settings, Achievements), which Lodestar saved there. This is a problem with the keyring, \
          not with Lodestar. They may still be in the keyring. No keyring was running when Lodestar looked for it. You \
-         can check that the keyring program is running and is set to start when you log in. Until then, keys you change are kept in a private file only your account can read."
+         can check that the keyring program is running and is set to start when you log in. If you choose to keep \
+         keys in Lodestar's own file instead, you'll need to type them again."
     );
     let (text, button) = st.keys_place_text();
     assert!(text.starts_with("Your desktop's keyring isn't running"), "{text}");
@@ -1478,7 +1479,8 @@ fn settings_says_what_the_keyring_did_when_it_answered() {
         st.keyring_missing_text().unwrap(),
         "Your desktop's keyring didn't give back your Steam Web API key (Settings, Achievements), which Lodestar \
          saved there. This is a problem with the keyring, not with Lodestar. It may still be in the keyring. The \
-         keyring responded, but without it. You can look for it in the keyring's own program."
+         keyring responded, but without it. You can look for it in the keyring's own program. If you choose to keep \
+         keys in Lodestar's own file instead, you'll need to type it again."
     );
     assert_eq!(st.keys_place_text(), ("Kept in your desktop's keyring".into(), None));
     // Didn't answer.
@@ -1493,7 +1495,8 @@ fn settings_says_what_the_keyring_did_when_it_answered() {
         text.contains(
             "The keyring didn't respond when Lodestar asked for them. You can check that the keyring program is \
              running"
-        ) && text.ends_with("Until then, keys you change are kept in a private file only your account can read."),
+        ) && text
+            .ends_with("If you choose to keep keys in Lodestar's own file instead, you'll need to type them again."),
         "{text}"
     );
     assert_eq!(toasts_with(&st, "didn't respond"), 0, "the notice says it, not a second toast");
