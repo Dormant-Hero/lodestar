@@ -152,6 +152,9 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch |= ui
         .checkbox(&mut c.hide_cursor, "Hide the mouse pointer in controller mode (it comes back when the mouse moves)")
         .changed();
+    ch |= ui
+        .checkbox(&mut c.random_asks, "Ask before a random game (the right stick pressed in, or R, in controller mode)")
+        .changed();
     let mut fg_only = !c.background_input;
     if ui.checkbox(&mut fg_only, "Only use the controller when Lodestar is the active window").changed() {
         c.background_input = !fg_only;
