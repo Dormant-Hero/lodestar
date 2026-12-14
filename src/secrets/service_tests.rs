@@ -1623,3 +1623,25 @@ fn clearing_a_key_from_a_working_keyring_is_not_called_missing() {
     assert_eq!(st.keyring_missing_text(), None);
     assert_eq!(toasts_with(&st, "didn't give back"), 0);
 }
+
+/// A keyring that asks to be unlocked at start: nothing is said missing while its dialog is open
+/// (no banner either), and once unlocked its keys are read.
+#[test]
+fn a_keyring_asking_to_be_unlocked_is_not_said_to_have_lost_keys() {
+    let shared = Shared { locked: true, accept_unlock: true, ..holding(&[("steam-web-api-key", "TESTKEY123")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    let r = next(&k);
+    assert!(r.waiting && r.missing.is_none(), "{r:?}");
+    let r = next(&k);
+    assert!(r.loaded && r.missing.is_none(), "{r:?}");
+    assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    // Through the app: no banner while asking.
+    let shared = Shared { locked: true, accept_unlock: true, ..holding(&[("steam-web-api-key", "TESTKEY123")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), mock.bus(), &["steam-web-api-key"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.achievements.steam_web_api_key.is_some()));
+    assert_eq!(toasts_with(&st, "didn't give back"), 0);
+}

@@ -300,7 +300,8 @@ impl Worker {
     fn send(&self, mut r: Report) {
         r.place = Some(self.place());
         r.watching = self.watching;
-        r.missing = self.missing();
+        // Not while the desktop asks to unlock the keyring: it hasn't been read yet.
+        r.missing = if r.waiting { None } else { self.missing() };
         if self.keyring().is_some() {
             // The names it didn't give back stay recorded: they may still be in it.
             r.in_keyring = self.in_keyring.clone().map(|mut n| {
