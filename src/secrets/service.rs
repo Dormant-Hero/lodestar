@@ -79,16 +79,23 @@ pub struct Keyring {
 /// Connect to `bus`. Ok(None) when nothing there provides a keyring (no Secret Service running
 /// and none that the bus can start).
 pub fn connect(bus: &Bus) -> Result<Option<Connection>> {
+    let conn = connection(bus)?;
+    let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+    let running = dbus.name_has_owner(bus_name()?)?;
+    let startable = || -> Result<bool> { Ok(dbus.list_activatable_names()?.iter().any(|n| n.as_str() == BUS_NAME)) };
+    Ok((running || startable()?).then_some(conn))
+}
+
+fn connection(bus: &Bus) -> Result<Connection> {
     let builder = match bus {
         Bus::Session => session_builder()?,
         Bus::Address(a) => zbus::blocking::connection::Builder::address(a.as_str())?,
     };
-    let conn = builder.method_timeout(CALL_TIMEOUT).build().context("connecting to the session bus")?;
-    let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
-    let name = zbus::names::BusName::try_from(BUS_NAME)?;
-    let running = dbus.name_has_owner(name.clone())?;
-    let startable = || -> Result<bool> { Ok(dbus.list_activatable_names()?.iter().any(|n| n.as_str() == BUS_NAME)) };
-    Ok((running || startable()?).then_some(conn))
+    builder.method_timeout(CALL_TIMEOUT).build().context("connecting to the session bus")
+}
+
+fn bus_name() -> Result<zbus::names::BusName<'static>> {
+    Ok(zbus::names::BusName::try_from(BUS_NAME)?)
 }
 
 #[cfg(not(test))]

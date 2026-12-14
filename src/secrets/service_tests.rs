@@ -323,6 +323,11 @@ impl Mock {
             eprintln!("dbus-daemon not available; skipping");
             return None;
         };
+        Some(Mock::serve(bus, shared))
+    }
+
+    /// The stand-in keyring coming up on `bus`, which may have been there without one.
+    fn serve(bus: PrivateBus, shared: Shared) -> Mock {
         let state: State = Arc::new(Mutex::new(shared));
         let conn = zbus::blocking::connection::Builder::address(bus.address.as_str())
             .unwrap()
@@ -339,7 +344,7 @@ impl Mock {
         for (n, collection) in existing {
             conn.object_server().at(format!("{collection}/{n}"), Item(state.clone(), n)).unwrap();
         }
-        Some(Mock { bus, state, conn })
+        Mock { bus, state, conn }
     }
 
     fn bus(&self) -> Bus {
