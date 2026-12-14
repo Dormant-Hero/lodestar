@@ -111,7 +111,8 @@ fn copy_new(src: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 /// Give the finished file `tmp` its lasting name, `video-<ms>.<ext>`, taking a name no other
-/// file has (a link refuses a name that exists).
+/// file has (a link refuses a name that exists). A drive without links (a USB stick's exFAT)
+/// gets a rename to a name that isn't taken.
 fn place(tmp: &Path, dir: &Path, ext: &str) -> Result<PathBuf> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     for n in 0..1000 {
@@ -120,7 +121,11 @@ fn place(tmp: &Path, dir: &Path, ext: &str) -> Result<PathBuf> {
         match std::fs::hard_link(tmp, &dest) {
             Ok(()) => return Ok(dest),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("can't write {}", dest.display())),
+            Err(_) if !dest.exists() => {
+                std::fs::rename(tmp, &dest).with_context(|| format!("can't write {}", dest.display()))?;
+                return Ok(dest);
+            }
+            Err(_) => continue,
         }
     }
     bail!("can't name the video in {}", dir.display())
