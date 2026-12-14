@@ -2,7 +2,7 @@
 //! in what it reads, handing it the settings when they are saved, and the words Settings uses
 //! for where the keys are.
 
-use crate::app::AppState;
+use crate::app::{AppState, Mode};
 use crate::secrets::{self, Bus, Fallback, Keeper, MissingWhy, Place, Report};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -398,9 +398,14 @@ impl AppState {
     /// The banner shown once a session when the keyring didn't give keys back.
     fn keyring_missing_banner(&self) -> Option<String> {
         self.keys_not_given_back()?;
+        // Controller mode has no such page.
+        let more = match self.mode {
+            Mode::Desktop => "Settings, Metadata says more",
+            Mode::Controller => "In desktop mode, Settings, Metadata says more",
+        };
         Some(format!(
             "{} didn't give back keys Lodestar saved there. This is a problem with the keyring, not with Lodestar: \
-             the keys may still be in it. Settings, Metadata says more",
+             the keys may still be in it. {more}",
             self.keyring_named()
         ))
     }

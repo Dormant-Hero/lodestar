@@ -1671,3 +1671,18 @@ fn settings_saved_before_the_last_read_remove_no_key() {
     assert_eq!(next(&k).holds.unwrap(), map(&[("romm-token", "TESTKEY-rmm")]));
     assert!(!mock.stored().contains_key("steam-web-api-key"));
 }
+
+/// Controller mode has no Settings page for keys: its banner says where to look, in desktop mode.
+#[test]
+fn the_banner_in_controller_mode_points_to_desktop_mode() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.mode = crate::app::Mode::Controller;
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets.watch_for = Some(Duration::ZERO);
+    st.start_secrets(Some(Bus::Address(bus.address.clone())), false);
+    let shown = |st: &crate::app::AppState| toasts_with(st, "didn't give back") == 1;
+    assert!(st.poll_until(Duration::from_secs(20), shown));
+    assert_eq!(toasts_with(&st, "the keys may still be in it. In desktop mode, Settings, Metadata says more"), 1);
+}
