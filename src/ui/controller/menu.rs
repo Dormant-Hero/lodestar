@@ -451,10 +451,13 @@ impl Menu {
         self.draw_footer(&p, look, inner, m.footer_h);
         self.scroll_to_selection(&m, list.height(), dt, &mut out);
         let hovered = self.draw_rows(&p, look, list, &m, pointer, &mut out);
-        if m.total > list.height() && self.scroll < m.total - list.height() - 1.0 {
-            // Scroll hint: fade at the bottom edge (not once the end is on screen: it would
-            // dim the last lines, e.g. Settings → Input's notes).
-            let fade_h = look.h(0.05);
+        let (fade_top, fade_bottom) = edge_fades(self.scroll, m.total, list.height());
+        let fade_h = look.h(0.05);
+        if fade_top {
+            let t = Rect::from_min_max(list.min, pos2(list.right(), list.top() + fade_h));
+            crate::theme::render::draw::gradient_rect(&p, t, 0.0, [look.surface, Color32::TRANSPARENT], false);
+        }
+        if fade_bottom {
             let b = Rect::from_min_max(pos2(list.left(), list.bottom() - fade_h), list.max);
             crate::theme::render::draw::gradient_rect(&p, b, 0.0, [Color32::TRANSPARENT, look.surface], false);
         }
@@ -796,6 +799,15 @@ impl Menu {
     }
 }
 
+/// Which edges of a list `avail` tall fade, scrolled `scroll` into rows `total` tall: the top
+/// while lines went up out of it (a line cut off there would leave the tails of its letters
+/// as stray dots at the edge), the bottom while more is below (not once the end is on screen:
+/// it would dim the last lines, e.g. Settings → Input's notes).
+fn edge_fades(scroll: f32, total: f32, avail: f32) -> (bool, bool) {
+    let scrolls = total > avail;
+    (scrolls && scroll > 0.5, scrolls && scroll < total - avail - 1.0)
+}
+
 /// A menu's laid-out text and heights for one frame (`Menu::measure`).
 struct Measured {
     title: Arc<Galley>,
@@ -874,6 +886,14 @@ mod tests {
         assert_eq!(m.sel, 1);
         m.replace_items(vec![Item::action("x", Act::Rescan), Item::action("y", Act::Quit)]);
         assert_eq!(m.selected_act(), Some(&Act::Quit));
+    }
+
+    #[test]
+    fn a_scrolled_list_fades_the_edges_lines_go_past() {
+        assert_eq!(edge_fades(0.0, 500.0, 600.0), (false, false), "fits: no fades");
+        assert_eq!(edge_fades(0.0, 900.0, 600.0), (false, true), "at the top: more below");
+        assert_eq!(edge_fades(150.0, 900.0, 600.0), (true, true), "in the middle: both");
+        assert_eq!(edge_fades(300.0, 900.0, 600.0), (true, false), "at the end: lines went up");
     }
 
     #[test]
