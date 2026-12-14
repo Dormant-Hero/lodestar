@@ -268,6 +268,17 @@ impl ControllerUi {
                 self.close_menus(st);
                 self.random_game(st, now);
             }
+            Act::LibraryMenu => {
+                let games = st.library.games.iter().filter(|g| !g.hidden).count();
+                let m = Menu::new(MenuKind::Library, "Library", self.library_items(st), now)
+                    .with_subtitle(format!("{games} games"));
+                self.menus.push(m);
+            }
+            Act::PowerMenu => {
+                self.menus.push(
+                    Menu::new(MenuKind::Power, "Power", Self::power_items(st), now).with_subtitle("This computer"),
+                );
+            }
             Act::SettingsMenu => self.open_settings(st, now),
             Act::Setting(s) => self.apply_setting(st, s),
             Act::PowerAsk(p) => self.ask_power(st, p, now),
@@ -397,7 +408,7 @@ impl ControllerUi {
         self.hide_armed = None;
         let name = game_name(st, id);
         st.set_hidden(id, true);
-        st.notify(format!("Hid {name} · to undo: Menu → Show hidden games"));
+        st.notify(format!("Hid {name} · to undo: Menu → Library → Show hidden games"));
         self.close_menus(st);
         if self.screen == Screen::Details {
             self.go(self.details_back(), now);
@@ -543,12 +554,8 @@ impl ControllerUi {
     /// A random game: of the list on screen (Games / Details), else of all games; its details
     /// page opens.
     pub(super) fn random_game(&mut self, st: &mut AppState, now: f64) {
-        // The home page has no list of its own (the one left over from an earlier grid isn't
-        // what's on screen): pick from all games, and B comes back home.
-        let from_home = self.screen == Screen::Home || (self.screen == Screen::Details && self.home.details_from_home);
-        let from_list =
-            matches!(self.screen, Screen::Games | Screen::Details) && !from_home && !self.list_ids.is_empty();
-        if !from_list {
+        let from_home = self.random_from_home();
+        if !self.random_from_list() {
             let Some(i) = self.colls.iter().position(|c| c.collection.kind == CollectionKind::All) else {
                 st.notify("No games to pick from");
                 return;
@@ -574,6 +581,17 @@ impl ControllerUi {
         if let Some(name) = st.library.get(self.list_ids[pick]).map(|g| g.display_name().to_string()) {
             st.notify(format!("Random pick: {name}"));
         }
+    }
+
+    /// The home page has no list of its own (the one left over from an earlier grid isn't
+    /// what's on screen): a random game comes from all games then, and B goes back home.
+    pub(super) fn random_from_home(&self) -> bool {
+        self.screen == Screen::Home || (self.screen == Screen::Details && self.home.details_from_home)
+    }
+
+    /// A random game comes from the game list on screen (else from all games).
+    pub(super) fn random_from_list(&self) -> bool {
+        matches!(self.screen, Screen::Games | Screen::Details) && !self.random_from_home() && !self.list_ids.is_empty()
     }
 
     /// Show (or clear, with `None`) the confirmation prompt on a game's "Hide game" item.

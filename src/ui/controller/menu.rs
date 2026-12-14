@@ -111,8 +111,12 @@ pub enum Act {
     Uninstall(GameId),
     /// One of an add-on's own menu items for its game (`addons::actions`).
     AddonAction(crate::addons::actions::MenuItem),
-    /// Quick menu: a random game of the current list (else of all games).
+    /// Menu → Library / the Random button: a random game of the current list (else of all games).
     RandomGame,
+    /// Menu → Library: rescan, hide category, sort, hidden games, random game.
+    LibraryMenu,
+    /// Menu → Power: the power options.
+    PowerMenu,
     /// Quick menu → Settings (tabs).
     SettingsMenu,
     /// A settings switch / choice (settings.rs).
@@ -122,17 +126,18 @@ pub enum Act {
     PowerDo(Power),
     /// "Cancel" of a confirmation: close it.
     CloseMenu,
-    /// Quick menu → About Lodestar (credits.rs).
+    /// Settings → Lodestar → About Lodestar (credits.rs).
     Credits,
-    /// Quick menu → Update Lodestar (update.rs): its page, Update now, cancel, restart.
+    /// Menu → Update Lodestar (update.rs): its page, Update now, cancel, restart.
     Update,
-    /// Quick menu → Check for updates (no newer version known yet).
+    /// Menu → Check for updates (no newer version known yet).
     CheckUpdates,
     UpdateSkip,
     UpdateNow,
     UpdateCancel,
     UpdateRestart,
-    /// Quick menu → Go back to <version>: the version the last update replaced goes back in place.
+    /// Settings → Lodestar → Go back to <version>: the version the last update replaced goes
+    /// back in place.
     GoBack,
     /// A text block of a reading page (About): selectable so ↑ / ↓ scroll, does nothing.
     Read,
@@ -193,6 +198,8 @@ pub enum Setting {
     Achievements,
     /// Settings → Visuals: achievement counts in the library (game lists, covers).
     AchievementCounts,
+    /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
+    RandomAsks,
 }
 
 #[derive(Clone, Debug)]
@@ -235,6 +242,10 @@ impl Item {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuKind {
     Quick,
+    /// Menu → Library.
+    Library,
+    /// Menu → Power.
+    Power,
     Themes,
     Variants,
     Schemes,
@@ -258,6 +269,8 @@ pub enum MenuKind {
     Update,
     /// A confirmation (power items).
     Confirm,
+    /// "Pick a random game?": the Random button's question.
+    RandomAsk,
     InGame,
     /// "Quit <game>?" of the in-game menu.
     InGameConfirm,
@@ -451,10 +464,13 @@ impl Menu {
         self.draw_footer(&p, look, inner, m.footer_h);
         self.scroll_to_selection(&m, list.height(), dt, &mut out);
         let hovered = self.draw_rows(&p, look, list, &m, pointer, &mut out);
-        if m.total > list.height() && self.scroll < m.total - list.height() - 1.0 {
-            // Scroll hint: fade at the bottom edge (not once the end is on screen: it would
-            // dim the last lines, e.g. Settings → Input's notes).
-            let fade_h = look.h(0.05);
+        let (fade_top, fade_bottom) = edge_fades(self.scroll, m.total, list.height());
+        let fade_h = look.h(0.05);
+        if fade_top {
+            let t = Rect::from_min_max(list.min, pos2(list.right(), list.top() + fade_h));
+            crate::theme::render::draw::gradient_rect(&p, t, 0.0, [look.surface, Color32::TRANSPARENT], false);
+        }
+        if fade_bottom {
             let b = Rect::from_min_max(pos2(list.left(), list.bottom() - fade_h), list.max);
             crate::theme::render::draw::gradient_rect(&p, b, 0.0, [Color32::TRANSPARENT, look.surface], false);
         }
@@ -796,6 +812,15 @@ impl Menu {
     }
 }
 
+/// Which edges of a list `avail` tall fade, scrolled `scroll` into rows `total` tall: the top
+/// while lines went up out of it (a line cut off there would leave the tails of its letters
+/// as stray dots at the edge), the bottom while more is below (not once the end is on screen:
+/// it would dim the last lines, e.g. Settings → Input's notes).
+fn edge_fades(scroll: f32, total: f32, avail: f32) -> (bool, bool) {
+    let scrolls = total > avail;
+    (scrolls && scroll > 0.5, scrolls && scroll < total - avail - 1.0)
+}
+
 /// A menu's laid-out text and heights for one frame (`Menu::measure`).
 struct Measured {
     title: Arc<Galley>,
@@ -874,6 +899,14 @@ mod tests {
         assert_eq!(m.sel, 1);
         m.replace_items(vec![Item::action("x", Act::Rescan), Item::action("y", Act::Quit)]);
         assert_eq!(m.selected_act(), Some(&Act::Quit));
+    }
+
+    #[test]
+    fn a_scrolled_list_fades_the_edges_lines_go_past() {
+        assert_eq!(edge_fades(0.0, 500.0, 600.0), (false, false), "fits: no fades");
+        assert_eq!(edge_fades(0.0, 900.0, 600.0), (false, true), "at the top: more below");
+        assert_eq!(edge_fades(150.0, 900.0, 600.0), (true, true), "in the middle: both");
+        assert_eq!(edge_fades(300.0, 900.0, 600.0), (true, false), "at the end: lines went up");
     }
 
     #[test]
