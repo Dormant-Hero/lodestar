@@ -1,5 +1,12 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- Games, clients and emulators that Lodestar starts show in the taskbar under their own name and icon, instead of as a
+  second Lodestar. A Steam, Lutris or Heroic that an older Lodestar started keeps showing as Lodestar until it is
+  closed and opened again once.
+
 ## 0.18.12 — 12 December 2026
 
 ### Metadata (based on patches by MagicOtto, made with Claude)
