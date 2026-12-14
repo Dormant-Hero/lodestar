@@ -1574,6 +1574,24 @@ fn keeping_keys_in_a_file_that_cannot_take_them_keeps_the_keyring() {
     assert_eq!(r.place, Some(Place::Keyring(None)));
     let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
     assert!(problem.contains("keeps using the keyring"), "{problem}");
+    // And it stays so: the next report (asked for here) still has the keyring.
+    k.forget_missing(std::collections::BTreeSet::new());
+    assert_eq!(next(&k).place, Some(Place::Keyring(None)));
+    // Without a keyring the keys are in the file already: nothing is copied (a folder that
+    // can't be written to doesn't stop the choice), and nothing is said of a keyring.
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    keys.put("romm-token", "TESTKEY-rmm").unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    next(&k);
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    k.keep_in_file();
+    let r = next(&k);
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
+    assert!(r.problems.is_empty(), "{r:?}");
 }
 
 /// "Keep keys in Lodestar's own file" through the app: the choice is saved once the keys are in

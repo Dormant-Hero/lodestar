@@ -265,7 +265,8 @@ impl Worker {
     /// the keyring isn't looked for. What the keyring gave back is copied there first; its own
     /// copies stay where they are, untouched.
     fn keep_in_file(&mut self) {
-        if let Some(values) = self.values.as_ref().filter(|v| !v.is_empty())
+        // Without a keyring in use they came from the file already.
+        if let Some(values) = self.values.as_ref().filter(|v| self.keyring().is_some() && !v.is_empty())
             && let Err(e) = self.file.put_all(values)
         {
             log::warn!("keys file: {e:#}");
