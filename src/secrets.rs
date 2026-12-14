@@ -18,7 +18,7 @@
 //!   at start may only be starting: it is waited for a while, and read when it comes up.
 //! - Keys config.toml says the keyring holds that it doesn't give back are never taken for
 //!   deleted: Settings says the keyring didn't give them back ([`Missing`]), and nothing is
-//!   written over them.
+//!   written over them. The user may keep keys in the keys file instead ([`Place::OwnFile`]).
 //! - A config.toml that can't be read as settings gives no key: none is taken from it, and when
 //!   it mentions any ([`mentions`]), no copy of it is kept either. Settings names the keys it
 //!   named to type again ([`KeysLost`]).
@@ -577,6 +577,8 @@ pub enum Place {
     /// The private keys file for now: the desktop's keyring can't be used at the moment
     /// (`why`). The keys move into it on a later start, or when Settings asks.
     FileForNow { path: PathBuf, why: Fallback },
+    /// The private keys file, as the user chose in Settings: the keyring isn't looked for.
+    OwnFile(PathBuf),
 }
 
 /// Why the desktop's keyring isn't used now.
@@ -660,6 +662,8 @@ enum Job {
     Sync(BTreeMap<String, String>),
     /// Settings' button: unlock the keyring, set it up, or try it again.
     UseKeyring,
+    /// Settings' button: keep keys in the keys file from now on.
+    KeepInFile,
     /// Settings' "Dismiss": stop saying these keys weren't given back.
     ForgetMissing(BTreeSet<String>),
 }
@@ -680,6 +684,8 @@ pub struct Start {
     /// How long to wait for a keyring that isn't there at start, or doesn't answer, to come up
     /// (zero: not at all).
     pub watch_for: Duration,
+    /// The user keeps keys in the keys file (`Config::private_file_only`).
+    pub own_file: bool,
     /// Called after each report (the app's repaint).
     pub wake: Box<dyn Fn() + Send>,
 }
@@ -736,6 +742,12 @@ impl Keeper {
     /// after it didn't answer; then read it and move into it the keys kept in the file meanwhile.
     pub fn use_keyring(&self) {
         let _ = self.jobs.send(Job::UseKeyring);
+    }
+
+    /// Keep keys in the keys file from now on (what the keyring gave back is copied there; its
+    /// own copies stay).
+    pub fn keep_in_file(&self) {
+        let _ = self.jobs.send(Job::KeepInFile);
     }
 
     /// Stop saying the keys `names` weren't given back (their names leave the record; any copy

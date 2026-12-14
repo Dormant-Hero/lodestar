@@ -48,6 +48,8 @@ struct Worker {
     /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
     /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
     cleared: BTreeSet<String>,
+    /// The user chose to keep keys in the keys file: the keyring isn't looked for.
+    own_file: bool,
     /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up: what is
     /// missing isn't said meanwhile.
     watching: bool,
@@ -73,6 +75,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         to_move: start.from_config,
         recorded: start.recorded,
         cleared: start.cleared,
+        own_file: start.own_file,
         watching: false,
         left_locked: false,
         said: Cell::new(None),
@@ -125,6 +128,11 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
                 w.watching = false;
                 w.use_keyring();
             }
+            Job::KeepInFile => {
+                late = None;
+                w.watching = false;
+                w.keep_in_file();
+            }
             Job::ForgetMissing(names) => w.forget_missing(&names),
         }
     }
@@ -147,6 +155,9 @@ impl Worker {
         self.keyring = None;
         self.fallback = None;
         self.left_locked = false;
+        if self.own_file {
+            return;
+        }
         let Some(bus) = &self.bus else { return };
         match service::connect(bus) {
             // No bus at all, or nothing on it keeps secrets: the keys file.
@@ -168,12 +179,12 @@ impl Worker {
     /// The keyring can't be reached now: it isn't on the bus, or it didn't answer. (Left locked
     /// and not set up are the user's to change.)
     fn unreachable(&self) -> bool {
-        self.keyring.is_none() || self.fallback == Some(Fallback::Failed)
+        !self.own_file && (self.keyring.is_none() || self.fallback == Some(Fallback::Failed))
     }
 
     /// At start, when the keyring found (`find_keyring`) can't be reached: wait up to `watch_for`
-    /// for it to come up. None: no waiting (it is reachable, there is no bus at all, or
-    /// `watch_for` is zero).
+    /// for it to come up. None: no waiting (it is reachable, the user keeps keys in the file,
+    /// there is no bus at all, or `watch_for` is zero).
     fn watch(&mut self, watch_for: Duration) -> Option<Late> {
         if watch_for.is_zero() || !self.unreachable() {
             return None;
@@ -219,10 +230,10 @@ impl Worker {
     }
 
     /// Keys config.toml says the keyring holds that it didn't give back, and why. None while
-    /// waiting for it, or when the user left it (or another collection) locked or never set it
-    /// up: those are the user's own answers.
+    /// waiting for it, when the user keeps keys in the file, or when the user left it (or
+    /// another collection) locked or never set it up: those are the user's own answers.
     fn missing(&self) -> Option<Missing> {
-        if self.watching || self.left_locked {
+        if self.watching || self.own_file || self.left_locked {
             return None;
         }
         let why = match (&self.keyring, self.fallback) {
@@ -241,6 +252,26 @@ impl Worker {
         (!names.is_empty()).then_some(Missing { names, why })
     }
 
+    /// Settings' "Keep keys in Lodestar's own file": from now on keys go to the keys file, and
+    /// the keyring isn't looked for. What the keyring gave back is copied there first; its own
+    /// copies stay where they are, untouched.
+    fn keep_in_file(&mut self) {
+        if let Some(values) = self.values.as_ref().filter(|v| !v.is_empty())
+            && let Err(e) = self.file.put_all(values)
+        {
+            log::warn!("keys file: {e:#}");
+            let problem =
+                format!("Lodestar couldn't copy the keys into its keys file ({e:#}), so it keeps using the keyring");
+            self.send(Report { problems: vec![problem], ..Default::default() });
+            return;
+        }
+        log::info!("keys are kept in {} from now on, as the user chose", self.file.path.display());
+        self.own_file = true;
+        self.keyring = None;
+        self.fallback = None;
+        self.send(Report { holds: self.values.clone(), ..Default::default() });
+    }
+
     /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
     /// Their copies in the keyring, if any, are left alone, and are read again if it gives them
     /// back.
@@ -256,6 +287,9 @@ impl Worker {
 
     fn place(&self) -> Place {
         let path = self.file.path.clone();
+        if self.own_file {
+            return Place::OwnFile(path);
+        }
         match (&self.keyring, self.fallback) {
             (_, Some(why)) => Place::FileForNow { path, why },
             (Some(k), None) => Place::Keyring(k.provider.clone()),
@@ -291,7 +325,10 @@ impl Worker {
     /// Settings' button: try the keyring again (unlocking it, setting it up, or looking for it
     /// again after it didn't answer), and move the keys kept in the file meanwhile into it.
     fn use_keyring(&mut self) {
-        if self.keyring.is_none() {
+        if self.own_file {
+            self.own_file = false;
+            self.find_keyring();
+        } else if self.keyring.is_none() {
             self.find_keyring();
         } else if self.fallback == Some(Fallback::NotSetUp) {
             self.set_up();
@@ -510,8 +547,8 @@ impl Worker {
                     return Ok(None);
                 }
             }
-            // Only a keyring that is there can stop answering (without one there is nothing to
-            // fall back from).
+            // Only a keyring that is there can stop answering (without one, or when the user keeps
+            // keys in the file, there is nothing to fall back from).
             Err(why) if self.keyring.is_some() => self.fallback = Some(why),
             Err(_) => {}
         }

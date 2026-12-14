@@ -111,6 +111,7 @@ impl AppState {
             recorded: self.config.keys_in_keyring.clone(),
             cleared: self.config.keys_cleared.clone(),
             watch_for: self.secrets.watch_for.unwrap_or_else(keyring_wait),
+            own_file: self.config.private_file_only,
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.secrets.scan_when_ready = scan;
@@ -150,6 +151,7 @@ impl AppState {
                 Some(Place::FileForNow { path, why }) => {
                     log::info!("keys are kept in {} for now (the keyring: {why:?}){waiting}", path.display())
                 }
+                Some(Place::OwnFile(path)) => log::info!("keys are kept in {}, as the user chose", path.display()),
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
@@ -279,8 +281,9 @@ impl AppState {
         changed
     }
 
-    /// Note in the settings the keyring's everyday name, to say it when it is gone. True when the
-    /// settings changed (to be saved).
+    /// Note in the settings what the keeper says of the keyring: its everyday name, to say it
+    /// when it is gone, and whether the user keeps keys in the keys file. True when the settings
+    /// changed (to be saved).
     pub(crate) fn note_place(&mut self, place: Option<&Place>) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(Some(name))) = place
@@ -288,6 +291,12 @@ impl AppState {
         {
             self.config.wallet_program = Some(name.clone());
             changed = true;
+        }
+        // From the keeper's answer, not the button: a keys file that couldn't take the keys
+        // leaves them in the keyring, and the choice unmade.
+        if let Some(p) = place {
+            let own = matches!(p, Place::OwnFile(_));
+            changed |= std::mem::replace(&mut self.config.private_file_only, own) != own;
         }
         changed
     }
@@ -305,6 +314,14 @@ impl AppState {
     pub fn use_keyring(&mut self) {
         if let Some(k) = &self.secrets.keeper {
             k.use_keyring();
+        }
+    }
+
+    /// Settings' "Keep keys in Lodestar's own file": from now on keys go to the private keys
+    /// file (what the keyring gave back is copied there; its own copies stay).
+    pub(crate) fn keep_keys_in_file(&mut self) {
+        if let Some(k) = &self.secrets.keeper {
+            k.keep_in_file();
         }
     }
 
@@ -415,6 +432,10 @@ impl AppState {
             Some(Place::File(_)) => (
                 "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into(),
                 None,
+            ),
+            Some(Place::OwnFile(_)) => (
+                "Kept in Lodestar's own private file, as you chose. Only your account can read it".into(),
+                Some("Use the desktop's keyring"),
             ),
             Some(Place::FileForNow { why: Fallback::Locked, .. }) => (
                 "Your keyring stayed locked: keys saved there can't be used until you unlock it, and new ones are \
@@ -527,6 +548,7 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         cleared: config.keys_cleared.clone(),
         // A command-line run doesn't wait for a keyring to start.
         watch_for: Duration::ZERO,
+        own_file: config.private_file_only,
         wake: Box::new(|| {}),
     });
     // A locked keyring asks first; the user's answer may take a while.

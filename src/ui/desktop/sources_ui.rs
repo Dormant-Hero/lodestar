@@ -315,7 +315,7 @@ pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     use crate::secrets::Place;
     let (text, button) = st.keys_place_text();
     let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.dim)).wrap());
-    if let Some(Place::File(path) | Place::FileForNow { path, .. }) = &st.secrets.place {
+    if let Some(Place::File(path) | Place::FileForNow { path, .. } | Place::OwnFile(path)) = &st.secrets.place {
         r.on_hover_text(path.display().to_string());
     }
     if let Some(label) = button
@@ -343,6 +343,9 @@ fn keyring_missing(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
             ui.horizontal_wrapped(|ui| {
                 if ui.small_button("Try the keyring again").clicked() {
                     st.use_keyring();
+                }
+                if ui.small_button("Keep keys in Lodestar's own file").clicked() {
+                    st.keep_keys_in_file();
                 }
                 if ui.small_button("Dismiss").clicked() {
                     st.dismiss_keyring_missing();

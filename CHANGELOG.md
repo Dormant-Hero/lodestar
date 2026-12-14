@@ -10,7 +10,8 @@
 ### Keys
 - When your desktop's keyring doesn't give back keys Lodestar saved there (it isn't running, doesn't respond, or
   answers without them), Settings now says so under the keys and names the keyring, such as KDE Wallet. This is a
-  problem with the keyring, not with Lodestar, and the keys may still be in it: you can try the keyring again.
+  problem with the keyring, not with Lodestar, and the keys may still be in it: you can try the keyring again, or
+  keep your keys in Lodestar's own private file instead.
 
 ### Fixes
 - When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it

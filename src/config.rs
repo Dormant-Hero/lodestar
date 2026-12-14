@@ -523,6 +523,10 @@ pub struct Config {
     /// Settings can name it when it is gone (secrets_app.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallet_program: Option<String>,
+    /// The user chose to keep keys in Lodestar's own private file, not the desktop's keyring
+    /// (Settings, under the keys). Off: the keyring when there is one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub private_file_only: bool,
     /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
     /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
     /// them, so a key is never lost on the way.
@@ -885,6 +889,7 @@ impl Default for Config {
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
             wallet_program: None,
+            private_file_only: false,
             secrets_in_file: Default::default(),
             keys_lost: Default::default(),
         }

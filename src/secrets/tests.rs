@@ -499,6 +499,7 @@ fn file_keeper(config_dir: &Path, from_config: BTreeMap<String, String>) -> Keep
         recorded: Default::default(),
         cleared: Default::default(),
         watch_for: Duration::ZERO,
+        own_file: false,
         wake: Box::new(|| {}),
     })
 }
