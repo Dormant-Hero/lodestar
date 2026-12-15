@@ -30,6 +30,8 @@
 - Clearing a key while your desktop's keyring isn't running no longer says that the keyring didn't respond.
 - Blurred backgrounds in controller themes, imported ones too, are a smooth blur now instead of several faint
   copies of the picture laid around its shapes.
+- The Lodestar and Lodestar Ambient themes blur the picture behind the shelf further, so it reads as a soft wash
+  instead of a second, bigger copy of the picture beside the sharp one.
 
 ## 0.18.14 — 15 December 2026
 
