@@ -320,6 +320,25 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }
 
+/// A row whose control moves in steps under a whole number starts the key as a decimal: a
+/// key that holds a whole number stays one when the control changes it, so "1" would only ever
+/// move to 0, 1, 2 ….
+#[test]
+fn a_row_that_takes_fractions_starts_with_one() {
+    let shared = [common::COMMON, common::BOX_KEYS, common::TEXT_STYLE, common::TRANSITION, common::GRID_TILES];
+    let rows = kinds::KINDS.iter().flat_map(|k| k.rows()).chain(shared.into_iter().flatten());
+    let mut whole = vec![];
+    for r in rows {
+        if let (Widget::Number { step, .. }, Some(adds)) = (&r.widget, r.adds)
+            && *step < 1.0
+            && adds.parse::<i64>().is_ok()
+        {
+            whole.push(r.path);
+        }
+    }
+    assert!(whole.is_empty(), "{whole:?}");
+}
+
 #[test]
 fn the_shared_blocks_count_what_the_model_has() {
     let counts = [

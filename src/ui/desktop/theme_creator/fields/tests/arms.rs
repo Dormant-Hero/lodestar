@@ -200,17 +200,19 @@ const ARM_DEFAULTS: &[(&str, &str, &str)] = &[
     ("text", "transitions.appear", "{ opacity = 0, duration_ms = 220, easing = \"cubic_out\" }"),
     ("carousel", "transitions.focus", "{ scale = 1.08, duration_ms = 220, easing = \"cubic_out\" }"),
     ("text", "transitions.appear.scale", "1.08"),
-    ("text", "transitions.appear.opacity", "0"),
     ("text", "transitions.appear.translate", "[0, 0.03]"),
 ];
 
 /// Defaults the generated rows give another value, and why.
-const ARM_DEFAULTS_CHANGED: &[(&str, &str, &str, &str)] = &[(
-    "carousel",
-    "corner_radius",
-    "0.012",
-    "one switch-on value for every kind's corners (0.01, the text's), where lists used 0.012",
-)];
+const ARM_DEFAULTS_CHANGED: &[(&str, &str, &str, &str)] = &[
+    (
+        "carousel",
+        "corner_radius",
+        "0.012",
+        "one switch-on value for every kind's corners (0.01, the text's), where lists used 0.012",
+    ),
+    ("text", "transitions.appear.opacity", "0", "switched on as 0.0, so a drag can set a fraction; 0 kept it whole"),
+];
 
 #[test]
 fn every_default_the_hand_written_panel_used_is_a_rows_ghost_or_what_it_adds() {
