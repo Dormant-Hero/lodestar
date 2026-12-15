@@ -131,9 +131,9 @@ look right with any number of collections.
 
 ### Videos
 
-An `image` whose first `path` entry starts with `video:` plays that video in its box (silently, looping,
-when ffmpeg is installed and the player hasn't turned theme videos off); the entries after it are the
-pictures shown while it starts, or instead of it.
+An `image` whose first `path` entry starts with `video:` plays that video in its box, silently, when
+ffmpeg is installed and the player hasn't turned theme videos off. The entries after it are the
+pictures shown while it waits or starts, after it has played its times, or instead of it.
 
 - `"video:videos/intro.mp4"` plays a file of the theme's folder.
 - `"video:{art.video}"` plays the game's own clip or trailer, which players add in Lodestar (Edit Game
@@ -144,15 +144,18 @@ pictures shown while it starts, or instead of it.
   `"video:videos/{game.name}.mp4"` finds `videos/Portal 2.mp4` inside the theme, spelled exactly as the
   game's name.
 - Several `video:` entries at the start are tried in order: `["video:{art.video}",
-  "video:videos/default.mp4", "{art.hero}"]` plays the game's own video, else the theme's.
+  "video:videos/default.mp4", "{art.hero}"]` plays the game's own video, else the theme's. A video
+  file that can't be played gives way to the next one.
 
 How it plays, on the same `image` (all optional; leaving them out plays at once, looping):
 
 | Key | What it does |
 | --- | --- |
-| `video_delay = 1.5` | Seconds the picture shows first, each time the game is selected, before the video starts |
-| `video_fade = 1` | Seconds the video takes to fade in over the picture |
-| `video_plays = 2` | Times the video plays before the picture shows again (`0` loops) |
+| `video_delay = 1.5` | Seconds the picture shows first, each time a game is selected, before the video starts (0 to 15) |
+| `video_fade = 1.0` | Seconds the video takes to fade in over the picture (0 to 8) |
+| `video_plays = 2` | Times the video plays before the picture shows again; `0` loops (0 to 10) |
+
+With a wait or a count the video starts over for each game; without either it carries on where it was.
 
 ### Showing things only sometimes
 
