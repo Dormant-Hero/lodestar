@@ -655,6 +655,11 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
                 p.files.push((Asset::Video, Slot::Video, "Choose a video"));
             }
             let has = c.video() == Some(GAME_VIDEO);
+            let videos: Vec<&str> = c.videos().collect();
+            if !videos.is_empty() {
+                let words = videos.join(", then ");
+                ui.label(RichText::new(format!("Plays {words}")).size(11.5).color(p.pal.dim));
+            }
             let tip = "Play the game's own clip or trailer (players add them in Lodestar); games without one \
                        show the pictures";
             if ui.add_enabled(!has, egui::Button::new("The game's video").small()).on_hover_text(tip).clicked() {
@@ -663,7 +668,7 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
         });
     }
     if game_video {
-        c.set_video(Some(GAME_VIDEO.to_string()));
+        c.put_video_first(GAME_VIDEO);
     } else if picked.is_none() && !typed {
         return;
     }

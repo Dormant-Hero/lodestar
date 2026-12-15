@@ -397,9 +397,19 @@ impl Chain {
         self.set_pictures(std::iter::once(first.to_string()).chain(rest).collect());
     }
 
-    /// Put `pictures` in place of the entries tried for a picture, keeping the videos.
+    /// Put `video` in front of the videos the chain plays, the others staying after it as
+    /// the ones tried when it's missing (the game's own video before the theme's).
+    pub fn put_video_first(&mut self, video: &str) {
+        let first = format!("video:{video}");
+        self.0.retain(|e| *e != first);
+        self.0.insert(0, first);
+    }
+
+    /// Put `pictures` in place of the entries tried for a picture, keeping the videos. A
+    /// `video:` entry among them joins the videos, since only leading ones play.
     pub fn set_pictures(&mut self, pictures: Vec<String>) {
-        let videos: Vec<String> = self.videos().map(|v| format!("video:{v}")).collect();
+        let (more, pictures): (Vec<String>, Vec<String>) = pictures.into_iter().partition(|e| e.starts_with("video:"));
+        let videos: Vec<String> = self.videos().map(|v| format!("video:{v}")).chain(more).collect();
         self.0 = Chain::from_entries(videos.into_iter().chain(pictures).collect()).0;
     }
 }
@@ -546,6 +556,18 @@ mod tests {
         assert_eq!(two.0, ["video:{art.video}", "video:videos/default.mp4", "{art.cover}"]);
         two.set_video(None);
         assert_eq!(two.0, ["{art.cover}"]);
+        // The game's video goes in front of the theme's, which stays as the one for games
+        // without one; a video typed among the pictures joins the videos.
+        let mut theirs = read("[\"video:videos/default.mp4\", \"{art.hero}\"]").unwrap();
+        theirs.put_video_first("{art.video}");
+        assert_eq!(theirs.0, ["video:{art.video}", "video:videos/default.mp4", "{art.hero}"]);
+        theirs.put_video_first("{art.video}");
+        assert_eq!(theirs.0, ["video:{art.video}", "video:videos/default.mp4", "{art.hero}"], "once");
+        theirs.set_rest(vec!["video:videos/more.mp4".into(), "{art.cover}".into()]);
+        assert_eq!(
+            theirs.0,
+            ["video:{art.video}", "video:videos/default.mp4", "video:videos/more.mp4", "{art.hero}", "{art.cover}"]
+        );
     }
 
     #[test]
