@@ -1102,6 +1102,13 @@ id = "shelf"
     }
 
     #[test]
+    fn the_games_background_is_a_value_lodestar_knows() {
+        let text = "[[games.elements]]\ntype = \"image\"\npath = [\"{game.backdrop}\", \"{art.cover}\"]\n";
+        let found = check(&file(text), None);
+        assert!(!found.iter().any(|f| f.text.contains("backdrop")), "{found:#?}");
+    }
+
+    #[test]
     fn every_video_of_a_picture_missing_from_the_folder_is_named() {
         let dir = tempfile::tempdir().expect("a folder");
         std::fs::write(dir.path().join("hero.png"), b"x").expect("a file");

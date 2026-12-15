@@ -190,6 +190,7 @@ mod tests {
         apply(&mut f, Some("sony_playstation2".into()), Some(vec!["cover".into()]));
         let text = f.to_theme_toml(None).unwrap();
         assert!(text.contains("[backdrop]\norder = [\"video\", \"hero\"]"), "{text}");
+        assert_eq!(f.backdrop.systems.get("sony_playstation2"), Some(&vec!["cover".to_string()]));
         let back = ThemeFile::parse(&text).unwrap();
         assert_eq!(back.backdrop, f.backdrop);
         apply(&mut f, Some("sony_playstation2".into()), None);
