@@ -572,6 +572,12 @@ impl Worker {
         if !in_keyring {
             return Ok(None);
         }
+        if self.own_file {
+            // The keyring is left alone, as the user chose: its copy is never read back into
+            // use, and is removed if the user goes back to the keyring. Nothing went wrong.
+            self.cleared.insert(name.to_string());
+            return Ok(None);
+        }
         let removed = match self.keyring() {
             Some(k) => self.unlocked(k).and_then(|()| match k.delete(name) {
                 Ok(Removed::All) => Ok(true),

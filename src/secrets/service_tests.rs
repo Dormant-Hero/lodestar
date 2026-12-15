@@ -1585,6 +1585,7 @@ fn keeping_keys_in_the_file_copies_them_and_leaves_the_keyring_alone() {
     k.sync(map(&[("steam-web-api-key", "TESTKEY123")]));
     let r = next(&k);
     assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
+    assert!(r.problems.is_empty(), "nothing went wrong: {r:?}");
     assert!(r.cleared.unwrap().contains("romm-token"));
     assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
     assert_eq!(mock.stored().len(), 2);
