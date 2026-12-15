@@ -441,6 +441,7 @@ impl DesktopUi {
         self.handle_keys(&ctx, st);
         self.debug_tick(&ctx, st);
         self.videos_dropped(&ctx, st);
+        self.opened_from_controller(st);
         self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);

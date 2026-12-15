@@ -129,6 +129,15 @@ pub struct LaunchOptions {
     pub in_tray: bool,
 }
 
+/// A screen controller mode asks desktop mode to open (`AppState::desktop_open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopOpen {
+    /// Add videos.
+    AddVideos,
+    /// Add videos, with ES-DE's videos already listed.
+    ReviewFoundVideos,
+}
+
 pub struct AppState {
     pub paths: Paths,
     pub config: Config,
@@ -219,6 +228,8 @@ pub struct AppState {
     /// "<A> is running. Close it and start <B>?" waiting for an answer: (running, new). The UIs
     /// show it as a dialog and answer with `confirm_switch()` / `cancel_switch()` (launch/switch.rs).
     pub switch_prompt: Option<(GameId, GameId)>,
+    /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
+    pub desktop_open: Option<DesktopOpen>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -334,6 +345,7 @@ impl AppState {
             edit_bg: Default::default(),
             steam_names: Default::default(),
             switch_prompt: None,
+            desktop_open: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),

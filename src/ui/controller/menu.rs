@@ -15,6 +15,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     SwitchDesktop,
+    /// Switch to desktop mode onto Add videos (Settings → Visuals); true: with ES-DE's videos
+    /// listed.
+    AddVideosInDesktop(bool),
     Rescan,
     ThemeMenu,
     SetTheme(String),

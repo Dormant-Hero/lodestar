@@ -242,8 +242,7 @@ impl AddVideosDlg {
             offer: vec![],
             review_found: false,
         }
-        // Tests give the home folder themselves: none of them reads the real one.
-        .looking_in_esde(st, if cfg!(test) { None } else { dirs::home_dir() })
+        .looking_in_esde(st, Some(st.paths.home.clone()))
     }
 
     /// Read ES-DE's videos under `home` in the background, to offer them.
@@ -828,6 +827,18 @@ fn drop_note(ctx: &egui::Context, pal: &Pal) {
 }
 
 impl DesktopUi {
+    /// Controller mode asked for Add videos (`AppState::desktop_open`): it opens on top of
+    /// whatever was open, ES-DE's videos listed when asked to review them.
+    pub(super) fn opened_from_controller(&mut self, st: &mut AppState) {
+        use crate::app::DesktopOpen;
+        let Some(open) = st.desktop_open.take() else { return };
+        let d = AddVideosDlg::new(st);
+        self.dlg.add_videos = Some(match open {
+            DesktopOpen::AddVideos => d,
+            DesktopOpen::ReviewFoundVideos => d.reviewing_found(),
+        });
+    }
+
     /// Video files (or folders) dropped on the main window with no dialog open: the Add videos
     /// screen opens, and reads them itself (it takes the window's drops this same frame).
     pub(super) fn videos_dropped(&mut self, ctx: &egui::Context, st: &AppState) {
@@ -915,6 +926,23 @@ mod tests {
         let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(dir.path().join("nobody")));
         read(&mut d);
         assert!(d.offer.is_empty());
+    }
+
+    #[test]
+    fn controller_mode_opens_the_screen_once() {
+        use crate::app::DesktopOpen;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut ui = DesktopUi::new();
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.is_none(), "nothing asked");
+        st.desktop_open = Some(DesktopOpen::ReviewFoundVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| d.review_found));
+        assert_eq!(st.desktop_open, None, "taken");
+        st.desktop_open = Some(DesktopOpen::AddVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| !d.review_found));
     }
 
     #[test]
