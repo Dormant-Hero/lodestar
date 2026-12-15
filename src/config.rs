@@ -1204,6 +1204,25 @@ mod tests {
         assert_eq!(GameBackground::Cover.next(), GameBackground::Theme);
     }
 
+    /// "Blurred backgrounds: Hidden" is written only when chosen, reads back, and keeps the old
+    /// blur switch off for an earlier Lodestar.
+    #[test]
+    fn hidden_blurred_backgrounds_round_trip() {
+        use crate::config::BlurredBackgrounds;
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("hide_blurred"));
+        let mut c = Config::default();
+        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Hidden);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("blur_background = false") && text.contains("hide_blurred = true"), "{text}");
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.controller.blurred_backgrounds(), BlurredBackgrounds::Hidden);
+        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Sharp);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("hide_blurred"), "{text}");
+        assert_eq!(Config::parse_lenient(&text).0.controller.blurred_backgrounds(), BlurredBackgrounds::Sharp);
+    }
+
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
     /// an older file (without the choice) shows everything, and ids this version doesn't know
     /// load without a problem and change nothing.

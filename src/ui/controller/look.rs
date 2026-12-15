@@ -28,6 +28,9 @@ pub struct Look {
     pub prompts: crate::input::Prompts,
     /// Settings → Visuals → Text size.
     pub text_scale: f32,
+    /// Settings → Visuals → Blurred backgrounds: Hidden. The game page, achievements and the
+    /// playing screen leave out their blurred picture of the game.
+    pub hide_blurred: bool,
 }
 
 impl Look {
@@ -54,6 +57,7 @@ impl Look {
             sw: screen.width().max(1.0),
             prompts: st.prompts(),
             text_scale: st.config.controller.text_size.factor(),
+            hide_blurred: st.config.controller.hide_blurred,
         }
     }
 
@@ -90,4 +94,31 @@ impl Look {
             Align::Right,
         );
     }
+}
+
+/// Does `paint` start loading the game's blurred picture, with "Blurred backgrounds: Hidden"
+/// chosen or not? For the tests of the built-in pages that blur one behind themselves.
+#[cfg(test)]
+pub(super) fn loads_blurred_picture(
+    hidden: bool,
+    paint: impl Fn(&egui::Painter, Rect, &Look, &mut crate::images::ImageCache, &crate::model::Game),
+) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.controller.set_blurred_backgrounds(if hidden {
+        crate::config::BlurredBackgrounds::Hidden
+    } else {
+        crate::config::BlurredBackgrounds::Blurred
+    });
+    let hero = dir.path().join("hero.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+    let mut game = crate::model::Game::blank("Portal 2");
+    game.art.hero = Some(hero.clone());
+    let ctx = egui::Context::default();
+    let mut images = crate::images::ImageCache::new(&ctx, dir.path().join("cache"));
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    let look = Look::new(&st, screen);
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| paint(ui.painter(), screen, &look, &mut images, &game));
+    let size = crate::images::ImgSize::Thumb;
+    images.is_loading(&hero, size) || images.get(&hero, size).is_some()
 }

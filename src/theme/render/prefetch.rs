@@ -96,10 +96,10 @@ impl Renderer {
                 let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                     continue;
                 };
-                if !path.is_bound() || !b.visible(common) {
+                if !path.is_bound() || !b.visible(common) || self.hides(common) {
                     continue;
                 }
-                let path = &*self.backdrop(f.theme, b.game, path);
+                let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
@@ -158,10 +158,10 @@ impl Renderer {
                     let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                         continue;
                     };
-                    if !path.is_bound() || !b.visible(common) {
+                    if !path.is_bound() || !b.visible(common) || self.hides(common) {
                         continue;
                     }
-                    let path = &*self.backdrop(theme, b.game, path);
+                    let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
                     let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
                     if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
@@ -244,5 +244,27 @@ mod tests {
         r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
         let ahead = r.ahead.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
         assert!(ahead.iter().any(|(p, _)| *p == hero), "{ahead:?}");
+    }
+
+    #[test]
+    fn a_hidden_blurred_picture_isnt_loaded_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [1.0, 1.0]\nblur = 0.02\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ahead = |hide: bool| {
+            let ctx = egui::Context::default();
+            let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+            let mut r = Renderer::new();
+            r.opts.hide_blurred = hide;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+            r.ahead.as_ref().is_some_and(|(_, list)| list.iter().any(|(p, _)| *p == hero))
+        };
+        assert!(ahead(false));
+        assert!(!ahead(true));
     }
 }

@@ -66,14 +66,14 @@ impl ControllerUi {
                         now,
                     );
                 } else {
-                    details::prefetch(&mut st.images, game);
+                    details::prefetch(&mut st.images, game, st.config.controller.hide_blurred);
                 }
             }
             // Themed pages: the renderer loads the neighbours' pictures itself.
             Screen::Details if !themed_details => {
                 for i in [self.game_sel + 1, self.game_sel.wrapping_sub(1)] {
                     if let Some(g) = self.list_ids.get(i).and_then(|&id| st.library.get(id)) {
-                        details::prefetch(&mut st.images, g);
+                        details::prefetch(&mut st.images, g, st.config.controller.hide_blurred);
                     }
                 }
             }
@@ -447,7 +447,9 @@ fn playing_backdrop(
     look: &Look,
 ) -> f32 {
     p.rect_filled(screen, 0.0, fade(look.bg, 0.93));
-    if let Some(t) = game.art.hero.as_deref().and_then(|h| images.get(h, crate::images::ImgSize::Thumb)) {
+    if !look.hide_blurred
+        && let Some(t) = game.art.hero.as_deref().and_then(|h| images.get(h, crate::images::ImgSize::Thumb))
+    {
         rd::paint_blurred(
             p,
             screen,
@@ -525,4 +527,18 @@ fn playing_text(
     let secs_left = 60 - played % 60;
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left));
     y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_playing_screen_leaves_out_its_blurred_picture_when_the_player_hides_them() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut _, game: &Game| {
+            playing_backdrop(p, images, game, screen, look);
+        };
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+    }
 }

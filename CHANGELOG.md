@@ -5,11 +5,16 @@
 ### Game videos
 - Controller themes can wait a moment before a game's video starts, fade it in and play it a set number of times.
 - **Your choices for the controller theme** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
-  background**: the theme's choice, the game's video when it has one, the background picture or the cover. One
-  game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video). The
-  built-in themes look as before until you choose.
+  background** (experimental): the theme's choice, the game's video when it has one, the background picture or the
+  cover. One game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video).
+  The blurred background behind a game on a theme's games screen follows it too, as a picture. The built-in themes
+  look as before until you choose.
 - Themes say once what the game's background is (`[backdrop]`, see THEMES.md), and the theme creator has a Game
   background page for it.
+
+### Controller mode
+- **Blur the background** is now **Blurred backgrounds** (experimental; Settings → Visuals, and desktop Settings →
+  Controller): blurred as the theme draws them, sharp, or hidden.
 
 ## 0.18.13 — 15 December 2026
 

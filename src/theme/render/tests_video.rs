@@ -241,3 +241,20 @@ fn a_video_fades_out_at_its_pictures_edges() {
     let d = h.frame(Some(0));
     assert_eq!((d.video, d.edge), (Some(255), Some(0)), "whole in the middle, gone at the faded edge");
 }
+
+#[test]
+fn a_blurred_picture_of_the_games_background_never_plays_its_video() {
+    let (_d, a, _) = own_videos();
+    let mut sharp = Harness::new("path = \"{game.backdrop}\"", vec![game(1, Some(&a))]);
+    sharp.r.opts.game_background = crate::config::GameBackground::Video;
+    let took = sharp.until(0, true).expect("a sharp one plays it");
+    let mut blurred = Harness::new("path = \"{game.backdrop}\"\nblur = 0.02", vec![game(1, Some(&a))]);
+    blurred.r.opts.game_background = crate::config::GameBackground::Video;
+    // Watched well past the time the sharp one needed to start.
+    let watch = Duration::from_secs_f64((took * 3.0).max(1.0));
+    let start = Instant::now();
+    while start.elapsed() < watch {
+        assert!(blurred.frame(Some(0)).video.is_none(), "a blurred one shows pictures");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

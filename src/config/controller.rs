@@ -50,6 +50,10 @@ pub struct ControllerConfig {
     pub show_battery: bool,
     /// Controller mode visuals (the layout reads these).
     pub blur_background: bool,
+    /// "Blurred backgrounds: Hidden": a theme's blurred pictures aren't drawn at all. Over
+    /// `blur_background`, which is off with it, so an earlier Lodestar shows them sharp.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_blurred: bool,
     pub darken_background: bool,
     pub show_titles: bool,
     pub darken_not_installed: bool,
@@ -112,6 +116,38 @@ pub struct ThemeChoices {
 impl ThemeChoices {
     pub fn is_empty(&self) -> bool {
         *self == ThemeChoices::default()
+    }
+}
+
+/// "Blurred backgrounds": how a theme's blurred pictures show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlurredBackgrounds {
+    /// As the theme draws them.
+    Blurred,
+    /// The same pictures, not blurred.
+    Sharp,
+    /// Not drawn: the screen shows what is behind them.
+    Hidden,
+}
+
+impl BlurredBackgrounds {
+    /// The setting's name wherever it is listed. Experimental: still being tried out.
+    pub const TITLE: &'static str = "Blurred backgrounds (experimental)";
+
+    pub const ALL: [BlurredBackgrounds; 3] =
+        [BlurredBackgrounds::Blurred, BlurredBackgrounds::Sharp, BlurredBackgrounds::Hidden];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BlurredBackgrounds::Blurred => "Blurred",
+            BlurredBackgrounds::Sharp => "Sharp",
+            BlurredBackgrounds::Hidden => "Hidden",
+        }
+    }
+
+    pub fn next(self) -> BlurredBackgrounds {
+        let i = BlurredBackgrounds::ALL.iter().position(|b| *b == self).unwrap_or(0);
+        BlurredBackgrounds::ALL[(i + 1) % BlurredBackgrounds::ALL.len()]
     }
 }
 
@@ -318,6 +354,20 @@ impl ControllerConfig {
         }
     }
 
+    /// "Blurred backgrounds", from the two switches that keep it.
+    pub fn blurred_backgrounds(&self) -> BlurredBackgrounds {
+        match (self.hide_blurred, self.blur_background) {
+            (true, _) => BlurredBackgrounds::Hidden,
+            (false, true) => BlurredBackgrounds::Blurred,
+            (false, false) => BlurredBackgrounds::Sharp,
+        }
+    }
+
+    pub fn set_blurred_backgrounds(&mut self, b: BlurredBackgrounds) {
+        self.blur_background = b == BlurredBackgrounds::Blurred;
+        self.hide_blurred = b == BlurredBackgrounds::Hidden;
+    }
+
     /// Navigation sounds play with this theme.
     pub fn sounds_enabled(&self, theme: &crate::theme::model::ThemeFile) -> bool {
         self.nav_sounds.enabled(!theme.sounds.is_empty())
@@ -350,6 +400,7 @@ impl Default for ControllerConfig {
             show_clock: true,
             show_battery: true,
             blur_background: true,
+            hide_blurred: false,
             darken_background: true,
             show_titles: true,
             darken_not_installed: true,

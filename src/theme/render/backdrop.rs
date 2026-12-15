@@ -12,8 +12,15 @@ impl Renderer {
     /// `chain` with the game's background in place of `{game.backdrop}`; `chain` itself when
     /// it doesn't name it.
     /// The game's own answer (Edit → Media → Video) goes over both: "Pictures only" also
-    /// takes its videos out of a chain the theme wrote by hand.
-    pub(super) fn backdrop<'c>(&self, theme: &Theme, game: Option<&Game>, chain: &'c Chain) -> Cow<'c, Chain> {
+    /// takes its videos out of a chain the theme wrote by hand. A `blurred` picture shows the
+    /// game's background as a picture, never its video: a video isn't blurred.
+    pub(super) fn backdrop<'c>(
+        &self,
+        theme: &Theme,
+        game: Option<&Game>,
+        chain: &'c Chain,
+        blurred: bool,
+    ) -> Cow<'c, Chain> {
         let own = game.and_then(|g| g.edits.theme_video);
         let pictures = own == Some(ThemeVideo::Pictures);
         if !chain.0.iter().any(|e| e == BACKDROP) {
@@ -22,7 +29,10 @@ impl Renderer {
             }
             return Cow::Borrowed(chain);
         }
-        let picks = picks(theme, game, self.opts.game_background);
+        let mut picks = picks(theme, game, self.opts.game_background);
+        if blurred {
+            picks.retain(|p| *p != Pick::Video);
+        }
         let mut out = expand(chain, &picks);
         if pictures {
             out.0.retain(|e| !games_video(e));
@@ -123,7 +133,7 @@ mod tests {
         // A chain without it is the same chain, not a copy.
         let c = chain(&["{art.hero}"]);
         let plain = Theme::new("p", ThemeFile::default(), None);
-        assert!(matches!(Renderer::new().backdrop(&plain, None, &c), Cow::Borrowed(_)));
+        assert!(matches!(Renderer::new().backdrop(&plain, None, &c, false), Cow::Borrowed(_)));
     }
 
     #[test]
@@ -139,10 +149,25 @@ mod tests {
         let mut r = Renderer::new();
         let c = chain(&["{game.backdrop}"]);
         r.opts.game_background = GameBackground::Video;
-        assert_eq!(r.backdrop(&t, None, &c).0, ["video:{art.video}", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, None, &c, false).0, ["video:{art.video}", "{art.hero}"]);
         // A chain the theme wrote by hand is the theme's.
         let own = chain(&["{art.hero}"]);
-        assert_eq!(r.backdrop(&t, None, &own).0, ["{art.hero}"]);
+        assert_eq!(r.backdrop(&t, None, &own, false).0, ["{art.hero}"]);
+    }
+
+    #[test]
+    fn a_blurred_picture_shows_the_games_background_but_never_its_video() {
+        let t = Theme::new("t", ThemeFile::parse("[backdrop]\norder = [\"video\", \"hero\"]\n").unwrap(), None);
+        let mut r = Renderer::new();
+        let c = chain(&["{game.backdrop}"]);
+        assert_eq!(r.backdrop(&t, None, &c, true).0, ["{art.hero}"]);
+        r.opts.game_background = GameBackground::Cover;
+        assert_eq!(r.backdrop(&t, None, &c, true).0, ["{art.cover}", "{art.hero}"]);
+        // Not even the game's own "This game's video".
+        let mut g = Game::blank("Portal 2");
+        g.edits.theme_video = Some(ThemeVideo::Video);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, true).0, ["{art.cover}", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, false).0[0], "video:{art.video}");
     }
 
     #[test]
@@ -152,24 +177,24 @@ mod tests {
         let c = chain(&["{game.backdrop}"]);
         let mut g = Game::blank("Portal 2");
         g.edits.theme_video = Some(ThemeVideo::Pictures);
-        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, false).0, ["{art.hero}"]);
         // Also over a choice of the game's video for the whole theme.
         r.opts.game_background = GameBackground::Video;
-        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, false).0, ["{art.hero}"]);
         // "Pictures only" takes the game's videos out of a chain written by hand; the theme's
         // own video file stays.
         let own = chain(&["video:{art.video}", "video:videos/{game.name}.mp4", "video:intro.mp4", "{art.hero}"]);
-        assert_eq!(r.backdrop(&t, Some(&g), &own).0, ["video:intro.mp4", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &own, false).0, ["video:intro.mp4", "{art.hero}"]);
         // Its video first, also where the player picked a picture for the theme.
         g.edits.theme_video = Some(ThemeVideo::Video);
         r.opts.game_background = GameBackground::Cover;
-        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["video:{art.video}", "{art.cover}", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, false).0, ["video:{art.video}", "{art.cover}", "{art.hero}"]);
         // A hand-written chain is the theme's: no video is added to it.
         let hand = chain(&["{art.cover}"]);
-        assert!(matches!(r.backdrop(&t, Some(&g), &hand), Cow::Borrowed(_)));
+        assert!(matches!(r.backdrop(&t, Some(&g), &hand, false), Cow::Borrowed(_)));
         // Following the choice for the theme: as before.
         g.edits.theme_video = None;
-        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.cover}", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &c, false).0, ["{art.cover}", "{art.hero}"]);
     }
 
     #[test]
@@ -184,36 +209,43 @@ mod tests {
         g.source = crate::model::Source::Manual;
         g.platform = Some(snes.name.to_string());
         // Its console's list (by the short name the theme used), the unknown name left out.
-        assert_eq!(r.backdrop(&theme, Some(&g), &c).0, ["video:{art.video}", "{art.cover}"]);
+        assert_eq!(r.backdrop(&theme, Some(&g), &c, false).0, ["video:{art.video}", "{art.cover}"]);
         // A store's list goes by the store.
         let mut steam = Game::blank("Portal 2");
         steam.source = crate::model::Source::Steam;
         steam.platform = Some("PC (Windows)".into());
-        assert_eq!(r.backdrop(&theme, Some(&steam), &c).0, ["{art.banner}"]);
+        assert_eq!(r.backdrop(&theme, Some(&steam), &c, false).0, ["{art.banner}"]);
         // Any other game: the theme's order.
         let mut pc = Game::blank("Doom");
         pc.source = crate::model::Source::Gog;
-        assert_eq!(r.backdrop(&theme, Some(&pc), &c).0, ["{art.cover}", "{art.hero}"]);
+        assert_eq!(r.backdrop(&theme, Some(&pc), &c, false).0, ["{art.cover}", "{art.hero}"]);
         // A theme without [backdrop]: Lodestar's order, ending in the console's picture, no video.
         let plain = Theme::new("p", ThemeFile::default(), None);
         assert_eq!(
-            r.backdrop(&plain, Some(&g), &c).0,
+            r.backdrop(&plain, Some(&g), &c, false).0,
             ["{art.hero}", "{art.banner}", "{art.cover}", "{game.consoleart.hero}"]
         );
     }
 
-    /// The stock themes' sharp background pictures name the game's background; by default
-    /// they show exactly the pictures they always did, never a video, for any game.
+    /// The stock themes' background pictures, sharp and blurred, name the game's background;
+    /// by default they show exactly the pictures they always did, never a video, for any game.
     #[test]
     fn the_stock_themes_backdrops_show_what_they_always_did_until_the_player_chooses() {
         let hero = ["{art.hero}"];
         let three = ["{art.hero}", "{art.banner}", "{art.cover}"];
+        // Fullscreen's start page and games screen each have a blurred "backdrop"; Single Row's
+        // start page a sharp "pn_picture", its games screen a blurred one.
         let want: &[(&str, &str, &[&str])] = &[
             ("Lodestar", "hero", &hero),
+            ("Lodestar", "backdrop", &three),
             ("Lodestar Ambient", "hero", &hero),
+            ("Lodestar Ambient", "backdrop", &three),
             ("Fullscreen", "hero", &hero),
+            ("Fullscreen", "backdrop", &three),
+            ("Fullscreen", "backdrop", &three),
             ("Classic", "art", &three),
             ("Meridian", "art", &three),
+            ("Single Row", "pn_picture", &three),
             ("Single Row", "pn_picture", &three),
             ("Top Bar", "pn_picture", &["{art.hero}", "{art.banner}"]),
         ];
@@ -236,12 +268,22 @@ mod tests {
                     .iter()
                     .find(|(k, n, _)| *k == key && *n == common.name)
                     .unwrap_or_else(|| panic!("{key}: {} is not in the list", common.name));
+                let blurred = common.blur.get() > 0.0;
                 for g in &games {
                     r.opts.game_background = GameBackground::Theme;
-                    assert_eq!(r.backdrop(&theme, Some(g), path).0, *chain, "{key}");
-                    // The player's video choice is what brings one in.
+                    assert_eq!(r.backdrop(&theme, Some(g), path, blurred).0, *chain, "{key}");
+                    // The player's video choice is what brings one in, to a sharp picture.
                     r.opts.game_background = GameBackground::Video;
-                    assert_eq!(r.backdrop(&theme, Some(g), path).0[0], "video:{art.video}", "{key}");
+                    let with = r.backdrop(&theme, Some(g), path, blurred);
+                    assert_eq!(with.0[0] == "video:{art.video}", !blurred, "{key}: {}", common.name);
+                    // A picture choice reaches the blurred ones too.
+                    r.opts.game_background = GameBackground::Cover;
+                    let cover = r.backdrop(&theme, Some(g), path, blurred);
+                    assert!(
+                        cover.0.iter().position(|e| e == "{art.cover}").unwrap()
+                            < cover.0.iter().position(|e| e == "{art.hero}").unwrap(),
+                        "{key}"
+                    );
                 }
             });
         }
@@ -250,6 +292,10 @@ mod tests {
 
     /// One frame of the games view with `game` selected; the renderer, to see what it looked up.
     fn draw_once(theme: &Theme, game: &Game) -> Renderer {
+        draw_once_with(theme, game, ViewOpts::default())
+    }
+
+    fn draw_once_with(theme: &Theme, game: &Game, opts: ViewOpts) -> Renderer {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
@@ -261,6 +307,7 @@ mod tests {
             art: Default::default(),
         };
         let mut r = Renderer::new();
+        r.opts = opts;
         let p = r.prepare(theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
         let games = std::slice::from_ref(game);
         let scene = Scene {
@@ -300,5 +347,24 @@ mod tests {
         let mut looked: Vec<_> = r.exists.keys().map(|p| p.display().to_string()).collect();
         looked.sort();
         assert_eq!(looked, ["/nonexistent/banner.jpg", "/nonexistent/cover.jpg"]);
+    }
+
+    #[test]
+    fn hidden_blurred_pictures_arent_drawn_and_the_sharp_ones_are() {
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [1.0, 1.0]\nblur = 0.02\n\
+                    [[games.elements]]\ntype = \"image\"\npath = \"{art.cover}\"\nsize = [0.3, 0.4]\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut g = Game::blank("Doom");
+        g.art.cover = Some("/nonexistent/cover.jpg".into());
+        g.art.hero = Some("/nonexistent/hero.jpg".into());
+        let looked = |opts: ViewOpts| {
+            let r = draw_once_with(&theme, &g, opts);
+            let mut l: Vec<_> = r.exists.keys().map(|p| p.display().to_string()).collect();
+            l.sort();
+            l
+        };
+        assert_eq!(looked(ViewOpts::default()), ["/nonexistent/cover.jpg", "/nonexistent/hero.jpg"]);
+        let hidden = ViewOpts { hide_blurred: true, ..ViewOpts::default() };
+        assert_eq!(looked(hidden), ["/nonexistent/cover.jpg"]);
     }
 }

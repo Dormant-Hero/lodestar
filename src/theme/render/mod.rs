@@ -220,6 +220,8 @@ pub struct Renderer {
 pub struct ViewOpts {
     /// Off: blurred pictures are drawn sharp.
     pub blur_background: bool,
+    /// On: the theme's blurred pictures aren't drawn ("Blurred backgrounds: Hidden").
+    pub hide_blurred: bool,
     /// Off: full-screen background pictures are drawn at full strength (scrims stay, so text
     /// still reads).
     pub darken_background: bool,
@@ -247,6 +249,7 @@ impl Default for ViewOpts {
     fn default() -> Self {
         ViewOpts {
             blur_background: true,
+            hide_blurred: false,
             darken_background: true,
             show_titles: true,
             dim_not_installed: true,
@@ -271,6 +274,7 @@ impl ViewOpts {
     pub fn from_config(c: &crate::config::ControllerConfig) -> ViewOpts {
         ViewOpts {
             blur_background: c.blur_background,
+            hide_blurred: c.hide_blurred,
             darken_background: c.darken_background,
             show_titles: c.show_titles,
             dim_not_installed: c.darken_not_installed,
@@ -776,7 +780,10 @@ impl Renderer {
         else {
             return;
         };
-        let path = &*self.backdrop(f.theme, f.base.game, path);
+        if self.hides(common) {
+            return;
+        }
+        let path = &*self.backdrop(f.theme, f.base.game, path, common.blur.get() > 0.0);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
         let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
         let radius = common.radius().unwrap_or(0.0);

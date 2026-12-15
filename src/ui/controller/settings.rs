@@ -139,7 +139,7 @@ impl ControllerUi {
                 }
                 if crate::ui::game_background::shown(st) {
                     let cur = crate::ui::game_background::short(st.game_background());
-                    v.push(Item::value("Game background", cur, Act::Setting(Setting::GameBackground)));
+                    v.push(Item::value(crate::ui::game_background::TITLE, cur, Act::Setting(Setting::GameBackground)));
                 }
                 if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
@@ -147,7 +147,11 @@ impl ControllerUi {
                         v.push(Item::value("Theme options", format!("{n}"), Act::ThemeOptionsMenu));
                     }
                 }
-                v.push(Item::value("Blur the background", on(c.blur_background), Act::Setting(Setting::Blur)));
+                v.push(Item::value(
+                    crate::config::BlurredBackgrounds::TITLE,
+                    c.blurred_backgrounds().label(),
+                    Act::Setting(Setting::Blur),
+                ));
                 v.push(Item::value("Darken the background", on(c.darken_background), Act::Setting(Setting::Darken)));
                 v.push(Item::value("Show game titles", on(c.show_titles), Act::Setting(Setting::Titles)));
                 v.push(Item::value(
@@ -480,7 +484,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
                 StartMode::Desktop => StartMode::Controller,
             }
         }
-        Setting::Blur => c.blur_background = !c.blur_background,
+        Setting::Blur => c.set_blurred_backgrounds(c.blurred_backgrounds().next()),
         Setting::Darken => c.darken_background = !c.darken_background,
         Setting::Titles => c.show_titles = !c.show_titles,
         Setting::DarkenNotInstalled => c.darken_not_installed = !c.darken_not_installed,
@@ -660,7 +664,6 @@ text = "{system.battery}"
             Setting::Battery,
             Setting::MinimiseOnLaunch,
             Setting::StartMode,
-            Setting::Blur,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,
@@ -684,8 +687,9 @@ text = "{system.battery}"
             apply(&mut cfg, s);
             assert_eq!(format!("{cfg:?}"), a, "{s:?} twice is a no-op");
         }
-        // Sounds and music: Automatic → On → Off → Automatic.
-        for s in [Setting::NavSounds, Setting::Music] {
+        // Sounds and music: Automatic → On → Off → Automatic. Blurred backgrounds: Blurred →
+        // Sharp → Hidden → Blurred.
+        for s in [Setting::NavSounds, Setting::Music, Setting::Blur] {
             let a = format!("{cfg:?}");
             for _ in 0..2 {
                 apply(&mut cfg, s);
@@ -703,6 +707,15 @@ text = "{system.battery}"
         assert!(cfg.controller.background_input);
         apply(&mut cfg, Setting::ForegroundOnly);
         assert!(!cfg.controller.background_input);
+        use crate::config::BlurredBackgrounds::*;
+        let mut seen = vec![cfg.controller.blurred_backgrounds()];
+        for _ in 0..2 {
+            apply(&mut cfg, Setting::Blur);
+            seen.push(cfg.controller.blurred_backgrounds());
+        }
+        assert_eq!(seen, [Blurred, Sharp, Hidden]);
+        // Hidden keeps the old switch off, so an earlier Lodestar shows them sharp.
+        assert!(!cfg.controller.blur_background && cfg.controller.hide_blurred);
     }
 
     #[test]
@@ -805,6 +818,11 @@ text = "{system.battery}"
             crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n");
         st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new(key, named.unwrap(), None));
         assert_eq!(row(&st).as_deref(), Some("Theme's choice"));
+        // Both new look choices say they are still being tried out.
+        let labels: Vec<String> = ControllerUi::settings_items(&st, 1).into_iter().map(|i| i.label).collect();
+        for name in ["Game background (experimental)", "Blurred backgrounds (experimental)"] {
+            assert!(labels.iter().any(|l| l == name), "{name} in {labels:?}");
+        }
         let mut ui = ControllerUi::new();
         ui.apply_setting(&mut st, Setting::GameBackground);
         assert_eq!(row(&st).as_deref(), Some("Video"));
