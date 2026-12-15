@@ -254,22 +254,70 @@ fn the_check_reads_every_glyph() {
     }
 }
 
+/// Where the outline of egui's font's '&' starts. No other glyph of the font is built from it.
+fn ampersand(font: &[u8]) -> usize {
+    let face = skrifa::FontRef::new(font).unwrap();
+    let amp = face.charmap().map('&').unwrap().to_u32() as usize;
+    let long_loca = be_u16(font, table(font, b"head").0 + 50).unwrap() == 1;
+    let (loca, glyf) = (table(font, b"loca").0, table(font, b"glyf").0);
+    glyf + if long_loca {
+        be_u32(font, loca + amp * 4).unwrap() as usize
+    } else {
+        be_u16(font, loca + amp * 2).unwrap() as usize * 2
+    }
+}
+
+/// egui's font with the hinting program of its '&' replaced by one that moves the glyph's first
+/// point to `px` pixels above the baseline at any size: drawn unhinted, the glyph is as it was.
+fn egui_font_with_a_hinted_point_at(px: u16) -> Vec<u8> {
+    let mut font = egui_font();
+    let at = ampersand(&font);
+    let contours = be_u16(&font, at).unwrap() as usize;
+    let len_at = at + 10 + 2 * contours;
+    let len = be_u16(&font, len_at).unwrap() as usize;
+    let [hi, lo] = px.to_be_bytes();
+    // SVTCA[y]; PUSHW 0, px, 64.0; MUL (px pixels in 26.6 units); SCFS (point 0 to that height).
+    let program = [0x00, 0xBA, 0, 0, hi, lo, 0x10, 0x00, 0x63, 0x48];
+    let code = &mut font[len_at + 2..len_at + 2 + len];
+    // The rest of the old program becomes SVTCA[y], which moves nothing.
+    code.fill(0x00);
+    code[..program.len()].copy_from_slice(&program);
+    font
+}
+
+#[test]
+fn a_glyph_is_measured_as_egui_draws_it_hinted() {
+    let check = |px| super::font(&FontData::from_owned(egui_font_with_a_hinted_point_at(px)));
+    assert!(check(1000).is_ok(), "62.5 times the size of its text");
+    assert!(matches!(check(1100), Err(Refused::TooBig(n)) if (68.0..69.0).contains(&n)));
+}
+
+/// LodestarSymbols with its em made 0 units: egui panics laying text out in it.
+fn symbols_with_no_em() -> Vec<u8> {
+    let mut font = BUILTIN_SYMBOLS_TTF.to_vec();
+    let head = table(&font, b"head").0;
+    font[head + 18..head + 20].copy_from_slice(&[0, 0]);
+    font
+}
+
+#[test]
+fn egui_lays_out_only_a_font_whose_outlines_passed() {
+    let data = FontData::from_owned(symbols_with_no_em());
+    let egui_alone = |d: &FontData| {
+        let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap());
+        Ok(super::Checked { laid_out, glyphs: 0, outline_errors: 0 })
+    };
+    assert!(matches!(super::guarded(&data, egui_alone), Err(Refused::Panicked)));
+    assert!(matches!(super::font(&data), Err(Refused::TooBig(_))), "refused before egui gets it");
+}
+
 #[test]
 fn a_font_with_one_broken_outline_still_loads() {
     let mut font = egui_font();
-    let face = skrifa::FontRef::new(&font).unwrap();
-    // No other glyph of this font is built from '&'.
-    let amp = face.charmap().map('&').unwrap().to_u32() as usize;
-    let long_loca = be_u16(&font, table(&font, b"head").0 + 50).unwrap() == 1;
-    let (loca, glyf) = (table(&font, b"loca").0, table(&font, b"glyf").0);
-    let start = if long_loca {
-        be_u32(&font, loca + amp * 4).unwrap() as usize
-    } else {
-        be_u16(&font, loca + amp * 2).unwrap() as usize * 2
-    };
+    let at = ampersand(&font);
     // One contour whose last point lies far past the glyph's bytes.
-    font[glyf + start..glyf + start + 2].copy_from_slice(&1u16.to_be_bytes());
-    font[glyf + start + 10..glyf + start + 12].copy_from_slice(&0xFFF0u16.to_be_bytes());
+    font[at..at + 2].copy_from_slice(&1u16.to_be_bytes());
+    font[at + 10..at + 12].copy_from_slice(&0xFFF0u16.to_be_bytes());
     let checked = super::font(&FontData::from_owned(font.clone())).unwrap();
     assert_eq!((checked.glyphs, checked.outline_errors), (num_glyphs(&font), 1));
 
