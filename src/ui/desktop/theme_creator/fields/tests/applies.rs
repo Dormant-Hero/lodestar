@@ -116,3 +116,17 @@ fn each_kind_has_this_many_settings_on_a_screen() {
         ]
     );
 }
+
+#[test]
+fn a_pictures_video_rows_are_greyed_until_it_plays_a_video() {
+    for key in ["video_delay", "video_fade", "video_plays"] {
+        assert_eq!(
+            verdict("image", key, TOP, "path = 'x.png'"),
+            Verdict::Greyed("Only used when Picture plays a video".into()),
+            "{key}"
+        );
+        assert!(matches!(verdict("image", key, TOP, ""), Verdict::Greyed(_)), "{key}");
+        assert_eq!(verdict("image", key, TOP, "path = ['video:{art.video}', 'x.png']"), Verdict::Applies, "{key}");
+        assert_eq!(verdict("image", key, TOP, "path = '{game.backdrop}'"), Verdict::Applies, "{key}");
+    }
+}
