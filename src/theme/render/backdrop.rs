@@ -202,6 +202,52 @@ mod tests {
         );
     }
 
+    /// The stock themes' sharp background pictures name the game's background; by default
+    /// they show exactly the pictures they always did, never a video, for any game.
+    #[test]
+    fn the_stock_themes_backdrops_show_what_they_always_did_until_the_player_chooses() {
+        let hero = ["{art.hero}"];
+        let three = ["{art.hero}", "{art.banner}", "{art.cover}"];
+        let want: &[(&str, &str, &[&str])] = &[
+            ("Lodestar", "hero", &hero),
+            ("Lodestar Ambient", "hero", &hero),
+            ("Fullscreen", "hero", &hero),
+            ("Classic", "art", &three),
+            ("Meridian", "art", &three),
+            ("Single Row", "pn_picture", &three),
+            ("Top Bar", "pn_picture", &["{art.hero}", "{art.banner}"]),
+        ];
+        let snes = crate::emulation::platforms::by_folder_name("snes").unwrap();
+        let mut games = [Game::blank("Portal 2"), Game::blank("Chrono Trigger")];
+        games[0].source = crate::model::Source::Steam;
+        games[1].source = crate::model::Source::Manual;
+        games[1].platform = Some(snes.name.to_string());
+        let mut r = Renderer::new();
+        let mut named = vec![];
+        for (key, file) in crate::theme::builtin::all() {
+            let theme = Theme::new(key, file, None);
+            theme.file.each_element(&mut |_, e| {
+                let Element::Image { path, common, .. } = e else { return };
+                if !path.0.iter().any(|p| p == BACKDROP) {
+                    return;
+                }
+                named.push((key, common.name.clone()));
+                let (_, _, chain) = want
+                    .iter()
+                    .find(|(k, n, _)| *k == key && *n == common.name)
+                    .unwrap_or_else(|| panic!("{key}: {} is not in the list", common.name));
+                for g in &games {
+                    r.opts.game_background = GameBackground::Theme;
+                    assert_eq!(r.backdrop(&theme, Some(g), path).0, *chain, "{key}");
+                    // The player's video choice is what brings one in.
+                    r.opts.game_background = GameBackground::Video;
+                    assert_eq!(r.backdrop(&theme, Some(g), path).0[0], "video:{art.video}", "{key}");
+                }
+            });
+        }
+        assert_eq!(named.len(), want.len(), "{named:?}");
+    }
+
     /// One frame of the games view with `game` selected; the renderer, to see what it looked up.
     fn draw_once(theme: &Theme, game: &Game) -> Renderer {
         let dir = tempfile::tempdir().unwrap();
