@@ -2270,6 +2270,40 @@ fn a_dismissed_key_typed_and_cleared_doesnt_come_back_from_the_keyring() {
     assert_eq!(st.keyring_missing_text(), None);
 }
 
+/// The same with the keyring running all along: the key typed again goes into it, and clearing it
+/// removes that copy and its record, so the next start doesn't call it missing.
+#[test]
+fn a_dismissed_key_typed_and_cleared_with_the_keyring_running_isnt_missing_later() {
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    crate::test_support::write_file(
+        &tmp.path().join("config").join("config.toml"),
+        "keys_in_keyring = [\"steam-web-api-key\"]\n",
+    );
+    let wait = Duration::from_secs(20);
+    let start = |mock: &Mock| {
+        let mut st = crate::app::AppState::for_test(tmp.path());
+        st.config = Config::load(&st.paths);
+        st.secrets.watch_for = Some(Duration::ZERO);
+        st.start_secrets(Some(mock.bus()), false);
+        st
+    };
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.keyring_missing_text().is_some()));
+    st.dismiss_keyring_missing();
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.save_config();
+    assert!(st.poll_until(wait, |_| !mock.stored().is_empty()));
+    st.config.achievements.steam_web_api_key = None;
+    st.save_config();
+    assert!(st.poll_until(wait, |st| mock.stored().is_empty() && st.config.keys_in_keyring.is_empty()));
+    st.finish_secrets();
+    drop(st);
+    let mut st = start(&mock);
+    assert!(st.poll_until(wait, |st| st.secrets.ready));
+    assert_eq!(st.keyring_missing_text(), None);
+}
+
 /// A desktop with no keyring, for a user who never kept keys in one: Lodestar waits for one all
 /// the same (keys added later would go in), but Settings says plainly there is none, not that
 /// it waits.
