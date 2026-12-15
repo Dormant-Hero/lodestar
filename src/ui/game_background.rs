@@ -4,6 +4,7 @@
 
 use crate::app::AppState;
 use crate::config::GameBackground;
+use crate::model::{Game, ThemeVideo};
 use crate::theme::Theme;
 use crate::theme::model::backdrop::Pick;
 
@@ -63,6 +64,36 @@ pub fn set(st: &mut AppState, g: GameBackground) {
     st.save_config();
 }
 
+/// Edit → Media → Video's "Show in controller themes" choices: None follows the player's choice
+/// for the theme.
+pub const FOR_GAME: [(Option<ThemeVideo>, &str); 3] = [
+    (None, "Follow my choice for the theme"),
+    (Some(ThemeVideo::Video), "This game's video"),
+    (Some(ThemeVideo::Pictures), "Pictures only"),
+];
+
+/// What controller theme `theme` (called `name`) does with `game`'s video, with the player's
+/// `choice` for the theme and the game's own answer, in a sentence.
+pub fn for_game(theme: &Theme, name: &str, game: &Game, choice: GameBackground) -> String {
+    let own = game.edits.theme_video;
+    if own == Some(ThemeVideo::Pictures) {
+        return format!("{name} shows this game's pictures, never its video.");
+    }
+    if theme.file.shows_backdrop() {
+        if crate::theme::render::backdrop_picks(theme, Some(game), choice).contains(&Pick::Video) {
+            return format!("{name} plays this game's video as its background.");
+        }
+        return format!(
+            "{name} shows this game's pictures as its background. Choose “This game's video” to play it, or \
+             change Game background for the whole theme in Settings → Appearance."
+        );
+    }
+    if theme.file.plays_game_videos() {
+        return format!("{name} plays the game's video on its page.");
+    }
+    format!("{name} shows pictures as game backgrounds. Themes made for game videos play it.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +106,29 @@ mod tests {
         assert_eq!(themes_choice(&t("[backdrop]\norder = [\"video\", \"cover\"]")), "video, then cover");
         assert_eq!(label(GameBackground::Theme, &t("[backdrop]\norder = [\"banner\"]")), "Theme's choice (banner)");
         assert_eq!(themes_choice(&t("[backdrop]\norder = [\"video\"]")), "video");
+    }
+
+    #[test]
+    fn edit_game_details_says_what_the_theme_does_with_this_games_video() {
+        let t = |text: &str| Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let backdrop = t("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n");
+        let by_hand = t("[[games.elements]]\ntype = \"image\"\npath = [\"video:{art.video}\", \"{art.hero}\"]\n");
+        let pictures = t("[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\n");
+        let mut g = Game::blank("Portal 2");
+        let says = |th: &Theme, g: &Game, c| for_game(th, "Aurora", g, c);
+        assert_eq!(
+            says(&backdrop, &g, GameBackground::Theme),
+            "Aurora shows this game's pictures as its background. Choose “This game's video” to play it, or change \
+             Game background for the whole theme in Settings → Appearance."
+        );
+        assert_eq!(says(&backdrop, &g, GameBackground::Video), "Aurora plays this game's video as its background.");
+        assert_eq!(says(&by_hand, &g, GameBackground::Theme), "Aurora plays the game's video on its page.");
+        assert!(says(&pictures, &g, GameBackground::Theme).starts_with("Aurora shows pictures"));
+        g.edits.theme_video = Some(ThemeVideo::Video);
+        assert_eq!(says(&backdrop, &g, GameBackground::Cover), "Aurora plays this game's video as its background.");
+        g.edits.theme_video = Some(ThemeVideo::Pictures);
+        for th in [&backdrop, &by_hand] {
+            assert_eq!(says(th, &g, GameBackground::Video), "Aurora shows this game's pictures, never its video.");
+        }
     }
 }

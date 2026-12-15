@@ -4,18 +4,56 @@
 
 use super::*;
 use crate::config::GameBackground;
+use crate::model::ThemeVideo;
 use crate::theme::model::backdrop::Pick;
 use std::borrow::Cow;
 
 impl Renderer {
     /// `chain` with the game's background in place of `{game.backdrop}`; `chain` itself when
     /// it doesn't name it.
+    /// The game's own answer (Edit → Media → Video) goes over both: "Pictures only" also
+    /// takes its videos out of a chain the theme wrote by hand.
     pub(super) fn backdrop<'c>(&self, theme: &Theme, game: Option<&Game>, chain: &'c Chain) -> Cow<'c, Chain> {
+        let own = game.and_then(|g| g.edits.theme_video);
+        let pictures = own == Some(ThemeVideo::Pictures);
         if !chain.0.iter().any(|e| e == BACKDROP) {
+            if pictures && chain.0.iter().any(|e| games_video(e)) {
+                return Cow::Owned(Chain(chain.0.iter().filter(|e| !games_video(e)).cloned().collect()));
+            }
             return Cow::Borrowed(chain);
         }
-        Cow::Owned(expand(chain, &layered(theme.backdrop().of(game), self.opts.game_background)))
+        let picks = picks(theme, game, self.opts.game_background);
+        let mut out = expand(chain, &picks);
+        if pictures {
+            out.0.retain(|e| !games_video(e));
+        }
+        Cow::Owned(out)
     }
+}
+
+/// What `{game.backdrop}` becomes for `game`, in order: its console's or the theme's order, the
+/// player's `choice` for the theme over it, the game's own answer over both.
+pub fn picks(theme: &Theme, game: Option<&Game>, choice: GameBackground) -> Vec<Pick> {
+    for_game(layered(theme.backdrop().of(game), choice), game.and_then(|g| g.edits.theme_video))
+}
+
+/// A video entry that plays something of the game's (`video:{art.video}`,
+/// `video:videos/{game.name}.mp4`), not one of the theme's own files.
+fn games_video(entry: &str) -> bool {
+    entry.strip_prefix("video:").is_some_and(|v| v.contains("{art.") || v.contains("{game."))
+}
+
+/// `picks` with the game's own answer over them: its video first, or no video.
+fn for_game(mut picks: Vec<Pick>, own: Option<ThemeVideo>) -> Vec<Pick> {
+    match own {
+        None => {}
+        Some(ThemeVideo::Video) => {
+            picks.retain(|p| *p != Pick::Video);
+            picks.insert(0, Pick::Video);
+        }
+        Some(ThemeVideo::Pictures) => picks.retain(|p| *p != Pick::Video),
+    }
+    picks
 }
 
 /// The theme's order with the player's choice for the theme in front of it: their pick first,
@@ -105,6 +143,33 @@ mod tests {
         // A chain the theme wrote by hand is the theme's.
         let own = chain(&["{art.hero}"]);
         assert_eq!(r.backdrop(&t, None, &own).0, ["{art.hero}"]);
+    }
+
+    #[test]
+    fn a_games_own_answer_goes_over_the_players_choice_for_the_theme() {
+        let t = Theme::new("t", ThemeFile::parse("[backdrop]\norder = [\"video\", \"hero\"]\n").unwrap(), None);
+        let mut r = Renderer::new();
+        let c = chain(&["{game.backdrop}"]);
+        let mut g = Game::blank("Portal 2");
+        g.edits.theme_video = Some(ThemeVideo::Pictures);
+        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.hero}"]);
+        // Also over a choice of the game's video for the whole theme.
+        r.opts.game_background = GameBackground::Video;
+        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.hero}"]);
+        // "Pictures only" takes the game's videos out of a chain written by hand; the theme's
+        // own video file stays.
+        let own = chain(&["video:{art.video}", "video:videos/{game.name}.mp4", "video:intro.mp4", "{art.hero}"]);
+        assert_eq!(r.backdrop(&t, Some(&g), &own).0, ["video:intro.mp4", "{art.hero}"]);
+        // Its video first, also where the player picked a picture for the theme.
+        g.edits.theme_video = Some(ThemeVideo::Video);
+        r.opts.game_background = GameBackground::Cover;
+        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["video:{art.video}", "{art.cover}", "{art.hero}"]);
+        // A hand-written chain is the theme's: no video is added to it.
+        let hand = chain(&["{art.cover}"]);
+        assert!(matches!(r.backdrop(&t, Some(&g), &hand), Cow::Borrowed(_)));
+        // Following the choice for the theme: as before.
+        g.edits.theme_video = None;
+        assert_eq!(r.backdrop(&t, Some(&g), &c).0, ["{art.cover}", "{art.hero}"]);
     }
 
     #[test]

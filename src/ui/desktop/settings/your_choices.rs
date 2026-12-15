@@ -59,5 +59,6 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut Desktop
                 desk.push(Action::AddVideos(vec![]));
             }
         });
+        hint_text(ui, "For one game: Edit Game Details → Media → Video.", pal);
     });
 }

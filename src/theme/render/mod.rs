@@ -42,6 +42,7 @@ use crate::library::Collection;
 use crate::model::{ControllerSupport, Game};
 use crate::theme::fonts::FontRegistry;
 use crate::theme::*;
+pub use backdrop::picks as backdrop_picks;
 use draw::*;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
