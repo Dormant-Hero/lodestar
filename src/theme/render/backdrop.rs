@@ -3,6 +3,7 @@
 //! drawing only ever sees an ordinary chain (`["video:{art.video}", "{art.hero}", …]`).
 
 use super::*;
+use crate::config::GameBackground;
 use crate::theme::model::backdrop::Pick;
 use std::borrow::Cow;
 
@@ -10,16 +11,30 @@ impl Renderer {
     /// `chain` with the game's background in place of `{game.backdrop}`; `chain` itself when
     /// it doesn't name it.
     pub(super) fn backdrop<'c>(&self, theme: &Theme, game: Option<&Game>, chain: &'c Chain) -> Cow<'c, Chain> {
-        expand(chain, theme.backdrop().of(game))
+        if !chain.0.iter().any(|e| e == BACKDROP) {
+            return Cow::Borrowed(chain);
+        }
+        Cow::Owned(expand(chain, &layered(theme.backdrop().of(game), self.opts.game_background)))
     }
+}
+
+/// The theme's order with the player's choice for the theme in front of it: their pick first,
+/// and no video when they picked a picture.
+fn layered(theme: &[Pick], choice: GameBackground) -> Vec<Pick> {
+    let first = match choice {
+        GameBackground::Theme => return theme.to_vec(),
+        GameBackground::Video => Pick::Video,
+        GameBackground::Picture => Pick::Hero,
+        GameBackground::Cover => Pick::Cover,
+    };
+    let video = choice == GameBackground::Video;
+    let rest = theme.iter().copied().filter(|p| *p != first && (video || *p != Pick::Video));
+    std::iter::once(first).chain(rest).collect()
 }
 
 /// `chain` with `picks` in place of `{game.backdrop}`. Videos lead a chain, so a video it brings
 /// goes before every picture; an entry already there isn't added twice.
-fn expand<'c>(chain: &'c Chain, picks: &[Pick]) -> Cow<'c, Chain> {
-    if !chain.0.iter().any(|e| e == BACKDROP) {
-        return Cow::Borrowed(chain);
-    }
+fn expand(chain: &Chain, picks: &[Pick]) -> Chain {
     let mut entries: Vec<String> = Vec::with_capacity(chain.0.len() + picks.len());
     for e in &chain.0 {
         if e == BACKDROP {
@@ -35,7 +50,7 @@ fn expand<'c>(chain: &'c Chain, picks: &[Pick]) -> Cow<'c, Chain> {
             out.push(e);
         }
     }
-    Cow::Owned(Chain(out))
+    Chain(out)
 }
 
 /// Every text `{game.backdrop}` can become, so a view that names it compiles them when it is
@@ -69,7 +84,27 @@ mod tests {
         assert_eq!(expand(&c, &[Video, Console]).0, ["video:intro.mp4", "video:{art.video}", "{game.consoleart.hero}"]);
         // A chain without it is the same chain, not a copy.
         let c = chain(&["{art.hero}"]);
-        assert!(matches!(expand(&c, &[Cover]), Cow::Borrowed(_)));
+        let plain = Theme::new("p", ThemeFile::default(), None);
+        assert!(matches!(Renderer::new().backdrop(&plain, None, &c), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn the_players_choice_comes_first_and_a_picture_means_no_video() {
+        let theme = [Video, Banner, Cover];
+        assert_eq!(layered(&theme, GameBackground::Theme), [Video, Banner, Cover]);
+        assert_eq!(layered(&[Hero, Cover], GameBackground::Video), [Video, Hero, Cover]);
+        assert_eq!(layered(&theme, GameBackground::Video), [Video, Banner, Cover]);
+        assert_eq!(layered(&theme, GameBackground::Picture), [Hero, Banner, Cover]);
+        assert_eq!(layered(&theme, GameBackground::Cover), [Cover, Banner]);
+        // Through the renderer: the player's choice, for every element naming the backdrop.
+        let t = Theme::new("t", ThemeFile::parse("[backdrop]\norder = [\"hero\"]\n").unwrap(), None);
+        let mut r = Renderer::new();
+        let c = chain(&["{game.backdrop}"]);
+        r.opts.game_background = GameBackground::Video;
+        assert_eq!(r.backdrop(&t, None, &c).0, ["video:{art.video}", "{art.hero}"]);
+        // A chain the theme wrote by hand is the theme's.
+        let own = chain(&["{art.hero}"]);
+        assert_eq!(r.backdrop(&t, None, &own).0, ["{art.hero}"]);
     }
 
     #[test]

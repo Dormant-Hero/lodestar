@@ -1131,6 +1131,7 @@ impl ControllerUi {
     /// the home page, the running game, the pointer.
     fn frame_start(&mut self, ui: &egui::Ui, st: &mut AppState, has_input: bool, now: f64) {
         self.renderer.opts = crate::theme::render::ViewOpts::from_config(&st.config.controller);
+        self.renderer.opts.game_background = st.game_background();
         // Theme videos rest while a game runs.
         self.renderer.opts.videos &= self.running.is_none();
         log::trace!("controller frame");

@@ -238,6 +238,8 @@ pub struct ViewOpts {
     /// Theme transitions jump to their end state (`[controller] reduce_motion`, else the
     /// desktop's "no animations").
     pub reduce_motion: bool,
+    /// The player's "Game background" for the theme drawn (`{game.backdrop}`, backdrop.rs).
+    pub game_background: crate::config::GameBackground,
 }
 
 impl Default for ViewOpts {
@@ -252,6 +254,7 @@ impl Default for ViewOpts {
             text_scale: 1.0,
             videos: true,
             reduce_motion: false,
+            game_background: crate::config::GameBackground::Theme,
         }
     }
 }
@@ -275,6 +278,8 @@ impl ViewOpts {
             text_scale: c.text_size.factor(),
             videos: c.theme_videos,
             reduce_motion: c.reduce_motion.unwrap_or_else(desktop_reduces_motion),
+            // Per theme: the caller sets it for the theme it draws.
+            game_background: crate::config::GameBackground::Theme,
         }
     }
 }

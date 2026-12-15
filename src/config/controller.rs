@@ -2,6 +2,7 @@
 //! button prompts.
 
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -93,6 +94,62 @@ pub struct ControllerConfig {
     /// desktop's own "no animations" setting (KDE: animation speed "Instant").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reduce_motion: Option<bool>,
+    /// The player's own choices per controller theme ("Your choices for <theme>"), by the
+    /// theme's identity (`theme::identities`), so they stay when the theme updates and a copy
+    /// of it can't take them. Never in the theme's own folder.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub theme_choices: BTreeMap<String, ThemeChoices>,
+}
+
+/// What the player chose for one theme. Every choice left at the theme's own is left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeChoices {
+    #[serde(skip_serializing_if = "GameBackground::is_theme")]
+    pub game_background: GameBackground,
+}
+
+impl ThemeChoices {
+    pub fn is_empty(&self) -> bool {
+        *self == ThemeChoices::default()
+    }
+}
+
+/// "Game background": what a theme's `{game.backdrop}` shows first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GameBackground {
+    /// As the theme says.
+    #[default]
+    Theme,
+    /// The game's own video when it has one, then the theme's pictures.
+    Video,
+    /// The game's background picture (its hero), no video.
+    Picture,
+    /// The game's cover, no video.
+    Cover,
+}
+
+impl GameBackground {
+    pub const ALL: [GameBackground; 4] =
+        [GameBackground::Theme, GameBackground::Video, GameBackground::Picture, GameBackground::Cover];
+
+    pub fn is_theme(&self) -> bool {
+        *self == GameBackground::Theme
+    }
+
+    pub fn next(self) -> GameBackground {
+        let i = GameBackground::ALL.iter().position(|g| *g == self).unwrap_or(0);
+        GameBackground::ALL[(i + 1) % GameBackground::ALL.len()]
+    }
+}
+
+// A value a later Lodestar writes reads as the theme's own choice, so the settings still load.
+impl<'de> Deserialize<'de> for GameBackground {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let t = String::deserialize(d)?;
+        Ok(GameBackground::ALL.into_iter().find(|g| format!("{g:?}").eq_ignore_ascii_case(&t)).unwrap_or_default())
+    }
 }
 
 /// Settings → Categories: the player's changes to the categories controller mode lists, by
@@ -247,6 +304,20 @@ impl ButtonPrompts {
 }
 
 impl ControllerConfig {
+    /// The player's "Game background" for the theme with this identity.
+    pub fn game_background(&self, identity: &str) -> GameBackground {
+        self.theme_choices.get(identity).map(|c| c.game_background).unwrap_or_default()
+    }
+
+    /// Set it; the theme's own choice leaves no entry behind.
+    pub fn set_game_background(&mut self, identity: &str, g: GameBackground) {
+        let c = self.theme_choices.entry(identity.to_string()).or_default();
+        c.game_background = g;
+        if c.is_empty() {
+            self.theme_choices.remove(identity);
+        }
+    }
+
     /// Navigation sounds play with this theme.
     pub fn sounds_enabled(&self, theme: &crate::theme::model::ThemeFile) -> bool {
         self.nav_sounds.enabled(!theme.sounds.is_empty())
@@ -298,6 +369,7 @@ impl Default for ControllerConfig {
             categories: Categories::default(),
             steam_home: None,
             reduce_motion: None,
+            theme_choices: BTreeMap::new(),
         }
     }
 }

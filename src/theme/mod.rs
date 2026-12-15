@@ -110,10 +110,9 @@ pub struct ThemeInfo {
     pub meta: ThemeMeta,
     /// None = built-in.
     pub dir: Option<PathBuf>,
-    /// What Lodestar keeps per theme is keyed by this (identities.rs). The loader reads it once
-    /// the stored theme choice is an identity; nothing looks a theme up by it before then,
-    /// because a folder key is itself a valid id (see `load_checked`).
-    #[allow(dead_code)]
+    /// What Lodestar keeps per theme is keyed by this (identities.rs): the player's choices
+    /// for it (`ControllerConfig::theme_choices`). The stored theme choice is still a folder
+    /// key, not an identity, because a folder key is itself a valid id (see `load_checked`).
     pub identity: String,
     /// Lodestar's importer made the folder (its options can be rebuilt).
     pub imported: bool,

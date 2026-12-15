@@ -89,6 +89,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.use_theme(Part::Controller, &k);
     }
     hint_text(ui, "The desktop UI uses a theme's colours and fonts; controller mode uses its full layout.", pal);
+    your_choices::show(ui, st, pal, desk);
     theme_options::show(ui, st, pal);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
