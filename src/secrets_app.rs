@@ -110,6 +110,7 @@ impl AppState {
             from_config: self.config.secrets_in_file.values().clone(),
             recorded: self.config.keys_in_keyring.clone(),
             cleared: self.config.keys_cleared.clone(),
+            dismissed: self.config.keys_dismissed.clone(),
             watch_for: self.secrets.watch_for.unwrap_or_else(keyring_wait),
             own_file: self.config.private_file_only,
             wake: Box::new(move || ctx.request_repaint()),
@@ -287,7 +288,13 @@ impl AppState {
                 changed = true;
             }
         }
-        changed
+        // A dismissed key is asked for again once it is back (typed, or given back) and then
+        // missing, and forgotten with its record.
+        let (dismissed, recorded, held) =
+            (&mut self.config.keys_dismissed, &self.config.keys_in_keyring, &self.secrets.held);
+        let before = dismissed.len();
+        dismissed.retain(|n| recorded.contains(n) && !held.contains_key(n));
+        changed | (dismissed.len() != before)
     }
 
     /// Note in the settings what the keeper says of the keyring: its everyday name while it
@@ -343,14 +350,13 @@ impl AppState {
     }
 
     /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
-    /// Only their names are forgotten; any copy in the keyring stays, and is read again if the
-    /// keyring gives it back.
+    /// They stay recorded: any copy in the keyring stays, is read again if the keyring gives it
+    /// back, and is removed if the user clears the key later.
     pub(crate) fn dismiss_keyring_missing(&mut self) {
-        // The ones the notice names: a key typed again since stays recorded (a copy of it may
-        // still be in the keyring).
+        // The ones the notice names (a key typed again since isn't asked for anyway).
         let Some((names, _)) = self.keys_not_given_back() else { return };
         let names: BTreeSet<String> = names.into_iter().collect();
-        self.config.keys_in_keyring.retain(|n| !names.contains(n));
+        self.config.keys_dismissed.extend(names.iter().cloned());
         self.secrets.missing = None;
         if let Some(k) = &self.secrets.keeper {
             k.forget_missing(names);
@@ -467,9 +473,9 @@ impl AppState {
         if s.waiting {
             return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
-        // Lodestar kept keys in it before (or knows its name, which stays after Dismiss): it is
-        // missing, not absent from this desktop.
-        let had_keyring = !self.config.keys_in_keyring.is_empty() || self.config.wallet_program.is_some();
+        // Lodestar kept keys in it before (dismissed ones too): it is missing, not absent from
+        // this desktop.
+        let had_keyring = !self.config.keys_in_keyring.is_empty();
         let (place, button) = match &s.place {
             Some(Place::File(_)) if s.watching && had_keyring => (
                 "Waiting for your desktop's keyring to start. Meanwhile, keys you change are kept in a private file \
@@ -599,6 +605,7 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         from_config: Default::default(),
         recorded: config.keys_in_keyring.clone(),
         cleared: config.keys_cleared.clone(),
+        dismissed: config.keys_dismissed.clone(),
         // A command-line run doesn't wait for a keyring to start.
         watch_for: Duration::ZERO,
         own_file: config.private_file_only,

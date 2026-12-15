@@ -221,6 +221,8 @@ pub const NAMES_ONLY: &[&str] = &[
     "keys_in_keyring",
     // The names of keys the user cleared while a copy stayed in the keyring.
     "keys_cleared",
+    // The names of keys the keyring didn't give back that the user doesn't want asked for.
+    "keys_dismissed",
     // The keys a config.toml Lodestar couldn't read named, for Settings to ask for.
     "keys_lost",
     "keys_lost.names",
@@ -328,7 +330,7 @@ fn plain_words(text: &str, split: bool) -> String {
 const NAMES_ONLY_TABLE: &str = "keys_lost";
 
 /// The lists of key names config.toml keeps outside any table, by their whole paths.
-const NAMES_LISTS: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_lost.names"];
+const NAMES_LISTS: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_dismissed", "keys_lost.names"];
 
 /// Word `token` of config text, between `before` and `after`, is part of a list of key names as
 /// Lodestar writes it, at its own place: the setting of such a list (`keys_in_keyring = [` at
@@ -383,7 +385,7 @@ fn in_names_list(before: &str) -> bool {
 }
 
 /// Setting `name`, written after config text `before`, is one of the lists of key names at its
-/// own place, at the start of its line: `keys_in_keyring`, `keys_cleared` or `keys_lost.names`
+/// own place, at the start of its line: `keys_in_keyring`, `keys_cleared`, `keys_dismissed` or `keys_lost.names`
 /// outside any table, or `names` under `[keys_lost]`.
 fn is_names_list(before: &str, name: &str) -> bool {
     // The names first: the table is looked for only for these.
@@ -669,7 +671,7 @@ enum Job {
     UseKeyring,
     /// Settings' button: keep keys in the keys file from now on.
     KeepInFile,
-    /// Settings' "Dismiss": stop saying these keys weren't given back.
+    /// Settings' "Dismiss": stop saying these keys weren't given back (they stay recorded).
     ForgetMissing(BTreeSet<String>),
 }
 
@@ -686,6 +688,9 @@ pub struct Start {
     pub recorded: BTreeSet<String>,
     /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`).
     pub cleared: BTreeSet<String>,
+    /// Recorded keys the user doesn't want asked for when the keyring doesn't give them back
+    /// (`Config::keys_dismissed`).
+    pub dismissed: BTreeSet<String>,
     /// How long to wait for a keyring that isn't there at start, or turns Lodestar away, to come up
     /// (zero: not at all).
     pub watch_for: Duration,
@@ -759,8 +764,8 @@ impl Keeper {
         let _ = self.jobs.send(Job::KeepInFile);
     }
 
-    /// Stop saying the keys `names` weren't given back (their names leave the record; any copy
-    /// in the keyring stays).
+    /// Stop saying the keys `names` weren't given back. They stay recorded, so clearing one later
+    /// still removes its copy; any copy in the keyring stays.
     pub fn forget_missing(&self, names: BTreeSet<String>) {
         let _ = self.jobs.send(Job::ForgetMissing(names));
     }

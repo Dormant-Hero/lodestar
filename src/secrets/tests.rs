@@ -498,6 +498,7 @@ fn file_keeper(config_dir: &Path, from_config: BTreeMap<String, String>) -> Keep
         from_config,
         recorded: Default::default(),
         cleared: Default::default(),
+        dismissed: Default::default(),
         watch_for: Duration::ZERO,
         own_file: false,
         wake: Box::new(|| {}),
@@ -1378,6 +1379,7 @@ fn a_list_of_key_names_away_from_its_place_mentions_a_key() {
     let own = Config {
         keys_in_keyring: ["romm-password", "steam-web-api-key"].map(String::from).into(),
         keys_cleared: ["igdb-client-secret".to_string()].into(),
+        keys_dismissed: ["steam-web-api-key".to_string()].into(),
         keys_lost: KeysLost { no_copy: true, names: ["romm-token".to_string()].into(), ..Default::default() },
         ..Config::default()
     };
@@ -1385,7 +1387,7 @@ fn a_list_of_key_names_away_from_its_place_mentions_a_key() {
     assert_eq!(mentions(&format!("x = = 1\n{own}"), &names), Mentions::default(), "{own}");
     let mut r = Rng(0x6e32_6c69_7374_7321);
     for _ in 0..1000 {
-        let list = r.pick(&["keys_in_keyring", "keys_cleared", "keys_lost.names"]);
+        let list = r.pick(&["keys_in_keyring", "keys_cleared", "keys_dismissed", "keys_lost.names"]);
         let table = r.pick(&["[x.y]", "[keys_lost]", "[desktop]", "[[keys_lost]]", "[\"keys_lost\"]"]);
         let items = r.pick(&["\"v\"", "\"romm-token\", \"v\"", "\n    \"v\",\n"]);
         let at = r.below(2);

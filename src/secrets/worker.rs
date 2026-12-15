@@ -49,6 +49,9 @@ struct Worker {
     /// locked, or while the keyring couldn't be used): such a copy is never read back into use,
     /// and is removed once it can be. Kept in config.toml (`Config::keys_cleared`).
     cleared: BTreeSet<String>,
+    /// Recorded keys the user doesn't want asked for (Settings, "Dismiss"): never said missing,
+    /// but still recorded, since a copy may be in the keyring.
+    dismissed: BTreeSet<String>,
     /// The user chose to keep keys in the keys file: the keyring isn't looked for.
     own_file: bool,
     /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up:
@@ -85,6 +88,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         to_move: start.from_config,
         recorded: start.recorded,
         cleared: start.cleared,
+        dismissed: start.dismissed,
         own_file,
         watching: false,
         left_locked: false,
@@ -272,7 +276,8 @@ impl Worker {
         let names: BTreeSet<String> = self
             .recorded
             .iter()
-            .filter(|n| !self.cleared.contains(*n) && !held.is_some_and(|v| v.contains_key(*n)))
+            .filter(|n| !self.cleared.contains(*n) && !self.dismissed.contains(*n))
+            .filter(|n| !held.is_some_and(|v| v.contains_key(*n)))
             .cloned()
             .collect();
         (!names.is_empty()).then_some(Missing { names, why })
@@ -310,10 +315,10 @@ impl Worker {
     }
 
     /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
-    /// Their copies in the keyring, if any, are left alone, and are read again if it gives them
-    /// back.
+    /// They stay recorded: their copies in the keyring, if any, are left alone and read again if
+    /// it gives them back, and a key cleared later still has its copy removed.
     fn forget_missing(&mut self, names: &BTreeSet<String>) {
-        self.recorded.retain(|n| !names.contains(n));
+        self.dismissed.extend(names.iter().cloned());
         self.send_state();
     }
 
@@ -347,9 +352,11 @@ impl Worker {
         let missing = self.missing();
         if self.keyring().is_some() {
             // The names it didn't give back stay recorded: they may still be in it. Also while
-            // it asks to be unlocked (if the user declines, no later report says them again).
+            // it asks to be unlocked (if the user declines, no later report says them again),
+            // and those the user doesn't want asked for.
+            let dismissed = self.dismissed.iter().filter(|n| self.recorded.contains(*n));
             r.in_keyring = self.in_keyring.clone().map(|mut n| {
-                n.extend(missing.iter().flat_map(|l| l.names.iter().cloned()));
+                n.extend(missing.iter().flat_map(|l| l.names.iter()).chain(dismissed).cloned());
                 n
             });
         }

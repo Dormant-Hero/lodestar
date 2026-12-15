@@ -519,6 +519,11 @@ pub struct Config {
     /// once the keyring lets Lodestar (secrets.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub keys_cleared: std::collections::BTreeSet<String>,
+    /// The names of keys the keyring didn't give back that the user chose not to be asked about
+    /// again (Settings, "Dismiss"), never the keys themselves. They stay in `keys_in_keyring`: a
+    /// copy may still be in the keyring, and clearing the key later removes it (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_dismissed: std::collections::BTreeSet<String>,
     /// The desktop keyring Lodestar used last, as a plain word ("kde", "gnome", "keepassxc"), so
     /// Settings can name it when it is gone (secrets_app.rs, `secrets::provider_named`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -888,6 +893,7 @@ impl Default for Config {
             welcome_pending: false,
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
+            keys_dismissed: Default::default(),
             wallet_program: None,
             private_file_only: false,
             secrets_in_file: Default::default(),
