@@ -813,6 +813,6 @@ text = "{system.battery}"
         let saved = crate::config::Config::load(&st.paths);
         assert_eq!(saved.controller.game_background(&identity), GameBackground::Video, "saved");
         // The renderer gets it with the controller's other view options.
-        assert_eq!(st.game_background(), GameBackground::Video);
+        assert_eq!(ui.view_opts(&st).game_background, GameBackground::Video);
     }
 }

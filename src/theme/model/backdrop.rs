@@ -187,5 +187,11 @@ mod tests {
         assert!(!unused("[backdrop] systems.ps2"), "{all:?}");
         // A theme without the section writes none.
         assert!(!ThemeFile::default().to_theme_toml(None).unwrap().contains("backdrop"));
+        // A value of the wrong kind is named, and written back as it was.
+        let odd = ThemeFile::parse("[backdrop]\norder = \"hero\"\n").unwrap();
+        assert!(odd.backdrop.order.is_empty());
+        let notes = odd.notes();
+        assert!(notes.iter().any(|n| n.key.contains("[backdrop]") && n.key.contains("order")), "{notes:?}");
+        assert!(odd.to_theme_toml(None).unwrap().contains("order = \"hero\""));
     }
 }
