@@ -46,6 +46,16 @@ fn label(e: &Element) -> String {
 }
 
 /// Every text of an element that may hold bindings, with what it is.
+/// `{game.backdrop}` anywhere but as a whole entry of a picture's `path`, where it is put in.
+fn misplaced_backdrop(e: &Element) -> bool {
+    const B: &str = "{game.backdrop}";
+    let whole = match e {
+        Element::Image { path, .. } => path.0.iter().filter(|p| p.as_str() == B).count(),
+        _ => 0,
+    };
+    texts(e).iter().map(|t| t.matches(B).count()).sum::<usize>() > whole
+}
+
 fn texts(e: &Element) -> Vec<&str> {
     let c = e.common();
     let mut v: Vec<&str> = vec![];
@@ -763,6 +773,16 @@ fn check_with<'a>(
             while let Some((p, e)) = stack.pop() {
                 let c = e.common();
                 let at = Some((kind, p.clone()));
+                if misplaced_backdrop(e) {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}) uses {{game.backdrop}} where it shows nothing: it works as a picture's whole value only",
+                            label(e)
+                        ),
+                        at.clone(),
+                    );
+                }
                 for t in texts(e) {
                     for k in bindings::unknown_in(t) {
                         add(
@@ -1106,6 +1126,16 @@ id = "shelf"
         let text = "[[games.elements]]\ntype = \"image\"\npath = [\"{game.backdrop}\", \"{art.cover}\"]\n";
         let found = check(&file(text), None);
         assert!(!found.iter().any(|f| f.text.contains("backdrop")), "{found:#?}");
+        for wrong in [
+            "type = \"image\"\npath = \"x{game.backdrop}\"",
+            "type = \"image\"\npath = \"video:{game.backdrop}\"",
+            "type = \"text\"\ntext = \"{game.backdrop}\"",
+            "type = \"grid\"\nitem_image = \"{game.backdrop}\"",
+            "type = \"image\"\npath = \"{art.cover}\"\nvisible_if = \"{game.backdrop}\"",
+        ] {
+            let found = check(&file(&format!("[[games.elements]]\n{wrong}\n")), None);
+            assert!(found.iter().any(|f| f.text.contains("where it shows nothing")), "{wrong}: {found:#?}");
+        }
     }
 
     #[test]
