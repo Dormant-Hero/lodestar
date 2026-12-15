@@ -15,7 +15,7 @@
   copy, so moving or deleting the original file doesn't lose it.
 - Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md), wait a
   moment before it starts, fade it in and play it a set number of times.
-- **Your choices for <theme>** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
+- **Your choices for the controller theme** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
   background**: the theme's choice, the game's video when it has one, the background picture or the cover. One
   game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video). The
   built-in themes look as before until you choose.

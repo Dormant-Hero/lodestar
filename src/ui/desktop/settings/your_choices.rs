@@ -11,6 +11,12 @@ use crate::ui::desktop::actions::Action;
 use crate::ui::game_background as gb;
 use egui::{RichText, Ui};
 
+/// The box's title: the controller theme by name, so a theme called "Lodestar" doesn't read as
+/// the app's own settings (the desktop's Game background row is just below).
+fn title(name: &str) -> String {
+    format!("Your choices for the controller theme “{name}”")
+}
+
 pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut DesktopUi) {
     if !gb::shown(st) {
         return;
@@ -20,7 +26,7 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut Desktop
     let name = if name.is_empty() { "your controller theme" } else { name };
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).stroke(egui::Stroke::new(1.0, pal.border)).show(ui, |ui| {
-        ui.label(RichText::new(format!("Your choices for {name}")).size(15.0).strong().color(pal.text));
+        ui.label(RichText::new(title(name)).size(15.0).strong().color(pal.text));
         hint_text(ui, "Your own choices win over the theme's. They stay when the theme updates.", pal);
         ui.add_space(2.0);
         let cur = st.game_background();
@@ -61,4 +67,12 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut Desktop
         });
         hint_text(ui, "For one game: Edit Game Details → Media → Video.", pal);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_box_names_the_controller_theme() {
+        assert_eq!(super::title("Lodestar"), "Your choices for the controller theme “Lodestar”");
+    }
 }
