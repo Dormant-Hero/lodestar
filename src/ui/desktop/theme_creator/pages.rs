@@ -1,5 +1,5 @@
 //! The theme-wide pages: details for sharing, colours and colour schemes, fonts, console
-//! pictures, sounds and music, variants / screen shapes / console looks, the check, the whole
+//! pictures, the game's background, sounds and music, variants / screen shapes / console looks, the check, the whole
 //! theme file; and the export window.
 
 use super::super::Pal;
@@ -15,12 +15,15 @@ use crate::theme::*;
 use egui::{RichText, Ui, vec2};
 use std::path::{Path, PathBuf};
 
+mod backdrop;
+
 pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, page: Page) {
     match page {
         Page::Details => details(ui, st, d, pal),
         Page::Colours => colours(ui, d, pal),
         Page::Fonts => fonts(ui, d, pal),
         Page::Consoles => consoles(ui, st, d, pal),
+        Page::Background => backdrop::page(ui, st, d, pal),
         Page::Sounds => sounds(ui, d, pal),
         Page::Choices => choices(ui, st, d, pal),
         Page::Check => check(ui, d, pal),

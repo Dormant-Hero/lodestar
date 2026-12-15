@@ -45,7 +45,8 @@ pub fn themes_choice(theme: &Theme) -> String {
     }
 }
 
-fn pick_words(p: Pick) -> &'static str {
+/// A picture of `[backdrop]` in words: "background picture", "console picture".
+pub fn pick_words(p: Pick) -> &'static str {
     match p {
         Pick::Video => "video",
         Pick::Hero => "background picture",

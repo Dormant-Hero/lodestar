@@ -826,8 +826,12 @@ fn every_section() -> ThemeFile {
             },
         )]
         .into(),
-        // The creator's Game background page comes with its own rows.
-        backdrop: Default::default(),
+        backdrop: crate::theme::Backdrop {
+            order: vec!["video".into(), "hero".into()],
+            systems: [("steam".to_string(), vec!["banner".to_string()])].into(),
+            extra: toml::Table::new(),
+            unread: Default::default(),
+        },
         unread: Default::default(),
     }
 }

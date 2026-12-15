@@ -80,6 +80,7 @@ pub const ALL: &[Binding] = &[
     b("Game art", "art.banner", "Banner", Picture),
     b("Game art", "art.icon", "Icon", Picture),
     b("Game art", "art.video", "The game's own video (a picture's video: video:{art.video})", Picture),
+    b("Game art", "game.backdrop", "The game's background, in the order of the Game background page", Picture),
     b("Collection", "collection.name", "Name", Text),
     b("Collection", "collection.countlabel", "Games (“12 games”)", Text),
     b("Collection", "collection.count", "Number of games", Text),

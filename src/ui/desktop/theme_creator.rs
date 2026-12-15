@@ -59,6 +59,7 @@ pub(crate) enum Page {
     Colours,
     Fonts,
     Consoles,
+    Background,
     Sounds,
     Choices,
     Check,
@@ -66,12 +67,13 @@ pub(crate) enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::Layout,
         Page::Details,
         Page::Colours,
         Page::Fonts,
         Page::Consoles,
+        Page::Background,
         Page::Sounds,
         Page::Choices,
         Page::Check,
@@ -85,6 +87,7 @@ impl Page {
             Page::Colours => "Colours",
             Page::Fonts => "Fonts",
             Page::Consoles => "Console pictures",
+            Page::Background => "Game background",
             Page::Sounds => "Sounds & music",
             Page::Choices => "Variants & shapes",
             Page::Check => "Check",
