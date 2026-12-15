@@ -73,10 +73,12 @@ struct Loaded {
 /// What the loader threads send back.
 enum Msg {
     Font(Loaded),
-    /// The keys of the files a job's theme may use, sent before the job's fonts.
+    /// The files of a job's theme within the font limits, with the sizes they were counted at,
+    /// sent before the job's fonts.
     Kept {
         theme: String,
-        keys: HashSet<String>,
+        serial: u64,
+        sizes: HashMap<String, u64>,
     },
     /// The worker has sent every font of this job.
     Done {
@@ -151,9 +153,10 @@ pub struct FontRegistry {
     serial: u64,
     /// theme key -> serial of its last job, until the worker has done it.
     outstanding: HashMap<String, u64>,
-    /// theme key -> keys of the theme's files within the font limits, from its newest job the
-    /// worker has answered. A theme uses no file of its folder before that answer.
-    kept: HashMap<String, HashSet<String>>,
+    /// theme key -> (serial, the files within the font limits with their sizes) of its newest
+    /// job the worker has answered. A theme uses no file of its folder before that answer
+    /// (`usable_files`).
+    kept: HashMap<String, (u64, HashMap<String, u64>)>,
     /// (theme key, theme pointer) of the last `ensure` call.
     last_sig: Vec<(String, usize)>,
     dirty: bool,
@@ -227,9 +230,10 @@ impl FontRegistry {
                     self.ready.insert(l.key, l.data);
                     self.dirty = true;
                 }
-                Msg::Kept { theme, keys } => {
-                    if self.kept.get(&theme) != Some(&keys) {
-                        self.kept.insert(theme, keys);
+                Msg::Kept { theme, serial, sizes } => {
+                    let before = self.usable_files(&theme);
+                    self.kept.insert(theme.clone(), (serial, sizes));
+                    if self.usable_files(&theme) != before {
                         self.dirty = true;
                     }
                 }
@@ -391,6 +395,22 @@ impl FontRegistry {
         }
     }
 
+    /// The files of its folder a theme may use now: those the worker's answer to its newest job
+    /// kept within the font limits. Until that answer comes, the files an older answer kept that
+    /// the newest list of fonts can't push past the limits.
+    fn usable_files(&self, theme: &str) -> HashSet<String> {
+        let Some((serial, sizes)) = self.kept.get(theme) else {
+            return HashSet::new();
+        };
+        match self.sent.get(theme) {
+            Some((newest, keys)) if newest != serial => {
+                let files: Vec<&String> = keys.iter().filter(|k| FontSource::is_file_key(k)).collect();
+                check::still_kept(&files, sizes)
+            }
+            _ => sizes.keys().cloned().collect(),
+        }
+    }
+
     fn rebuild(&mut self, ctx: &egui::Context) {
         let mut defs = FontDefinitions::default();
         // Host fallbacks that loaded, in order; appended to every family (egui's own included).
@@ -410,13 +430,13 @@ impl FontRegistry {
         let mut next: HashMap<String, HashMap<String, Arc<str>>> = HashMap::new();
         let mut used: HashSet<&str> = host.iter().map(String::as_str).collect();
         for (theme, refs) in &self.wanted {
-            let kept = self.kept.get(theme);
+            let usable = self.usable_files(theme);
             for (r, src_key) in refs {
                 let Some(Some(_)) = self.ready.get(src_key) else {
                     continue;
                 };
                 // A file may be loaded for another theme and still be past this one's limits.
-                if FontSource::is_file_key(src_key) && !kept.is_some_and(|k| k.contains(src_key)) {
+                if FontSource::is_file_key(src_key) && !usable.contains(src_key) {
                     continue;
                 }
                 let fam: Arc<str> = format!("{theme}:{r}").into();
@@ -662,13 +682,10 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
         }
         size
     });
-    let mut keys = HashSet::new();
     let mut past = vec![];
     for (&(key, path), fit) in files.iter().zip(fits) {
         if fit == check::Fit::Past {
             past.push((key, path));
-        } else {
-            keys.insert(key.clone());
         }
         if fit != check::Fit::Kept {
             sizes.remove(key);
@@ -678,7 +695,7 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
         log::warn!("{line}");
     }
     let past: HashSet<String> = past.into_iter().map(|(key, _)| key.clone()).collect();
-    tx.send(Msg::Kept { theme: job.theme.clone(), keys }).ok()?;
+    tx.send(Msg::Kept { theme: job.theme.clone(), serial: job.serial, sizes: sizes.clone() }).ok()?;
     job.sources.retain(|(key, _)| !past.contains(key));
     Some((job, sizes))
 }

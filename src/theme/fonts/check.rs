@@ -14,7 +14,7 @@ use skrifa::outline::pen::ControlBoundsPen;
 use skrifa::outline::{DrawSettings, HintingInstance};
 use skrifa::raw::TableProvider;
 use skrifa::{GlyphId, MetadataProvider};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -205,6 +205,26 @@ pub(super) fn caps<K: Eq + Hash>(files: &[K], mut size: impl FnMut(&K) -> Option
         verdicts.push(fit);
     }
     verdicts
+}
+
+/// The files of `kept` (with the sizes counted for them) that `files`, a theme's files in the
+/// order the limits count them, keeps within the limits whatever the sizes of its other files:
+/// each of those may be up to `MAX_FONT_BYTES`.
+pub(super) fn still_kept(files: &[&String], kept: &HashMap<String, u64>) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    let (mut count, mut total) = (0, 0);
+    let mut still = HashSet::new();
+    for &file in files {
+        if !seen.insert(file) {
+            continue;
+        }
+        count += 1;
+        total += kept.get(file).copied().unwrap_or(MAX_FONT_BYTES);
+        if count <= MAX_THEME_FONT_FILES && total <= MAX_THEME_FONT_BYTES && kept.contains_key(file) {
+            still.insert(file.clone());
+        }
+    }
+    still
 }
 
 #[cfg(test)]

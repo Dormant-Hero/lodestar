@@ -853,3 +853,73 @@ fn a_file_past_the_limits_is_named_once_per_theme() {
     assert!(past_lines(&mut told, "T", Some(folder), &past).is_empty());
     assert_eq!(past_lines(&mut told, "U", Some(folder), &past).len(), 1);
 }
+
+#[test]
+fn files_a_new_list_cannot_push_past_the_limits_stay() {
+    let keys: Vec<String> = (0..62).map(|i| format!("f{i:02}")).collect();
+    let all: Vec<&String> = keys.iter().collect();
+    let kept: HashMap<String, u64> = keys[..60].iter().map(|k| (k.clone(), 1024)).collect();
+    // A new file named before the last one kept may take its place.
+    let new_first: Vec<&String> = [&keys[61]].into_iter().chain(all[..60].iter().copied()).collect();
+    let still = super::still_kept(&new_first, &kept);
+    assert_eq!(still.len(), 59);
+    assert!(!still.contains(&keys[59]));
+    // One named after them can't, and a file named twice counts once.
+    let twice_then_new: Vec<&String> = [all[0]].iter().chain(&all[..60]).chain([&all[61]]).copied().collect();
+    assert_eq!(super::still_kept(&twice_then_new, &kept).len(), 60);
+    // A new file counts as the biggest a file may be.
+    let big: HashMap<String, u64> = keys[..2].iter().map(|k| (k.clone(), MB_40)).collect();
+    let between = [&keys[0], &keys[61], &keys[1]];
+    assert_eq!(super::still_kept(&between, &big), HashSet::from([keys[0].clone()]));
+}
+
+#[test]
+fn an_edit_that_may_push_a_font_past_the_limits_holds_only_that_font_back() {
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let dir = tempfile::tempdir().unwrap();
+    let mut fonts = vec![("regular".to_string(), "f00.ttf".to_string())];
+    for i in 0..60 {
+        std::fs::write(dir.path().join(format!("f{i:02}.ttf")), egui_font()).unwrap();
+        if i > 0 {
+            fonts.push((format!("x{i:02}"), format!("f{i:02}.ttf")));
+        }
+    }
+    std::fs::write(dir.path().join("a.ttf"), egui_font()).unwrap();
+    std::fs::write(dir.path().join("u.ttf"), titillium).unwrap();
+    let list: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let t = theme_naming("T", dir.path(), &list);
+    fonts.push(("a".into(), "a.ttf".into()));
+    let list: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let edited = theme_naming("T", dir.path(), &list);
+    let u = theme_naming("U", dir.path(), &[("regular", "u.ttf".into())]);
+    let (entered, checking) = crossbeam_channel::bounded(1);
+    let (go, wait) = crossbeam_channel::bounded(1);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    reg.check = Arc::new(move |d: &FontData| {
+        if d.bytes().len() == titillium.len() {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+        }
+        super::font(d)
+    });
+    let refs = [None, Some("x59"), Some("a")];
+    settle(&mut reg, &ctx, &[&t], &refs);
+    assert_eq!(reg.family(&t, Some("x59")), named("T:x59"));
+    // The worker is busy with another theme's font while the edit's list waits for an answer.
+    frame(&mut reg, &ctx, &[&u, &t], &refs);
+    checking.recv().unwrap();
+    let held = |reg: &FontRegistry| {
+        assert_eq!(reg.family(&edited, None), named("T:regular"), "the other fonts stay");
+        assert_eq!(reg.family(&edited, Some("x59")), named("T:regular"), "the new font may take its place");
+    };
+    // egui draws with the fonts set in a frame from the next one on.
+    frame(&mut reg, &ctx, &[&u, &edited], &refs);
+    for _ in 0..5 {
+        frame(&mut reg, &ctx, &[&u, &edited], &refs);
+        held(&reg);
+    }
+    go.send(()).unwrap();
+    settle_watching(&mut reg, &ctx, &[&u, &edited], &refs, held);
+    assert_eq!(reg.family(&edited, Some("a")), named("T:a"));
+}
