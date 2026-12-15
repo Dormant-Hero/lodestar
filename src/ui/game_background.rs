@@ -80,7 +80,7 @@ pub fn for_game(theme: &Theme, name: &str, game: &Game, choice: GameBackground) 
     if own == Some(ThemeVideo::Pictures) {
         return format!("{name} shows this game's pictures, never its video.");
     }
-    if theme.file.shows_backdrop() {
+    if theme.file.plays_backdrop_video() {
         if crate::theme::render::backdrop_picks(theme, Some(game), choice).contains(&Pick::Video) {
             if game.art.video.is_none() {
                 return format!(
@@ -144,6 +144,9 @@ mod tests {
         assert!(says(&pictures, &g, GameBackground::Theme).starts_with("Aurora shows pictures"));
         g.edits.theme_video = Some(ThemeVideo::Video);
         assert_eq!(says(&backdrop, &g, GameBackground::Cover), "Aurora plays this game's video as its background.");
+        // Only a blurred picture names the game's background: it never plays the video.
+        let blurred = t("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\nblur = 0.02\n");
+        assert!(says(&blurred, &g, GameBackground::Cover).starts_with("Aurora shows pictures"));
         g.edits.theme_video = Some(ThemeVideo::Pictures);
         for th in [&backdrop, &by_hand] {
             assert_eq!(says(th, &g, GameBackground::Video), "Aurora shows this game's pictures, never its video.");

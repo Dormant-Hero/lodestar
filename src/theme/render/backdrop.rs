@@ -243,7 +243,6 @@ mod tests {
             ("Fullscreen", "hero", &hero),
             ("Fullscreen", "backdrop", &three),
             ("Fullscreen", "backdrop", &three),
-            ("Atlas", "wash", &["{collection.art.hero}", "{art.hero}"]),
             ("Classic", "art", &three),
             ("Meridian", "art", &three),
             ("Single Row", "pn_picture", &three),
@@ -281,8 +280,8 @@ mod tests {
                     r.opts.game_background = GameBackground::Cover;
                     let cover = r.backdrop(&theme, Some(g), path, blurred);
                     assert!(
-                        cover.0.iter().position(|e| e == "{art.cover}")
-                            < cover.0.iter().position(|e| e == "{art.hero}"),
+                        cover.0.iter().position(|e| e == "{art.cover}").unwrap()
+                            < cover.0.iter().position(|e| e == "{art.hero}").unwrap(),
                         "{key}"
                     );
                 }

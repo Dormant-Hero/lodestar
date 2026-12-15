@@ -924,6 +924,21 @@ impl ThemeFile {
         yes
     }
 
+    /// Some sharp picture of the theme shows the game's background, so it can play the game's
+    /// video there: a blurred one shows it as pictures only.
+    pub fn plays_backdrop_video(&self) -> bool {
+        let mut yes = false;
+        self.each_element(&mut |_, e| {
+            if let Element::Image { path, common, .. } = e
+                && common.blur.get() <= 0.0
+                && path.0.iter().any(|p| p == BACKDROP)
+            {
+                yes = true;
+            }
+        });
+        yes
+    }
+
     /// Some picture of the theme shows the game's background as `[backdrop]` names it
     /// (`{game.backdrop}`), so the player's "Game background" changes what it shows.
     pub fn shows_backdrop(&self) -> bool {

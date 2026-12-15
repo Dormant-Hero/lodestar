@@ -35,11 +35,6 @@ title = "builtin:titillium-web-semibold"
 medium = "builtin:titillium-web-semibold"
 light = "builtin:titillium-web-light"
 
-# The game's background: what pictures naming {game.backdrop} show, in order. A player can
-# put another first, or the game's video, in Settings (Your choices for this theme).
-[backdrop]
-order = ["hero"]
-
 # ------------------------------------------------------------------ collections
 
 [collections]
@@ -159,7 +154,7 @@ background = "@background"
 type = "image"
 name = "wash"
 id = "wash"
-path = ["{collection.art.hero}", "{game.backdrop}"]
+path = ["{collection.art.hero}", "{art.hero}"]
 size = [1.0, 1.0]
 fit = "cover"
 blur = 0.03
