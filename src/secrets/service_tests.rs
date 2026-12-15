@@ -1307,8 +1307,9 @@ fn settings_line_while_the_keyring_is_away() {
 }
 
 /// Clearing a key config.toml says the keyring holds while no keyring is on the bus: the keys
-/// file loses it and Settings says a copy may still be in the keyring, but not that the keyring
-/// stopped answering (there is none to answer).
+/// file loses it, and Settings says neither that the keyring stopped answering (there is none to
+/// answer) nor that a copy is still there (none was seen); any copy is removed at a start that
+/// reaches the keyring.
 #[test]
 fn clearing_a_key_without_a_keyring_says_no_keyring_stopped_answering() {
     let Some(bus) = PrivateBus::start() else { return };
@@ -1320,10 +1321,34 @@ fn clearing_a_key_without_a_keyring_says_no_keyring_stopped_answering() {
     k.sync(BTreeMap::new());
     let r = next(&k);
     assert_eq!(r.place, Some(Place::File(keys.path.clone())), "{r:?}");
-    assert!(r.notice.is_none(), "{r:?}");
+    assert!(r.notice.is_none() && r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.cleared, Some(names(&["steam-web-api-key"])));
+    assert!(!keys.exists());
+}
+
+/// A key the keyring answered without, typed again and cleared after the keyring stopped
+/// answering: no copy was seen this run, so none is said to be still there. One the keyring did
+/// give back, cleared the same way, is (Lodestar saw it and couldn't remove it).
+#[test]
+fn clearing_a_key_the_keyring_didnt_give_back_says_nothing_of_a_copy() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY-old")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "igdb-client-id"], Duration::ZERO);
+    let r = next(&k);
+    assert_eq!(r.missing.map(|m| m.names), Some(names(&["igdb-client-id"])));
+    mock.state.lock().create_fails = true;
+    k.sync(map(&[("steam-web-api-key", "TESTKEY-old"), ("igdb-client-id", "TESTKEY-igdb")]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    k.sync(map(&[("steam-web-api-key", "TESTKEY-old")]));
+    let r = next(&k);
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.cleared, Some(names(&["igdb-client-id"])));
+    k.sync(BTreeMap::new());
+    let r = next(&k);
     let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
     assert!(problem.contains("an old copy is still there"), "{problem}");
-    assert!(!keys.exists());
+    assert_eq!(r.cleared, Some(names(&["igdb-client-id", "steam-web-api-key"])));
 }
 
 /// A keyring that doesn't come up in time: the keys config.toml says it holds that nothing else

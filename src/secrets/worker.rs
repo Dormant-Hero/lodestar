@@ -606,17 +606,19 @@ impl Worker {
         if self.file.exists() {
             self.file.delete(name).map_err(|e| not_removed(name, &e))?;
         }
-        // One recorded there may be in it even when a read didn't give it back (the notice says
-        // so), and so may one a read found.
-        let in_keyring = self.recorded.contains(name) || self.in_keyring.as_ref().is_some_and(|n| n.contains(name));
+        // One a read found is in it; one recorded there may be, even when a read didn't give it
+        // back (the notice says so).
+        let found = self.in_keyring.as_ref().is_some_and(|n| n.contains(name));
+        let in_keyring = found || self.recorded.contains(name);
         // Out of use, as the user chose: no longer one the keyring should give back.
         self.recorded.remove(name);
         if !in_keyring {
             return Ok(None);
         }
-        if self.own_file {
-            // The keyring is left alone, as the user chose: its copy is never read back into
-            // use, and is removed if the user goes back to the keyring. Nothing went wrong.
+        // The keyring is left alone, as the user chose, or there is none to ask and no copy was
+        // seen in it this run: a copy, if there is one, is never read back into use, and is
+        // removed at a start that reaches the keyring. Nothing went wrong to tell.
+        if self.own_file || (self.keyring().is_none() && !found) {
             self.cleared.insert(name.to_string());
             return Ok(None);
         }
