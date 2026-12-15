@@ -1594,6 +1594,31 @@ fn trying_a_keyring_that_stopped_answering_again_looks_for_it_anew() {
     assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
 }
 
+/// Without a session bus to ask (none given, as for a test home, or none there at all) no keyring
+/// was asked, so none is said not to have given keys back.
+#[test]
+fn without_a_bus_to_ask_no_keys_are_called_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let nowhere = Bus::Address(format!("unix:path={}", dir.path().join("no-bus").display()));
+    for bus in [None, Some(nowhere)] {
+        let k = Keeper::start(Start {
+            bus,
+            config_dir: dir.path().to_path_buf(),
+            application: "lodestar".into(),
+            from_config: BTreeMap::new(),
+            recorded: names(&["steam-web-api-key"]),
+            cleared: Default::default(),
+            dismissed: Default::default(),
+            watch_for: Duration::ZERO,
+            own_file: false,
+            wake: Box::new(|| {}),
+        });
+        let r = next(&k);
+        assert!(matches!(r.place, Some(Place::File(_))), "{r:?}");
+        assert_eq!(r.missing, None, "{r:?}");
+    }
+}
+
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
 /// of the plain "didn't respond" notice.
 #[test]

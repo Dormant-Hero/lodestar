@@ -61,6 +61,9 @@ struct Worker {
     left_locked: bool,
     /// The wait after the start ran out with no keyring, and none was looked for since.
     waited_out: bool,
+    /// The last look for the keyring reached a session bus: without one no keyring was asked,
+    /// and none is said not to have given keys back.
+    bus_seen: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// The problems the last report said: a report of a change of state alone says them again
@@ -93,6 +96,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         watching: false,
         left_locked: false,
         waited_out: false,
+        bus_seen: false,
         said: Cell::new(None),
         problems: RefCell::default(),
         loads: 0,
@@ -175,11 +179,14 @@ impl Worker {
         self.fallback = None;
         self.left_locked = false;
         self.waited_out = false;
+        self.bus_seen = false;
         if self.own_file {
             return;
         }
         let Some(bus) = &self.bus else { return };
-        match service::connect(bus) {
+        let found = service::connect(bus);
+        self.bus_seen = found.is_ok();
+        match found {
             // No bus at all, or nothing on it keeps secrets: the keys file.
             Err(e) => log::info!("no session bus for a keyring ({e:#}); keys go to {}", self.file.path.display()),
             Ok(None) => {}
@@ -259,8 +266,9 @@ impl Worker {
     }
 
     /// Keys config.toml says the keyring holds that it didn't give back, and why. None while
-    /// waiting for it, when the user keeps keys in the file, or when the user left it (or
-    /// another collection) locked or never set it up: those are the user's own answers.
+    /// waiting for it, when no session bus could be asked, when the user keeps keys in the file,
+    /// or when the user left it (or another collection) locked or never set it up: those are the
+    /// user's own answers.
     fn missing(&self) -> Option<Missing> {
         if self.watching || self.own_file || self.left_locked {
             return None;
@@ -270,6 +278,7 @@ impl Worker {
             // A read this run answered without them, whatever went wrong since.
             (_, Some(Fallback::Failed)) if self.in_keyring.is_some() => MissingWhy::WithoutThem,
             (_, Some(Fallback::Failed)) => MissingWhy::NoAnswer,
+            (None, None) if !self.bus_seen => return None,
             (None, None) if self.waited_out => MissingWhy::NeverCame,
             (None, None) => MissingWhy::NotThere,
             (Some(_), None) => MissingWhy::WithoutThem,
