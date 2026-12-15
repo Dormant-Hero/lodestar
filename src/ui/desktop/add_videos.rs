@@ -832,11 +832,16 @@ impl DesktopUi {
     pub(super) fn opened_from_controller(&mut self, st: &mut AppState) {
         use crate::app::DesktopOpen;
         let Some(open) = st.desktop_open.take() else { return };
-        let d = AddVideosDlg::new(st);
-        self.dlg.add_videos = Some(match open {
+        // Already open (left there by an earlier visit): it keeps its list.
+        let d = self.dlg.add_videos.take().unwrap_or_else(|| AddVideosDlg::new(st));
+        let mut d = match open {
             DesktopOpen::AddVideos => d,
             DesktopOpen::ReviewFoundVideos => d.reviewing_found(),
-        });
+        };
+        if d.review_found && d.looking.is_none() && !d.offer.is_empty() {
+            d.review(st); // the offer came in while the screen was open
+        }
+        self.dlg.add_videos = Some(d);
     }
 
     /// Video files (or folders) dropped on the main window with no dialog open: the Add videos
@@ -940,6 +945,12 @@ mod tests {
         ui.opened_from_controller(&mut st);
         assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| d.review_found));
         assert_eq!(st.desktop_open, None, "taken");
+        // Asked again with the screen still open: the same screen, its list kept.
+        ui.dlg.add_videos.as_mut().unwrap().note = Some("kept".into());
+        st.desktop_open = Some(DesktopOpen::AddVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| d.note.as_deref() == Some("kept")));
+        ui.dlg.add_videos = None;
         st.desktop_open = Some(DesktopOpen::AddVideos);
         ui.opened_from_controller(&mut st);
         assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| !d.review_found));
