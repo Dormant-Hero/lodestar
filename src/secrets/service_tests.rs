@@ -1347,6 +1347,34 @@ fn clearing_a_key_without_a_keyring_says_no_keyring_stopped_answering() {
     assert!(!keys.exists());
 }
 
+/// A keyring that gave back a key and then left the bus (found gone when tried again): clearing
+/// that key says its copy is still there, but not that the keyring stopped answering (none is
+/// there to answer).
+#[test]
+fn clearing_a_key_after_the_keyring_left_says_no_keyring_stopped_answering() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert_eq!(next(&k).place, Some(Place::Keyring(None)));
+    mock.conn.release_name("org.freedesktop.secrets").unwrap();
+    let (steam, rmm) = (("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm"));
+    k.sync(map(&[steam, rmm]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    k.use_keyring();
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::File(_))), "{r:?}");
+    // The settings still hold the key: it goes to the file, and is cleared from there.
+    k.sync(map(&[steam, rmm]));
+    next(&k);
+    k.sync(map(&[rmm]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::File(_))), "{r:?}");
+    assert!(r.notice.is_none(), "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("an old copy is still there"), "{problem}");
+}
+
 /// A key the keyring answered without, typed again and cleared after the keyring stopped
 /// answering: no copy was seen this run, so none is said to be still there. One the keyring did
 /// give back, cleared the same way, is (Lodestar saw it and couldn't remove it).
