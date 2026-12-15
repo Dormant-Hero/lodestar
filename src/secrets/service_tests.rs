@@ -1408,7 +1408,7 @@ fn dismissing_missing_keys_forgets_their_names_only() {
 }
 
 /// The keyring's everyday name is remembered while it is in use, to name it when it is gone; one
-/// without a known name doesn't make Lodestar forget it.
+/// without a known name in use now leaves none (it isn't the one used before).
 #[test]
 fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1417,9 +1417,15 @@ fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     assert!(st.note_place(Some(&wallet), false), "changed: to be saved");
     assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
     assert!(!st.note_place(Some(&wallet), false), "unchanged: nothing to save");
-    assert!(!st.note_place(Some(&Place::Keyring(None)), false));
     assert!(!st.note_place(Some(&Place::File(tmp.path().join("secrets.toml"))), false));
     assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
+    // One without a known name, not read yet or without the keys: the name stays …
+    assert!(!st.note_place(Some(&Place::Keyring(None)), true));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
+    // … and holding them, it is the keyring in use, which Lodestar can't name.
+    assert!(st.note_place(Some(&Place::Keyring(None)), false));
+    assert_eq!(st.config.wallet_program, None);
+    assert!(st.note_place(Some(&wallet), false));
     // Another keyring program answering without the keys saved in this one: its name is kept.
     let other = Place::Keyring(Some("KeePassXC".into()));
     assert!(!st.note_place(Some(&other), true));

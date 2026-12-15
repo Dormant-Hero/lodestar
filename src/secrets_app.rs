@@ -296,13 +296,15 @@ impl AppState {
     /// may answer now, without them).
     pub(crate) fn note_place(&mut self, place: Option<&Place>, keep_name: bool) -> bool {
         let mut changed = false;
-        if let Some(Place::Keyring(Some(name))) = place
-            && let Some(word) = secrets::provider_word(name)
-            && self.config.wallet_program.as_deref() != Some(word)
+        if let Some(Place::Keyring(name)) = place
             && !(keep_name && self.config.wallet_program.is_some())
         {
-            self.config.wallet_program = Some(word.into());
-            changed = true;
+            // One Lodestar has no name for leaves none: the one used before isn't in use now.
+            let word = name.as_deref().and_then(secrets::provider_word);
+            if self.config.wallet_program.as_deref() != word {
+                self.config.wallet_program = word.map(String::from);
+                changed = true;
+            }
         }
         // From the keeper's answer, not the button: a keys file that couldn't take the keys
         // leaves them in the keyring, and the choice unmade.
