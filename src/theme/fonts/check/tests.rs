@@ -785,3 +785,55 @@ fn a_font_file_is_read_only_as_far_as_it_was_counted() {
         assert!(matches!(reg.ready.get(&key), Some(None)), "{name} isn't read");
     }
 }
+
+#[test]
+fn a_font_file_replaced_by_a_folder_is_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("d.ttf"), egui_font()).unwrap();
+    let mut fonts = vec![("regular".to_string(), "d.ttf".to_string())];
+    for i in 0..60 {
+        std::fs::write(dir.path().join(format!("f{i:02}.ttf")), egui_font()).unwrap();
+        fonts.push((format!("x{i:02}"), format!("f{i:02}.ttf")));
+    }
+    let fonts: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let t = theme_naming("T", dir.path(), &fonts);
+    // The theme's folder was read with a file there.
+    std::fs::remove_file(dir.path().join("d.ttf")).unwrap();
+    std::fs::create_dir(dir.path().join("d.ttf")).unwrap();
+    let refs: Vec<Option<&str>> = fonts.iter().map(|(n, _)| Some(*n)).collect();
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &refs);
+    assert_eq!(reg.family(&t, None), FontFamily::Proportional);
+    assert_eq!(reg.family(&t, Some("x59")), named("T:x59"), "sixty font files besides the folder");
+}
+
+#[test]
+fn a_theme_waits_for_the_fonts_of_its_newest_list() {
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("r.ttf"), egui_font()).unwrap();
+    std::fs::write(dir.path().join("b.ttf"), titillium).unwrap();
+    let first = theme_naming("T", dir.path(), &[("regular", "r.ttf".into())]);
+    let second = theme_naming("T", dir.path(), &[("regular", "r.ttf".into()), ("bold", "b.ttf".into())]);
+    let (entered, checking) = crossbeam_channel::bounded(1);
+    let (go, wait) = crossbeam_channel::bounded(1);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    reg.check = Arc::new(move |d: &FontData| {
+        if d.bytes().len() == titillium.len() {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+        }
+        super::font(d)
+    });
+    frame(&mut reg, &ctx, &[&first], &[None]);
+    frame(&mut reg, &ctx, &[&second], &[None]);
+    // The first list's fonts are all sent; the second's bold is being checked.
+    checking.recv().unwrap();
+    frame(&mut reg, &ctx, &[&second], &[None]);
+    assert!(reg.outstanding.contains_key("T"), "the first list is done, the second isn't");
+    go.send(()).unwrap();
+    settle(&mut reg, &ctx, &[&second], &[None, Some("bold")]);
+    assert_eq!(reg.family(&second, Some("bold")), named("T:bold"));
+}
