@@ -728,8 +728,9 @@ fn wrapped(
 fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game) {
     p.rect_filled(screen, 0.0, look.bg);
     let a = &game.art;
-    if let Some(t) =
-        a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()).and_then(|s| images.get(s, ImgSize::Thumb))
+    if !look.hide_blurred
+        && let Some(t) =
+            a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()).and_then(|s| images.get(s, ImgSize::Thumb))
     {
         paint_blurred(
             p,
@@ -928,6 +929,15 @@ mod tests {
         assert_eq!(stacked(Some(20.0), None, 4.0), (20.0, 20.0), "no share line: no gap below");
         assert_eq!(stacked(None, Some(10.0), 4.0), (10.0, 0.0), "progress not known: no gap above");
         assert_eq!(stacked(None, None, 4.0).0, 0.0);
+    }
+
+    #[test]
+    fn the_achievements_page_leaves_out_its_blurred_picture_when_the_player_hides_them() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game| {
+            paint_backdrop(p, screen, look, images, game);
+        };
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
     }
 
     #[test]

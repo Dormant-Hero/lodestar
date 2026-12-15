@@ -447,7 +447,9 @@ fn playing_backdrop(
     look: &Look,
 ) -> f32 {
     p.rect_filled(screen, 0.0, fade(look.bg, 0.93));
-    if let Some(t) = game.art.hero.as_deref().and_then(|h| images.get(h, crate::images::ImgSize::Thumb)) {
+    if !look.hide_blurred
+        && let Some(t) = game.art.hero.as_deref().and_then(|h| images.get(h, crate::images::ImgSize::Thumb))
+    {
         rd::paint_blurred(
             p,
             screen,
@@ -525,4 +527,18 @@ fn playing_text(
     let secs_left = 60 - played % 60;
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left));
     y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_playing_screen_leaves_out_its_blurred_picture_when_the_player_hides_them() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut _, game: &Game| {
+            playing_backdrop(p, images, game, screen, look);
+        };
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+    }
 }

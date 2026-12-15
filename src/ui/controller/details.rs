@@ -224,7 +224,9 @@ fn paint_backdrop(page: &Page, images: &mut ImageCache, game: &Game) {
     let hero_src = game.art.hero.clone().or_else(|| game.art.banner.clone()).or_else(|| game.art.cover.clone());
     // The user's background placement (Arrange mode) crops every layer of it.
     let crop = game.edits.background_placement;
-    if let Some(t) = tex(images, &hero_src, ImgSize::Thumb) {
+    if !look.hide_blurred
+        && let Some(t) = tex(images, &hero_src, ImgSize::Thumb)
+    {
         paint_blurred(p, screen, &t, Fit::Cover, fade(Color32::WHITE, 0.45), look.h(0.025), crop);
     }
     let hero_rect = Rect::from_min_size(screen.min, vec2(sw, 0.72 * sh));
@@ -787,6 +789,16 @@ fn download_glyph(p: &egui::Painter, c: egui::Pos2, w: f32, col: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_page_leaves_out_its_blurred_picture_when_the_player_hides_them() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game| {
+            let page = Page { p, look, screen, sw: look.sw, sh: look.sh };
+            paint_backdrop(&page, images, game);
+        };
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+    }
 
     #[test]
     fn protondb_chip_colours_are_readable() {
