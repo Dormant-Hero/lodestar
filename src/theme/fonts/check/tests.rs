@@ -75,11 +75,22 @@ fn frame(reg: &mut FontRegistry, ctx: &egui::Context, themes: &[&Theme], refs: &
 
 /// Run frames until every font asked for has arrived and is active (60 s backstop).
 fn settle(reg: &mut FontRegistry, ctx: &egui::Context, themes: &[&Theme], refs: &[Option<&str>]) {
+    settle_watching(reg, ctx, themes, refs, |_| {});
+}
+
+/// `settle`, calling `each` after every frame.
+fn settle_watching(
+    reg: &mut FontRegistry,
+    ctx: &egui::Context,
+    themes: &[&Theme],
+    refs: &[Option<&str>],
+    each: impl Fn(&FontRegistry),
+) {
     let end = Instant::now() + Duration::from_secs(60);
     loop {
         frame(reg, ctx, themes, refs);
+        each(reg);
         if reg.settled() {
-            frame(reg, ctx, themes, refs);
             return;
         }
         assert!(Instant::now() < end, "the fonts never arrived");
@@ -545,17 +556,9 @@ fn a_font_past_one_themes_cap_stays_off_there() {
     let mut reg = FontRegistry::new();
     settle(&mut reg, &ctx, &[&a], &[None]);
     assert_eq!(reg.family(&a, None), named("A:regular"));
-    let end = Instant::now() + Duration::from_secs(60);
-    loop {
-        frame(&mut reg, &ctx, &[&a, &b], &[None, Some("z")]);
+    settle_watching(&mut reg, &ctx, &[&a, &b], &[None, Some("z")], |reg| {
         assert_ne!(reg.family(&b, Some("z")), named("B:z"), "past B's limit in every frame");
-        if reg.settled() {
-            break;
-        }
-        assert!(Instant::now() < end, "the fonts never arrived");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    frame(&mut reg, &ctx, &[&a, &b], &[None, Some("z")]);
+    });
     assert_eq!(reg.family(&a, None), named("A:regular"));
     assert_eq!(reg.family(&b, Some("z")), named("B:regular"));
     assert_eq!(reg.family(&b, Some("x59")), named("B:x59"));
