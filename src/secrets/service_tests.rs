@@ -1002,6 +1002,13 @@ fn a_key_cleared_while_the_keyring_was_left_locked_never_comes_back() {
     assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()));
     assert_eq!(st.config.achievements.steam_web_api_key, None, "the key from before came back");
     assert!(items_by_collection(&mock).is_empty());
+    // The user cleared it: the keyring isn't said to have kept it back, now or at a later start.
+    assert_eq!(st.keyring_missing_text(), None);
+    assert!(st.config.keys_in_keyring.is_empty());
+    st.finish_secrets();
+    drop(st);
+    let st = start(&mock);
+    assert_eq!(st.keyring_missing_text(), None);
 }
 
 /// A keyring that keeps a second copy instead of replacing an item (or still has an older one):

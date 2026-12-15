@@ -464,7 +464,7 @@ impl Worker {
             }
         }
         let mut values = k.read_all().map_err(|e| failed("reading it", &e))?;
-        forget_cleared(k, &mut self.cleared, &mut values);
+        forget_cleared(k, &mut self.cleared, &mut self.recorded, &mut values);
         move_to_default(k, &values);
         self.in_keyring = Some(values.keys().cloned().collect());
         Ok(values)
@@ -631,13 +631,21 @@ impl Worker {
 
 /// Keys the user cleared (`cleared`) that the keyring still had are left out of `values`, and
 /// removed where that needs no prompt. A name stays in `cleared` until no copy is left.
-fn forget_cleared(k: &Keyring, cleared: &mut BTreeSet<String>, values: &mut BTreeMap<String, String>) {
+fn forget_cleared(
+    k: &Keyring,
+    cleared: &mut BTreeSet<String>,
+    recorded: &mut BTreeSet<String>,
+    values: &mut BTreeMap<String, String>,
+) {
     cleared.retain(|name| {
         values.remove(name);
         match k.delete_quietly(name) {
             Ok(gone) => {
                 if gone {
                     log::info!("keyring: removed a copy of {name}, which was cleared");
+                    // Not one the keyring should give back any more (config.toml's record
+                    // loses it with the next report).
+                    recorded.remove(name);
                 }
                 !gone
             }
