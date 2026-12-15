@@ -1536,6 +1536,32 @@ fn a_keyring_asking_to_be_unlocked_doesnt_take_the_saved_keyrings_name() {
     assert_eq!(st.config.wallet_program.as_deref(), Some("keepassxc"));
 }
 
+/// Keys saved in a keyring Lodestar has no name for, then a named one answering without them:
+/// the name stays unsaved, so a later start without a keyring doesn't say they were saved in the
+/// named one.
+#[test]
+fn a_named_keyring_without_the_keys_isnt_saved_as_the_one_they_were_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.wallet_program = Some("gnome".into());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets_report(Report {
+        place: Some(Place::Keyring(None)),
+        holds: Some(map(&[("steam-web-api-key", "TESTKEY123")])),
+        in_keyring: Some(names(&["steam-web-api-key"])),
+        ..Default::default()
+    });
+    assert_eq!(st.config.wallet_program, None);
+    let missing = Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::WithoutThem };
+    st.secrets_report(Report {
+        place: Some(Place::Keyring(Some("GNOME Keyring".into()))),
+        missing: Some(missing),
+        holds: Some(map(&[])),
+        ..Default::default()
+    });
+    assert_eq!(st.config.wallet_program, None);
+}
+
 /// A key the keyring didn't give back, typed again after keeping keys in the file and then
 /// cleared: a copy may still be in the keyring, so it is noted as cleared, and going back to the
 /// keyring at a later start doesn't call it missing.

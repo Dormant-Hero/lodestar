@@ -311,12 +311,12 @@ impl AppState {
     /// Note in the settings what the keeper says of the keyring: its everyday name while it
     /// holds Lodestar's keys, to say it when it is gone, and whether the user keeps keys in the
     /// keys file. True when the settings changed (to be saved). While keys saved in the keyring
-    /// are missing, or it wasn't read yet (`keep_name`), the name of the one they were saved in
-    /// is kept (another keyring program may answer now, without them).
+    /// are missing, or it wasn't read yet (`keep_name`), what is saved of the one they were saved
+    /// in stays as it is, no name too (another keyring program may answer now, without them).
     pub(crate) fn note_place(&mut self, place: Option<&Place>, keep_name: bool) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(name)) = place
-            && !(keep_name && self.config.wallet_program.is_some())
+            && !keep_name
         {
             // One Lodestar has no name for leaves none: the one used before isn't in use now.
             // Nor does one that holds none of Lodestar's keys: nothing was kept there to miss.
