@@ -98,6 +98,11 @@ impl Renderer {
         let natural = tex.size_vec2() / f.ppp;
         let rect = f.bleed(Self::elem_rect(f, common, natural));
         let tint = fade(tint.map(|c| c.to_egui()).unwrap_or(Color32::WHITE), common.opacity.get() * amount);
+        // Faded towards its edges like the picture it plays over.
+        if let Some(mask) = common.mask {
+            paint_image_masked(&f.painter, rect, tex, fit, tint, mask, Vec2::from(common.origin), None);
+            return;
+        }
         paint_image_aligned(
             &f.painter,
             rect,

@@ -24,9 +24,11 @@ struct Harness {
     _dirs: [tempfile::TempDir; 2],
 }
 
-/// What one frame drew: a video frame (and its colour's alpha), and the repaint asked for.
+/// What one frame drew: a video frame (its colour's highest alpha, and its lowest, which a
+/// faded edge brings to 0), and the repaint asked for.
 struct Drawn {
     video: Option<u8>,
+    edge: Option<u8>,
     repaint: f64,
 }
 
@@ -105,23 +107,26 @@ impl Harness {
             .filter(|(_, m)| m.name.starts_with("video:"))
             .map(|(id, _)| *id)
             .collect();
-        fn find(s: &egui::Shape, videos: &[egui::TextureId], out: &mut Option<u8>) {
+        type Alphas = Option<(u8, u8)>;
+        fn find(s: &egui::Shape, videos: &[egui::TextureId], out: &mut Alphas) {
             match s {
                 egui::Shape::Mesh(m) if videos.contains(&m.texture_id) => {
-                    *out = m.vertices.first().map(|v| v.color.a());
+                    let a = m.vertices.iter().map(|v| v.color.a());
+                    *out = a.clone().max().zip(a.min());
                 }
-                egui::Shape::Rect(r) if videos.contains(&r.fill_texture_id()) => *out = Some(r.fill.a()),
+                egui::Shape::Rect(r) if videos.contains(&r.fill_texture_id()) => *out = Some((r.fill.a(), r.fill.a())),
                 egui::Shape::Vec(all) => all.iter().for_each(|s| find(s, videos, out)),
                 _ => {}
             }
         }
-        let mut video = None;
+        let mut alphas = None;
         for s in &out.shapes {
-            find(&s.shape, &videos, &mut video);
+            find(&s.shape, &videos, &mut alphas);
         }
+        let (video, edge) = (alphas.map(|a| a.0), alphas.map(|a| a.1));
         let repaint =
             out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
-        Drawn { video, repaint }
+        Drawn { video, edge, repaint }
     }
 
     /// Draw frames until one shows a video (`true`) or none does (`false`); the seconds it
@@ -225,4 +230,14 @@ fn a_huge_wait_is_held_to_its_range_and_draws() {
     assert_eq!(*video_delay, limits::VIDEO_DELAY.max);
     let d = h.frame(Some(0));
     assert!(d.video.is_none() && d.repaint <= f64::from(limits::VIDEO_DELAY.max));
+}
+
+#[test]
+fn a_video_fades_out_at_its_pictures_edges() {
+    let (_d, a, _) = own_videos();
+    let mut h =
+        Harness::new("path = [\"video:{art.video}\", \"x.png\"]\nmask = [0.0, 0.0, 0.0, 0.5]", vec![game(1, Some(&a))]);
+    assert!(h.until(0, true).is_some());
+    let d = h.frame(Some(0));
+    assert_eq!((d.video, d.edge), (Some(255), Some(0)), "whole in the middle, gone at the faded edge");
 }
