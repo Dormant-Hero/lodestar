@@ -572,10 +572,9 @@ impl Worker {
         if self.file.exists() {
             self.file.delete(name).map_err(|e| not_removed(name, &e))?;
         }
-        let in_keyring = match &self.in_keyring {
-            Some(names) => names.contains(name),
-            None => self.recorded.contains(name),
-        };
+        // One recorded there may be in it even when a read didn't give it back (the notice says
+        // so), and so may one a read found.
+        let in_keyring = self.recorded.contains(name) || self.in_keyring.as_ref().is_some_and(|n| n.contains(name));
         // Out of use, as the user chose: no longer one the keyring should give back.
         self.recorded.remove(name);
         if !in_keyring {

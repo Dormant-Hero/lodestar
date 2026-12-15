@@ -1504,6 +1504,44 @@ fn a_keyring_asking_to_be_unlocked_doesnt_take_the_saved_keyrings_name() {
     assert_eq!(st.config.wallet_program.as_deref(), Some("keepassxc"));
 }
 
+/// A key the keyring didn't give back, typed again after keeping keys in the file and then
+/// cleared: a copy may still be in the keyring, so it is noted as cleared, and going back to the
+/// keyring at a later start doesn't call it missing.
+#[test]
+fn a_missing_key_typed_and_cleared_in_the_file_is_not_missing_later() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let both = ["steam-web-api-key", "igdb-client-id"];
+    let k = keeper_on(&mock.bus, dir.path(), &both, Duration::ZERO);
+    assert_eq!(next(&k).missing.map(|m| m.names), Some(names(&["igdb-client-id"])));
+    k.keep_in_file();
+    next(&k);
+    let steam = ("steam-web-api-key", "TESTKEY123");
+    k.sync(map(&[steam, ("igdb-client-id", "TESTKEY-igdb")]));
+    next(&k);
+    k.sync(map(&[steam]));
+    let r = next(&k);
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(r.cleared, Some(names(&["igdb-client-id"])));
+    drop(k);
+    let k = Keeper::start(Start {
+        bus: Some(mock.bus()),
+        config_dir: dir.path().to_path_buf(),
+        application: "lodestar".into(),
+        from_config: BTreeMap::new(),
+        recorded: names(&both),
+        cleared: names(&["igdb-client-id"]),
+        watch_for: Duration::ZERO,
+        own_file: false,
+        wake: Box::new(|| {}),
+    });
+    next(&k);
+    k.use_keyring();
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)), "{r:?}");
+    assert_eq!(r.missing, None, "{r:?}");
+}
+
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
 /// of the plain "didn't respond" notice.
 #[test]
