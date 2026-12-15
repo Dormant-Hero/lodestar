@@ -161,7 +161,7 @@ impl AppState {
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
-        let noted = self.note_place(r.place.as_ref());
+        let noted = self.note_place(r.place.as_ref(), r.missing.is_some());
         if r.missing != self.secrets.missing
             && let Some(missing) = &r.missing
         {
@@ -289,12 +289,14 @@ impl AppState {
 
     /// Note in the settings what the keeper says of the keyring: its everyday name, to say it
     /// when it is gone, and whether the user keeps keys in the keys file. True when the settings
-    /// changed (to be saved).
-    pub(crate) fn note_place(&mut self, place: Option<&Place>) -> bool {
+    /// changed (to be saved). While keys saved in the keyring are `missing`, the name of the one
+    /// they were saved in is kept (another keyring program may answer now, without them).
+    pub(crate) fn note_place(&mut self, place: Option<&Place>, missing: bool) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(Some(name))) = place
             && let Some(word) = secrets::provider_word(name)
             && self.config.wallet_program.as_deref() != Some(word)
+            && !(missing && self.config.wallet_program.is_some())
         {
             self.config.wallet_program = Some(word.into());
             changed = true;
@@ -348,6 +350,15 @@ impl AppState {
         self.save_config();
     }
 
+    /// The keyring the keys were saved in and the other one answering now, when both are known
+    /// by name and differ.
+    fn other_keyring(&self) -> Option<(&'static str, &str)> {
+        let Some(Place::Keyring(Some(now))) = &self.secrets.place else { return None };
+        let saved = self.config.wallet_program.as_deref()?;
+        let word = secrets::provider_word(now)?;
+        (word != saved).then_some((secrets::provider_named(saved)?, now.as_str()))
+    }
+
     /// The keys the keyring didn't give back that the settings still lack (one typed again
     /// since isn't asked for), and what Lodestar saw.
     fn keys_not_given_back(&self) -> Option<(Vec<String>, MissingWhy)> {
@@ -377,6 +388,17 @@ impl AppState {
         let (names, why) = self.keys_not_given_back()?;
         let said: Vec<String> = names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
         let (they, them) = if names.len() == 1 { ("It", "it") } else { ("They", "them") };
+        if why == MissingWhy::WithoutThem
+            && let Some((saved, now)) = self.other_keyring()
+        {
+            // Not this keyring's trouble: what Lodestar saw, and where the keys may be.
+            return Some(format!(
+                "Lodestar saved {} in {saved}, but the keyring running now is {now}, which doesn't have {them}. \
+                 {they} may still be in {saved}. You can start {saved} instead, or look for {them} there. If you \
+                 choose to keep keys in Lodestar's own file instead, you'll need to type {them} again.",
+                crate::emulation::bios::join_and(&said),
+            ));
+        }
         let mut text = vec![
             format!(
                 "{} didn't give back {}, which Lodestar saved there",
@@ -410,13 +432,20 @@ impl AppState {
     }
 
     /// The banner shown once a session when the keyring didn't give keys back.
-    fn keyring_missing_banner(&self) -> Option<String> {
-        self.keys_not_given_back()?;
+    pub(crate) fn keyring_missing_banner(&self) -> Option<String> {
+        let (_, why) = self.keys_not_given_back()?;
         // Controller mode has no such page.
         let more = match self.mode {
             Mode::Desktop => "Settings, Metadata says more",
             Mode::Controller => "In desktop mode, Settings, Metadata says more",
         };
+        if why == MissingWhy::WithoutThem
+            && let Some((saved, now)) = self.other_keyring()
+        {
+            return Some(format!(
+                "The keyring running now ({now}) doesn't have keys Lodestar saved in {saved}. {more}"
+            ));
+        }
         Some(format!(
             "{} didn't give back keys Lodestar saved there. This is a problem with the keyring, not with Lodestar: \
              the keys may still be in it. {more}",

@@ -1414,12 +1414,45 @@ fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
     let wallet = Place::Keyring(Some("KDE Wallet".into()));
-    assert!(st.note_place(Some(&wallet)), "changed: to be saved");
+    assert!(st.note_place(Some(&wallet), false), "changed: to be saved");
     assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
-    assert!(!st.note_place(Some(&wallet)), "unchanged: nothing to save");
-    assert!(!st.note_place(Some(&Place::Keyring(None))));
-    assert!(!st.note_place(Some(&Place::File(tmp.path().join("secrets.toml")))));
+    assert!(!st.note_place(Some(&wallet), false), "unchanged: nothing to save");
+    assert!(!st.note_place(Some(&Place::Keyring(None)), false));
+    assert!(!st.note_place(Some(&Place::File(tmp.path().join("secrets.toml"))), false));
     assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
+    // Another keyring program answering without the keys saved in this one: its name is kept.
+    let other = Place::Keyring(Some("KeePassXC".into()));
+    assert!(!st.note_place(Some(&other), true));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
+    assert!(st.note_place(Some(&other), false));
+    assert_eq!(st.config.wallet_program.as_deref(), Some("keepassxc"));
+}
+
+/// Another keyring program than the one the keys were saved in answers, without them: the notice
+/// says what Lodestar saw, without blaming the one running now.
+#[test]
+fn another_keyring_answering_without_the_keys_is_not_blamed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.wallet_program = Some("gnome".into());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets.place = Some(Place::Keyring(Some("KeePassXC".into())));
+    st.secrets.missing = Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::WithoutThem });
+    assert_eq!(
+        st.keyring_missing_text().unwrap(),
+        "Lodestar saved your Steam Web API key (Settings, Achievements) in GNOME Keyring, but the keyring running now \
+         is KeePassXC, which doesn't have it. It may still be in GNOME Keyring. You can start GNOME Keyring instead, \
+         or look for it there. If you choose to keep keys in Lodestar's own file instead, you'll need to type it again."
+    );
+    assert_eq!(
+        st.keyring_missing_banner().unwrap(),
+        "The keyring running now (KeePassXC) doesn't have keys Lodestar saved in GNOME Keyring. Settings, Metadata \
+         says more"
+    );
+    // The same program as before: the keyring's own trouble, as always.
+    st.config.wallet_program = Some("keepassxc".into());
+    assert!(st.keyring_missing_text().unwrap().starts_with("Your desktop's keyring (KeePassXC) didn't give back"));
+    assert!(st.keyring_missing_banner().unwrap().starts_with("Your desktop's keyring (KeePassXC) didn't give back"));
 }
 
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
