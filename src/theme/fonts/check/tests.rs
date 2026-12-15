@@ -1,5 +1,5 @@
-//! The check, and the registry leaving out what fails it, as the app drives it: `ensure`, then
-//! text drawn in `family` in an egui `Context`.
+//! The check, and how the registry loads and checks a theme's font files, as the app drives it:
+//! `ensure`, then text drawn in `family` in an egui `Context`.
 
 use super::super::*;
 use super::Refused;
@@ -305,6 +305,49 @@ fn a_shared_font_file_is_checked_once() {
     reg.check = check;
     settle(&mut reg, &ctx, &[&a, &b], &[None]);
     assert_eq!(reg.family(&a, None), FontFamily::Name("A:regular".into()));
+    assert_eq!(reg.family(&b, None), FontFamily::Name("B:regular".into()));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_theme_with_the_same_fonts_is_not_loaded_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("R.ttf"), egui_font()).unwrap();
+    std::fs::write(dir.path().join("B.ttf"), egui_font()).unwrap();
+    let mut f = ThemeFile::default();
+    f.fonts.regular = Some("R.ttf".into());
+    let t = theme("T", f.clone(), dir.path());
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    let (check, calls) = counting();
+    reg.check = check;
+    settle(&mut reg, &ctx, &[&t], &[None]);
+    // The creator hands over a new theme value with every edit.
+    let edited = theme("T", f.clone(), dir.path());
+    frame(&mut reg, &ctx, &[&edited], &[None]);
+    assert!(reg.outstanding.is_empty(), "the same fonts make no job");
+    f.fonts.bold = Some("B.ttf".into());
+    let bold = theme("T", f, dir.path());
+    frame(&mut reg, &ctx, &[&bold], &[None]);
+    assert_eq!(reg.outstanding.len(), 1, "a new font makes one");
+    settle(&mut reg, &ctx, &[&bold], &[None, Some("bold")]);
+    assert_eq!(reg.family(&bold, Some("bold")), FontFamily::Name("T:bold".into()));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_font_file_named_again_later_is_checked_once() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("R.ttf"), egui_font()).unwrap();
+    let mut f = ThemeFile::default();
+    f.fonts.regular = Some("R.ttf".into());
+    let (a, b) = (theme("A", f.clone(), dir.path()), theme("B", f, dir.path()));
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    let (check, calls) = counting();
+    reg.check = check;
+    settle(&mut reg, &ctx, &[&a], &[None]);
+    settle(&mut reg, &ctx, &[&a, &b], &[None]);
     assert_eq!(reg.family(&b, None), FontFamily::Name("B:regular".into()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

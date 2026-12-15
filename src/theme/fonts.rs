@@ -62,6 +62,23 @@ struct Loaded {
     data: Option<Arc<FontData>>,
 }
 
+/// What the loader threads send back.
+enum Msg {
+    Font(Loaded),
+    /// The worker has sent every font of this job.
+    Done {
+        theme: String,
+        serial: u64,
+    },
+}
+
+/// A theme's fonts, in the order the theme names them, for the worker (`load_theme_fonts`).
+struct Job {
+    theme: String,
+    serial: u64,
+    sources: Vec<(String, FontSource)>,
+}
+
 /// Checks a font file from a theme's folder before egui gets it: `check::font` (tests count
 /// the calls or fail instead).
 type Checker = Arc<dyn Fn(&FontData) -> Result<check::Checked, check::Refused> + Send + Sync>;
@@ -108,9 +125,17 @@ pub struct FontRegistry {
     fallbacks: Vec<String>,
     /// The symbol fallbacks were queued (once, on the first `ensure`).
     symbols_requested: bool,
+    /// Source keys of the host fallbacks queued for loading.
     requested: HashSet<String>,
-    tx: Sender<Loaded>,
-    rx: Receiver<Loaded>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    /// The theme font worker, started with the first job.
+    worker: Option<Sender<Job>>,
+    /// theme key -> (serial, source keys) of the last job made for it.
+    sent: HashMap<String, (u64, Vec<String>)>,
+    serial: u64,
+    /// theme key -> serial of its last job, until the worker has done it.
+    outstanding: HashMap<String, u64>,
     /// (theme key, theme pointer) of the last `ensure` call.
     last_sig: Vec<(String, usize)>,
     dirty: bool,
@@ -134,6 +159,10 @@ impl Default for FontRegistry {
             requested: HashSet::new(),
             tx,
             rx,
+            worker: None,
+            sent: HashMap::new(),
+            serial: 0,
+            outstanding: HashMap::new(),
             last_sig: vec![],
             dirty: false,
             marker: None,
@@ -170,12 +199,21 @@ impl FontRegistry {
             self.dirty = true;
             self.request_fallbacks(&[SYMBOL_FALLBACK, SYMBOL_FALLBACK2]);
         }
-        while let Ok(l) = self.rx.try_recv() {
-            if l.data.is_none() {
-                log::info!("font {} unavailable; using the built-in font", l.key);
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Font(l) => {
+                    if l.data.is_none() {
+                        log::info!("font {} unavailable; using the built-in font", l.key);
+                    }
+                    self.ready.insert(l.key, l.data);
+                    self.dirty = true;
+                }
+                Msg::Done { theme, serial } => {
+                    if self.outstanding.get(&theme) == Some(&serial) {
+                        self.outstanding.remove(&theme);
+                    }
+                }
             }
-            self.ready.insert(l.key, l.data);
-            self.dirty = true;
         }
         let sig: Vec<(String, usize)> = themes.iter().map(|t| (t.key.clone(), *t as *const Theme as usize)).collect();
         if sig != self.last_sig {
@@ -198,7 +236,10 @@ impl FontRegistry {
     /// count layouts).
     #[cfg(test)]
     pub fn settled(&self) -> bool {
-        self.pending.is_none() && !self.dirty && self.requested.iter().all(|k| self.ready.contains_key(k))
+        self.pending.is_none()
+            && !self.dirty
+            && self.outstanding.is_empty()
+            && self.requested.iter().all(|k| self.ready.contains_key(k))
     }
 
     /// Make sure glyphs of `text` can be drawn: loads the CJK fallback font (once, in the
@@ -238,11 +279,10 @@ impl FontRegistry {
 
     fn spawn_loader(&self, to_load: Vec<(String, FontSource)>) {
         let tx = self.tx.clone();
-        let check = self.check.clone();
         let spawned = std::thread::Builder::new().name("fonts".into()).spawn(move || {
             for (key, src) in to_load {
-                let data = load(&src, &check);
-                if tx.send(Loaded { key, data }).is_err() {
+                let data = load_source(&src).map(Arc::new);
+                if tx.send(Msg::Font(Loaded { key, data })).is_err() {
                     return;
                 }
             }
@@ -272,7 +312,6 @@ impl FontRegistry {
     }
 
     fn collect(&mut self, themes: &[&Theme]) {
-        let mut to_load: Vec<(String, FontSource)> = vec![];
         for t in themes {
             let mut refs: Vec<String> = vec!["regular".into(), "bold".into(), "title".into()];
             refs.extend(t.file.fonts.extra.keys().cloned());
@@ -280,23 +319,48 @@ impl FontRegistry {
             refs.sort();
             refs.dedup();
             let mut map = HashMap::new();
+            let mut sources = vec![];
             for r in refs {
                 let Some(src) = resolve_ref(t, &r) else {
                     continue;
                 };
                 let key = src.key();
-                if self.requested.insert(key.clone()) {
-                    to_load.push((key.clone(), src));
-                }
+                sources.push((key.clone(), src));
                 map.insert(r, key);
             }
+            self.send_job(&t.key, sources);
             if self.wanted.get(&t.key) != Some(&map) {
                 self.wanted.insert(t.key.clone(), map);
                 self.dirty = true;
             }
         }
-        if !to_load.is_empty() {
-            self.spawn_loader(to_load);
+    }
+
+    /// Ask the worker for a theme's fonts, unless they are the ones last asked for that theme
+    /// (the creator hands over a new theme value with every edit).
+    fn send_job(&mut self, theme: &str, sources: Vec<(String, FontSource)>) {
+        let keys: Vec<String> = sources.iter().map(|(k, _)| k.clone()).collect();
+        if self.sent.get(theme).is_some_and(|(_, last)| *last == keys) {
+            return;
+        }
+        self.serial += 1;
+        let serial = self.serial;
+        self.sent.insert(theme.into(), (serial, keys));
+        if sources.is_empty() {
+            return;
+        }
+        if self.worker.is_none() {
+            let (jobs, rx) = unbounded();
+            let (tx, check) = (self.tx.clone(), self.check.clone());
+            match std::thread::Builder::new().name("fonts".into()).spawn(move || load_theme_fonts(rx, tx, check)) {
+                Ok(_) => self.worker = Some(jobs),
+                Err(e) => log::warn!("font loader thread: {e}"),
+            }
+        }
+        if let Some(w) = &self.worker
+            && w.send(Job { theme: theme.into(), serial, sources }).is_ok()
+        {
+            self.outstanding.insert(theme.into(), serial);
         }
     }
 
@@ -483,6 +547,26 @@ pub(crate) fn builtin_symbols() -> &'static [u8] {
 pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
     static CJK: std::sync::OnceLock<Option<FontData>> = std::sync::OnceLock::new();
     CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
+}
+
+/// The theme font worker: loads each job's fonts it hasn't loaded yet, in order, then reports
+/// the job done. Ends when the registry drops its end of `jobs`.
+fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
+    let mut loaded = HashSet::new();
+    for job in jobs {
+        for (key, src) in job.sources {
+            if !loaded.insert(key.clone()) {
+                continue;
+            }
+            let data = load(&src, &check);
+            if tx.send(Msg::Font(Loaded { key, data })).is_err() {
+                return;
+            }
+        }
+        if tx.send(Msg::Done { theme: job.theme, serial: job.serial }).is_err() {
+            return;
+        }
+    }
 }
 
 /// Load a font; a file from a theme's folder must also pass `check` before egui gets it.
