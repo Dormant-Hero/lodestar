@@ -1878,6 +1878,7 @@ fn keeping_keys_after_the_keyring_stopped_answering_copies_what_it_gave() {
     k.sync(map(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]));
     let r = next(&k);
     assert!(matches!(r.place, Some(Place::FileForNow { .. })), "{r:?}");
+    assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::WithoutThem), "it answered without it");
     // A keys file that can't take them: nothing changes, and the keyring isn't said to be used.
     let kept = std::fs::read(&keys.path).unwrap();
     std::fs::write(&keys.path, "[keys]\nromm-token = \"x\n").unwrap();

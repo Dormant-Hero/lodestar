@@ -267,6 +267,8 @@ impl Worker {
         }
         let why = match (&self.keyring, self.fallback) {
             (_, Some(Fallback::Locked | Fallback::NotSetUp)) => return None,
+            // A read this run answered without them, whatever went wrong since.
+            (_, Some(Fallback::Failed)) if self.in_keyring.is_some() => MissingWhy::WithoutThem,
             (_, Some(Fallback::Failed)) => MissingWhy::NoAnswer,
             (None, None) if self.waited_out => MissingWhy::NeverCame,
             (None, None) => MissingWhy::NotThere,
