@@ -398,6 +398,7 @@ impl Worker {
         self.problems.replace(r.problems.clone());
         r.place = Some(self.place());
         r.watching = self.watching;
+        r.no_bus = !self.own_file && !self.bus_seen;
         let missing = self.missing();
         if self.keyring().is_some() {
             // The names it didn't give back stay recorded: they may still be in it. Also while

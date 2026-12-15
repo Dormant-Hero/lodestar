@@ -28,6 +28,8 @@ pub struct SecretsState {
     waiting: bool,
     /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
     watching: bool,
+    /// No session bus could be asked for a keyring.
+    no_bus: bool,
     /// Keys the keyring should hold that it didn't give back, as last reported.
     pub(crate) missing: Option<secrets::Missing>,
     /// The banner about them was shown (once a session).
@@ -170,6 +172,7 @@ impl AppState {
         self.secrets.place = r.place;
         self.secrets.waiting = r.waiting;
         self.secrets.watching = r.watching;
+        self.secrets.no_bus = r.no_bus;
         self.secrets.missing = r.missing;
         self.secrets.problems = r.problems;
         self.secrets.ready = true;
@@ -512,8 +515,8 @@ impl AppState {
             return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
         // Lodestar kept keys in it before (dismissed ones too): it is missing, not absent from
-        // this desktop.
-        let had_keyring = !self.config.keys_in_keyring.is_empty();
+        // this desktop. Not when no session bus could be asked: nothing would answer there.
+        let had_keyring = !self.config.keys_in_keyring.is_empty() && !s.no_bus;
         let (place, button) = match &s.place {
             Some(Place::File(_)) if s.watching && had_keyring => (
                 "Waiting for your desktop's keyring to start. Meanwhile, keys you change are kept in a private file \

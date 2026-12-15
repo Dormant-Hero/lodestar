@@ -1740,8 +1740,7 @@ fn trying_again_a_keyring_that_still_doesnt_respond_says_so_again() {
 #[test]
 fn without_a_bus_to_ask_no_keys_are_called_missing() {
     let dir = tempfile::tempdir().unwrap();
-    let nowhere = Bus::Address(format!("unix:path={}", dir.path().join("no-bus").display()));
-    for bus in [None, Some(nowhere)] {
+    for bus in [None, Some(nowhere_bus(dir.path()))] {
         let k = Keeper::start(Start {
             bus,
             config_dir: dir.path().to_path_buf(),
@@ -1757,7 +1756,20 @@ fn without_a_bus_to_ask_no_keys_are_called_missing() {
         let r = next(&k);
         assert!(matches!(r.place, Some(Place::File(_))), "{r:?}");
         assert_eq!(r.missing, None, "{r:?}");
+        assert!(r.no_bus, "{r:?}");
     }
+    // Settings says so as when the desktop has no keyring, without offering to try one again.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = app_on(tmp.path(), nowhere_bus(dir.path()), &["steam-web-api-key"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.secrets.ready));
+    assert_eq!(
+        st.keys_place_text(),
+        ("Your desktop has no keyring, so the keys are kept in a private file only your account can read".into(), None)
+    );
+}
+
+fn nowhere_bus(dir: &Path) -> Bus {
+    Bus::Address(format!("unix:path={}", dir.join("no-bus").display()))
 }
 
 /// "Try the keyring again" while waiting for one that turns Lodestar away ends the wait: when it

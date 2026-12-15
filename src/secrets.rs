@@ -625,6 +625,8 @@ pub struct Report {
     pub waiting: bool,
     /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
     pub watching: bool,
+    /// No session bus could be asked for a keyring (there is none, or a test home has none).
+    pub no_bus: bool,
     /// Keys the keyring should hold that it didn't give back (None: none).
     pub missing: Option<Missing>,
     /// A (re)load finished: `holds` is what was read.
