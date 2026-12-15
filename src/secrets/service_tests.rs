@@ -1725,6 +1725,24 @@ fn a_keyring_asking_to_be_unlocked_is_not_said_to_have_lost_keys() {
     assert_eq!(toasts_with(&st, "didn't give back"), 0);
 }
 
+/// A keyring that locks later in the session: while it asks to be unlocked (and after the user
+/// declines), the names it didn't give back stay in the record config.toml keeps.
+#[test]
+fn a_keyring_asking_to_be_unlocked_later_keeps_the_names_it_didnt_give_back() {
+    let Some(mock) = Mock::start(holding(&[("romm-token", "TESTKEY-rmm")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "romm-token"], Duration::ZERO);
+    let both = names(&["romm-token", "steam-web-api-key"]);
+    let r = next(&k);
+    assert!(r.missing.is_some(), "{r:?}");
+    assert_eq!(r.in_keyring.as_ref(), Some(&both));
+    mock.state.lock().locked = true;
+    k.sync(map(&[("romm-token", "TESTKEY-rmm"), ("thegamesdb-key", "TESTKEY-tgdb")]));
+    let r = next(&k);
+    assert!(r.waiting && r.missing.is_none(), "{r:?}");
+    assert_eq!(r.in_keyring.as_ref(), Some(&both), "{r:?}");
+}
+
 /// Settings saved before the app took the keeper's last read (here: while the keyring was read
 /// again) lack the keys it found: they remove none of them, and a key typed with them is kept.
 #[test]

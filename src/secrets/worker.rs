@@ -324,15 +324,17 @@ impl Worker {
     fn send(&self, mut r: Report) {
         r.place = Some(self.place());
         r.watching = self.watching;
-        // Not while the desktop asks to unlock the keyring: it hasn't been read yet.
-        r.missing = if r.waiting { None } else { self.missing() };
+        let missing = self.missing();
         if self.keyring().is_some() {
-            // The names it didn't give back stay recorded: they may still be in it.
+            // The names it didn't give back stay recorded: they may still be in it. Also while
+            // it asks to be unlocked (if the user declines, no later report says them again).
             r.in_keyring = self.in_keyring.clone().map(|mut n| {
-                n.extend(r.missing.iter().flat_map(|l| l.names.iter().cloned()));
+                n.extend(missing.iter().flat_map(|l| l.names.iter().cloned()));
                 n
             });
         }
+        // Not said while the desktop asks to unlock the keyring: it hasn't been read yet.
+        r.missing = missing.filter(|_| !r.waiting);
         r.cleared = Some(self.cleared.clone());
         // A keyring that stopped answering is said once (leaving it locked was the user's own
         // answer); not while waiting for it to come up, and not next to the notice about the
