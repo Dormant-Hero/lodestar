@@ -1619,6 +1619,20 @@ fn without_a_bus_to_ask_no_keys_are_called_missing() {
     }
 }
 
+/// "Try the keyring again" while waiting for one that turns Lodestar away ends the wait: when it
+/// still doesn't answer, that is said at once, with the keys it didn't give back.
+#[test]
+fn trying_the_keyring_again_while_waiting_ends_the_wait() {
+    let Some(bus) = PrivateBus::listing_broken("org.freedesktop.secrets") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(next(&k).watching);
+    k.use_keyring();
+    let r = next(&k);
+    assert!(!r.watching, "{r:?}");
+    assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::NoAnswer));
+}
+
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
 /// of the plain "didn't respond" notice.
 #[test]
