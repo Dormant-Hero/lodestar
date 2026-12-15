@@ -663,20 +663,10 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
         size
     });
     let mut keys = HashSet::new();
-    let mut past = HashSet::new();
+    let mut past = vec![];
     for (&(key, path), fit) in files.iter().zip(fits) {
         if fit == check::Fit::Past {
-            if told.insert((job.theme.clone(), key.clone())) {
-                let rel = job.folder.as_deref().and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
-                log::warn!(
-                    "theme {}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {} MB \
-                     of fonts); its text uses a fallback font",
-                    job.theme,
-                    rel.display(),
-                    MAX_THEME_FONT_BYTES / (1024 * 1024)
-                );
-            }
-            past.insert(key.clone());
+            past.push((key, path));
         } else {
             keys.insert(key.clone());
         }
@@ -684,9 +674,35 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
             sizes.remove(key);
         }
     }
+    for line in past_lines(told, &job.theme, job.folder.as_deref(), &past) {
+        log::warn!("{line}");
+    }
+    let past: HashSet<String> = past.into_iter().map(|(key, _)| key.clone()).collect();
     tx.send(Msg::Kept { theme: job.theme.clone(), keys }).ok()?;
     job.sources.retain(|(key, _)| !past.contains(key));
     Some((job, sizes))
+}
+
+/// A log line for each of a theme's files past the font limits that the log hasn't named for
+/// that theme yet (`told` holds the (theme, file key) pairs it has named).
+fn past_lines(
+    told: &mut HashSet<(String, String)>,
+    theme: &str,
+    folder: Option<&Path>,
+    past: &[(&String, &Path)],
+) -> Vec<String> {
+    let mb = MAX_THEME_FONT_BYTES / (1024 * 1024);
+    past.iter()
+        .filter(|(key, _)| told.insert((theme.to_string(), key.to_string())))
+        .map(|(_, path)| {
+            let rel = folder.and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
+            format!(
+                "theme {theme}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {mb} MB \
+                 of fonts); its text uses a fallback font",
+                rel.display()
+            )
+        })
+        .collect()
 }
 
 /// Load a font. A file from a theme's folder is read only when the font limits kept it, and at

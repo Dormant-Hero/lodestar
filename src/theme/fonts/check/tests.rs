@@ -837,3 +837,19 @@ fn a_theme_waits_for_the_fonts_of_its_newest_list() {
     settle(&mut reg, &ctx, &[&second], &[None, Some("bold")]);
     assert_eq!(reg.family(&second, Some("bold")), named("T:bold"));
 }
+
+#[test]
+fn a_file_past_the_limits_is_named_once_per_theme() {
+    let folder = Path::new("/themes/t");
+    let (key, file) = ("file:/themes/t/fonts/f60.ttf".to_string(), folder.join("fonts/f60.ttf"));
+    let past = [(&key, file.as_path())];
+    let mut told = HashSet::new();
+    assert_eq!(
+        past_lines(&mut told, "T", Some(folder), &past),
+        ["theme T: font fonts/f60.ttf not loaded (a theme loads at most 60 font files and 100 MB of fonts); its \
+             text uses a fallback font"]
+    );
+    // The creator sends a new list of fonts with every font edit.
+    assert!(past_lines(&mut told, "T", Some(folder), &past).is_empty());
+    assert_eq!(past_lines(&mut told, "U", Some(folder), &past).len(), 1);
+}
