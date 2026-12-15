@@ -220,13 +220,13 @@ impl Worker {
         let (tx, appeared) = crossbeam_channel::bounded(1);
         match service::watch(bus, tx) {
             Ok(watch) => {
-                log::info!("waiting up to {}s for the desktop's keyring to start", watch_for.as_secs());
+                log::log!(self.wait_log(), "waiting up to {}s for the desktop's keyring to start", watch_for.as_secs());
                 self.watching = true;
                 Some(Late { _watch: watch, appeared, until: Instant::now() + watch_for, again: None })
             }
-            // No bus to watch: nothing will come up.
+            // No bus to watch: nothing will come up (logged when looking for the keyring).
             Err(e) => {
-                log::info!("not waiting for a keyring: {e:#}");
+                log::debug!("not waiting for a keyring: {e:#}");
                 None
             }
         }
@@ -240,7 +240,7 @@ impl Worker {
         self.find_keyring();
         if self.unreachable() && looked.elapsed() >= service::CALL_TIMEOUT {
             // It came up but hangs: set aside for the run, as at the start.
-            log::info!("the desktop's keyring came up but didn't answer: set aside for this run");
+            log::log!(self.wait_log(), "the desktop's keyring came up but didn't answer: set aside for this run");
             self.watching = false;
             self.send_state();
             return false;
@@ -249,7 +249,7 @@ impl Worker {
             late.again = Some(Instant::now() + LOOK_AGAIN);
             return true;
         }
-        log::info!("the desktop's keyring came up after the start: reading it");
+        log::log!(self.wait_log(), "the desktop's keyring came up after the start: reading it");
         self.watching = false;
         // A keyring that doesn't answer now is said as at any start.
         self.said.set(None);
@@ -257,9 +257,19 @@ impl Worker {
         false
     }
 
+    /// How the wait for a keyring is logged: as news when keys were kept in one before, else
+    /// only for debugging (most desktops without a keyring never had one).
+    fn wait_log(&self) -> log::Level {
+        if self.recorded.is_empty() { log::Level::Debug } else { log::Level::Info }
+    }
+
     /// The keyring didn't come up in time: what that leaves missing is said now.
     fn stop_watching(&mut self) {
-        log::info!("the desktop's keyring didn't come up after the start");
+        if self.fallback == Some(Fallback::Failed) {
+            log::log!(self.wait_log(), "the desktop's keyring still turned Lodestar away when the wait ran out");
+        } else {
+            log::log!(self.wait_log(), "the desktop's keyring didn't come up after the start");
+        }
         self.watching = false;
         self.waited_out = true;
         self.send_state();
