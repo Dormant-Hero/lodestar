@@ -61,6 +61,8 @@ struct Shared {
     hide_when_locked: bool,
     /// Opening a session never answers.
     hang_sessions: bool,
+    /// Sessions asked for and left hanging (`hang_sessions`).
+    hung: u32,
     /// It has its name but can't open a session yet (still starting) …
     not_ready: bool,
     /// … and how often it said so.
@@ -105,7 +107,11 @@ impl Service {
         algorithm: String,
         _input: OwnedValue,
     ) -> zbus::fdo::Result<(OwnedValue, OwnedObjectPath)> {
-        let hang = self.0.lock().hang_sessions;
+        let hang = {
+            let mut s = self.0.lock();
+            s.hung += u32::from(s.hang_sessions);
+            s.hang_sessions
+        };
         if hang {
             std::future::pending::<()>().await;
         }
@@ -1826,6 +1832,37 @@ fn a_keyring_that_hangs_is_not_waited_for() {
     assert!(!r.watching, "{r:?}");
     assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
     assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::NoAnswer));
+}
+
+/// A keyring that comes up during the wait but never answers is set aside too: said once, after
+/// one call's time limit, and not asked again for the rest of the wait.
+#[test]
+fn a_keyring_that_comes_up_and_hangs_is_set_aside() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(next(&k).watching);
+    let mock = Mock::serve(bus, Shared { hang_sessions: true, ..Default::default() });
+    let r = next(&k);
+    assert!(!r.watching, "{r:?}");
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    assert_eq!(r.missing.map(|m| m.why), Some(MissingWhy::NoAnswer));
+    assert!(k.wait(Duration::from_secs(3)).is_none(), "nothing more");
+    assert_eq!(mock.state.lock().hung, 1, "asked once");
+}
+
+/// Dismiss right after a key the notice names was typed again, before the secrets thread
+/// answered the save: the key typed stays recorded (a copy of it may still be in the keyring).
+#[test]
+fn dismiss_before_the_answer_to_a_typed_key_keeps_it_recorded() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st =
+        app_on(tmp.path(), Bus::Address(bus.address.clone()), &["steam-web-api-key", "igdb-client-id"], Duration::ZERO);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    st.dismiss_keyring_missing();
+    assert_eq!(st.config.keys_in_keyring, names(&["steam-web-api-key"]));
 }
 
 /// A desktop with no keyring, for a user who never kept keys in one: Lodestar waits for one all
