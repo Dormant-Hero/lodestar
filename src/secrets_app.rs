@@ -130,7 +130,7 @@ impl AppState {
         }
     }
 
-    fn secrets_report(&mut self, r: Report) {
+    pub(crate) fn secrets_report(&mut self, r: Report) {
         // Each said once (saving the settings again while it lasts says nothing new).
         let new: Vec<String> = r.problems.iter().filter(|p| !self.secrets.problems.contains(p)).cloned().collect();
         for p in new {
@@ -161,7 +161,9 @@ impl AppState {
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
-        let noted = self.note_place(r.place.as_ref(), r.missing.is_some());
+        // A keyring that asks to be unlocked hasn't been read yet: it may not be the one the keys
+        // were saved in.
+        let noted = self.note_place(r.place.as_ref(), r.missing.is_some() || r.waiting);
         if r.missing != self.secrets.missing
             && let Some(missing) = &r.missing
         {
@@ -289,14 +291,15 @@ impl AppState {
 
     /// Note in the settings what the keeper says of the keyring: its everyday name, to say it
     /// when it is gone, and whether the user keeps keys in the keys file. True when the settings
-    /// changed (to be saved). While keys saved in the keyring are `missing`, the name of the one
-    /// they were saved in is kept (another keyring program may answer now, without them).
-    pub(crate) fn note_place(&mut self, place: Option<&Place>, missing: bool) -> bool {
+    /// changed (to be saved). While keys saved in the keyring are missing, or it wasn't read yet
+    /// (`keep_name`), the name of the one they were saved in is kept (another keyring program
+    /// may answer now, without them).
+    pub(crate) fn note_place(&mut self, place: Option<&Place>, keep_name: bool) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(Some(name))) = place
             && let Some(word) = secrets::provider_word(name)
             && self.config.wallet_program.as_deref() != Some(word)
-            && !(missing && self.config.wallet_program.is_some())
+            && !(keep_name && self.config.wallet_program.is_some())
         {
             self.config.wallet_program = Some(word.into());
             changed = true;

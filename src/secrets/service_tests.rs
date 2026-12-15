@@ -1455,6 +1455,34 @@ fn another_keyring_answering_without_the_keys_is_not_blamed() {
     assert!(st.keyring_missing_banner().unwrap().starts_with("Your desktop's keyring (KeePassXC) didn't give back"));
 }
 
+/// The same through the keeper's reports: neither the one sent while another keyring program asks
+/// to be unlocked (it wasn't read yet) nor its answer without the keys takes the saved name; an
+/// answer with every key does.
+#[test]
+fn a_keyring_asking_to_be_unlocked_doesnt_take_the_saved_keyrings_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.wallet_program = Some("gnome".into());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    let keepassxc = || Some(Place::Keyring(Some("KeePassXC".into())));
+    st.secrets_report(Report { place: keepassxc(), waiting: true, ..Default::default() });
+    assert_eq!(st.config.wallet_program.as_deref(), Some("gnome"));
+    let missing = Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::WithoutThem };
+    st.secrets_report(Report {
+        place: keepassxc(),
+        missing: Some(missing),
+        holds: Some(map(&[])),
+        ..Default::default()
+    });
+    assert_eq!(st.config.wallet_program.as_deref(), Some("gnome"));
+    let text = st.keyring_missing_text().unwrap();
+    assert!(text.contains("in GNOME Keyring, but the keyring running now is KeePassXC"), "{text}");
+    // Typed again, the key is in KeePassXC now, and the keys are kept there.
+    let typed = map(&[("steam-web-api-key", "TESTKEY-new")]);
+    st.secrets_report(Report { place: keepassxc(), holds: Some(typed), ..Default::default() });
+    assert_eq!(st.config.wallet_program.as_deref(), Some("keepassxc"));
+}
+
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
 /// of the plain "didn't respond" notice.
 #[test]
