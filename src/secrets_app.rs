@@ -384,6 +384,13 @@ impl AppState {
         (word != saved).then_some((secrets::provider_named(saved)?, now.as_str()))
     }
 
+    /// The keyring the keys were saved in, by name, when the one answering now has none Lodestar
+    /// knows (it may be the same program, or another).
+    fn saved_in_while_unnamed(&self) -> Option<&'static str> {
+        let Some(Place::Keyring(None)) = &self.secrets.place else { return None };
+        secrets::provider_named(self.config.wallet_program.as_deref()?)
+    }
+
     /// The keys the keyring didn't give back that the settings still lack (one typed again
     /// since isn't asked for), and what Lodestar saw.
     fn keys_not_given_back(&self) -> Option<(Vec<String>, MissingWhy)> {
@@ -421,6 +428,18 @@ impl AppState {
                 "Lodestar saved {} in {saved}, but the keyring running now is {now}, which doesn't have {them}. \
                  {they} may still be in {saved}. You can start {saved} instead, or look for {them} there. If you \
                  choose to keep keys in Lodestar's own file instead, you'll need to type {them} again.",
+                crate::emulation::bios::join_and(&said),
+            ));
+        }
+        if why == MissingWhy::WithoutThem
+            && let Some(saved) = self.saved_in_while_unnamed()
+        {
+            // Said as seen: whether the one answering is that program isn't known.
+            return Some(format!(
+                "Lodestar saved {} in {saved}. The keyring running now responded, but without {them}. This is a \
+                 problem with the keyring, not with Lodestar. {they} may still be in {saved}: you can look for {them} \
+                 in its own program. If you choose to keep keys in Lodestar's own file instead, you'll need to type \
+                 {them} again.",
                 crate::emulation::bios::join_and(&said),
             ));
         }
@@ -469,6 +488,14 @@ impl AppState {
         {
             return Some(format!(
                 "The keyring running now ({now}) doesn't have keys Lodestar saved in {saved}. {more}"
+            ));
+        }
+        if why == MissingWhy::WithoutThem
+            && let Some(saved) = self.saved_in_while_unnamed()
+        {
+            return Some(format!(
+                "The keyring running now responded without keys Lodestar saved in {saved}. This is a problem with the \
+                 keyring, not with Lodestar: they may still be in {saved}. {more}"
             ));
         }
         Some(format!(

@@ -1508,6 +1508,35 @@ fn another_keyring_answering_without_the_keys_is_not_blamed() {
     assert!(st.keyring_missing_banner().unwrap().starts_with("Your desktop's keyring (KeePassXC) didn't give back"));
 }
 
+/// A keyring Lodestar has no name for answers without keys saved in a named one: the notice
+/// names the one they were saved in and says what Lodestar saw, without saying they were saved in
+/// the one running now (nor that it is another program: that isn't known).
+#[test]
+fn an_unnamed_keyring_answering_without_the_keys_names_the_one_they_were_saved_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.wallet_program = Some("gnome".into());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets.place = Some(Place::Keyring(None));
+    st.secrets.missing = Some(Missing { names: names(&["steam-web-api-key"]), why: MissingWhy::WithoutThem });
+    assert_eq!(
+        st.keyring_missing_text().unwrap(),
+        "Lodestar saved your Steam Web API key (Settings, Achievements) in GNOME Keyring. The keyring running now \
+         responded, but without it. This is a problem with the keyring, not with Lodestar. It may still be in GNOME \
+         Keyring: you can look for it in its own program. If you choose to keep keys in Lodestar's own file instead, \
+         you'll need to type it again."
+    );
+    assert_eq!(
+        st.keyring_missing_banner().unwrap(),
+        "The keyring running now responded without keys Lodestar saved in GNOME Keyring. This is a problem with the \
+         keyring, not with Lodestar: they may still be in GNOME Keyring. Settings, Metadata says more"
+    );
+    // With no name saved either, the keyring's own trouble, as always.
+    st.config.wallet_program = None;
+    assert!(st.keyring_missing_text().unwrap().starts_with("Your desktop's keyring didn't give back"));
+    assert!(st.keyring_missing_banner().unwrap().starts_with("Your desktop's keyring didn't give back"));
+}
+
 /// The same through the keeper's reports: neither the one sent while another keyring program asks
 /// to be unlocked (it wasn't read yet) nor its answer without the keys takes the saved name; an
 /// answer with every key does.
@@ -1793,8 +1822,8 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
 #[test]
 fn settings_says_what_the_keyring_did_when_it_answered() {
     let tmp = tempfile::tempdir().unwrap();
-    // Answered without the key; it has no name Lodestar knows, so none is said (not the one
-    // used last, which may be another).
+    // Answered without the key; it has no name Lodestar knows, so it isn't called by the name
+    // of the one used last (it may be another): where the key was saved is said apart.
     let Some(mock) = Mock::start(Shared::default()) else { return };
     let mut st = crate::app::AppState::for_test(tmp.path());
     st.config.keys_in_keyring = names(&["steam-web-api-key"]);
@@ -1803,10 +1832,10 @@ fn settings_says_what_the_keyring_did_when_it_answered() {
     assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
     assert_eq!(
         st.keyring_missing_text().unwrap(),
-        "Your desktop's keyring didn't give back your Steam Web API key (Settings, Achievements), which Lodestar \
-         saved there. This is a problem with the keyring, not with Lodestar. It may still be in the keyring. The \
-         keyring responded, but without it. You can look for it in the keyring's own program. If you choose to keep \
-         keys in Lodestar's own file instead, you'll need to type it again."
+        "Lodestar saved your Steam Web API key (Settings, Achievements) in KDE Wallet. The keyring running now \
+         responded, but without it. This is a problem with the keyring, not with Lodestar. It may still be in KDE \
+         Wallet: you can look for it in its own program. If you choose to keep keys in Lodestar's own file instead, \
+         you'll need to type it again."
     );
     assert_eq!(st.keys_place_text(), ("Kept in your desktop's keyring".into(), None));
     // Didn't answer.
