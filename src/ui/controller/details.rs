@@ -121,10 +121,11 @@ fn tex(images: &mut ImageCache, p: &Option<std::path::PathBuf>, size: ImgSize) -
     p.as_deref().and_then(|p| images.get(p, size))
 }
 
-/// Load the pictures `draw` shows for `game` ahead (the game A or PageDown opens next).
-pub fn prefetch(images: &mut ImageCache, game: &Game) {
+/// Load the pictures `draw` shows for `game` ahead (the game A or PageDown opens next); not
+/// the blurred one when the player hid blurred backgrounds.
+pub fn prefetch(images: &mut ImageCache, game: &Game, hide_blurred: bool) {
     let a = &game.art;
-    if let Some(p) = a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()) {
+    if !hide_blurred && let Some(p) = a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()) {
         images.prefetch(p, ImgSize::Thumb);
     }
     for (p, size) in [(&a.hero, ImgSize::Full), (&a.logo, ImgSize::Medium), (&a.cover, ImgSize::Medium)] {
@@ -798,6 +799,19 @@ mod tests {
         };
         assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
         assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+        // Nor is it loaded ahead for the next game.
+        let ahead = |hide: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let hero = dir.path().join("hero.png");
+            image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+            let mut game = Game::blank("Portal 2");
+            game.art.hero = Some(hero.clone());
+            let mut images = ImageCache::new(&egui::Context::default(), dir.path().join("cache"));
+            prefetch(&mut images, &game, hide);
+            images.is_loading(&hero, ImgSize::Thumb) || images.get(&hero, ImgSize::Thumb).is_some()
+        };
+        assert!(ahead(false));
+        assert!(!ahead(true));
     }
 
     #[test]
