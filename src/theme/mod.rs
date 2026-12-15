@@ -50,13 +50,21 @@ pub struct Theme {
     folder: Option<Arc<ThemeFolder>>,
     /// `file.collection_art` as files of the folder.
     own_art: BTreeMap<String, console_art::OwnArt>,
+    /// `file.backdrop` as drawing uses it.
+    backdrop: model::backdrop::Orders,
 }
 
 impl Theme {
     pub fn new(key: impl Into<String>, file: ThemeFile, folder: Option<Arc<ThemeFolder>>) -> Theme {
-        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new() };
+        let backdrop = file.backdrop.orders();
+        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new(), backdrop };
         t.own_art = console_art::own_art(&t);
         t
+    }
+
+    /// What the theme calls the game's background (`{game.backdrop}`).
+    pub fn backdrop(&self) -> &model::backdrop::Orders {
+        &self.backdrop
     }
 
     /// The theme's own console pictures (`[collection_art]`) that are files of its folder.

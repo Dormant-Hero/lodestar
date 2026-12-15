@@ -12,6 +12,7 @@
 //! Per-frame work is proportional to the number of *visible* items. Smooth scrolling, image
 //! cross-fades and text auto-scroll request repaints only while they move.
 
+mod backdrop;
 pub mod bind;
 mod boxes;
 pub mod draw;
@@ -770,6 +771,7 @@ impl Renderer {
         else {
             return;
         };
+        let path = &*self.backdrop(f.theme, f.base.game, path);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
         let video = if path.video().is_some() { self.video_frame(f, common, path, play) } else { None };
         let radius = common.radius().unwrap_or(0.0);

@@ -97,6 +97,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 pub mod allow;
+pub mod backdrop;
+pub use backdrop::{BACKDROP, Backdrop};
 mod based;
 pub use based::Own;
 mod boxes;
@@ -881,6 +883,9 @@ pub struct ThemeFile {
     /// The theme's own pictures per collection (see `CollectionArt`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub collection_art: BTreeMap<String, CollectionArt>,
+    /// What the theme calls the game's background (`{game.backdrop}`), see model/backdrop.rs.
+    #[serde(skip_serializing_if = "Backdrop::is_empty")]
+    pub backdrop: Backdrop,
     /// Top-level values that couldn't be read: a whole section by its name, or one entry of a
     /// map section (`[sounds]`, `[collection_art]` …) as `<section>.<entry>`.
     #[serde(skip)]

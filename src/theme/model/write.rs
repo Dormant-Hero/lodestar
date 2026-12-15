@@ -27,12 +27,13 @@ use toml::{Table, Value};
 
 /// Every section of the format, in the order they are written. Sections a later Lodestar adds
 /// to the model already have their place, so they never change where the others go.
-const ROOT_ORDER: [&str; 32] = [
+const ROOT_ORDER: [&str; 33] = [
     "theme",
     "palette",
     "fonts",
     "color_schemes",
     "collection_art",
+    "backdrop",
     "sounds",
     "music",
     "sound_effects",

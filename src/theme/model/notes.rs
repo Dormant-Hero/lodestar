@@ -173,6 +173,7 @@ impl ThemeFile {
                 out.push(Note { key, kind });
             }
         }
+        self.backdrop_notes(&mut out);
         self.each_element(&mut |place, e| {
             for (k, u) in e.unread_values().filter(|_| with_unread) {
                 out.push(Note { key: format!("{place}.{k}"), kind: NoteKind::Unread { reason: u.reason.clone() } });
@@ -182,6 +183,30 @@ impl ThemeFile {
             }
         });
         out.into_vec()
+    }
+
+    /// `[backdrop]` names a picture or a console Lodestar doesn't know.
+    fn backdrop_notes(&self, out: &mut Notes) {
+        use super::backdrop::{Pick, SYSTEMS, system_key};
+        let b = &self.backdrop;
+        let lists = std::iter::once(("order".to_string(), &b.order))
+            .chain(b.systems.iter().take(SYSTEMS).map(|(k, v)| (format!("systems.{k}"), v)));
+        for (key, names) in lists {
+            if names.iter().any(|n| Pick::parse(n).is_none()) {
+                let reason = "a name that isn't one of video, hero, banner, cover, logo, icon or console is left out";
+                out.push(Note { key: format!("[backdrop] {key}"), kind: NoteKind::Unused { reason } });
+            }
+        }
+        for k in b.systems.keys().take(SYSTEMS).filter(|k| system_key(k).is_none()) {
+            let reason = "not a console or store Lodestar knows, so no game uses this order";
+            out.push(Note { key: format!("[backdrop] systems.{k}"), kind: NoteKind::Unused { reason } });
+        }
+        if b.systems.len() > SYSTEMS {
+            out.push(Note {
+                key: "[backdrop] systems".into(),
+                kind: NoteKind::Trimmed { count: b.systems.len(), kept: SYSTEMS },
+            });
+        }
     }
 
     /// Every element of every view, nested ones included, with its place as notes name it.

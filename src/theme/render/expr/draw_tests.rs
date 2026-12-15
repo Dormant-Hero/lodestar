@@ -231,6 +231,15 @@ fn drawing_the_built_in_themes_compiles_nothing() {
     }
 }
 
+/// What `{game.backdrop}` becomes is compiled with the view that names it.
+#[test]
+fn drawing_the_games_backdrop_compiles_nothing() {
+    let file =
+        ThemeFile::parse("[[games.elements]]\ntype = \"image\"\nsize = [1.0, 1.0]\npath = \"{game.backdrop}\"\n")
+            .unwrap();
+    assert_eq!(compiled_while_drawing(&Theme::new("backdrop", file, None), &[ViewKind::Games.into()]), 0);
+}
+
 /// A text first met somewhere else (another thread's drawing) is still prepared with its view.
 #[test]
 fn a_text_drawn_elsewhere_first_counts_as_prepared() {

@@ -807,6 +807,8 @@ fn every_section() -> ThemeFile {
             },
         )]
         .into(),
+        // The creator's Game background page comes with its own rows.
+        backdrop: Default::default(),
         unread: Default::default(),
     }
 }

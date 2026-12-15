@@ -29,6 +29,9 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
             for s in path.videos().chain(pictures).chain(fallback_text.as_deref()) {
                 f(s, t);
             }
+            if path.0.iter().any(|e| e == crate::theme::BACKDROP) {
+                super::super::backdrop::texts().for_each(|s| f(s, t));
+            }
         }
         Element::Text { common, text, .. } => f(text, if common.chips { Use::Chips } else { t }),
         Element::Rect { fill: Some(fill), .. } => f(fill, t),
