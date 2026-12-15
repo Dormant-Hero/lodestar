@@ -712,3 +712,33 @@ fn a_font_past_one_themes_cap_stays_off_there() {
     assert_eq!(reg.family(&b, Some("z")), named("B:regular"));
     assert_eq!(reg.family(&b, Some("x59")), named("B:x59"));
 }
+
+#[test]
+fn themes_take_turns_loading_their_fonts() {
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.ttf"), egui_font()).unwrap();
+    std::fs::write(dir.path().join("s.ttf"), BUILTIN_SYMBOLS_TTF).unwrap();
+    std::fs::write(dir.path().join("t.ttf"), titillium).unwrap();
+    let a = theme_naming("A", dir.path(), &[("regular", "a.ttf".into()), ("bold", "s.ttf".into())]);
+    let b = theme_naming("B", dir.path(), &[("regular", "t.ttf".into())]);
+    let (go, wait) = crossbeam_channel::bounded(1);
+    let order = Arc::new(std::sync::Mutex::new(vec![]));
+    let seen = order.clone();
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    reg.check = Arc::new(move |d: &FontData| {
+        // The first check waits until both themes have asked for their fonts.
+        if seen.lock().unwrap().is_empty() {
+            wait.recv().unwrap();
+        }
+        seen.lock().unwrap().push(d.bytes().len());
+        super::font(d)
+    });
+    frame(&mut reg, &ctx, &[&a, &b], &[None]);
+    go.send(()).unwrap();
+    settle(&mut reg, &ctx, &[&a, &b], &[None, Some("bold")]);
+    assert_eq!(reg.family(&a, Some("bold")), named("A:bold"));
+    let (a1, b1, a2) = (egui_font().len(), titillium.len(), BUILTIN_SYMBOLS_TTF.len());
+    assert_eq!(*order.lock().unwrap(), [a1, b1, a2], "B's font is loaded before A's second one");
+}

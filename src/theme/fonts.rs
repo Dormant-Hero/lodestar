@@ -37,7 +37,7 @@ mod check;
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{FontData, FontDefinitions, FontFamily};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -91,7 +91,7 @@ struct Job {
     /// The theme's folder (to name its files in the log).
     folder: Option<PathBuf>,
     serial: u64,
-    sources: Vec<(String, FontSource)>,
+    sources: VecDeque<(String, FontSource)>,
 }
 
 /// Checks a font file from a theme's folder before egui gets it: `check::font` (tests count
@@ -379,7 +379,13 @@ impl FontRegistry {
             }
         }
         if let Some(w) = &self.worker
-            && w.send(Job { theme: theme.into(), folder: t.dir().map(Path::to_path_buf), serial, sources }).is_ok()
+            && w.send(Job {
+                theme: theme.into(),
+                folder: t.dir().map(Path::to_path_buf),
+                serial,
+                sources: sources.into(),
+            })
+            .is_ok()
         {
             self.outstanding.insert(theme.into(), serial);
         }
@@ -592,59 +598,85 @@ pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
     CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
 }
 
-/// The theme font worker. For each job it sends which of the theme's files are within the font
-/// limits (`check::caps`), loads the job's fonts it hasn't loaded yet, in order, leaving out the
-/// files past the limits, then reports the job done. Ends when the registry drops its end of
-/// `jobs`.
+/// The theme font worker. It answers each job at once with the files of its theme within the
+/// font limits, then loads the fonts of its jobs a font of each job in turn, so one theme's slow
+/// fonts don't hold up another theme's. It leaves out files past the limits and fonts it has
+/// loaded already, and reports a job done after its last font. Ends when the registry drops
+/// its end of `jobs`.
 fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
     let mut loaded = HashSet::new();
     // (theme, file key) pairs already named in the log as past the limits.
     let mut told = HashSet::new();
-    for job in jobs {
-        let files: Vec<(&String, &Path)> = job
-            .sources
-            .iter()
-            .filter_map(|(k, s)| match s {
-                FontSource::File(p) => Some((k, p.as_path())),
-                _ => None,
-            })
-            .collect();
-        let fits = check::caps(&files, |(_, p)| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len()));
-        let mut keys = HashSet::new();
-        let mut past = HashSet::new();
-        for (&(key, path), fit) in files.iter().zip(fits) {
-            if fit == check::Fit::Past {
-                if told.insert((job.theme.clone(), key.clone())) {
-                    let rel = job.folder.as_deref().and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
-                    log::warn!(
-                        "theme {}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {} MB \
-                         of fonts); its text uses a fallback font",
-                        job.theme,
-                        rel.display(),
-                        MAX_THEME_FONT_BYTES / (1024 * 1024)
-                    );
-                }
-                past.insert(key.clone());
-            } else {
-                keys.insert(key.clone());
-            }
+    let mut turns = VecDeque::new();
+    loop {
+        if turns.is_empty() {
+            let Ok(job) = jobs.recv() else {
+                return;
+            };
+            let Some(job) = answer(job, &mut told, &tx) else {
+                return;
+            };
+            turns.push_back(job);
         }
-        if tx.send(Msg::Kept { theme: job.theme.clone(), keys }).is_err() {
+        let Some(mut job) = turns.pop_front() else {
+            return;
+        };
+        if let Some((key, src)) = job.sources.pop_front()
+            && loaded.insert(key.clone())
+            && tx.send(Msg::Font(Loaded { data: load(&src, &check), key })).is_err()
+        {
             return;
         }
-        for (key, src) in job.sources {
-            if past.contains(&key) || !loaded.insert(key.clone()) {
-                continue;
-            }
-            let data = load(&src, &check);
-            if tx.send(Msg::Font(Loaded { key, data })).is_err() {
+        // Jobs sent meanwhile come before this one's next turn.
+        for new in jobs.try_iter() {
+            let Some(new) = answer(new, &mut told, &tx) else {
                 return;
-            }
+            };
+            turns.push_back(new);
         }
-        if tx.send(Msg::Done { theme: job.theme, serial: job.serial }).is_err() {
+        if !job.sources.is_empty() {
+            turns.push_back(job);
+        } else if tx.send(Msg::Done { theme: job.theme, serial: job.serial }).is_err() {
             return;
         }
     }
+}
+
+/// Send which files of a job's theme are within the font limits (`check::caps`), naming each
+/// file past them in the log once per theme, and return the job without those files. None when
+/// the registry is gone.
+fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) -> Option<Job> {
+    let files: Vec<(&String, &Path)> = job
+        .sources
+        .iter()
+        .filter_map(|(k, s)| match s {
+            FontSource::File(p) => Some((k, p.as_path())),
+            _ => None,
+        })
+        .collect();
+    let fits = check::caps(&files, |(_, p)| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len()));
+    let mut keys = HashSet::new();
+    let mut past = HashSet::new();
+    for (&(key, path), fit) in files.iter().zip(fits) {
+        if fit == check::Fit::Past {
+            if told.insert((job.theme.clone(), key.clone())) {
+                let rel = job.folder.as_deref().and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
+                log::warn!(
+                    "theme {}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {} MB \
+                     of fonts); its text uses a fallback font",
+                    job.theme,
+                    rel.display(),
+                    MAX_THEME_FONT_BYTES / (1024 * 1024)
+                );
+            }
+            past.insert(key.clone());
+        } else {
+            keys.insert(key.clone());
+        }
+    }
+    tx.send(Msg::Kept { theme: job.theme.clone(), keys }).ok()?;
+    job.sources.retain(|(key, _)| !past.contains(key));
+    Some(job)
 }
 
 /// Load a font; a file from a theme's folder must also pass `check` before egui gets it.
