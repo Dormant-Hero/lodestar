@@ -263,6 +263,9 @@ struct Slot {
     shared: Arc<Shared>,
     tex: Option<TextureHandle>,
     seen: u64,
+    /// The last egui pass a picture asked for it without waiting: a waiting picture holds it at
+    /// its first frame only when no other picture plays it (this pass or the last).
+    playing_pass: Option<u64>,
 }
 
 /// A playing video: its file, and the times it plays (0 = loops). Two pictures playing one
@@ -382,10 +385,15 @@ impl Videos {
                 return None;
             }
             log::debug!("video: playing {} at {}x{}", path.display(), size[0], size[1]);
-            self.slots.insert(key.clone(), Slot { shared, tex: None, seen: 0 });
+            self.slots.insert(key.clone(), Slot { shared, tex: None, seen: 0, playing_pass: None });
         }
         let slot = self.slots.get_mut(&key)?;
-        slot.shared.hold.store(hold, Ordering::Relaxed);
+        let pass = ctx.cumulative_pass_nr();
+        if !hold {
+            slot.playing_pass = Some(pass);
+        }
+        let played = slot.playing_pass.is_some_and(|p| p + 1 >= pass);
+        slot.shared.hold.store(hold && !played, Ordering::Relaxed);
         slot.shared.want();
         let serial = slot.shared.serial.load(Ordering::Acquire);
         if serial != slot.seen
@@ -474,6 +482,40 @@ mod tests {
         pump(Box::new(FakeSource::plays([16, 16], 1)), &sh, 1000, false, &|| sh.want());
         assert!(sh.done.load(Ordering::Acquire));
         assert!(!sh.finished.load(Ordering::Relaxed) && !sh.failed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_picture_waiting_on_a_video_another_plays_doesnt_stop_it() {
+        let ctx = egui::Context::default();
+        let mut v = Videos::fake();
+        let path = Path::new("/v/clip.mp4");
+        let held = |v: &Videos| v.slots[&(path.to_path_buf(), 0)].shared.hold.load(Ordering::Relaxed);
+        let mut seen = vec![];
+        for waits_first in [true, false, true, true] {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let order = if waits_first { [true, false] } else { [false, true] };
+                for hold in order {
+                    v.frame_plays(ui.ctx(), path, [64.0, 64.0], 0, hold);
+                    if v.slots.contains_key(&(path.to_path_buf(), 0)) {
+                        seen.push(held(&v));
+                    }
+                }
+            })
+            .textures_delta
+            .clear();
+        }
+        // The first call of all starts it held: nobody played it yet.
+        assert_eq!(seen.iter().skip(1).filter(|h| **h).count(), 0, "{seen:?}");
+        // Alone, a waiting picture still holds it (once the other has gone for two passes).
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                v.frame_plays(ui.ctx(), path, [64.0, 64.0], 0, true);
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(held(&v));
+        v.stop_all();
     }
 
     #[test]
