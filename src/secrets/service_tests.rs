@@ -1745,6 +1745,23 @@ fn a_keyring_asking_to_be_unlocked_is_not_said_to_have_lost_keys() {
     assert_eq!(toasts_with(&st, "didn't give back"), 0);
 }
 
+/// A keys file Lodestar can't read, on a desktop with no keyring: when the wait for one runs out
+/// (a report of the wait alone), the problem still stands.
+#[test]
+fn the_wait_running_out_keeps_the_keys_file_problem() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    std::fs::write(&keys.path, "[keys]\nromm-token = \"x\n").unwrap();
+    let k = keeper_on(&bus, dir.path(), &[], Duration::from_millis(300));
+    let r = next(&k);
+    assert!(r.watching && !r.problems.is_empty(), "{r:?}");
+    let first = r.problems;
+    let r = next(&k);
+    assert!(!r.watching, "{r:?}");
+    assert_eq!(r.problems, first);
+}
+
 /// A keyring that locks later in the session: while it asks to be unlocked (and after the user
 /// declines), the names it didn't give back stay in the record config.toml keeps.
 #[test]

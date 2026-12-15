@@ -59,6 +59,9 @@ struct Worker {
     waited_out: bool,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
+    /// The problems the last report said: a report of a change of state alone says them again
+    /// (they still stand; the app shows those of the last report).
+    problems: RefCell<Vec<String>>,
     /// Reads of the store reported (`Report::loaded`).
     loads: u64,
     /// The last trouble with the keys file that was logged (each said once).
@@ -84,6 +87,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         left_locked: false,
         waited_out: false,
         said: Cell::new(None),
+        problems: RefCell::default(),
         loads: 0,
         file_trouble: RefCell::new(None),
         reports: reports.clone(),
@@ -242,7 +246,7 @@ impl Worker {
         log::info!("the desktop's keyring didn't come up after the start");
         self.watching = false;
         self.waited_out = true;
-        self.send(Report::default());
+        self.send_state();
     }
 
     /// Keys config.toml says the keyring holds that it didn't give back, and why. None while
@@ -301,7 +305,7 @@ impl Worker {
     /// back.
     fn forget_missing(&mut self, names: &BTreeSet<String>) {
         self.recorded.retain(|n| !names.contains(n));
-        self.send(Report::default());
+        self.send_state();
     }
 
     /// The keyring, when keys go there now.
@@ -321,7 +325,14 @@ impl Worker {
         }
     }
 
+    /// A report of what changed in the worker's state alone, with the problems that still stand.
+    fn send_state(&self) {
+        let problems = self.problems.borrow().clone();
+        self.send(Report { problems, ..Default::default() });
+    }
+
     fn send(&self, mut r: Report) {
+        self.problems.replace(r.problems.clone());
         r.place = Some(self.place());
         r.watching = self.watching;
         let missing = self.missing();
