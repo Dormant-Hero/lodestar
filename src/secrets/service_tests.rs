@@ -1821,6 +1821,12 @@ fn keeping_keys_in_a_file_that_cannot_take_them_keeps_the_keyring() {
     // And it stays so: the next report (asked for here) still has the keyring.
     k.forget_missing(std::collections::BTreeSet::new());
     assert_eq!(next(&k).place, Some(Place::Keyring(None)));
+    // The file mended, keeping keys there works, and the failed try isn't said any more.
+    std::fs::remove_file(&keys.path).unwrap();
+    k.keep_in_file();
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
+    assert!(r.problems.is_empty(), "{r:?}");
     // Without a keyring the keys are in the file already: nothing is copied (a folder that
     // can't be written to doesn't stop the choice), and nothing is said of a keyring.
     use std::os::unix::fs::PermissionsExt;
@@ -1949,6 +1955,11 @@ fn the_wait_running_out_keeps_the_keys_file_problem() {
     let first = r.problems;
     let r = next(&k);
     assert!(!r.watching, "{r:?}");
+    assert_eq!(r.problems, first);
+    // Keeping keys in the file from now on doesn't mend it.
+    k.keep_in_file();
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
     assert_eq!(r.problems, first);
 }
 

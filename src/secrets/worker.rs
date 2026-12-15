@@ -294,13 +294,15 @@ impl Worker {
             .filter(|(n, v)| on_file.get(*n) != Some(*v))
             .map(|(n, v)| (n.clone(), v.clone()))
             .collect();
+        // What else went wrong still stands (but an earlier try at this).
+        let mut problems: Vec<String> =
+            self.problems.borrow().iter().filter(|p| !p.starts_with(NOT_COPIED)).cloned().collect();
         if !copy.is_empty()
             && let Err(e) = self.file.put_all(&copy)
         {
             log::warn!("keys file: {e:#}");
-            let problem =
-                format!("Lodestar couldn't copy the keys into its keys file ({e:#}), so it keeps using the keyring");
-            self.send(Report { problems: vec![problem], ..Default::default() });
+            problems.push(format!("{NOT_COPIED} ({e:#}), so it keeps using the keyring"));
+            self.send(Report { problems, ..Default::default() });
             return;
         }
         log::info!("keys are kept in {} from now on, as the user chose", self.file.path.display());
@@ -311,7 +313,7 @@ impl Worker {
         self.own_file = true;
         self.keyring = None;
         self.fallback = None;
-        self.send(Report { holds: self.values.clone(), ..Default::default() });
+        self.send(Report { holds: self.values.clone(), problems, ..Default::default() });
     }
 
     /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
@@ -730,6 +732,9 @@ fn failed(what: &str, e: &anyhow::Error) -> Fallback {
 
 const NOT_ANSWERING: &str = "Your desktop's keyring didn't respond, so Lodestar keeps its keys in a private file for \
                              now. They move to the keyring on a later start";
+
+/// How the problem of a "Keep keys in Lodestar's own file" that couldn't copy the keys starts.
+const NOT_COPIED: &str = "Lodestar couldn't copy the keys into its keys file";
 
 /// The keys file couldn't be read: where it went wrong (never what the file says there). Keys
 /// changed meanwhile go to the keyring when it is used (`to_keyring`); without it they can't be
