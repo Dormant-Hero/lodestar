@@ -329,9 +329,14 @@ pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     keyring_missing(ui, st, pal);
 }
 
-/// The notice about keys the desktop's keyring didn't give back, with what the user can do.
+/// The notice about keys the desktop's keyring didn't give back, with what the user can do. Once
+/// a frame: a page can show where the keys are kept more than once (Libraries, with Steam and
+/// RomM both open).
 fn keyring_missing(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     let Some(text) = st.keyring_missing_text() else { return };
+    if !first_this_frame(ui.ctx(), egui::Id::NULL.with("keyring_missing_notice")) {
+        return;
+    }
     ui.add_space(4.0);
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, pal.danger))
@@ -352,6 +357,16 @@ fn keyring_missing(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
                 }
             });
         });
+}
+
+/// True the first time it is asked for `id` in a frame.
+fn first_this_frame(ctx: &egui::Context, id: egui::Id) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let first = d.get_temp::<u64>(id) != Some(pass);
+        d.insert_temp(id, pass);
+        first
+    })
 }
 
 /// A collapsible section header: "<name>  ·  <status>".
@@ -437,6 +452,19 @@ pub(super) fn keyed_sources(ui: &mut Ui, st: &mut AppState, show: &mut bool, pal
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyring_notice_is_drawn_once_a_frame() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::NULL.with("test");
+        let mut drawn = vec![];
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                drawn.push((first_this_frame(ui.ctx(), id), first_this_frame(ui.ctx(), id)));
+            });
+        }
+        assert_eq!(drawn, [(true, false), (true, false)]);
+    }
 
     #[test]
     fn reorder_and_switch_off() {
