@@ -113,7 +113,8 @@ fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
         let drawn = outlines.get(id).is_some_and(|o| o.draw(settings(), &mut bounds).is_ok());
         if let Some(b) = bounds.bounding_box() {
             let times = (b.x_max - b.x_min).max(b.y_max - b.y_min) / SIZE;
-            if times.is_nan() || times > MAX_GLYPH_SIZE {
+            // A size that isn't a number (an em of 0 units) is refused too.
+            if !(..=MAX_GLYPH_SIZE).contains(&times) {
                 return Err(Refused::TooBig(times));
             }
         }
