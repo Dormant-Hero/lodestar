@@ -252,7 +252,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch |= ui.checkbox(&mut c.show_clock, "Show the clock").changed();
             ch |= ui.checkbox(&mut c.show_battery, "Show the battery level (laptops, handhelds)").changed();
             ui.horizontal(|ui| {
-                ui.label("Blurred backgrounds");
+                ui.label(crate::config::BlurredBackgrounds::TITLE);
                 let cur = c.blurred_backgrounds();
                 egui::ComboBox::from_id_salt("ls_ctl_blurred").selected_text(cur.label()).show_ui(ui, |ui| {
                     for b in crate::config::BlurredBackgrounds::ALL {

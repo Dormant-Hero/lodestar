@@ -131,6 +131,9 @@ pub enum BlurredBackgrounds {
 }
 
 impl BlurredBackgrounds {
+    /// The setting's name wherever it is listed. Experimental: still being tried out.
+    pub const TITLE: &'static str = "Blurred backgrounds (experimental)";
+
     pub const ALL: [BlurredBackgrounds; 3] =
         [BlurredBackgrounds::Blurred, BlurredBackgrounds::Sharp, BlurredBackgrounds::Hidden];
 

@@ -139,7 +139,7 @@ impl ControllerUi {
                 }
                 if crate::ui::game_background::shown(st) {
                     let cur = crate::ui::game_background::short(st.game_background());
-                    v.push(Item::value("Game background", cur, Act::Setting(Setting::GameBackground)));
+                    v.push(Item::value(crate::ui::game_background::TITLE, cur, Act::Setting(Setting::GameBackground)));
                 }
                 if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
@@ -148,7 +148,7 @@ impl ControllerUi {
                     }
                 }
                 v.push(Item::value(
-                    "Blurred backgrounds",
+                    crate::config::BlurredBackgrounds::TITLE,
                     c.blurred_backgrounds().label(),
                     Act::Setting(Setting::Blur),
                 ));
@@ -818,6 +818,11 @@ text = "{system.battery}"
             crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n");
         st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new(key, named.unwrap(), None));
         assert_eq!(row(&st).as_deref(), Some("Theme's choice"));
+        // Both new look choices say they are still being tried out.
+        let labels: Vec<String> = ControllerUi::settings_items(&st, 1).into_iter().map(|i| i.label).collect();
+        for name in ["Game background (experimental)", "Blurred backgrounds (experimental)"] {
+            assert!(labels.iter().any(|l| l == name), "{name} in {labels:?}");
+        }
         let mut ui = ControllerUi::new();
         ui.apply_setting(&mut st, Setting::GameBackground);
         assert_eq!(row(&st).as_deref(), Some("Video"));

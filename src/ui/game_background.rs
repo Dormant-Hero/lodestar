@@ -8,6 +8,10 @@ use crate::model::{Game, ThemeVideo};
 use crate::theme::Theme;
 use crate::theme::model::backdrop::Pick;
 
+/// The setting's name wherever it is listed. Experimental: the owner tries it out before it
+/// is settled.
+pub const TITLE: &str = "Game background (experimental)";
+
 /// The row shows: the controller theme drawn names the game's background, and the player's
 /// choice can be kept for it (it is in the theme list).
 pub fn shown(st: &AppState) -> bool {
