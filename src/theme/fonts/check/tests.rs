@@ -304,11 +304,112 @@ fn symbols_with_no_em() -> Vec<u8> {
 fn egui_lays_out_only_a_font_whose_outlines_passed() {
     let data = FontData::from_owned(symbols_with_no_em());
     let egui_alone = |d: &FontData| {
-        let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap());
+        let deadline = super::Deadline(super::thread_time() + super::MAX_CHECK_TIME);
+        let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap(), &deadline)?;
         Ok(super::Checked { laid_out, glyphs: 0, outline_errors: 0 })
     };
     assert!(matches!(super::guarded(&data, egui_alone), Err(Refused::Panicked)));
     assert!(matches!(super::font(&data), Err(Refused::TooBig(_))), "refused before egui gets it");
+}
+
+/// A TrueType font made of `tables`.
+fn sfnt(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
+    tables.sort();
+    let mut out = vec![0, 1, 0, 0];
+    out.extend((tables.len() as u16).to_be_bytes());
+    out.extend([0; 6]);
+    let mut data = vec![];
+    for (tag, table) in &tables {
+        out.extend(tag);
+        out.extend(0u32.to_be_bytes());
+        out.extend(((12 + 16 * tables.len() + data.len()) as u32).to_be_bytes());
+        out.extend((table.len() as u32).to_be_bytes());
+        data.extend(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+    }
+    out.extend(data);
+    out
+}
+
+/// Titillium Web's glyphs made `n` triangles whose hinting program jumps back to its start
+/// until the hinting interpreter's limit stops it: about a million instructions a glyph, and
+/// no glyph fails.
+fn slow_to_hint(n: u16) -> Vec<u8> {
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let copy = |tag: &[u8; 4]| {
+        let (at, len) = table(titillium, tag);
+        titillium[at..at + len].to_vec()
+    };
+    // Function 0: a run of SVTCA[y] (moves nothing) and a jump back to its start.
+    const RUN: i16 = 9000;
+    let mut fpgm = vec![0xB0, 0, 0x2C];
+    fpgm.extend([0; RUN as usize]);
+    fpgm.push(0xB8);
+    fpgm.extend((-(RUN + 3)).to_be_bytes());
+    fpgm.extend([0x1C, 0x2D]);
+    // One contour of three points; its program calls function 0.
+    let program = [0xB0, 0, 0x2B];
+    let mut glyph = vec![];
+    for word in [1, 0, 0, 500, 700, 2, program.len() as i16] {
+        glyph.extend(word.to_be_bytes());
+    }
+    glyph.extend(program);
+    glyph.extend([1, 1, 1]);
+    for delta in [0i16, 500, -250, 0, 0, 700] {
+        glyph.extend(delta.to_be_bytes());
+    }
+    glyph.resize(glyph.len().next_multiple_of(4), 0);
+    let mut head = copy(b"head");
+    head[50..52].copy_from_slice(&1u16.to_be_bytes());
+    let mut hhea = copy(b"hhea");
+    hhea[34..36].copy_from_slice(&n.to_be_bytes());
+    let mut maxp = vec![];
+    for word in [1, 0, n, 3, 1, 0, 0, 2, 16, 64, 64, 0, 512, program.len() as u16, 0, 0] {
+        maxp.extend(word.to_be_bytes());
+    }
+    let loca = (0..=u32::from(n)).flat_map(|i| (i * glyph.len() as u32).to_be_bytes()).collect();
+    sfnt(vec![
+        (*b"cmap", copy(b"cmap")),
+        (*b"fpgm", fpgm),
+        (*b"glyf", glyph.repeat(n.into())),
+        (*b"head", head),
+        (*b"hhea", hhea),
+        (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
+        (*b"loca", loca),
+        (*b"maxp", maxp),
+    ])
+}
+
+#[test]
+fn a_font_slow_to_draw_is_refused() {
+    let limit = Duration::from_millis(200);
+    let slow = FontData::from_owned(slow_to_hint(500));
+    assert!(sfnt_looks_valid(slow.bytes()));
+    assert!(matches!(super::within(&slow, limit), Err(Refused::TooSlow)));
+    assert!(super::within(&FontData::from_owned(egui_font()), limit).is_ok());
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("slow.ttf"), slow.bytes()).unwrap();
+    std::fs::write(dir.path().join("b.ttf"), egui_font()).unwrap();
+    let a = theme_naming("A", dir.path(), &[("regular", "slow.ttf".into())]);
+    let b = theme_naming("B", dir.path(), &[("regular", "b.ttf".into())]);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    reg.check = Arc::new(move |d: &FontData| super::within(d, limit));
+    settle(&mut reg, &ctx, &[&a, &b], &[None]);
+    assert_eq!(reg.family(&a, None), FontFamily::Proportional);
+    assert_eq!(reg.family(&b, None), named("B:regular"));
+}
+
+#[test]
+fn each_step_of_the_check_keeps_to_the_time_limit() {
+    assert_eq!(super::MAX_CHECK_TIME, Duration::from_secs(3));
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let font = skrifa::FontRef::new(titillium).unwrap();
+    let spent = super::Deadline(Duration::ZERO);
+    assert!(matches!(super::outline_every_glyph(&font, &spent), Err(Refused::TooSlow)));
+    let laid_out = super::lay_out_sample(&FontData::from_static(titillium), &font, &spent);
+    assert!(matches!(laid_out, Err(Refused::TooSlow)));
 }
 
 #[test]

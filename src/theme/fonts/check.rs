@@ -3,7 +3,8 @@
 //! egui opens a font on the UI thread the first time text uses it, and panics when it can't.
 //! So a theme's own file first goes through the same steps here, on the loader thread: it is
 //! opened as egui opens it, registered with egui alone and a line of text laid out in it, and
-//! every glyph is outlined. Fonts compiled into Lodestar or found on the system are trusted.
+//! every glyph is outlined, all within a time limit. Fonts compiled into Lodestar or found on
+//! the system are trusted.
 
 use super::{MAX_FONT_BYTES, MAX_THEME_FONT_BYTES, MAX_THEME_FONT_FILES};
 use egui::epaint::text::{Fonts, TextOptions};
@@ -18,6 +19,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// What the check saw in a font it let through.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub(super) enum Refused {
     TooBig(f32),
     /// Checking it crashed.
     Panicked,
+    /// Checking it took longer than `MAX_CHECK_TIME`.
+    TooSlow,
 }
 
 impl fmt::Display for Refused {
@@ -48,6 +52,7 @@ impl fmt::Display for Refused {
             Refused::Unreadable(why) => write!(f, "it can't be opened ({why})"),
             Refused::TooBig(n) => write!(f, "a glyph is {n:.0} times the size of its text"),
             Refused::Panicked => f.write_str("reading it crashed"),
+            Refused::TooSlow => f.write_str("it takes too long to draw"),
         }
     }
 }
@@ -59,14 +64,43 @@ const SIZE: f32 = 16.0;
 /// under it (wide Arabic ligatures reach about 12).
 const MAX_GLYPH_SIZE: f32 = 64.0;
 
+/// The most processor time the check of one font may take. The biggest fonts on a desktop
+/// (19 MB of Chinese, Japanese and Korean) take about a third of a second. A font that takes
+/// longer is as slow for egui to draw, and the theme fonts after it wait for it.
+const MAX_CHECK_TIME: Duration = Duration::from_secs(3);
+
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
 /// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
 /// draws it.
 pub(super) fn font(data: &FontData) -> Result<Checked, Refused> {
+    within(data, MAX_CHECK_TIME)
+}
+
+/// `font`, refusing the font once its check has taken `time`.
+fn within(data: &FontData, time: Duration) -> Result<Checked, Refused> {
+    let deadline = Deadline(thread_time() + time);
     let font = skrifa::FontRef::from_index(data.bytes(), data.index).map_err(|e| Refused::Unreadable(e.to_string()))?;
-    let (glyphs, outline_errors) = outline_every_glyph(&font)?;
-    let laid_out = lay_out_sample(data, &font);
+    let (glyphs, outline_errors) = outline_every_glyph(&font, &deadline)?;
+    let laid_out = lay_out_sample(data, &font, &deadline)?;
     Ok(Checked { laid_out, glyphs, outline_errors })
+}
+
+/// The `thread_time` a check has to end by.
+struct Deadline(Duration);
+
+impl Deadline {
+    fn check(&self) -> Result<(), Refused> {
+        if thread_time() > self.0 { Err(Refused::TooSlow) } else { Ok(()) }
+    }
+}
+
+/// Processor time this thread has used. Unlike the time on the clock, it doesn't run on while
+/// other programs have the processor, so a busy computer doesn't make a font too slow.
+fn thread_time() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a timespec to write to, and Linux has this clock.
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
 }
 
 /// Run `check` on `data`; a panic inside it refuses the font instead of ending the thread.
@@ -79,23 +113,30 @@ pub(super) fn guarded(
 
 /// Register the font with egui as the only font and lay out a line of text in it: egui opens
 /// the face, builds its hinting and shaping data, shapes the line and draws each glyph of it.
-/// Returns how many glyphs the line has.
-fn lay_out_sample(data: &FontData, font: &skrifa::FontRef) -> usize {
+/// Returns how many glyphs the line has. The line is laid out in pieces, so a font slow to
+/// shape is stopped within a piece of `deadline`.
+fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, deadline: &Deadline) -> Result<usize, Refused> {
     const NAME: &str = "checked";
     let mut defs = FontDefinitions::empty();
     defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
     defs.families.insert(FontFamily::Proportional, vec![NAME.into()]);
     let mut fonts = Fonts::new(TextOptions::default(), defs);
     let mapped = font.charmap().mappings().filter_map(|(c, _)| char::from_u32(c)).filter(|c| !c.is_control());
-    let sample: String = (' '..='~').chain(mapped.take(256)).collect();
-    let line = fonts.with_pixels_per_point(1.0).layout_no_wrap(sample, FontId::proportional(SIZE), Color32::WHITE);
-    line.rows.iter().map(|r| r.glyphs.len()).sum()
+    let sample: Vec<char> = (' '..='~').chain(mapped.take(256)).collect();
+    let mut glyphs = 0;
+    for piece in sample.chunks(32) {
+        let text = piece.iter().collect();
+        let line = fonts.with_pixels_per_point(1.0).layout_no_wrap(text, FontId::proportional(SIZE), Color32::WHITE);
+        glyphs += line.rows.iter().map(|r| r.glyphs.len()).sum::<usize>();
+        deadline.check()?;
+    }
+    Ok(glyphs)
 }
 
 /// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws
 /// (Lodestar never turns hinting off) and draws them unhinted only when the font's hinting
 /// can't be set up. Returns (glyphs outlined, glyphs that couldn't be).
-fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
+fn outline_every_glyph(font: &skrifa::FontRef, deadline: &Deadline) -> Result<(u32, u32), Refused> {
     let outlines = font.outline_glyphs();
     let (size, location) = (Size::new(SIZE), LocationRef::default());
     let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
@@ -107,6 +148,7 @@ fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
+        deadline.check()?;
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         let mut bounds = ControlBoundsPen::default();
