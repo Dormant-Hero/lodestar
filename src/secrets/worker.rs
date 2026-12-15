@@ -299,6 +299,9 @@ impl Worker {
             .iter()
             .filter(|n| !self.cleared.contains(*n) && !self.dismissed.contains(*n))
             .filter(|n| !held.is_some_and(|v| v.contains_key(*n)))
+            // Nor one the keyring gave back this run (a read of the file alone, after it stopped
+            // answering, doesn't hold it).
+            .filter(|n| !self.in_keyring.as_ref().is_some_and(|k| k.contains(*n)))
             .cloned()
             .collect();
         (!names.is_empty()).then_some(Missing { names, why })

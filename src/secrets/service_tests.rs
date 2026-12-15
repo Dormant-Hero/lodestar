@@ -1674,6 +1674,27 @@ fn trying_a_keyring_that_stopped_answering_again_looks_for_it_anew() {
     assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
 }
 
+/// "Try the keyring again" while a keyring that gave back its keys still doesn't respond: that
+/// is said again, and the keys it gave back aren't called missing (which would hold it back).
+#[test]
+fn trying_again_a_keyring_that_still_doesnt_respond_says_so_again() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    assert_eq!(next(&k).missing, None);
+    mock.state.lock().create_fails = true;
+    k.sync(map(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    assert!(r.notice.is_some(), "{r:?}");
+    mock.state.lock().not_ready = true;
+    k.use_keyring();
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    assert_eq!(r.missing, None, "{r:?}");
+    assert!(r.notice.is_some(), "said again: {r:?}");
+}
+
 /// Without a session bus to ask (none given, as for a test home, or none there at all) no keyring
 /// was asked, so none is said not to have given keys back.
 #[test]
