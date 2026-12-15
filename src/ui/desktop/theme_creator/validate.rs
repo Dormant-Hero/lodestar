@@ -1102,6 +1102,20 @@ id = "shelf"
     }
 
     #[test]
+    fn every_video_of_a_picture_missing_from_the_folder_is_named() {
+        let dir = tempfile::tempdir().expect("a folder");
+        std::fs::write(dir.path().join("hero.png"), b"x").expect("a file");
+        let folder = ThemeFolder::open(dir.path().to_path_buf());
+        let text = "[[games.elements]]\ntype = \"image\"\n\
+                    path = [\"video:{art.video}\", \"video:videos/intro.mp4\", \"video:videos/b.mp4\", \"hero.png\"]\n";
+        let found: Vec<String> = check(&file(text), Some(&*folder)).into_iter().map(|f| f.text).collect();
+        for name in ["videos/intro.mp4", "videos/b.mp4"] {
+            assert!(found.iter().any(|t| t.contains(name)), "{name}: {found:#?}");
+        }
+        assert!(!found.iter().any(|t| t.contains("hero.png") || t.contains("art.video")), "{found:#?}");
+    }
+
+    #[test]
     fn a_part_inside_a_box_or_a_scroll_box_is_checked_and_shown_where_it_is() {
         let dir = tempfile::tempdir().expect("a folder");
         let folder = ThemeFolder::open(dir.path().to_path_buf());

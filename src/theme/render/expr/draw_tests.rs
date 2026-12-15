@@ -149,6 +149,7 @@ fn the_walk_lists_every_text_the_renderer_reads() {
         ("{collection.name} fixture-collections-text", T),
         ("({game.installed} || {game.favorite}) && !(fixture-image-cond == x)", C),
         ("{art.hero} fixture-video", T),
+        ("{art.logo} fixture-video-two", T),
         ("{art.hero} fixture-image-path", T),
         ("{art.cover} fixture-image-fallback", T),
         ("{game.name} fixture-image-fallback-text", T),
