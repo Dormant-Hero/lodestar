@@ -9,7 +9,7 @@ use super::{MAX_FONT_BYTES, MAX_THEME_FONT_BYTES, MAX_THEME_FONT_FILES};
 use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::pen::{ControlBoundsPen, NullPen};
+use skrifa::outline::pen::ControlBoundsPen;
 use skrifa::outline::{DrawSettings, HintingInstance};
 use skrifa::raw::TableProvider;
 use skrifa::{GlyphId, MetadataProvider};
@@ -92,23 +92,25 @@ fn lay_out_sample(data: &FontData, font: &skrifa::FontRef) -> usize {
     line.rows.iter().map(|r| r.glyphs.len()).sum()
 }
 
-/// Outline every glyph once without hinting and once hinted as egui hints, and read its advance.
-/// Returns (glyphs outlined, glyphs that couldn't be).
+/// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws
+/// (Lodestar never turns hinting off) and draws them unhinted only when the font's hinting
+/// can't be set up. Returns (glyphs outlined, glyphs that couldn't be).
 fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
     let outlines = font.outline_glyphs();
     let (size, location) = (Size::new(SIZE), LocationRef::default());
     let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
     let hinting = HintingInstance::new(&outlines, size, location, target).ok();
+    let settings = || match &hinting {
+        Some(h) => DrawSettings::hinted(h, false),
+        None => DrawSettings::unhinted(size, location),
+    };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         let mut bounds = ControlBoundsPen::default();
-        let drawn = outlines.get(id).is_some_and(|o| {
-            o.draw(DrawSettings::unhinted(size, location), &mut bounds).is_ok()
-                && hinting.as_ref().is_none_or(|h| o.draw(DrawSettings::hinted(h, false), &mut NullPen).is_ok())
-        });
+        let drawn = outlines.get(id).is_some_and(|o| o.draw(settings(), &mut bounds).is_ok());
         if let Some(b) = bounds.bounding_box() {
             let times = (b.x_max - b.x_min).max(b.y_max - b.y_min) / SIZE;
             if times.is_nan() || times > MAX_GLYPH_SIZE {
