@@ -228,6 +228,11 @@ pub struct MetadataConfig {
     /// else shows). Off by default: it asks the store again and downloads pictures for every
     /// game page opened.
     pub rich_descriptions: bool,
+    /// Steam games get a short silent clip of their store trailer as their video, for themes
+    /// that play the game's video (`{art.video}`); the user's own video always wins. Off by
+    /// default: it downloads a few MB per game.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub store_clips: bool,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -271,6 +276,7 @@ impl Default for MetadataConfig {
             meta_sources_off: vec![],
             match_by_title: false,
             rich_descriptions: false,
+            store_clips: false,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -294,6 +300,7 @@ impl std::fmt::Debug for MetadataConfig {
             .field("meta_sources_off", &self.meta_sources_off)
             .field("match_by_title", &self.match_by_title)
             .field("rich_descriptions", &self.rich_descriptions)
+            .field("store_clips", &self.store_clips)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)
@@ -1427,6 +1434,15 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         let (bad, problems) = Config::parse_lenient("[controller]\ndesktop_navigation = \"maybe\"\nswap_ab = true\n");
         assert!(bad.controller.desktop_navigation && bad.controller.swap_ab);
         assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn store_clips_are_off_and_unwritten_until_switched_on() {
+        assert!(!Config::default().metadata.store_clips);
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("store_clips"));
+        let on: Config = toml::from_str("[metadata]\nstore_clips = true\n").unwrap();
+        assert!(on.metadata.store_clips);
+        assert!(toml::to_string_pretty(&on).unwrap().contains("store_clips = true"));
     }
 
     #[test]

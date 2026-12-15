@@ -240,6 +240,7 @@ impl<H: Http> Worker<H> {
                 }
             }
             Some(OnlySource::Rich) => res.rich = self.rich_description(job)?,
+            Some(OnlySource::StoreClip) => res.art.video = self.store_clip(job)?,
             Some(OnlySource::SteamTitle) => {
                 // (The tags only when the game has none: they would be dropped below.)
                 if let Some(appid) = self.steam_by_title(job, &mut want, &mut res)?
@@ -816,6 +817,93 @@ impl<H: Http> Worker<H> {
         }
         rich::media::mark_failed(dir, stem);
         Ok(None)
+    }
+
+    /// A Steam game's store clip (`store_clip.rs`): the copy on disk, else the first seconds of
+    /// its store trailer, downloaded into the clips folder. None when the store has no trailer
+    /// for it or one a clip can't be made of, which is remembered for a while like a refused
+    /// picture. Every address is checked against the store's own hosts, redirects included.
+    fn store_clip(&mut self, job: &Job) -> R<Option<PathBuf>> {
+        use rich::media;
+        let Some(appid) = job.steam_appid else { return Ok(None) };
+        let dir = crate::art::video::clips_dir(&self.art_dir);
+        let dest = store_clip::clip_path(&dir, appid);
+        if std::fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Ok(Some(dest));
+        }
+        let stem = store_clip::stem(appid);
+        if media::failed_recently(&dir, &stem) {
+            return Ok(None);
+        }
+        let r = self.get(&format!("{STEAM_STORE}?appids={appid}&l=english"), Host::Store, None, MAX_JSON_BYTES)?;
+        match r.status {
+            200 => {}
+            s if is_definitive(s) => {
+                media::mark_failed(&dir, &stem);
+                return Ok(None);
+            }
+            s => return Err(Transient(format!("appdetails: HTTP {s}"))),
+        }
+        let Some(master) = store_clip::trailer_playlist(&r.body, appid) else {
+            media::mark_failed(&dir, &stem);
+            return Ok(None);
+        };
+        let Some(text) = self.clip_part(&master, &dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
+            return Ok(None);
+        };
+        let variants = store_clip::variants(&String::from_utf8_lossy(&text), &master);
+        let Some(variant) = store_clip::pick(&variants).map(|v| v.uri.clone()) else {
+            media::mark_failed(&dir, &stem);
+            return Ok(None);
+        };
+        let Some(text) = self.clip_part(&variant, &dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
+            return Ok(None);
+        };
+        let Some(plan) = store_clip::plan(&String::from_utf8_lossy(&text), &variant) else {
+            media::mark_failed(&dir, &stem);
+            return Ok(None);
+        };
+        let mut clip = vec![];
+        let mut chunks = 0;
+        for (i, url) in std::iter::once(&plan.init).chain(&plan.chunks).enumerate() {
+            let left = store_clip::MAX_CLIP_BYTES.saturating_sub(clip.len() as u64);
+            match self.clip_part(url, &dir, &stem, left)? {
+                Some(body) => clip.extend_from_slice(&body),
+                // Over the size cap (or refused) partway: the seconds so far make the clip.
+                None if i > 1 => break,
+                None => return Ok(None),
+            }
+            chunks = i;
+        }
+        if chunks == 0 || !media::is_video(&clip) {
+            media::mark_failed(&dir, &stem);
+            return Ok(None);
+        }
+        match write_atomic(&dest, &clip) {
+            Ok(()) => Ok(Some(dest)),
+            Err(e) => Err(Transient(format!("writing {}: {e}", dest.display()))),
+        }
+    }
+
+    /// One playlist or piece of a store clip: its body, or None (remembered as failed) for an
+    /// address off the store's hosts, a refusal or one larger than `limit`.
+    fn clip_part(&mut self, url: &str, dir: &Path, stem: &str, limit: u64) -> R<Option<Vec<u8>>> {
+        if !rich::allowed(MetaSource::Steam, rich::Use::Media, url) {
+            log::info!("metadata: store clip: not asking {url}");
+            rich::media::mark_failed(dir, stem);
+            return Ok(None);
+        }
+        let Some(r) = self.rich_get(MetaSource::Steam, url, dir, stem, limit)? else {
+            return Ok(None);
+        };
+        match r.status {
+            200 => Ok(Some(r.body)),
+            s if is_definitive(s) => {
+                rich::media::mark_failed(dir, stem);
+                Ok(None)
+            }
+            s => Err(Transient(format!("store clip: HTTP {s}"))),
+        }
     }
 
     /// One clip of a rich description (`rich_media`), like `rich_picture`: kept as it comes

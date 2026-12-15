@@ -168,6 +168,8 @@ pub struct AppState {
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
     /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
     pub title_backfill: crate::metadata::backfill::Backfill<()>,
+    /// Steam games asked for their store clip (store clips on, video_app.rs).
+    pub clip_backfill: crate::metadata::backfill::Backfill<()>,
     /// Rich descriptions asked for this session and arrived (`AppState::rich_description`).
     pub rich: crate::metadata::RichDescriptions,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
@@ -311,6 +313,8 @@ impl AppState {
                 "Wikipedia",
             ),
             title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
+            clip_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::CLIP_BACKFILL_KV, "Store clips")
+                .for_every_game(),
             rich: Default::default(),
             lookups: Default::default(),
             import_state: Default::default(),
@@ -700,6 +704,8 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
+        self.store_clips_switched();
+        self.queue_store_clips();
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
@@ -1184,6 +1190,10 @@ impl AppState {
                     self.rich_answered(r.id, r.rich.as_deref());
                     continue;
                 }
+                Some(crate::metadata::OnlySource::StoreClip) => {
+                    self.store_clip_arrived(r.id, r.art.video);
+                    continue;
+                }
                 Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {
@@ -1246,6 +1256,7 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
+        self.queue_store_clips();
     }
 
     /// IGDB was set up (or its credentials changed) after games were looked up: give every game

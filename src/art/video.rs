@@ -19,6 +19,8 @@
 //!   pub fn remove_others(art_dir, game, keep)            other `video.*` files of the game
 //!   pub fn shares_space(path) -> bool                    a hard link: no space of its own
 //!   pub fn esde_video_dirs(home) -> Vec<PathBuf>        ES-DE's `<system>/videos` folders
+//!   pub fn clips_dir(art_dir) -> PathBuf                 downloaded store clips (not the user's)
+//!   pub fn is_store_clip(art_dir, path) -> bool          a video there: not the user's own
 
 use super::user_art_dir;
 use crate::model::GameId;
@@ -153,6 +155,17 @@ pub fn remove_others(art_dir: &Path, game: GameId, keep: Option<&Path>) {
 pub fn shares_space(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     std::fs::metadata(path).is_ok_and(|m| m.nlink() > 1)
+}
+
+/// Where the store clips downloaded for games are kept (`metadata::store_clip`). They are
+/// the fetched art's video, never the user's own.
+pub fn clips_dir(art_dir: &Path) -> PathBuf {
+    art_dir.join("clips")
+}
+
+/// `path` is a downloaded store clip, not a video the user gave the game.
+pub fn is_store_clip(art_dir: &Path, path: &Path) -> bool {
+    path.starts_with(clips_dir(art_dir))
 }
 
 /// The `<system>/videos` folders of ES-DE's downloaded media (where its settings say, else
