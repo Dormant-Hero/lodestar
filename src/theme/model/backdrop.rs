@@ -150,7 +150,7 @@ pub fn system_key(key: &str) -> Option<&'static str> {
     let k = k.strip_prefix("platform:").unwrap_or(k);
     platforms::by_id(k)
         .map(|p| p.id)
-        .or_else(|| crate::model::Source::from_key(k).map(|s| s.key()))
+        .or_else(|| crate::model::Source::from_key(&k.to_ascii_lowercase()).map(|s| s.key()))
         .or_else(|| platforms::by_folder_name(k).map(|p| p.id))
 }
 
@@ -185,6 +185,9 @@ mod tests {
         assert!(unused("[backdrop] order"), "{all:?}");
         assert!(unused("[backdrop] systems.nowhere"), "{all:?}");
         assert!(!unused("[backdrop] systems.ps2"), "{all:?}");
+        // A store by its key in any case, as a console's folder name is.
+        assert_eq!(super::system_key("Steam"), Some("steam"));
+        assert_eq!(super::system_key("SNES"), super::system_key("snes"));
         // A theme without the section writes none.
         assert!(!ThemeFile::default().to_theme_toml(None).unwrap().contains("backdrop"));
         // A value of the wrong kind is named, and written back as it was.
