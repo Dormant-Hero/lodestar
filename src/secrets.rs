@@ -764,9 +764,17 @@ impl Keeper {
         let _ = self.jobs.send(Job::ForgetMissing(names));
     }
 
-    /// Reports since the last call.
-    pub fn reports(&self) -> Vec<Report> {
-        self.reports.try_iter().inspect(|r| self.taken(r)).collect()
+    /// The next report, if one came. One at a time: a read is counted as taken (for
+    /// [`Keeper::sync`]) only once the caller is done with the reports before it, so a save it
+    /// makes while handling an earlier read doesn't count a later one it hasn't seen.
+    pub fn next_report(&self) -> Option<Report> {
+        self.reports.try_recv().ok().inspect(|r| self.taken(r))
+    }
+
+    /// Reports sent and not taken yet (tests).
+    #[cfg(test)]
+    pub fn reports_waiting(&self) -> usize {
+        self.reports.len()
     }
 
     /// Wait for the next report (command-line runs and tests).

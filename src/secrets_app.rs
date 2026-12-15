@@ -117,9 +117,15 @@ impl AppState {
         self.secrets.scan_when_ready = scan;
     }
 
+    /// Reports the keeper sent that the app hasn't taken yet (tests).
+    #[cfg(test)]
+    pub(crate) fn secrets_reports_waiting(&self) -> usize {
+        self.secrets.keeper.as_ref().map_or(0, Keeper::reports_waiting)
+    }
+
     pub(crate) fn poll_secrets(&mut self) {
-        let reports = self.secrets.keeper.as_ref().map(Keeper::reports).unwrap_or_default();
-        for r in reports {
+        // One at a time (see `Keeper::next_report`).
+        while let Some(r) = self.secrets.keeper.as_ref().and_then(Keeper::next_report) {
             self.secrets_report(r);
         }
     }

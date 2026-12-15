@@ -71,6 +71,8 @@ struct Shared {
     clock: u64,
     /// Sessions opened (each look at the keyring opens one).
     sessions: u32,
+    /// Items deleted.
+    deletes: u32,
 }
 
 impl Shared {
@@ -265,6 +267,7 @@ impl Item {
             return Err(locked_error());
         }
         s.items.remove(&self.1);
+        s.deletes += 1;
         Ok(path("/"))
     }
 
@@ -1754,4 +1757,35 @@ fn without_a_keyring_used_before_settings_doesnt_say_it_waits() {
     let (text, _) = st.keys_place_text();
     assert!(text.starts_with("Your desktop has no keyring"), "{text}");
     assert_eq!(st.keyring_missing_text(), None);
+}
+
+/// The tester's login: the read of the keys file at start and the read of the keyring that came
+/// up a moment later both wait for the app's first look. Filling the settings from the first
+/// sends a save without the keyring's keys: the keyring loses none of them, not even for a
+/// moment, and the second read fills them in.
+#[test]
+fn two_reads_waiting_together_remove_nothing_from_the_keyring() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets.watch_for = Some(Duration::from_secs(60));
+    st.start_secrets(Some(Bus::Address(bus.address.clone())), false);
+    let t0 = Instant::now();
+    let reports = |n: usize| {
+        while st.secrets_reports_waiting() < n {
+            assert!(t0.elapsed() < Duration::from_secs(20), "{n} reports come");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // The read of the keys file, sent once the thread found no keyring and watches for one.
+    reports(1);
+    let mock = Mock::serve(bus, holding(&[("steam-web-api-key", "TESTKEY123")]));
+    reports(2);
+    st.poll_secrets();
+    assert_eq!(st.config.achievements.steam_web_api_key.as_deref(), Some("TESTKEY123"));
+    // What the thread was handed is done when it ends.
+    st.finish_secrets();
+    assert_eq!(mock.state.lock().deletes, 0);
+    assert!(mock.stored().contains_key("steam-web-api-key"));
 }
