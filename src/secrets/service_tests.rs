@@ -1574,6 +1574,26 @@ fn a_cleared_copy_removed_before_the_keyring_stops_answering_leaves_its_record()
     assert!(st.config.keys_in_keyring.is_empty(), "{:?}", st.config.keys_in_keyring);
 }
 
+/// "Try the keyring again" after it stopped answering opens a new session with it, as a keyring
+/// program started again knows nothing of the old one; the key kept meanwhile moves in.
+#[test]
+fn trying_a_keyring_that_stopped_answering_again_looks_for_it_anew() {
+    let Some(mock) = Mock::start(Shared { create_fails: true, ..Default::default() }) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &[], Duration::ZERO);
+    next(&k);
+    k.sync(map(&[("romm-token", "TESTKEY-rmm")]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { why: Fallback::Failed, .. })), "{r:?}");
+    let sessions = mock.state.lock().sessions;
+    mock.state.lock().create_fails = false;
+    k.use_keyring();
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::Keyring(None)), "{r:?}");
+    assert_eq!(mock.state.lock().sessions, sessions + 1);
+    assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
+}
+
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place
 /// of the plain "didn't respond" notice.
 #[test]

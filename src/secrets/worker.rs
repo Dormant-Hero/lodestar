@@ -389,7 +389,9 @@ impl Worker {
                 log::warn!("keys file: {e:#}");
             }
             self.find_keyring();
-        } else if self.keyring.is_none() {
+        } else if self.keyring.is_none() || self.fallback == Some(Fallback::Failed) {
+            // Not there, or it stopped answering: looked for again (a keyring program started
+            // again has a new session; the old one went with it).
             self.find_keyring();
         } else if self.fallback == Some(Fallback::NotSetUp) {
             self.set_up();
