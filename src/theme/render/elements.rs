@@ -126,7 +126,7 @@ impl Renderer {
         let common = &*self.look_switches(common);
         let sh = f.sh();
         let size = super::prefetch::image_size(common, f.sw(), sh, f.ppp);
-        let adjust = picture_adjust(common);
+        let adjust = super::prefetch::image_adjust(common, fit, f.sw(), sh);
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
         let bound =
@@ -157,6 +157,14 @@ impl Renderer {
             if tile && (common.size[0] <= 0.0 || common.size[1] <= 0.0) {
                 // A tiled picture fills its box: without one (a theme that sizes it only in
                 // some layouts) there is nothing to fill.
+                return rect;
+            }
+            if common.blur.get() > 0.0 && adjust.pre_blurred() {
+                // Blurred when it was decoded: one picture, as opaque as the taps made it.
+                let [r, g, b, _] = tint.to_srgba_unmultiplied();
+                let cover = blur_coverage(f32::from(tint.a()) / 255.0 * a);
+                let tint = Color32::from_rgba_unmultiplied(r, g, b, (cover * 255.0).round() as u8);
+                paint_image_aligned(&f.painter, rect, tex, fit, tint, 0.0, 0.0, vec2(0.5, 0.5), crop);
                 return rect;
             }
             let tint = fade(tint, a);

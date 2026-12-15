@@ -13,6 +13,10 @@
 //! list, the selected game's page), so entering it shows its pictures right away.
 
 use super::*;
+use crate::images::{BlurFit, PreBlur};
+
+/// Pictures to load ahead, each at the size and with the change it is drawn with.
+pub(super) type Ahead = Vec<(PathBuf, ImgSize, Adjust)>;
 
 /// What the neighbour list was resolved for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,18 +73,18 @@ impl Renderer {
             self.neighbours = Some((key, list));
         }
         if let Some((_, list)) = &self.neighbours {
-            for (p, size) in list {
-                f.images.prefetch(p, *size);
+            for (p, size, adjust) in list {
+                f.images.prefetch_adjusted(p, *size, *adjust);
             }
         }
     }
 
-    fn resolve_neighbours(&mut self, f: &mut Frame, prepared: &Prepared) -> Vec<(PathBuf, ImgSize)> {
+    fn resolve_neighbours(&mut self, f: &mut Frame, prepared: &Prepared) -> Ahead {
         let n = f.scene.items.len();
         let sel = f.scene.selected.min(n - 1);
         let wrap = matches!(f.scene.items, Items::Collections(_));
         let variant = self.sig.as_ref().and_then(|s| s.2.clone());
-        let mut out: Vec<(PathBuf, ImgSize)> = vec![];
+        let mut out: Ahead = vec![];
         for off in neighbour_offsets(prepared.focus_info(f.screen)) {
             let Some(i) = neighbour(sel, off, n, wrap) else { continue };
             let b = f.scene.items.binder(i, f.base);
@@ -93,7 +97,7 @@ impl Renderer {
             };
             let view = own.as_deref().unwrap_or(prepared);
             for &ei in &view.order {
-                let Element::Image { common, path, .. } = &view.view.elements[ei] else {
+                let Element::Image { common, path, fit, .. } = &view.view.elements[ei] else {
                     continue;
                 };
                 if !path.is_bound() || !b.visible(common) || self.hides(common) {
@@ -102,10 +106,11 @@ impl Renderer {
                 let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, f.sw(), f.sh(), f.ppp);
-                if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
-                    && !out.iter().any(|(q, s)| *q == p && *s == size)
+                let adjust = image_adjust(common, *fit, f.sw(), f.sh());
+                if let Some(p) = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust)
+                    && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
                 {
-                    out.push((p, size));
+                    out.push((p, size, adjust));
                 }
             }
         }
@@ -142,7 +147,7 @@ impl Renderer {
             tick: (now * 2.0).max(0.0) as u64,
         };
         if self.ahead.as_ref().is_none_or(|(k, _)| *k != key) {
-            let mut out: Vec<(PathBuf, ImgSize)> = vec![];
+            let mut out: Ahead = vec![];
             if let Some(view) = self.prepare(theme, kind, coll.map(|c| &c.collection), variant) {
                 let b = Binder {
                     game,
@@ -155,7 +160,7 @@ impl Renderer {
                     collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
                 };
                 for &ei in &view.order {
-                    let Element::Image { common, path, .. } = &view.view.elements[ei] else {
+                    let Element::Image { common, path, fit, .. } = &view.view.elements[ei] else {
                         continue;
                     };
                     if !path.is_bound() || !b.visible(common) || self.hides(common) {
@@ -163,11 +168,13 @@ impl Renderer {
                     }
                     let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
-                    let size = image_size(common, screen.width(), screen.height(), ppp);
-                    if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
-                        && !out.iter().any(|(q, s)| *q == p && *s == size)
+                    let (sw, sh) = (screen.width(), screen.height());
+                    let size = image_size(common, sw, sh, ppp);
+                    let adjust = image_adjust(common, *fit, sw, sh);
+                    if let Some(p) = self.pick_image_adjusted(theme, images, &b, path, fallbacks, size, adjust)
+                        && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
                     {
-                        out.push((p, size));
+                        out.push((p, size, adjust));
                     }
                 }
                 // The list's own items (covers, logos) at the size it drew them last time.
@@ -180,7 +187,7 @@ impl Renderer {
                     for g in items {
                         let b = b.with_game(Some(g));
                         if let Some(p) = self.pick_image(theme, images, &b, item_image, item_fallbacks, size) {
-                            out.push((p, size));
+                            out.push((p, size, Adjust::NONE));
                         }
                     }
                 }
@@ -188,11 +195,28 @@ impl Renderer {
             self.ahead = Some((key, out));
         }
         if let Some((_, list)) = &self.ahead {
-            for (p, size) in list {
-                images.prefetch(p, *size);
+            for (p, size, adjust) in list {
+                images.prefetch_adjusted(p, *size, *adjust);
             }
         }
     }
+}
+
+/// The change an image element's pictures are loaded with (`draw_image` and the prefetch
+/// agree): its colour adjustment and, for a blurred picture in a box of its own, the blur, made
+/// once when it is decoded.
+pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32) -> Adjust {
+    let adjust = super::picture_adjust(common);
+    if common.blur.get() <= 0.0 || sh <= 0.0 {
+        return adjust;
+    }
+    let fit = match fit {
+        Fit::Contain => BlurFit::Contain,
+        Fit::Cover => BlurFit::Cover,
+        Fit::Stretch => BlurFit::Stretch,
+    };
+    let sigma = common.blur.get() * super::draw::BLUR_SPREAD;
+    adjust.with_blur(PreBlur::new(sigma, common.size[0] * sw / sh, common.size[1], fit))
 }
 
 /// The cache size an image element is loaded at (`draw_image` and the prefetch agree):
@@ -243,7 +267,7 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
         r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
         let ahead = r.ahead.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
-        assert!(ahead.iter().any(|(p, _)| *p == hero), "{ahead:?}");
+        assert!(ahead.iter().any(|(p, _, _)| *p == hero), "{ahead:?}");
     }
 
     #[test]
@@ -262,9 +286,40 @@ mod tests {
             r.opts.hide_blurred = hide;
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
             r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
-            r.ahead.as_ref().is_some_and(|(_, list)| list.iter().any(|(p, _)| *p == hero))
+            r.ahead.as_ref().is_some_and(|(_, list)| list.iter().any(|(p, _, _)| *p == hero))
         };
         assert!(ahead(false));
         assert!(!ahead(true));
+    }
+
+    #[test]
+    fn a_blurred_picture_is_loaded_ahead_blurred_as_it_is_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let el = |blur: &str, size: &str| {
+            format!("[[games.elements]]\ntype = \"image\"\npath = \"{{art.hero}}\"\nfit = \"cover\"\n{size}{blur}")
+        };
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ahead = |text: &str| {
+            let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+            let ctx = egui::Context::default();
+            let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+            let mut r = Renderer::new();
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+            let (_, list) = r.ahead.take().unwrap();
+            let (_, size, adjust) = list.into_iter().find(|(p, _, _)| *p == hero).unwrap();
+            // The prefetch asks for what drawing asks for.
+            let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
+            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0));
+            assert_eq!(size, image_size(common, 1280.0, 720.0, 1.0));
+            adjust
+        };
+        assert!(ahead(&el("blur = 0.05\n", "size = [1.0, 1.0]\n")).pre_blurred());
+        // Sharp, or a box that takes the picture's own size: as before.
+        assert!(!ahead(&el("", "size = [1.0, 1.0]\n")).pre_blurred());
+        assert!(!ahead(&el("blur = 0.05\n", "")).pre_blurred());
     }
 }

@@ -189,9 +189,9 @@ pub struct Renderer {
     scroll_acc: f32,
     candidates: Vec<String>,
     /// Pictures of the items next to the selection (prefetch.rs), resolved once per selection.
-    neighbours: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
+    neighbours: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
     /// … and of the screen A opens next (`prefetch_view`).
-    ahead: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
+    ahead: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
     /// Size class a carousel / grid loaded its items at when last drawn, per (view, element).
     item_sizes: HashMap<(ViewKind, usize), ImgSize>,
     /// The user's controller "Look" switches (Settings → Visuals), applied over every theme.

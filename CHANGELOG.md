@@ -28,6 +28,8 @@
 - When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it
   for up to a minute and reads your keys from it, instead of showing them as empty until its next start.
 - Clearing a key while your desktop's keyring isn't running no longer says that the keyring didn't respond.
+- Blurred backgrounds in controller themes, imported ones too, are a smooth blur now instead of several faint
+  copies of the picture laid around its shapes.
 
 ## 0.18.14 — 15 December 2026
 

@@ -524,3 +524,39 @@ fn a_drawing_is_made_no_bigger_than_the_most() {
     let (w, h, _) = raster_size(1.0, 1.0, RASTER_SIDE);
     assert!(w <= RASTER_SIDE && (w as usize * h as usize * 4) <= RASTER_BYTES, "{w}x{h}");
 }
+
+#[test]
+fn a_pre_blur_spreads_by_its_sigma_once_the_picture_is_drawn() {
+    // A 0.05 blur over a box one screen high: a 100 px tall picture drawn there is magnified
+    // 10 times, so 5 px of it spread 0.05; three passes of radius 5 spread sqrt(5 * 6) ≈ 5.5.
+    let b = |fit| PreBlur::new(0.05, 1.0, 1.0, fit).unwrap();
+    assert_eq!(b(BlurFit::Cover).radii(100, 100), (5, 5));
+    // A wide picture: covering takes the taller scale, containing the wider one, stretching each.
+    assert_eq!(b(BlurFit::Cover).radii(200, 100), (5, 5));
+    assert_eq!(b(BlurFit::Contain).radii(200, 100), (10, 10));
+    assert_eq!(b(BlurFit::Stretch).radii(200, 100), (10, 5));
+    assert_eq!(b(BlurFit::Cover).radii(0, 100), (0, 0));
+    // No box of its own, or nothing to blur: no pre-blur.
+    assert!(PreBlur::new(0.05, 0.0, 1.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::new(0.0, 1.0, 1.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::new(f32::NAN, 1.0, 1.0, BlurFit::Cover).is_none());
+}
+
+#[test]
+fn a_pre_blurred_picture_is_blurred_once_it_is_decoded() {
+    let mut img = egui::ColorImage::filled([21, 21], egui::Color32::BLACK);
+    img.pixels[10 * 21 + 10] = egui::Color32::WHITE;
+    let plain = img.clone();
+    let adjust = Adjust::NONE.with_blur(PreBlur::new(0.1, 1.0, 1.0, BlurFit::Cover));
+    assert!(adjust.pre_blurred() && !adjust.is_none());
+    adjust.apply(&mut img);
+    let at = |i: &egui::ColorImage, x: usize, y: usize| i.pixels[y * 21 + x].r();
+    assert!(at(&img, 10, 10) < 255 && at(&img, 10, 10) > 0);
+    // Spread evenly across and down (the passes round down in turn, so to a step).
+    let (across, down) = (at(&img, 12, 10), at(&img, 10, 12));
+    assert!(across > 0 && across.abs_diff(down) <= 1, "{across} {down}");
+    // The colour change alone leaves the picture be.
+    let mut same = plain.clone();
+    Adjust::NONE.apply(&mut same);
+    assert_eq!(same.pixels, plain.pixels);
+}

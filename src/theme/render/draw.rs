@@ -308,6 +308,22 @@ pub fn paint_image_masked(
     r
 }
 
+/// How far a theme's blurred picture spreads, for each unit of its `blur`: the sigma of the
+/// blur made when the picture is decoded (`images::PreBlur`), as a share of `blur` × the
+/// screen height. About as far as `paint_blurred`'s taps spread it.
+pub const BLUR_SPREAD: f32 = 0.6;
+
+/// `paint_blurred`'s taps.
+const BLUR_TAPS: usize = 17;
+
+/// How opaque `paint_blurred` makes a picture drawn at `alpha`: each of its taps is laid over
+/// the last, so together they cover more than one tap would. A pre-blurred picture is drawn at
+/// this, so it shows as strongly as the same theme always showed it.
+pub fn blur_coverage(alpha: f32) -> f32 {
+    let a = alpha.clamp(0.0, 1.0);
+    1.0 - (1..=BLUR_TAPS).map(|i| 1.0 - a / i as f32).product::<f32>()
+}
+
 /// Cheap blur: the texture (usually a small thumbnail) drawn several times with offsets,
 /// blended so every tap has equal weight. Clipped to `rect`.
 pub fn paint_blurred(
@@ -328,6 +344,7 @@ pub fn paint_blurred(
             taps.push(vec2(a.cos(), a.sin()) * blur_px * ring);
         }
     }
+    debug_assert_eq!(taps.len(), BLUR_TAPS);
     for (i, off) in taps.iter().enumerate() {
         let a = 1.0 / (i as f32 + 1.0);
         paint_image_aligned(&painter, grown.translate(*off), tex, fit, fade(tint, a), 0.0, 0.0, vec2(0.5, 0.5), crop);
@@ -602,4 +619,23 @@ pub fn tile_grid(area: Vec2, natural: Vec2) -> (Vec2, usize, usize) {
         ts *= (count / most).sqrt().ceil();
     }
     (ts, (area.x / ts.x).ceil() as usize, (area.y / ts.y).ceil() as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pre_blurred_picture_is_as_opaque_as_the_taps_made_it() {
+        assert_eq!(blur_coverage(0.0), 0.0);
+        assert!((blur_coverage(1.0) - 1.0).abs() < 1e-6);
+        // Half strength covered most of what was behind: taps laid over taps.
+        assert!((blur_coverage(0.5) - 0.863).abs() < 0.01, "{}", blur_coverage(0.5));
+        let mut last = 0.0;
+        for i in 1..=20 {
+            let c = blur_coverage(i as f32 / 20.0);
+            assert!(c > last && c >= i as f32 / 20.0 - 1e-6, "{i}: {c}");
+            last = c;
+        }
+    }
 }
