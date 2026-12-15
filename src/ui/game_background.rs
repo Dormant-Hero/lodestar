@@ -82,6 +82,11 @@ pub fn for_game(theme: &Theme, name: &str, game: &Game, choice: GameBackground) 
     }
     if theme.file.shows_backdrop() {
         if crate::theme::render::backdrop_picks(theme, Some(game), choice).contains(&Pick::Video) {
+            if game.art.video.is_none() {
+                return format!(
+                    "{name} plays this game's video as its background once you add one; until then it shows its pictures."
+                );
+            }
             return format!("{name} plays this game's video as its background.");
         }
         return format!(
@@ -116,6 +121,11 @@ mod tests {
         let by_hand = t("[[games.elements]]\ntype = \"image\"\npath = [\"video:{art.video}\", \"{art.hero}\"]\n");
         let pictures = t("[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\n");
         let mut g = Game::blank("Portal 2");
+        assert_eq!(
+            for_game(&backdrop, "Aurora", &g, GameBackground::Video),
+            "Aurora plays this game's video as its background once you add one; until then it shows its pictures."
+        );
+        g.art.video = Some("/videos/portal-2.mp4".into());
         let says = |th: &Theme, g: &Game, c| for_game(th, "Aurora", g, c);
         assert_eq!(
             says(&backdrop, &g, GameBackground::Theme),
