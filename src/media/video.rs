@@ -6,7 +6,9 @@
 //! reading (ffmpeg waits, using no CPU); for 8 seconds → ffmpeg is closed. At most
 //! `MAX_PLAYING` decode at once. Until the first frame arrives, or without ffmpeg, the caller
 //! draws the element's still picture. A video may also play a set number of times
-//! (`frame_plays`); once it has, it gives no frames (the still shows) until `rewind`.
+//! (`frame_plays`); once it has, it gives no frames (the still shows) until `rewind`. While a
+//! picture waits before its video starts, the video is held at its first frame (`hold`), so it
+//! starts from the beginning, at once, when the wait is over.
 
 use super::ppm;
 use egui::{ColorImage, TextureHandle, TextureOptions};
@@ -87,6 +89,8 @@ struct Shared {
     failed: AtomicBool,
     /// It played to its end (a video set to play a number of times).
     finished: AtomicBool,
+    /// Keep the first frame and read no more (its picture is still waiting).
+    hold: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -205,8 +209,11 @@ impl Source for FakeSource {
     }
 }
 
-/// The helper thread's loop: read frames at `fps`, publish the newest, pause while unused.
-fn pump(mut src: Box<dyn Source>, sh: &Shared, fps: u32, on_frame: &dyn Fn()) {
+/// The helper thread's loop: read frames at `fps`, publish the newest, pause while unused or
+/// held after its first frame. `ends`: the source was told to play a number of times, so
+/// running out is its end; a looping one that runs out (a file ffmpeg can't loop, a decoding
+/// error) is simply started again by the next frame drawn.
+fn pump(mut src: Box<dyn Source>, sh: &Shared, fps: u32, ends: bool, on_frame: &dyn Fn()) {
     let period = 1.0 / fps.max(1) as f64;
     let mut r = BufReader::with_capacity(1 << 16, src.reader());
     let mut frames = 0u64;
@@ -219,8 +226,8 @@ fn pump(mut src: Box<dyn Source>, sh: &Shared, fps: u32, on_frame: &dyn Fn()) {
         if idle > CLOSE_SECS {
             break;
         }
-        if idle > PAUSE_SECS {
-            std::thread::sleep(Duration::from_millis(100));
+        if idle > PAUSE_SECS || (frames > 0 && sh.hold.load(Ordering::Relaxed)) {
+            std::thread::sleep(Duration::from_millis(if idle > PAUSE_SECS { 100 } else { 20 }));
             next = super::clock();
             continue;
         }
@@ -235,7 +242,7 @@ fn pump(mut src: Box<dyn Source>, sh: &Shared, fps: u32, on_frame: &dyn Fn()) {
             Ok(None) | Err(_) => {
                 if frames == 0 {
                     sh.failed.store(true, Ordering::Relaxed);
-                } else {
+                } else if ends {
                     sh.finished.store(true, Ordering::Relaxed);
                 }
                 break;
@@ -258,14 +265,20 @@ struct Slot {
     seen: u64,
 }
 
+/// A playing video: its file, and the times it plays (0 = loops). Two pictures playing one
+/// file a different number of times each have their own.
+type Key = (PathBuf, u32);
+
 /// The videos one renderer plays. Dropping it stops them.
 #[derive(Default)]
 pub struct Videos {
-    slots: HashMap<PathBuf, Slot>,
+    slots: HashMap<Key, Slot>,
     /// Files that gave no picture (not tried again this session).
     failed: Vec<PathBuf>,
-    /// Files that played the times they were set to, showing the still until `rewind`.
-    ended: Vec<PathBuf>,
+    /// Videos that played the times they were set to, showing the still until `rewind`.
+    ended: Vec<Key>,
+    /// Plays the generated test picture, whatever is installed (tests).
+    fake: bool,
 }
 
 impl Drop for Videos {
@@ -275,6 +288,19 @@ impl Drop for Videos {
 }
 
 impl Videos {
+    /// Videos that play the generated test picture (`FakeSource`) for every file.
+    #[cfg(test)]
+    pub fn fake() -> Videos {
+        let mut v = Videos::default();
+        v.fake = true;
+        v
+    }
+
+    /// Videos can play here: ffmpeg is installed, or the test picture stands in.
+    pub fn available(&self) -> bool {
+        self.fake || super::videos_available()
+    }
+
     /// Stop every video (theme change, videos turned off).
     pub fn stop_all(&mut self) {
         for s in self.slots.values() {
@@ -286,32 +312,37 @@ impl Videos {
     /// The newest frame of `path` drawn at `px` physical pixels, starting it if needed. None
     /// while it starts, when it can't play, or when `MAX_PLAYING` others are on screen.
     pub fn frame(&mut self, ctx: &egui::Context, path: &Path, px: [f32; 2]) -> Option<TextureHandle> {
-        self.frame_plays(ctx, path, px, 0)
+        self.frame_plays(ctx, path, px, 0, false)
     }
 
     /// `frame` for a video that plays `plays` times (0 = loops): once it has, None (the still
-    /// shows) until `rewind`.
-    pub fn frame_plays(&mut self, ctx: &egui::Context, path: &Path, px: [f32; 2], plays: u32) -> Option<TextureHandle> {
-        if !super::videos_available() || self.failed.iter().any(|f| f == path) || self.ended.iter().any(|f| f == path) {
-            return None;
-        }
+    /// shows) until `rewind`. `hold`: start it but keep it at its first frame.
+    pub fn frame_plays(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        px: [f32; 2],
+        plays: u32,
+        hold: bool,
+    ) -> Option<TextureHandle> {
         // Clear out ended helpers (a failed one is remembered, and one that played out).
         let (failed, ended) = (&mut self.failed, &mut self.ended);
-        self.slots.retain(|p, s| {
+        self.slots.retain(|k, s| {
             let done = s.shared.done.load(Ordering::Acquire);
             if done && s.shared.failed.load(Ordering::Relaxed) {
-                log::info!("video: {} gave no picture (shown as a still instead)", p.display());
-                failed.push(p.clone());
+                log::info!("video: {} gave no picture (shown as a still instead)", k.0.display());
+                failed.push(k.0.clone());
             }
             if done && s.shared.finished.load(Ordering::Relaxed) {
-                ended.push(p.clone());
+                ended.push(k.clone());
             }
             !done
         });
-        if self.failed.iter().any(|f| f == path) || self.ended.iter().any(|f| f == path) {
+        let key: Key = (path.to_path_buf(), plays);
+        if !self.available() || self.gave_up(path) || self.ended.contains(&key) {
             return None;
         }
-        if !self.slots.contains_key(path) {
+        if !self.slots.contains_key(&key) {
             if self.slots.len() >= MAX_PLAYING {
                 // Replace the one unused longest, if it isn't on screen.
                 let stalest = self
@@ -327,7 +358,7 @@ impl Videos {
                 }
             }
             let size = decode_size(px);
-            let ffmpeg = if super::fake_video() { None } else { Some(super::ffmpeg()?) };
+            let ffmpeg = if self.fake || super::fake_video() { None } else { Some(super::ffmpeg()?) };
             let shared = Arc::new(Shared::default());
             shared.want();
             let sh = shared.clone();
@@ -339,7 +370,7 @@ impl Videos {
                     Some(f) => spawn_ffmpeg(f, &file, size, plays),
                 };
                 match src {
-                    Some(src) => pump(src, &sh, FPS, &|| c.request_repaint()),
+                    Some(src) => pump(src, &sh, FPS, plays > 0, &|| c.request_repaint()),
                     None => {
                         // ffmpeg didn't start: remembered as failed (the still shows).
                         sh.failed.store(true, Ordering::Relaxed);
@@ -351,9 +382,10 @@ impl Videos {
                 return None;
             }
             log::debug!("video: playing {} at {}x{}", path.display(), size[0], size[1]);
-            self.slots.insert(path.to_path_buf(), Slot { shared, tex: None, seen: 0 });
+            self.slots.insert(key.clone(), Slot { shared, tex: None, seen: 0 });
         }
-        let slot = self.slots.get_mut(path)?;
+        let slot = self.slots.get_mut(&key)?;
+        slot.shared.hold.store(hold, Ordering::Relaxed);
         slot.shared.want();
         let serial = slot.shared.serial.load(Ordering::Acquire);
         if serial != slot.seen
@@ -370,12 +402,24 @@ impl Videos {
         slot.tex.clone()
     }
 
-    /// Play `path` again from the start next time it is drawn (its game was selected again).
-    pub fn rewind(&mut self, path: &Path) {
-        self.ended.retain(|f| f != path);
-        if let Some(s) = self.slots.remove(path) {
+    /// Play `path` (set to play `plays` times) again from the start next time it is drawn.
+    pub fn rewind(&mut self, path: &Path, plays: u32) {
+        let key: Key = (path.to_path_buf(), plays);
+        self.ended.retain(|k| *k != key);
+        if let Some(s) = self.slots.remove(&key) {
             s.shared.stop.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// `path` gave no picture: it isn't tried again this session.
+    pub fn gave_up(&self, path: &Path) -> bool {
+        self.failed.iter().any(|f| f == path)
+    }
+
+    /// Mark `path` as giving no picture (tests: the fake video never fails).
+    #[cfg(test)]
+    pub fn fail(&mut self, path: &Path) {
+        self.failed.push(path.to_path_buf());
     }
 }
 
@@ -416,10 +460,48 @@ mod tests {
         sh.want();
         let s2 = sh.clone();
         // 1000 frames a second: two plays of the test picture are over in a moment.
-        let t = std::thread::spawn(move || pump(Box::new(FakeSource::plays([16, 16], 2)), &s2, 1000, &|| s2.want()));
+        let t =
+            std::thread::spawn(move || pump(Box::new(FakeSource::plays([16, 16], 2)), &s2, 1000, true, &|| s2.want()));
         t.join().unwrap();
         assert!(sh.finished.load(Ordering::Relaxed) && !sh.failed.load(Ordering::Relaxed));
         assert_eq!(sh.serial.load(Ordering::Relaxed), 2 * FAKE_PLAY as u64);
+    }
+
+    #[test]
+    fn a_looping_video_that_runs_out_is_started_again_not_ended() {
+        let sh = Shared::default();
+        sh.want();
+        pump(Box::new(FakeSource::plays([16, 16], 1)), &sh, 1000, false, &|| sh.want());
+        assert!(sh.done.load(Ordering::Acquire));
+        assert!(!sh.finished.load(Ordering::Relaxed) && !sh.failed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_held_video_stops_at_its_first_frame_until_let_go() {
+        let sh = Arc::new(Shared::default());
+        sh.want();
+        sh.hold.store(true, Ordering::Relaxed);
+        let s2 = sh.clone();
+        let t = std::thread::spawn(move || pump(Box::new(FakeSource::new([16, 16])), &s2, 1000, false, &|| {}));
+        let wait_for = |n: u64| {
+            let t0 = std::time::Instant::now();
+            while sh.serial.load(Ordering::Acquire) < n && t0.elapsed() < Duration::from_secs(10) {
+                sh.want();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for(1);
+        // At 1000 frames a second, a tenth of a second would be a hundred frames.
+        for _ in 0..20 {
+            sh.want();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sh.serial.load(Ordering::Acquire), 1, "only the first frame while held");
+        sh.hold.store(false, Ordering::Relaxed);
+        wait_for(3);
+        assert!(sh.serial.load(Ordering::Acquire) >= 3, "plays on once let go");
+        sh.stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
     }
 
     #[test]
@@ -429,7 +511,7 @@ mod tests {
         let count = Arc::new(AtomicU64::new(0));
         let (s2, c2) = (sh.clone(), count.clone());
         let t = std::thread::spawn(move || {
-            pump(Box::new(FakeSource::new([32, 16])), &s2, 200, &|| {
+            pump(Box::new(FakeSource::new([32, 16])), &s2, 200, false, &|| {
                 c2.fetch_add(1, Ordering::Relaxed);
             })
         });
@@ -462,7 +544,7 @@ mod tests {
         }
         let sh = Shared::default();
         sh.want();
-        pump(Box::new(Empty(std::io::empty())), &sh, 24, &|| {});
+        pump(Box::new(Empty(std::io::empty())), &sh, 24, false, &|| {});
         assert!(sh.done.load(Ordering::Acquire) && sh.failed.load(Ordering::Relaxed));
     }
 
@@ -485,7 +567,7 @@ mod tests {
         // Last drawn at clock 0: paused, so the source is never read.
         let sh = Arc::new(Shared::default());
         let s2 = sh.clone();
-        let t = std::thread::spawn(move || pump(Box::new(Panics), &s2, 24, &|| {}));
+        let t = std::thread::spawn(move || pump(Box::new(Panics), &s2, 24, false, &|| {}));
         std::thread::sleep(Duration::from_millis(150));
         sh.stop.store(true, Ordering::Relaxed);
         t.join().expect("paused: never reads");

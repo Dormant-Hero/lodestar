@@ -1,5 +1,5 @@
 //! Drawing a theme video (an image element's leading `video:` entries): the newest decoded frame,
-//! placed like the element's picture. False = nothing to show (yet), so the caller draws the
+//! placed like the element's picture. None = nothing to show (yet), so the caller draws the
 //! still picture: before the video starts, while it waits out `video_delay`, when the game has
 //! none, and once it has played `video_plays` times.
 
@@ -13,28 +13,37 @@ pub(super) struct Play {
     pub plays: u32,
 }
 
-/// When a video on screen was first wanted (its game selected), and when its first frame showed.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Clock {
-    pub since: f64,
-    shown: Option<f64>,
-    /// The egui frame it was last drawn in: a gap means it left the screen and starts over.
-    frame: u64,
+impl Play {
+    /// It starts over, from its first frame, each time its game is selected.
+    fn starts_over(self) -> bool {
+        self.delay > 0.0 || self.plays > 0
+    }
 }
 
-/// Clocks kept at most (videos drawn lately); older ones go.
-const CLOCKS: usize = 32;
+/// An element's video on screen: since when it was wanted (its game selected) and when its
+/// first frame showed, for its wait and its fade-in. Kept with the element's state.
+#[derive(Clone, Debug)]
+pub(super) struct Clock {
+    since: f64,
+    shown: Option<f64>,
+    /// The egui frame it was last drawn in: a gap means it left the screen.
+    frame: u64,
+    /// The selected game and the file: another one starts it over.
+    game: Option<i64>,
+    pub file: PathBuf,
+}
 
 impl Renderer {
     /// The frame to show and how far it has faded in (1 = fully), or None: the still shows.
     pub(super) fn video_frame(
         &mut self,
         f: &mut Frame,
+        idx: usize,
         common: &Common,
         path: &Chain,
         play: Play,
     ) -> Option<(TextureHandle, f32)> {
-        if !self.opts.videos || !crate::media::videos_available() {
+        if !self.opts.videos || !self.videos.available() {
             return None;
         }
         // A game's own video (`{art.video}`) plays for the selected game only, never for every
@@ -43,8 +52,12 @@ impl Renderer {
         if path.videos().any(|v| v.contains("{art.")) && f.base.game.map(|g| g.id) != f.scene.game.map(|g| g.id) {
             return None;
         }
-        let file = path.videos().find_map(|v| self.pick_video(f.theme, &f.base, v))?;
-        let since = self.video_clock(&file, f.now).since;
+        // The first that exists and hasn't failed to play: a broken file of the game's own
+        // gives way to the theme's.
+        let file =
+            path.videos().find_map(|v| self.pick_video(f.theme, &f.base, v).filter(|p| !self.videos.gave_up(p)))?;
+        let game = f.scene.game.map(|g| g.id);
+        let since = self.video_clock(f.scene.kind, idx, &file, game, f.now, play);
         let (sw, sh) = (f.sw(), f.sh());
         // Auto-sized boxes take the screen's size as the decode budget.
         let px = [
@@ -52,18 +65,17 @@ impl Renderer {
             if common.size[1] > 0.0 { common.size[1] * sh } else { sh } * f.ppp,
         ];
         let ctx = f.painter.ctx().clone();
-        // Decoding starts during the delay, so the first frame is there when it ends.
-        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays);
+        // While it waits, it starts and stays at its first frame, so it begins there at once.
         let left = f64::from(play.delay) - (f.now - since);
+        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0);
         if left > 0.0 {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(f64::from(limits::VIDEO_DELAY.max))));
             return None;
         }
         let tex = tex?;
-        let clock = self.video_clocks.get_mut(&file)?;
+        let clock = self.state(f.scene.kind, idx).video.as_mut()?;
         let shown = *clock.shown.get_or_insert(f.now);
-        let amount =
-            if play.fade > 0.0 { ((f.now - shown) / f64::from(play.fade)).clamp(0.0, 1.0) as f32 } else { 1.0 };
+        let amount = faded_in(f.now - shown, play.fade);
         if amount < 1.0 {
             ctx.request_repaint();
         }
@@ -99,30 +111,22 @@ impl Renderer {
         );
     }
 
-    /// The clock of `file`: kept while it is drawn frame after frame, started anew when it
-    /// comes back on screen (its game selected again), which also plays it from the start.
-    pub(super) fn video_clock(&mut self, file: &Path, now: f64) -> Clock {
+    /// When the element's video was first wanted: kept while it is drawn frame after frame for
+    /// the same game, started anew when it comes back on screen or another game is selected.
+    /// A video that waits or plays a set number of times then plays again from its start; one
+    /// without (looping at once, as videos always did) carries on where it was.
+    fn video_clock(&mut self, kind: ViewKind, idx: usize, file: &Path, game: Option<i64>, now: f64, play: Play) -> f64 {
         let frame = self.frame_nr;
-        let fresh = Clock { since: now, shown: None, frame };
-        let back = match self.video_clocks.get_mut(file) {
-            Some(c) if c.frame + 1 >= frame => {
-                c.frame = frame;
-                return *c;
-            }
-            Some(_) => true,
-            None => false,
-        };
-        if back {
-            self.videos.rewind(file);
+        let st = self.state(kind, idx);
+        if let Some(c) = st.video.as_mut().filter(|c| c.frame + 1 >= frame && c.game == game && c.file == file) {
+            c.frame = frame;
+            return c.since;
         }
-        if self.video_clocks.len() >= CLOCKS {
-            let oldest = self.video_clocks.iter().min_by_key(|(_, c)| c.frame).map(|(p, _)| p.clone());
-            if let Some(p) = oldest {
-                self.video_clocks.remove(&p);
-            }
+        st.video = Some(Clock { since: now, shown: None, frame, game, file: file.to_path_buf() });
+        if play.starts_over() {
+            self.videos.rewind(file, play.plays);
         }
-        self.video_clocks.insert(file.to_path_buf(), fresh);
-        fresh
+        now
     }
 
     /// The first existing file among the video's candidates: the game's own video
@@ -137,4 +141,9 @@ impl Renderer {
         self.candidates = cands;
         found
     }
+}
+
+/// How far a video `secs` after its first frame has faded in over `fade` seconds (1 = fully).
+fn faded_in(secs: f64, fade: f32) -> f32 {
+    if fade > 0.0 { (secs / f64::from(fade)).clamp(0.0, 1.0) as f32 } else { 1.0 }
 }

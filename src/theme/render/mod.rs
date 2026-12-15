@@ -160,6 +160,8 @@ struct ElemState {
     focus: FocusAnim,
     /// Carousel with a `focus` transition: the scroll's start value, target and start time.
     tween: Option<(f32, f32, f64)>,
+    /// A picture's video: its wait and fade-in (video.rs).
+    video: Option<video::Clock>,
 }
 
 /// Move `cur` towards `target` with exponential smoothing. Returns true while still moving.
@@ -197,8 +199,6 @@ pub struct Renderer {
     aspect_key: Option<String>,
     /// Theme videos playing in this renderer (video.rs).
     videos: crate::media::video::Videos,
-    /// When each video on screen was first wanted, for its delay and fade-in (video.rs).
-    video_clocks: HashMap<PathBuf, video::Clock>,
     /// Gradient meshes (gradient.rs), reused while their element doesn't change.
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
@@ -487,7 +487,6 @@ impl Renderer {
             fx_states: HashMap::new(),
             steps: Vec::new(),
             arranged: Vec::new(),
-            video_clocks: HashMap::new(),
             frame_nr: 0,
             upkept: None,
         }
@@ -778,7 +777,7 @@ impl Renderer {
         };
         let path = &*self.backdrop(f.theme, f.base.game, path);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
-        let video = if path.video().is_some() { self.video_frame(f, common, path, play) } else { None };
+        let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
         let radius = common.radius().unwrap_or(0.0);
         let video_tint = tint.as_ref().map(Brush::first);
         if let Some((tex, 1.0)) = &video {
@@ -964,5 +963,7 @@ pub fn luminance(c: Color32) -> f32 {
 mod tests;
 #[cfg(test)]
 mod tests_stack;
+#[cfg(test)]
+mod tests_video;
 #[cfg(test)]
 mod tests_viewbox;

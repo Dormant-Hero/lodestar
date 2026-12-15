@@ -973,17 +973,3 @@ fn a_game_plays_its_own_video_and_a_theme_folder_video_is_named_after_the_game()
     let other = Game::blank("Halo");
     assert_eq!(r.pick_video(&theme, &Binder::default().with_game(Some(&other)), "videos/{game.name}.mp4"), None);
 }
-
-#[test]
-fn a_videos_wait_starts_when_its_game_is_selected_and_again_when_it_comes_back() {
-    let mut r = Renderer::new();
-    let v = Path::new("/v/own.mp4");
-    r.frame_nr = 10;
-    assert_eq!(r.video_clock(v, 1.0).since, 1.0);
-    // Drawn frame after frame: the same wait, so the video starts once.
-    r.frame_nr = 11;
-    assert_eq!(r.video_clock(v, 3.0).since, 1.0);
-    // Off the screen for a while (another game selected), then back: it waits again.
-    r.frame_nr = 40;
-    assert_eq!(r.video_clock(v, 9.0).since, 9.0);
-}

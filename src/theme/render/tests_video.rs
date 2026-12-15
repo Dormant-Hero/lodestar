@@ -1,0 +1,228 @@
+//! Tests: a picture's video through the renderer's own drawing (`Renderer::draw`), frame by
+//! frame, with the generated test picture standing in for ffmpeg (`Videos::fake`): its wait,
+//! its fade-in, playing a set number of times, starting over for the next game, and the
+//! fallback from one video to the next. Each waits for what it checks, with a long backstop,
+//! and asserts what was drawn, never how fast.
+
+use super::*;
+use crate::library::CollectionKind;
+use crate::media::video::Videos;
+use std::time::{Duration, Instant};
+
+/// Gives up waiting for something after this long (a busy machine is slow, never wrong).
+const BACKSTOP: Duration = Duration::from_secs(20);
+
+struct Harness {
+    theme: Theme,
+    ctx: egui::Context,
+    images: ImageCache,
+    fonts: FontRegistry,
+    r: Renderer,
+    games: Vec<Game>,
+    coll: CollectionItem,
+    t0: Instant,
+    _dirs: [tempfile::TempDir; 2],
+}
+
+/// What one frame drew: a video frame (and its colour's alpha), and the repaint asked for.
+struct Drawn {
+    video: Option<u8>,
+    repaint: f64,
+}
+
+impl Harness {
+    /// A games view with one picture (`keys`, its path among them) over `games`. The theme's
+    /// folder holds `videos/default.mp4`.
+    fn new(keys: &str, games: Vec<Game>) -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        crate::test_support::write_file(&dir.path().join("videos/default.mp4"), b"x");
+        let src = format!("[[games.elements]]\ntype = \"image\"\nid = \"v\"\nsize = [0.5, 0.5]\n{keys}\n");
+        let theme = Theme::new(
+            "t",
+            ThemeFile::parse(&src).unwrap(),
+            Some(crate::theme::paths::ThemeFolder::open(dir.path().to_path_buf())),
+        );
+        let ctx = egui::Context::default();
+        let cache = tempfile::tempdir().unwrap();
+        let images = ImageCache::new(&ctx, cache.path().to_path_buf());
+        let mut r = Renderer::new();
+        r.videos = Videos::fake();
+        let coll = CollectionItem {
+            collection: Collection { kind: CollectionKind::All, name: "All".into() },
+            name: "All".into(),
+            count: games.len(),
+            art: Default::default(),
+        };
+        Harness {
+            theme,
+            ctx,
+            images,
+            fonts: FontRegistry::new(),
+            r,
+            games,
+            coll,
+            t0: Instant::now(),
+            _dirs: [dir, cache],
+        }
+    }
+
+    fn secs(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64()
+    }
+
+    /// One frame with game `sel` selected; None: the view isn't drawn this frame.
+    fn frame(&mut self, sel: Option<usize>) -> Drawn {
+        let input = egui::RawInput {
+            time: Some(self.secs()),
+            predicted_dt: 1.0 / 60.0,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 360.0))),
+            ..Default::default()
+        };
+        let p = self.r.prepare(&self.theme, ViewKind::Games, Some(&self.coll.collection), None).unwrap();
+        let indices: Vec<usize> = (0..self.games.len()).collect();
+        let Harness { theme, ctx, images, fonts, r, games, coll, .. } = self;
+        let out = ctx.run_ui(input, |ui| {
+            let Some(s) = sel else { return };
+            let scene = Scene {
+                kind: ViewKind::Games,
+                game: games.get(s),
+                collection: Some(coll),
+                items: Items::Games { games, indices: &indices },
+                selected: s,
+                list_id: 1,
+                hints: &[],
+                prompts: Default::default(),
+                opacity: 1.0,
+                interactive: false,
+                extra: Default::default(),
+            };
+            r.draw(ui, ui.max_rect(), theme, &p, fonts, images, &scene);
+        });
+        let videos: Vec<egui::TextureId> = ctx
+            .tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, m)| m.name.starts_with("video:"))
+            .map(|(id, _)| *id)
+            .collect();
+        fn find(s: &egui::Shape, videos: &[egui::TextureId], out: &mut Option<u8>) {
+            match s {
+                egui::Shape::Mesh(m) if videos.contains(&m.texture_id) => {
+                    *out = m.vertices.first().map(|v| v.color.a());
+                }
+                egui::Shape::Rect(r) if videos.contains(&r.fill_texture_id()) => *out = Some(r.fill.a()),
+                egui::Shape::Vec(all) => all.iter().for_each(|s| find(s, videos, out)),
+                _ => {}
+            }
+        }
+        let mut video = None;
+        for s in &out.shapes {
+            find(&s.shape, &videos, &mut video);
+        }
+        let repaint =
+            out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
+        Drawn { video, repaint }
+    }
+
+    /// Draw frames until one shows a video (`true`) or none does (`false`); the seconds it
+    /// took, or None at the backstop.
+    fn until(&mut self, sel: usize, shows: bool) -> Option<f64> {
+        let start = Instant::now();
+        while start.elapsed() < BACKSTOP {
+            if self.frame(Some(sel)).video.is_some() == shows {
+                return Some(start.elapsed().as_secs_f64());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+}
+
+fn game(id: i64, video: Option<&Path>) -> Game {
+    Game {
+        id,
+        art: crate::model::Art { video: video.map(Path::to_path_buf), ..Default::default() },
+        ..Game::blank("G")
+    }
+}
+
+/// Two files that stand for the games' own videos.
+fn own_videos() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a.mp4"), d.path().join("b.mp4"));
+    crate::test_support::write_file(&a, b"x");
+    crate::test_support::write_file(&b, b"x");
+    (d, a, b)
+}
+
+#[test]
+fn a_video_waits_then_starts_and_plays_its_times_even_when_the_wait_is_longer() {
+    let (_d, a, _) = own_videos();
+    // One play of the test picture lasts two seconds; the wait is longer than that, so a
+    // video that decoded during the wait would be over before it could show.
+    let mut h = Harness::new(
+        "path = [\"video:{art.video}\", \"x.png\"]\nvideo_delay = 2.5\nvideo_plays = 1",
+        vec![game(1, Some(&a))],
+    );
+    assert!(h.frame(Some(0)).video.is_none(), "the picture shows first");
+    let after = h.until(0, true).expect("the video shows once the wait is over");
+    assert!(h.secs() >= 2.5, "not before the wait is over ({after} s)");
+    // It plays its one time, then the picture shows again.
+    assert!(h.until(0, false).is_some(), "back to the picture once played");
+}
+
+#[test]
+fn the_wait_starts_over_for_the_next_game_also_with_the_themes_own_video() {
+    // Neither game has a video: both play the theme's.
+    let mut h = Harness::new(
+        "path = [\"video:{art.video}\", \"video:videos/default.mp4\", \"x.png\"]\nvideo_delay = 0.3",
+        vec![game(1, None), game(2, None)],
+    );
+    assert!(h.until(0, true).is_some(), "the theme's video stands in for the game's");
+    assert!(h.frame(Some(1)).video.is_none(), "the next game waits again");
+    assert!(h.until(1, true).is_some());
+}
+
+#[test]
+fn a_video_without_a_wait_or_a_count_carries_on_when_it_comes_back() {
+    let (_d, a, b) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]", vec![game(1, Some(&a)), game(2, Some(&b))]);
+    assert!(h.until(0, true).is_some());
+    h.frame(Some(1));
+    h.frame(None);
+    // Back on the first game: its video is there at once, no still in between.
+    assert!(h.frame(Some(0)).video.is_some());
+}
+
+#[test]
+fn a_video_fades_in_over_its_picture() {
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]\nvideo_fade = 8", vec![game(1, Some(&a))]);
+    assert!(h.until(0, true).is_some());
+    let d = h.frame(Some(0));
+    assert!(d.video.is_some_and(|a| a < 128), "eight seconds to fade in: barely there yet ({:?})", d.video);
+    assert_eq!(d.repaint, 0.0, "the fade asks for the next frame");
+}
+
+#[test]
+fn a_video_that_cant_play_gives_way_to_the_next() {
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new(
+        "path = [\"video:{art.video}\", \"video:videos/default.mp4\", \"x.png\"]",
+        vec![game(1, Some(&a))],
+    );
+    h.r.videos.fail(&a);
+    assert!(h.until(0, true).is_some(), "the theme's video plays");
+    let t = h.theme.dir().unwrap().join("videos/default.mp4");
+    assert_eq!(h.r.state(ViewKind::Games, 0).video.as_ref().map(|c| c.file.clone()), Some(t));
+}
+
+#[test]
+fn a_huge_wait_is_held_to_its_range_and_draws() {
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]\nvideo_delay = 1e20", vec![game(1, Some(&a))]);
+    let Element::Image { video_delay, .. } = &h.theme.file.games.elements[0] else { panic!() };
+    assert_eq!(*video_delay, limits::VIDEO_DELAY.max);
+    let d = h.frame(Some(0));
+    assert!(d.video.is_none() && d.repaint <= f64::from(limits::VIDEO_DELAY.max));
+}
