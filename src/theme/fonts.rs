@@ -224,7 +224,8 @@ impl FontRegistry {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Font(l) => {
-                    if l.data.is_none() {
+                    // The worker names the theme files it doesn't use itself.
+                    if l.data.is_none() && !FontSource::is_file_key(&l.key) {
                         log::info!("font {} unavailable; using the built-in font", l.key);
                     }
                     self.ready.insert(l.key, l.data);
@@ -728,7 +729,11 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<Font
     let FontSource::File(p) = src else {
         return load_source(src).map(Arc::new);
     };
-    let data = FontData::from_owned(read_font_within(p, size?)?);
+    let Some(bytes) = size.and_then(|n| read_font_within(p, n)) else {
+        log::info!("font {} unavailable; using the built-in font", src.key());
+        return None;
+    };
+    let data = FontData::from_owned(bytes);
     let started = std::time::Instant::now();
     match check::guarded(&data, |d| check(d)) {
         Ok(c) => {
