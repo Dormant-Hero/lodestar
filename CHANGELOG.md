@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.14 — 15 December 2026
 
 ### Game videos
 - Controller themes can wait a moment before a game's video starts, fade it in and play it a set number of times.

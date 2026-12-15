@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.14" date="2026-12-15" type="stable">
+      <description>
+        <p>Controller themes can wait before a game's video starts, fade it in and play it a set number of times.
+          A new experimental Game background choice picks what a theme shows behind a game: the theme's choice, the
+          game's video, the background picture or the cover. Blurred backgrounds can now be shown blurred, sharp or
+          hidden.</p>
+      </description>
+    </release>
     <release version="0.18.13" date="2026-12-15" type="stable">
       <description>
         <p>Controller mode's menu is grouped so it no longer scrolls, with a Power group and a Lodestar tab in
