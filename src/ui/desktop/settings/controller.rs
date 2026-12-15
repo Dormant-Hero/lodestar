@@ -251,7 +251,18 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             heading(ui, "Screen", pal);
             ch |= ui.checkbox(&mut c.show_clock, "Show the clock").changed();
             ch |= ui.checkbox(&mut c.show_battery, "Show the battery level (laptops, handhelds)").changed();
-            ch |= ui.checkbox(&mut c.blur_background, "Blur the background").changed();
+            ui.horizontal(|ui| {
+                ui.label("Blurred backgrounds");
+                let cur = c.blurred_backgrounds();
+                egui::ComboBox::from_id_salt("ls_ctl_blurred").selected_text(cur.label()).show_ui(ui, |ui| {
+                    for b in crate::config::BlurredBackgrounds::ALL {
+                        if ui.selectable_label(cur == b, b.label()).clicked() && cur != b {
+                            c.set_blurred_backgrounds(b);
+                            ch = true;
+                        }
+                    }
+                });
+            });
             ch |= ui.checkbox(&mut c.darken_background, "Darken the background").changed();
             ch |= ui.checkbox(&mut c.show_titles, "Show game titles").changed();
             ch |= ui.checkbox(&mut c.darken_not_installed, "Dim games that aren't installed").changed();

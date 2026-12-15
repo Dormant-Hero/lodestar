@@ -245,6 +245,11 @@ impl Renderer {
         }
     }
 
+    /// The player hid blurred pictures ("Blurred backgrounds: Hidden") and this is one.
+    pub(super) fn hides(&self, common: &Common) -> bool {
+        self.opts.hide_blurred && common.blur.get() > 0.0
+    }
+
     /// `common` with the user's look switches applied: no blur, and full-screen pictures at
     /// full strength.
     fn look_switches<'c>(&self, common: &'c Common) -> std::borrow::Cow<'c, Common> {

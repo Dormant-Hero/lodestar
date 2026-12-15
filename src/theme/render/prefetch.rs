@@ -96,7 +96,7 @@ impl Renderer {
                 let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                     continue;
                 };
-                if !path.is_bound() || !b.visible(common) {
+                if !path.is_bound() || !b.visible(common) || self.hides(common) {
                     continue;
                 }
                 let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
@@ -158,7 +158,7 @@ impl Renderer {
                     let Element::Image { common, path, .. } = &view.view.elements[ei] else {
                         continue;
                     };
-                    if !path.is_bound() || !b.visible(common) {
+                    if !path.is_bound() || !b.visible(common) || self.hides(common) {
                         continue;
                     }
                     let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);

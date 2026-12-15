@@ -293,6 +293,10 @@ mod tests {
 
     /// One frame of the games view with `game` selected; the renderer, to see what it looked up.
     fn draw_once(theme: &Theme, game: &Game) -> Renderer {
+        draw_once_with(theme, game, ViewOpts::default())
+    }
+
+    fn draw_once_with(theme: &Theme, game: &Game, opts: ViewOpts) -> Renderer {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let mut images = ImageCache::new(&ctx, dir.path().to_path_buf());
@@ -304,6 +308,7 @@ mod tests {
             art: Default::default(),
         };
         let mut r = Renderer::new();
+        r.opts = opts;
         let p = r.prepare(theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
         let games = std::slice::from_ref(game);
         let scene = Scene {
@@ -343,5 +348,24 @@ mod tests {
         let mut looked: Vec<_> = r.exists.keys().map(|p| p.display().to_string()).collect();
         looked.sort();
         assert_eq!(looked, ["/nonexistent/banner.jpg", "/nonexistent/cover.jpg"]);
+    }
+
+    #[test]
+    fn hidden_blurred_pictures_arent_drawn_and_the_sharp_ones_are() {
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [1.0, 1.0]\nblur = 0.02\n\
+                    [[games.elements]]\ntype = \"image\"\npath = \"{art.cover}\"\nsize = [0.3, 0.4]\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut g = Game::blank("Doom");
+        g.art.cover = Some("/nonexistent/cover.jpg".into());
+        g.art.hero = Some("/nonexistent/hero.jpg".into());
+        let looked = |opts: ViewOpts| {
+            let r = draw_once_with(&theme, &g, opts);
+            let mut l: Vec<_> = r.exists.keys().map(|p| p.display().to_string()).collect();
+            l.sort();
+            l
+        };
+        assert_eq!(looked(ViewOpts::default()), ["/nonexistent/cover.jpg", "/nonexistent/hero.jpg"]);
+        let hidden = ViewOpts { hide_blurred: true, ..ViewOpts::default() };
+        assert_eq!(looked(hidden), ["/nonexistent/cover.jpg"]);
     }
 }

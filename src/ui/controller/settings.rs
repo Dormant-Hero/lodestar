@@ -147,7 +147,11 @@ impl ControllerUi {
                         v.push(Item::value("Theme options", format!("{n}"), Act::ThemeOptionsMenu));
                     }
                 }
-                v.push(Item::value("Blur the background", on(c.blur_background), Act::Setting(Setting::Blur)));
+                v.push(Item::value(
+                    "Blurred backgrounds",
+                    c.blurred_backgrounds().label(),
+                    Act::Setting(Setting::Blur),
+                ));
                 v.push(Item::value("Darken the background", on(c.darken_background), Act::Setting(Setting::Darken)));
                 v.push(Item::value("Show game titles", on(c.show_titles), Act::Setting(Setting::Titles)));
                 v.push(Item::value(
@@ -480,7 +484,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
                 StartMode::Desktop => StartMode::Controller,
             }
         }
-        Setting::Blur => c.blur_background = !c.blur_background,
+        Setting::Blur => c.set_blurred_backgrounds(c.blurred_backgrounds().next()),
         Setting::Darken => c.darken_background = !c.darken_background,
         Setting::Titles => c.show_titles = !c.show_titles,
         Setting::DarkenNotInstalled => c.darken_not_installed = !c.darken_not_installed,
@@ -660,7 +664,6 @@ text = "{system.battery}"
             Setting::Battery,
             Setting::MinimiseOnLaunch,
             Setting::StartMode,
-            Setting::Blur,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,
@@ -684,8 +687,9 @@ text = "{system.battery}"
             apply(&mut cfg, s);
             assert_eq!(format!("{cfg:?}"), a, "{s:?} twice is a no-op");
         }
-        // Sounds and music: Automatic → On → Off → Automatic.
-        for s in [Setting::NavSounds, Setting::Music] {
+        // Sounds and music: Automatic → On → Off → Automatic. Blurred backgrounds: Blurred →
+        // Sharp → Hidden → Blurred.
+        for s in [Setting::NavSounds, Setting::Music, Setting::Blur] {
             let a = format!("{cfg:?}");
             for _ in 0..2 {
                 apply(&mut cfg, s);
@@ -703,6 +707,15 @@ text = "{system.battery}"
         assert!(cfg.controller.background_input);
         apply(&mut cfg, Setting::ForegroundOnly);
         assert!(!cfg.controller.background_input);
+        use crate::config::BlurredBackgrounds::*;
+        let mut seen = vec![cfg.controller.blurred_backgrounds()];
+        for _ in 0..2 {
+            apply(&mut cfg, Setting::Blur);
+            seen.push(cfg.controller.blurred_backgrounds());
+        }
+        assert_eq!(seen, [Blurred, Sharp, Hidden]);
+        // Hidden keeps the old switch off, so an earlier Lodestar shows them sharp.
+        assert!(!cfg.controller.blur_background && cfg.controller.hide_blurred);
     }
 
     #[test]

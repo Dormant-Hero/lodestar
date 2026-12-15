@@ -179,8 +179,10 @@ Game background: the theme's choice, the game's video when it has one, the backg
 and for one game (Edit Game Details → Media → Video: follow that choice, this game's video, or pictures only).
 "Pictures only" also keeps a game's video out of a picture that names `video:{art.video}` itself. A picture
 can list more entries after `{game.backdrop}`; they are tried after it. A picture with a video in it plays it
-with the `video_delay`, `video_fade` and `video_plays` above, but a video is never blurred, so a blurred
-background is best left as pictures.
+with the `video_delay`, `video_fade` and `video_plays` above. A video is never blurred, so a blurred picture
+(`blur` above 0) shows the game's background as pictures only, whatever the player picks. Players can also
+show blurred pictures sharp or hide them (Settings → Blurred backgrounds): a theme should still look right
+without them.
 
 ### Showing things only sometimes
 

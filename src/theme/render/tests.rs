@@ -458,6 +458,8 @@ fn look_switches_follow_the_controller_settings() {
     assert_eq!(o.text_scale, 1.0);
     c.text_size = crate::config::TextSize::Large;
     assert!(ViewOpts::from_config(&c).text_scale > 1.1, "Text size reaches what the theme draws");
+    c.set_blurred_backgrounds(crate::config::BlurredBackgrounds::Hidden);
+    assert!(ViewOpts::from_config(&c).hide_blurred);
     assert!(super::is_battery_text("{system.battery}"));
     assert!(super::is_battery_text("{system.charging}"));
     assert!(!super::is_battery_text("{game.name}"));
