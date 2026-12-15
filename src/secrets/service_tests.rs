@@ -1525,6 +1525,9 @@ fn settings_says_a_missing_keyring_did_not_give_keys_back() {
     assert_eq!(st.toasts.iter().filter(|t| t.text == banner).count(), 1);
     // Typed again: no longer asked for. Saving reports again; the banner isn't shown again.
     st.config.achievements.steam_web_api_key = Some("TESTKEY-new".into());
+    // Not asked for from the moment it's typed, before the keeper has it.
+    let text = st.keyring_missing_text().unwrap();
+    assert!(!text.contains("Steam Web API key"), "{text}");
     st.save_config();
     let answered = |st: &crate::app::AppState| st.secrets.held.contains_key("steam-web-api-key");
     assert!(st.poll_until(Duration::from_secs(20), answered));
