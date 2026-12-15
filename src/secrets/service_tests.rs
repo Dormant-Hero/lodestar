@@ -1695,6 +1695,25 @@ fn trying_a_keyring_that_stopped_answering_again_looks_for_it_anew() {
     assert_eq!(mock.stored().keys().collect::<Vec<_>>(), ["romm-token"]);
 }
 
+/// Keys kept in Lodestar's own file while its keys file can't be read: Settings now says keys
+/// changed are used only until Lodestar closes, not that they go to the keyring.
+#[test]
+fn keeping_keys_in_a_file_that_cant_be_read_says_where_keys_go_now() {
+    let Some(mock) = Mock::start(Shared::default()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    crate::test_support::write_file(&keys.path, "[keys]\nromm-token = \"x\n");
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
+    let r = next(&k);
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("line 2 of") && problem.contains("kept in your desktop's keyring"), "{problem}");
+    k.keep_in_file();
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::OwnFile(_))), "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.contains("line 2 of") && problem.ends_with("used only until Lodestar closes"), "{problem}");
+}
+
 /// "Try the keyring again" while a keyring that gave back its keys still doesn't respond: that
 /// is said again, and the keys it gave back aren't called missing (which would hold it back).
 #[test]

@@ -327,7 +327,8 @@ impl Worker {
     fn keep_in_file(&mut self) {
         // What the file holds already isn't written again: without a keyring read, that is all
         // of it. A keyring that stopped answering since still gave back what it gave.
-        let on_file = self.file.read_all().unwrap_or_default();
+        let read = self.file.read_all();
+        let on_file = read.as_ref().cloned().unwrap_or_default();
         let copy: BTreeMap<String, String> = (self.values.iter().flatten())
             .filter(|(n, v)| on_file.get(*n) != Some(*v))
             .map(|(n, v)| (n.clone(), v.clone()))
@@ -353,6 +354,12 @@ impl Worker {
         self.own_file = true;
         self.keyring = None;
         self.fallback = None;
+        // A keys file that can't be read is said for where keys go now: not the keyring.
+        if let Err(e) = &read {
+            for p in problems.iter_mut().filter(|p| p.starts_with(UNREADABLE)) {
+                *p = unreadable_said(e, false);
+            }
+        }
         self.send(Report { holds: self.values.clone(), problems, ..Default::default() });
     }
 
@@ -782,21 +789,26 @@ const NOT_ANSWERING: &str = "Your desktop's keyring didn't respond, so Lodestar 
 /// How the problem of a "Keep keys in Lodestar's own file" that couldn't copy the keys starts.
 const NOT_COPIED: &str = "Lodestar couldn't copy the keys into its keys file";
 
+/// How the problem of a keys file that couldn't be read starts.
+const UNREADABLE: &str = "Lodestar couldn't read its keys file";
+
 /// The keys file couldn't be read: where it went wrong (never what the file says there). Keys
 /// changed meanwhile go to the keyring when it is used (`to_keyring`); without it they can't be
 /// kept.
 fn unreadable(e: &anyhow::Error, to_keyring: bool) -> String {
     log::warn!("reading the keys file: {e:#}");
+    unreadable_said(e, to_keyring)
+}
+
+/// [`unreadable`]'s words, without logging.
+fn unreadable_said(e: &anyhow::Error, to_keyring: bool) -> String {
     if to_keyring {
         format!(
-            "Lodestar couldn't read its keys file: {e:#}. The keys in it can't be used until it is fixed; keys you \
-             change are kept in your desktop's keyring"
+            "{UNREADABLE}: {e:#}. The keys in it can't be used until it is fixed; keys you change are kept in your \
+             desktop's keyring"
         )
     } else {
-        format!(
-            "Lodestar couldn't read its keys file: {e:#}. Until it is fixed, keys you change are used only until \
-             Lodestar closes"
-        )
+        format!("{UNREADABLE}: {e:#}. Until it is fixed, keys you change are used only until Lodestar closes")
     }
 }
 
