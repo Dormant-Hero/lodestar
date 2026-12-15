@@ -776,7 +776,7 @@ impl Renderer {
         else {
             return;
         };
-        let path = &*self.backdrop(f.theme, f.base.game, path);
+        let path = &*self.backdrop(f.theme, f.base.game, path, common.blur.get() > 0.0);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
         let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
         let radius = common.radius().unwrap_or(0.0);

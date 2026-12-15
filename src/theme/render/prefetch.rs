@@ -99,7 +99,7 @@ impl Renderer {
                 if !path.is_bound() || !b.visible(common) {
                     continue;
                 }
-                let path = &*self.backdrop(f.theme, b.game, path);
+                let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
@@ -161,7 +161,7 @@ impl Renderer {
                     if !path.is_bound() || !b.visible(common) {
                         continue;
                     }
-                    let path = &*self.backdrop(theme, b.game, path);
+                    let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
                     let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
                     if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
