@@ -378,10 +378,12 @@ impl Worker {
         if self.keyring().is_some() {
             // The names it didn't give back stay recorded: they may still be in it. Also while
             // it asks to be unlocked (if the user declines, no later report says them again),
-            // and those the user doesn't want asked for.
+            // those the user doesn't want asked for, and, while another collection is left
+            // locked, those that weren't read (they may be in it).
             let dismissed = self.dismissed.iter().filter(|n| self.recorded.contains(*n));
+            let behind_lock = self.recorded.iter().filter(|n| self.left_locked && !self.cleared.contains(*n));
             r.in_keyring = self.in_keyring.clone().map(|mut n| {
-                n.extend(missing.iter().flat_map(|l| l.names.iter()).chain(dismissed).cloned());
+                n.extend(missing.iter().flat_map(|l| l.names.iter()).chain(dismissed).chain(behind_lock).cloned());
                 n
             });
         }

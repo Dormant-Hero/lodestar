@@ -1726,8 +1726,8 @@ fn a_keyring_that_does_not_answer_says_which_keys_it_holds() {
     assert_eq!(mock.stored()["steam-web-api-key"].1, "TESTKEY123");
 }
 
-/// Keys in another collection the user left locked aren't missing (their answer), nor are the
-/// keys of a keyring the user left locked.
+/// Keys in another collection the user left locked aren't missing (their answer), and stay
+/// recorded (they are still there); nor are the keys of a keyring the user left locked missing.
 #[test]
 fn keys_behind_a_lock_the_user_kept_are_not_missing() {
     let mut shared = Shared { old_locked: true, accept_unlock: false, ..Default::default() };
@@ -1740,6 +1740,7 @@ fn keys_behind_a_lock_the_user_kept_are_not_missing() {
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)));
     assert_eq!(r.missing, None, "{r:?}");
+    assert_eq!(r.in_keyring, Some(names(&["steam-web-api-key"])));
     let shared = Shared { locked: true, accept_unlock: false, ..holding(&[("steam-web-api-key", "TESTKEY123")]) };
     let Some(mock) = Mock::start(shared) else { return };
     let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::ZERO);
