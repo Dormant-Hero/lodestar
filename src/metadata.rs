@@ -57,7 +57,6 @@ pub mod parse;
 pub mod protondb;
 pub mod rich;
 mod sources;
-pub mod store_clip;
 pub mod wikipedia;
 mod worker;
 pub use lookup_app::Lookups;
@@ -245,9 +244,6 @@ pub enum OnlySource {
     /// The store's full description for the game page, rich descriptions on (`request_rich`).
     /// Only that: the game's metadata and when it was fetched stay as they are.
     Rich,
-    /// A short clip of a Steam game's store trailer as its video, store clips on
-    /// (`request_store_clip`, `store_clip.rs`). Only that, into `art.video`.
-    StoreClip,
 }
 
 #[derive(Clone, Debug)]
@@ -417,15 +413,6 @@ impl Job {
         j.steam_appid?;
         j.want = Wanted::default();
         j.only = Some(OnlySource::Rich);
-        Some(j)
-    }
-
-    /// A store clip for a Steam game (None when it has no Steam appid).
-    pub fn store_clip(g: &Game) -> Option<Job> {
-        let mut j = Job::from_game(g);
-        j.steam_appid?;
-        j.want = Wanted::default();
-        j.only = Some(OnlySource::StoreClip);
         Some(j)
     }
 
@@ -672,27 +659,6 @@ impl MetadataFetcher {
         self.shared.cv.notify_one();
     }
 
-    /// Queue a background download of a Steam game's store clip (no-op when store clips are
-    /// off, the game isn't a Steam game, or its clip is already queued). Behind the other
-    /// background jobs; it doesn't hold the game's place in the queue, so its ordinary lookup
-    /// still goes ahead.
-    /// Returns whether the game is in the queue (now or already).
-    pub fn request_store_clip(&self, game: &Game) -> bool {
-        if crate::art::net::local_only() && !fixture::active() {
-            return false; // screenshot runs never go online
-        }
-        let cfg = self.shared.cfg.lock().clone();
-        let Some(job) = Job::store_clip(game).filter(|j| clip_wanted(j, &cfg)) else {
-            return false;
-        };
-        let mut q = self.shared.q.lock();
-        if !q.background.iter().any(|j| j.id == job.id && j.only == Some(OnlySource::StoreClip)) {
-            q.background.push_back(job);
-            self.shared.cv.notify_one();
-        }
-        true
-    }
-
     /// Queue a silent background ProtonDB refresh for a Steam game whose tier wasn't asked for
     /// in ~2 weeks (no-op otherwise, when disabled, or when the game is already queued).
     pub fn request_protondb(&self, game: &Game) {
@@ -876,8 +842,6 @@ pub struct RichDescriptions {
 
 /// The DB `kv` key of the title backfill's list (`backfill`).
 pub const TITLE_BACKFILL_KV: &str = "title_backfill";
-/// The DB `kv` key of the Steam games asked for their store clip.
-pub const CLIP_BACKFILL_KV: &str = "store_clip_backfill";
 
 fn sgdb_key(cfg: &MetadataConfig) -> Option<&str> {
     cfg.steamgriddb_key.as_deref().map(str::trim).filter(|k| !k.is_empty())
@@ -898,7 +862,6 @@ fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
         Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
         Some(OnlySource::SteamTitle) => return title_wanted(job, cfg),
         Some(OnlySource::Rich) => return rich_wanted(job, cfg),
-        Some(OnlySource::StoreClip) => return clip_wanted(job, cfg),
         None => {}
     }
     let w = job.want;
@@ -931,16 +894,6 @@ fn title_search(job: &Job, cfg: &MetadataConfig) -> bool {
 /// knows the game by id may supply its metadata.
 fn rich_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
     cfg.rich_descriptions && job.steam_appid.is_some() && job.store_allowed(cfg, MetaSource::Steam)
-}
-
-/// Store clips are on for a Steam game, the store may be asked, and ffmpeg is there to play
-/// the clip.
-fn clip_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
-    cfg.store_clips
-        && cfg.steam_store
-        && job.store_allowed(cfg, MetaSource::Steam)
-        && job.steam_appid.is_some()
-        && rich::media::clips_wanted()
 }
 
 /// Wikipedia is on and could supply this game's description.
@@ -1081,9 +1034,9 @@ fn run_worker(sh: &Shared, tx: &Sender<FetchResult>, ctx: &egui::Context, w: &mu
         }
         let idle = {
             let mut q = sh.q.lock();
-            if job.lookup.is_none() && !matches!(job.only, Some(OnlySource::Rich | OnlySource::StoreClip)) {
-                // (A lookup the user asked for, a rich-description fetch and a store clip never
-                // hold the game's place in the queue.)
+            if job.lookup.is_none() && job.only != Some(OnlySource::Rich) {
+                // (A lookup the user asked for and a rich-description fetch never hold the
+                // game's place in the queue.)
                 q.ids.remove(&job.id);
             }
             q.jobs.is_empty() && q.background.is_empty()

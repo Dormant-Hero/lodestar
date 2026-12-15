@@ -127,27 +127,6 @@ pub(super) fn parse_mode(line: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?)).filter(|(w, h)| *w > 0 && *h > 0)
 }
 
-/// A connected output as the screen picker (screens.rs) reads it.
-pub(crate) struct SysScreen {
-    /// Connector name ("DP-2").
-    pub name: String,
-    pub edid: Option<Vec<u8>>,
-    /// Preferred mode (the first line of `modes`).
-    pub mode: Option<(u32, u32)>,
-}
-
-/// The connected outputs of every card, with their EDID.
-pub(crate) fn connected_screens(r: &ProbeRoots) -> Vec<SysScreen> {
-    find_connectors(r)
-        .into_iter()
-        .map(|c| SysScreen {
-            edid: read_small(&c.path.join("edid")).filter(|e| !e.is_empty()),
-            name: c.name,
-            mode: c.first_mode,
-        })
-        .collect()
-}
-
 /// Fallback monitor size: the first connected connector with a mode on the boot_vga card, else
 /// on any card.
 pub(super) fn preferred_mode(gpus: &[Gpu], connectors: &[Connector]) -> Option<(u32, u32)> {
@@ -204,13 +183,13 @@ pub(super) fn kde_output_settings(r: &ProbeRoots, connectors: &[Connector]) -> (
 
 /// KWin's `edidIdentifier` ("AOC 45862 219 14 2024 0") starts with our five fields `id`, as
 /// whole words (so serial "21" doesn't match "219").
-pub(crate) fn edid_id_matches(kwin: &str, id: &str) -> bool {
+pub(super) fn edid_id_matches(kwin: &str, id: &str) -> bool {
     kwin.strip_prefix(id).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 /// The first five fields of KWin's `edidIdentifier` ("AOC 45862 219 14 2024") from an EDID
 /// blob: PNP id, product code, serial, week, year.
-pub(crate) fn edid_identifier(e: &[u8]) -> Option<String> {
+pub(super) fn edid_identifier(e: &[u8]) -> Option<String> {
     if e.len() < 18 || e[..8] != [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] {
         return None;
     }

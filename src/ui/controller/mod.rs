@@ -15,7 +15,6 @@ mod details;
 mod draw;
 mod dump;
 mod emu;
-mod history;
 mod home;
 mod ingame;
 mod ingame_sys;
@@ -23,16 +22,13 @@ mod items;
 mod lists;
 mod look;
 mod menu;
-mod music_place;
 mod osk;
 mod power;
 mod prompt;
 mod random;
-mod saves;
 pub(crate) mod settings;
 mod sounds;
 mod update;
-mod video_sound;
 mod viewer;
 mod welcome;
 
@@ -141,8 +137,6 @@ pub struct ControllerUi {
     viewer: Option<viewer::CtlViewer>,
     /// A game's full list of achievements (the game menu's "Achievements").
     achievements: Option<achievements::AchievementList>,
-    /// A game's play sessions (the game menu's "Play history").
-    history: Option<history::HistoryList>,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -150,12 +144,6 @@ pub struct ControllerUi {
     sys: ingame::SysState,
     /// The first start's welcome step (welcome.rs).
     welcome: welcome::Card,
-    /// When the selected game's video is heard (video_sound.rs).
-    hearing: video_sound::Hearing,
-    /// Where the player is for the songs chosen per place (music_place.rs).
-    music_place: music_place::Settle,
-    /// The save backups' state the menus were last built for (saves.rs).
-    saves_sig: u64,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -279,13 +267,9 @@ impl ControllerUi {
             update_gen: 0,
             viewer: None,
             achievements: None,
-            history: None,
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
-            hearing: Default::default(),
-            music_place: Default::default(),
-            saves_sig: 0,
         }
     }
 
@@ -320,8 +304,6 @@ impl ControllerUi {
             Some("Viewer".to_string())
         } else if self.achievements.is_some() {
             Some("Achievements".to_string())
-        } else if self.history.is_some() {
-            Some("Play history".to_string())
         } else {
             self.sys.menus.last().or(self.menus.last()).map(|m| match &m.kind {
                 MenuKind::Settings => format!("Settings:{}", m.title),
@@ -461,12 +443,6 @@ impl ControllerUi {
         if let Some(l) = &mut self.achievements {
             if !l.nav(nav) {
                 self.achievements = None;
-            }
-            return true;
-        }
-        if let Some(l) = &mut self.history {
-            if !l.nav(nav) {
-                self.history = None;
             }
             return true;
         }
@@ -835,11 +811,10 @@ impl ControllerUi {
     }
 
     fn pop_menu(&mut self, st: &mut AppState) {
-        let Some(m) = self.menus.pop() else { return };
-        match m.kind {
-            MenuKind::Themes => self.end_theme_preview(st, false),
-            MenuKind::SaveBackups(_) => st.close_saves_view(),
-            _ => {}
+        if let Some(m) = self.menus.pop()
+            && m.kind == MenuKind::Themes
+        {
+            self.end_theme_preview(st, false);
         }
     }
 
@@ -847,28 +822,6 @@ impl ControllerUi {
         while !self.menus.is_empty() {
             self.pop_menu(st);
         }
-    }
-
-    /// F11 (`input::MODE_KEY`): to desktop mode, as the quick menu's "Switch to desktop mode"
-    /// does. Whatever is open over the library is put away first, so coming back finds the
-    /// library: the on-screen keyboard closes as B closes it (a search keeps its text, the
-    /// welcome step's key goes to the step's field, which desktop mode shows too, launch
-    /// options half typed aren't saved), the menus close (a question in one is not answered),
-    /// and so do the artwork viewer, the achievements list and an armed "Quit game".
-    pub fn leave_for_desktop(&mut self, st: &mut AppState, now: f64) {
-        if let Some(o) = &self.osk
-            && o.purpose == Purpose::ApiKey
-        {
-            st.welcome.key = o.text.trim().to_string();
-        }
-        self.osk_result(st, OskResult::Cancel, now);
-        self.disarm_hide();
-        self.close_menus(st);
-        self.viewer = None;
-        self.achievements = None;
-        self.history = None;
-        self.stop_armed = None;
-        st.switch_mode(Mode::Desktop);
     }
 
     fn menu_nav(&mut self, st: &mut AppState, nav: Nav, now: f64) {
@@ -930,9 +883,6 @@ impl ControllerUi {
                 let act = match act {
                     Some(Act::Setting(menu::Setting::Volume(_))) if nav == Nav::Left => {
                         Some(Act::Setting(menu::Setting::Volume(-1)))
-                    }
-                    Some(Act::Setting(menu::Setting::VideoVolume(_))) if nav == Nav::Left => {
-                        Some(Act::Setting(menu::Setting::VideoVolume(-1)))
                     }
                     Some(Act::ThemeOption(i, _)) if nav == Nav::Left => Some(Act::ThemeOption(i, -1)),
                     a => a,
@@ -1084,7 +1034,6 @@ impl ControllerUi {
             || st.welcome.open
             || self.viewer.is_some()
             || self.achievements.is_some()
-            || self.history.is_some()
             || !self.menus.is_empty()
             || self.overlay_shown()
             || switch_ask.is_some()
@@ -1129,7 +1078,6 @@ impl ControllerUi {
             }
         }
         animating |= self.draw_achievements(ui, st, &look, screen, dt);
-        animating |= self.draw_history(ui, st, &look, screen, dt);
         // An armed "Hide game" expires: clear its prompt then (and repaint at that moment).
         if let Some((_, t)) = self.hide_armed {
             let left = HIDE_CONFIRM_SECS - (now - t);
@@ -1167,7 +1115,6 @@ impl ControllerUi {
         if self.osk.is_none()
             && self.viewer.is_none()
             && self.achievements.is_none()
-            && self.history.is_none()
             && self.menus.is_empty()
             && self.sys.menus.is_empty()
         {
@@ -1192,10 +1139,7 @@ impl ControllerUi {
     /// Bring this frame's state up to date before input is handled: view options, the lists,
     /// the home page, the running game, the pointer.
     fn frame_start(&mut self, ui: &egui::Ui, st: &mut AppState, has_input: bool, now: f64) {
-        let (focused, events) = ui.input(|i| (i.viewport().focused.unwrap_or(true), !i.events.is_empty()));
-        self.note_hearing(focused, has_input || events, now);
         self.renderer.opts = self.view_opts(st);
-        self.renderer.opts.video_sound = self.video_sound(st, now);
         log::trace!("controller frame");
         if self.categories != st.config.controller.categories {
             self.categories.clone_from(&st.config.controller.categories);
@@ -1203,7 +1147,6 @@ impl ControllerUi {
         self.refresh_collections(&st.library);
         self.refresh_list(&st.library);
         self.home_sync(st, now);
-        self.settle_music_place(st, now);
         self.track_running(st, now);
         self.sys_tick(st, now);
         self.poll_music_folder(st);
@@ -1215,21 +1158,16 @@ impl ControllerUi {
         }
         self.follow_prompts(st);
         self.refresh_update(st, now);
-        self.refresh_saves(st);
     }
 
     /// The hints switched between the pad's buttons and the keys: the theme menu's line naming
-    /// them and the quick menu's F11 follow, so they never name the other one.
+    /// them follows, so it never names the other one.
     fn follow_prompts(&mut self, st: &AppState) {
         let prompts = st.prompts();
-        if !self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts) {
-            return;
-        }
-        if let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes) {
+        if self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts)
+            && let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes)
+        {
             m.subtitle = Some(Self::theme_menu_subtitle(st));
-        }
-        if self.menus.iter().any(|m| m.kind == MenuKind::Quick) {
-            self.refresh_quick(st);
         }
     }
 

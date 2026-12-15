@@ -328,6 +328,14 @@ pub(super) fn status_text(s: &SigninStatus, mine: &str, pal: &Pal) -> (String, e
     }
 }
 
+fn switch_row(ui: &mut Ui, title: &str, sub: &str, on: &mut bool, pal: &Pal) -> bool {
+    let mut changed = false;
+    row(ui, pal, title, &[(sub.to_string(), pal.dim)], |ui| {
+        changed = crate::ui::widgets::toggle_switch(ui, on, 20.0, pal.accent).changed();
+    });
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

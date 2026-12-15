@@ -34,7 +34,7 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut Desktop
         let cur = st.game_background();
         let mut set = None;
         egui::Grid::new("ls_your_choices").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
-            ui.label(gb::TITLE);
+            ui.label("Game background");
             egui::ComboBox::from_id_salt("ls_game_background")
                 .width(300.0)
                 .selected_text(gb::label(cur, &theme))

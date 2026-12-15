@@ -309,13 +309,12 @@ pub(crate) fn value_field(
 }
 
 /// Where the keys are kept (under the key fields in Settings), with a button when the desktop's
-/// keyring can't be used now (unlock it, or try it again), and the notice about keys the keyring
-/// didn't give back.
+/// keyring can't be used now (unlock it, or try it again).
 pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     use crate::secrets::Place;
     let (text, button) = st.keys_place_text();
     let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.dim)).wrap());
-    if let Some(Place::File(path) | Place::FileForNow { path, .. } | Place::OwnFile(path)) = &st.secrets.place {
+    if let Some(Place::File(path) | Place::FileForNow { path, .. }) = &st.secrets.place {
         r.on_hover_text(path.display().to_string());
     }
     if let Some(label) = button
@@ -326,47 +325,6 @@ pub(crate) fn keys_place(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     if st.keys_lost_text().is_some() && ui.small_button("Dismiss").clicked() {
         st.dismiss_lost_keys();
     }
-    keyring_missing(ui, st, pal);
-}
-
-/// The notice about keys the desktop's keyring didn't give back, with what the user can do. Once
-/// a frame: a page can show where the keys are kept more than once (Libraries, with Steam and
-/// RomM both open).
-fn keyring_missing(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
-    let Some(text) = st.keyring_missing_text() else { return };
-    if !first_this_frame(ui.ctx(), egui::Id::NULL.with("keyring_missing_notice")) {
-        return;
-    }
-    ui.add_space(4.0);
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, pal.danger))
-        .corner_radius(4)
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.text)).wrap());
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Try the keyring again").clicked() {
-                    st.use_keyring();
-                }
-                if ui.small_button("Keep keys in Lodestar's own file").clicked() {
-                    st.keep_keys_in_file();
-                }
-                if ui.small_button("Dismiss").clicked() {
-                    st.dismiss_keyring_missing();
-                }
-            });
-        });
-}
-
-/// True the first time it is asked for `id` in a frame.
-fn first_this_frame(ctx: &egui::Context, id: egui::Id) -> bool {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| {
-        let first = d.get_temp::<u64>(id) != Some(pass);
-        d.insert_temp(id, pass);
-        first
-    })
 }
 
 /// A collapsible section header: "<name>  ·  <status>".
@@ -452,19 +410,6 @@ pub(super) fn keyed_sources(ui: &mut Ui, st: &mut AppState, show: &mut bool, pal
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_keyring_notice_is_drawn_once_a_frame() {
-        let ctx = egui::Context::default();
-        let id = egui::Id::NULL.with("test");
-        let mut drawn = vec![];
-        for _ in 0..2 {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                drawn.push((first_this_frame(ui.ctx(), id), first_this_frame(ui.ctx(), id)));
-            });
-        }
-        assert_eq!(drawn, [(true, false), (true, false)]);
-    }
 
     #[test]
     fn reorder_and_switch_off() {

@@ -17,7 +17,6 @@ use egui::{Align, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder, pos2, v
 
 mod achievements;
 mod arrange;
-mod sessions;
 pub(crate) use achievements::show_all_id;
 pub(crate) use arrange::{Arrange, Layout, save_layout};
 use arrange::{HeroPic, HeroTitle};
@@ -230,7 +229,6 @@ impl DesktopUi {
                 }
                 let space = 18.0;
                 acts.extend(achievements::section(ui, &mut st.images, id, ach.as_ref(), &pal, &ach_look, space));
-                sessions::section(ui, id, sessions::shown(&st.config.desktop, &st.history, id), &pal, &ach_look, space);
             });
             self.actions.extend(acts);
         });
@@ -523,11 +521,9 @@ impl DesktopUi {
         let images = std::cell::RefCell::new(&mut st.images);
         let videos = &mut self.desc_videos;
         let ach_open = std::cell::RefCell::new(None);
-        let played = sessions::shown(&st.config.desktop, &st.history, g.id);
         let achievements = |ui: &mut Ui| {
             let mut images = images.borrow_mut();
             *ach_open.borrow_mut() = achievements::section(ui, &mut images, g.id, ach.as_ref(), &pal, &ach_look, 26.0);
-            sessions::section(ui, g.id, played, &pal, &ach_look, 26.0);
         };
         let rich_look = rich::Look {
             text_pt: d_pt,

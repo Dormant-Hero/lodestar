@@ -6,7 +6,7 @@
 use super::super::dialogs::{Buttons, footer, modal, title};
 use super::super::{Action, DesktopUi, Facet, LibSel, Pal, artwork};
 use super::nav::Entry;
-use super::{RowPick, row, section_games};
+use super::{row, section_games};
 use crate::app::AppState;
 use crate::library::UserCollection;
 use crate::library::user::{self, SmartRule};
@@ -393,7 +393,6 @@ impl DesktopUi {
         let (open, header) = self.section_resp(ui, "COLLECTIONS", "collections", n, pal);
         let mut acts: Vec<Action> = vec![];
         let can_smart = !self.current_rule(st).is_empty();
-        let saves = st.config.save_backups.enabled;
         self.header_menu(&header, "collections", |ui| {
             if ui.button("New collection…").clicked() {
                 acts.push(Action::NewCollection(vec![]));
@@ -472,14 +471,11 @@ impl DesktopUi {
                 }
                 ui.separator();
                 if count > 0
-                    && let Some(k) = super::games_menu_items(ui, count, saves)
+                    && ui.button(format!("Download artwork for {}…", super::super::games_word(count))).clicked()
                     && let Some(u) = st.library.user_collection(id)
                 {
                     let ids = section_games(st, |g| !g.hidden && u.contains(g));
-                    acts.push(match k {
-                        RowPick::Art => Action::BulkArt(artwork::BulkScope::Section(format!("“{}”", u.name), ids)),
-                        RowPick::Saves => Action::BackUpSaves(ids),
-                    });
+                    acts.push(Action::BulkArt(artwork::BulkScope::Section(format!("“{}”", u.name), ids)));
                 }
                 if ui.button("Delete collection").clicked() {
                     acts.push(Action::DeleteCollection(id));

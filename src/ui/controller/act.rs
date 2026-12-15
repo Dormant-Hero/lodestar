@@ -54,24 +54,6 @@ impl ControllerUi {
                 self.close_menus(st);
                 st.switch_mode(Mode::Desktop);
             }
-            Act::DownloadStoreClips => {
-                let n = st.download_store_clips_now();
-                st.notify(crate::video_app::store_clips_queued_text(n));
-                self.refresh_settings(st);
-            }
-            Act::AddVideosInDesktop(review) => {
-                use crate::app::DesktopOpen;
-                self.close_menus(st);
-                st.desktop_open = Some(if review { DesktopOpen::ReviewFoundVideos } else { DesktopOpen::AddVideos });
-                st.switch_mode(Mode::Desktop);
-            }
-            Act::AddMusicInDesktop => {
-                self.close_menus(st);
-                st.desktop_open = Some(crate::app::DesktopOpen::AddMusic);
-                st.switch_mode(Mode::Desktop);
-            }
-            Act::SongMenu(place, what) => self.open_song_menu(st, place, what, now),
-            Act::SetSong(place, song) => self.set_song(st, &place, song),
             Act::Rescan => {
                 st.rescan();
                 st.notify("Rescanning library…");
@@ -185,10 +167,6 @@ impl ControllerUi {
                 self.close_menus(st);
                 self.open_achievements(id);
             }
-            Act::PlayHistory(id) => {
-                self.close_menus(st);
-                self.history = Some(history::HistoryList::new(id));
-            }
             Act::ShowDetails(id) => self.show_details_of(st, id, now),
             Act::ToggleFavorite(id) => {
                 st.toggle_favorite(id);
@@ -301,12 +279,7 @@ impl ControllerUi {
                     Menu::new(MenuKind::Power, "Power", Self::power_items(st), now).with_subtitle("This computer"),
                 );
             }
-            Act::SettingsMenu => {
-                if st.config.save_backups.enabled {
-                    st.count_saves(); // "Backups use …" in General
-                }
-                self.open_settings(st, now)
-            }
+            Act::SettingsMenu => self.open_settings(st, now),
             Act::Setting(s) => self.apply_setting(st, s),
             Act::PowerAsk(p) => self.ask_power(st, p, now),
             Act::PowerDo(p) => {
@@ -337,12 +310,6 @@ impl ControllerUi {
                 st.notify("Copied. Paste it in a terminal.");
             }
             Act::Read => {}
-            Act::SaveBackupsMenu(id) => self.open_save_backups(st, id, now),
-            Act::BackUpSaves(id) => st.back_up_saves(&[id]),
-            Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
-            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
-            Act::BackUpAllSaves => st.back_up_all_saves(),
-            Act::BackUpCategorySaves => self.back_up_category_saves(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).
             Act::PickMenuCombo => self.open_combo_picker(st, now),
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,

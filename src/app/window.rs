@@ -112,17 +112,10 @@ impl App {
         st.igdb_backfill.enabled = !scripted;
         st.wiki_backfill.enabled = !scripted;
         st.title_backfill.enabled = !scripted;
-        st.clip_backfill.enabled = !scripted;
         st.force_windowed = opts.windowed;
         st.no_minimize = opts.no_minimize;
         st.no_launch = scripted;
         st.window_restorable = !is_wayland(|k| std::env::var_os(k));
-        st.screens = crate::screens_app::ScreensState::new(crate::launch::winhide_wayland::detect(), scripted);
-        if scripted {
-            crate::screens::kwin::set_off();
-        } else if st.screens.available {
-            crate::screens::kwin::clean_up_soon();
-        }
         let had_games = !games.is_empty();
         st.set_games(games);
         // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
@@ -194,14 +187,7 @@ impl App {
             }
             self.st.mode = m;
             let fs = m == Mode::Controller && self.st.wants_fullscreen();
-            ctx.send_viewport_cmd(if fs {
-                self.st.controller_fullscreen()
-            } else {
-                egui::ViewportCommand::Fullscreen(false)
-            });
-            // Checked again once the compositor has applied the change (a window that isn't
-            // fullscreen is moved then).
-            self.st.screens.place_after(std::time::Duration::from_millis(400));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fs));
             self.st.style_generation += 1;
         }
     }
@@ -286,25 +272,14 @@ impl App {
         let desktop_look = pad_connected && input::gate::desktop_look(&sit, self.desktop_pad_state(&sit));
         let since = if desktop_look { self.st.game_ended_at } else { None };
         self.st.background_look(sit.wants_background_look() || desktop_look, since);
-        // Sounds and music (when turned on): controller mode, Lodestar in front, no game. With
-        // another window in front the music waits, to come back from where it was.
-        use crate::media::audio::Presence;
-        let audio = if self.st.mode != Mode::Controller
-            || sit.game_up
-            || self.st.launcher.running().is_some()
-            || self.opts.screenshot.is_some()
-        {
-            Presence::Off
-        } else if sit.is_focused() && !sit.hidden {
-            Presence::Front
-        } else {
-            Presence::Away
-        };
-        // Add music's preview stops when desktop mode leaves the screen (controller mode, hidden).
-        if self.st.music_preview.is_some() && (self.st.mode != Mode::Desktop || sit.hidden) {
-            self.st.music_preview = None;
-        }
-        crate::media::audio::sync_app(&self.st, audio);
+        // Sounds and music (when turned on): controller mode, Lodestar in front, no game.
+        let audio_active = self.st.mode == Mode::Controller
+            && sit.is_focused()
+            && !sit.hidden
+            && !sit.game_up
+            && self.st.launcher.running().is_none()
+            && self.opts.screenshot.is_none();
+        crate::media::audio::sync_app(&self.st, audio_active);
         let pads = input::PadPass::of(self.st.input.drain());
         self.pad_pressed |= pads.pressed;
         if pads.guide && self.guide.press(Instant::now()) {
@@ -680,12 +655,10 @@ impl eframe::App for App {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.st.poll_background();
-        self.st.poll_screens(ctx, frame);
         self.st.poll_game_options(ctx);
         self.st.run_due_rescan();
-        self.st.run_due_history_reload();
         self.st.expire_toasts();
         self.st.poll_shell();
         crate::ui::theme_options::poll(&mut self.st);
@@ -715,7 +688,6 @@ impl eframe::App for App {
                 self.save_window_state();
             }
             self.st.on_closing();
-            self.st.screens_quit();
         }
     }
 
@@ -783,15 +755,9 @@ impl App {
             }
             Mode::Controller => self.controller.show(ui, &mut self.st, &navs),
         }
-        // After the UI, so the keys screenshot runs inject while it draws count too (nothing
-        // else reacts to F11).
-        if ctx.input_mut(input::take_mode_key) {
-            mode_key(&mut self.st, &mut self.controller, &ctx);
-        }
         // The dialog windows were drawn just now, with their up-to-date focus: a window that
         // lost the focus (to a game) narrows the gate at once, not a pass later.
         self.regate(&ctx);
-        crate::ui::screen_windows::show(&ctx, &mut self.st);
         self.draw_toasts(&ctx);
         self.handle_screenshot(&ctx);
     }
@@ -808,34 +774,6 @@ impl App {
         self.was_focused = sit.focused;
         self.st.input.set_gate(input::gate::gate(&sit));
         ctx.request_repaint();
-    }
-}
-
-/// F11 was pressed (`input::take_mode_key`): the other mode, the way the desktop's "Switch to
-/// controller mode" and the controller quick menu's "Switch to desktop mode" go. Keys reach
-/// only a focused Lodestar, so a game in front gets its own F11.
-///
-/// It waits while something must be answered first: "Close <game>?" / "Quit Lodestar?" (both
-/// modes show them) and the in-game menu or the menu button screens (also browsing from the
-/// in-game menu). Controller mode puts away what is open over the library
-/// (`ControllerUi::leave_for_desktop`). From desktop mode, Settings closes with its changes
-/// saved and other dialogs wait for desktop mode, as when the menu button switches; a text
-/// field that had the keyboard lets it go (F11 types nothing). The first start's welcome step
-/// comes along to the other mode.
-pub(super) fn mode_key(st: &mut AppState, controller: &mut ControllerUi, ctx: &egui::Context) {
-    if crate::ui::launching::prompt(st).is_some() || controller.overlay_open() {
-        return;
-    }
-    match st.mode {
-        Mode::Controller => controller.leave_for_desktop(st, ctx.input(|i| i.time)),
-        Mode::Desktop => {
-            ctx.memory_mut(|m| {
-                if let Some(f) = m.focused() {
-                    m.surrender_focus(f);
-                }
-            });
-            st.switch_mode(Mode::Controller);
-        }
     }
 }
 

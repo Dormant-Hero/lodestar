@@ -231,7 +231,6 @@ pub(crate) fn game_menu(
     ui.menu_button("Set completion status", |ui| completion_menu(ui, g, actions));
     score::score_row(ui, Some(g.edits.user_score), &[g.id], pal, actions);
     controller_submenu(ui, g, actions);
-    song_entry(ui, g, actions);
     if ui.button("Download metadata").clicked() {
         actions.push(Action::FetchMetadata(g.id));
     }
@@ -246,9 +245,6 @@ pub(crate) fn game_menu(
         actions.push(Action::BulkArt(artwork::BulkScope::Game(g.id)));
     }
     ui.separator();
-    if caps.is_some_and(|c| c.save_backups) && ui.button("Save backups…").clicked() {
-        actions.push(Action::SaveBackups(g.id));
-    }
     page_entries(ui, g, caps, actions);
     store_entries(ui, g, caps, actions);
     // Hand-added games, and games no longer in their library (missing_ui.rs).
@@ -295,7 +291,6 @@ pub(crate) fn more_menu(ui: &mut egui::Ui, g: &Game, caps: Option<&StoreCaps>, a
     not_a_game_entries(ui, g, actions);
     ui.menu_button("Set completion status", |ui| completion_menu(ui, g, actions));
     controller_submenu(ui, g, actions);
-    song_entry(ui, g, actions);
     ui.separator();
     if ui.button("Launch options…").clicked() {
         actions.push(Action::LaunchOptions(g.id));
@@ -462,13 +457,6 @@ pub(super) fn controller_submenu(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<
     if DEBUG_CONTROLLER_SUBMENU.load(std::sync::atomic::Ordering::Relaxed) {
         // Testing hook (`LODESTAR_DESKTOP_OPEN=menu-controller`): show the submenu open.
         keep_submenu_open(ui, &ctl.response);
-    }
-}
-
-/// Song…: the game's own song in controller mode (Add music).
-fn song_entry(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<Action>) {
-    if ui.button("Song…").on_hover_text("A song of its own, played on its page in controller mode").clicked() {
-        actions.push(Action::GameSong(g.id));
     }
 }
 

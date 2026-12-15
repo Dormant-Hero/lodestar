@@ -46,8 +46,6 @@ pub(crate) struct Dialogs {
     pub bulk: Option<super::artwork::BulkDlg>,
     /// "Add videos" (add_videos.rs).
     pub add_videos: Option<super::add_videos::AddVideosDlg>,
-    /// "Add music" (add_music.rs).
-    pub add_music: Option<super::add_music::AddMusicDlg>,
     pub addons: Option<super::addons::AddonsDlg>,
     /// A theme install / import still running after the Add-ons window closed (finishes in the
     /// background with a notice; reopening Add-ons picks it up again).
@@ -60,8 +58,6 @@ pub(crate) struct Dialogs {
     pub viewer: Option<super::viewer::ViewerDlg>,
     /// The theme creator (theme_creator.rs).
     pub creator: Option<super::theme_creator::CreatorDlg>,
-    /// A game's Save backups (saves_ui.rs).
-    pub saves: Option<super::saves_ui::SavesDlg>,
 }
 
 impl Dialogs {
@@ -83,13 +79,11 @@ impl Dialogs {
             || self.art.is_some()
             || self.bulk.is_some()
             || self.add_videos.is_some()
-            || self.add_music.is_some()
             || self.addons.is_some()
             || self.creator.is_some()
             || self.exclude_like.is_some()
             || self.bulk_opts.is_some()
             || self.viewer.is_some()
-            || self.saves.is_some()
     }
 }
 
@@ -459,7 +453,6 @@ impl DesktopUi {
         }
         self.cleanup_dialogs(ctx, st);
         self.missing_dialog(ctx, st);
-        self.saves_dialog(ctx, st);
         if let Some(id) = self.dlg.remove
             && !remove_dialog(ctx, st, id, &pal, &fam)
         {
@@ -510,11 +503,6 @@ impl DesktopUi {
             && let super::add_videos::Outcome::Keep = super::add_videos::add_videos_dialog(ctx, st, &mut d, &pal, &fam)
         {
             self.dlg.add_videos = Some(d);
-        }
-        if let Some(mut d) = self.dlg.add_music.take()
-            && let super::add_music::Outcome::Keep = super::add_music::add_music_dialog(ctx, st, &mut d, &pal, &fam)
-        {
-            self.dlg.add_music = Some(d);
         }
         if let Some(mut d) = self.dlg.addons.take() {
             use super::addons::AddonsOutcome;
@@ -931,8 +919,6 @@ fn game_options_section(ui: &mut Ui, st: &mut AppState, d: &mut LaunchDlg, pal: 
         global: Some(&defaults),
         report: &report,
         salt: "game",
-        screens: &st.screens.list,
-        screens_on: st.screens.available,
     };
     super::game_options_ui::options_editor(ui, &mut d.opts, &cx, pal);
 }

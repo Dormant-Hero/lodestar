@@ -1,0 +1,124 @@
+//! The check a font file from a theme's folder passes before egui gets it.
+//!
+//! egui opens a font on the UI thread the first time text uses it, and panics when it can't.
+//! So a theme's own file first goes through the same steps here, on the loader thread: it is
+//! opened as egui opens it, registered with egui alone and a line of text laid out in it, and
+//! every glyph is outlined. Fonts compiled into Lodestar or found on the system are trusted.
+
+use egui::epaint::text::{Fonts, TextOptions};
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::pen::{ControlBoundsPen, NullPen};
+use skrifa::outline::{DrawSettings, HintingInstance};
+use skrifa::raw::TableProvider;
+use skrifa::{GlyphId, MetadataProvider};
+use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+/// What the check saw in a font it let through.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Checked {
+    /// Glyphs of a line of text egui laid out in the font.
+    pub laid_out: usize,
+    /// Glyphs outlined: every glyph the font has.
+    pub glyphs: u32,
+    /// Glyphs whose outline can't be read or drawn. egui leaves those out of the text, as it
+    /// always has, so they don't refuse the font.
+    pub outline_errors: u32,
+}
+
+#[derive(Debug)]
+pub(super) enum Refused {
+    /// egui can't open it (the reader's reason).
+    Unreadable(String),
+    /// A glyph is this many times the size of its text: egui draws each glyph as a picture of
+    /// its full size.
+    TooBig(f32),
+    /// Checking it crashed.
+    Panicked,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refused::Unreadable(why) => write!(f, "it can't be opened ({why})"),
+            Refused::TooBig(n) => write!(f, "a glyph is {n:.0} times the size of its text"),
+            Refused::Panicked => f.write_str("reading it crashed"),
+        }
+    }
+}
+
+/// The size text is laid out and glyphs are hinted at.
+const SIZE: f32 = 16.0;
+
+/// The most times the size of its text a glyph may be, across or down. Real fonts stay well
+/// under it (wide Arabic ligatures reach about 12).
+const MAX_GLYPH_SIZE: f32 = 64.0;
+
+/// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
+/// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
+/// draws it.
+pub(super) fn font(data: &FontData) -> Result<Checked, Refused> {
+    let font = skrifa::FontRef::from_index(data.bytes(), data.index).map_err(|e| Refused::Unreadable(e.to_string()))?;
+    let (glyphs, outline_errors) = outline_every_glyph(&font)?;
+    let laid_out = lay_out_sample(data, &font);
+    Ok(Checked { laid_out, glyphs, outline_errors })
+}
+
+/// Run `check` on `data`; a panic inside it refuses the font instead of ending the thread.
+pub(super) fn guarded(
+    data: &FontData,
+    check: impl FnOnce(&FontData) -> Result<Checked, Refused>,
+) -> Result<Checked, Refused> {
+    catch_unwind(AssertUnwindSafe(|| check(data))).unwrap_or(Err(Refused::Panicked))
+}
+
+/// Register the font with egui as the only font and lay out a line of text in it: egui opens
+/// the face, builds its hinting and shaping data, shapes the line and draws each glyph of it.
+/// Returns how many glyphs the line has.
+fn lay_out_sample(data: &FontData, font: &skrifa::FontRef) -> usize {
+    const NAME: &str = "checked";
+    let mut defs = FontDefinitions::empty();
+    defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
+    defs.families.insert(FontFamily::Proportional, vec![NAME.into()]);
+    let mut fonts = Fonts::new(TextOptions::default(), defs);
+    let mapped = font.charmap().mappings().filter_map(|(c, _)| char::from_u32(c)).filter(|c| !c.is_control());
+    let sample: String = (' '..='~').chain(mapped.take(256)).collect();
+    let line = fonts.with_pixels_per_point(1.0).layout_no_wrap(sample, FontId::proportional(SIZE), Color32::WHITE);
+    line.rows.iter().map(|r| r.glyphs.len()).sum()
+}
+
+/// Outline every glyph once without hinting and once hinted as egui hints, and read its advance.
+/// Returns (glyphs outlined, glyphs that couldn't be).
+fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
+    let outlines = font.outline_glyphs();
+    let (size, location) = (Size::new(SIZE), LocationRef::default());
+    let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
+    let hinting = HintingInstance::new(&outlines, size, location, target).ok();
+    let metrics = font.glyph_metrics(size, location);
+    let (mut glyphs, mut errors) = (0, 0);
+    for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
+        let id = GlyphId::new(g.into());
+        std::hint::black_box(metrics.advance_width(id));
+        let mut bounds = ControlBoundsPen::default();
+        let drawn = outlines.get(id).is_some_and(|o| {
+            o.draw(DrawSettings::unhinted(size, location), &mut bounds).is_ok()
+                && hinting.as_ref().is_none_or(|h| o.draw(DrawSettings::hinted(h, false), &mut NullPen).is_ok())
+        });
+        if let Some(b) = bounds.bounding_box() {
+            let times = (b.x_max - b.x_min).max(b.y_max - b.y_min) / SIZE;
+            if times.is_nan() || times > MAX_GLYPH_SIZE {
+                return Err(Refused::TooBig(times));
+            }
+        }
+        glyphs += 1;
+        if !drawn {
+            errors += 1;
+        }
+    }
+    Ok((glyphs, errors))
+}
+
+#[cfg(test)]
+mod tests;

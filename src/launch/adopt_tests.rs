@@ -49,8 +49,6 @@ fn adoption_plan() {
     let (t11, t12, t13, t15, t99) = (tag(dead, 11), tag(live, 12), tag(dead, 13), tag(dead, 15), tag(dead, 99));
     fake::boot(&root, 1_700_000_000);
     fake::add(&root, P::new(live, 5, &["/usr/bin/lodestar", "--play", "12"]));
-    // Game 14 started from its desktop shortcut: that `--play` follows it through Steam.
-    fake::add(&root, P::new(FAKE + 3, 6, &["/opt/Lodestar.AppImage", "--play", "14"]));
     // Game 11, launched by a Lodestar that was closed: its launcher and the game.
     fake::add(&root, P::new(FAKE + 10, 300, &["/g/launcher"]).env(&[&t11]));
     fake::add(&root, P::new(FAKE + 11, 320, &["/g/game"]).env(&[&t11]).parent(FAKE + 10, FAKE + 10, FAKE + 10));
@@ -85,7 +83,6 @@ fn adoption_plan() {
     assert_eq!(a13.msg.known, [(FAKE + 21, 500)].into_iter().collect());
     assert_eq!((a13.msg.since, a13.msg.age), (500, Duration::from_secs(500)));
     assert_eq!(all[1].kind, ResolvedKind::SteamShortcut { appid: osrs_shortcut });
-    assert!(all[1].foreign && !a13.foreign, "the shortcut's `--play` follows game 14");
     let a11 = &all[2];
     assert_eq!((a11.kind, a11.msg.mode, a11.foreign), (ResolvedKind::Process, track::Mode::Session, false));
     assert_eq!(a11.msg.known, [(FAKE + 10, 300), (FAKE + 11, 320)].into_iter().collect());
@@ -96,62 +93,6 @@ fn adoption_plan() {
     let t11v = t11[track::TAG_VAR.len() + 1..].to_string();
     let rest = plan(&root, &games, |id, tag| id == 13 || tag == t11v);
     assert_eq!(rest.iter().map(|a| a.id).collect::<Vec<_>>(), vec![14, 12]);
-}
-
-/// Another Lodestar with another library (another `LODESTAR_HOME`, a portable copy, the Flatpak
-/// next to the AppImage, a `cargo test` run) launches its own game 31: not this library's game
-/// 31, which is never adopted for it. A launch from this library is, by today's tag and by the
-/// tag of a Lodestar from before the update (no library in it).
-#[test]
-fn only_this_librarys_launches_are_adopted() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("proc");
-    let games = vec![game(31, Source::Manual, "a", sh()), game(32, Source::Manual, "b", sh())];
-    let other = format!("{}={}-31-1700000000000000000-0123abcd", track::TAG_VAR, FAKE + 1);
-    fake::boot(&root, 1_700_000_000);
-    fake::add(&root, P::new(FAKE + 1, 5, &["/elsewhere/lodestar"]));
-    fake::add(&root, P::new(FAKE + 10, 300, &["/usr/bin/sleep", "1"]).env(&[&other]));
-    assert!(plan(&root, &games, |_, _| false).is_empty(), "another library's game isn't this one's");
-    let ours = format!("{}={}", track::TAG_VAR, track::new_tag(31));
-    let older = tag(FAKE + 2, 32);
-    fake::add(&root, P::new(FAKE + 11, 400, &["/g31/run"]).env(&[&ours]));
-    fake::add(&root, P::new(FAKE + 12, 500, &["/g32/run"]).env(&[&older]));
-    // By game: the plan's own order follows the tags, and today's tag starts with this test's
-    // real pid.
-    let mut all = plan(&root, &games, |_, _| false);
-    all.sort_by_key(|a| a.id);
-    assert_eq!(
-        all.iter().map(|a| (a.id, a.msg.tag.as_str())).collect::<Vec<_>>(),
-        [(31, &ours[track::TAG_VAR.len() + 1..]), (32, &older[track::TAG_VAR.len() + 1..])]
-    );
-    assert_eq!(all[0].msg.known, [(FAKE + 11, 400)].into_iter().collect(), "only this library's processes");
-}
-
-/// The controller's safety check: another library's live launch is a game that runs (its presses
-/// mustn't drive this Lodestar too), named as that library's, not as this library's game 31. A
-/// test run's stand-in game isn't one.
-#[test]
-fn another_librarys_game_keeps_the_controller_waiting_but_a_test_runs_doesnt() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("proc");
-    let games = vec![game(31, Source::Manual, "a", sh())];
-    fake::boot(&root, 1_700_000_000);
-    fake::add(&root, P::new(FAKE + 1, 5, &["/elsewhere/lodestar"]));
-    let test_run = format!("{}={}-31-1700000000000000000-test1f2e", track::TAG_VAR, FAKE + 1);
-    fake::add(&root, P::new(FAKE + 10, 300, &["/tmp/stand-in"]).env(&[&test_run]));
-    assert!(!others_seen_on(&root, &games), "a test run's stand-in");
-    let other = format!("{}={}-31-1700000000000000001-0123abcd", track::TAG_VAR, FAKE + 1);
-    fake::add(&root, P::new(FAKE + 11, 400, &["/elsewhere/game"]).env(&[&other]));
-    assert!(others_seen_on(&root, &games), "another library's game");
-    assert!(plan(&root, &games, |_, _| false).is_empty(), "and still never adopted");
-    let procs = track::read_procs_in(&root, true);
-    let found = track::find_running(&procs, &root, ME);
-    assert_eq!(
-        track::running_report(&found, &procs, &root, ME, &[], &games),
-        "Started elsewhere:\n  another library's game (started by another Lodestar that still runs), 1 process\n\
-         Controller: waits, this looks like a game: another library's game (started by another Lodestar that still \
-         runs)\n"
-    );
 }
 
 #[test]
@@ -250,10 +191,7 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     };
     let mine = add(&mut st, "Mine");
     let theirs = add(&mut st, "Theirs");
-    // Stopped in an earlier run: picked up again, it no longer counts as stopped.
-    st.launcher.stop_asked.insert(mine);
-    // Started half an hour ago, the PC asleep for 20 minutes of it: 10 minutes played.
-    st.launcher.adopt(&Adoption { wall_age: Duration::from_secs(1800), ..adoption(mine, 600, false) });
+    st.launcher.adopt(&adoption(mine, 600, false));
     st.launcher.adopt(&adoption(theirs, 600, true));
     // Only the one this Lodestar follows keeps the window from closing.
     assert_eq!(st.close_guard_game(), Some(mine));
@@ -262,13 +200,6 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     assert!((600..615).contains(&p(&st, mine)), "{}", p(&st, mine));
     assert_eq!(p(&st, theirs), 0, "the other Lodestar records that one");
     assert_eq!(st.library.get(mine).unwrap().playtime_secs, p(&st, mine));
-    // Its play history starts when the game did, not when this Lodestar picked it up.
-    let [s] = st.db.sessions().unwrap()[..] else { panic!("{:?}", st.db.sessions()) };
-    assert_eq!((s.game, s.secs, s.ended), (mine, p(&st, mine), crate::history::Ended::Closed));
-    let ago = now_unix() - s.started;
-    assert!((1800..1815).contains(&ago), "{ago}");
-    // The other Lodestar keeps its session: the history is read again to show it.
-    assert!(st.history_reload_at.is_some());
 }
 
 #[test]

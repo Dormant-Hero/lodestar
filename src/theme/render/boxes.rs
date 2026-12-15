@@ -413,10 +413,7 @@ impl Renderer {
         let Element::Image { common, path, .. } = el else {
             return None;
         };
-        if self.hides(common) {
-            return None;
-        }
-        let path = &*self.backdrop(f.theme, f.base.game, path, common.blur.get() > 0.0);
+        let path = &*self.backdrop(f.theme, f.base.game, path);
         let (first, rest) = path.split();
         let adjust = picture_adjust(common);
         let b = f.base;

@@ -137,9 +137,7 @@ pictures shown while it waits or starts, after it has played its times, or inste
 
 - `"video:videos/intro.mp4"` plays a file of the theme's folder.
 - `"video:{art.video}"` plays the game's own clip or trailer, which players add in Lodestar (Edit Game
-  Details → Media → Video, or menu → Add videos…), or a short clip from its Steam store page when the
-  player turned on store clips (Settings → Metadata; their own video always comes first). A game
-  without one shows the pictures after it, so
+  Details → Media → Video, or menu → Add videos…). A game without one shows the pictures after it, so
   `path = ["video:{art.video}", "{art.hero}", "{art.cover}"]` looks as before for every game without a
   video. It plays for the selected game only: in a list's item pictures it never starts one per tile.
 - Other values are filled in too, but then still name a file of the theme's folder:
@@ -181,14 +179,8 @@ Game background: the theme's choice, the game's video when it has one, the backg
 and for one game (Edit Game Details → Media → Video: follow that choice, this game's video, or pictures only).
 "Pictures only" also keeps a game's video out of a picture that names `video:{art.video}` itself. A picture
 can list more entries after `{game.backdrop}`; they are tried after it. A picture with a video in it plays it
-with the `video_delay`, `video_fade` and `video_plays` above. A video is never blurred, so a blurred picture
-(`blur` above 0) shows the game's background as pictures only, whatever the player picks. While the game's own
-video shows (after its wait, until it has played its times), blurred pictures naming `{game.backdrop}` fade
-out, so the blurred still doesn't sit under the moving picture; they fade back when it stops or another game is
-selected. A theme's own video (the same file for every game, also standing in for a game without one) leaves
-them. Players can also
-hide every blurred picture (controller Settings → Visuals → Blurred backgrounds), so a theme should still look
-right without them.
+with the `video_delay`, `video_fade` and `video_plays` above, but a video is never blurred, so a blurred
+background is best left as pictures.
 
 ### Showing things only sometimes
 

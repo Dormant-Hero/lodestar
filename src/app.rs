@@ -30,12 +30,10 @@ mod window;
 pub use window::App;
 pub(crate) use window::is_wayland;
 #[cfg(test)]
-use window::{desktop_key_frames, desktop_pad_log, focus_left_for_game, just_ended, mode_key, toast_width};
+use window::{desktop_key_frames, desktop_pad_log, focus_left_for_game, just_ended, toast_width};
 
 /// See `AppState::rescan_at`.
 const STEAM_FOLLOWUP_RESCAN: Duration = Duration::from_secs(20);
-/// See `AppState::history_reload_at`: time for the other Lodestar to write the session.
-const HISTORY_RELOAD_AFTER_FOREIGN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -84,9 +82,6 @@ pub struct ScanSummary {
     pub total: usize,
     pub added: usize,
     pub per_source: Vec<(Source, usize, Option<String>)>,
-    /// Libraries whose games another library listed as well, and those libraries
-    /// (`SourceReport::elsewhere`: Lutris's Steam games are Steam's).
-    pub elsewhere: Vec<(Source, Vec<Source>)>,
     /// Parts of libraries that failed while the rest scanned (Epic's own launcher).
     pub part_errors: Vec<crate::scan::PartError>,
     pub elapsed: Duration,
@@ -106,7 +101,6 @@ enum BgMsg {
     /// timeout) are still running. The UI reloads so new games show without waiting for them.
     ScanPartial {
         per_source: Vec<(Source, usize, Option<String>)>,
-        elsewhere: Vec<(Source, Vec<Source>)>,
         part_errors: Vec<crate::scan::PartError>,
         total: usize,
         elapsed: Duration,
@@ -133,17 +127,6 @@ pub struct LaunchOptions {
     pub no_minimize: bool,
     /// `--tray`: start hidden in the system tray.
     pub in_tray: bool,
-}
-
-/// A screen controller mode asks desktop mode to open (`AppState::desktop_open`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DesktopOpen {
-    /// Add videos.
-    AddVideos,
-    /// Add videos, with ES-DE's videos already listed.
-    ReviewFoundVideos,
-    /// Add music.
-    AddMusic,
 }
 
 pub struct AppState {
@@ -176,8 +159,6 @@ pub struct AppState {
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
     /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
     pub title_backfill: crate::metadata::backfill::Backfill<()>,
-    /// Steam games asked for their store clip (store clips on, video_app.rs).
-    pub clip_backfill: crate::metadata::backfill::Backfill<()>,
     /// Rich descriptions asked for this session and arrived (`AppState::rich_description`).
     pub rich: crate::metadata::RichDescriptions,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
@@ -231,14 +212,6 @@ pub struct AppState {
     failed_launches: std::collections::HashSet<GameId>,
     /// Games running an action that isn't Play (no playtime for those sessions).
     non_play_sessions: std::collections::HashSet<GameId>,
-    /// When each game started this session (unix seconds): its launch, or the moment it was
-    /// seen running when that came later (a Steam update first). For its play history.
-    session_starts: std::collections::HashMap<GameId, i64>,
-    /// Every play session kept (`history.rs`), read with the library.
-    pub history: crate::history::History,
-    /// When to read the play history again: a game another Lodestar followed (a desktop
-    /// shortcut's `--play`) ended, and that one keeps its session.
-    pub(crate) history_reload_at: Option<Instant>,
     /// Background work of Edit Game Details (install size …), see edit_app.rs.
     pub(crate) edit_bg: crate::edit_app::EditBg,
     /// External add-ons in `<data_dir>/addons` (addons/mod.rs). `refresh_addons()` re-reads them.
@@ -246,20 +219,6 @@ pub struct AppState {
     /// "<A> is running. Close it and start <B>?" waiting for an answer: (running, new). The UIs
     /// show it as a dialog and answer with `confirm_switch()` / `cancel_switch()` (launch/switch.rs).
     pub switch_prompt: Option<(GameId, GameId)>,
-    /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
-    pub desktop_open: Option<DesktopOpen>,
-    /// The songs added in Add music (Lodestar's own music folder).
-    pub own_music: crate::media::music::OwnMusic,
-    /// The song Add music is playing, numbered (`media::audio::Wanted::preview`).
-    pub music_preview: Option<(u64, PathBuf)>,
-    /// Songs being copied into the music folder (`add_songs`), and what the last batch did.
-    pub(crate) music_copy: Option<crossbeam_channel::Receiver<crate::media::music::Added>>,
-    /// Songs chosen while a batch was being copied: copied next.
-    pub(crate) music_queue: Vec<PathBuf>,
-    pub music_note: Option<String>,
-    /// Where controller mode is, for the songs chosen per place (set by the controller once
-    /// the player stays a moment).
-    pub music_place: crate::media::music::Place,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -273,10 +232,6 @@ pub struct AppState {
     pub excl: crate::exclude_app::ExclState,
     /// The system tray, hiding the window, later starts of the GUI (tray_app.rs).
     pub(crate) shell: crate::tray_app::ShellState,
-    /// The connected screens and placing windows on them (screens_app.rs).
-    pub screens: crate::screens_app::ScreensState,
-    /// Save backups (saves_app.rs).
-    pub saves: crate::saves_app::SavesState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -319,7 +274,6 @@ impl AppState {
         };
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
-        let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
         let mut st = AppState {
             addons,
@@ -346,8 +300,6 @@ impl AppState {
                 "Wikipedia",
             ),
             title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
-            clip_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::CLIP_BACKFILL_KV, "Store clips")
-                .for_every_game(),
             rich: Default::default(),
             lookups: Default::default(),
             import_state: Default::default(),
@@ -379,25 +331,13 @@ impl AppState {
             rescan_at: None,
             failed_launches: Default::default(),
             non_play_sessions: Default::default(),
-            session_starts: Default::default(),
-            history: Default::default(),
-            history_reload_at: None,
             edit_bg: Default::default(),
             steam_names: Default::default(),
             switch_prompt: None,
-            desktop_open: None,
-            own_music,
-            music_preview: None,
-            music_copy: None,
-            music_queue: Vec::new(),
-            music_note: None,
-            music_place: Default::default(),
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
             shell: Default::default(),
-            screens: Default::default(),
-            saves: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -512,24 +452,16 @@ impl AppState {
         let mut plan = crate::launch::LaunchPlan::for_game(&game, act, &self.config.scripts, play);
         // Cloud games opening in a browser tab / an app or browser already open: not followed.
         let cloud_note = if play { crate::cloud::launch_note(&game, act, &mut plan) } else { None };
-        let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
-                // The game's screen and the covers while playing: Play only, not a game's
-                // other actions (a settings tool, a mod manager).
-                if play {
-                    self.screens_game_launched(id, picks_screen);
-                }
                 if !play {
                     self.non_play_sessions.insert(id);
-                    self.session_starts.remove(&id);
                     self.launch_undo.remove(&id);
                     self.notify(format!("Starting {what}"));
                     return;
                 }
                 self.non_play_sessions.remove(&id);
                 let now = now_unix();
-                self.session_starts.insert(id, now);
                 match self.db.record_launch(id, now) {
                     Ok(prev) => {
                         self.launch_undo.insert(id, (prev, game.last_played));
@@ -697,7 +629,6 @@ impl AppState {
                     let (report, stats) = scan_into_library(&mut db, &scan_ctx, |report| {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
-                            elsewhere: elsewhere(report),
                             part_errors: report.part_errors.clone(),
                             total: report.total(),
                             elapsed: report.elapsed,
@@ -718,27 +649,6 @@ impl AppState {
                 ctx.request_repaint();
             })
             .ok();
-    }
-
-    /// A play session of `id` ended after `secs` of play: keep it in the play history. Steam
-    /// games started through the Steam client too (Steam counts their playtime, Lodestar keeps
-    /// when they were played). `launched`: when this run started it (`session_starts`).
-    fn record_session(&mut self, id: GameId, secs: u64, launched: Option<i64>) {
-        let started = self
-            .launcher
-            .adopted_start(id)
-            .map(|s| s.unix)
-            .or(launched)
-            .unwrap_or_else(|| now_unix() - secs.min(i64::MAX as u64) as i64);
-        let ended =
-            if self.launcher.stop_asked(id) { crate::history::Ended::Stopped } else { crate::history::Ended::Closed };
-        let s = crate::history::Session { game: id, started, secs, ended };
-        match self.db.add_session(&s) {
-            Ok(true) => self.history.push(s),
-            // Another Lodestar kept this play already: show its session.
-            Ok(false) => self.history_reload_at = Some(Instant::now()),
-            Err(e) => log::warn!("keeping the play session of game {id}: {e:#}"),
-        }
     }
 
     pub(crate) fn reload_library(&mut self) {
@@ -778,8 +688,6 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
-        self.store_clips_switched();
-        self.queue_store_clips();
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
@@ -1035,7 +943,6 @@ impl AppState {
         self.sync_achievement_counts();
         self.poll_art();
         self.poll_videos();
-        self.poll_music();
         self.poll_addgame();
         self.poll_store();
         self.poll_romm();
@@ -1043,14 +950,13 @@ impl AppState {
         self.poll_steam_names();
         self.poll_updates();
         self.poll_secrets();
-        self.poll_saves();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
-                BgMsg::ScanPartial { per_source, elsewhere, part_errors, total, elapsed } => {
+                BgMsg::ScanPartial { per_source, part_errors, total, elapsed } => {
                     self.reload_library();
                     self.scan.addons_pending = true;
-                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, elsewhere, part_errors, elapsed });
+                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
                 }
                 BgMsg::AddonAction(done) => self.addon_action_done(done),
                 BgMsg::ScanFailed(e) => {
@@ -1128,7 +1034,6 @@ impl AppState {
             total: report.total(),
             added,
             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
-            elsewhere: elsewhere(report),
             part_errors: report.part_errors.clone(),
             elapsed: report.elapsed,
         };
@@ -1154,8 +1059,6 @@ impl AppState {
             let rescanned = |s: Source| summary.per_source.iter().any(|r| r.0 == s);
             let kept: Vec<_> = old.part_errors.iter().filter(|e| !rescanned(e.part.source())).cloned().collect();
             summary.part_errors.extend(kept);
-            let kept: Vec<_> = old.elsewhere.iter().filter(|e| !rescanned(e.0)).cloned().collect();
-            summary.elsewhere.extend(kept);
             summary.total = total;
             summary.per_source = rows;
             summary.elapsed = old.elapsed;
@@ -1180,9 +1083,6 @@ impl AppState {
 
     fn game_started(&mut self, id: GameId) {
         log::info!("game {id} started");
-        if let Some(at) = self.session_starts.get_mut(&id) {
-            *at = now_unix();
-        }
         if self.config.minimize_on_launch && !self.no_minimize && self.window_restorable && self.mode == Mode::Desktop {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             self.minimized_for_game = true;
@@ -1217,14 +1117,6 @@ impl AppState {
         {
             self.library.update(id, |g| g.playtime_secs += secs);
         }
-        let started = self.session_starts.remove(&id);
-        if play && !foreign && !failed && secs > 0 {
-            self.record_session(id, secs, started);
-        }
-        if foreign {
-            self.history_reload_at = Some(Instant::now() + HISTORY_RELOAD_AFTER_FOREIGN);
-            self.ctx.request_repaint_after(HISTORY_RELOAD_AFTER_FOREIGN);
-        }
         // Hidden to the tray meanwhile: it stays there.
         if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -1247,9 +1139,6 @@ impl AppState {
             self.rescan();
             self.rescan_at = Some(Instant::now() + STEAM_FOLLOWUP_RESCAN);
             self.ctx.request_repaint_after(STEAM_FOLLOWUP_RESCAN);
-        }
-        if !failed {
-            self.saves_after_play(id);
         }
     }
 
@@ -1283,10 +1172,6 @@ impl AppState {
                     self.rich_answered(r.id, r.rich.as_deref());
                     continue;
                 }
-                Some(crate::metadata::OnlySource::StoreClip) => {
-                    self.store_clip_arrived(r.id, r.art.video);
-                    continue;
-                }
                 Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {
@@ -1297,21 +1182,6 @@ impl AppState {
             {
                 self.library.update(r.id, |old| *old = g);
             }
-        }
-    }
-
-    /// Read the play history again once `history_reload_at` is due.
-    pub(crate) fn run_due_history_reload(&mut self) {
-        let Some(at) = self.history_reload_at else { return };
-        let now = Instant::now();
-        if now < at {
-            self.ctx.request_repaint_after(at - now);
-            return;
-        }
-        self.history_reload_at = None;
-        match self.db.sessions() {
-            Ok(all) => self.history.replace(all),
-            Err(e) => log::warn!("reading the play history: {e:#}"),
         }
     }
 
@@ -1364,9 +1234,6 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
-        // A clip that arrived after store clips were switched off goes now.
-        self.store_clips_switched();
-        self.queue_store_clips();
     }
 
     /// IGDB was set up (or its credentials changed) after games were looked up: give every game
@@ -1446,11 +1313,6 @@ impl AppState {
 
 mod probe;
 
-/// [`ScanSummary::elsewhere`] of a scan.
-fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {
-    report.per_source.iter().filter(|(_, r)| !r.elsewhere.is_empty()).map(|(s, r)| (*s, r.elsewhere.clone())).collect()
-}
-
 /// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
 /// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
 /// to its timeout) must not hold back the built-in libraries' games, which are in the library
@@ -1501,15 +1363,6 @@ pub(crate) fn scan_into_library(
     for (src, n) in &stats.held {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
             r.found += n;
-        }
-    }
-    // So are the rows of entries left alone while the library whose game they are failed to scan
-    // (Lutris's copy of a Steam game): they show as their own library's games meanwhile.
-    for (src, id) in &report.left_alone {
-        if db.has_game(*src, id)
-            && let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src)
-        {
-            r.found += 1;
         }
     }
     if addons_on {

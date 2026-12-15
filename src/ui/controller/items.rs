@@ -19,13 +19,7 @@ impl ControllerUi {
         v.push(Item::action("Library", Act::LibraryMenu));
         v.push(Self::update_item(st));
         v.push(Item::action("Settings", Act::SettingsMenu));
-        // While the hints show the keyboard's keys, the row names its key too (with the pad's
-        // buttons it doesn't: one device at a time).
-        v.push(if st.prompts().style.is_keyboard() {
-            Item::value("Switch to desktop mode", crate::input::MODE_KEY.name(), Act::SwitchDesktop)
-        } else {
-            Item::action("Switch to desktop mode", Act::SwitchDesktop)
-        });
+        v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         if !super::power::menu_items(&c.power, super::power::has_tool).is_empty() {
             v.push(Item::action("Power", Act::PowerMenu));
         }
@@ -47,19 +41,6 @@ impl ControllerUi {
         }
         if self.sorts_a_list() {
             v.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));
-        }
-        // Once songs are added (or one is chosen): the song of the category the player is in.
-        if let Some((key, name)) = self.song_category(st) {
-            let place = crate::config::SongFor::Category(key);
-            let song = st.config.controller.place_songs.get(&place).map(str::to_string);
-            if song.is_some() || !st.own_music.songs.is_empty() {
-                v.push(Item::value(format!("Song for {name}"), song.unwrap_or_default(), Act::SongMenu(place, name)));
-            }
-        }
-        if st.config.save_backups.enabled
-            && let Some((name, _)) = self.saves_category(st)
-        {
-            v.push(Item::value("Back up saves", name, Act::BackUpCategorySaves));
         }
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
@@ -194,11 +175,6 @@ impl ControllerUi {
         if let Some(count) = crate::ui::achievements::menu_value(st, id) {
             items.push(Item::value("Achievements", count, Act::Achievements(id)));
         }
-        // Only for games played since play history began.
-        let sessions = st.history.of_game(id).len();
-        if sessions > 0 {
-            items.push(Item::value("Play history", sessions.to_string(), Act::PlayHistory(id)));
-        }
         items.push(Item::action(
             if g.favorite { "Remove from favourites" } else { "Add to favourites" },
             Act::ToggleFavorite(id),
@@ -209,23 +185,11 @@ impl ControllerUi {
             Act::CompletionMenu(id),
         ));
         items.push(Item::value("Controller support", controller_short(g.controller()), Act::ControllerMenu(id)));
-        // Once songs are added (or one is chosen): the game's own song, on its page.
-        let place = crate::config::SongFor::Game(crate::media::music::game_key(g));
-        let song = st.config.controller.place_songs.get(&place).map(str::to_string);
-        if song.is_some() || !st.own_music.songs.is_empty() {
-            let what = g.display_name().to_string();
-            items.push(Item::value("Song", song.unwrap_or_default(), Act::SongMenu(place, what)));
-        }
         let lo = match &g.launch_override {
             Some(o) if !o.is_empty() => "Custom",
             _ => "",
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
-        // Only once save backups are switched on (Settings), and for games whose saves can be
-        // found (not emulated, streamed or cloud games yet).
-        if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
-            items.push(Item::value("Save backups", super::saves::menu_value(st, g), Act::SaveBackupsMenu(id)));
-        }
         if self.sorts_a_list() {
             items.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));
         }

@@ -33,7 +33,6 @@ mod tests;
 mod gamescope;
 
 mod display;
-pub(crate) use display::{SysScreen, connected_screens, edid_id_matches, edid_identifier};
 
 mod runners;
 
@@ -113,7 +112,7 @@ impl ProbeRoots {
     }
 
     /// `$XDG_CONFIG_HOME`, else `~/.config`.
-    pub(crate) fn config_home(&self) -> PathBuf {
+    fn config_home(&self) -> PathBuf {
         self.var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| self.home.join(".config"))
     }
 

@@ -963,86 +963,18 @@ pub struct Found {
 pub enum FoundKind {
     /// Processes whose environment carries `TAG_VAR=<tag>` of a launch by another Lodestar run.
     /// `foreign`: that Lodestar still runs (another window, a `--play` shortcut) and follows them.
-    /// `ours`: launched from this library ([`Tag::is_this_library`]). Else `id` is a game of
-    /// another library: never adopted, only counted as a game that runs ([`other_game`]).
-    Tagged { id: GameId, tag: String, foreign: bool, ours: bool },
+    Tagged { id: GameId, tag: String, foreign: bool },
     /// Steam's reaper for this AppId.
     Steam { appid: u32 },
 }
 
-/// A launch tag, as [`new_tag`] makes it: `<lodestar pid>-<game id>-<nanos>-<library>`.
-/// Lodestar 0.18.15 and older made it without `-<library>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tag<'a> {
-    /// The Lodestar process that launched the game.
-    pub lodestar: i32,
-    /// The game's id in that Lodestar's library.
-    pub id: GameId,
-    /// [`library_id`] of that Lodestar; None: a tag of an older Lodestar.
-    pub library: Option<&'a str>,
-}
-
-impl Tag<'_> {
-    /// Launched from this Lodestar's library, so `id` means the same game here. A tag without a
-    /// library counts: only an older Lodestar makes those (a game it launched before an update
-    /// is still picked up after it).
-    pub fn is_this_library(&self) -> bool {
-        self.library.is_none_or(|l| l == library_id())
-    }
-
-    /// Made by a test run's stand-in game, not by a real Lodestar: a real library is 8 hex
-    /// digits ([`library_id_of`]), the test binary's isn't ([`library_id`]).
-    pub fn is_test_run(&self) -> bool {
-        self.library.is_some_and(|l| !(l.len() == 8 && l.bytes().all(|b| b.is_ascii_hexdigit())))
-    }
-}
-
-/// The tag every process of a launch of game `id` by this Lodestar carries (`TAG_VAR`).
-/// The library is part of it: another Lodestar with another library (another `LODESTAR_HOME`, a
-/// portable copy, the Flatpak next to the AppImage, a test run) has games under the same ids.
-pub fn new_tag(id: GameId) -> String {
-    format!("{}-{id}-{}-{}", std::process::id(), super::spawn::now_unix_nanos(), library_id())
-}
-
-/// A launch tag, new or old ([`Tag`]); None: not one.
-pub fn parse_tag(tag: &str) -> Option<Tag<'_>> {
-    let mut it = tag.splitn(4, '-');
-    let lodestar = it.next()?.parse().ok()?;
+/// A launch tag `<lodestar pid>-<game id>-<nanos>` → (lodestar pid, game id).
+pub fn parse_tag(tag: &str) -> Option<(i32, GameId)> {
+    let mut it = tag.splitn(3, '-');
+    let pid = it.next()?.parse().ok()?;
     let id = it.next()?.parse().ok()?;
     it.next()?.parse::<u128>().ok()?;
-    let library = match it.next() {
-        None => None,
-        Some(l) if !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric()) => Some(l),
-        Some(_) => return None,
-    };
-    Some(Tag { lodestar, id, library })
-}
-
-/// A launch tag of this library ([`Tag::is_this_library`]); None for anything else.
-pub fn parse_own_tag(tag: &str) -> Option<Tag<'_>> {
-    parse_tag(tag).filter(Tag::is_this_library)
-}
-
-/// This Lodestar's library in launch tags: a short hash of its data folder (resolved, so a
-/// symlinked folder is the same library). The test binary has one of its own that no real
-/// library has (no hex digits only): its stand-in games are never taken for a real Lodestar's,
-/// whatever home the tests run with.
-pub fn library_id() -> &'static str {
-    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| {
-        if cfg!(test) {
-            format!("test{:x}", std::process::id())
-        } else {
-            library_id_of(&crate::config::Paths::detect().data_dir)
-        }
-    })
-}
-
-/// [`library_id`] of the data folder `data_dir`: 8 hex digits (FNV-1a, stable across runs).
-fn library_id_of(data_dir: &Path) -> String {
-    let dir = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-    let h = crate::db::fnv1a(dir.as_os_str().as_encoded_bytes());
-    format!("{:08x}", (h ^ (h >> 32)) as u32)
+    Some((pid, id))
 }
 
 /// The AppId of Steam's reaper command line (`… SteamLaunch AppId=<id> -- …`, as
@@ -1089,20 +1021,8 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
         || p.cmdline.as_ref().and_then(|c| c.first()).is_some_and(|a| named(Path::new(a)))
 }
 
-/// A live Lodestar runs `--play <id>` (a desktop shortcut): it follows game `id` and keeps its
-/// session. `procs` must come with command lines.
-pub fn played_by_shortcut(procs: &[ProcInfo], proc_root: &Path, id: GameId) -> bool {
-    let id = id.to_string();
-    procs.iter().any(|p| {
-        p.cmdline.as_ref().is_some_and(|c| c.windows(2).any(|w| w[0] == "--play" && w[1] == id))
-            && is_lodestar(procs, proc_root, p.pid)
-    })
-}
-
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
 /// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
-/// Launches from another library are marked (`ours: false`: its game ids aren't this one's), and
-/// test runs' stand-in games ([`Tag::is_test_run`]) are left out.
 /// Tags of `me` are skipped (this run follows its own launches, or already saw them end), and so
 /// is Steam's game wrapper when it runs `me` ([`parent_pids`]).
 /// Reads each process' environment once (a few ms for a desktop's few hundred processes).
@@ -1119,7 +1039,7 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
-            && parse_tag(&tag).is_some_and(|t| t.lodestar != me && (t.is_this_library() || !t.is_test_run()))
+            && parse_tag(&tag).is_some_and(|(lpid, _)| lpid != me)
         {
             tagged.entry(tag).or_default().push((p.pid, p.start));
         }
@@ -1131,19 +1051,17 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
     };
     let mut out: Vec<Found> = steam.into_iter().map(|(appid, v)| found(FoundKind::Steam { appid }, v)).collect();
     for (tag, v) in tagged {
-        let Some(t) = parse_tag(&tag) else { continue };
-        let (id, ours) = (t.id, t.is_this_library());
-        let foreign = is_lodestar(procs, proc_root, t.lodestar);
-        out.push(found(FoundKind::Tagged { id, tag, foreign, ours }, v));
+        let Some((lpid, id)) = parse_tag(&tag) else { continue };
+        let foreign = is_lodestar(procs, proc_root, lpid);
+        out.push(found(FoundKind::Tagged { id, tag, foreign }, v));
     }
     out
 }
 
 /// Something that looks like a game runs that Lodestar may not follow (the background
 /// controller's and desktop mode's safety check, input/gate.rs), and what: a Steam reaper (any
-/// AppId, in the library or not), a launch tagged by another Lodestar run, also one from another
-/// library (`found`, from [`find_running`], without the Steam client one started:
-/// [`without_steam`]), a Windows program
+/// AppId, in the library or not), a launch tagged by another Lodestar run (`found`, from
+/// [`find_running`], without the Steam client one started: [`without_steam`]), a Windows program
 /// (Wine / Proton: argv[0] ends in `.exe`), a known emulator, a game-streaming / cloud-gaming
 /// app, or a program running from one of `game_dirs` (installed games' folders). Not Steam's game
 /// wrapper when it runs Lodestar itself ([`parent_pids`]). Errs on the side of "a game runs": then
@@ -1179,8 +1097,6 @@ pub fn other_game(
 pub enum OtherGame {
     /// A launch by another Lodestar run; `foreign`: that Lodestar still runs.
     Launch { id: GameId, foreign: bool },
-    /// A launch by a Lodestar with another library (its game ids aren't this library's).
-    OtherLibrary { foreign: bool },
     /// Steam's reaper: a game runs in Steam.
     Steam { appid: u32 },
     /// A program that looks like a game.
@@ -1195,8 +1111,7 @@ fn launcher(foreign: bool) -> &'static str {
 impl OtherGame {
     fn of(f: &Found) -> OtherGame {
         match f.what {
-            FoundKind::Tagged { id, foreign, ours: true, .. } => OtherGame::Launch { id, foreign },
-            FoundKind::Tagged { foreign, ours: false, .. } => OtherGame::OtherLibrary { foreign },
+            FoundKind::Tagged { id, foreign, .. } => OtherGame::Launch { id, foreign },
             FoundKind::Steam { appid } => OtherGame::Steam { appid },
         }
     }
@@ -1204,9 +1119,7 @@ impl OtherGame {
     /// In plain words, with the names of `games` (the library; empty: ids only).
     pub fn describe(&self, games: &[crate::model::Game]) -> String {
         match self {
-            OtherGame::Launch { foreign, .. } | OtherGame::OtherLibrary { foreign } => {
-                format!("{} (started by {})", self.name(games), launcher(*foreign))
-            }
+            OtherGame::Launch { foreign, .. } => format!("{} (started by {})", self.name(games), launcher(*foreign)),
             OtherGame::Steam { .. } => format!("{} (running in Steam)", self.name(games)),
             OtherGame::Process { pid, program } => format!("process {pid} {program}"),
         }
@@ -1219,15 +1132,13 @@ impl OtherGame {
             OtherGame::Steam { appid } => {
                 (games.iter().find(|g| g.steam_appid() == Some(*appid)), format!("AppID {appid}"))
             }
-            OtherGame::OtherLibrary { .. } => (None, "another library's game".into()),
             OtherGame::Process { program, .. } => (None, program.clone()),
         };
         game.map_or(or, |g| g.display_name().to_string())
     }
 }
 
-/// `--running`'s report on what runs, in plain words: the launches of other Lodestar runs (another
-/// library's marked as such) and the
+/// `--running`'s report on what runs, in plain words: the launches of other Lodestar runs and the
 /// games running in Steam (a Steam an earlier launch opened is listed as no game), then whether
 /// something that looks like a game keeps the controller waiting (`other_game`).
 pub fn running_report(
@@ -1578,7 +1489,7 @@ mod tests {
         let f = Found { what: FoundKind::Steam { appid: 7 }, procs: vec![], since: 0 };
         assert_eq!(other_game(&[f], &procs, &r, me, &[]), Some(OtherGame::Steam { appid: 7 }));
         let tagged = |foreign| Found {
-            what: FoundKind::Tagged { id: 3, tag: "x".into(), foreign, ours: true },
+            what: FoundKind::Tagged { id: 3, tag: "x".into(), foreign },
             procs: vec![(FAKE + 77, 1)],
             since: 1,
         };
@@ -1590,15 +1501,6 @@ mod tests {
         assert_eq!(launch.describe(&[]), "game 3 (started by an earlier Lodestar)");
         let foreign = other_game(&[tagged(true)], &procs, &r, me, &[]).unwrap();
         assert_eq!(foreign.describe(&[]), "game 3 (started by another Lodestar that still runs)");
-        // Another library's launch counts too, but its game 3 isn't this library's.
-        let mut elsewhere = tagged(true);
-        elsewhere.what = FoundKind::Tagged { id: 3, tag: "x".into(), foreign: true, ours: false };
-        let elsewhere = other_game(&[elsewhere], &procs, &r, me, &[]).unwrap();
-        assert_eq!(elsewhere, OtherGame::OtherLibrary { foreign: true });
-        assert_eq!(
-            elsewhere.describe(std::slice::from_ref(&doom)),
-            "another library's game (started by another Lodestar that still runs)"
-        );
     }
 
     /// Steam's own processes, which a tag a launch gave Steam says nothing about (`without_steam`).
@@ -1752,12 +1654,6 @@ mod tests {
             ),
         );
         fake::add(root, P::new(FAKE + 21, 801, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"]));
-        // Another library's Lodestar launched its own game 14 (another home, a portable copy) …
-        let tag_other = format!("{TAG_VAR}={live}-14-1700000000000000003-0123abcd");
-        fake::add(root, P::new(FAKE + 14, 710, &["/elsewhere/run"]).env(&[&tag_other]));
-        // … and a test run its stand-in game 15 (left out).
-        let tag_test = format!("{TAG_VAR}={live}-15-1700000000000000004-test1f2e");
-        fake::add(root, P::new(FAKE + 15, 720, &["/tmp/stand-in"]).env(&[&tag_test]));
         // Unrelated: no tag, a garbage tag, a game whose arguments look like Steam's.
         fake::add(root, P::new(FAKE + 30, 900, &["/usr/bin/firefox"]).env(&["HOME=/home/u"]));
         let garbage = format!("{TAG_VAR}=nonsense");
@@ -1765,7 +1661,7 @@ mod tests {
         fake::add(root, P::new(FAKE + 32, 902, &["/g/run", "AppId=10", "SteamLaunch"]));
         let procs = read_procs_in(root, true);
         let found = find_running(&procs, root, me);
-        assert_eq!(found.len(), 4, "{found:#?}");
+        assert_eq!(found.len(), 3, "{found:#?}");
         assert_eq!(
             found[0],
             Found {
@@ -1777,25 +1673,15 @@ mod tests {
         assert_eq!(
             found[1],
             Found {
-                what: FoundKind::Tagged {
-                    id: 11,
-                    tag: tag_dead[TAG_VAR.len() + 1..].to_string(),
-                    foreign: false,
-                    ours: true
-                },
+                what: FoundKind::Tagged { id: 11, tag: tag_dead[TAG_VAR.len() + 1..].to_string(), foreign: false },
                 procs: vec![(FAKE + 10, 520), (FAKE + 11, 500)],
                 since: 500,
             }
         );
         assert!(
-            matches!(&found[2].what, FoundKind::Tagged { id: 12, foreign: true, ours: true, .. }),
+            matches!(&found[2].what, FoundKind::Tagged { id: 12, foreign: true, .. }),
             "a live Lodestar's launch is marked as followed by it: {:?}",
             found[2]
-        );
-        assert!(
-            matches!(&found[3].what, FoundKind::Tagged { id: 14, ours: false, .. }),
-            "another library's launch is marked: {:?}",
-            found[3]
         );
         // Nothing running: nothing found.
         let empty = tempfile::tempdir().unwrap();
@@ -1805,38 +1691,10 @@ mod tests {
 
     #[test]
     fn tags_and_start_times() {
-        // An older Lodestar's tag (no library) and today's.
-        let old = Tag { lodestar: 1234, id: 56, library: None };
-        assert_eq!(parse_tag("1234-56-1700000000123456789"), Some(old));
-        assert_eq!(parse_tag("1234-56-1700000000123456789-0123abcd"), Some(Tag { library: Some("0123abcd"), ..old }));
+        assert_eq!(parse_tag("1234-56-1700000000123456789"), Some((1234, 56)));
         assert_eq!(parse_tag("1234-56"), None);
         assert_eq!(parse_tag("x-56-1"), None);
-        assert_eq!(parse_tag("1234-56-1-"), None);
-        assert_eq!(parse_tag("1234-56-1-ab-cd"), None);
         assert_eq!(parse_tag(""), None);
-        // This Lodestar's own tags name its library; another library's don't count as its own.
-        let own = new_tag(56);
-        let t = parse_tag(&own).unwrap();
-        assert_eq!((t.lodestar, t.id, t.library), (std::process::id() as i32, 56, Some(library_id())));
-        assert!(t.is_this_library() && old.is_this_library());
-        assert_eq!(parse_own_tag("1234-56-1700000000123456789"), Some(old));
-        assert_eq!(parse_own_tag("1234-56-1700000000123456789-0123abcd"), None);
-        // A test run's stand-in games carry the test binary's library, never a real one.
-        assert!(parse_tag("1234-56-1-test1f2e").unwrap().is_test_run() && t.is_test_run());
-        assert!(!parse_tag("1234-56-1-0123abcd").unwrap().is_test_run() && !old.is_test_run());
-        // A real library is 8 hex digits of its folder, never the test binary's.
-        let dir = tempfile::tempdir().unwrap();
-        let id = library_id_of(dir.path());
-        assert!(id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
-        assert_eq!(id, library_id_of(dir.path()), "stable");
-        assert_ne!(id, library_id_of(&dir.path().join("other")));
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
-        assert_eq!(library_id_of(&link), id, "a symlinked folder is the same library");
-        // Pinned: a game launched before an update is adopted after it only while the new
-        // Lodestar hashes the same folder to the same id. Never change this value.
-        assert_eq!(library_id_of(Path::new("/nonexistent/lodestar-golden")), "426990cb");
-        assert!(library_id().starts_with("test"));
         let dir = tempfile::tempdir().unwrap();
         fake::boot(dir.path(), 1_700_000_000);
         assert_eq!(boot_time(dir.path()), Some(1_700_000_000));

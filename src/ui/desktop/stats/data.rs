@@ -40,8 +40,6 @@ pub(crate) struct Stats {
     /// Most games first.
     pub sources: Vec<Row>,
     pub platforms: Vec<Row>,
-    /// Play time by day and week, and this month's, from the play history ([`play_time`]).
-    pub play: crate::history::PlayTime,
 }
 
 impl Stats {
@@ -212,19 +210,6 @@ pub(crate) fn games(n: usize) -> String {
     if n == 1 { "1 game".into() } else { format!("{} games", thousands(n as u64)) }
 }
 
-/// The play history of the games [`Stats::compute`] counts for the same scope.
-pub(crate) fn play_time(
-    lib: &Library,
-    scope: &[usize],
-    with_hidden: bool,
-    history: &crate::history::History,
-    now: i64,
-    tz: crate::history::LocalTime,
-) -> crate::history::PlayTime {
-    let counted = scope.iter().filter_map(|&i| lib.games.get(i)).filter(|g| with_hidden || !g.hidden);
-    crate::history::PlayTime::compute(counted.flat_map(|g| history.of_game(g.id)), now, tz)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,21 +291,5 @@ mod tests {
         assert_eq!(hours(1234 * 3600 + 59), "1,234 h");
         assert_eq!(games(1), "1 game");
         assert_eq!(games(1200), "1,200 games");
-    }
-
-    #[test]
-    fn play_time_counts_the_same_games() {
-        use crate::history::{Ended, History, Session};
-        let l = lib();
-        let now = 1_800_000_000;
-        let s = |game, secs| Session { game, started: now - 60, secs, ended: Ended::Closed };
-        // Delta (4) is hidden; 9 is no longer in the library.
-        let h = History::new(vec![s(1, 100), s(4, 1000), s(5, 10), s(9, 5000)]);
-        let tz = |ts: i64| (2027, 1, 15, 0, 0, (ts.div_euclid(86_400) + 4).rem_euclid(7) as u32);
-        let all: Vec<usize> = (0..l.games.len()).collect();
-        let p = play_time(&l, &all, false, &h, now, tz);
-        assert_eq!((p.sessions, p.month.secs, p.month.games), (2, 110, 2));
-        assert_eq!(play_time(&l, &all, true, &h, now, tz).month.secs, 1110);
-        assert_eq!(play_time(&l, &[0], false, &h, now, tz).month.secs, 100, "only the scope's games");
     }
 }

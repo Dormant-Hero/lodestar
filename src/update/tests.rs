@@ -316,43 +316,8 @@ fn an_update_follows_githubs_redirect_checks_it_and_replaces_the_appimage() {
     // The next start: stray downloads go, the AppImage and the kept version stay.
     std::fs::write(dir.path().join(".Lodestar.AppImage.update-77.tmp"), b"x").unwrap();
     std::fs::write(dir.path().join(".Other.AppImage.update-77.tmp"), b"x").unwrap();
-    assert_eq!(clean_downloads_unless(&target, |_| false), 1);
+    assert_eq!(clean_downloads(&target), 1);
     assert_eq!(names(dir.path()), [".Other.AppImage.update-77.tmp".to_string(), "Lodestar.AppImage".into(), kept_name]);
-}
-
-#[test]
-fn the_clean_after_a_start_leaves_a_download_still_being_written() {
-    let (dir, target, _) = installed();
-    let ours = dir.path().join(temp_name("Lodestar.AppImage"));
-    std::fs::write(&ours, b"half of 0.18.17").unwrap();
-    let another = dir.path().join(".Lodestar.AppImage.update-31.tmp");
-    std::fs::write(&another, b"another copy's").unwrap();
-    // A Lodestar that no longer runs (no pid is this big) left this one.
-    let stray = dir.path().join(format!(".Lodestar.AppImage.update-{}.tmp", u32::MAX));
-    std::fs::write(&stray, b"left behind").unwrap();
-    assert_eq!(clean_downloads(&target), 1, "this Lodestar's own download is never taken away");
-    assert!(ours.exists() && !stray.exists());
-    // Another copy of Lodestar that still runs keeps its download too.
-    assert_eq!(clean_downloads_unless(&target, |pid| pid == 31 || pid == std::process::id()), 0);
-    assert!(another.exists());
-    assert_eq!(clean_downloads_unless(&target, |_| false), 2);
-}
-
-#[test]
-fn an_update_started_before_the_clean_still_installs() {
-    let (_dir, target, _) = installed();
-    let new = appimage(2, 3000);
-    let net = FakeNet::default().file(DL, 200, None, &new);
-    // The clean after the start runs while the download is on its way.
-    let mut cleaned = false;
-    download_and_replace(&net, &asset_for(&new, true), &target, &AtomicBool::new(false), &mut |_, _| {
-        if !cleaned {
-            cleaned = true;
-            clean_downloads(&target);
-        }
-    })
-    .unwrap();
-    assert_eq!(std::fs::read(&target).unwrap(), new);
 }
 
 #[test]

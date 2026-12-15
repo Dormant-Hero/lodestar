@@ -24,7 +24,6 @@ mod fsutil;
 mod game_options;
 mod game_options_app;
 mod game_options_bulk;
-mod history;
 mod icon;
 mod igdb;
 mod images;
@@ -38,17 +37,12 @@ mod media;
 mod metadata;
 mod missing_app;
 mod model;
-mod music_app;
 mod names;
 mod procfs;
 mod romm;
 mod romm_app;
 mod running_app;
-mod saves;
-mod saves_app;
 mod scan;
-mod screens;
-mod screens_app;
 mod search;
 mod secrets;
 mod secrets_app;
@@ -170,14 +164,7 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
         let saved = config.desktop.windows.get(main_window::KEY);
         let wayland = app::is_wayland(|k| std::env::var_os(k));
         let monitors = if wayland { vec![] } else { main_window::x11_monitors() };
-        // A chosen screen that is connected (KDE Plasma) decides the place, not the remembered
-        // one. Only X11 restores a place, so the screens are read only there.
-        let placed = !wayland && config.screens.desktop.is_some() && {
-            let list = screens::list::screens(&game_options::caps::ProbeRoots::real(), &[]);
-            let support = screens::Support::detect(launch::winhide_wayland::detect());
-            screens::places_desktop_window(&config.screens, support, controller_start, &list)
-        };
-        viewport = main_window::restore(viewport, saved, wayland || placed, &monitors);
+        viewport = main_window::restore(viewport, saved, wayland, &monitors);
         main_window::set_monitors(monitors);
     }
     if let Some(ic) = icon::window_icon() {

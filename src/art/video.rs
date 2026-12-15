@@ -18,9 +18,6 @@
 //!   pub fn is_user_video(art_dir, game, path) -> bool   a file `import` made (Lodestar may delete it)
 //!   pub fn remove_others(art_dir, game, keep)            other `video.*` files of the game
 //!   pub fn shares_space(path) -> bool                    a hard link: no space of its own
-//!   pub fn esde_video_dirs(home) -> Vec<PathBuf>        ES-DE's `<system>/videos` folders
-//!   pub fn clips_dir(art_dir) -> PathBuf                 downloaded store clips (not the user's)
-//!   pub fn is_store_clip(art_dir, path) -> bool          a video there: not the user's own
 
 use super::user_art_dir;
 use crate::model::GameId;
@@ -157,33 +154,6 @@ pub fn shares_space(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.nlink() > 1)
 }
 
-/// Where the store clips downloaded for games are kept (`metadata::store_clip`). They are
-/// the fetched art's video, never the user's own.
-pub fn clips_dir(art_dir: &Path) -> PathBuf {
-    art_dir.join("clips")
-}
-
-/// `path` is a downloaded store clip, not a video the user gave the game.
-pub fn is_store_clip(art_dir: &Path, path: &Path) -> bool {
-    path.starts_with(clips_dir(art_dir))
-}
-
-/// The `<system>/videos` folders of ES-DE's downloaded media (where its settings say, else
-/// `~/ES-DE/downloaded_media`), each holding videos named after the ROMs; empty without them.
-/// Only the folder names are read here: the Add videos screen reads the files.
-pub fn esde_video_dirs(home: &Path) -> Vec<PathBuf> {
-    let Some(media) = crate::scan::emulation::roots::esde_media_dir(home) else { return vec![] };
-    let Ok(systems) = std::fs::read_dir(&media) else { return vec![] };
-    let mut dirs: Vec<PathBuf> = systems
-        .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .map(|e| e.path().join("videos"))
-        .filter(|v| v.is_dir())
-        .collect();
-    dirs.sort();
-    dirs
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,25 +247,6 @@ mod tests {
         assert!(art.join("user/3/cover.png").exists(), "pictures are not videos");
         remove_others(&art, 3, None);
         assert!(!second.exists() && a.exists() && b.exists(), "the originals stay");
-    }
-
-    #[test]
-    fn esde_video_folders_are_found_per_system() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        assert!(esde_video_dirs(h).is_empty(), "no ES-DE");
-        let media = h.join("ES-DE/downloaded_media");
-        for d in ["snes/videos", "snes/covers", "n64/covers", "psx/videos", ".cache/videos"] {
-            std::fs::create_dir_all(media.join(d)).unwrap();
-        }
-        assert_eq!(esde_video_dirs(h), [media.join("psx/videos"), media.join("snes/videos")]);
-        // Where ES-DE's settings put the media.
-        let elsewhere = h.join("Games/media");
-        std::fs::create_dir_all(elsewhere.join("gba/videos")).unwrap();
-        std::fs::create_dir_all(h.join("ES-DE/settings")).unwrap();
-        let set = format!("<string name=\"MediaDirectory\" value=\"{}\" />\n", elsewhere.display());
-        std::fs::write(h.join("ES-DE/settings/es_settings.xml"), set).unwrap();
-        assert_eq!(esde_video_dirs(h), [elsewhere.join("gba/videos")]);
     }
 
     #[test]

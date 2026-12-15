@@ -402,24 +402,6 @@ fn gamepad_thread(ctx: egui::Context, tx: Sender<PadMsg>, sh: Arc<Shared>) {
 
 // ----- keyboard -----
 
-/// The key that switches between desktop mode and controller mode (Playnite's).
-pub const MODE_KEY: egui::Key = egui::Key::F11;
-
-/// Take this frame's presses of `MODE_KEY` (with no modifier key held) out of the events. True
-/// when one of them is a new press: the OS's key-repeats of a held key never count, so holding
-/// it down doesn't flip back and forth.
-pub fn take_mode_key(i: &mut egui::InputState) -> bool {
-    let mut pressed = false;
-    i.events.retain(|e| match e {
-        egui::Event::Key { key: MODE_KEY, pressed: true, repeat, modifiers, .. } if modifiers.is_none() => {
-            pressed |= !*repeat;
-            false
-        }
-        _ => true,
-    });
-    pressed
-}
-
 /// Map one key press. `typing`: a text field has focus, so only Escape/Enter navigate.
 pub fn map_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Nav> {
     use egui::Key as K;
@@ -624,38 +606,6 @@ mod tests {
         assert_eq!(navs, vec![Nav::Right, Nav::Down, Nav::Down], "presses all count, repeats once");
         assert!(ctx.input(|i| i.events.is_empty()), "the dropped repeats are consumed too");
         ctx.end_pass().textures_delta.clear();
-    }
-
-    /// F11 counts on its first press only (a held key's repeats never switch back), not with a
-    /// modifier key held, and is taken out of the events either way it counts.
-    #[test]
-    fn the_mode_key_counts_its_press_not_its_repeats() {
-        let ctx = egui::Context::default();
-        let pass = |events: Vec<Event>| {
-            ctx.begin_pass(RawInput { events, ..Default::default() });
-            let r = (ctx.input_mut(take_mode_key), ctx.input(|i| i.events.clone()));
-            ctx.end_pass().textures_delta.clear();
-            r
-        };
-        let (n, a) = (Modifiers::NONE, key(Key::A, Modifiers::NONE, false));
-        assert_eq!(pass(vec![key(Key::F11, n, false), a.clone()]), (true, vec![a]), "only F11 is taken");
-        // Held down: the repeats are dropped and say nothing.
-        assert_eq!(pass(vec![key(Key::F11, n, true), key(Key::F11, n, true)]), (false, vec![]));
-        // Let go and pressed again within one slow frame, after repeats: counts, once.
-        let up = Event::Key { key: Key::F11, physical_key: None, pressed: false, repeat: false, modifiers: n };
-        assert_eq!(pass(vec![key(Key::F11, n, true), up.clone(), key(Key::F11, n, false)]), (true, vec![up.clone()]));
-        // Shift+F11, Ctrl+F11 aren't it, and stay for whoever wants them.
-        for m in [Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT] {
-            let (taken, left) = pass(vec![up.clone(), key(Key::F11, m, false)]);
-            assert!(!taken, "{m:?}");
-            assert!(
-                left.iter().any(
-                    |e| matches!(e, Event::Key { key: Key::F11, pressed: true, modifiers, .. } if *modifiers == m)
-                )
-            );
-        }
-        // Letting go isn't a press.
-        assert_eq!(pass(vec![up.clone()]), (false, vec![up]));
     }
 
     #[test]

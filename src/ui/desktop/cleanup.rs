@@ -256,8 +256,6 @@ fn bulk_options_dialog(
                     global: Some(&defaults),
                     report: &[],
                     salt: "bulk",
-                    screens: &st.screens.list,
-                    screens_on: st.screens.available,
                 };
                 if super::game_options_ui::options_editor(ui, &mut d.opts, &cx, pal) {
                     d.patch.merge(GameOptionsPatch::between(&d.prev, &d.opts));

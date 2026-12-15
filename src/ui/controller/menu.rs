@@ -15,17 +15,6 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     SwitchDesktop,
-    /// Switch to desktop mode onto Add videos (Settings → Visuals); true: with ES-DE's videos
-    /// listed.
-    AddVideosInDesktop(bool),
-    /// Switch to desktop mode onto Add music (Settings → Audio).
-    AddMusicInDesktop,
-    /// The "Song" menu of a game, a category or everywhere (with the place's name), and a song
-    /// chosen there (None: no song of its own).
-    SongMenu(crate::config::SongFor, String),
-    SetSong(crate::config::SongFor, Option<String>),
-    /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
-    DownloadStoreClips,
     Rescan,
     ThemeMenu,
     SetTheme(String),
@@ -108,8 +97,6 @@ pub enum Act {
     ViewArt(GameId),
     /// Every achievement of the game (achievements.rs).
     Achievements(GameId),
-    /// The game's play sessions (history.rs).
-    PlayHistory(GameId),
     /// Run `edits.actions[index]` of the game ("Play: Settings" …).
     LaunchAction(GameId, usize),
     CompletionMenu(GameId),
@@ -173,18 +160,6 @@ pub enum Act {
     /// The recording screen: use the take, or record again.
     RecordedComboUse(crate::config::MenuCombo),
     RecordComboAgain,
-    /// The game menu's "Save backups" (saves.rs): its side menu.
-    SaveBackupsMenu(GameId),
-    /// Back up this game's saves now.
-    BackUpSaves(GameId),
-    /// A on one of its backups: ask first (a centred confirm).
-    AskRestoreSaves(GameId, std::path::PathBuf),
-    /// The confirm's Restore.
-    RestoreSaves(GameId, std::path::PathBuf),
-    /// Settings → General: back up every game's saves now.
-    BackUpAllSaves,
-    /// Menu → Library: back up the saves of the category the player is in.
-    BackUpCategorySaves,
 }
 
 /// The controller settings' switches and choices.
@@ -209,16 +184,8 @@ pub enum Setting {
     KeyboardPrompts,
     /// Settings → Visuals: theme videos.
     Videos,
-    /// Settings → Visuals: the selected game's video is heard.
-    VideoSound,
-    /// Its volume up (+1) / down (-1) a step.
-    VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
-    /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
-    StoreClips,
-    /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).
-    StoreClipPrefer,
     /// Settings → Audio.
     NavSounds,
     Music,
@@ -227,10 +194,6 @@ pub enum Setting {
     /// Pick the music folder (a folder picker), or go back to the automatic one.
     MusicFolder,
     MusicAuto,
-    /// The controller theme's own music, your songs instead, or both (a theme with music).
-    ThemeMusic,
-    /// When songs chosen for places overlap: the game's or category's, or the one for everywhere.
-    SongPriority,
     /// Settings → Input: what opens Lodestar's menu (the button combination ↔ Home).
     MenuButton,
     /// Settings → Visuals: achievements on game pages.
@@ -239,16 +202,6 @@ pub enum Setting {
     AchievementCounts,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
-    /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
-    ControllerScreen,
-    /// Black out the other screens in controller mode / while playing.
-    BlackoutController,
-    BlackoutPlaying,
-    /// Show each screen's number on it.
-    IdentifyScreens,
-    /// Settings → General: save backups on / off, and backing up after playing.
-    SaveBackups,
-    SavesAfterPlay,
 }
 
 #[derive(Clone, Debug)]
@@ -329,12 +282,6 @@ pub enum MenuKind {
     MenuComboPick,
     /// "Record a combination": the pad's buttons are recorded, not acted on.
     MenuComboRecord,
-    /// A place's "Song" (music_place.rs).
-    Songs,
-    /// A game's save backups (saves.rs).
-    SaveBackups(GameId),
-    /// "Restore the backup from …?" over them.
-    RestoreSaves(GameId),
 }
 
 pub struct Menu {
@@ -348,8 +295,6 @@ pub struct Menu {
     pub opened: f64,
     /// A centred panel (confirmations, in-game menu) instead of one sliding in from the right.
     pub centred: bool,
-    /// As wide as a menu with tabs: rows with long values (a game's save backups).
-    pub wide: bool,
     /// Tabs under the title (LB / RB or a click switch them; the owner swaps the items).
     pub tabs: Vec<String>,
     pub tab: usize,
@@ -384,7 +329,6 @@ impl Menu {
             sel,
             opened: now,
             centred: false,
-            wide: false,
             tabs: vec![],
             tab: 0,
             hints: None,
@@ -396,11 +340,6 @@ impl Menu {
 
     pub fn centred(mut self) -> Menu {
         self.centred = true;
-        self
-    }
-
-    pub fn wide(mut self) -> Menu {
-        self.wide = true;
         self
     }
 
@@ -479,7 +418,7 @@ impl Menu {
     fn panel_width(&self, screen: Rect, look: &Look) -> f32 {
         let frac = if self.centred {
             0.42
-        } else if self.tabs.is_empty() && !self.wide {
+        } else if self.tabs.is_empty() {
             0.36
         } else {
             0.56

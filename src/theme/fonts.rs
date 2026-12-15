@@ -14,7 +14,7 @@
 //!
 //! Font references (values in `[fonts]` or an element's `font`):
 //!   * a name from `[fonts]` (`regular`, `bold`, `title`, extra names),
-//!   * a path relative to the theme directory, or an absolute path (ttf/otf/ttc),
+//!   * a path to a file of the theme's folder, relative to it (ttf/otf/ttc),
 //!   * `system:<alias>` — the first matching font installed on the host, e.g. `system:sans`,
 //!     `system:sans-light`, `system:sans-bold`, `system:sans-semibold`, `system:display`,
 //!     `system:mono`, `system:serif`. Never required: when nothing matches, egui's built-in font
@@ -22,12 +22,14 @@
 //!   * `builtin:<name>` — a font compiled into Lodestar (`bundled.rs`: Playnite's Titillium Web);
 //!     a build without it uses the matching `system:` alias instead.
 //!
-//! Files are read and validated on a background thread; until a font is ready (and active in
-//! egui, i.e. from the pass after `set_fonts`), `family()` returns `Proportional`, so text never
-//! references a family egui does not know (egui panics on unknown families and on unparsable
-//! font data — hence `sfnt_looks_valid`).
+//! Files are read on a background thread. Every file passes `sfnt_looks_valid`, and a file from
+//! a theme's folder also passes `check::font` (egui panics on font data it can't open); a font
+//! that fails is left out and its text uses the default font. Until a font is ready (and active
+//! in egui, i.e. from the pass after `set_fonts`), `family()` returns `Proportional`, so text
+//! never references a family egui does not know (egui panics on unknown families).
 
 pub mod bundled;
+mod check;
 
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -59,6 +61,10 @@ struct Loaded {
     key: String,
     data: Option<Arc<FontData>>,
 }
+
+/// Checks a font file from a theme's folder before egui gets it: `check::font` (tests count
+/// the calls or fail instead).
+type Checker = Arc<dyn Fn(&FontData) -> Result<check::Checked, check::Refused> + Send + Sync>;
 
 /// Host fonts appended to every family (after egui's built-in fonts) so glyphs that neither the
 /// theme's font nor egui's cover (★ ▶ ● ✓ arrows, …) do not render as boxes.
@@ -112,6 +118,7 @@ pub struct FontRegistry {
     marker: Option<FontFamily>,
     /// Goes up whenever the fonts text is drawn in change (`generation`).
     generation: u64,
+    check: Checker,
 }
 
 impl Default for FontRegistry {
@@ -131,6 +138,7 @@ impl Default for FontRegistry {
             dirty: false,
             marker: None,
             generation: 0,
+            check: Arc::new(check::font),
         }
     }
 }
@@ -230,9 +238,10 @@ impl FontRegistry {
 
     fn spawn_loader(&self, to_load: Vec<(String, FontSource)>) {
         let tx = self.tx.clone();
+        let check = self.check.clone();
         let spawned = std::thread::Builder::new().name("fonts".into()).spawn(move || {
             for (key, src) in to_load {
-                let data = load_source(&src).map(Arc::new);
+                let data = load(&src, &check);
                 if tx.send(Loaded { key, data }).is_err() {
                     return;
                 }
@@ -474,6 +483,28 @@ pub(crate) fn builtin_symbols() -> &'static [u8] {
 pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
     static CJK: std::sync::OnceLock<Option<FontData>> = std::sync::OnceLock::new();
     CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
+}
+
+/// Load a font; a file from a theme's folder must also pass `check` before egui gets it.
+fn load(src: &FontSource, check: &Checker) -> Option<Arc<FontData>> {
+    let data = load_source(src)?;
+    if let FontSource::File(p) = src {
+        let started = std::time::Instant::now();
+        match check::guarded(&data, |d| check(d)) {
+            Ok(c) => {
+                let (took, file) = (started.elapsed(), p.display());
+                log::debug!("font {file} checked in {took:?}: {} glyphs outlined, {} laid out", c.glyphs, c.laid_out);
+                if c.outline_errors > 0 {
+                    log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
+                }
+            }
+            Err(why) => {
+                log::warn!("font {} not used: {why}", p.display());
+                return None;
+            }
+        }
+    }
+    Some(Arc::new(data))
 }
 
 fn load_source(src: &FontSource) -> Option<FontData> {

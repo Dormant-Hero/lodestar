@@ -8,7 +8,6 @@
 mod actions;
 mod add;
 mod add_cloud;
-mod add_music;
 mod add_videos;
 mod addons;
 mod ambient;
@@ -41,7 +40,6 @@ mod persist;
 mod random;
 mod rich;
 mod romm_ui;
-mod saves_ui;
 mod score;
 mod scroll;
 mod settings;
@@ -115,8 +113,6 @@ pub(crate) struct StoreCaps {
     pub sizing: bool,
     /// Its add-on's own menu items (`addons::actions`).
     pub addon_actions: Vec<crate::addons::actions::MenuItem>,
-    /// Save backups are on and its saves can be backed up (right-click → Save backups…).
-    pub save_backups: bool,
 }
 
 impl StoreCaps {
@@ -130,8 +126,6 @@ impl StoreCaps {
             store_page: st.store_page(id),
             sizing: st.size_calculating(id),
             addon_actions: st.addon_game_actions(id),
-            save_backups: st.config.save_backups.enabled
-                && st.library.get(id).is_some_and(crate::saves_app::can_back_up),
         }
     }
 }
@@ -447,7 +441,6 @@ impl DesktopUi {
         self.handle_keys(&ctx, st);
         self.debug_tick(&ctx, st);
         self.videos_dropped(&ctx, st);
-        self.opened_from_controller(st);
         self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);

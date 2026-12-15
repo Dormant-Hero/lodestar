@@ -130,43 +130,18 @@ pub(crate) struct PrivateBus {
 
 impl PrivateBus {
     pub(crate) fn start() -> Option<PrivateBus> {
-        PrivateBus::start_listing(None)
-    }
-
-    /// A bus that lists `name` as one it can start, with a program that fails to start (a
-    /// service file left from a program that is gone, say). Nothing on it is ever started.
-    pub(crate) fn listing_broken(name: &str) -> Option<PrivateBus> {
-        PrivateBus::start_listing(Some(name))
-    }
-
-    fn start_listing(broken: Option<&str>) -> Option<PrivateBus> {
         use std::io::BufRead;
         let daemon = crate::launch::find_in_path("dbus-daemon")?;
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("bus");
-        // No service dirs, but for the one listed that can't start: nothing on this bus is ever
-        // auto-started.
-        let services = match broken {
-            Some(name) => {
-                let at = dir.path().join("services");
-                std::fs::create_dir(&at).unwrap();
-                let missing = dir.path().join("no-such-program");
-                std::fs::write(
-                    at.join(format!("{name}.service")),
-                    format!("[D-BUS Service]\nName={name}\nExec={}\n", missing.display()),
-                )
-                .unwrap();
-                format!("<servicedir>{}</servicedir>", at.display())
-            }
-            None => String::new(),
-        };
+        // No service dirs: nothing on this bus is ever auto-started.
         let conf = dir.path().join("bus.conf");
         std::fs::write(
             &conf,
             format!(
                 "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n \
                  \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
-                 <busconfig><type>session</type><listen>unix:path={}</listen>{services}\
+                 <busconfig><type>session</type><listen>unix:path={}</listen>\
                  <auth>EXTERNAL</auth>\
                  <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
                  <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",

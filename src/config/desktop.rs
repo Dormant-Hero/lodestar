@@ -235,9 +235,6 @@ pub struct DesktopConfig {
     pub page_title: Option<TitleShown>,
     /// What the Grid and List views' side panel shows over the game's background.
     pub panel_title: TitleShown,
-    /// The Sessions list (play history) on the game page and in the side panel. Off by default:
-    /// the page stays as it was until the player asks for it.
-    pub show_sessions: bool,
     /// Settings, Add-ons, Edit game details, Emulated games… and the artwork editor open in their
     /// own windows (off: drawn inside the main window, as before).
     pub own_windows: bool,
@@ -393,7 +390,6 @@ impl Default for DesktopConfig {
             show_page_logo: true,
             page_title: None,
             panel_title: TitleShown::LogoOrName,
-            show_sessions: false,
             own_windows: true,
             windows: Default::default(),
             sidebar: SidebarChoice::default(),

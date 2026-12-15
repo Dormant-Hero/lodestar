@@ -90,21 +90,6 @@ impl Renderer {
         size: ImgSize,
         adjust: Adjust,
     ) -> Option<PathBuf> {
-        self.pick_image_by(theme, images, b, tpl, fallbacks, size, &|_| adjust)
-    }
-
-    /// `pick_image_adjusted` with the change each candidate would be loaded with.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn pick_image_by(
-        &mut self,
-        theme: &Theme,
-        images: &mut ImageCache,
-        b: &Binder,
-        tpl: &str,
-        fallbacks: &[String],
-        size: ImgSize,
-        adjust: &dyn Fn(&Path) -> Adjust,
-    ) -> Option<PathBuf> {
         let mut cands = std::mem::take(&mut self.candidates);
         let mut found = None;
         for entry in std::iter::once(tpl).chain(fallbacks.iter().map(String::as_str)) {
@@ -114,7 +99,7 @@ impl Renderer {
             found = cands
                 .iter()
                 .filter_map(|c| self.candidate_path(theme, t.stored(), c))
-                .find(|p| !images.is_failed_adjusted(p, size, adjust(p)));
+                .find(|p| !images.is_failed_adjusted(p, size, adjust));
             if found.is_some() {
                 break;
             }
@@ -140,36 +125,26 @@ impl Renderer {
     ) {
         let common = &*self.look_switches(common);
         let sh = f.sh();
-        let size = super::prefetch::image_size(common, f.sw(), sh, f.ppp);
+        let size = super::prefetch::image_size(common, true, f.sw(), sh, f.ppp);
+        let adjust = picture_adjust(common);
         let b = f.base;
-        // A game's background placement for elements bound to its background (Arrange mode).
-        let crop_of = |c: &Path| b.image_crop(path, fallbacks, c);
-        let (sw, ppp) = (f.sw(), f.ppp);
-        let adjust_of = |c: &Path| super::prefetch::image_adjust(common, fit, sw, sh, ppp, crop_of(c));
-        let chosen = self.pick_image_by(f.theme, f.images, &b, path, fallbacks, size, &adjust_of);
-        let crop = chosen.as_deref().and_then(crop_of);
-        let adjust = super::prefetch::image_adjust(common, fit, sw, sh, ppp, crop);
+        let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
         let bound =
             std::iter::once(path).chain(fallbacks.iter().map(String::as_str)).any(|p| super::expr::template(p).bound());
         let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
-        let tex = chosen.as_deref().and_then(|p| f.images.get_blurred(p, size, adjust));
-        let (prev, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, crop, tex.is_some(), now, fade_secs);
-        // The picture fading out is drawn as it was shown: with its own game's placement and the
-        // blur made for it.
-        let prev_crop = prev.as_ref().and_then(|(_, c)| *c);
-        let prev_tex = prev.and_then(|(p, c)| {
-            f.images.get_blurred(&p, size, super::prefetch::image_adjust(common, fit, sw, sh, ppp, c))
-        });
+        let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));
+        let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
+        let prev_tex = prev_tex.and_then(|p| f.images.get_adjusted(&p, size, adjust));
         // While the new picture is still decoding nothing moves (the image cache repaints
         // when it is ready); once it is, the cross-fade animates.
         if prev_tex.is_some() && t < 1.0 && ready {
             f.out.animating = true;
         }
+        // A game's background placement for elements bound to its background (Arrange mode).
+        let crop = chosen.as_deref().and_then(|c| b.image_crop(path, fallbacks, c));
         let opaque = common.blur.get() > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
-        // After the look switches: "Darken the background" off brings a full-screen picture to
-        // full strength, not back from under the game's video.
-        let alpha = common.opacity.get() * extra.shows;
+        let alpha = common.opacity.get();
         // A tint changing across the picture (two colours along an axis); else its first colour.
         let changing = tint.and_then(Brush::gradient).and_then(Gradient::two_colours);
         let tint = tint.map_or(Color32::WHITE, |b| b.first().to_egui());
@@ -182,11 +157,6 @@ impl Renderer {
             if tile && (common.size[0] <= 0.0 || common.size[1] <= 0.0) {
                 // A tiled picture fills its box: without one (a theme that sizes it only in
                 // some layouts) there is nothing to fill.
-                return rect;
-            }
-            if common.blur.get() > 0.0 && adjust.pre_blurred() {
-                // Blurred when it was decoded: one picture, as opaque as the taps made it.
-                paint_pre_blurred(&f.painter, rect, tex, fit, tint, a, crop);
                 return rect;
             }
             let tint = fade(tint, a);
@@ -242,7 +212,7 @@ impl Renderer {
             && t < 1.0
         {
             let a = if opaque { alpha } else { alpha * (1.0 - te) };
-            last_rect = Some(paint(f, pt, a, prev_crop));
+            last_rect = Some(paint(f, pt, a, None));
             drew_any = true;
         }
         if let Some(tx) = &tex {
@@ -275,19 +245,22 @@ impl Renderer {
         }
     }
 
-    /// The player hid blurred pictures ("Blurred backgrounds: Hidden") and this is one.
-    pub(super) fn hides(&self, common: &Common) -> bool {
-        self.opts.hide_blurred && common.blur.get() > 0.0
-    }
-
-    /// `common` with the user's look switches applied: full-screen pictures at full strength.
+    /// `common` with the user's look switches applied: no blur, and full-screen pictures at
+    /// full strength.
     fn look_switches<'c>(&self, common: &'c Common) -> std::borrow::Cow<'c, Common> {
-        let full_screen = common.size[0] >= 0.95 && common.size[1] >= 0.95;
-        if self.opts.darken_background || !full_screen {
+        let full_screen = |c: &Common| c.size[0] >= 0.95 && c.size[1] >= 0.95;
+        if !(!self.opts.blur_background && common.blur.get() > 0.0
+            || !self.opts.darken_background && full_screen(common))
+        {
             return std::borrow::Cow::Borrowed(common);
         }
         let mut c = common.clone();
-        c.opacity.set(1.0);
+        if !self.opts.blur_background {
+            c.blur.set(0.0);
+        }
+        if !self.opts.darken_background && full_screen(&c) {
+            c.opacity.set(1.0);
+        }
         std::borrow::Cow::Owned(c)
     }
 

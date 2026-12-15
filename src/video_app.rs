@@ -179,12 +179,11 @@ impl AppState {
     }
 
     fn video_arrived(&mut self, id: GameId, newest: bool, path: PathBuf) {
-        // Only the user's own video counts: a store clip isn't one to bring back on Undo.
-        let had = self.library.get(id).map(|g| self.own_video(g).cloned());
-        let Some(had) = had.clone().filter(|_| newest) else {
+        let had = self.library.get(id).map(|g| g.art.video.as_ref());
+        let Some(had) = had.filter(|_| newest) else {
             // The game left the library, or something newer was chosen for it: the new file
             // goes (only one Lodestar made, never the game's current video).
-            let current = had.flatten().is_some_and(|v| v == path);
+            let current = had.flatten().is_some_and(|v| *v == path);
             if !current && crate::art::video::is_user_video(self.art.art_dir(), id, &path) {
                 let _ = std::fs::remove_file(&path);
             }
@@ -210,115 +209,6 @@ impl AppState {
             }
             more => Some(format!("Added {} videos", more.len())),
         }
-    }
-}
-
-/// What "Download store clips now" says.
-pub fn store_clips_queued_text(n: usize) -> String {
-    match n {
-        0 => "No Steam game is waiting for a store clip".into(),
-        1 => "Downloading a store clip for 1 game".into(),
-        n => format!("Downloading store clips for {n} games"),
-    }
-}
-
-// Store clips (`metadata::store_clip`): a short clip from a Steam game's store page as its
-// video, while Settings → Metadata → store clips is on. Kept as the game's fetched art, so the
-// user's own video always wins over one.
-impl AppState {
-    /// The game's own video: the user's, not a store clip downloaded for it.
-    pub fn own_video<'a>(&self, g: &'a crate::model::Game) -> Option<&'a PathBuf> {
-        g.art.video.as_ref().filter(|v| !crate::art::video::is_store_clip(self.art.art_dir(), v))
-    }
-
-    /// How many games show a store clip as their video.
-    pub fn store_clip_count(&self) -> usize {
-        let dir = self.art.art_dir();
-        self.library
-            .games
-            .iter()
-            .filter(|g| g.art.video.as_deref().is_some_and(|v| crate::art::video::is_store_clip(dir, v)))
-            .count()
-    }
-
-    /// Store clips on: every Steam game without a video of its own that wasn't asked yet gets
-    /// its clip in the background (each game once; the list is kept in the DB).
-    pub(crate) fn queue_store_clips(&mut self) {
-        if !self.config.metadata.store_clips {
-            return;
-        }
-        let games = self.clip_backfill.games_to_ask(&self.db, (), &self.library.games, false);
-        for g in games {
-            if self.own_video(g).is_none() {
-                self.metadata.request_store_clip(g);
-            }
-        }
-    }
-
-    /// "Download store clips now": every Steam game without a video of its own is asked at
-    /// once, also those asked before (one whose clip failed lately still waits its turn, and one
-    /// with a clip gets the preferred kind if it has the other). Returns how many games are
-    /// without any video and were queued: those with a clip are only checked.
-    pub fn download_store_clips_now(&mut self) -> usize {
-        if !self.config.metadata.store_clips {
-            return 0;
-        }
-        let mut n = 0;
-        for g in self.library.games.iter().filter(|g| !g.hidden && self.own_video(g).is_none()) {
-            if self.metadata.request_store_clip(g) && g.art.video.is_none() {
-                n += 1;
-            }
-        }
-        n
-    }
-
-    /// A store clip download ended: the game's fetched video is the clip (unless store clips
-    /// were switched off meanwhile), and the game isn't asked again.
-    pub(crate) fn store_clip_arrived(&mut self, id: GameId, clip: Option<PathBuf>) {
-        self.clip_backfill.mark_done(&self.db, id);
-        let Some(clip) = clip.filter(|_| self.config.metadata.store_clips) else { return };
-        if let Err(e) = self.db.set_fetched_video(id, Some(&clip)) {
-            log::warn!("store clip: saving: {e:#}");
-            return;
-        }
-        if let Ok(Some(g)) = self.db.get(id) {
-            self.library.update(id, |old| *old = g);
-        }
-    }
-
-    /// Store clips are off: the clips go, files and the games' fetched videos, and the list of
-    /// games asked starts over (switched on again, every game is asked again). Nothing to do
-    /// when there are none.
-    pub(crate) fn store_clips_switched(&mut self) {
-        let dir = crate::art::video::clips_dir(self.art.art_dir());
-        if self.config.metadata.store_clips {
-            return;
-        }
-        if !dir.exists() {
-            // Switched on again later, every game not asked yet is queued again.
-            self.clip_backfill.requeue();
-            return;
-        }
-        match self.db.fetched_videos() {
-            Ok(videos) => {
-                for (id, v) in videos {
-                    if crate::art::video::is_store_clip(self.art.art_dir(), &v)
-                        && self.db.set_fetched_video(id, None).is_ok()
-                        && let Ok(Some(g)) = self.db.get(id)
-                    {
-                        self.library.update(id, |old| *old = g);
-                    }
-                }
-            }
-            Err(e) => {
-                log::warn!("store clips: reading the library: {e:#}");
-                return;
-            }
-        }
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            log::warn!("store clips: removing {}: {e}", dir.display());
-        }
-        self.clip_backfill.forget(&self.db);
     }
 }
 
@@ -373,44 +263,5 @@ mod tests {
         assert_eq!(st.library.get(id).unwrap().art.video, None);
         assert!(videos_of(&st, id).is_empty());
         assert!(a.exists() && b.exists(), "the user's own files are never touched");
-    }
-
-    /// A store clip is the game's video until the user gives it one, never counts as theirs,
-    /// and goes (file and all) when store clips are switched off.
-    #[test]
-    fn a_store_clip_is_a_video_but_never_the_users_own() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let id = st.add_game(crate::edit_app::NewGame { name: "G".into(), ..Default::default() }).unwrap();
-        let clips = crate::art::video::clips_dir(st.art.art_dir());
-        std::fs::create_dir_all(&clips).unwrap();
-        let clip = clips.join("steam-1.mp4");
-        std::fs::write(&clip, b"\0\0\0\x20ftypisomC").unwrap();
-        // Switched off meanwhile: not kept.
-        st.store_clip_arrived(id, Some(clip.clone()));
-        assert_eq!(st.library.get(id).unwrap().art.video, None);
-        st.config.metadata.store_clips = true;
-        st.store_clip_arrived(id, Some(clip.clone()));
-        let g = st.library.get(id).unwrap();
-        assert_eq!(g.art.video.as_ref(), Some(&clip));
-        assert_eq!(st.own_video(g), None);
-        assert_eq!(st.store_clip_count(), 1);
-        // The user's video wins, and Undo takes it off again: the clip comes back.
-        let own = dir.path().join("own.mp4");
-        std::fs::write(&own, b"\0\0\0\x20ftypisomO").unwrap();
-        st.add_videos(vec![(id, own.clone())]);
-        assert!(st.poll_until(std::time::Duration::from_secs(10), |s| s.videos.running == 0));
-        let batch = st.videos.take_finished().unwrap();
-        assert!(batch.only_new(), "it had no video of its own: Undo is offered");
-        let g = st.library.get(id).unwrap();
-        assert!(st.own_video(g).is_some() && g.art.video.as_ref() != Some(&clip));
-        st.set_video(id, None);
-        assert_eq!(st.library.get(id).unwrap().art.video.as_ref(), Some(&clip));
-        // Off: the clips go, and the game shows its pictures again.
-        st.config.metadata.store_clips = false;
-        st.store_clips_switched();
-        assert_eq!(st.library.get(id).unwrap().art.video, None);
-        assert!(!clips.exists());
-        assert!(own.exists(), "the user's own files are never touched");
     }
 }

@@ -106,36 +106,27 @@ pub struct FocusInfo {
 struct FadeState {
     cur: Option<PathBuf>,
     prev: Option<PathBuf>,
-    /// The game's background placement each was drawn with (Arrange mode).
-    cur_crop: Option<Crop>,
-    prev_crop: Option<Crop>,
     /// When `cur` became drawable (fade start).
     ready_at: Option<f64>,
 }
 
 impl FadeState {
-    /// Cross-fade bookkeeping for a frame that shows `chosen` with the placement `crop`
-    /// (`loaded`: its texture is ready): the picture fading out with the placement it was drawn
-    /// with, how far the fade is (0..1), and whether the new picture is ready (until then
-    /// nothing moves; the image cache repaints when it is).
+    /// Cross-fade bookkeeping for a frame that shows `chosen` (`loaded`: its texture is
+    /// ready): the picture fading out, how far the fade is (0..1), and whether the new
+    /// picture is ready (until then nothing moves; the image cache repaints when it is).
     fn step(
         &mut self,
         chosen: &Option<PathBuf>,
-        crop: Option<Crop>,
         loaded: bool,
         now: f64,
         fade_secs: f64,
-    ) -> (Option<(PathBuf, Option<Crop>)>, f32, bool) {
+    ) -> (Option<PathBuf>, f32, bool) {
         if self.cur != *chosen {
             // Keep the old picture only if it was fully shown or fading in.
-            if self.ready_at.is_some() {
-                self.prev = self.cur.take();
-                self.prev_crop = self.cur_crop;
-            }
+            self.prev = if self.ready_at.is_some() { self.cur.take() } else { self.prev.take() };
             self.cur.clone_from(chosen);
             self.ready_at = None;
         }
-        self.cur_crop = crop;
         if self.ready_at.is_none() && (loaded || chosen.is_none()) {
             self.ready_at = Some(now);
         }
@@ -147,7 +138,7 @@ impl FadeState {
         if t >= 1.0 {
             self.prev = None;
         }
-        (self.prev.clone().map(|p| (p, self.prev_crop)), t, self.ready_at.is_some())
+        (self.prev.clone(), t, self.ready_at.is_some())
     }
 }
 
@@ -172,10 +163,6 @@ struct ElemState {
     tween: Option<(f32, f32, f64)>,
     /// A picture's video: its wait and fade-in (video.rs).
     video: Option<video::Clock>,
-    /// A blurred picture of the selected game's background: how far it has faded out under the
-    /// game's video (1 = gone), and when that was last worked out (`Renderer::under_video`).
-    under_video: f32,
-    under_at: f64,
 }
 
 /// Move `cur` towards `target` with exponential smoothing. Returns true while still moving.
@@ -202,9 +189,9 @@ pub struct Renderer {
     scroll_acc: f32,
     candidates: Vec<String>,
     /// Pictures of the items next to the selection (prefetch.rs), resolved once per selection.
-    neighbours: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
+    neighbours: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
     /// … and of the screen A opens next (`prefetch_view`).
-    ahead: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
+    ahead: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
     /// Size class a carousel / grid loaded its items at when last drawn, per (view, element).
     item_sizes: HashMap<(ViewKind, usize), ImgSize>,
     /// The user's controller "Look" switches (Settings → Visuals), applied over every theme.
@@ -213,10 +200,6 @@ pub struct Renderer {
     aspect_key: Option<String>,
     /// Theme videos playing in this renderer (video.rs).
     videos: crate::media::video::Videos,
-    /// The selected game's own video as last drawn, for the blurred pictures under it.
-    game_video: Option<video::Shown>,
-    /// The game's video heard, and the frame it was last drawn in (video.rs).
-    heard: Option<video::Heard>,
     /// Gradient meshes (gradient.rs), reused while their element doesn't change.
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
@@ -235,8 +218,8 @@ pub struct Renderer {
 /// The user's look switches. All on = the theme exactly as designed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewOpts {
-    /// On: the theme's blurred pictures aren't drawn ("Blurred backgrounds: Hidden").
-    pub hide_blurred: bool,
+    /// Off: blurred pictures are drawn sharp.
+    pub blur_background: bool,
     /// Off: full-screen background pictures are drawn at full strength (scrims stay, so text
     /// still reads).
     pub darken_background: bool,
@@ -258,26 +241,12 @@ pub struct ViewOpts {
     pub reduce_motion: bool,
     /// The player's "Game background" for the theme drawn (`{game.backdrop}`, backdrop.rs).
     pub game_background: crate::config::GameBackground,
-    /// Whether the selected game's own video is heard (controller mode sets it each frame).
-    pub video_sound: VideoSound,
-}
-
-/// "Game video sound": whether the selected game's own video is heard.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum VideoSound {
-    /// Its sound isn't decoded (the setting is off; the desktop's views).
-    #[default]
-    Off,
-    /// Decoded but not heard just now (a menu is open, Lodestar isn't in front): it keeps to the
-    /// picture, so it comes back in step.
-    Quiet,
-    Heard,
 }
 
 impl Default for ViewOpts {
     fn default() -> Self {
         ViewOpts {
-            hide_blurred: false,
+            blur_background: true,
             darken_background: true,
             show_titles: true,
             dim_not_installed: true,
@@ -287,7 +256,6 @@ impl Default for ViewOpts {
             videos: true,
             reduce_motion: false,
             game_background: crate::config::GameBackground::Theme,
-            video_sound: VideoSound::Off,
         }
     }
 }
@@ -302,7 +270,7 @@ impl ViewOpts {
 
     pub fn from_config(c: &crate::config::ControllerConfig) -> ViewOpts {
         ViewOpts {
-            hide_blurred: c.hides_blurred(),
+            blur_background: c.blur_background,
             darken_background: c.darken_background,
             show_titles: c.show_titles,
             dim_not_installed: c.darken_not_installed,
@@ -313,8 +281,6 @@ impl ViewOpts {
             reduce_motion: c.reduce_motion.unwrap_or_else(desktop_reduces_motion),
             // Per theme: the caller sets it for the theme it draws.
             game_background: crate::config::GameBackground::Theme,
-            // Controller mode sets it for what is on screen.
-            video_sound: VideoSound::Off,
         }
     }
 }
@@ -436,13 +402,10 @@ impl<'a, 'b> Frame<'a, 'b> {
 /// Item drawing parameters shared by carousel and grid.
 /// Image extras (`Element::Image`): a tint that changes across the picture and the text drawn
 /// when no picture exists.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct ImageExtra<'e> {
     pub fallback_text: Option<&'e str>,
     pub fallback_style: Option<&'e TextStyle>,
-    /// How much of the picture shows over its own opacity (1 = all): a blurred picture of the
-    /// game's background making way for its video (`Renderer::under_video`).
-    pub shows: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -521,8 +484,6 @@ impl Renderer {
             opts: ViewOpts::default(),
             aspect_key: None,
             videos: Default::default(),
-            game_video: None,
-            heard: None,
             gradients: Default::default(),
             fx_states: HashMap::new(),
             steps: Vec::new(),
@@ -539,8 +500,6 @@ impl Renderer {
             self.prepared.clear();
             self.item_sizes.clear();
             self.states.clear();
-            self.game_video = None;
-            self.heard = None;
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
@@ -573,7 +532,6 @@ impl Renderer {
         self.states.retain(|(k, _), _| *k != kind);
         self.row_states.retain(|(k, _, _), _| *k != kind);
         self.fx_states.retain(|(k, _), _| *k != kind);
-        self.game_video = self.game_video.filter(|s| s.kind != kind);
     }
 
     fn exists(&mut self, p: &Path) -> bool {
@@ -629,7 +587,6 @@ impl Renderer {
         // a tile per game), so what one draw used this frame is still there for the next.
         if self.upkept != Some(self.frame_nr) {
             let last = self.upkept.replace(self.frame_nr);
-            self.hush_unseen_video();
             self.gradients.next_frame();
             self.sweep_states();
             self.trim_arrangements(last);
@@ -819,21 +776,12 @@ impl Renderer {
         else {
             return;
         };
-        if self.hides(common) {
-            return;
-        }
-        let own_path = path;
-        let path = &*self.backdrop(f.theme, f.base.game, path, common.blur.get() > 0.0);
+        let path = &*self.backdrop(f.theme, f.base.game, path);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
         let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
-        if let Some((_, amount, games)) = &video {
-            self.video_shown(f, *games, *amount);
-        }
-        // A blurred picture of the game's background makes way for its video.
-        let shows = self.under_video(f, idx, common, own_path);
         let radius = common.radius().unwrap_or(0.0);
         let video_tint = tint.as_ref().map(Brush::first);
-        if let Some((tex, 1.0, _)) = &video {
+        if let Some((tex, 1.0)) = &video {
             self.paint_video(f, common, tex, 1.0, *fit, video_tint, radius);
             return;
         }
@@ -849,10 +797,10 @@ impl Renderer {
             tile.is_some(),
             common.radius().unwrap_or(0.0),
             overlay.as_ref(),
-            ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref(), shows },
+            ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
         );
         // A video fading in, over its still.
-        if let Some((tex, amount, _)) = video {
+        if let Some((tex, amount)) = video {
             self.paint_video(f, common, &tex, amount, *fit, video_tint, radius);
         }
     }

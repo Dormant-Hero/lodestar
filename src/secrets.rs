@@ -14,11 +14,7 @@
 //! - After that the app hands it every secret the config has whenever the settings are saved
 //!   (`Keeper::sync`), and it stores what changed and removes what was cleared.
 //! - A keyring that can't be used now (left locked, not answering) never leaves a key without a
-//!   place: the keys file takes it until the keyring can (see worker.rs). One that isn't there
-//!   at start may only be starting: it is waited for a while, and read when it comes up.
-//! - Keys config.toml says the keyring holds that it doesn't give back are never taken for
-//!   deleted: Settings says the keyring didn't give them back ([`Missing`]), and nothing is
-//!   written over them. The user may keep keys in the keys file instead ([`Place::OwnFile`]).
+//!   place: the keys file takes it until the keyring can (see worker.rs).
 //! - A config.toml that can't be read as settings gives no key: none is taken from it, and when
 //!   it mentions any ([`mentions`]), no copy of it is kept either. Settings names the keys it
 //!   named to type again ([`KeysLost`]).
@@ -27,14 +23,14 @@ mod file;
 mod service;
 mod worker;
 
-pub use service::{Bus, provider_named, provider_word};
+pub use service::Bus;
 
 use crate::config::Config;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Changed keys that no store can take (the keys file couldn't be read).
@@ -221,8 +217,6 @@ pub const NAMES_ONLY: &[&str] = &[
     "keys_in_keyring",
     // The names of keys the user cleared while a copy stayed in the keyring.
     "keys_cleared",
-    // The names of keys the keyring didn't give back that the user doesn't want asked for.
-    "keys_dismissed",
     // The keys a config.toml Lodestar couldn't read named, for Settings to ask for.
     "keys_lost",
     "keys_lost.names",
@@ -330,7 +324,7 @@ fn plain_words(text: &str, split: bool) -> String {
 const NAMES_ONLY_TABLE: &str = "keys_lost";
 
 /// The lists of key names config.toml keeps outside any table, by their whole paths.
-const NAMES_LISTS: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_dismissed", "keys_lost.names"];
+const NAMES_LISTS: &[&str] = &["keys_in_keyring", "keys_cleared", "keys_lost.names"];
 
 /// Word `token` of config text, between `before` and `after`, is part of a list of key names as
 /// Lodestar writes it, at its own place: the setting of such a list (`keys_in_keyring = [` at
@@ -385,7 +379,7 @@ fn in_names_list(before: &str) -> bool {
 }
 
 /// Setting `name`, written after config text `before`, is one of the lists of key names at its
-/// own place, at the start of its line: `keys_in_keyring`, `keys_cleared`, `keys_dismissed` or `keys_lost.names`
+/// own place, at the start of its line: `keys_in_keyring`, `keys_cleared` or `keys_lost.names`
 /// outside any table, or `names` under `[keys_lost]`.
 fn is_names_list(before: &str, name: &str) -> bool {
     // The names first: the table is looked for only for these.
@@ -579,8 +573,6 @@ pub enum Place {
     /// The private keys file for now: the desktop's keyring can't be used at the moment
     /// (`why`). The keys move into it on a later start, or when Settings asks.
     FileForNow { path: PathBuf, why: Fallback },
-    /// The private keys file, as the user chose in Settings: the keyring isn't looked for.
-    OwnFile(PathBuf),
 }
 
 /// Why the desktop's keyring isn't used now.
@@ -594,28 +586,6 @@ pub enum Fallback {
     Failed,
 }
 
-/// Keys config.toml says the keyring holds (`Start::recorded`) that it didn't give back. They
-/// may still be in it: nothing takes them for deleted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Missing {
-    pub names: BTreeSet<String>,
-    pub why: MissingWhy,
-}
-
-/// What Lodestar saw of the keyring that didn't give keys back (never a guess at the cause).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MissingWhy {
-    /// No keyring came up in the time Lodestar waited for one after its start.
-    NeverCame,
-    /// No keyring was on the bus when Lodestar looked, without a wait (after "Try the keyring
-    /// again", or when the bus couldn't be watched).
-    NotThere,
-    /// The keyring didn't answer, or answered with an error.
-    NoAnswer,
-    /// The keyring answered, without them.
-    WithoutThem,
-}
-
 /// What the keeper says after a step. `Debug` shows the keys' names only.
 #[derive(Clone, Default)]
 pub struct Report {
@@ -623,12 +593,6 @@ pub struct Report {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring; a later report has the answer.
     pub waiting: bool,
-    /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
-    pub watching: bool,
-    /// No session bus could be asked for a keyring (there is none, or a test home has none).
-    pub no_bus: bool,
-    /// Keys the keyring should hold that it didn't give back (None: none).
-    pub missing: Option<Missing>,
     /// A (re)load finished: `holds` is what was read.
     pub loaded: bool,
     /// What the store holds now (None: unknown).
@@ -652,8 +616,6 @@ impl std::fmt::Debug for Report {
         f.debug_struct("Report")
             .field("place", &self.place)
             .field("waiting", &self.waiting)
-            .field("watching", &self.watching)
-            .field("missing", &self.missing)
             .field("loaded", &self.loaded)
             .field("holds", &self.holds.as_ref().map(|v| v.keys().collect::<Vec<_>>()))
             .field("moved", &self.moved)
@@ -666,15 +628,9 @@ impl std::fmt::Debug for Report {
 }
 
 enum Job {
-    /// What the settings hold, and how many reads of the store (`Report::loaded`) the app had
-    /// taken when it sent them.
-    Sync(BTreeMap<String, String>, u64),
+    Sync(BTreeMap<String, String>),
     /// Settings' button: unlock the keyring, set it up, or try it again.
     UseKeyring,
-    /// Settings' button: keep keys in the keys file from now on.
-    KeepInFile,
-    /// Settings' "Dismiss": stop saying these keys weren't given back (they stay recorded).
-    ForgetMissing(BTreeSet<String>),
 }
 
 /// How a keeper starts.
@@ -690,14 +646,6 @@ pub struct Start {
     pub recorded: BTreeSet<String>,
     /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`).
     pub cleared: BTreeSet<String>,
-    /// Recorded keys the user doesn't want asked for when the keyring doesn't give them back
-    /// (`Config::keys_dismissed`).
-    pub dismissed: BTreeSet<String>,
-    /// How long to wait for a keyring that isn't there at start, or turns Lodestar away, to come up
-    /// (zero: not at all).
-    pub watch_for: Duration,
-    /// The user keeps keys in the keys file (`Config::private_file_only`).
-    pub own_file: bool,
     /// Called after each report (the app's repaint).
     pub wake: Box<dyn Fn() + Send>,
 }
@@ -710,9 +658,6 @@ pub struct Keeper {
     done: Receiver<()>,
     /// Set when quitting stops waiting: from then on the thread leaves the keys file alone.
     handed_over: Arc<AtomicBool>,
-    /// Reads of the store (`Report::loaded`) handed to the caller, which fills the settings
-    /// from each: a sync sent before the last one can't know the keys it read.
-    loads_taken: AtomicU64,
 }
 
 impl Keeper {
@@ -732,7 +677,7 @@ impl Keeper {
             log::warn!("couldn't start the secrets thread: {e}");
             let _ = failed.send(Report { problems: vec![NOT_KEPT.into()], ..Default::default() });
         }
-        Keeper { jobs, reports, done, handed_over, loads_taken: AtomicU64::new(0) }
+        Keeper { jobs, reports, done, handed_over }
     }
 
     /// Quitting: take no more jobs, and wait up to `timeout` for the ones handed over already.
@@ -740,7 +685,7 @@ impl Keeper {
     /// is the caller's: what the thread hadn't stored goes there (`keep_for_later`), and the
     /// thread, if it is still busy, changes the file no more.
     pub fn finish(self, timeout: Duration) -> (bool, Vec<Report>) {
-        let Keeper { jobs, reports, done, handed_over, .. } = self;
+        let Keeper { jobs, reports, done, handed_over } = self;
         drop(jobs);
         let finished = !matches!(done.recv_timeout(timeout), Err(crossbeam_channel::RecvTimeoutError::Timeout));
         handed_over.store(true, Ordering::SeqCst);
@@ -748,10 +693,9 @@ impl Keeper {
     }
 
     /// Store what changed in `wanted` (every secret the config holds) and remove the ones that
-    /// were cleared. Keys read since the last report taken (a keyring unlocked or come up
-    /// meanwhile) aren't in `wanted` yet: those are not removed.
+    /// were cleared.
     pub fn sync(&self, wanted: BTreeMap<String, String>) {
-        let _ = self.jobs.send(Job::Sync(wanted, self.loads_taken.load(Ordering::SeqCst)));
+        let _ = self.jobs.send(Job::Sync(wanted));
     }
 
     /// Use the keyring again: unlock it or set it up (the desktop asks), or look for it again
@@ -760,40 +704,14 @@ impl Keeper {
         let _ = self.jobs.send(Job::UseKeyring);
     }
 
-    /// Keep keys in the keys file from now on (what the keyring gave back is copied there; its
-    /// own copies stay).
-    pub fn keep_in_file(&self) {
-        let _ = self.jobs.send(Job::KeepInFile);
-    }
-
-    /// Stop saying the keys `names` weren't given back. They stay recorded, so clearing one later
-    /// still removes its copy; any copy in the keyring stays.
-    pub fn forget_missing(&self, names: BTreeSet<String>) {
-        let _ = self.jobs.send(Job::ForgetMissing(names));
-    }
-
-    /// The next report, if one came. One at a time: a read is counted as taken (for
-    /// [`Keeper::sync`]) only once the caller is done with the reports before it, so a save it
-    /// makes while handling an earlier read doesn't count a later one it hasn't seen.
-    pub fn next_report(&self) -> Option<Report> {
-        self.reports.try_recv().ok().inspect(|r| self.taken(r))
-    }
-
-    /// Reports sent and not taken yet (tests).
-    #[cfg(test)]
-    pub fn reports_waiting(&self) -> usize {
-        self.reports.len()
+    /// Reports since the last call.
+    pub fn reports(&self) -> Vec<Report> {
+        self.reports.try_iter().collect()
     }
 
     /// Wait for the next report (command-line runs and tests).
     pub fn wait(&self, timeout: Duration) -> Option<Report> {
-        self.reports.recv_timeout(timeout).ok().inspect(|r| self.taken(r))
-    }
-
-    fn taken(&self, r: &Report) {
-        if r.loaded {
-            self.loads_taken.fetch_add(1, Ordering::SeqCst);
-        }
+        self.reports.recv_timeout(timeout).ok()
     }
 }
 

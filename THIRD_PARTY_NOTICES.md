@@ -124,18 +124,17 @@ it. Their content belongs to them and their contributors.
 | Wikipedia | game descriptions (text under CC BY-SA 4.0) | https://www.wikipedia.org |
 | GameTDB | covers for Wii / GameCube / DS / 3DS games | https://www.gametdb.com |
 | RomM | games on your own RomM server | https://romm.app |
-| Ludusavi Manifest (GitHub) | where games keep their saves, for save backups (MIT, by mtkennerly; compiled from PCGamingWiki, whose content is CC BY-NC-SA 3.0) | https://github.com/mtkennerly/ludusavi-manifest |
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is
 not affiliated with or endorsed by any of them.
 
 ## Rust libraries built into Lodestar
 
-279 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
+273 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
 offered licences may be used; Lodestar takes the permissive ones (for self_cell: Apache-2.0,
 not GPL-2.0).
 
-### MIT OR Apache-2.0 (162)
+### MIT OR Apache-2.0 (158)
 
 - **accesskit** 0.25.2 — Copyright (c) The AccessKit contributors — https://github.com/AccessKit/accesskit
 - **ahash** 0.8.12 — Copyright (c) 2018 Tom Kaitchuck — https://github.com/tkaitchuck/ahash
@@ -146,7 +145,6 @@ not GPL-2.0).
 - **anyhow** 1.0.104 — Copyright (c) David Tolnay — https://github.com/dtolnay/anyhow
 - **arboard** 3.7.0 — Copyright (c) 2022 The Arboard contributors — https://github.com/1Password/arboard
 - **arc-swap** 1.9.5 — Copyright (c) 2017 arc-swap developers — https://github.com/vorner/arc-swap
-- **arraydeque** 0.5.1 — Copyright (c) 2018 Andy Lok <andylokandy@hotmail.com> — https://github.com/andylokandy/arraydeque
 - **arrayvec** 0.7.8 — Copyright (c) Ulrik Sverdrup "bluss" 2015-2023 — https://github.com/bluss/arrayvec
 - **as-raw-xcb-connection** 1.0.1 — Copyright 2019 as-raw-xcb-connection Contributers — https://github.com/psychon/as-raw-xcb-connection
 - **async-broadcast** 0.7.2 — Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts — https://github.com/smol-rs/async-broadcast
@@ -201,7 +199,6 @@ not GPL-2.0).
 - **futures-util** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **getrandom** 0.2.17 — Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-random/getrandom
 - **getrandom** 0.3.4 — Copyright (c) 2018-2025 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-random/getrandom
-- **getrandom** 0.4.3 — Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-random/getrandom
 - **gif** 0.14.2 — Copyright (c) 2015 nwin — https://github.com/image-rs/image-gif
 - **gilrs** 0.11.2 — Copyright (c) Arvamer — https://gitlab.com/gilrs-project/gilrs
 - **gilrs-core** 0.6.8 — Copyright (c) Mateusz Sieczko — https://gitlab.com/gilrs-project/gilrs
@@ -280,7 +277,6 @@ not GPL-2.0).
 - **toml_datetime** 1.1.3+spec-1.1.0 — Copyright Individual contributors; Copyright (c) Individual contributors — https://github.com/toml-rs/toml
 - **toml_parser** 1.1.6+spec-1.1.0 — Copyright Individual contributors; Copyright (c) Individual contributors — https://github.com/toml-rs/toml
 - **toml_writer** 1.2.0+spec-1.1.0 — Copyright Individual contributors; Copyright (c) Individual contributors — https://github.com/toml-rs/toml
-- **typed-path** 0.13.0 — Copyright (c) Chip Senkbeil — https://github.com/chipsenkbeil/typed-path
 - **typenum** 1.20.1 — Copyright 2014 Paho Lurie-Gregg; Copyright (c) 2014 Paho Lurie-Gregg — https://github.com/paholg/typenum
 - **unicode-segmentation** 1.13.3 — Copyright (c) 2015 The Rust Project Developers — https://github.com/unicode-rs/unicode-segmentation
 - **ureq** 3.5.2 — Copyright (c) 2019 Martin Algesten — https://github.com/algesten/ureq
@@ -297,10 +293,9 @@ not GPL-2.0).
 - **wl-clipboard-rs** 0.9.5 — Copyright (c) 2019 Ivan Molodetskikh — https://github.com/YaLTeR/wl-clipboard-rs
 - **x11rb** 0.13.2 — Copyright 2019 x11rb Contributers — https://github.com/psychon/x11rb
 - **x11rb-protocol** 0.13.2 — Copyright 2019 x11rb Contributers — https://github.com/psychon/x11rb
-- **yaml-rust2** 0.13.2 — Copyright (c) Yuheng Chen, Ethiraric, David Aguilar — https://github.com/Ethiraric/yaml-rust2
 - **zeroize** 1.9.2 — Copyright (c) 2018-2026 The RustCrypto Project Developers — https://github.com/RustCrypto/utils
 
-### MIT (55)
+### MIT (54)
 
 - **bytes** 1.12.2 — Copyright (c) 2018 Carl Lerche — https://github.com/tokio-rs/bytes
 - **calloop** 0.13.0 — Copyright (c) 2018 Victor Berger — https://github.com/Smithay/calloop
@@ -353,7 +348,6 @@ not GPL-2.0).
 - **zbus** 5.19.0 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors — https://github.com/z-galaxy/zbus/
 - **zbus_names** 4.3.5 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors — https://github.com/z-galaxy/zbus/
 - **zcheapstr** 1.4.0 — Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors — https://github.com/z-galaxy/zcheapstr/
-- **zip** 9.9.0 — Copyright (c) 2014 Mathijs van de Nes — https://github.com/zip-rs/zip2
 - **zmij** 1.0.23 — Copyright (c) David Tolnay — https://github.com/dtolnay/zmij
 - **zvariant** 5.15.1 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors — https://github.com/z-galaxy/zbus/
 - **zvariant_utils** 4.2.0 — Copyright (c) Zeeshan Ali Khan, turbocooler — https://github.com/z-galaxy/zbus/
@@ -454,10 +448,6 @@ not GPL-2.0).
 
 - **dpi** 0.1.2 — Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.; Copyright © 1993,2004 Sun Microsystems or Copyright © 2003-2011 David Schultz or Copyright © 2003-2009 Steven G. Kargl or Copyright © 2003-2009 Bruce D. Evans or Copyright © 2008 Stephen L. Moshier or Copyright © 2017-2018 Arm Limited — https://github.com/rust-windowing/winit
 
-### Apache-2.0 OR CC0-1.0 OR MIT-0 (1)
-
-- **constant_time_eq** 0.6.2 — Copyright (c) Cesar Eduardo Barros — https://codeberg.org/cesarb/constant_time_eq
-
 ### Apache-2.0 OR GPL-2.0-only (1)
 
 - **self_cell** 1.3.0 — Copyright (c) Lukas Bergdoll — https://github.com/Voultapher/self_cell
@@ -488,10 +478,10 @@ not GPL-2.0).
 
 ## Rust libraries used only while building
 
-35 build tools and code generators. They run on the build machine and are not part of the
+34 build tools and code generators. They run on the build machine and are not part of the
 program; listed for completeness.
 
-### MIT OR Apache-2.0 (24)
+### MIT OR Apache-2.0 (23)
 
 - **async-recursion** 1.2.0 — Copyright (c) Robert Usher — https://github.com/dcchut/async-recursion
 - **async-trait** 0.1.92 — Copyright (c) David Tolnay — https://github.com/dtolnay/async-trait
@@ -516,7 +506,6 @@ program; listed for completeness.
 - **toml_edit** 0.25.20+spec-1.1.0 — Copyright Individual contributors; Copyright (c) Individual contributors — https://github.com/toml-rs/toml
 - **vcpkg** 0.2.15 — Copyright (c) 2017 Jim McGrath — https://github.com/mcgoo/vcpkg-rs
 - **version_check** 0.9.5 — Copyright (c) 2017-2018 Sergio Benitez — https://github.com/SergioBenitez/version_check
-- **zeroize_derive** 1.5.0 — Copyright (c) 2019-2026 The RustCrypto Project Developers — https://github.com/RustCrypto/utils
 
 ### MIT (8)
 
@@ -2338,47 +2327,46 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
 <!-- cargo-lock (s = built in, b = build only, o = not in the Linux release build):
 s:accesskit@0.25.2 s:adler2@2.0.1 s:ahash@0.8.12 s:aho-corasick@1.1.5 o:android-activity@0.6.1
 o:android-properties@0.2.2 s:anstream@1.0.0 s:anstyle@1.0.14 s:anstyle-parse@1.0.0 s:anstyle-query@1.1.5
-o:anstyle-wincon@3.0.11 s:anyhow@1.0.104 s:arboard@3.7.0 s:arc-swap@1.9.5 s:arraydeque@0.5.1 s:arrayref@0.3.9
-s:arrayvec@0.7.8 s:as-raw-xcb-connection@1.0.1 s:async-broadcast@0.7.2 b:async-recursion@1.2.0
-b:async-trait@0.1.92 o:atomic-waker@1.1.2 b:autocfg@1.5.1 s:base64@0.23.1 o:bit-set@0.10.0 o:bit-vec@0.9.1
-s:bitflags@1.3.2 s:bitflags@2.13.2 s:block-buffer@0.10.4 o:block2@0.5.1 o:block2@0.6.2 o:bumpalo@3.20.4
-s:bytemuck@1.25.2 b:bytemuck_derive@1.12.1 s:byteorder-lite@0.1.0 s:bytes@1.12.2 s:calloop@0.13.0
-s:calloop@0.14.5 s:calloop-wayland-source@0.3.0 s:calloop-wayland-source@0.4.1 b:cc@1.11.3 s:cfg-if@1.0.5
-b:cfg_aliases@0.2.2 o:cgl@0.3.2 o:clipboard-win@5.4.3 o:codespan-reporting@0.13.1 s:color@0.3.3
-s:color_quant@1.1.0 s:colorchoice@1.0.5 o:combine@4.6.9 o:concurrent-queue@2.5.0 s:constant_time_eq@0.6.2
-o:cookie@0.18.2 o:cookie_store@0.22.1 o:core-foundation@0.9.4 o:core-foundation-sys@0.8.7
-o:core-graphics@0.23.2 o:core-graphics-types@0.1.3 s:core_detect@1.0.0 s:cpufeatures@0.2.17 s:crc32fast@1.5.5
-s:crossbeam-channel@0.5.17 s:crossbeam-queue@0.3.14 s:crossbeam-utils@0.8.23 o:crunchy@0.2.4
-s:crypto-common@0.1.7 s:cursor-icon@1.2.0 s:data-url@0.3.2 o:deranged@0.5.9 s:digest@0.10.7 s:dirs@7.0.0
-s:dirs-sys@0.5.0 o:dispatch@0.2.0 o:dispatch2@0.3.1 o:displaydoc@0.2.7 s:dlib@0.5.3 b:document-features@0.2.12
-s:downcast-rs@1.2.1 s:dpi@0.1.2 s:ecolor@0.37.0 s:eframe@0.37.0 s:egui@0.37.0 o:egui-wgpu@0.37.0
-s:egui-winit@0.37.0 s:egui_glow@0.37.0 s:either@1.19.0 s:emath@0.37.0 s:encoding_rs@0.8.44 s:endi@1.1.1
-s:enumflags2@0.7.12 b:enumflags2_derive@0.7.12 s:env_filter@2.1.0 s:env_logger@0.11.12 s:epaint@0.37.0
-s:epaint_default_fonts@0.37.0 s:equivalent@1.0.3 s:errno@0.3.15 o:error-code@3.4.0 s:euclid@0.22.14
-s:event-listener@5.4.2 s:event-listener-strategy@0.5.4 s:extended@0.1.0 s:fallible-iterator@0.3.0
-s:fallible-streaming-iterator@0.1.9 s:fastrand@2.5.0 o:fax@0.2.7 s:fdeflate@0.3.7 s:fearless_simd@0.4.1
-b:find-msvc-tools@0.1.15 s:fixedbitset@0.5.9 s:flate2@1.1.11 s:float-cmp@0.9.0 s:fnv@1.0.7 s:foldhash@0.1.5
-s:foldhash@0.2.0 s:font-types@0.12.7 o:foreign-types@0.5.0 o:foreign-types-macros@0.2.4
-o:foreign-types-shared@0.3.1 o:form_urlencoded@1.2.3 s:futures-core@0.3.34 s:futures-io@0.3.34
-s:futures-lite@2.6.1 b:futures-macro@0.3.34 s:futures-task@0.3.34 s:futures-util@0.3.34 s:generic-array@0.14.7
-s:gethostname@1.1.0 s:getrandom@0.2.17 s:getrandom@0.3.4 s:getrandom@0.4.3 s:gif@0.14.2 s:gilrs@0.11.2
-s:gilrs-core@0.6.8 b:gl_generator@0.14.0 o:glifo@0.3.0 s:glow@0.17.0 s:glutin@0.32.3 s:glutin-winit@0.5.0
-s:glutin_egl_sys@0.7.1 s:glutin_glx_sys@0.6.1 o:glutin_wgl_sys@0.6.1 s:guillotiere@0.7.0 o:half@2.7.1
-s:harfrust@0.12.0 s:hashbrown@0.15.5 s:hashbrown@0.17.1 s:hashlink@0.12.2 o:hermit-abi@0.5.3 s:hex@0.4.3
-s:http@1.5.0 s:httparse@1.10.1 o:icu_collections@2.4.0 o:icu_locale_core@2.4.0 o:icu_normalizer@2.4.0
-o:icu_normalizer_data@2.4.0 o:icu_properties@2.4.0 o:icu_properties_data@2.4.0 o:icu_provider@2.4.0
-o:idna@1.1.0 o:idna_adapter@1.2.2 s:image@0.25.10 s:image-webp@0.2.4 s:imagesize@0.15.0 s:indexmap@2.14.2
-s:inotify@0.11.5 s:inotify-sys@0.1.8 s:is_terminal_polyfill@1.70.2 s:itertools@0.15.0 s:itoa@1.0.19
-s:jiff@1.0.1 s:jiff-core@1.0.1 o:jiff-static@1.0.1 o:jni@0.22.4 o:jni-macros@0.22.4 o:jni-sys@0.3.1
-o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107 b:khronos_api@3.1.0 s:ksni@0.3.7
-s:kurbo@0.13.1 s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16 o:libredox@0.1.25
-s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1 s:linux-raw-sys@0.12.1
-s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0 s:log@0.4.35
-s:md-5@0.10.6 s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9 s:miniz_oxide@0.9.1
-s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2 o:ndk@0.9.0
-o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0 o:num-conv@0.2.2
-s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3 o:objc2@0.6.5
-o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2
+o:anstyle-wincon@3.0.11 s:anyhow@1.0.104 s:arboard@3.7.0 s:arc-swap@1.9.5 s:arrayref@0.3.9 s:arrayvec@0.7.8
+s:as-raw-xcb-connection@1.0.1 s:async-broadcast@0.7.2 b:async-recursion@1.2.0 b:async-trait@0.1.92
+o:atomic-waker@1.1.2 b:autocfg@1.5.1 s:base64@0.23.1 o:bit-set@0.10.0 o:bit-vec@0.9.1 s:bitflags@1.3.2
+s:bitflags@2.13.2 s:block-buffer@0.10.4 o:block2@0.5.1 o:block2@0.6.2 o:bumpalo@3.20.4 s:bytemuck@1.25.2
+b:bytemuck_derive@1.12.1 s:byteorder-lite@0.1.0 s:bytes@1.12.2 s:calloop@0.13.0 s:calloop@0.14.5
+s:calloop-wayland-source@0.3.0 s:calloop-wayland-source@0.4.1 b:cc@1.11.3 s:cfg-if@1.0.5 b:cfg_aliases@0.2.2
+o:cgl@0.3.2 o:clipboard-win@5.4.3 o:codespan-reporting@0.13.1 s:color@0.3.3 s:color_quant@1.1.0
+s:colorchoice@1.0.5 o:combine@4.6.9 o:concurrent-queue@2.5.0 o:cookie@0.18.2 o:cookie_store@0.22.1
+o:core-foundation@0.9.4 o:core-foundation-sys@0.8.7 o:core-graphics@0.23.2 o:core-graphics-types@0.1.3
+s:core_detect@1.0.0 s:cpufeatures@0.2.17 s:crc32fast@1.5.5 s:crossbeam-channel@0.5.17 s:crossbeam-queue@0.3.14
+s:crossbeam-utils@0.8.23 o:crunchy@0.2.4 s:crypto-common@0.1.7 s:cursor-icon@1.2.0 s:data-url@0.3.2
+o:deranged@0.5.9 s:digest@0.10.7 s:dirs@7.0.0 s:dirs-sys@0.5.0 o:dispatch@0.2.0 o:dispatch2@0.3.1
+o:displaydoc@0.2.7 s:dlib@0.5.3 b:document-features@0.2.12 s:downcast-rs@1.2.1 s:dpi@0.1.2 s:ecolor@0.37.0
+s:eframe@0.37.0 s:egui@0.37.0 o:egui-wgpu@0.37.0 s:egui-winit@0.37.0 s:egui_glow@0.37.0 s:either@1.19.0
+s:emath@0.37.0 s:encoding_rs@0.8.44 s:endi@1.1.1 s:enumflags2@0.7.12 b:enumflags2_derive@0.7.12
+s:env_filter@2.1.0 s:env_logger@0.11.12 s:epaint@0.37.0 s:epaint_default_fonts@0.37.0 s:equivalent@1.0.3
+s:errno@0.3.15 o:error-code@3.4.0 s:euclid@0.22.14 s:event-listener@5.4.2 s:event-listener-strategy@0.5.4
+s:extended@0.1.0 s:fallible-iterator@0.3.0 s:fallible-streaming-iterator@0.1.9 s:fastrand@2.5.0 o:fax@0.2.7
+s:fdeflate@0.3.7 s:fearless_simd@0.4.1 b:find-msvc-tools@0.1.15 s:fixedbitset@0.5.9 s:flate2@1.1.11
+s:float-cmp@0.9.0 s:fnv@1.0.7 s:foldhash@0.1.5 s:foldhash@0.2.0 s:font-types@0.12.7 o:foreign-types@0.5.0
+o:foreign-types-macros@0.2.4 o:foreign-types-shared@0.3.1 o:form_urlencoded@1.2.3 s:futures-core@0.3.34
+s:futures-io@0.3.34 s:futures-lite@2.6.1 b:futures-macro@0.3.34 s:futures-task@0.3.34 s:futures-util@0.3.34
+s:generic-array@0.14.7 s:gethostname@1.1.0 s:getrandom@0.2.17 s:getrandom@0.3.4 o:getrandom@0.4.3 s:gif@0.14.2
+s:gilrs@0.11.2 s:gilrs-core@0.6.8 b:gl_generator@0.14.0 o:glifo@0.3.0 s:glow@0.17.0 s:glutin@0.32.3
+s:glutin-winit@0.5.0 s:glutin_egl_sys@0.7.1 s:glutin_glx_sys@0.6.1 o:glutin_wgl_sys@0.6.1 s:guillotiere@0.7.0
+o:half@2.7.1 s:harfrust@0.12.0 s:hashbrown@0.15.5 s:hashbrown@0.17.1 s:hashlink@0.12.2 o:hermit-abi@0.5.3
+s:hex@0.4.3 s:http@1.5.0 s:httparse@1.10.1 o:icu_collections@2.4.0 o:icu_locale_core@2.4.0
+o:icu_normalizer@2.4.0 o:icu_normalizer_data@2.4.0 o:icu_properties@2.4.0 o:icu_properties_data@2.4.0
+o:icu_provider@2.4.0 o:idna@1.1.0 o:idna_adapter@1.2.2 s:image@0.25.10 s:image-webp@0.2.4 s:imagesize@0.15.0
+s:indexmap@2.14.2 s:inotify@0.11.5 s:inotify-sys@0.1.8 s:is_terminal_polyfill@1.70.2 s:itertools@0.15.0
+s:itoa@1.0.19 s:jiff@1.0.1 s:jiff-core@1.0.1 o:jiff-static@1.0.1 o:jni@0.22.4 o:jni-macros@0.22.4
+o:jni-sys@0.3.1 o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107 b:khronos_api@3.1.0
+s:ksni@0.3.7 s:kurbo@0.13.1 s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16
+o:libredox@0.1.25 s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1
+s:linux-raw-sys@0.12.1 s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0
+s:log@0.4.35 s:md-5@0.10.6 s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9
+s:miniz_oxide@0.9.1 s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2
+o:ndk@0.9.0 o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0
+o:num-conv@0.2.2 s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3
+o:objc2@0.6.5 o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2
 o:objc2-core-data@0.2.2 o:objc2-core-foundation@0.3.2 o:objc2-core-graphics@0.3.2 o:objc2-core-image@0.2.2
 o:objc2-core-location@0.2.2 o:objc2-encode@4.1.0 o:objc2-foundation@0.2.2 o:objc2-foundation@0.3.2
 o:objc2-io-kit@0.3.2 o:objc2-io-surface@0.3.2 o:objc2-link-presentation@0.2.2 o:objc2-metal@0.2.2
@@ -2411,30 +2399,29 @@ s:thiserror@1.0.69 s:thiserror@2.0.21 b:thiserror-impl@1.0.69 b:thiserror-impl@2
 o:time@0.3.55 o:time-core@0.1.9 o:time-macros@0.2.32 s:tiny-skia@0.12.0 s:tiny-skia-path@0.12.0 o:tinystr@0.8.5
 s:tokio@1.54.1 b:tokio-macros@2.7.2 s:toml@1.2.2+spec-1.1.0 s:toml_datetime@1.1.3+spec-1.1.0
 b:toml_edit@0.25.20+spec-1.1.0 s:toml_parser@1.1.6+spec-1.1.0 s:toml_writer@1.2.0+spec-1.1.0 s:tracing@0.1.44
-b:tracing-attributes@0.1.31 s:tracing-core@0.1.36 s:tree_magic_mini@3.2.2 o:type-map@0.5.1 s:typed-path@0.13.0
-s:typenum@1.20.1 o:uds_windows@1.2.1 s:unicode-general-category@1.1.0 s:unicode-ident@1.0.27
-s:unicode-properties@0.1.5 s:unicode-segmentation@1.13.3 o:unicode-width@0.2.3 s:untrusted@0.9.0 s:ureq@3.5.2
-s:ureq-proto@0.7.1 o:url@2.5.9 s:usvg@0.50.0 s:utf8-zero@0.8.1 o:utf8_iter@1.1.0 s:utf8parse@0.2.2
-o:utf_types@1.0.0 s:uuid@1.29.3 b:vcpkg@0.2.15 s:vec_map@0.8.2 s:vello_common@0.2.0 s:vello_cpu@0.2.0
-b:version_check@0.9.5 o:walkdir@2.5.1 o:wasi@0.11.1+wasi-snapshot-preview1 o:wasip2@1.0.4+wasi-0.2.12
-o:wasm-bindgen@0.2.130 o:wasm-bindgen-futures@0.4.80 o:wasm-bindgen-macro@0.2.130
-o:wasm-bindgen-macro-support@0.2.130 o:wasm-bindgen-shared@0.2.130 s:wayland-backend@0.3.17
-s:wayland-client@0.31.15 s:wayland-csd-frame@0.3.0 s:wayland-cursor@0.31.14 s:wayland-protocols@0.32.13
-s:wayland-protocols-experimental@20250721.0.1 s:wayland-protocols-misc@0.3.12 s:wayland-protocols-plasma@0.3.12
-s:wayland-protocols-wlr@0.3.12 b:wayland-scanner@0.31.11 s:wayland-sys@0.31.11 o:web-sys@0.3.107
-s:web-time@1.1.0 s:webpki-roots@1.0.12 s:weezl@0.1.12 o:wgpu@30.0.2 o:wgpu-core@30.0.2
-o:wgpu-core-deps-windows-linux-android@30.0.2 o:wgpu-hal@30.0.2 o:wgpu-naga-bridge@30.0.2 o:wgpu-types@30.0.2
-o:winapi-util@0.1.11 o:windows@0.62.2 o:windows-collections@0.3.2 o:windows-core@0.62.2 o:windows-future@0.3.2
-o:windows-implement@0.60.2 o:windows-interface@0.59.3 o:windows-link@0.2.1 o:windows-numerics@0.3.1
-o:windows-result@0.4.1 o:windows-strings@0.5.1 o:windows-sys@0.52.0 o:windows-sys@0.59.0 o:windows-sys@0.61.2
-o:windows-targets@0.52.6 o:windows-threading@0.2.1 o:windows_aarch64_gnullvm@0.52.6
-o:windows_aarch64_msvc@0.52.6 o:windows_i686_gnu@0.52.6 o:windows_i686_gnullvm@0.52.6
-o:windows_i686_msvc@0.52.6 o:windows_x86_64_gnu@0.52.6 o:windows_x86_64_gnullvm@0.52.6
-o:windows_x86_64_msvc@0.52.6 s:winit@0.30.13 s:winnow@1.0.5 o:wit-bindgen@0.57.1 s:wl-clipboard-rs@0.9.5
-o:writeable@0.6.4 s:x11-dl@2.21.0 s:x11rb@0.13.2 s:x11rb-protocol@0.13.2 s:xcursor@0.3.11 s:xkbcommon-dl@0.4.2
-s:xkeysym@0.2.1 b:xml-rs@0.8.29 s:yaml-rust2@0.13.2 o:yoke@0.8.4 o:yoke-derive@0.8.4 s:zbus@5.19.0
-b:zbus_macros@5.19.0 s:zbus_names@4.3.5 s:zcheapstr@1.4.0 s:zerocopy@0.8.64 o:zerocopy-derive@0.8.64
-o:zerofrom@0.1.8 o:zerofrom-derive@0.1.8 s:zeroize@1.9.2 b:zeroize_derive@1.5.0 o:zerotrie@0.2.5
-o:zerovec@0.11.9 o:zerovec-derive@0.11.7 s:zip@9.9.0 o:zlib-rs@0.6.8 s:zmij@1.0.23 s:zune-core@0.5.3
-s:zune-jpeg@0.5.15 s:zvariant@5.15.1 b:zvariant_derive@5.15.1 s:zvariant_utils@4.2.0
+b:tracing-attributes@0.1.31 s:tracing-core@0.1.36 s:tree_magic_mini@3.2.2 o:type-map@0.5.1 s:typenum@1.20.1
+o:uds_windows@1.2.1 s:unicode-general-category@1.1.0 s:unicode-ident@1.0.27 s:unicode-properties@0.1.5
+s:unicode-segmentation@1.13.3 o:unicode-width@0.2.3 s:untrusted@0.9.0 s:ureq@3.5.2 s:ureq-proto@0.7.1
+o:url@2.5.9 s:usvg@0.50.0 s:utf8-zero@0.8.1 o:utf8_iter@1.1.0 s:utf8parse@0.2.2 o:utf_types@1.0.0 s:uuid@1.29.3
+b:vcpkg@0.2.15 s:vec_map@0.8.2 s:vello_common@0.2.0 s:vello_cpu@0.2.0 b:version_check@0.9.5 o:walkdir@2.5.1
+o:wasi@0.11.1+wasi-snapshot-preview1 o:wasip2@1.0.4+wasi-0.2.12 o:wasm-bindgen@0.2.130
+o:wasm-bindgen-futures@0.4.80 o:wasm-bindgen-macro@0.2.130 o:wasm-bindgen-macro-support@0.2.130
+o:wasm-bindgen-shared@0.2.130 s:wayland-backend@0.3.17 s:wayland-client@0.31.15 s:wayland-csd-frame@0.3.0
+s:wayland-cursor@0.31.14 s:wayland-protocols@0.32.13 s:wayland-protocols-experimental@20250721.0.1
+s:wayland-protocols-misc@0.3.12 s:wayland-protocols-plasma@0.3.12 s:wayland-protocols-wlr@0.3.12
+b:wayland-scanner@0.31.11 s:wayland-sys@0.31.11 o:web-sys@0.3.107 s:web-time@1.1.0 s:webpki-roots@1.0.12
+s:weezl@0.1.12 o:wgpu@30.0.2 o:wgpu-core@30.0.2 o:wgpu-core-deps-windows-linux-android@30.0.2 o:wgpu-hal@30.0.2
+o:wgpu-naga-bridge@30.0.2 o:wgpu-types@30.0.2 o:winapi-util@0.1.11 o:windows@0.62.2 o:windows-collections@0.3.2
+o:windows-core@0.62.2 o:windows-future@0.3.2 o:windows-implement@0.60.2 o:windows-interface@0.59.3
+o:windows-link@0.2.1 o:windows-numerics@0.3.1 o:windows-result@0.4.1 o:windows-strings@0.5.1
+o:windows-sys@0.52.0 o:windows-sys@0.59.0 o:windows-sys@0.61.2 o:windows-targets@0.52.6
+o:windows-threading@0.2.1 o:windows_aarch64_gnullvm@0.52.6 o:windows_aarch64_msvc@0.52.6
+o:windows_i686_gnu@0.52.6 o:windows_i686_gnullvm@0.52.6 o:windows_i686_msvc@0.52.6 o:windows_x86_64_gnu@0.52.6
+o:windows_x86_64_gnullvm@0.52.6 o:windows_x86_64_msvc@0.52.6 s:winit@0.30.13 s:winnow@1.0.5
+o:wit-bindgen@0.57.1 s:wl-clipboard-rs@0.9.5 o:writeable@0.6.4 s:x11-dl@2.21.0 s:x11rb@0.13.2
+s:x11rb-protocol@0.13.2 s:xcursor@0.3.11 s:xkbcommon-dl@0.4.2 s:xkeysym@0.2.1 b:xml-rs@0.8.29 o:yoke@0.8.4
+o:yoke-derive@0.8.4 s:zbus@5.19.0 b:zbus_macros@5.19.0 s:zbus_names@4.3.5 s:zcheapstr@1.4.0 s:zerocopy@0.8.64
+o:zerocopy-derive@0.8.64 o:zerofrom@0.1.8 o:zerofrom-derive@0.1.8 s:zeroize@1.9.2 o:zerotrie@0.2.5
+o:zerovec@0.11.9 o:zerovec-derive@0.11.7 o:zlib-rs@0.6.8 s:zmij@1.0.23 s:zune-core@0.5.3 s:zune-jpeg@0.5.15
+s:zvariant@5.15.1 b:zvariant_derive@5.15.1 s:zvariant_utils@4.2.0
 -->

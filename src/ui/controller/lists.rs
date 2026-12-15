@@ -283,7 +283,7 @@ impl ControllerUi {
 
 /// A collection's name on its card and in Settings → Categories: tags with a "#", consoles
 /// without their maker.
-pub(crate) fn card_name(c: &Collection) -> String {
+pub(super) fn card_name(c: &Collection) -> String {
     match &c.kind {
         _ if is_hidden_collection(c) => c.name.clone(),
         CollectionKind::Tag(t) => format!("#{t}"),
