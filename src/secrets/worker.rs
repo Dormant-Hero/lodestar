@@ -301,7 +301,9 @@ impl Worker {
             && let Err(e) = self.file.put_all(&copy)
         {
             log::warn!("keys file: {e:#}");
-            problems.push(format!("{NOT_COPIED} ({e:#}), so it keeps using the keyring"));
+            // Said by where keys go now: a keyring that stopped answering isn't in use.
+            let then = if self.keyring().is_some() { "it keeps using the keyring" } else { "nothing changed" };
+            problems.push(format!("{NOT_COPIED} ({e:#}), so {then}"));
             self.send(Report { problems, ..Default::default() });
             return;
         }

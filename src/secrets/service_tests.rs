@@ -1858,6 +1858,15 @@ fn keeping_keys_after_the_keyring_stopped_answering_copies_what_it_gave() {
     k.sync(map(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]));
     let r = next(&k);
     assert!(matches!(r.place, Some(Place::FileForNow { .. })), "{r:?}");
+    // A keys file that can't take them: nothing changes, and the keyring isn't said to be used.
+    let kept = std::fs::read(&keys.path).unwrap();
+    std::fs::write(&keys.path, "[keys]\nromm-token = \"x\n").unwrap();
+    k.keep_in_file();
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { .. })), "{r:?}");
+    let [problem] = r.problems.as_slice() else { panic!("{r:?}") };
+    assert!(problem.ends_with("so nothing changed"), "{problem}");
+    std::fs::write(&keys.path, kept).unwrap();
     k.keep_in_file();
     let r = next(&k);
     assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
