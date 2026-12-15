@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.13 — 15 December 2026
 
 ### Controller mode
 - The menu is grouped so it no longer scrolls: Theme, Library, updates, Settings, Switch to desktop mode, Power and
