@@ -65,8 +65,9 @@ struct Shared {
     hung: u32,
     /// It has its name but can't open a session yet (still starting) …
     not_ready: bool,
-    /// … and how often it said so.
+    /// … and how often it said so, and what it says besides.
     refused: u32,
+    refusal: &'static str,
     /// CreateItem makes a new item even when asked to replace one.
     never_replace: bool,
     /// The keyring's clock for `Modified`.
@@ -119,7 +120,7 @@ impl Service {
             let mut s = self.0.lock();
             if s.not_ready {
                 s.refused += 1;
-                return Err(zbus::fdo::Error::Failed("not ready yet".into()));
+                return Err(zbus::fdo::Error::Failed(format!("not ready yet{}", s.refusal)));
             }
         }
         if algorithm != "plain" {
@@ -1166,6 +1167,26 @@ fn a_keyring_that_comes_up_before_it_is_ready_is_looked_at_again() {
     assert_eq!(r.place, Some(Place::Keyring(None)));
     assert!(r.loaded && !r.watching, "{r:?}");
     assert_eq!(r.holds.unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+}
+
+/// A keyring that has its name but refuses a session for the whole wait: it is looked at again
+/// every two seconds, and its refusal is logged as a warning once, not each time.
+#[test]
+fn a_keyring_that_keeps_refusing_is_warned_about_once() {
+    super::tests::secrets_log();
+    let tag = " (a test's keyring that keeps refusing)";
+    let Some(mock) = Mock::start(Shared { not_ready: true, refusal: tag, ..Default::default() }) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key"], Duration::from_secs(60));
+    assert!(next(&k).watching);
+    let t0 = Instant::now();
+    while mock.state.lock().refused < 3 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "looked at again");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let count = |lines: &[String]| lines.iter().filter(|l| l.contains(tag)).count();
+    assert!(count(&super::tests::secrets_log().lock()) >= 2);
+    assert_eq!(count(&super::tests::secrets_warnings().lock()), 1);
 }
 
 /// The tester's login: Lodestar starts before the keyring (not on the bus, and the bus can't

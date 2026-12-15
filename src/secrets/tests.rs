@@ -578,6 +578,9 @@ pub(super) fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
             if ["lodestar::secrets", "lodestar::app", "lodestar::config"].iter().any(|p| t.starts_with(p))
                 || line.contains(NEVER_LOGGED)
             {
+                if r.level() == log::Level::Warn {
+                    secrets_warnings().lock().push(line.clone());
+                }
                 secrets_log().lock().push(line);
             }
         }
@@ -589,6 +592,12 @@ pub(super) fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
         }
         parking_lot::Mutex::new(vec![])
     })
+}
+
+/// The lines of [`secrets_log`] logged as warnings.
+pub(super) fn secrets_warnings() -> &'static parking_lot::Mutex<Vec<String>> {
+    static LINES: std::sync::OnceLock<parking_lot::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    LINES.get_or_init(|| parking_lot::Mutex::new(vec![]))
 }
 
 #[test]

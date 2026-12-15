@@ -64,6 +64,9 @@ struct Worker {
     /// The last look for the keyring reached a session bus: without one no keyring was asked,
     /// and none is said not to have given keys back.
     bus_seen: bool,
+    /// How the keyring last refused to open: one still starting refuses the same way each time
+    /// it is looked at again during the wait, which is logged as a warning once.
+    refusal: Option<String>,
     /// The fallback the last report went out with.
     said: Cell<Option<Fallback>>,
     /// The problems the last report said: a report of a change of state alone says them again
@@ -97,6 +100,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         left_locked: false,
         waited_out: false,
         bus_seen: false,
+        refusal: None,
         said: Cell::new(None),
         problems: RefCell::default(),
         loads: 0,
@@ -197,8 +201,18 @@ impl Worker {
                         self.fallback = Some(Fallback::NotSetUp);
                     }
                     self.keyring = Some(k);
+                    self.refusal = None;
                 }
-                Err(e) => self.fallback = Some(failed("opening it", &e)),
+                Err(e) => {
+                    let said = format!("{e:#}");
+                    if self.watching && self.refusal.as_ref() == Some(&said) {
+                        log::debug!("keyring: opening it, again: {said}");
+                        self.fallback = Some(Fallback::Failed);
+                    } else {
+                        self.fallback = Some(failed("opening it", &e));
+                    }
+                    self.refusal = Some(said);
+                }
             },
         }
     }
