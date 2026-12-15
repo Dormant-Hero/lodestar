@@ -10,6 +10,8 @@ pub enum Use {
     Share,
     /// True / empty (conditions).
     Flag,
+    /// Only a picture's whole value: offered in the picture's own list, never added to a text.
+    Whole,
 }
 
 pub struct Binding {
@@ -80,7 +82,7 @@ pub const ALL: &[Binding] = &[
     b("Game art", "art.banner", "Banner", Picture),
     b("Game art", "art.icon", "Icon", Picture),
     b("Game art", "art.video", "The game's own video (a picture's video: video:{art.video})", Picture),
-    b("Game art", "game.backdrop", "The game's background, in the order of the Game background page", Picture),
+    b("Game art", "game.backdrop", "The game's background, in the order of the Game background page", Whole),
     b("Collection", "collection.name", "Name", Text),
     b("Collection", "collection.countlabel", "Games (“12 games”)", Text),
     b("Collection", "collection.count", "Number of games", Text),
