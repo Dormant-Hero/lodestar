@@ -708,16 +708,17 @@ fn a_stack_measures_the_games_background() {
     image::RgbImage::from_pixel(40, 40, image::Rgb([200, 40, 40])).save(&hero).unwrap();
     let mut with = game(1, "With");
     with.art = crate::model::Art { hero: Some(hero), ..Default::default() };
-    // The text's top once the picture had time to load.
-    let after = |src: &str| {
-        let mut rig = Rig::new(src, vec![with.clone()]);
-        let mut top = 0.0;
-        for i in 0..400 {
-            top = text_rect(&rig.frame(i as f64 / 60.0, 0), "AFTER").expect("the text is drawn").top();
-            std::thread::sleep(std::time::Duration::from_millis(2));
+    let top = |rig: &mut Rig, i: usize| text_rect(&rig.frame(i as f64 / 60.0, 0), "AFTER").expect("drawn").top();
+    let up = top(&mut Rig::new(&src("nothing.png"), vec![with.clone()]), 0);
+    // Drawn until the picture has loaded and pushed the text down (it loads on another thread).
+    let mut rig = Rig::new(&src("{game.backdrop}"), vec![with.clone()]);
+    let mut below = up;
+    for i in 0..5_000 {
+        below = top(&mut rig, i);
+        if below > up + 50.0 {
+            break;
         }
-        top
-    };
-    let (below, up) = (after(&src("{game.backdrop}")), after(&src("nothing.png")));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert!(below > up + 50.0, "the picture's box comes first ({below} vs {up})");
 }
