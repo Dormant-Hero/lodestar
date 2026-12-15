@@ -76,6 +76,10 @@ pub const BADGES_PER_LINE: Range = Range::new(1.0, 50.0);
 /// A text list's row height, a fraction of the screen height.
 pub const ROW_HEIGHT: Range = Range::new(0.005, f32::MAX);
 pub const MAX_LINES: Range = Range::new(1.0, 500.0);
+/// A picture's video: seconds it waits, seconds it fades in, times it plays (0 loops).
+pub const VIDEO_DELAY: Range = Range::new(0.0, 15.0);
+pub const VIDEO_FADE: Range = Range::new(0.0, 8.0);
+pub const VIDEO_PLAYS: Range = Range::new(0.0, 10.0);
 pub const FONT_SIZE: ByUnit =
     ByUnit { screen: Range::new(0.002, 0.5), points: Range::new(1.0, 400.0), widest: Range::new(0.002, 400.0) };
 pub const LINE_SPACING: Range = Range::new(0.3, 10.0);
@@ -331,6 +335,11 @@ fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Not
             }
             "textlist" => c.number(e, "row_height", ROW_HEIGHT),
             "text" => c.number(e, "max_lines", MAX_LINES),
+            "image" => {
+                c.number(e, "video_delay", VIDEO_DELAY);
+                c.number(e, "video_fade", VIDEO_FADE);
+                c.number(e, "video_plays", VIDEO_PLAYS);
+            }
             "box" | "scroll" => {
                 c.count(e, "", "row_sizes", TRACKS);
                 c.count(e, "", "column_sizes", TRACKS);
@@ -519,7 +528,7 @@ mod tests {
 
     #[test]
     fn each_range_keeps_its_ends_and_brings_a_value_past_them_back() {
-        let cases: [(&str, &str, Range); 13] = [
+        let cases: [(&str, &str, Range); 16] = [
             ("carousel", "visible_items", VISIBLE_ITEMS),
             ("carousel", "selected_scale", SELECTED_SCALE),
             ("grid", "columns", COLUMNS),
@@ -529,6 +538,9 @@ mod tests {
             ("badges", "per_line", BADGES_PER_LINE),
             ("textlist", "row_height", ROW_HEIGHT),
             ("text", "max_lines", MAX_LINES),
+            ("image", "video_delay", VIDEO_DELAY),
+            ("image", "video_fade", VIDEO_FADE),
+            ("image", "video_plays", VIDEO_PLAYS),
             ("rect", "blur", BLUR.screen),
             ("text", "style.font_size", FONT_SIZE.screen),
             ("text", "style.line_spacing", LINE_SPACING),
