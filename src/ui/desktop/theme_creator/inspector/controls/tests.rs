@@ -551,6 +551,16 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
 }
 
 #[test]
+fn only_a_pictures_own_path_offers_the_games_background() {
+    let offers = |view, key| picture_sources(view, key).iter().any(|(k, _)| *k == "{game.backdrop}");
+    assert!(offers(ViewKind::Games, "path") && offers(ViewKind::Details, "path"));
+    assert!(!offers(ViewKind::Games, "item_image"), "a list's items are drawn without it");
+    assert!(!offers(ViewKind::Collections, "path"), "no game there");
+    let added = crate::ui::desktop::theme_creator::bindings::ALL.iter().find(|b| b.key == "game.backdrop");
+    assert_ne!(added.map(|b| b.kind), Some(Use::Picture), "＋ Value adds to a text: never offered there");
+}
+
+#[test]
 fn a_picture_shows_now_by_its_files_name() {
     let path = "/home/someone/.local/share/Steam/appcache/librarycache/1/library_600x900.jpg";
     assert_eq!(now_line(path, Use::Picture), "Now: a picture (library_600x900.jpg)");

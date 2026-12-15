@@ -561,8 +561,9 @@ pub fn condition_mode(ui: &mut Ui, p: &mut Panel, visible_if: Option<&str>, hidd
     p.emit(ui, id, "hidden_if", hidden);
 }
 
-/// The pictures a picture key may name in the view being edited: (value, words).
-fn picture_sources(view: ViewKind) -> Vec<(&'static str, &'static str)> {
+/// The pictures a picture key may name in the view being edited: (value, words). The game's
+/// background only as a picture's own `path`, the one place it is put in.
+pub(super) fn picture_sources(view: ViewKind, key: &str) -> Vec<(&'static str, &'static str)> {
     let mut options: Vec<(&str, &str)> = if view == ViewKind::Collections {
         vec![
             ("{collection.hero}", "A recent game's background"),
@@ -570,15 +571,19 @@ fn picture_sources(view: ViewKind) -> Vec<(&'static str, &'static str)> {
             ("{collection.logo}", "A recent game's logo"),
         ]
     } else {
-        vec![
-            ("{art.cover}", "Cover"),
-            ("{art.hero}", "Background"),
-            ("{art.logo}", "Logo"),
-            ("{art.banner}", "Banner"),
-            ("{art.icon}", "Icon"),
-            ("{game.consoleart.mark}", "Its console's name badge"),
-            ("{game.consoleart.device}", "Its console's device"),
-        ]
+        let backdrop = (key == "path").then_some(("{game.backdrop}", "The game's background"));
+        backdrop
+            .into_iter()
+            .chain([
+                ("{art.cover}", "Cover"),
+                ("{art.hero}", "Background"),
+                ("{art.logo}", "Logo"),
+                ("{art.banner}", "Banner"),
+                ("{art.icon}", "Icon"),
+                ("{game.consoleart.mark}", "Its console's name badge"),
+                ("{game.consoleart.device}", "Its console's device"),
+            ])
+            .collect()
     };
     options.extend([
         ("{collection.art.card}", "Console card"),
@@ -593,7 +598,7 @@ fn picture_sources(view: ViewKind) -> Vec<(&'static str, &'static str)> {
 /// "File…"), or any value typed in. `file_only`: a file of the theme or none, nothing else
 /// offered. The new value when it changed.
 fn picture(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, now: &str, file_only: bool) -> Option<String> {
-    let options = if file_only { vec![] } else { picture_sources(p.view) };
+    let options = if file_only { vec![] } else { picture_sources(p.view, key) };
     let mut s = now.to_string();
     let mut chosen = None;
     let mut pick_file = false;
@@ -655,6 +660,11 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
                 p.files.push((Asset::Video, Slot::Video, "Choose a video"));
             }
             let has = c.video() == Some(GAME_VIDEO);
+            let videos: Vec<&str> = c.videos().collect();
+            if !videos.is_empty() {
+                let words = videos.join(", then ");
+                ui.label(RichText::new(format!("Plays {words}")).size(11.5).color(p.pal.dim));
+            }
             let tip = "Play the game's own clip or trailer (players add them in Lodestar); games without one \
                        show the pictures";
             if ui.add_enabled(!has, egui::Button::new("The game's video").small()).on_hover_text(tip).clicked() {
@@ -663,7 +673,7 @@ fn chain(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>) {
         });
     }
     if game_video {
-        c.set_video(Some(GAME_VIDEO.to_string()));
+        c.put_video_first(GAME_VIDEO);
     } else if picked.is_none() && !typed {
         return;
     }

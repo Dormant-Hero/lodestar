@@ -13,8 +13,14 @@
 - A game can have its own video: add it in Edit Game Details → Media → Video, or add many at once from the Add
   videos screen, which matches files to games by name and lets you place the rest yourself. Lodestar keeps its own
   copy, so moving or deleting the original file doesn't lose it.
-- Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md). The
-  built-in themes don't change.
+- Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md), wait a
+  moment before it starts, fade it in and play it a set number of times.
+- **Your choices for the controller theme** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
+  background**: the theme's choice, the game's video when it has one, the background picture or the cover. One
+  game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video). The
+  built-in themes look as before until you choose.
+- Themes say once what the game's background is (`[backdrop]`, see THEMES.md), and the theme creator has a Game
+  background page for it.
 
 ### Fixes
 - Games, clients and emulators that Lodestar starts show in the taskbar under their own name and icon, instead of as a

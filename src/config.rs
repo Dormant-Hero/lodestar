@@ -1180,6 +1180,30 @@ mod tests {
         );
     }
 
+    /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme
+    /// left at its own, and a choice a later Lodestar writes loads as the theme's own.
+    #[test]
+    fn game_background_is_kept_per_theme_identity() {
+        let mut c = Config::default();
+        c.controller.set_game_background("lodestar.shelf", GameBackground::Video);
+        c.controller.set_game_background("dir.night", GameBackground::Cover);
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.controller.game_background("lodestar.shelf"), GameBackground::Video);
+        assert_eq!(back.controller.game_background("dir.night"), GameBackground::Cover);
+        assert_eq!(back.controller.game_background("lodestar.atlas"), GameBackground::Theme);
+        // Back to the theme's own: its entry goes.
+        c.controller.set_game_background("dir.night", GameBackground::Theme);
+        c.controller.set_game_background("lodestar.shelf", GameBackground::Theme);
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("theme_choices"));
+        let later = "[controller.theme_choices.\"lodestar.shelf\"]\ngame_background = \"slideshow\"\n";
+        let (back, problems) = Config::parse_lenient(later);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.controller.game_background("lodestar.shelf"), GameBackground::Theme);
+        assert_eq!(GameBackground::Cover.next(), GameBackground::Theme);
+    }
+
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
     /// an older file (without the choice) shows everything, and ids this version doesn't know
     /// load without a problem and change nothing.

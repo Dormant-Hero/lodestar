@@ -45,6 +45,16 @@ fn label(e: &Element) -> String {
     if n.is_empty() { format!("a {}", super::ops::kind_word(e).to_lowercase()) } else { format!("“{n}”") }
 }
 
+/// `{game.backdrop}` anywhere but as a whole entry of a picture's `path`, where it is put in.
+fn misplaced_backdrop(e: &Element) -> bool {
+    use crate::theme::model::backdrop::BACKDROP;
+    let whole = match e {
+        Element::Image { path, .. } => path.0.iter().filter(|p| p.as_str() == BACKDROP).count(),
+        _ => 0,
+    };
+    texts(e).iter().map(|t| t.matches(BACKDROP).count()).sum::<usize>() > whole
+}
+
 /// Every text of an element that may hold bindings, with what it is.
 fn texts(e: &Element) -> Vec<&str> {
     let c = e.common();
@@ -87,7 +97,7 @@ fn files(e: &Element) -> Vec<&str> {
             if !first.is_empty() && !first.contains('{') {
                 v.push(first);
             }
-            v.extend(path.video().filter(|p| !p.contains('{')));
+            v.extend(path.videos().filter(|p| !p.contains('{')));
         }
         Element::TextList { selector_image: Some(p), .. } => v.push(p),
         Element::Rating { filled_path, unfilled_path, .. } => {
@@ -763,6 +773,16 @@ fn check_with<'a>(
             while let Some((p, e)) = stack.pop() {
                 let c = e.common();
                 let at = Some((kind, p.clone()));
+                if misplaced_backdrop(e) {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} ({vname}) uses the game's background ({{game.backdrop}}) where it shows nothing: it works only as a picture's whole value",
+                            label(e)
+                        ),
+                        at.clone(),
+                    );
+                }
                 for t in texts(e) {
                     for k in bindings::unknown_in(t) {
                         add(
@@ -1099,6 +1119,37 @@ id = "shelf"
             unknown_section_keys(&raw, &mut unknown);
             assert_eq!(unknown, Vec::<String>::new(), "{:?}", f.path());
         }
+    }
+
+    #[test]
+    fn the_games_background_is_a_value_lodestar_knows() {
+        let text = "[[games.elements]]\ntype = \"image\"\npath = [\"{game.backdrop}\", \"{art.cover}\"]\n";
+        let found = check(&file(text), None);
+        assert!(!found.iter().any(|f| f.text.contains("backdrop")), "{found:#?}");
+        for wrong in [
+            "type = \"image\"\npath = \"x{game.backdrop}\"",
+            "type = \"image\"\npath = \"video:{game.backdrop}\"",
+            "type = \"text\"\ntext = \"{game.backdrop}\"",
+            "type = \"grid\"\nitem_image = \"{game.backdrop}\"",
+            "type = \"image\"\npath = \"{art.cover}\"\nvisible_if = \"{game.backdrop}\"",
+        ] {
+            let found = check(&file(&format!("[[games.elements]]\n{wrong}\n")), None);
+            assert!(found.iter().any(|f| f.text.contains("where it shows nothing")), "{wrong}: {found:#?}");
+        }
+    }
+
+    #[test]
+    fn every_video_of_a_picture_missing_from_the_folder_is_named() {
+        let dir = tempfile::tempdir().expect("a folder");
+        std::fs::write(dir.path().join("hero.png"), b"x").expect("a file");
+        let folder = ThemeFolder::open(dir.path().to_path_buf());
+        let text = "[[games.elements]]\ntype = \"image\"\n\
+                    path = [\"video:{art.video}\", \"video:videos/intro.mp4\", \"video:videos/b.mp4\", \"hero.png\"]\n";
+        let found: Vec<String> = check(&file(text), Some(&*folder)).into_iter().map(|f| f.text).collect();
+        for name in ["videos/intro.mp4", "videos/b.mp4"] {
+            assert!(found.iter().any(|t| t.contains(name)), "{name}: {found:#?}");
+        }
+        assert!(!found.iter().any(|t| t.contains("hero.png") || t.contains("art.video")), "{found:#?}");
     }
 
     #[test]

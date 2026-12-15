@@ -99,6 +99,7 @@ impl Renderer {
                 if !path.is_bound() || !b.visible(common) {
                     continue;
                 }
+                let path = &*self.backdrop(f.theme, b.game, path);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
@@ -160,6 +161,7 @@ impl Renderer {
                     if !path.is_bound() || !b.visible(common) {
                         continue;
                     }
+                    let path = &*self.backdrop(theme, b.game, path);
                     let (path, fallbacks) = path.split();
                     let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
                     if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
@@ -221,5 +223,26 @@ mod tests {
         assert_eq!(neighbour_offsets(info(FocusKind::Grid { columns: 4 }, 12)), [1, 4, -1, -4, 12, -12]);
         assert_eq!(neighbour_offsets(info(FocusKind::Carousel { vertical: false }, 2)), [1, 2, -1, -2]);
         assert_eq!(neighbour_offsets(info(FocusKind::List, 8)), [1, 2, -1, -2, 8, -8]);
+    }
+
+    #[test]
+    fn the_next_screen_loads_the_games_background_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let theme = Theme::new(
+            "t",
+            ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n").unwrap(),
+            None,
+        );
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+        let ahead = r.ahead.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
+        assert!(ahead.iter().any(|(p, _)| *p == hero), "{ahead:?}");
     }
 }

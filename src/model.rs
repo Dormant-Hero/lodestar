@@ -621,6 +621,28 @@ pub struct UserEdits {
     /// touch it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata_source: Option<crate::metadata::MetaSource>,
+    /// Edit → Media → Video → "Show in controller themes": this game's own answer, over the
+    /// player's choice for the theme. None = follow that choice. A value a newer Lodestar wrote
+    /// reads as None.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "ThemeVideo::lenient")]
+    pub theme_video: Option<ThemeVideo>,
+}
+
+/// What a controller theme's game background shows for one game (`UserEdits::theme_video`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeVideo {
+    /// The game's own video first, whatever the choice for the theme.
+    Video,
+    /// Never a video of the game's, also in a theme that names `{art.video}` itself.
+    Pictures,
+}
+
+impl ThemeVideo {
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ThemeVideo>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(ThemeVideo::deserialize(v).ok())
+    }
 }
 
 /// A hand-placed logo on the game page, relative to the header image so it survives window
@@ -1500,6 +1522,19 @@ mod tests {
         user.fill_from(&with);
         assert_eq!(user.video, with.video);
         assert!(!Art { video: Some("/v.mp4".into()), ..Default::default() }.is_empty());
+    }
+
+    #[test]
+    fn a_games_theme_video_answer_in_edits_json() {
+        assert!(!serde_json::to_string(&UserEdits::default()).unwrap().contains("theme_video"));
+        let e = UserEdits { theme_video: Some(ThemeVideo::Pictures), ..Default::default() };
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains(r#""theme_video":"pictures""#), "{json}");
+        assert_eq!(serde_json::from_str::<UserEdits>(&json).unwrap(), e);
+        assert!(!e.is_empty());
+        // A value Lodestar doesn't know follows the theme; the other edits survive.
+        let e: UserEdits = serde_json::from_str(r#"{"notes":"hi","theme_video":"trailer"}"#).unwrap();
+        assert_eq!((e.theme_video, e.notes.as_str()), (None, "hi"));
     }
 
     #[test]

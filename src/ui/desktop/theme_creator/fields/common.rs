@@ -244,7 +244,7 @@ pub static TRANSITION: &[Row] = &[
     Row::new("opacity", "Fade to", Group::Motion, number(span(0.0, 1.0), 0.01), "How see-through it gets.")
         .unit(Unit::Fraction)
         .ghost(Ghost::Absent("unchanged"))
-        .adds("0"),
+        .adds("0.0"),
     Row::new("translate", "Slide by", Group::Motion, Widget::Points2, "How far it moves, across and down.")
         .unit(ACROSS_DOWN)
         .ghost(Ghost::Absent("unchanged"))

@@ -7,6 +7,7 @@ pub mod art_viewer;
 pub mod controller;
 pub mod credits;
 pub mod desktop;
+pub mod game_background;
 pub(crate) mod launching;
 pub mod platform_icons;
 pub mod theme_options;

@@ -27,7 +27,7 @@ hidden_if = "{collection.key} == fixture-collections-hidden"
 type = "image"
 name = "hero"
 size = [1.0, 1.0]
-path = ["video:{art.hero} fixture-video", "{art.hero} fixture-image-path", "{art.cover} fixture-image-fallback"]
+path = ["video:{art.hero} fixture-video", "video:{art.logo} fixture-video-two", "{art.hero} fixture-image-path", "{art.cover} fixture-image-fallback"]
 fallback_text = "{game.name} fixture-image-fallback-text"
 visible_if = "({game.installed} || {game.favorite}) && !(fixture-image-cond == x)"
 

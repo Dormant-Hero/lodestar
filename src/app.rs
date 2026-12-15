@@ -785,6 +785,19 @@ impl AppState {
         }
     }
 
+    /// The identity of the controller theme drawn, which the player's choices for it are kept
+    /// by (`ControllerConfig::theme_choices`). None for a theme the list doesn't hold (the
+    /// creator's test run).
+    pub fn controller_identity(&self) -> Option<&str> {
+        let key = &self.controller_theme.key;
+        self.themes.list().iter().find(|i| i.key == *key).map(|i| i.identity.as_str())
+    }
+
+    /// The player's "Game background" for the controller theme drawn.
+    pub fn game_background(&self) -> crate::config::GameBackground {
+        self.controller_identity().map(|id| self.config.controller.game_background(id)).unwrap_or_default()
+    }
+
     /// The listed theme `part`'s mode is set to, also when it fails to load (None: the saved
     /// choice names no installed theme). Removing, deleting and reloading a theme go by this.
     fn set_to(&self, part: Part) -> Option<&str> {

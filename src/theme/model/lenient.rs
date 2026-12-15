@@ -463,6 +463,7 @@ impl ThemeFile {
         }
         self.color_schemes.values_mut().for_each(|c| c.drop_edited_unread());
         self.collection_art.values_mut().for_each(|c| c.drop_edited_unread());
+        self.backdrop.drop_edited_unread();
         self.drop_edited_root_unread();
     }
 
@@ -527,6 +528,7 @@ impl ThemeFile {
         out.extend(self.desktop.controls.looks.iter().map(|(k, c)| (format!("[desktop.controls.{k}]"), &c.unread)));
         out.extend(self.color_schemes.iter().map(|(k, c)| (format!("[color_schemes.{k}]"), &c.unread)));
         out.extend(self.collection_art.iter().map(|(k, c)| (format!("[collection_art.{k}]"), &c.unread)));
+        out.push(("[backdrop]".into(), &self.backdrop.unread));
         out.retain(|(_, u)| !u.is_empty());
         out
     }

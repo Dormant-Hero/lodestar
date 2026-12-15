@@ -320,6 +320,25 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }
 
+/// A row whose control moves in steps under a whole number starts the key as a decimal: a
+/// key that holds a whole number stays one when the control changes it, so "1" would only ever
+/// move to 0, 1, 2 ….
+#[test]
+fn a_row_that_takes_fractions_starts_with_one() {
+    let shared = [common::COMMON, common::BOX_KEYS, common::TEXT_STYLE, common::TRANSITION, common::GRID_TILES];
+    let rows = kinds::KINDS.iter().flat_map(|k| k.rows()).chain(shared.into_iter().flatten());
+    let mut whole = vec![];
+    for r in rows {
+        if let (Widget::Number { step, .. }, Some(adds)) = (&r.widget, r.adds)
+            && *step < 1.0
+            && adds.parse::<i64>().is_ok()
+        {
+            whole.push(r.path);
+        }
+    }
+    assert!(whole.is_empty(), "{whole:?}");
+}
+
 #[test]
 fn the_shared_blocks_count_what_the_model_has() {
     let counts = [
@@ -358,6 +377,9 @@ fn every_kind() -> Vec<Element> {
             fallback_text: Some(text()),
             fallback_style: Some(text_style()),
             shadow: Some(shadow()),
+            video_delay: 1.5,
+            video_fade: 0.5,
+            video_plays: 2,
         },
         Element::Text {
             common: c(),
@@ -567,7 +589,7 @@ fn every_kind_has_one_row_per_key_of_its_own_and_no_more() {
             }
         }
     }
-    assert_eq!(own, 120, "the kinds' own keys");
+    assert_eq!(own, 123, "the kinds' own keys");
 }
 
 #[test]
@@ -804,6 +826,12 @@ fn every_section() -> ThemeFile {
             },
         )]
         .into(),
+        backdrop: crate::theme::Backdrop {
+            order: vec!["video".into(), "hero".into()],
+            systems: [("steam".to_string(), vec!["banner".to_string()])].into(),
+            extra: toml::Table::new(),
+            unread: Default::default(),
+        },
         unread: Default::default(),
     }
 }

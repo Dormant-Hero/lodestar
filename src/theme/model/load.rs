@@ -168,6 +168,7 @@ impl ThemeFile {
                 "sounds" => f.sounds = read_map(&k, v, &mut unread),
                 "color_schemes" => f.color_schemes = read_map(&k, v, &mut unread),
                 "collection_art" => f.collection_art = read_map(&k, v, &mut unread),
+                "backdrop" => read_into(&mut f.backdrop, k, v, &mut unread),
                 _ => {}
             }
         }

@@ -43,6 +43,11 @@ title = "builtin:titillium-web-bold"
 medium = "builtin:titillium-web"
 semibold = "builtin:titillium-web-semibold"
 
+# The game's background: what pictures naming {game.backdrop} show, in order. A player can
+# put another first, or the game's video, in Settings (Your choices for this theme).
+[backdrop]
+order = ["hero", "banner"]
+
 # ------------------------------------------------------------------ collections
 # Playnite has no page for this (it filters with presets in its top bar); here the same bars
 # frame the collections as cards.
@@ -314,7 +319,7 @@ name = "pn_picture"
 id = "pn_picture"
 z = -1
 placeholder = true
-path = ["{art.hero}", "{art.banner}"]
+path = "{game.backdrop}"
 size = [1.0, 1.0]
 fit = "cover"
 fade_ms = 300

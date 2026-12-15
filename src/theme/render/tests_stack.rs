@@ -691,3 +691,34 @@ fn a_border_width_draws_one_width_however_it_is_written() {
         assert!(file.to_theme_toml(None).unwrap().contains("border_width = 0.01\n"), "{w}");
     }
 }
+
+/// A picture showing the game's background holds its place in a stack, as a picture with no
+/// file doesn't.
+#[test]
+fn a_stack_measures_the_games_background() {
+    let src = |path: &str| {
+        format!(
+            "[[games.elements]]\ntype = \"stack\"\npos = [0.1, 0.1]\nsize = [0.5, 0]\n\
+             [[games.elements.children]]\ntype = \"image\"\npath = \"{path}\"\nsize = [0.2, 0.2]\n\
+             [[games.elements.children]]\ntype = \"text\"\ntext = \"AFTER\"\n"
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let hero = dir.path().join("hero.png");
+    image::RgbImage::from_pixel(40, 40, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+    let mut with = game(1, "With");
+    with.art = crate::model::Art { hero: Some(hero), ..Default::default() };
+    let top = |rig: &mut Rig, i: usize| text_rect(&rig.frame(i as f64 / 60.0, 0), "AFTER").expect("drawn").top();
+    let up = top(&mut Rig::new(&src("nothing.png"), vec![with.clone()]), 0);
+    // Drawn until the picture has loaded and pushed the text down (it loads on another thread).
+    let mut rig = Rig::new(&src("{game.backdrop}"), vec![with.clone()]);
+    let mut below = up;
+    for i in 0..5_000 {
+        below = top(&mut rig, i);
+        if below > up + 50.0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(below > up + 50.0, "the picture's box comes first ({below} vs {up})");
+}

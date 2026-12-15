@@ -97,6 +97,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 pub mod allow;
+pub mod backdrop;
+pub use backdrop::{BACKDROP, Backdrop};
 mod based;
 pub use based::Own;
 mod boxes;
@@ -652,6 +654,10 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn is_one(v: &f32) -> bool {
     *v == 1.0
 }
@@ -877,6 +883,9 @@ pub struct ThemeFile {
     /// The theme's own pictures per collection (see `CollectionArt`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub collection_art: BTreeMap<String, CollectionArt>,
+    /// What the theme calls the game's background (`{game.backdrop}`), see model/backdrop.rs.
+    #[serde(skip_serializing_if = "Backdrop::is_empty")]
+    pub backdrop: Backdrop,
     /// Top-level values that couldn't be read: a whole section by its name, or one entry of a
     /// map section (`[sounds]`, `[collection_art]` …) as `<section>.<entry>`.
     #[serde(skip)]
@@ -907,7 +916,21 @@ impl ThemeFile {
         let mut yes = false;
         self.each_element(&mut |_, e| {
             if let Element::Image { path, .. } = e
-                && path.video().is_some_and(|v| v.contains("{art.video}"))
+                && path.videos().any(|v| v.contains("{art.video}"))
+            {
+                yes = true;
+            }
+        });
+        yes
+    }
+
+    /// Some picture of the theme shows the game's background as `[backdrop]` names it
+    /// (`{game.backdrop}`), so the player's "Game background" changes what it shows.
+    pub fn shows_backdrop(&self) -> bool {
+        let mut yes = false;
+        self.each_element(&mut |_, e| {
+            if let Element::Image { path, .. } = e
+                && path.0.iter().any(|p| p == BACKDROP)
             {
                 yes = true;
             }
@@ -947,10 +970,27 @@ mod tests {
         assert!(with(r#"["video:{art.video}", "{art.hero}"]"#).plays_game_videos());
         assert!(!with(r#"["video:intro.mp4", "{art.hero}"]"#).plays_game_videos());
         assert!(!with(r#"["{art.hero}"]"#).plays_game_videos());
+        assert!(with(r#"["video:videos/default.mp4", "video:{art.video}"]"#).plays_game_videos());
         // None of Lodestar's own themes does: nothing changes for anyone who adds no video.
         for (key, t) in crate::theme::builtin::all() {
             assert!(!t.plays_game_videos(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_video_waits_fades_and_plays_as_the_theme_says_and_writes_nothing_unset() {
+        let text = "[[details.elements]]\ntype = \"image\"\npath = [\"video:{art.video}\", \"{art.hero}\"]\n";
+        let t = ThemeFile::parse(&format!("{text}video_delay = 1.5\nvideo_fade = 1\nvideo_plays = 2\n")).unwrap();
+        let Element::Image { video_delay, video_fade, video_plays, .. } = &t.details.as_ref().unwrap().elements[0]
+        else {
+            panic!()
+        };
+        assert_eq!((*video_delay, *video_fade, *video_plays), (1.5, 1.0, 2), "a whole number of seconds reads too");
+        let written = t.to_theme_toml(None).unwrap();
+        assert!(written.contains("video_delay = 1.5") && written.contains("video_plays = 2"), "{written}");
+        // A theme that sets none of them writes none of them.
+        let plain = ThemeFile::parse(text).unwrap().to_theme_toml(None).unwrap();
+        assert!(!plain.contains("video_"), "{plain}");
     }
 
     #[test]

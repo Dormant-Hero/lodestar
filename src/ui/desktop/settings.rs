@@ -19,6 +19,7 @@ mod general;
 mod metadata;
 mod sidebar;
 mod theme_options;
+mod your_choices;
 
 pub(crate) use achievements::AchPage;
 pub(crate) use appearance::theme_choice_label;

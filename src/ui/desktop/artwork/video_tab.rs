@@ -80,7 +80,7 @@ pub(super) fn video_panel(ui: &mut Ui, st: &mut AppState, d: &mut ArtDlg, pal: &
         });
     });
     ui.add_space(12.0);
-    in_controller_themes(ui, st, pal, fam);
+    in_controller_themes(ui, st, d.id, pal, fam);
 }
 
 /// The clip playing in the box once asked for, else the game's background with a play button.
@@ -224,20 +224,37 @@ fn buttons(ui: &mut Ui, st: &mut AppState, d: &mut ArtDlg, current: Option<&Path
     });
 }
 
-/// What the controller theme does with the game's video, with the way forward.
-fn in_controller_themes(ui: &mut Ui, st: &AppState, pal: &Pal, fam: &egui::FontFamily) {
+/// What the controller theme does with the game's video, with the way forward, and this game's
+/// own answer ("Show in controller themes"), kept with its edits at once.
+fn in_controller_themes(ui: &mut Ui, st: &mut AppState, id: GameId, pal: &Pal, fam: &egui::FontFamily) {
+    use crate::ui::game_background;
+    let Some(game) = st.library.get(id) else { return };
     ui.label(RichText::new("In controller themes").family(fam.clone()).size(15.0).color(pal.text));
-    let theme = &st.controller_theme.file;
-    let name = theme.theme.name.trim();
+    let own = game.edits.theme_video;
+    let mut pick = own;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Show in controller themes").size(12.5).color(pal.text));
+        let shown = game_background::FOR_GAME.iter().find(|(v, _)| *v == own).map_or("", |(_, l)| l);
+        egui::ComboBox::from_id_salt("theme_video").selected_text(shown).width(230.0).show_ui(ui, |ui| {
+            for (v, label) in game_background::FOR_GAME {
+                ui.selectable_value(&mut pick, v, label);
+            }
+        });
+    });
+    let theme = &st.controller_theme;
+    let name = theme.file.theme.name.trim();
     let name = if name.is_empty() { "Your controller theme" } else { name };
     let text = if !st.config.controller.theme_videos {
         "Theme videos are turned off in Settings → Controller, so themes show pictures.".to_string()
     } else if !crate::media::videos_available() {
         crate::media::deps::message(crate::media::deps::Need::Video)
-    } else if theme.plays_game_videos() {
-        format!("{name} plays the game's video on its page.")
     } else {
-        format!("{name} shows pictures as game backgrounds. Themes made for game videos play it.")
+        game_background::for_game(theme, name, game, st.game_background())
     };
     hint_text(ui, &text, pal);
+    if pick != own {
+        let mut e = game.edits.clone();
+        e.theme_video = pick;
+        st.set_edits(id, e);
+    }
 }

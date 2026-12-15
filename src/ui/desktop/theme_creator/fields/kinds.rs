@@ -282,7 +282,7 @@ static IMAGE: &[Row] = &[
         Group::Own,
         Widget::Chain,
         "A theme file or a value like {art.hero}; more than one are tried in order. A first entry \
-         \"video:<file>\" plays a video.",
+         \"video:<file>\" plays a video; more \"video:\" entries after it are tried when it's missing.",
     ),
     Row::new("fit", "Fit", Group::Own, Widget::Choice(FIT), "How the picture fills its box."),
     Row::new(
@@ -322,6 +322,36 @@ static IMAGE: &[Row] = &[
     .applies(Applies::While("fallback_text", Test::Set))
     .ghost(Ghost::Absent("the theme's text")),
     shadow("A shadow under the picture."),
+    Row::new(
+        "video_delay",
+        "Video waits",
+        Group::Own,
+        number(Limit::Model(limits::VIDEO_DELAY), 0.1),
+        "Seconds the picture shows first, each time the game is selected, before its video starts.",
+    )
+    .applies(Applies::While("path", Test::Video))
+    .ghost(Ghost::Absent("starts at once"))
+    .adds("1.5"),
+    Row::new(
+        "video_fade",
+        "Video fades in",
+        Group::Own,
+        number(Limit::Model(limits::VIDEO_FADE), 0.1),
+        "Seconds the video takes to fade in over the picture.",
+    )
+    .applies(Applies::While("path", Test::Video))
+    .ghost(Ghost::Absent("at once"))
+    .adds("1.0"),
+    Row::new(
+        "video_plays",
+        "Video plays",
+        Group::Own,
+        number(Limit::Model(limits::VIDEO_PLAYS), 1.0),
+        "How many times the video plays before the picture shows again; 0 loops it.",
+    )
+    .applies(Applies::While("path", Test::Video))
+    .ghost(Ghost::Absent("loops"))
+    .adds("1"),
 ];
 
 static TEXT: &[Row] = &[

@@ -12,6 +12,7 @@
 //! Per-frame work is proportional to the number of *visible* items. Smooth scrolling, image
 //! cross-fades and text auto-scroll request repaints only while they move.
 
+mod backdrop;
 pub mod bind;
 mod boxes;
 pub mod draw;
@@ -41,6 +42,7 @@ use crate::library::Collection;
 use crate::model::{ControllerSupport, Game};
 use crate::theme::fonts::FontRegistry;
 use crate::theme::*;
+pub use backdrop::picks as backdrop_picks;
 use draw::*;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
@@ -159,6 +161,8 @@ struct ElemState {
     focus: FocusAnim,
     /// Carousel with a `focus` transition: the scroll's start value, target and start time.
     tween: Option<(f32, f32, f64)>,
+    /// A picture's video: its wait and fade-in (video.rs).
+    video: Option<video::Clock>,
 }
 
 /// Move `cur` towards `target` with exponential smoothing. Returns true while still moving.
@@ -235,6 +239,8 @@ pub struct ViewOpts {
     /// Theme transitions jump to their end state (`[controller] reduce_motion`, else the
     /// desktop's "no animations").
     pub reduce_motion: bool,
+    /// The player's "Game background" for the theme drawn (`{game.backdrop}`, backdrop.rs).
+    pub game_background: crate::config::GameBackground,
 }
 
 impl Default for ViewOpts {
@@ -249,6 +255,7 @@ impl Default for ViewOpts {
             text_scale: 1.0,
             videos: true,
             reduce_motion: false,
+            game_background: crate::config::GameBackground::Theme,
         }
     }
 }
@@ -272,6 +279,8 @@ impl ViewOpts {
             text_scale: c.text_size.factor(),
             videos: c.theme_videos,
             reduce_motion: c.reduce_motion.unwrap_or_else(desktop_reduces_motion),
+            // Per theme: the caller sets it for the theme it draws.
+            game_background: crate::config::GameBackground::Theme,
         }
     }
 }
@@ -750,12 +759,30 @@ impl Renderer {
     }
 
     fn draw_image_element(&mut self, f: &mut Frame, idx: usize, el: &Element) {
-        let Element::Image { common, path, fit, tint, tile, overlay, fallback_text, fallback_style, .. } = el else {
+        let Element::Image {
+            common,
+            path,
+            fit,
+            tint,
+            tile,
+            overlay,
+            fallback_text,
+            fallback_style,
+            video_delay,
+            video_fade,
+            video_plays,
+            ..
+        } = el
+        else {
             return;
         };
-        if let Some(v) = path.video()
-            && self.draw_video(f, common, v, *fit, tint.as_ref().map(Brush::first), common.radius().unwrap_or(0.0))
-        {
+        let path = &*self.backdrop(f.theme, f.base.game, path);
+        let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
+        let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
+        let radius = common.radius().unwrap_or(0.0);
+        let video_tint = tint.as_ref().map(Brush::first);
+        if let Some((tex, 1.0)) = &video {
+            self.paint_video(f, common, tex, 1.0, *fit, video_tint, radius);
             return;
         }
         let (first, rest) = path.split();
@@ -772,6 +799,10 @@ impl Renderer {
             overlay.as_ref(),
             ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
         );
+        // A video fading in, over its still.
+        if let Some((tex, amount)) = video {
+            self.paint_video(f, common, &tex, amount, *fit, video_tint, radius);
+        }
     }
 
     fn draw_text_element(&mut self, f: &mut Frame, idx: usize, el: &Element) {
@@ -933,5 +964,7 @@ pub fn luminance(c: Color32) -> f32 {
 mod tests;
 #[cfg(test)]
 mod tests_stack;
+#[cfg(test)]
+mod tests_video;
 #[cfg(test)]
 mod tests_viewbox;

@@ -50,13 +50,21 @@ pub struct Theme {
     folder: Option<Arc<ThemeFolder>>,
     /// `file.collection_art` as files of the folder.
     own_art: BTreeMap<String, console_art::OwnArt>,
+    /// `file.backdrop` as drawing uses it.
+    backdrop: model::backdrop::Orders,
 }
 
 impl Theme {
     pub fn new(key: impl Into<String>, file: ThemeFile, folder: Option<Arc<ThemeFolder>>) -> Theme {
-        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new() };
+        let backdrop = file.backdrop.orders();
+        let mut t = Theme { key: key.into(), file, folder, own_art: BTreeMap::new(), backdrop };
         t.own_art = console_art::own_art(&t);
         t
+    }
+
+    /// What the theme calls the game's background (`{game.backdrop}`).
+    pub fn backdrop(&self) -> &model::backdrop::Orders {
+        &self.backdrop
     }
 
     /// The theme's own console pictures (`[collection_art]`) that are files of its folder.
@@ -102,10 +110,9 @@ pub struct ThemeInfo {
     pub meta: ThemeMeta,
     /// None = built-in.
     pub dir: Option<PathBuf>,
-    /// What Lodestar keeps per theme is keyed by this (identities.rs). The loader reads it once
-    /// the stored theme choice is an identity; nothing looks a theme up by it before then,
-    /// because a folder key is itself a valid id (see `load_checked`).
-    #[allow(dead_code)]
+    /// What Lodestar keeps per theme is keyed by this (identities.rs): the player's choices
+    /// for it (`ControllerConfig::theme_choices`). The stored theme choice is still a folder
+    /// key, not an identity, because a folder key is itself a valid id (see `load_checked`).
     pub identity: String,
     /// Lodestar's importer made the folder (its options can be rebuilt).
     pub imported: bool,

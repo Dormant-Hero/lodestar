@@ -33,6 +33,11 @@ bold = "system:sans-bold"
 title = "system:display"
 medium = "system:sans-semibold"
 
+# The game's background: what pictures naming {game.backdrop} show, in order. A player can
+# put another first, or the game's video, in Settings (Your choices for this theme).
+[backdrop]
+order = ["hero"]
+
 # ------------------------------------------------------------------ collections
 
 [collections]
@@ -173,7 +178,7 @@ type = "image"
 name = "hero"
 id = "hero"
 z = 1
-path = "{art.hero}"
+path = "{game.backdrop}"
 size = [1.0, 0.7]
 fit = "cover"
 opacity = 0.95

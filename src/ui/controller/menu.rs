@@ -184,6 +184,8 @@ pub enum Setting {
     KeyboardPrompts,
     /// Settings → Visuals: theme videos.
     Videos,
+    /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
+    GameBackground,
     /// Settings → Audio.
     NavSounds,
     Music,

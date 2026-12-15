@@ -26,8 +26,11 @@ pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
     match e {
         Element::Image { path, fallback_text, .. } => {
             let pictures = path.pictures().iter().map(String::as_str);
-            for s in path.video().into_iter().chain(pictures).chain(fallback_text.as_deref()) {
+            for s in path.videos().chain(pictures).chain(fallback_text.as_deref()) {
                 f(s, t);
+            }
+            if path.0.iter().any(|e| e == crate::theme::BACKDROP) {
+                super::super::backdrop::texts().for_each(|s| f(s, t));
             }
         }
         Element::Text { common, text, .. } => f(text, if common.chips { Use::Chips } else { t }),

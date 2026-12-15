@@ -1127,12 +1127,19 @@ impl ControllerUi {
         }
     }
 
+    /// The renderer's options for this frame: the controller settings, the player's Game
+    /// background for the theme drawn, and theme videos resting while a game runs.
+    fn view_opts(&self, st: &AppState) -> crate::theme::render::ViewOpts {
+        let mut o = crate::theme::render::ViewOpts::from_config(&st.config.controller);
+        o.game_background = st.game_background();
+        o.videos &= self.running.is_none();
+        o
+    }
+
     /// Bring this frame's state up to date before input is handled: view options, the lists,
     /// the home page, the running game, the pointer.
     fn frame_start(&mut self, ui: &egui::Ui, st: &mut AppState, has_input: bool, now: f64) {
-        self.renderer.opts = crate::theme::render::ViewOpts::from_config(&st.config.controller);
-        // Theme videos rest while a game runs.
-        self.renderer.opts.videos &= self.running.is_none();
+        self.renderer.opts = self.view_opts(st);
         log::trace!("controller frame");
         if self.categories != st.config.controller.categories {
             self.categories.clone_from(&st.config.controller.categories);

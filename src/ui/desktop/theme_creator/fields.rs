@@ -632,6 +632,7 @@ impl Row {
                     Test::Set => format!("Only used when {label} is set"),
                     Test::OneOf(words) => format!("Only used when {label} is {}", said(sibling, words)),
                     Test::NoneOf(words) => format!("Not used when {label} is {}", said(sibling, words)),
+                    Test::Video => format!("Only used when {label} plays a video"),
                 })
             }
             Applies::InBox | Applies::InStack | Applies::Placed | Applies::DesktopView | Applies::BaseOnly => {
@@ -651,6 +652,12 @@ impl Test {
             Test::Set => value.is_some_and(|v| v.as_str() != Some("")),
             Test::OneOf(words) => value.is_some_and(|v| words.contains(&word(v).as_str())),
             Test::NoneOf(words) => !value.is_some_and(|v| words.contains(&word(v).as_str())),
+            Test::Video => {
+                let video = |v: &toml::Value| {
+                    v.as_str().is_some_and(|s| s.starts_with("video:") || s == crate::theme::BACKDROP)
+                };
+                value.is_some_and(|v| video(v) || v.as_array().is_some_and(|a| a.iter().any(video)))
+            }
         }
     }
 }
@@ -677,6 +684,9 @@ pub enum Test {
     NoneOf(&'static [&'static str]),
     /// The sibling is set.
     Set,
+    /// The sibling, a picture's path, names a video, or the game's background (which can be
+    /// one).
+    Video,
 }
 
 /// The rows of an element kind (`"carousel"`), in the panel's order.

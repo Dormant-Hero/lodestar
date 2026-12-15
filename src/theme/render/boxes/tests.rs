@@ -460,6 +460,15 @@ fn each_leaf_kind_takes_the_size_it_measures() {
 }
 
 #[test]
+fn a_picture_showing_the_games_background_is_measured_by_that_picture() {
+    let src = format!("{PAGE}type = \"image\"\nid = \"bg\"\npath = \"{{game.backdrop}}\"\n");
+    let mut h = Harness::with_files(&src, &[("hero.png", 40, 20)]);
+    // Without a picture it takes no space (`each_leaf_kind_takes_the_size_it_measures`).
+    h.game.art.hero = Some(h.theme.dir().unwrap().join("hero.png"));
+    h.draw_until(vec2(800.0, 400.0), 2_000, &|_| rect_of("bg").width() > 0.0);
+}
+
+#[test]
 fn a_leaf_under_half_a_pixel_is_not_drawn() {
     let src = format!(
         "{PAGE}type = \"rect\"\nid = \"r\"\ncolor = \"#ff0000\"\n\

@@ -48,6 +48,7 @@ static CONTROL_LOOK_TABLE: Widget = Widget::Table(CONTROL_LOOK);
 static VIEW_TABLE: Widget = Widget::Table(VIEW);
 static SCHEME_TABLE: Widget = Widget::Table(COLOR_SCHEME);
 static ART_TABLE: Widget = Widget::Table(COLLECTION_ART);
+static BACKDROP_ORDER: Widget = Widget::List(&Widget::Choice(BACKDROP_PICKS));
 static PATCH_SET_TABLE: Widget = Widget::Table(PATCH_SET);
 static PATCHES: Widget = Widget::Map(&Widget::Children);
 
@@ -445,6 +446,24 @@ static COLLECTION_ART: &[Row] = &[
         .file_only(),
 ];
 
+/// `[backdrop]`'s pictures, by the word the file writes.
+static BACKDROP_PICKS: &[(&str, &str)] = &[
+    ("video", "The game's video"),
+    ("hero", "Background picture"),
+    ("banner", "Banner"),
+    ("cover", "Cover"),
+    ("logo", "Logo"),
+    ("icon", "Icon"),
+    ("console", "Console picture"),
+];
+
+/// `[backdrop]`: the game's background (the Game background page).
+static BACKDROP: &[Row] = &[
+    row("order", "Every game", Group::Own, BACKDROP_ORDER, "The pictures tried, in order.")
+        .ghost(Ghost::Absent("Lodestar's: background picture, banner, cover, console picture")),
+    row("systems", "Per console", Group::Own, Widget::Map(&BACKDROP_ORDER), "A console's or store's own order."),
+];
+
 /// A variant, screen shape or console look: changes to elements, by view and element id.
 static PATCH_SET: &[Row] = &[
     row("collections", "Consoles", Group::Own, PATCHES, "Changes to the consoles screen's elements."),
@@ -489,5 +508,12 @@ pub static THEME_FILE: &[Row] = &[
         Group::Own,
         Widget::Map(&ART_TABLE),
         "The theme's own pictures per console.",
+    ),
+    row(
+        "backdrop",
+        "Background",
+        Group::Own,
+        Widget::Table(BACKDROP),
+        "What pictures showing {game.backdrop} show, in order.",
     ),
 ];

@@ -137,6 +137,10 @@ impl ControllerUi {
                         .unwrap_or_else(|| "Theme's own".into());
                     v.push(Item::value("Theme colours", cur, Act::SchemeMenu));
                 }
+                if crate::ui::game_background::shown(st) {
+                    let cur = crate::ui::game_background::short(st.game_background());
+                    v.push(Item::value("Game background", cur, Act::Setting(Setting::GameBackground)));
+                }
                 if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
                     if n > 0 {
@@ -446,6 +450,12 @@ impl ControllerUi {
             }
             return;
         }
+        if s == Setting::GameBackground {
+            // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
+            crate::ui::game_background::set(st, st.game_background().next());
+            self.refresh_settings(st);
+            return;
+        }
         apply(&mut st.config, s);
         if s == Setting::Achievements {
             // Answers so far followed the old setting.
@@ -496,6 +506,8 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
+        // Per theme: `apply_setting` sets it.
+        Setting::GameBackground => {}
     }
 }
 
@@ -769,5 +781,38 @@ text = "{system.battery}"
         apply(&mut st.config, Setting::MusicAuto);
         assert_eq!(st.config.controller.music_folder, None);
         assert_eq!(st.config.controller.music, crate::config::AudioMode::Auto, "unchanged by the folder");
+    }
+
+    /// "Game background" is listed for a theme that names the game's background, and each
+    /// press keeps the next choice for that theme, by its identity.
+    #[test]
+    fn game_background_is_kept_for_the_theme_drawn() {
+        use crate::config::GameBackground;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let row = |st: &AppState| {
+            ControllerUi::settings_items(st, 1)
+                .into_iter()
+                .find(|i| i.act == Some(Act::Setting(Setting::GameBackground)))
+                .and_then(|i| i.value)
+        };
+        let key = crate::theme::builtin::SOURCES[0].0;
+        let plain =
+            crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\n");
+        st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new(key, plain.unwrap(), None));
+        assert_eq!(row(&st), None, "a theme that doesn't name it offers no choice");
+        let named =
+            crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n");
+        st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new(key, named.unwrap(), None));
+        assert_eq!(row(&st).as_deref(), Some("Theme's choice"));
+        let mut ui = ControllerUi::new();
+        ui.apply_setting(&mut st, Setting::GameBackground);
+        assert_eq!(row(&st).as_deref(), Some("Video"));
+        let identity = crate::theme::model::ident::builtin_identity(key);
+        assert_eq!(st.config.controller.game_background(&identity), GameBackground::Video);
+        let saved = crate::config::Config::load(&st.paths);
+        assert_eq!(saved.controller.game_background(&identity), GameBackground::Video, "saved");
+        // The renderer gets it with the controller's other view options.
+        assert_eq!(ui.view_opts(&st).game_background, GameBackground::Video);
     }
 }
