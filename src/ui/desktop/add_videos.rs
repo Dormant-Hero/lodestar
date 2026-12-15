@@ -5,6 +5,10 @@
 //! a game in the "Your games" list, or by clicking Pick a game… / Change… and then the game.
 //! Nothing changes until "Add N videos"; then the files are brought in on a background thread
 //! (`AppState::add_videos`) and the status shows when they are in place.
+//!
+//! When the screen opens, ES-DE's media folder is read in the background too
+//! (`video::esde_video_dirs`): its videos for games without one are offered under the drop area
+//! ("Found 312 videos … Review them") and listed only when the user asks.
 
 use super::dialogs::{Buttons, body_height, footer, modal, title};
 use super::{DesktopUi, Pal};
@@ -94,6 +98,12 @@ pub(crate) struct AddVideosDlg {
     picking: Option<usize>,
     /// The art folder's device (to say whether the videos take extra space).
     art_dev: Option<u64>,
+    /// ES-DE's videos being read (see the module notes).
+    looking: Option<Receiver<Scanned>>,
+    /// ES-DE's videos for games without one, offered and not listed yet.
+    offer: Vec<Row>,
+    /// List the offer as soon as it is read (opened to review it, from controller mode).
+    review_found: bool,
 }
 
 /// What the screen wants after this frame.
@@ -194,6 +204,24 @@ fn keep_their_videos(rows: &mut [Row], st: &AppState) {
     }
 }
 
+/// The found files worth offering: those for a game (sure or a guess) that has no video yet.
+fn offered(rows: Vec<Row>, st: &AppState) -> Vec<Row> {
+    rows.into_iter()
+        .filter(|r| r.game.and_then(|g| st.library.get(g)).is_some_and(|g| !g.hidden && g.art.video.is_none()))
+        .collect()
+}
+
+/// "Found 312 videos for 290 games" (each game counted once).
+fn offer_text(offer: &[Row]) -> String {
+    let games: HashSet<GameId> = offer.iter().filter_map(|r| r.game).collect();
+    let (n, g) = (offer.len(), games.len());
+    if n == g {
+        format!("Found {n} video{} for your games in ES-DE's media folder.", plural(n))
+    } else {
+        format!("Found {n} videos for {g} of your games in ES-DE's media folder.")
+    }
+}
+
 /// The files that will be added, one per game.
 fn chosen(rows: &[Row]) -> Vec<(GameId, PathBuf)> {
     rows.iter().filter(|r| r.ticked).filter_map(|r| Some((r.game?, r.path.clone()))).collect()
@@ -210,7 +238,48 @@ impl AddVideosDlg {
             only_without: true,
             picking: None,
             art_dev: device(st.art.art_dir()).or_else(|| st.art.art_dir().parent().and_then(device)),
+            looking: None,
+            offer: vec![],
+            review_found: false,
         }
+        // Tests give the home folder themselves: none of them reads the real one.
+        .looking_in_esde(st, if cfg!(test) { None } else { dirs::home_dir() })
+    }
+
+    /// Read ES-DE's videos under `home` in the background, to offer them.
+    fn looking_in_esde(mut self, st: &AppState, home: Option<PathBuf>) -> AddVideosDlg {
+        let Some(home) = home else { return self };
+        let games = named(st);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let ctx = st.ctx().clone();
+        let started = std::thread::Builder::new().name("video-found".into()).spawn(move || {
+            let dirs = crate::art::video::esde_video_dirs(&home);
+            if !dirs.is_empty() {
+                let _ = tx.send(scan(dirs, HashSet::new(), &games));
+                ctx.request_repaint();
+            }
+        });
+        if started.is_ok() {
+            self.looking = Some(rx);
+        }
+        self
+    }
+
+    /// Opened to review ES-DE's videos: they are listed as soon as they are read.
+    pub fn reviewing_found(mut self) -> AddVideosDlg {
+        self.review_found = true;
+        self
+    }
+
+    /// List the offered videos (nothing is added before "Add N videos").
+    fn review(&mut self, st: &AppState) {
+        let known: HashSet<PathBuf> = self.rows.iter().map(|r| r.path.clone()).collect();
+        let mut rows: Vec<Row> =
+            std::mem::take(&mut self.offer).into_iter().filter(|r| !known.contains(&r.path)).collect();
+        keep_their_videos(&mut rows, st);
+        self.rows.extend(rows);
+        one_per_game(&mut self.rows);
+        self.note = None;
     }
 
     /// Read `paths` (files or folders) in the background and add their videos.
@@ -233,6 +302,19 @@ impl AddVideosDlg {
     }
 
     fn poll(&mut self, st: &AppState) {
+        if let Some(rx) = &self.looking {
+            match rx.try_recv() {
+                Ok(s) => {
+                    self.looking = None;
+                    self.offer = offered(s.rows, st);
+                    if self.review_found {
+                        self.review(st);
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.looking = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
                 Ok(paths) => {
@@ -336,6 +418,7 @@ pub(crate) fn add_videos_dialog(
             fam,
         );
         drop_area(ui, d, pal);
+        found_offer(ui, st, d, pal);
         ui.add_space(10.0);
         let body_h = (body_height(ui, in_main) - 8.0).max(200.0);
         ui.horizontal_top(|ui| {
@@ -405,6 +488,36 @@ fn drop_area(ui: &mut Ui, d: &mut AddVideosDlg, pal: &Pal) {
                 }
                 if ui.add_enabled(!busy, egui::Button::new("Choose files…").min_size(vec2(0.0, 28.0))).clicked() {
                     d.pick(ui.ctx(), false);
+                }
+            });
+        });
+    });
+}
+
+/// "Found 312 videos … in ES-DE's media folder. Review them" while there is an offer.
+fn found_offer(ui: &mut Ui, st: &AppState, d: &mut AddVideosDlg, pal: &Pal) {
+    if d.offer.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    let frame = egui::Frame::new()
+        .fill(with_alpha(pal.accent, 28))
+        .corner_radius(6)
+        .stroke(Stroke::new(1.0, with_alpha(pal.accent, 120)))
+        .inner_margin(egui::Margin::symmetric(14, 8));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            paint_icon(ui.painter(), r, Icon::Folder, pal.accent);
+            let folder = d.offer[0].path.parent().and_then(Path::parent).and_then(Path::parent);
+            let label = ui.label(RichText::new(offer_text(&d.offer)).size(13.5).color(pal.text));
+            if let Some(f) = folder {
+                label.on_hover_text(f.display().to_string());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::Button::new("Review them").min_size(vec2(0.0, 28.0))).clicked() {
+                    d.review(st);
                 }
             });
         });
@@ -756,6 +869,52 @@ mod tests {
         assert!(!r.ticked && r.game.is_none());
         r.place(7);
         assert!(r.ticked && r.game == Some(7) && r.how == How::Chosen);
+    }
+
+    #[test]
+    fn esde_videos_are_offered_and_listed_only_when_asked() {
+        use crate::model::{ScannedGame, Source};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let games = ["Chrono Trigger", "Halo", "Doom"].map(|n| ScannedGame::new(Source::Steam, n, n));
+        st.db.merge_scan(&games, &[Source::Steam]).unwrap();
+        st.library = crate::library::Library::new(st.db.load_all().unwrap());
+        let id = |n: &str| st.library.games.iter().find(|g| g.name == n).unwrap().id;
+        let (chrono, halo) = (id("Chrono Trigger"), id("Halo"));
+        let own = dir.path().join("own.mp4");
+        std::fs::write(&own, b"x").unwrap();
+        st.db.set_user_art_slot(halo, |a| a.video = Some(own.clone())).unwrap();
+        st.library = crate::library::Library::new(st.db.load_all().unwrap());
+        let home = dir.path().join("home");
+        let videos = home.join("ES-DE/downloaded_media/snes/videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        for f in ["Chrono Trigger (USA).mp4", "Halo.mp4", "Not In The Library.mp4"] {
+            std::fs::write(videos.join(f), b"x").unwrap();
+        }
+        let read = |d: &mut AddVideosDlg| {
+            let start = std::time::Instant::now();
+            while d.looking.is_some() && start.elapsed() < std::time::Duration::from_secs(10) {
+                d.poll(&st);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(home.clone()));
+        read(&mut d);
+        // Only the video for a game without one is offered, and nothing is listed yet.
+        assert_eq!(d.offer.iter().map(|r| r.game).collect::<Vec<_>>(), [Some(chrono)]);
+        assert!(d.rows.is_empty() && chosen(&d.rows).is_empty());
+        assert_eq!(offer_text(&d.offer), "Found 1 video for your games in ES-DE's media folder.");
+        d.review(&st);
+        assert!(d.offer.is_empty());
+        assert_eq!(chosen(&d.rows), [(chrono, videos.join("Chrono Trigger (USA).mp4"))]);
+        // Opened to review them (from controller mode): listed as soon as they are read.
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(home)).reviewing_found();
+        read(&mut d);
+        assert_eq!(chosen(&d.rows), [(chrono, videos.join("Chrono Trigger (USA).mp4"))]);
+        // Without ES-DE there is nothing to offer.
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(dir.path().join("nobody")));
+        read(&mut d);
+        assert!(d.offer.is_empty());
     }
 
     #[test]
