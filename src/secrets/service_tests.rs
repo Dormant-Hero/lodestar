@@ -1408,12 +1408,21 @@ fn dismissing_missing_keys_forgets_their_names_only() {
 }
 
 /// The keyring's everyday name is remembered while it is in use, to name it when it is gone; one
-/// without a known name in use now leaves none (it isn't the one used before).
+/// without a known name in use now leaves none (it isn't the one used before), and so does one
+/// that holds none of Lodestar's keys.
 #[test]
 fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = crate::app::AppState::for_test(tmp.path());
     let wallet = Place::Keyring(Some("KDE Wallet".into()));
+    assert!(!st.note_place(Some(&wallet), false), "no keys in it");
+    assert_eq!(st.config.wallet_program, None);
+    // The first key saved there: named with the report that says so.
+    let first = map(&[("steam-web-api-key", "TESTKEY123")]);
+    let in_keyring = Some(names(&["steam-web-api-key"]));
+    st.secrets_report(Report { place: Some(wallet.clone()), holds: Some(first), in_keyring, ..Default::default() });
+    assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
+    st.config.wallet_program = None;
     assert!(st.note_place(Some(&wallet), false), "changed: to be saved");
     assert_eq!(st.config.wallet_program.as_deref(), Some("kde"));
     assert!(!st.note_place(Some(&wallet), false), "unchanged: nothing to save");
@@ -1425,6 +1434,12 @@ fn the_keyrings_name_is_remembered_for_when_it_is_gone() {
     // … and holding them, it is the keyring in use, which Lodestar can't name.
     assert!(st.note_place(Some(&Place::Keyring(None)), false));
     assert_eq!(st.config.wallet_program, None);
+    assert!(st.note_place(Some(&wallet), false));
+    // Every key cleared: none left to miss.
+    st.config.keys_in_keyring.clear();
+    assert!(st.note_place(Some(&wallet), false));
+    assert_eq!(st.config.wallet_program, None);
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
     assert!(st.note_place(Some(&wallet), false));
     // Another keyring program answering without the keys saved in this one: its name is kept.
     let other = Place::Keyring(Some("KeePassXC".into()));

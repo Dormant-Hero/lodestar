@@ -161,9 +161,6 @@ impl AppState {
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
-        // A keyring that asks to be unlocked hasn't been read yet: it may not be the one the keys
-        // were saved in.
-        let noted = self.note_place(r.place.as_ref(), r.missing.is_some() || r.waiting);
         if r.missing != self.secrets.missing
             && let Some(missing) = &r.missing
         {
@@ -197,6 +194,10 @@ impl AppState {
         // Lost keys the store had after all aren't asked for.
         let found = r.loaded && self.forget_typed_lost_keys();
         let kept = self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
+        // With the names it holds noted. A keyring that asks to be unlocked hasn't been read yet:
+        // it may not be the one the keys were saved in.
+        let place = self.secrets.place.clone();
+        let noted = self.note_place(place.as_ref(), self.secrets.missing.is_some() || self.secrets.waiting);
         if !self.secrets.missing_said
             && let Some(banner) = self.keyring_missing_banner()
         {
@@ -289,18 +290,20 @@ impl AppState {
         changed
     }
 
-    /// Note in the settings what the keeper says of the keyring: its everyday name, to say it
-    /// when it is gone, and whether the user keeps keys in the keys file. True when the settings
-    /// changed (to be saved). While keys saved in the keyring are missing, or it wasn't read yet
-    /// (`keep_name`), the name of the one they were saved in is kept (another keyring program
-    /// may answer now, without them).
+    /// Note in the settings what the keeper says of the keyring: its everyday name while it
+    /// holds Lodestar's keys, to say it when it is gone, and whether the user keeps keys in the
+    /// keys file. True when the settings changed (to be saved). While keys saved in the keyring
+    /// are missing, or it wasn't read yet (`keep_name`), the name of the one they were saved in
+    /// is kept (another keyring program may answer now, without them).
     pub(crate) fn note_place(&mut self, place: Option<&Place>, keep_name: bool) -> bool {
         let mut changed = false;
         if let Some(Place::Keyring(name)) = place
             && !(keep_name && self.config.wallet_program.is_some())
         {
             // One Lodestar has no name for leaves none: the one used before isn't in use now.
-            let word = name.as_deref().and_then(secrets::provider_word);
+            // Nor does one that holds none of Lodestar's keys: nothing was kept there to miss.
+            let word =
+                name.as_deref().and_then(secrets::provider_word).filter(|_| !self.config.keys_in_keyring.is_empty());
             if self.config.wallet_program.as_deref() != word {
                 self.config.wallet_program = word.map(String::from);
                 changed = true;
