@@ -72,6 +72,8 @@ struct Worker {
 }
 
 pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &Sender<Report>) {
+    // Also when config.toml lost the choice (one that couldn't be read gives the defaults).
+    let own_file = start.own_file || file.chosen();
     let mut w = Worker {
         file,
         bus: start.bus,
@@ -83,7 +85,7 @@ pub(super) fn run(start: Start, file: KeysFile, jobs: &Receiver<Job>, reports: &
         to_move: start.from_config,
         recorded: start.recorded,
         cleared: start.cleared,
-        own_file: start.own_file,
+        own_file,
         watching: false,
         left_locked: false,
         waited_out: false,
@@ -297,6 +299,10 @@ impl Worker {
             return;
         }
         log::info!("keys are kept in {} from now on, as the user chose", self.file.path.display());
+        if let Err(e) = self.file.choose(true) {
+            // config.toml keeps the choice all the same.
+            log::warn!("keys file: {e:#}");
+        }
         self.own_file = true;
         self.keyring = None;
         self.fallback = None;
@@ -368,6 +374,9 @@ impl Worker {
     fn use_keyring(&mut self) {
         if self.own_file {
             self.own_file = false;
+            if let Err(e) = self.file.choose(false) {
+                log::warn!("keys file: {e:#}");
+            }
             self.find_keyring();
         } else if self.keyring.is_none() {
             self.find_keyring();

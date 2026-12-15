@@ -10,6 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const FILE_NAME: &str = "secrets.toml";
 
+/// An empty file next to the keys file while the user keeps keys in it rather than the keyring
+/// (Settings' "Keep keys in Lodestar's own file"). `Config::private_file_only` says so too, but
+/// a config.toml that can't be read gives the defaults, and the keys file would then be moved
+/// into the keyring the user turned away from.
+const CHOSEN_NAME: &str = "secrets.chosen";
+
 /// The empty file writers of the keys file lock (`KeysFile::changing`).
 const LOCK_NAME: &str = ".secrets.lock";
 
@@ -41,6 +47,23 @@ impl KeysFile {
 
     pub fn exists(&self) -> bool {
         self.path.exists()
+    }
+
+    /// The user chose to keep keys in this file (see [`CHOSEN_NAME`]).
+    pub fn chosen(&self) -> bool {
+        self.path.with_file_name(CHOSEN_NAME).exists()
+    }
+
+    /// Note (or forget) the choice to keep keys in this file.
+    pub fn choose(&self, chosen: bool) -> Result<()> {
+        let path = self.path.with_file_name(CHOSEN_NAME);
+        let done = if chosen {
+            crate::fsutil::write_atomic_private(&path, b"")
+        } else {
+            std::fs::remove_file(&path)
+                .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        };
+        done.with_context(|| format!("{} {}", if chosen { "writing" } else { "removing" }, path.display()))
     }
 
     /// Every value in the file (empty when there is no file). A file that others could read

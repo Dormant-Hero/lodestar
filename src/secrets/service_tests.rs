@@ -1620,6 +1620,32 @@ fn keeping_keys_in_the_file_copies_them_and_leaves_the_keyring_alone() {
     assert!(!keys.exists());
 }
 
+/// The choice to keep keys in the file outlasts a config.toml that lost it (one that couldn't be
+/// read gives the defaults): the next start keeps them in the file and doesn't open the keyring,
+/// until the user goes back to it.
+#[test]
+fn the_choice_to_keep_keys_in_the_file_outlasts_a_config_that_lost_it() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "igdb-client-id"], Duration::ZERO);
+    next(&k);
+    k.keep_in_file();
+    assert_eq!(next(&k).place, Some(Place::OwnFile(keys.path.clone())));
+    drop(k);
+    let sessions = mock.state.lock().sessions;
+    let k = keeper_on(&mock.bus, dir.path(), &[], Duration::ZERO);
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
+    assert_eq!(mock.state.lock().sessions, sessions, "the keyring isn't opened");
+    assert_eq!(keys.read_all().unwrap(), map(&[("steam-web-api-key", "TESTKEY123")]));
+    k.use_keyring();
+    assert_eq!(next(&k).place, Some(Place::Keyring(None)));
+    drop(k);
+    let k = keeper_on(&mock.bus, dir.path(), &[], Duration::ZERO);
+    assert_eq!(next(&k).place, Some(Place::Keyring(None)), "gone back to the keyring");
+}
+
 /// A keys file that can't take the keys: the choice isn't made, and the keyring stays in use.
 #[test]
 fn keeping_keys_in_a_file_that_cannot_take_them_keeps_the_keyring() {
