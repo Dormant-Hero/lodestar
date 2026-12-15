@@ -216,7 +216,7 @@ impl AppState {
 /// What "Download store clips now" says.
 pub fn store_clips_queued_text(n: usize) -> String {
     match n {
-        0 => "Every Steam game has a video already".into(),
+        0 => "No Steam game is waiting for a store clip".into(),
         1 => "Downloading a store clip for 1 game".into(),
         n => format!("Downloading store clips for {n} games"),
     }
@@ -256,16 +256,16 @@ impl AppState {
     }
 
     /// "Download store clips now": every Steam game without a video of its own is asked at
-    /// once, also those asked before (a trailer that failed lately still waits its turn).
-    /// Returns how many were queued.
+    /// once, also those asked before (one whose clip failed lately still waits its turn, and one
+    /// with a clip gets the preferred kind if it has the other). Returns how many games are
+    /// without any video and were queued: those with a clip are only checked.
     pub fn download_store_clips_now(&mut self) -> usize {
         if !self.config.metadata.store_clips {
             return 0;
         }
         let mut n = 0;
-        for g in self.library.games.iter().filter(|g| !g.hidden) {
-            if self.own_video(g).is_none() && crate::metadata::Job::store_clip(g).is_some() {
-                self.metadata.request_store_clip(g);
+        for g in self.library.games.iter().filter(|g| !g.hidden && self.own_video(g).is_none()) {
+            if self.metadata.request_store_clip(g) && g.art.video.is_none() {
                 n += 1;
             }
         }
@@ -291,7 +291,12 @@ impl AppState {
     /// when there are none.
     pub(crate) fn store_clips_switched(&mut self) {
         let dir = crate::art::video::clips_dir(self.art.art_dir());
-        if self.config.metadata.store_clips || !dir.exists() {
+        if self.config.metadata.store_clips {
+            return;
+        }
+        if !dir.exists() {
+            // Switched on again later, every game not asked yet is queued again.
+            self.clip_backfill.requeue();
             return;
         }
         match self.db.fetched_videos() {

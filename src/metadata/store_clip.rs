@@ -188,7 +188,12 @@ pub fn plan(media: &str, base: &str) -> Option<Plan> {
             if attr(key, "METHOD") != Some("NONE") {
                 return None;
             }
+        } else if line.starts_with("#EXT-X-BYTERANGE") {
+            return None; // parts of one big file: not chunks to join
         } else if let Some(map) = line.strip_prefix("#EXT-X-MAP:") {
+            if attr(map, "BYTERANGE").is_some() {
+                return None;
+            }
             init = Some(resolve(base, attr(map, "URI")?)?);
         } else if let Some(inf) = line.strip_prefix("#EXTINF:") {
             next_len = inf.split(',').next().and_then(|d| d.trim().parse::<f32>().ok());
@@ -330,6 +335,8 @@ mod tests {
         assert_eq!(plan(&key, &url), None, "encrypted");
         let ts = "#EXTM3U\n#EXTINF:3,\nchunk1.ts\n#EXT-X-ENDLIST\n";
         assert_eq!(plan(ts, &url), None, "no init segment");
+        let ranges = media(3, "3").replace("#EXTINF:3,", "#EXTINF:3,\n#EXT-X-BYTERANGE:1000@0");
+        assert_eq!(plan(&ranges, &url), None, "byte ranges of one file");
         let away = media(2, "3").replace("dash_h264/chunk-stream1-00002.m4s", "../../other/x.m4s");
         assert_eq!(plan(&away, &url), None, "nothing outside the trailer's folder");
         assert_eq!(resolve(&url, "http://elsewhere/x.m4s"), None);

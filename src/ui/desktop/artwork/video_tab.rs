@@ -220,7 +220,9 @@ fn buttons(ui: &mut Ui, st: &mut AppState, d: &mut ArtDlg, current: Option<&Path
             .clicked()
         {
             let start = current
-                .filter(|p| !video::is_user_video(st.art.art_dir(), d.id, p))
+                .filter(|p| {
+                    !video::is_user_video(st.art.art_dir(), d.id, p) && !video::is_store_clip(st.art.art_dir(), p)
+                })
                 .and_then(|p| p.parent().map(Path::to_path_buf))
                 .or_else(dirs::video_dir)
                 .or_else(dirs::home_dir);

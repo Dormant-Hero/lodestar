@@ -676,19 +676,21 @@ impl MetadataFetcher {
     /// off, the game isn't a Steam game, or its clip is already queued). Behind the other
     /// background jobs; it doesn't hold the game's place in the queue, so its ordinary lookup
     /// still goes ahead.
-    pub fn request_store_clip(&self, game: &Game) {
+    /// Returns whether the game is in the queue (now or already).
+    pub fn request_store_clip(&self, game: &Game) -> bool {
         if crate::art::net::local_only() && !fixture::active() {
-            return; // screenshot runs never go online
+            return false; // screenshot runs never go online
         }
         let cfg = self.shared.cfg.lock().clone();
         let Some(job) = Job::store_clip(game).filter(|j| clip_wanted(j, &cfg)) else {
-            return;
+            return false;
         };
         let mut q = self.shared.q.lock();
         if !q.background.iter().any(|j| j.id == job.id && j.only == Some(OnlySource::StoreClip)) {
             q.background.push_back(job);
             self.shared.cv.notify_one();
         }
+        true
     }
 
     /// Queue a silent background ProtonDB refresh for a Steam game whose tier wasn't asked for
@@ -934,7 +936,11 @@ fn rich_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
 /// Store clips are on for a Steam game, the store may be asked, and ffmpeg is there to play
 /// the clip.
 fn clip_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
-    cfg.store_clips && cfg.steam_store && job.steam_appid.is_some() && rich::media::clips_wanted()
+    cfg.store_clips
+        && cfg.steam_store
+        && job.store_allowed(cfg, MetaSource::Steam)
+        && job.steam_appid.is_some()
+        && rich::media::clips_wanted()
 }
 
 /// Wikipedia is on and could supply this game's description.

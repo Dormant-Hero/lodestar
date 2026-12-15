@@ -1256,6 +1256,8 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
+        // A clip that arrived after store clips were switched off goes now.
+        self.store_clips_switched();
         self.queue_store_clips();
     }
 

@@ -70,6 +70,11 @@ impl<K: DoneKey> Backfill<K> {
         self
     }
 
+    /// Queue the games not asked yet again when next asked (`games_to_ask`).
+    pub fn requeue(&mut self) {
+        self.queued_for = None;
+    }
+
     /// Start over: no game was asked (saved at once), and the games are queued again.
     pub fn forget(&mut self, db: &Db) {
         self.state = Some(Done::default());
