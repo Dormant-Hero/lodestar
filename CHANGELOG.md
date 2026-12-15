@@ -1,5 +1,26 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Controller mode
+- The menu is grouped so it no longer scrolls: Theme, Library, updates, Settings, Switch to desktop mode, Power and
+  Quit Lodestar. Library holds Rescan, hiding and showing categories, Show hidden games and Random game. Power holds
+  the power options, each asking first. Settings has a new Lodestar tab with updates, going back a version and About.
+- **Random game:** press the right stick in (or R on the keyboard) to pick a random game. It asks first, with a
+  "Don't ask again" choice; the question can be turned back on in Settings.
+
+### Game videos
+- A game can have its own video: add it in Edit Game Details → Media → Video, or add many at once from the Add
+  videos screen, which matches files to games by name and lets you place the rest yourself. Lodestar keeps its own
+  copy, so moving or deleting the original file doesn't lose it.
+- Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md). The
+  built-in themes don't change.
+
+### Fixes
+- Games, clients and emulators that Lodestar starts show in the taskbar under their own name and icon, instead of as a
+  second Lodestar. A Steam, Lutris or Heroic that an older Lodestar started keeps showing as Lodestar until it is
+  closed and opened again once.
+
 ## 0.18.12 — 12 December 2026
 
 ### Metadata (based on patches by MagicOtto, made with Claude)

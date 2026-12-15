@@ -236,13 +236,13 @@ mod tests {
     }
 
     #[test]
-    fn hide_category_from_the_menu_of_a_focused_card() {
+    fn hide_category_from_the_library_page_of_a_focused_card() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = st_with_stores(dir.path());
         let mut ui = ControllerUi::new();
         ui.refresh_collections(&st.library);
         ui.coll_sel = keys(&ui).iter().position(|k| k == "gog").unwrap();
-        let items = ui.quick_items(&st);
+        let items = ui.library_items(&st);
         let hide = items.iter().find(|i| i.act == Some(Act::AskHideCategory("gog".into()))).expect("offered");
         assert_eq!(hide.value.as_deref(), Some("GOG"));
         // It asks first, with Cancel focused: a quick A hides nothing.
@@ -255,7 +255,7 @@ mod tests {
         assert!(ui.coll_sel < ui.colls.len(), "the focus moved to a card that is still there");
         // All Games never offers it.
         ui.coll_sel = 0;
-        assert!(ui.quick_items(&st).iter().all(|i| !matches!(i.act, Some(Act::AskHideCategory(_)))));
+        assert!(ui.library_items(&st).iter().all(|i| !matches!(i.act, Some(Act::AskHideCategory(_)))));
     }
 
     /// A key saved by an earlier library (a store that was removed since) changes nothing.

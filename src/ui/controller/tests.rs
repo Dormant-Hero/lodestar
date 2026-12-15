@@ -1464,3 +1464,126 @@ fn the_theme_menus_line_names_what_the_hints_show_after_a_switch() {
     ui.follow_prompts(&st);
     assert!(line(&ui).contains("Enter to keep · Esc to cancel"), "{}", line(&ui));
 }
+
+fn labels_of(items: &[Item]) -> Vec<String> {
+    items.iter().map(|i| i.label.clone()).collect()
+}
+
+/// The main menu is short (it doesn't scroll), and everything it offered before has a place:
+/// Library, Power, or Settings → Lodestar.
+#[test]
+fn the_menu_is_short_and_nothing_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut games = vec![g(1, "Alpha"), g(2, "Bravo"), g(3, "Charlie")];
+    games[2].hidden = true;
+    st.library.replace(games);
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    ui.screen = Screen::Collections;
+    ui.coll_sel = ui.colls.iter().position(|c| c.collection.kind != CollectionKind::All).unwrap();
+    let power = ControllerUi::power_items(&st);
+    let mut want = vec!["Theme", "Library", "Check for updates", "Settings", "Switch to desktop mode"];
+    if !power.is_empty() {
+        want.push("Power");
+    }
+    want.push("Quit Lodestar");
+    assert_eq!(labels_of(&ui.quick_items(&st)), want);
+    assert_eq!(
+        labels_of(&ui.library_items(&st)),
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"]
+    );
+    // Every line of the menu before, in its new place.
+    let mut offered: Vec<Act> = ui.quick_items(&st).into_iter().filter_map(|i| i.act).collect();
+    offered.extend(ui.library_items(&st).into_iter().filter_map(|i| i.act));
+    offered.extend(power.iter().filter_map(|i| i.act.clone()));
+    offered.extend(ControllerUi::settings_items(&st, 5).into_iter().filter_map(|i| i.act));
+    let has = |f: &dyn Fn(&Act) -> bool| offered.iter().any(f);
+    assert!(has(&|a| *a == Act::RandomGame));
+    assert!(has(&|a| *a == Act::SwitchDesktop));
+    assert!(has(&|a| *a == Act::Rescan));
+    assert!(has(&|a| matches!(a, Act::AskHideCategory(_))));
+    assert!(has(&|a| *a == Act::ToggleShowHidden));
+    assert!(has(&|a| *a == Act::SettingsMenu));
+    assert!(has(&|a| *a == Act::CheckUpdates));
+    assert!(has(&|a| *a == Act::Credits));
+    assert!(has(&|a| *a == Act::Quit));
+    assert!(has(&|a| *a == Act::ThemeMenu));
+    for p in crate::ui::controller::power::menu_items(&st.config.controller.power, power::has_tool) {
+        assert!(has(&|a| *a == Act::PowerAsk(p)), "{p:?}");
+    }
+    // A game list sorts from the Library page.
+    ui.enter_collection(&st.library, ui.coll_sel, 0.0);
+    assert!(ui.library_items(&st).iter().any(|i| i.act == Some(Act::SortMenu)));
+    // Hidden power options and quit: their lines go.
+    let p = &mut st.config.controller.power;
+    (p.shutdown, p.restart, p.suspend, p.lock, p.logout) = (false, false, false, false, false);
+    st.config.controller.allow_quit = false;
+    let labels = labels_of(&ui.quick_items(&st));
+    assert!(!labels.iter().any(|l| l == "Power" || l == "Quit Lodestar"), "{labels:?}");
+}
+
+/// Library and Power are pages of the menu: A opens one, B comes back to the menu.
+#[test]
+fn library_and_power_open_from_the_menu_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library.replace(vec![g(1, "Alpha"), g(2, "Bravo")]);
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    ui.menu_act(&mut st, Act::LibraryMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| (m.kind.clone(), m.title.clone())), Some((MenuKind::Library, "Library".into())));
+    ui.menu_nav(&mut st, Nav::Back, 0.0);
+    assert!(ui.menus.is_empty());
+    ui.open_quick_menu(&st, 0.0);
+    ui.menu_act(&mut st, Act::PowerMenu, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Power));
+    assert_eq!(labels_of(&ui.menus.last().unwrap().items), labels_of(&ControllerUi::power_items(&st)));
+    ui.menu_nav(&mut st, Nav::Back, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Quick));
+}
+
+/// The Random button's hint ends the home, category and game-list bars (extra: a narrow bar
+/// leaves it out first), and only when there is a game to pick.
+#[test]
+fn the_random_hint_ends_the_library_bars() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    ui.screen = Screen::Collections;
+    assert!(!ui.hints(&st).iter().any(|h| h.button == Button::R3), "no games: no hint");
+    st.library.replace(vec![g(1, "Alpha"), g(2, "Bravo")]);
+    ui.refresh_collections(&st.library);
+    let last = |v: Vec<Hint>| v.last().map(|h| (h.button, h.label.clone(), h.extra));
+    let random = Some((Button::R3, "Random".to_string(), true));
+    assert_eq!(last(ui.hints(&st)), random, "categories");
+    ui.enter_collection(&st.library, 0, 0.0);
+    assert_eq!(last(ui.hints(&st)), random, "game list");
+    ui.screen = Screen::Home;
+    ui.home.rows = vec![(0, vec![0, 1])];
+    assert_eq!(last(ui.hints(&st)), random, "home");
+}
+
+/// An open Library page follows what changes under it (Show hidden games' count and value).
+#[test]
+fn the_library_page_follows_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut games = vec![g(1, "Alpha"), g(2, "Bravo")];
+    games[1].hidden = true;
+    st.library.replace(games);
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    // On takes the player to the hidden games (as before); off stays on the page.
+    ui.show_hidden = true;
+    ui.menu_act(&mut st, Act::LibraryMenu, 0.0);
+    let value = |ui: &ControllerUi| {
+        let m = ui.menus.last().unwrap();
+        m.items.iter().find(|i| i.act == Some(Act::ToggleShowHidden)).and_then(|i| i.value.clone())
+    };
+    assert_eq!(value(&ui).as_deref(), Some("On"));
+    ui.menu_act(&mut st, Act::ToggleShowHidden, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Library));
+    assert_eq!(value(&ui).as_deref(), Some("Off"));
+}

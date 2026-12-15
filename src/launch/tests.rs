@@ -312,6 +312,12 @@ fn preview_uses_given_override() {
 fn env_stripping_rules() {
     assert!(strip_env_var("LODESTAR_HOME"));
     assert!(strip_env_var("RUST_LOG"));
+    // The AppImage runtime's, which say "Lodestar" to the desktop.
+    assert!(strip_env_var("APPDIR"));
+    assert!(strip_env_var("APPIMAGE"));
+    assert!(strip_env_var("ARGV0"));
+    assert!(strip_env_var("OWD"));
+    assert!(!strip_env_var("APPIMAGELAUNCHER_DISABLE"));
     assert!(!strip_env_var("HOME"));
     assert!(!strip_env_var("WAYLAND_DISPLAY"));
 }
