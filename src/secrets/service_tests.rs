@@ -958,6 +958,7 @@ fn a_key_typed_again_after_clearing_wins_over_the_old_copy() {
     st.config.achievements.steam_web_api_key = Some("TESTKEY-newer".into());
     st.save_config();
     assert!(st.poll_until(wait, |st| st.config.keys_cleared.is_empty()), "typing it again takes it off the list");
+    assert_eq!(st.config.keys_in_keyring, names(&["steam-web-api-key"]), "and keeps it recorded");
     st.finish_secrets();
     drop(st);
     mock.state.lock().accept_unlock = true;
@@ -1547,6 +1548,30 @@ fn a_missing_key_typed_and_cleared_in_the_file_is_not_missing_later() {
     let r = next(&k);
     assert_eq!(r.place, Some(Place::Keyring(None)), "{r:?}");
     assert_eq!(r.missing, None, "{r:?}");
+}
+
+/// The keyring's copy of a cleared key is removed at start, and then storing a key from the keys
+/// file fails in the same read: the record of the cleared key goes all the same, so the next
+/// start doesn't call it missing.
+#[test]
+fn a_cleared_copy_removed_before_the_keyring_stops_answering_leaves_its_record() {
+    let shared = Shared { create_fails: true, ..holding(&[("steam-web-api-key", "TESTKEY-old")]) };
+    let Some(mock) = Mock::start(shared) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let config_dir = tmp.path().join("config");
+    crate::test_support::write_file(
+        &config_dir.join("config.toml"),
+        "keys_in_keyring = [\"steam-web-api-key\"]\nkeys_cleared = [\"steam-web-api-key\"]\n",
+    );
+    file::KeysFile::in_dir(&config_dir).put("romm-token", "TESTKEY-rmm").unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config = Config::load(&st.paths);
+    st.secrets.watch_for = Some(Duration::ZERO);
+    st.start_secrets(Some(mock.bus()), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.config.keys_cleared.is_empty()));
+    assert!(mock.stored().is_empty(), "the cleared copy is gone");
+    assert!(matches!(st.secrets.place, Some(Place::FileForNow { why: Fallback::Failed, .. })));
+    assert!(st.config.keys_in_keyring.is_empty(), "{:?}", st.config.keys_in_keyring);
 }
 
 /// A keyring that doesn't answer: the keys it should hold are missing "no answer", said in place

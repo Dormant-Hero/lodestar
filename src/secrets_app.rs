@@ -282,11 +282,22 @@ impl AppState {
             self.config.secrets_in_file.moved(name);
         }
         let mut changed = !moved.is_empty();
+        // A cleared key leaves the list once no copy is left in the keyring (not typed again):
+        // its record goes too, also when the report has none (the keyring stopped answering
+        // later in the same read), so it is never called missing.
+        let gone: Vec<String> = (cleared.iter())
+            .flat_map(|now| self.config.keys_cleared.iter().filter(move |n| !now.contains(*n)))
+            .filter(|n| !self.secrets.held.contains_key(*n))
+            .cloned()
+            .collect();
         for (now, kept) in [(in_keyring, &mut self.config.keys_in_keyring), (cleared, &mut self.config.keys_cleared)] {
             if let Some(n) = now.filter(|n| n != kept) {
                 *kept = n;
                 changed = true;
             }
+        }
+        for name in gone {
+            changed |= self.config.keys_in_keyring.remove(&name);
         }
         // A dismissed key is asked for again once it is back (typed, or given back) and then
         // missing, and forgotten with its record.
