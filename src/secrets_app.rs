@@ -11,8 +11,8 @@ use std::time::Duration;
 /// How long quitting waits for the secrets thread to store what it was handed.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
 
-/// How long to wait at start for a desktop keyring that isn't there yet, or doesn't answer
-/// (one started at login with Lodestar may come up a moment later).
+/// How long to wait at start for a desktop keyring that isn't there yet, or turns Lodestar away
+/// while it starts (one started at login with Lodestar may come up a moment later).
 const KEYRING_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
@@ -26,7 +26,7 @@ pub struct SecretsState {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring.
     waiting: bool,
-    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
     watching: bool,
     /// Keys the keyring should hold that it didn't give back, as last reported.
     pub(crate) missing: Option<secrets::Missing>,

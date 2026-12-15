@@ -8,7 +8,8 @@
 //! somewhere to go, and nothing asks the user anything at start except to unlock a keyring
 //! that holds Lodestar's keys (or should take some).
 //!
-//! A keyring that isn't on the bus at start, or doesn't answer, may only be starting: Lodestar
+//! A keyring that isn't on the bus at start, or turns Lodestar away at once, may only be
+//! starting (one that doesn't answer at all is set aside for the run instead): Lodestar
 //! and the keyring are often both started at login, and a bus that can't start the keyring
 //! itself leaves Lodestar first. So for a while after the start ([`Start::watch_for`]) the
 //! thread waits for the keyring to come up, and reads it then as the next start would.
@@ -50,8 +51,8 @@ struct Worker {
     cleared: BTreeSet<String>,
     /// The user chose to keep keys in the keys file: the keyring isn't looked for.
     own_file: bool,
-    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up: what is
-    /// missing isn't said meanwhile.
+    /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up:
+    /// what is missing isn't said meanwhile.
     watching: bool,
     /// Another collection than the default was left locked: keys in it aren't missing.
     left_locked: bool,
@@ -226,7 +227,9 @@ impl Worker {
         self.find_keyring();
         if self.unreachable() && looked.elapsed() >= service::CALL_TIMEOUT {
             // It came up but hangs: set aside for the run, as at the start.
-            self.stop_watching();
+            log::info!("the desktop's keyring came up but didn't answer: set aside for this run");
+            self.watching = false;
+            self.send_state();
             return false;
         }
         if self.unreachable() {

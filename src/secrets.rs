@@ -605,7 +605,8 @@ pub struct Missing {
 pub enum MissingWhy {
     /// No keyring came up in the time Lodestar waited for one after its start.
     NeverCame,
-    /// No keyring was on the bus, and none came up in the time waited for one.
+    /// No keyring was on the bus when Lodestar looked, without a wait (after "Try the keyring
+    /// again", or when the bus couldn't be watched).
     NotThere,
     /// The keyring didn't answer, or answered with an error.
     NoAnswer,
@@ -620,7 +621,7 @@ pub struct Report {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring; a later report has the answer.
     pub waiting: bool,
-    /// Waiting for a keyring that wasn't there at start, or didn't answer, to come up.
+    /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
     pub watching: bool,
     /// Keys the keyring should hold that it didn't give back (None: none).
     pub missing: Option<Missing>,
@@ -685,7 +686,7 @@ pub struct Start {
     pub recorded: BTreeSet<String>,
     /// Keys the user cleared that a copy of may still be in the keyring (`Config::keys_cleared`).
     pub cleared: BTreeSet<String>,
-    /// How long to wait for a keyring that isn't there at start, or doesn't answer, to come up
+    /// How long to wait for a keyring that isn't there at start, or turns Lodestar away, to come up
     /// (zero: not at all).
     pub watch_for: Duration,
     /// The user keeps keys in the keys file (`Config::private_file_only`).
