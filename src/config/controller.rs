@@ -49,9 +49,12 @@ pub struct ControllerConfig {
     pub show_clock: bool,
     pub show_battery: bool,
     /// Controller mode visuals (the layout reads these).
+    ///
+    /// `blur_background` off reads as "Blurred backgrounds: Hidden"; it was "draw them sharp"
+    /// before that choice went.
     pub blur_background: bool,
-    /// "Blurred backgrounds: Hidden": a theme's blurred pictures aren't drawn at all. Over
-    /// `blur_background`, which is off with it, so an earlier Lodestar shows them sharp.
+    /// "Blurred backgrounds: Hidden": a theme's blurred pictures aren't drawn at all. Kept
+    /// with `blur_background` off, so an earlier Lodestar without this switch shows them sharp.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_blurred: bool,
     pub darken_background: bool,
@@ -124,8 +127,6 @@ impl ThemeChoices {
 pub enum BlurredBackgrounds {
     /// As the theme draws them.
     Blurred,
-    /// The same pictures, not blurred.
-    Sharp,
     /// Not drawn: the screen shows what is behind them.
     Hidden,
 }
@@ -134,13 +135,11 @@ impl BlurredBackgrounds {
     /// The setting's name wherever it is listed. Experimental: still being tried out.
     pub const TITLE: &'static str = "Blurred backgrounds (experimental)";
 
-    pub const ALL: [BlurredBackgrounds; 3] =
-        [BlurredBackgrounds::Blurred, BlurredBackgrounds::Sharp, BlurredBackgrounds::Hidden];
+    pub const ALL: [BlurredBackgrounds; 2] = [BlurredBackgrounds::Blurred, BlurredBackgrounds::Hidden];
 
     pub fn label(self) -> &'static str {
         match self {
             BlurredBackgrounds::Blurred => "Blurred",
-            BlurredBackgrounds::Sharp => "Sharp",
             BlurredBackgrounds::Hidden => "Hidden",
         }
     }
@@ -354,13 +353,19 @@ impl ControllerConfig {
         }
     }
 
-    /// "Blurred backgrounds", from the two switches that keep it.
+    /// "Blurred backgrounds", from the two switches that keep it. Either one says Hidden: the
+    /// old "Blur the background" off, and the "Sharp" choice it became, read as Hidden now.
     pub fn blurred_backgrounds(&self) -> BlurredBackgrounds {
-        match (self.hide_blurred, self.blur_background) {
-            (true, _) => BlurredBackgrounds::Hidden,
-            (false, true) => BlurredBackgrounds::Blurred,
-            (false, false) => BlurredBackgrounds::Sharp,
+        if self.hide_blurred || !self.blur_background {
+            BlurredBackgrounds::Hidden
+        } else {
+            BlurredBackgrounds::Blurred
         }
+    }
+
+    /// A theme's blurred pictures (and those of Lodestar's own pages) are left out.
+    pub fn hides_blurred(&self) -> bool {
+        self.blurred_backgrounds() == BlurredBackgrounds::Hidden
     }
 
     pub fn set_blurred_backgrounds(&mut self, b: BlurredBackgrounds) {

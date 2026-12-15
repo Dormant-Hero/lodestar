@@ -1205,7 +1205,8 @@ mod tests {
     }
 
     /// "Blurred backgrounds: Hidden" is written only when chosen, reads back, and keeps the old
-    /// blur switch off for an earlier Lodestar.
+    /// blur switch off for an earlier Lodestar. A file from when "Sharp" was a choice (or "Blur
+    /// the background" was off) reads as Hidden, and saving it again keeps it as it was.
     #[test]
     fn hidden_blurred_backgrounds_round_trip() {
         use crate::config::BlurredBackgrounds;
@@ -1217,10 +1218,16 @@ mod tests {
         let (back, problems) = Config::parse_lenient(&text);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(back.controller.blurred_backgrounds(), BlurredBackgrounds::Hidden);
-        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Sharp);
+        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Blurred);
         let text = toml::to_string_pretty(&c).unwrap();
-        assert!(!text.contains("hide_blurred"), "{text}");
-        assert_eq!(Config::parse_lenient(&text).0.controller.blurred_backgrounds(), BlurredBackgrounds::Sharp);
+        assert!(text.contains("blur_background = true") && !text.contains("hide_blurred"), "{text}");
+        assert_eq!(Config::parse_lenient(&text).0.controller.blurred_backgrounds(), BlurredBackgrounds::Blurred);
+        let sharp = text.replace("blur_background = true", "blur_background = false");
+        let (old, problems) = Config::parse_lenient(&sharp);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(old.controller.blurred_backgrounds(), BlurredBackgrounds::Hidden);
+        assert!(old.controller.hides_blurred());
+        assert_eq!(toml::to_string_pretty(&old).unwrap(), sharp, "read as Hidden, not rewritten");
     }
 
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,

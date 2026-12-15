@@ -1,5 +1,12 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Controller mode
+- **Blurred backgrounds** (experimental) is now Blurred or Hidden. The Sharp choice is gone, as it showed a second
+  copy of the background over the screen; if you had Sharp, or had turned off the old **Blur the background**,
+  blurred backgrounds are now hidden.
+
 ## 0.18.14 — 15 December 2026
 
 ### Game videos

@@ -125,7 +125,7 @@ impl Renderer {
     ) {
         let common = &*self.look_switches(common);
         let sh = f.sh();
-        let size = super::prefetch::image_size(common, true, f.sw(), sh, f.ppp);
+        let size = super::prefetch::image_size(common, f.sw(), sh, f.ppp);
         let adjust = picture_adjust(common);
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
@@ -250,22 +250,14 @@ impl Renderer {
         self.opts.hide_blurred && common.blur.get() > 0.0
     }
 
-    /// `common` with the user's look switches applied: no blur, and full-screen pictures at
-    /// full strength.
+    /// `common` with the user's look switches applied: full-screen pictures at full strength.
     fn look_switches<'c>(&self, common: &'c Common) -> std::borrow::Cow<'c, Common> {
-        let full_screen = |c: &Common| c.size[0] >= 0.95 && c.size[1] >= 0.95;
-        if !(!self.opts.blur_background && common.blur.get() > 0.0
-            || !self.opts.darken_background && full_screen(common))
-        {
+        let full_screen = common.size[0] >= 0.95 && common.size[1] >= 0.95;
+        if self.opts.darken_background || !full_screen {
             return std::borrow::Cow::Borrowed(common);
         }
         let mut c = common.clone();
-        if !self.opts.blur_background {
-            c.blur.set(0.0);
-        }
-        if !self.opts.darken_background && full_screen(&c) {
-            c.opacity.set(1.0);
-        }
+        c.opacity.set(1.0);
         std::borrow::Cow::Owned(c)
     }
 

@@ -57,7 +57,7 @@ impl Look {
             sw: screen.width().max(1.0),
             prompts: st.prompts(),
             text_scale: st.config.controller.text_size.factor(),
-            hide_blurred: st.config.controller.hide_blurred,
+            hide_blurred: st.config.controller.hides_blurred(),
         }
     }
 
@@ -97,19 +97,31 @@ impl Look {
 }
 
 /// Does `paint` start loading the game's blurred picture, with "Blurred backgrounds: Hidden"
-/// chosen or not? For the tests of the built-in pages that blur one behind themselves.
+/// chosen or not? Hidden is tried both as chosen today and as an older settings file has it
+/// (only "Blur the background" off); either one loading counts. For the tests of the built-in
+/// pages that blur one behind themselves.
 #[cfg(test)]
 pub(super) fn loads_blurred_picture(
     hidden: bool,
     paint: impl Fn(&egui::Painter, Rect, &Look, &mut crate::images::ImageCache, &crate::model::Game),
 ) -> bool {
+    use crate::config::{BlurredBackgrounds, ControllerConfig};
+    let configs: &[fn(&mut ControllerConfig)] = if hidden {
+        &[|c| c.set_blurred_backgrounds(BlurredBackgrounds::Hidden), |c| c.blur_background = false]
+    } else {
+        &[|c| c.set_blurred_backgrounds(BlurredBackgrounds::Blurred)]
+    };
+    configs.iter().any(|set| loads_blurred_picture_with(*set, &paint))
+}
+
+#[cfg(test)]
+fn loads_blurred_picture_with(
+    set: fn(&mut crate::config::ControllerConfig),
+    paint: &impl Fn(&egui::Painter, Rect, &Look, &mut crate::images::ImageCache, &crate::model::Game),
+) -> bool {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    st.config.controller.set_blurred_backgrounds(if hidden {
-        crate::config::BlurredBackgrounds::Hidden
-    } else {
-        crate::config::BlurredBackgrounds::Blurred
-    });
+    set(&mut st.config.controller);
     let hero = dir.path().join("hero.png");
     image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40])).save(&hero).unwrap();
     let mut game = crate::model::Game::blank("Portal 2");

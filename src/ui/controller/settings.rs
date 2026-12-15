@@ -664,6 +664,7 @@ text = "{system.battery}"
             Setting::Battery,
             Setting::MinimiseOnLaunch,
             Setting::StartMode,
+            Setting::Blur,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,
@@ -687,9 +688,8 @@ text = "{system.battery}"
             apply(&mut cfg, s);
             assert_eq!(format!("{cfg:?}"), a, "{s:?} twice is a no-op");
         }
-        // Sounds and music: Automatic → On → Off → Automatic. Blurred backgrounds: Blurred →
-        // Sharp → Hidden → Blurred.
-        for s in [Setting::NavSounds, Setting::Music, Setting::Blur] {
+        // Sounds and music: Automatic → On → Off → Automatic.
+        for s in [Setting::NavSounds, Setting::Music] {
             let a = format!("{cfg:?}");
             for _ in 0..2 {
                 apply(&mut cfg, s);
@@ -713,7 +713,8 @@ text = "{system.battery}"
             apply(&mut cfg, Setting::Blur);
             seen.push(cfg.controller.blurred_backgrounds());
         }
-        assert_eq!(seen, [Blurred, Sharp, Hidden]);
+        assert_eq!(seen, [Blurred, Hidden, Blurred], "Blurred backgrounds: Blurred → Hidden → Blurred");
+        apply(&mut cfg, Setting::Blur);
         // Hidden keeps the old switch off, so an earlier Lodestar shows them sharp.
         assert!(!cfg.controller.blur_background && cfg.controller.hide_blurred);
     }
