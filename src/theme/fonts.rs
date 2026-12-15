@@ -613,17 +613,17 @@ fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
             let Ok(job) = jobs.recv() else {
                 return;
             };
-            let Some(job) = answer(job, &mut told, &tx) else {
+            let Some(turn) = answer(job, &mut told, &tx) else {
                 return;
             };
-            turns.push_back(job);
+            turns.push_back(turn);
         }
-        let Some(mut job) = turns.pop_front() else {
+        let Some((mut job, sizes)) = turns.pop_front() else {
             return;
         };
         if let Some((key, src)) = job.sources.pop_front()
             && loaded.insert(key.clone())
-            && tx.send(Msg::Font(Loaded { data: load(&src, &check), key })).is_err()
+            && tx.send(Msg::Font(Loaded { data: load(&src, sizes.get(&key).copied(), &check), key })).is_err()
         {
             return;
         }
@@ -635,7 +635,7 @@ fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
             turns.push_back(new);
         }
         if !job.sources.is_empty() {
-            turns.push_back(job);
+            turns.push_back((job, sizes));
         } else if tx.send(Msg::Done { theme: job.theme, serial: job.serial }).is_err() {
             return;
         }
@@ -643,9 +643,9 @@ fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
 }
 
 /// Send which files of a job's theme are within the font limits (`check::caps`), naming each
-/// file past them in the log once per theme, and return the job without those files. None when
-/// the registry is gone.
-fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) -> Option<Job> {
+/// file past them in the log once per theme, and return the job without those files, with the
+/// sizes counted for the files within them. None when the registry is gone.
+fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) -> Option<(Job, HashMap<String, u64>)> {
     let files: Vec<(&String, &Path)> = job
         .sources
         .iter()
@@ -654,7 +654,14 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
             _ => None,
         })
         .collect();
-    let fits = check::caps(&files, |(_, p)| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len()));
+    let mut sizes = HashMap::new();
+    let fits = check::caps(&files, |&(k, p)| {
+        let size = std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+        if let Some(n) = size {
+            sizes.insert(k.clone(), n);
+        }
+        size
+    });
     let mut keys = HashSet::new();
     let mut past = HashSet::new();
     for (&(key, path), fit) in files.iter().zip(fits) {
@@ -673,32 +680,37 @@ fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) 
         } else {
             keys.insert(key.clone());
         }
+        if fit != check::Fit::Kept {
+            sizes.remove(key);
+        }
     }
     tx.send(Msg::Kept { theme: job.theme.clone(), keys }).ok()?;
     job.sources.retain(|(key, _)| !past.contains(key));
-    Some(job)
+    Some((job, sizes))
 }
 
-/// Load a font; a file from a theme's folder must also pass `check` before egui gets it.
-fn load(src: &FontSource, check: &Checker) -> Option<Arc<FontData>> {
-    let data = load_source(src)?;
-    if let FontSource::File(p) = src {
-        let started = std::time::Instant::now();
-        match check::guarded(&data, |d| check(d)) {
-            Ok(c) => {
-                let (took, file) = (started.elapsed(), p.display());
-                log::debug!("font {file} checked in {took:?}: {} glyphs outlined, {} laid out", c.glyphs, c.laid_out);
-                if c.outline_errors > 0 {
-                    log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
-                }
+/// Load a font. A file from a theme's folder is read only when the font limits kept it, and at
+/// most the `size` they counted, and it must also pass `check` before egui gets it.
+fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<FontData>> {
+    let FontSource::File(p) = src else {
+        return load_source(src).map(Arc::new);
+    };
+    let data = FontData::from_owned(read_font_within(p, size?)?);
+    let started = std::time::Instant::now();
+    match check::guarded(&data, |d| check(d)) {
+        Ok(c) => {
+            let (took, file) = (started.elapsed(), p.display());
+            log::debug!("font {file} checked in {took:?}: {} glyphs outlined, {} laid out", c.glyphs, c.laid_out);
+            if c.outline_errors > 0 {
+                log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
-            Err(why) => {
-                log::warn!("font {} not used: {why}", p.display());
-                return None;
-            }
+            Some(Arc::new(data))
+        }
+        Err(why) => {
+            log::warn!("font {} not used: {why}", p.display());
+            None
         }
     }
-    Some(Arc::new(data))
 }
 
 fn load_source(src: &FontSource) -> Option<FontData> {
@@ -747,11 +759,22 @@ fn load_source(src: &FontSource) -> Option<FontData> {
 }
 
 fn read_font(p: &Path) -> Option<Vec<u8>> {
+    read_font_within(p, MAX_FONT_BYTES)
+}
+
+/// Read a font file of at most `max` bytes. A file that grows past `max` while it is read is
+/// refused, not read in full.
+fn read_font_within(p: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
     let meta = std::fs::metadata(p).ok()?;
-    if !meta.is_file() || meta.len() > MAX_FONT_BYTES {
+    if !meta.is_file() || meta.len() > max {
         return None;
     }
-    let bytes = std::fs::read(p).ok()?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(p).ok()?.take(max + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max {
+        return None;
+    }
     if sfnt_looks_valid(&bytes) {
         Some(bytes)
     } else {

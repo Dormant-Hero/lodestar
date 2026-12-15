@@ -742,3 +742,46 @@ fn themes_take_turns_loading_their_fonts() {
     let (a1, b1, a2) = (egui_font().len(), titillium.len(), BUILTIN_SYMBOLS_TTF.len());
     assert_eq!(*order.lock().unwrap(), [a1, b1, a2], "B's font is loaded before A's second one");
 }
+
+#[test]
+fn a_font_file_is_read_only_as_far_as_it_was_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["r.ttf", "b.ttf", "t.ttf"] {
+        std::fs::write(dir.path().join(name), egui_font()).unwrap();
+    }
+    let t = theme_naming(
+        "T",
+        dir.path(),
+        &[("regular", "r.ttf".into()), ("bold", "b.ttf".into()), ("title", "t.ttf".into())],
+    );
+    // Gone after the theme's folder was read.
+    std::fs::remove_file(dir.path().join("t.ttf")).unwrap();
+    let (entered, checking) = crossbeam_channel::bounded(1);
+    let (go, wait) = crossbeam_channel::bounded(1);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    reg.check = Arc::new(move |d: &FontData| {
+        if first.swap(false, Ordering::SeqCst) {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+        }
+        super::font(d)
+    });
+    frame(&mut reg, &ctx, &[&t], &[None]);
+    checking.recv().unwrap();
+    // The files were counted; now one grows and a missing one appears before they are read.
+    let mut grown = egui_font();
+    grown.resize(grown.len() + 1024, 0);
+    std::fs::write(dir.path().join("b.ttf"), grown).unwrap();
+    std::fs::write(dir.path().join("t.ttf"), egui_font()).unwrap();
+    go.send(()).unwrap();
+    settle(&mut reg, &ctx, &[&t], &[None, Some("bold"), Some("title")]);
+    assert_eq!(reg.family(&t, None), named("T:regular"));
+    assert_eq!(reg.family(&t, Some("bold")), named("T:regular"), "grown since it was counted");
+    assert_eq!(reg.family(&t, Some("title")), named("T:regular"), "missing when counted");
+    for name in ["b.ttf", "t.ttf"] {
+        let key = FontSource::File(dir.path().join(name)).key();
+        assert!(matches!(reg.ready.get(&key), Some(None)), "{name} isn't read");
+    }
+}
