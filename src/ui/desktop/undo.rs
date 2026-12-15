@@ -20,6 +20,8 @@ pub(crate) enum UndoWhat {
     Arrange(GameId, details::Layout),
     /// Missing games removed from the library (Remove from library…).
     Removed(crate::missing_app::RemovedGames),
+    /// Games given their first video (Add videos, a drop in Edit Game Details), and the files.
+    Videos(Vec<(GameId, std::path::PathBuf)>),
 }
 
 /// "Hid X — Undo" toast.
@@ -59,6 +61,18 @@ impl DesktopUi {
         self.multi.retain(|id| !gone.contains(id));
         if self.multi.len() < 2 {
             self.multi.clear();
+        }
+    }
+
+    /// A batch of videos is in place: say so, with Undo when every game got its first one.
+    pub(super) fn video_batch_done(&mut self, ctx: &egui::Context, st: &mut AppState) {
+        let Some(b) = st.videos.take_finished() else { return };
+        let Some(text) = st.video_batch_text(&b) else { return };
+        if b.only_new() {
+            let added = b.added.into_iter().map(|(id, _, path)| (id, path)).collect();
+            self.show_undo(ctx, UndoWhat::Videos(added), text, None);
+        } else {
+            st.notify(text);
         }
     }
 
@@ -202,6 +216,14 @@ impl DesktopUi {
                 UndoWhat::Collections(before) => self.restore_collections(st, before.clone()),
                 UndoWhat::Arrange(id, l) => details::save_layout(st, *id, *l),
                 UndoWhat::Removed(r) => st.restore_removed(r),
+                UndoWhat::Videos(added) => {
+                    // Only a video that is still the one added (not one chosen since).
+                    for (id, path) in added {
+                        if st.library.get(*id).is_some_and(|g| g.art.video.as_ref() == Some(path)) {
+                            st.set_video(*id, None);
+                        }
+                    }
+                }
             }
             if let Some(id) = u.focus {
                 self.selected = Some(id);

@@ -254,6 +254,11 @@ pub struct Art {
     pub icon: Option<PathBuf>,
     /// Wide capsule/header (~460x215), e.g. Steam `header.jpg`.
     pub banner: Option<PathBuf>,
+    /// The game's own clip or trailer, which themes can play in place of a picture
+    /// (`{art.video}`). Only ever the user's: no scanner or online source sets it. Left out of
+    /// the stored text while empty, so a library without videos is written as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<PathBuf>,
 }
 
 impl Art {
@@ -269,6 +274,7 @@ impl Art {
         f(&mut self.logo, &other.logo);
         f(&mut self.icon, &other.icon);
         f(&mut self.banner, &other.banner);
+        f(&mut self.video, &other.video);
     }
 
     /// The picture behind the game's page: the background, else the banner, else the cover
@@ -283,6 +289,7 @@ impl Art {
             && self.logo.is_none()
             && self.icon.is_none()
             && self.banner.is_none()
+            && self.video.is_none()
     }
 }
 
@@ -1472,6 +1479,27 @@ mod tests {
         for s in Source::ALL {
             assert_eq!(Source::from_key(s.key()), Some(s));
         }
+    }
+
+    #[test]
+    fn a_video_is_stored_with_the_art_and_older_text_still_reads() {
+        // A library without videos is written exactly as before.
+        let pics = Art { cover: Some("/c.png".into()), ..Default::default() };
+        assert!(!serde_json::to_string(&pics).unwrap().contains("video"));
+        let with = Art { video: Some("/v.mp4".into()), ..pics.clone() };
+        let json = serde_json::to_string(&with).unwrap();
+        assert_eq!(serde_json::from_str::<Art>(&json).unwrap(), with);
+        // An older Lodestar's Art (no video field) still reads the text.
+        #[derive(Deserialize)]
+        struct Older {
+            cover: Option<PathBuf>,
+        }
+        assert_eq!(serde_json::from_str::<Older>(&json).unwrap().cover, Some("/c.png".into()));
+        // The user's video wins over another one, and fills an empty slot.
+        let mut user = Art::default();
+        user.fill_from(&with);
+        assert_eq!(user.video, with.video);
+        assert!(!Art { video: Some("/v.mp4".into()), ..Default::default() }.is_empty());
     }
 
     #[test]

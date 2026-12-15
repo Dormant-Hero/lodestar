@@ -775,7 +775,7 @@ impl Db {
             let fetched: Art = json_or_default(&fetched);
             let referenced = [json_or_default::<Art>(&scanned), json_or_default::<Art>(&user), fetched.clone()]
                 .into_iter()
-                .flat_map(|a| [a.cover, a.hero, a.logo, a.icon, a.banner])
+                .flat_map(|a| [a.cover, a.hero, a.logo, a.icon, a.banner, a.video])
                 .flatten()
                 .collect();
             out.push(crate::art::tidy::ArtRow { id, added, fetched, referenced });

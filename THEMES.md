@@ -115,7 +115,7 @@ Text, pictures and conditions can use values in braces, filled in for the select
 | Ratings | `game.rating` (0–1), `game.score`, `game.criticscore`, `game.communityscore`, `game.scorelabel` |
 | Badges | `game.favorite`, `game.installed`, `game.controllerlabel`, `game.decklabel`, `game.genrelist` (pills in `chips`) |
 | Achievements | `game.achievements` ("12 / 40"), `game.achievementslabel`, `game.achievementspercent` (0–1, for bars) |
-| Game art | `art.cover`, `art.hero`, `art.logo`, `art.icon`, `art.banner` |
+| Game art | `art.cover`, `art.hero`, `art.logo`, `art.icon`, `art.banner`, `art.video` (the game's own clip, see below) |
 | Collection | `collection.name`, `collection.key`, `collection.count`, `collection.countlabel` ("12 games") |
 | Console art | `collection.art.card`, `collection.art.hero`, `collection.art.mark`, `collection.art.device`, and `game.consoleart.*` for the selected game's console |
 | List | `list.index`, `list.count`, `list.countlabel` |
@@ -128,6 +128,21 @@ Names can change between versions, so pictures and conditions that must keep wor
 Which categories controller mode lists is partly the player's choice (Settings → Categories): a theme's
 `rows` and collection lists leave out what the player hid and include what they added, so a theme should
 look right with any number of collections.
+
+### Videos
+
+An `image` whose first `path` entry starts with `video:` plays that video in its box (silently, looping,
+when ffmpeg is installed and the player hasn't turned theme videos off); the entries after it are the
+pictures shown while it starts, or instead of it.
+
+- `"video:videos/intro.mp4"` plays a file of the theme's folder.
+- `"video:{art.video}"` plays the game's own clip or trailer, which players add in Lodestar (Edit Game
+  Details → Media → Video, or menu → Add videos…). A game without one shows the pictures after it, so
+  `path = ["video:{art.video}", "{art.hero}", "{art.cover}"]` looks as before for every game without a
+  video. It plays for the selected game only: in a list's item pictures it never starts one per tile.
+- Other values are filled in too, but then still name a file of the theme's folder:
+  `"video:videos/{game.name}.mp4"` finds `videos/Portal 2.mp4` inside the theme, spelled exactly as the
+  game's name.
 
 ### Showing things only sometimes
 

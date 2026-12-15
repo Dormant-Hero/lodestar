@@ -947,3 +947,29 @@ style = { font_size = 0.04, align = "center" }
     let enter = keys.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Enter"));
     assert!(!enter, "the word doesn't fit the slot: its arrow is drawn");
 }
+
+#[test]
+fn a_game_plays_its_own_video_and_a_theme_folder_video_is_named_after_the_game() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("videos")).unwrap();
+    std::fs::write(d.path().join("videos/Portal 2.mp4"), b"x").unwrap();
+    let own = d.path().join("own.mp4");
+    std::fs::write(&own, b"x").unwrap();
+    let theme =
+        Theme::new("t", ThemeFile::default(), Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
+    let mut r = Renderer::new();
+    let mut g = Game::blank("Portal 2");
+    // No video of its own: `{art.video}` names nothing and the element shows its pictures.
+    assert_eq!(r.pick_video(&theme, &Binder::default().with_game(Some(&g)), "{art.video}"), None);
+    // Its own video, wherever Lodestar keeps it.
+    g.art.video = Some(own.clone());
+    assert_eq!(r.pick_video(&theme, &Binder::default().with_game(Some(&g)), "{art.video}"), Some(own));
+    // A file gone missing: the pictures again.
+    g.art.video = Some(d.path().join("gone.mp4"));
+    assert_eq!(r.pick_video(&theme, &Binder::default().with_game(Some(&g)), "{art.video}"), None);
+    // The game's name is filled in, but only finds a file inside the theme's folder.
+    let b = Binder::default().with_game(Some(&g));
+    assert_eq!(r.pick_video(&theme, &b, "videos/{game.name}.mp4"), Some(d.path().join("videos/Portal 2.mp4")));
+    let other = Game::blank("Halo");
+    assert_eq!(r.pick_video(&theme, &Binder::default().with_game(Some(&other)), "videos/{game.name}.mp4"), None);
+}

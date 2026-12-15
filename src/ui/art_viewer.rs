@@ -272,7 +272,7 @@ mod tests {
 
     fn art(paths: [Option<&str>; 5]) -> Art {
         let p = |i: usize| paths[i].map(PathBuf::from);
-        Art { cover: p(0), hero: p(1), logo: p(2), icon: p(3), banner: p(4) }
+        Art { cover: p(0), hero: p(1), logo: p(2), icon: p(3), banner: p(4), video: None }
     }
 
     #[test]

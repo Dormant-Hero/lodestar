@@ -84,6 +84,10 @@ pub(crate) enum Action {
     ViewArt(GameId, crate::art::ArtSlot),
     /// Open the bulk "Download artwork" dialog.
     BulkArt(artwork::BulkScope),
+    /// Edit Game Details on the Media tab's Video tab.
+    EditVideo(GameId),
+    /// Open "Add videos", reading these files / folders.
+    AddVideos(Vec<std::path::PathBuf>),
     /// Ctrl+click: add / remove a game from the multi-selection.
     SelectToggle(GameId),
     /// Shift+click: select the range from the anchor to this game.
@@ -176,6 +180,10 @@ impl DesktopUi {
                 let d = self.bulk_dlg(st, scope);
                 self.dlg.bulk = Some(d);
             }
+            Action::AddVideos(paths) => {
+                let d = self.dlg.add_videos.get_or_insert_with(|| add_videos::AddVideosDlg::new(st));
+                d.add_paths(st, paths);
+            }
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
@@ -243,6 +251,13 @@ impl DesktopUi {
                 if let Some(g) = st.library.get(id) {
                     let mut d = edit::EditDlg::for_game(st, g);
                     d.set_tab(st, tab);
+                    self.dlg.edit = Some(d);
+                }
+            }
+            Action::EditVideo(id) => {
+                if let Some(g) = st.library.get(id) {
+                    let mut d = edit::EditDlg::for_game(st, g);
+                    d.show_video(st);
                     self.dlg.edit = Some(d);
                 }
             }

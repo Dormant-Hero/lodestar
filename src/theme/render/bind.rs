@@ -181,6 +181,7 @@ pub(crate) const KEYS: &[&str] = &[
     "art.logo",
     "art.icon",
     "art.banner",
+    "art.video",
     "item.focused",
     "list.index",
     "list.count",

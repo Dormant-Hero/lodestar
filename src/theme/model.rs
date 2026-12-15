@@ -17,6 +17,7 @@
 //!   game.playtime game.lastplayed game.playcount game.source game.rating (0..1)
 //!   game.favorite ("true"/"") game.installed
 //!   art.cover art.hero art.logo art.icon art.banner   (absolute paths; "" if missing)
+//!   art.video   (the game's own clip, for an image's `video:{art.video}`; "" if it has none)
 //!   collection.name collection.key collection.count
 //!   theme.dir (absolute theme directory)
 //! Added bindings (all optional to use):
@@ -900,6 +901,20 @@ impl ThemeFile {
         }
     }
 
+    /// Some picture of the theme plays the game's own video (`video:{art.video}`): Edit Game
+    /// Details says whether a game's video shows in this theme.
+    pub fn plays_game_videos(&self) -> bool {
+        let mut yes = false;
+        self.each_element(&mut |_, e| {
+            if let Element::Image { path, .. } = e
+                && path.video().is_some_and(|v| v.contains("{art.video}"))
+            {
+                yes = true;
+            }
+        });
+        yes
+    }
+
     /// The `aspects` layout that suits a screen of `screen` (width / height) best; None when
     /// the theme's own shape does.
     pub fn aspect_key(&self, screen: f32) -> Option<&str> {
@@ -924,6 +939,19 @@ impl ThemeFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_plays_game_videos_only_when_a_picture_asks_for_them() {
+        let with =
+            |path: &str| ThemeFile::parse(&format!("[[details.elements]]\ntype = \"image\"\npath = {path}\n")).unwrap();
+        assert!(with(r#"["video:{art.video}", "{art.hero}"]"#).plays_game_videos());
+        assert!(!with(r#"["video:intro.mp4", "{art.hero}"]"#).plays_game_videos());
+        assert!(!with(r#"["{art.hero}"]"#).plays_game_videos());
+        // None of Lodestar's own themes does: nothing changes for anyone who adds no video.
+        for (key, t) in crate::theme::builtin::all() {
+            assert!(!t.plays_game_videos(), "{key}");
+        }
+    }
 
     #[test]
     fn colours() {

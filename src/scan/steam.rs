@@ -929,6 +929,7 @@ impl ArtCtx {
             logo: image_with_stem(g, &format!("{appid}_logo")),
             icon: image_with_stem(g, &format!("{appid}_icon")),
             banner: image_with_stem(g, &format!("{appid}")),
+            video: None,
         }
     }
 
@@ -948,6 +949,7 @@ impl ArtCtx {
                 logo: flat("logo"),
                 icon: flat("icon"),
                 banner: flat("header"),
+                video: None,
             };
             art.fill_from(&old);
         }
@@ -997,6 +999,7 @@ impl ArtCtx {
             logo: f.take(Slot::Logo),
             banner: f.take(Slot::Banner),
             icon: f.icon,
+            video: None,
         }
     }
 }

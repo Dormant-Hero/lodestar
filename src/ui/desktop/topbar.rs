@@ -115,6 +115,9 @@ impl DesktopUi {
                 };
                 self.push(Action::BulkArt(scope));
             }
+            if ui.button("Add videos…").on_hover_text("Give games their own clips or trailers").clicked() {
+                self.push(Action::AddVideos(vec![]));
+            }
             if ui.button("Add-ons…").on_hover_text("Extra libraries, metadata sources and more").clicked() {
                 self.push(Action::Addons(super::addons::Section::All));
             }

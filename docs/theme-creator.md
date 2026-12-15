@@ -186,7 +186,7 @@ things into place on the preview).
 | Image / artwork / reloadable image bound to game media | **Picture** with a value like `{art.cover}`, `{art.hero}`, `{art.logo}` |
 | Text with metadata, magic tokens (`[Title]`), bindings (`{Binding Name}`), `api.currentGame.title` | **Text** with values like `{game.name}`, `{game.developer}`, `{game.year}` |
 | Rating stars, date/time, clock, help/button prompts, badges | **Star rating**, **Date** / **Clock**, **Button hints**, **Badges** |
-| Video / snap | **Video** (a picture element with a video file) |
+| Video / snap | **Video** (a picture element with a video file), or the game's own video: **The game's video** on a picture's value (`video:{art.video}`) |
 | Per-system art (logos, backgrounds named after systems) | **Console pictures** (`{collection.art.card}`, `.hero`, `.mark`, `.device`; a folder of `ps2.png`, `snes.png` … is matched for you) |
 | Per-system overrides, per-collection layouts | **Console looks** ("PlayStation 2 only") |
 | Variants, layout options | **Variants** (Settings → Visuals → Theme variant) |

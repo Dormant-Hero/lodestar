@@ -10,7 +10,7 @@ use crate::model::{Art, GameId};
 use anyhow::Result;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The per-game folders under the art folder (Steam's art is keyed by app id instead).
 const PER_GAME: [&str; 3] = ["sgdb", "auto", "user"];
@@ -41,6 +41,7 @@ pub struct Tidied {
 pub fn run(db: &Db, art_dir: &Path) -> Result<Tidied> {
     let rows = db.art_rows()?;
     let mut done = Tidied { folders_removed: remove_orphans(art_dir, &rows), ..Default::default() };
+    remove_stale_videos(art_dir, &rows, SystemTime::now());
     if db.kv_get(REPAIRED_KEY).is_none() {
         for row in &rows {
             let (kept, stale) = split_inherited(art_dir, row);
@@ -81,6 +82,48 @@ pub fn remove_orphans(art_dir: &Path, rows: &[ArtRow]) -> usize {
                     Ok(()) => removed += 1,
                     Err(err) => log::warn!("couldn't remove {}: {err}", path.display()),
                 }
+            }
+        }
+    }
+    removed
+}
+
+/// Remove what an interrupted video import left in a game's folder: temporary files (Lodestar
+/// quit during a copy), and `video-*` files no game points at that are older than the game's
+/// own video (one it replaced). A newer one stays: an earlier Lodestar forgets the video it
+/// doesn't know of, and the file may be the only copy left. Only files untouched for a while
+/// (by the time their name last changed: a link keeps the original's modified time), so an
+/// import running right now is never touched.
+pub fn remove_stale_videos(art_dir: &Path, rows: &[ArtRow], now: SystemTime) -> usize {
+    use std::os::unix::fs::MetadataExt as _;
+    let referenced: HashSet<&Path> = rows.iter().flat_map(|r| r.referenced.iter().map(PathBuf::as_path)).collect();
+    let before = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) - SLACK.as_secs() as i64;
+    let mut removed = 0;
+    // `video-<ms>…`: when the import made it.
+    let made = |p: &Path| -> Option<u128> {
+        let name = p.file_name()?.to_str()?.strip_prefix("video-")?;
+        name.split(['-', '.']).next()?.parse().ok()
+    };
+    for row in rows {
+        let Ok(entries) = std::fs::read_dir(super::user_art_dir(art_dir, row.id)) else { continue };
+        let entries: Vec<_> = entries.flatten().collect();
+        let own = entries
+            .iter()
+            .map(|e| e.path())
+            .filter(|p| super::video::is_user_video(art_dir, row.id, p) && referenced.contains(p.as_path()))
+            .filter_map(|p| made(&p))
+            .max();
+        for e in entries {
+            let p = e.path();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let replaced = super::video::is_user_video(art_dir, row.id, &p)
+                && !referenced.contains(p.as_path())
+                && made(&p).zip(own).is_some_and(|(this, own)| this < own);
+            let left = name.starts_with(super::video::TMP) || replaced;
+            let old = e.metadata().is_ok_and(|m| m.is_file() && m.ctime() < before);
+            if left && old && std::fs::remove_file(&p).is_ok() {
+                removed += 1;
             }
         }
     }
@@ -147,6 +190,32 @@ mod tests {
         assert_eq!(kept.cover, None);
         assert_eq!(kept.hero, row.fetched.hero);
         assert_eq!(kept.logo, row.fetched.logo);
+    }
+
+    #[test]
+    fn a_stopped_video_import_leaves_nothing_but_newer_videos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let art = tmp.path();
+        let kept = art.join("user/4/video-100.mp4");
+        let replaced = art.join("user/4/video-50-1.webm");
+        let newer = art.join("user/4/video-200.mp4");
+        let half = art.join(format!("user/4/{}1-0.tmp", crate::art::video::TMP));
+        let picture = art.join("user/4/cover.png");
+        // A game whose video an earlier Lodestar forgot: its file is no leftover.
+        let forgotten = art.join("user/5/video-300.mp4");
+        for f in [&kept, &replaced, &newer, &half, &picture, &forgotten] {
+            touch(f, Duration::ZERO);
+        }
+        let rows = [
+            ArtRow { id: 4, added: 0, fetched: Art::default(), referenced: vec![kept.clone(), picture.clone()] },
+            ArtRow { id: 5, added: 0, fetched: Art::default(), referenced: vec![] },
+        ];
+        // Just made: an import may still be finishing.
+        assert_eq!(remove_stale_videos(art, &rows, SystemTime::now()), 0);
+        let later = SystemTime::now() + 2 * SLACK;
+        assert_eq!(remove_stale_videos(art, &rows, later), 2);
+        assert!(!replaced.exists() && !half.exists());
+        assert!(kept.exists() && picture.exists() && newer.exists() && forgotten.exists());
     }
 
     #[test]
