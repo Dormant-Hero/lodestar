@@ -101,7 +101,7 @@ impl Renderer {
                 }
                 let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
-                let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
+                let size = image_size(common, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
                     && !out.iter().any(|(q, s)| *q == p && *s == size)
                 {
@@ -163,7 +163,7 @@ impl Renderer {
                     }
                     let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
-                    let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
+                    let size = image_size(common, screen.width(), screen.height(), ppp);
                     if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
                         && !out.iter().any(|(q, s)| *q == p && *s == size)
                     {
@@ -197,9 +197,9 @@ impl Renderer {
 
 /// The cache size an image element is loaded at (`draw_image` and the prefetch agree):
 /// blurred pictures small, auto-sized ones medium, else by the drawn size in pixels.
-pub(super) fn image_size(common: &Common, blur_on: bool, sw: f32, sh: f32, ppp: f32) -> ImgSize {
+pub(super) fn image_size(common: &Common, sw: f32, sh: f32, ppp: f32) -> ImgSize {
     let longest = (common.size[0] * sw).max(common.size[1] * sh).max(1.0) * ppp;
-    if blur_on && common.blur.get() > 0.0 {
+    if common.blur.get() > 0.0 {
         ImgSize::Thumb
     } else if common.size == [0.0, 0.0] {
         ImgSize::Medium

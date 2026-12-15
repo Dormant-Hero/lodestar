@@ -66,14 +66,14 @@ impl ControllerUi {
                         now,
                     );
                 } else {
-                    details::prefetch(&mut st.images, game, st.config.controller.hide_blurred);
+                    details::prefetch(&mut st.images, game, st.config.controller.hides_blurred());
                 }
             }
             // Themed pages: the renderer loads the neighbours' pictures itself.
             Screen::Details if !themed_details => {
                 for i in [self.game_sel + 1, self.game_sel.wrapping_sub(1)] {
                     if let Some(g) = self.list_ids.get(i).and_then(|&id| st.library.get(id)) {
-                        details::prefetch(&mut st.images, g, st.config.controller.hide_blurred);
+                        details::prefetch(&mut st.images, g, st.config.controller.hides_blurred());
                     }
                 }
             }

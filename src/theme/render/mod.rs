@@ -218,8 +218,6 @@ pub struct Renderer {
 /// The user's look switches. All on = the theme exactly as designed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewOpts {
-    /// Off: blurred pictures are drawn sharp.
-    pub blur_background: bool,
     /// On: the theme's blurred pictures aren't drawn ("Blurred backgrounds: Hidden").
     pub hide_blurred: bool,
     /// Off: full-screen background pictures are drawn at full strength (scrims stay, so text
@@ -248,7 +246,6 @@ pub struct ViewOpts {
 impl Default for ViewOpts {
     fn default() -> Self {
         ViewOpts {
-            blur_background: true,
             hide_blurred: false,
             darken_background: true,
             show_titles: true,
@@ -273,8 +270,7 @@ impl ViewOpts {
 
     pub fn from_config(c: &crate::config::ControllerConfig) -> ViewOpts {
         ViewOpts {
-            blur_background: c.blur_background,
-            hide_blurred: c.hide_blurred,
+            hide_blurred: c.hides_blurred(),
             darken_background: c.darken_background,
             show_titles: c.show_titles,
             dim_not_installed: c.darken_not_installed,
