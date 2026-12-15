@@ -193,6 +193,8 @@ pub enum Setting {
     GameBackground,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
     StoreClips,
+    /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).
+    StoreClipPrefer,
     /// Settings → Audio.
     NavSounds,
     Music,

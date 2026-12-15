@@ -178,12 +178,13 @@ fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     use crate::ui::controller::settings::STORE_CLIPS_NOW;
     let steam = st.config.metadata.steam_store;
     let text = "Download a short store clip for each Steam game, for themes that play game videos";
-    let ch = ui
+    let mut changed = ui
         .add_enabled(steam, egui::Checkbox::new(&mut st.config.metadata.store_clips, text))
         .on_hover_text(
-            "Steam games get the first 30 seconds of their store trailer, silent (5 to 15 MB each), as \
-             their video. Controller themes that play game videos show it; a video you add yourself \
-             always comes first. Playing them needs ffmpeg. Off: the clips are removed again.",
+            "Steam games get a silent clip from their store page as their video: the short looping clip \
+             some store pages show, or 30 seconds of the trailer (up to 16 MB). Controller themes that \
+             play game videos show it; a video you add yourself always comes first. Playing them needs \
+             ffmpeg. Off: the clips are removed again.",
         )
         .on_disabled_hover_text("Needs the Steam store switched on above")
         .changed();
@@ -193,6 +194,18 @@ fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             let n = st.store_clip_count();
             let have = if n == 1 { "1 game has one".to_string() } else { format!("{n} games have one") };
             ui.label(RichText::new(have).size(12.5).color(pal.dim));
+            ui.add_space(8.0);
+            ui.label(RichText::new("Prefer").size(12.5).color(pal.text));
+            let prefer = &mut st.config.metadata.store_clip_prefer;
+            let before = *prefer;
+            egui::ComboBox::from_id_salt("store_clip_prefer").selected_text(prefer.label()).show_ui(ui, |ui| {
+                use crate::config::StoreClipPrefer as P;
+                ui.selectable_value(prefer, P::Loop, P::Loop.label())
+                    .on_hover_text("The store page's short looping clip, else 30 seconds of the trailer");
+                ui.selectable_value(prefer, P::Trailer, P::Trailer.label())
+                    .on_hover_text("30 seconds of the trailer, else the short looping clip");
+            });
+            changed |= *prefer != before;
             if ui
                 .button(STORE_CLIPS_NOW)
                 .on_hover_text("Ask the store for every Steam game without a video now")
@@ -213,7 +226,7 @@ fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             });
         }
     }
-    ch
+    changed
 }
 
 #[cfg(test)]

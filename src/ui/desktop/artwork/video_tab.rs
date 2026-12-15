@@ -174,7 +174,7 @@ fn origin(ui: &mut Ui, st: &AppState, d: &ArtDlg, current: Option<&Path>, pal: &
         });
         hint_text(
             ui,
-            "The start of the game's Steam store trailer, downloaded because store clips are on \
+            "A clip from the game's Steam store page, downloaded because store clips are on \
              (Settings → Metadata). A video you choose replaces it.",
             pal,
         );

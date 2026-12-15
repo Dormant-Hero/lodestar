@@ -240,7 +240,7 @@ impl<H: Http> Worker<H> {
                 }
             }
             Some(OnlySource::Rich) => res.rich = self.rich_description(job)?,
-            Some(OnlySource::StoreClip) => res.art.video = self.store_clip(job)?,
+            Some(OnlySource::StoreClip) => res.art.video = self.store_clip(job, cfg.store_clip_prefer)?,
             Some(OnlySource::SteamTitle) => {
                 // (The tags only when the game has none: they would be dropped below.)
                 if let Some(appid) = self.steam_by_title(job, &mut want, &mut res)?
@@ -819,55 +819,104 @@ impl<H: Http> Worker<H> {
         Ok(None)
     }
 
-    /// A Steam game's store clip (`store_clip.rs`): the copy on disk, else the first seconds of
-    /// its store trailer, downloaded into the clips folder. None when the store has no trailer
-    /// for it or one a clip can't be made of, which is remembered for a while like a refused
-    /// picture. Every address is checked against the store's own hosts, redirects included.
-    fn store_clip(&mut self, job: &Job) -> R<Option<PathBuf>> {
-        use rich::media;
+    /// A Steam game's store clip (`store_clip.rs`): the kind the user prefers, else the other
+    /// (the description's short loop, or a part of the store trailer), on disk or downloaded
+    /// into the clips folder. A newly downloaded preferred clip replaces one of the other kind.
+    /// None when the store has neither, which is remembered for a while like a refused picture.
+    /// Every address is checked against the store's own hosts, redirects included.
+    fn store_clip(&mut self, job: &Job, prefer: crate::config::StoreClipPrefer) -> R<Option<PathBuf>> {
+        use store_clip::Kind;
         let Some(appid) = job.steam_appid else { return Ok(None) };
         let dir = crate::art::video::clips_dir(&self.art_dir);
-        let dest = store_clip::clip_path(&dir, appid);
-        if std::fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() > 0) {
-            return Ok(Some(dest));
+        let [first, second] = store_clip::order(prefer);
+        if let Some(p) = store_clip::on_disk(&dir, appid, first) {
+            return Ok(Some(p));
         }
-        let stem = store_clip::stem(appid);
-        if media::failed_recently(&dir, &stem) {
-            return Ok(None);
+        let mut details: Option<Option<Vec<u8>>> = None;
+        for kind in [first, second] {
+            if kind == second
+                && let Some(p) = store_clip::on_disk(&dir, appid, kind)
+            {
+                return Ok(Some(p));
+            }
+            let stem = store_clip::stem(appid, kind);
+            if rich::media::failed_recently(&dir, &stem) {
+                continue;
+            }
+            if details.is_none() {
+                details = Some(self.store_details(appid)?);
+            }
+            let Some(Some(body)) = &details else { return Ok(None) };
+            let body = body.clone();
+            let got = match kind {
+                Kind::Loop => self.store_loop(&body, appid, &dir)?,
+                Kind::Trailer => self.store_trailer(&body, appid, &dir)?,
+            };
+            if let Some(p) = got {
+                if kind == first
+                    && let Some(old) = store_clip::on_disk(&dir, appid, second)
+                {
+                    let _ = std::fs::remove_file(old);
+                }
+                return Ok(Some(p));
+            }
         }
+        Ok(None)
+    }
+
+    /// The game's appdetails answer, None when the store has no page for it.
+    fn store_details(&mut self, appid: u32) -> R<Option<Vec<u8>>> {
         let r = self.get(&format!("{STEAM_STORE}?appids={appid}&l=english"), Host::Store, None, MAX_JSON_BYTES)?;
         match r.status {
-            200 => {}
-            s if is_definitive(s) => {
-                media::mark_failed(&dir, &stem);
-                return Ok(None);
-            }
-            s => return Err(Transient(format!("appdetails: HTTP {s}"))),
+            200 => Ok(Some(r.body)),
+            s if is_definitive(s) => Ok(None),
+            s => Err(Transient(format!("appdetails: HTTP {s}"))),
         }
-        let Some(master) = store_clip::trailer_playlist(&r.body, appid) else {
-            media::mark_failed(&dir, &stem);
+    }
+
+    /// The description's short loop, downloaded as it is.
+    fn store_loop(&mut self, details: &[u8], appid: u32, dir: &Path) -> R<Option<PathBuf>> {
+        use store_clip::Kind;
+        let stem = store_clip::stem(appid, Kind::Loop);
+        let found = parse::appdetails_html(details, appid).and_then(|html| store_clip::loop_url(&html));
+        let Some((url, ext)) = found else {
+            rich::media::mark_failed(dir, &stem);
             return Ok(None);
         };
-        let Some(text) = self.clip_part(&master, &dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
+        let Some(clip) = self.clip_part(&url, dir, &stem, store_clip::MAX_CLIP_BYTES)? else {
+            return Ok(None);
+        };
+        self.keep_clip(&clip, &store_clip::clip_path(dir, appid, Kind::Loop, ext), dir, &stem)
+    }
+
+    /// A part of the store trailer: the init segment and the chunks `store_clip::plan` names.
+    fn store_trailer(&mut self, details: &[u8], appid: u32, dir: &Path) -> R<Option<PathBuf>> {
+        use store_clip::Kind;
+        let stem = store_clip::stem(appid, Kind::Trailer);
+        let Some(master) = store_clip::trailer_playlist(details, appid) else {
+            rich::media::mark_failed(dir, &stem);
+            return Ok(None);
+        };
+        let Some(text) = self.clip_part(&master, dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
             return Ok(None);
         };
         let variants = store_clip::variants(&String::from_utf8_lossy(&text), &master);
         let Some(variant) = store_clip::pick(&variants).map(|v| v.uri.clone()) else {
-            media::mark_failed(&dir, &stem);
+            rich::media::mark_failed(dir, &stem);
             return Ok(None);
         };
-        let Some(text) = self.clip_part(&variant, &dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
+        let Some(text) = self.clip_part(&variant, dir, &stem, store_clip::MAX_PLAYLIST_BYTES)? else {
             return Ok(None);
         };
         let Some(plan) = store_clip::plan(&String::from_utf8_lossy(&text), &variant) else {
-            media::mark_failed(&dir, &stem);
+            rich::media::mark_failed(dir, &stem);
             return Ok(None);
         };
         let mut clip = vec![];
         let mut chunks = 0;
         for (i, url) in std::iter::once(&plan.init).chain(&plan.chunks).enumerate() {
             let left = store_clip::MAX_CLIP_BYTES.saturating_sub(clip.len() as u64);
-            match self.clip_part(url, &dir, &stem, left)? {
+            match self.clip_part(url, dir, &stem, left)? {
                 Some(body) => clip.extend_from_slice(&body),
                 // Over the size cap (or refused) partway: the seconds so far make the clip.
                 None if i > 1 => break,
@@ -875,12 +924,21 @@ impl<H: Http> Worker<H> {
             }
             chunks = i;
         }
-        if chunks == 0 || !media::is_video(&clip) {
-            media::mark_failed(&dir, &stem);
+        if chunks == 0 {
+            rich::media::mark_failed(dir, &stem);
             return Ok(None);
         }
-        match write_atomic(&dest, &clip) {
-            Ok(()) => Ok(Some(dest)),
+        self.keep_clip(&clip, &store_clip::clip_path(dir, appid, Kind::Trailer, "mp4"), dir, &stem)
+    }
+
+    /// Write a downloaded clip to `dest`, unless it isn't a video.
+    fn keep_clip(&mut self, clip: &[u8], dest: &Path, dir: &Path, stem: &str) -> R<Option<PathBuf>> {
+        if !rich::media::is_video(clip) {
+            rich::media::mark_failed(dir, stem);
+            return Ok(None);
+        }
+        match write_atomic(dest, clip) {
+            Ok(()) => Ok(Some(dest.to_path_buf())),
             Err(e) => Err(Transient(format!("writing {}: {e}", dest.display()))),
         }
     }

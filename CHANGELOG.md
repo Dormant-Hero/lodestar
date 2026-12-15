@@ -6,8 +6,9 @@
 - **Add videos** finds the videos you already have in ES-DE's media folder and offers them: "Found 14 videos for
   your games", with a button to review them. Nothing is added until you choose.
 - **Steam store clips** (off by default; Settings → Metadata, and Settings → Visuals in controller mode): Steam
-  games get the first 30 seconds of their store trailer, without sound, as their video. A video you add yourself
-  always comes first, and turning it off removes the clips again. Playing them needs ffmpeg.
+  games get a clip from their store page, without sound, as their video: the short looping clip some store pages
+  show, or 30 seconds of the trailer after its opening logos. You can prefer the trailer instead. A video you add
+  yourself always comes first, and turning it off removes the clips again. Playing them needs ffmpeg.
 - In controller mode, Settings → Visuals can take you straight to Add videos in desktop mode, or to the videos
   found in ES-DE, and can start the store clip downloads.
 

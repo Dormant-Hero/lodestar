@@ -69,6 +69,7 @@ pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens
 /// Steam store clips as the games' videos (also desktop Settings → Metadata).
 pub(crate) const STORE_CLIPS: &str = "Steam store clips as game videos";
 pub(crate) const STORE_CLIPS_NOW: &str = "Download store clips now";
+pub(crate) const STORE_CLIP_PREFER: &str = "Preferred store clip";
 /// Button prompts → keyboard keys, the same in both Settings.
 pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
@@ -111,6 +112,7 @@ impl ControllerUi {
             v.push(Item::value(STORE_CLIPS, on(m.store_clips), Act::Setting(Setting::StoreClips)));
         }
         if m.steam_store && m.store_clips {
+            v.push(Item::value(STORE_CLIP_PREFER, m.store_clip_prefer.label(), Act::Setting(Setting::StoreClipPrefer)));
             let n = st.store_clip_count();
             v.push(Item::value(STORE_CLIPS_NOW, format!("{n} so far"), Act::DownloadStoreClips));
         }
@@ -509,6 +511,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         }
         Setting::Blur => c.set_blurred_backgrounds(c.blurred_backgrounds().next()),
         Setting::StoreClips => cfg.metadata.store_clips = !cfg.metadata.store_clips,
+        Setting::StoreClipPrefer => cfg.metadata.store_clip_prefer = cfg.metadata.store_clip_prefer.next(),
         Setting::Darken => c.darken_background = !c.darken_background,
         Setting::Titles => c.show_titles = !c.show_titles,
         Setting::DarkenNotInstalled => c.darken_not_installed = !c.darken_not_installed,
@@ -690,6 +693,7 @@ text = "{system.battery}"
             Setting::StartMode,
             Setting::Blur,
             Setting::StoreClips,
+            Setting::StoreClipPrefer,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,

@@ -222,7 +222,7 @@ pub fn store_clips_queued_text(n: usize) -> String {
     }
 }
 
-// Store clips (`metadata::store_clip`): a short clip of a Steam game's store trailer as its
+// Store clips (`metadata::store_clip`): a short clip from a Steam game's store page as its
 // video, while Settings → Metadata → store clips is on. Kept as the game's fetched art, so the
 // user's own video always wins over one.
 impl AppState {
