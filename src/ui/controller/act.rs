@@ -54,6 +54,11 @@ impl ControllerUi {
                 self.close_menus(st);
                 st.switch_mode(Mode::Desktop);
             }
+            Act::DownloadStoreClips => {
+                let n = st.download_store_clips_now();
+                st.notify(crate::video_app::store_clips_queued_text(n));
+                self.refresh_settings(st);
+            }
             Act::AddVideosInDesktop(review) => {
                 use crate::app::DesktopOpen;
                 self.close_menus(st);

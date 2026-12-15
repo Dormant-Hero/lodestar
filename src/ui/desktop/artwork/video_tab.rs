@@ -167,6 +167,19 @@ fn origin(ui: &mut Ui, st: &AppState, d: &ArtDlg, current: Option<&Path>, pal: &
         );
         return;
     };
+    if video::is_store_clip(st.art.art_dir(), p) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Store clip").size(12.5).strong().color(pal.accent));
+            ui.label(RichText::new(format!("· {}", size_text(meta.len()))).size(12.0).color(pal.dim));
+        });
+        hint_text(
+            ui,
+            "The start of the game's Steam store trailer, downloaded because store clips are on \
+             (Settings → Metadata). A video you choose replaces it.",
+            pal,
+        );
+        return;
+    }
     let ours = video::is_user_video(st.art.art_dir(), d.id, p);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Your video").size(12.5).strong().color(pal.accent));
@@ -213,10 +226,15 @@ fn buttons(ui: &mut Ui, st: &mut AppState, d: &mut ArtDlg, current: Option<&Path
                 .or_else(dirs::home_dir);
             d.video_picker = Some(spawn_video_picker(ui.ctx(), start));
         }
+        let clip = current.is_some_and(|p| video::is_store_clip(st.art.art_dir(), p));
         let remove = ui
-            .add_enabled(current.is_some(), egui::Button::new("Remove").min_size(vec2(0.0, 30.0)))
+            .add_enabled(current.is_some() && !clip, egui::Button::new("Remove").min_size(vec2(0.0, 30.0)))
             .on_hover_text("The game goes back to its pictures. Your own file stays where it is.")
-            .on_disabled_hover_text("This game has no video");
+            .on_disabled_hover_text(if clip {
+                "A store clip: choose your own video to replace it, or pick Pictures only below"
+            } else {
+                "This game has no video"
+            });
         if remove.clicked() {
             d.preview = None;
             st.set_video(d.id, None);

@@ -93,6 +93,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         )
         .on_disabled_hover_text(no_source.unwrap_or_default())
         .changed();
+    ch |= store_clips(ui, st, pal);
     ui.add_space(10.0);
     heading(ui, "Artwork sources", pal);
     hint_text(
@@ -168,6 +169,49 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             }
             ui.label(RichText::new(format!("{pending} lookups queued")).color(pal.dim));
         });
+    }
+    ch
+}
+
+/// Steam store clips as the games' videos, with how many games have one and Download now.
+fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
+    use crate::ui::controller::settings::STORE_CLIPS_NOW;
+    let steam = st.config.metadata.steam_store;
+    let text = "Download a short store clip for each Steam game, for themes that play game videos";
+    let ch = ui
+        .add_enabled(steam, egui::Checkbox::new(&mut st.config.metadata.store_clips, text))
+        .on_hover_text(
+            "Steam games get the first 30 seconds of their store trailer, silent (5 to 15 MB each), as \
+             their video. Controller themes that play game videos show it; a video you add yourself \
+             always comes first. Playing them needs ffmpeg. Off: the clips are removed again.",
+        )
+        .on_disabled_hover_text("Needs the Steam store switched on above")
+        .changed();
+    if steam && st.config.metadata.store_clips {
+        ui.horizontal(|ui| {
+            ui.add_space(26.0);
+            let n = st.store_clip_count();
+            let have = if n == 1 { "1 game has one".to_string() } else { format!("{n} games have one") };
+            ui.label(RichText::new(have).size(12.5).color(pal.dim));
+            if ui
+                .button(STORE_CLIPS_NOW)
+                .on_hover_text("Ask the store for every Steam game without a video now")
+                .clicked()
+            {
+                let n = st.download_store_clips_now();
+                st.notify(crate::video_app::store_clips_queued_text(n));
+            }
+        });
+        if !crate::media::videos_available() {
+            ui.horizontal(|ui| {
+                ui.add_space(26.0);
+                ui.label(
+                    RichText::new(crate::media::deps::message(crate::media::deps::Need::Video))
+                        .size(12.0)
+                        .color(pal.dim),
+                );
+            });
+        }
     }
     ch
 }

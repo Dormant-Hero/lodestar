@@ -194,11 +194,11 @@ fn one_per_game(rows: &mut [Row]) {
     }
 }
 
-/// A game that has a video keeps it unless the user ticks the file: a folder of snaps never
+/// A game that has a video of its own (a store clip doesn't count) keeps it unless the user ticks the file: a folder of snaps never
 /// replaces trailers picked by hand.
 fn keep_their_videos(rows: &mut [Row], st: &AppState) {
     for r in rows {
-        if r.game.and_then(|g| st.library.get(g)).is_some_and(|g| g.art.video.is_some()) {
+        if r.game.and_then(|g| st.library.get(g)).is_some_and(|g| st.own_video(g).is_some()) {
             r.ticked = false;
         }
     }
@@ -207,7 +207,7 @@ fn keep_their_videos(rows: &mut [Row], st: &AppState) {
 /// The found files worth offering: those for a game (sure or a guess) that has no video yet.
 fn offered(rows: Vec<Row>, st: &AppState) -> Vec<Row> {
     rows.into_iter()
-        .filter(|r| r.game.and_then(|g| st.library.get(g)).is_some_and(|g| !g.hidden && g.art.video.is_none()))
+        .filter(|r| r.game.and_then(|g| st.library.get(g)).is_some_and(|g| !g.hidden && st.own_video(g).is_none()))
         .collect()
 }
 
@@ -620,7 +620,7 @@ fn file_row(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, i: usize, pal:
             Some(g) => {
                 let cover = g.art.cover.clone();
                 let name = g.display_name().to_string();
-                let had = g.art.video.is_some();
+                let had = st.own_video(g).is_some();
                 let (cr, _) = ui.allocate_exact_size(vec2(24.0, 36.0), Sense::hover());
                 if let Some(t) = cover.and_then(|c| st.images.get(&c, ImgSize::Icon)) {
                     paint_cover(ui.painter(), cr, &t, 2.0, Color32::WHITE, vec2(0.5, 0.5));
@@ -694,7 +694,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
                 .margin(egui::Margin::symmetric(8, 6)),
         );
         ui.add_space(4.0);
-        let without = st.library.games.iter().filter(|g| !g.hidden && g.art.video.is_none()).count();
+        let without = st.library.games.iter().filter(|g| !g.hidden && st.own_video(g).is_none()).count();
         ui.horizontal(|ui| {
             if ui.selectable_label(d.only_without, format!("Without a video ({without})")).clicked() {
                 d.only_without = true;
@@ -707,7 +707,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
         let mut list: Vec<usize> = (0..st.library.games.len())
             .filter(|&i| {
                 let g = &st.library.games[i];
-                !g.hidden && (!d.only_without || g.art.video.is_none())
+                !g.hidden && (!d.only_without || st.own_video(g).is_none())
             })
             .collect();
         let q = d.search.trim();
@@ -740,7 +740,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
 fn game_row(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, gi: usize, h: f32, pal: &Pal) {
     let (id, name, cover, has) = {
         let g = &st.library.games[gi];
-        (g.id, g.display_name().to_string(), g.art.cover.clone(), g.art.video.is_some())
+        (g.id, g.display_name().to_string(), g.art.cover.clone(), st.own_video(g).is_some())
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let dragged = resp.dnd_hover_payload::<usize>().map(|i| *i);
