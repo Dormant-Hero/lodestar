@@ -114,6 +114,10 @@ creator does this for you when you add an element while a variant is chosen).
 
   ![Console pictures](screenshots/theme-creator-consoles.png)
 
+* **Game background** — what “The game's background” (`{game.backdrop}`, a picture's value) shows:
+  the pictures tried for every game, in order, and an order of its own for a console or store from
+  your library. Players can still put another first, or the game's video, in their own choices for
+  the theme. Saved as `[backdrop]` in the theme.
 * **Sounds & music** — navigation sounds and background music (players turn them on in
   controller-mode settings).
 * **Variants & shapes** — make, rename and remove variants, layouts for screen shapes and
@@ -187,6 +191,7 @@ things into place on the preview).
 | Text with metadata, magic tokens (`[Title]`), bindings (`{Binding Name}`), `api.currentGame.title` | **Text** with values like `{game.name}`, `{game.developer}`, `{game.year}` |
 | Rating stars, date/time, clock, help/button prompts, badges | **Star rating**, **Date** / **Clock**, **Button hints**, **Badges** |
 | Video / snap | **Video** (a picture element with a video file), or the game's own video: **The game's video** on a picture's value (`video:{art.video}`) |
+| A list of media types an image tries in order (video, screenshot, fan art …), per system | **Game background** (`{game.backdrop}`, an order for every game and one per console or store) |
 | Per-system art (logos, backgrounds named after systems) | **Console pictures** (`{collection.art.card}`, `.hero`, `.mark`, `.device`; a folder of `ps2.png`, `snes.png` … is matched for you) |
 | Per-system overrides, per-collection layouts | **Console looks** ("PlayStation 2 only") |
 | Variants, layout options | **Variants** (Settings → Visuals → Theme variant) |

@@ -115,7 +115,7 @@ Text, pictures and conditions can use values in braces, filled in for the select
 | Ratings | `game.rating` (0–1), `game.score`, `game.criticscore`, `game.communityscore`, `game.scorelabel` |
 | Badges | `game.favorite`, `game.installed`, `game.controllerlabel`, `game.decklabel`, `game.genrelist` (pills in `chips`) |
 | Achievements | `game.achievements` ("12 / 40"), `game.achievementslabel`, `game.achievementspercent` (0–1, for bars) |
-| Game art | `art.cover`, `art.hero`, `art.logo`, `art.icon`, `art.banner`, `art.video` (the game's own clip, see below) |
+| Game art | `art.cover`, `art.hero`, `art.logo`, `art.icon`, `art.banner`, `art.video` (the game's own clip, see below), `game.backdrop` (the game's background, see below; picture paths only) |
 | Collection | `collection.name`, `collection.key`, `collection.count`, `collection.countlabel` ("12 games") |
 | Console art | `collection.art.card`, `collection.art.hero`, `collection.art.mark`, `collection.art.device`, and `game.consoleart.*` for the selected game's console |
 | List | `list.index`, `list.count`, `list.countlabel` |
@@ -156,6 +156,31 @@ How it plays, on the same `image` (all optional; leaving them out plays at once,
 | `video_plays = 2` | Times the video plays before the picture shows again; `0` loops (0 to 10) |
 
 With a wait or a count the video starts over for each game; without either it carries on where it was.
+
+### The game's background
+
+A theme says once what "the game's background" is, and any picture shows it with
+`path = "{game.backdrop}"`:
+
+```toml
+[backdrop]
+order = ["hero", "banner", "cover"]            # tried in order: the first the game has shows
+systems.snes = ["cover", "hero"]               # optional: the games of one console or store
+systems.steam = ["banner", "hero"]
+```
+
+The pictures are `video` (the game's own video), `hero` (its background picture), `banner`, `cover`, `logo`,
+`icon` and `console` (Lodestar's picture of its console). A console goes by its short name (`snes`, `ps2`) or
+Lodestar's id (`sony_playstation2`), a store by its key (`steam`, `gog`). Without `[backdrop]` the order is
+`hero`, `banner`, `cover`, `console`, with no video.
+
+Players change what shows first for the whole theme (Settings → Appearance or controller Settings → Visuals →
+Game background: the theme's choice, the game's video when it has one, the background picture or the cover),
+and for one game (Edit Game Details → Media → Video: follow that choice, this game's video, or pictures only).
+"Pictures only" also keeps a game's video out of a picture that names `video:{art.video}` itself. A picture
+can list more entries after `{game.backdrop}`; they are tried after it. A picture with a video in it plays it
+with the `video_delay`, `video_fade` and `video_plays` above, but a video is never blurred, so a blurred
+background is best left as pictures.
 
 ### Showing things only sometimes
 
