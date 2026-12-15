@@ -181,8 +181,8 @@ and for one game (Edit Game Details → Media → Video: follow that choice, thi
 can list more entries after `{game.backdrop}`; they are tried after it. A picture with a video in it plays it
 with the `video_delay`, `video_fade` and `video_plays` above. A video is never blurred, so a blurred picture
 (`blur` above 0) shows the game's background as pictures only, whatever the player picks. Players can also
-show blurred pictures sharp or hide them (Settings → Blurred backgrounds): a theme should still look right
-without them.
+show every blurred picture sharp or hide it (controller Settings → Visuals → Blurred backgrounds), so a theme
+should still look right without them.
 
 ### Showing things only sometimes
 

@@ -220,7 +220,7 @@ pub struct Renderer {
 pub struct ViewOpts {
     /// Off: blurred pictures are drawn sharp.
     pub blur_background: bool,
-    /// Off: the theme's blurred pictures aren't drawn ("Blurred backgrounds: Hidden").
+    /// On: the theme's blurred pictures aren't drawn ("Blurred backgrounds: Hidden").
     pub hide_blurred: bool,
     /// Off: full-screen background pictures are drawn at full strength (scrims stay, so text
     /// still reads).

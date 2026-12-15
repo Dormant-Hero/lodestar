@@ -245,4 +245,26 @@ mod tests {
         let ahead = r.ahead.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
         assert!(ahead.iter().any(|(p, _)| *p == hero), "{ahead:?}");
     }
+
+    #[test]
+    fn a_hidden_blurred_picture_isnt_loaded_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [1.0, 1.0]\nblur = 0.02\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ahead = |hide: bool| {
+            let ctx = egui::Context::default();
+            let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+            let mut r = Renderer::new();
+            r.opts.hide_blurred = hide;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+            r.ahead.as_ref().is_some_and(|(_, list)| list.iter().any(|(p, _)| *p == hero))
+        };
+        assert!(ahead(false));
+        assert!(!ahead(true));
+    }
 }
