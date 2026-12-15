@@ -262,21 +262,10 @@ impl Preview {
 
     /// Every value of the values picker for what the preview shows now.
     pub fn binding_values(&self, st: &AppState, doc: Option<&Doc>, view: ViewKind) -> HashMap<&'static str, String> {
-        let mut out = HashMap::new();
         if self.data.is_none() {
-            return out;
+            return HashMap::new();
         }
-        let b = self.binder(st, doc, view);
-        for k in super::bindings::ALL {
-            let mut s = String::new();
-            b.value(k.key, false, &mut s);
-            let s: String = s.chars().take(80).collect();
-            out.insert(k.key, s.replace('\n', " "));
-        }
-        if let Some(theme) = doc.and(self.theme.as_deref()) {
-            out.insert("game.backdrop", backdrop_now(theme, &b));
-        }
-        out
+        values_now(&self.binder(st, doc, view), doc.and(self.theme.as_deref()))
     }
 
     /// Whether the condition `cond` holds for what the preview shows now, and what each value
@@ -1254,6 +1243,21 @@ impl Thumbs {
     }
 }
 
+/// Every value of the values picker as `b` gives it; the game's background by `theme`'s order.
+fn values_now(b: &Binder, theme: Option<&Theme>) -> HashMap<&'static str, String> {
+    let mut out = HashMap::new();
+    for k in super::bindings::ALL {
+        let mut s = String::new();
+        b.value(k.key, false, &mut s);
+        let s: String = s.chars().take(80).collect();
+        out.insert(k.key, s.replace('\n', " "));
+    }
+    if let Some(theme) = theme {
+        out.insert("game.backdrop", backdrop_now(theme, b));
+    }
+    out
+}
+
 /// The picture `{game.backdrop}` shows for the game `b` has, by the theme's own order: the
 /// first of its pictures the game has (a video is left out: the line names a picture).
 fn backdrop_now(theme: &Theme, b: &Binder) -> String {
@@ -1279,5 +1283,6 @@ mod tests {
         g.art.cover = Some("/art/cover.jpg".into());
         let b = Binder { game: Some(&g), ..Default::default() };
         assert_eq!(backdrop_now(&theme, &b), "/art/cover.jpg");
+        assert_eq!(values_now(&b, Some(&theme))["game.backdrop"], "/art/cover.jpg", "what “Now:” reads");
     }
 }
