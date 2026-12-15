@@ -292,6 +292,9 @@ impl Renderer {
                 measure_text(f, common, &text, style, false, Some(1), false, con, boxed)
             }
             Element::Image { common, path: chain, fallback_text, .. } => {
+                if self.hides(common) {
+                    return None;
+                }
                 let chain = &*self.backdrop(f.theme, f.base.game, chain, common.blur.get() > 0.0);
                 let (path, fallbacks) = chain.split();
                 let own_any = con.own[0].is_some() || con.own[1].is_some();

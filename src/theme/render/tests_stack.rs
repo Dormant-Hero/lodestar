@@ -722,3 +722,21 @@ fn a_stack_measures_the_games_background() {
     }
     assert!(below > up + 50.0, "the picture's box comes first ({below} vs {up})");
 }
+
+#[test]
+fn a_hidden_blurred_picture_takes_no_room_in_a_stack() {
+    let src = "[[games.elements]]\ntype = \"stack\"\npos = [0.1, 0.1]\nsize = [0.5, 0]\n\
+               [[games.elements.children]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [0.2, 0.2]\nblur = 0.02\n\
+               [[games.elements.children]]\ntype = \"text\"\ntext = \"AFTER\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let hero = dir.path().join("hero.png");
+    image::RgbImage::from_pixel(40, 40, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+    let mut with = game(1, "With");
+    with.art = crate::model::Art { hero: Some(hero), ..Default::default() };
+    let top = |rig: &mut Rig| text_rect(&rig.frame(0.0, 0), "AFTER").expect("drawn").top();
+    let shown = top(&mut Rig::new(src, vec![with.clone()]));
+    let mut rig = Rig::new(src, vec![with]);
+    rig.r.opts.hide_blurred = true;
+    let hidden = top(&mut rig);
+    assert!(hidden + 50.0 < shown, "the text moves up into the picture's place ({hidden} vs {shown})");
+}
