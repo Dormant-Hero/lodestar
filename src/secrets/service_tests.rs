@@ -1628,6 +1628,27 @@ fn keeping_keys_in_a_file_that_cannot_take_them_keeps_the_keyring() {
     assert!(r.problems.is_empty(), "{r:?}");
 }
 
+/// A keyring that stopped answering after it gave keys back: "Keep keys in Lodestar's own file"
+/// still copies what it gave (they are in no other place Lodestar reads), next to what the file
+/// took meanwhile.
+#[test]
+fn keeping_keys_after_the_keyring_stopped_answering_copies_what_it_gave() {
+    let Some(mock) = Mock::start(holding(&[("steam-web-api-key", "TESTKEY123")])) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let keys = file::KeysFile::in_dir(dir.path());
+    let k = keeper_on(&mock.bus, dir.path(), &["steam-web-api-key", "igdb-client-id"], Duration::ZERO);
+    assert!(next(&k).missing.is_some());
+    mock.state.lock().create_fails = true;
+    k.sync(map(&[("steam-web-api-key", "TESTKEY123"), ("romm-token", "TESTKEY-rmm")]));
+    let r = next(&k);
+    assert!(matches!(r.place, Some(Place::FileForNow { .. })), "{r:?}");
+    k.keep_in_file();
+    let r = next(&k);
+    assert_eq!(r.place, Some(Place::OwnFile(keys.path.clone())), "{r:?}");
+    assert!(r.problems.is_empty(), "{r:?}");
+    assert_eq!(keys.read_all().unwrap(), map(&[("romm-token", "TESTKEY-rmm"), ("steam-web-api-key", "TESTKEY123")]));
+}
+
 /// "Keep keys in Lodestar's own file" through the app: the choice is saved once the keys are in
 /// the file, Settings says so and offers the keyring back, and a restart keeps it.
 #[test]

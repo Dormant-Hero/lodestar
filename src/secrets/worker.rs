@@ -273,9 +273,15 @@ impl Worker {
     /// the keyring isn't looked for. What the keyring gave back is copied there first; its own
     /// copies stay where they are, untouched.
     fn keep_in_file(&mut self) {
-        // Without a keyring in use they came from the file already.
-        if let Some(values) = self.values.as_ref().filter(|v| self.keyring().is_some() && !v.is_empty())
-            && let Err(e) = self.file.put_all(values)
+        // What the file holds already isn't written again: without a keyring read, that is all
+        // of it. A keyring that stopped answering since still gave back what it gave.
+        let on_file = self.file.read_all().unwrap_or_default();
+        let copy: BTreeMap<String, String> = (self.values.iter().flatten())
+            .filter(|(n, v)| on_file.get(*n) != Some(*v))
+            .map(|(n, v)| (n.clone(), v.clone()))
+            .collect();
+        if !copy.is_empty()
+            && let Err(e) = self.file.put_all(&copy)
         {
             log::warn!("keys file: {e:#}");
             let problem =
