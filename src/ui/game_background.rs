@@ -95,6 +95,9 @@ pub fn for_game(theme: &Theme, name: &str, game: &Game, choice: GameBackground) 
         );
     }
     if theme.file.plays_game_videos() {
+        if game.art.video.is_none() {
+            return format!("{name} plays the game's video on its page once you add one.");
+        }
         return format!("{name} plays the game's video on its page.");
     }
     format!("{name} shows pictures as game backgrounds. Themes made for game videos play it.")
@@ -124,6 +127,10 @@ mod tests {
         assert_eq!(
             for_game(&backdrop, "Aurora", &g, GameBackground::Video),
             "Aurora plays this game's video as its background once you add one; until then it shows its pictures."
+        );
+        assert_eq!(
+            for_game(&by_hand, "Aurora", &g, GameBackground::Theme),
+            "Aurora plays the game's video on its page once you add one."
         );
         g.art.video = Some("/videos/portal-2.mp4".into());
         let says = |th: &Theme, g: &Game, c| for_game(th, "Aurora", g, c);

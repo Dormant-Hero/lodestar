@@ -14,6 +14,9 @@ use egui::{RichText, Ui};
 /// The box's title: the controller theme by name, so a theme called "Lodestar" doesn't read as
 /// the app's own settings (the desktop's Game background row is just below).
 fn title(name: &str) -> String {
+    if name.is_empty() {
+        return "Your choices for your controller theme".to_string();
+    }
     format!("Your choices for the controller theme “{name}”")
 }
 
@@ -23,7 +26,6 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut Desktop
     }
     let theme = st.controller_theme.clone();
     let name = theme.file.theme.name.trim();
-    let name = if name.is_empty() { "your controller theme" } else { name };
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).stroke(egui::Stroke::new(1.0, pal.border)).show(ui, |ui| {
         ui.label(RichText::new(title(name)).size(15.0).strong().color(pal.text));
@@ -74,5 +76,6 @@ mod tests {
     #[test]
     fn the_box_names_the_controller_theme() {
         assert_eq!(super::title("Lodestar"), "Your choices for the controller theme “Lodestar”");
+        assert_eq!(super::title(""), "Your choices for your controller theme", "a theme without a name");
     }
 }
