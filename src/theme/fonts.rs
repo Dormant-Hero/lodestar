@@ -23,10 +23,13 @@
 //!     a build without it uses the matching `system:` alias instead.
 //!
 //! Files are read on a background thread. Every file passes `sfnt_looks_valid`, and a file from
-//! a theme's folder also passes `check::font` (egui panics on font data it can't open); a font
-//! that fails is left out and its text uses the default font. Until a font is ready (and active
-//! in egui, i.e. from the pass after `set_fonts`), `family()` returns `Proportional`, so text
-//! never references a family egui does not know (egui panics on unknown families).
+//! a theme's folder also passes `check::font` (egui panics on font data it can't open). A theme
+//! loads at most `MAX_THEME_FONT_FILES` files of its folder and `MAX_THEME_FONT_BYTES` of them
+//! together (`check::caps`), counting `regular`, `bold` and `title` first. A font that is missing,
+//! fails a check or is past the limits falls back as `family()` says: a named face to the theme's
+//! `regular`, anything else to the default font. Until a font is ready (and active in egui, i.e.
+//! from the pass after `set_fonts`), `family()` returns `Proportional`, so text never references
+//! a family egui does not know (egui panics on unknown families).
 
 pub mod bundled;
 mod check;
@@ -55,6 +58,11 @@ impl FontSource {
             FontSource::Bundled(n) => format!("builtin:{n}"),
         }
     }
+
+    /// The key is of a file from a theme's folder.
+    fn is_file_key(key: &str) -> bool {
+        key.starts_with("file:")
+    }
 }
 
 struct Loaded {
@@ -65,6 +73,11 @@ struct Loaded {
 /// What the loader threads send back.
 enum Msg {
     Font(Loaded),
+    /// The keys of the files a job's theme may use, sent before the job's fonts.
+    Kept {
+        theme: String,
+        keys: HashSet<String>,
+    },
     /// The worker has sent every font of this job.
     Done {
         theme: String,
@@ -75,6 +88,8 @@ enum Msg {
 /// A theme's fonts, in the order the theme names them, for the worker (`load_theme_fonts`).
 struct Job {
     theme: String,
+    /// The theme's folder (to name its files in the log).
+    folder: Option<PathBuf>,
     serial: u64,
     sources: Vec<(String, FontSource)>,
 }
@@ -136,6 +151,9 @@ pub struct FontRegistry {
     serial: u64,
     /// theme key -> serial of its last job, until the worker has done it.
     outstanding: HashMap<String, u64>,
+    /// theme key -> keys of the theme's files within the font limits, from its newest job the
+    /// worker has answered. A theme uses no file of its folder before that answer.
+    kept: HashMap<String, HashSet<String>>,
     /// (theme key, theme pointer) of the last `ensure` call.
     last_sig: Vec<(String, usize)>,
     dirty: bool,
@@ -163,6 +181,7 @@ impl Default for FontRegistry {
             sent: HashMap::new(),
             serial: 0,
             outstanding: HashMap::new(),
+            kept: HashMap::new(),
             last_sig: vec![],
             dirty: false,
             marker: None,
@@ -207,6 +226,12 @@ impl FontRegistry {
                     }
                     self.ready.insert(l.key, l.data);
                     self.dirty = true;
+                }
+                Msg::Kept { theme, keys } => {
+                    if self.kept.get(&theme) != Some(&keys) {
+                        self.kept.insert(theme, keys);
+                        self.dirty = true;
+                    }
                 }
                 Msg::Done { theme, serial } => {
                     if self.outstanding.get(&theme) == Some(&serial) {
@@ -313,14 +338,9 @@ impl FontRegistry {
 
     fn collect(&mut self, themes: &[&Theme]) {
         for t in themes {
-            let mut refs: Vec<String> = vec!["regular".into(), "bold".into(), "title".into()];
-            refs.extend(t.file.fonts.extra.keys().cloned());
-            theme_element_fonts(t, &mut refs);
-            refs.sort();
-            refs.dedup();
             let mut map = HashMap::new();
             let mut sources = vec![];
-            for r in refs {
+            for r in theme_refs(t) {
                 let Some(src) = resolve_ref(t, &r) else {
                     continue;
                 };
@@ -328,7 +348,7 @@ impl FontRegistry {
                 sources.push((key.clone(), src));
                 map.insert(r, key);
             }
-            self.send_job(&t.key, sources);
+            self.send_job(t, sources);
             if self.wanted.get(&t.key) != Some(&map) {
                 self.wanted.insert(t.key.clone(), map);
                 self.dirty = true;
@@ -338,7 +358,8 @@ impl FontRegistry {
 
     /// Ask the worker for a theme's fonts, unless they are the ones last asked for that theme
     /// (the creator hands over a new theme value with every edit).
-    fn send_job(&mut self, theme: &str, sources: Vec<(String, FontSource)>) {
+    fn send_job(&mut self, t: &Theme, sources: Vec<(String, FontSource)>) {
+        let theme = t.key.as_str();
         let keys: Vec<String> = sources.iter().map(|(k, _)| k.clone()).collect();
         if self.sent.get(theme).is_some_and(|(_, last)| *last == keys) {
             return;
@@ -358,7 +379,7 @@ impl FontRegistry {
             }
         }
         if let Some(w) = &self.worker
-            && w.send(Job { theme: theme.into(), serial, sources }).is_ok()
+            && w.send(Job { theme: theme.into(), folder: t.dir().map(Path::to_path_buf), serial, sources }).is_ok()
         {
             self.outstanding.insert(theme.into(), serial);
         }
@@ -383,10 +404,15 @@ impl FontRegistry {
         let mut next: HashMap<String, HashMap<String, Arc<str>>> = HashMap::new();
         let mut used: HashSet<&str> = host.iter().map(String::as_str).collect();
         for (theme, refs) in &self.wanted {
+            let kept = self.kept.get(theme);
             for (r, src_key) in refs {
                 let Some(Some(_)) = self.ready.get(src_key) else {
                     continue;
                 };
+                // A file may be loaded for another theme and still be past this one's limits.
+                if FontSource::is_file_key(src_key) && !kept.is_some_and(|k| k.contains(src_key)) {
+                    continue;
+                }
                 let fam: Arc<str> = format!("{theme}:{r}").into();
                 let mut chain = vec![src_key.clone()];
                 chain.extend(fallback.iter().filter(|k| *k != src_key).cloned());
@@ -418,6 +444,18 @@ impl FontRegistry {
 }
 
 const MARKER: &str = "lodestar:fallback";
+
+/// A theme's font references in the order the font limits count them: `regular`, `bold`,
+/// `title`, then every other one (`[fonts]` names, element fonts) in name order.
+fn theme_refs(t: &Theme) -> Vec<String> {
+    const FIRST: [&str; 3] = ["regular", "bold", "title"];
+    let mut rest: Vec<String> = t.file.fonts.extra.keys().cloned().collect();
+    theme_element_fonts(t, &mut rest);
+    rest.retain(|r| !FIRST.contains(&r.as_str()));
+    rest.sort();
+    rest.dedup();
+    FIRST.iter().map(|r| r.to_string()).chain(rest).collect()
+}
 
 fn theme_has_name(t: &Theme, r: &str) -> bool {
     matches!(r, "bold" | "title") || t.file.fonts.extra.contains_key(r)
@@ -522,7 +560,12 @@ fn theme_element_fonts(t: &Theme, out: &mut Vec<String>) {
 
 // ---------------------------------------------------------------- loading
 
+/// A font file bigger than this isn't loaded.
 const MAX_FONT_BYTES: u64 = 40 * 1024 * 1024;
+/// A theme loads at most this many font files of its folder (`check::caps`),
+const MAX_THEME_FONT_FILES: usize = 60;
+/// and at most this many bytes of them together.
+const MAX_THEME_FONT_BYTES: u64 = 100 * 1024 * 1024;
 
 /// The font a `system:` / `builtin:` font value draws with (the Playnite importer measures
 /// text with it); None for other values or when nothing on this machine matches.
@@ -549,13 +592,48 @@ pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
     CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
 }
 
-/// The theme font worker: loads each job's fonts it hasn't loaded yet, in order, then reports
-/// the job done. Ends when the registry drops its end of `jobs`.
+/// The theme font worker. For each job it sends which of the theme's files are within the font
+/// limits (`check::caps`), loads the job's fonts it hasn't loaded yet, in order, leaving out the
+/// files past the limits, then reports the job done. Ends when the registry drops its end of
+/// `jobs`.
 fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
     let mut loaded = HashSet::new();
+    // (theme, file key) pairs already named in the log as past the limits.
+    let mut told = HashSet::new();
     for job in jobs {
+        let files: Vec<(&String, &Path)> = job
+            .sources
+            .iter()
+            .filter_map(|(k, s)| match s {
+                FontSource::File(p) => Some((k, p.as_path())),
+                _ => None,
+            })
+            .collect();
+        let fits = check::caps(&files, |(_, p)| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len()));
+        let mut keys = HashSet::new();
+        let mut past = HashSet::new();
+        for (&(key, path), fit) in files.iter().zip(fits) {
+            if fit == check::Fit::Past {
+                if told.insert((job.theme.clone(), key.clone())) {
+                    let rel = job.folder.as_deref().and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
+                    log::warn!(
+                        "theme {}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {} MB \
+                         of fonts); its text uses a fallback font",
+                        job.theme,
+                        rel.display(),
+                        MAX_THEME_FONT_BYTES / (1024 * 1024)
+                    );
+                }
+                past.insert(key.clone());
+            } else {
+                keys.insert(key.clone());
+            }
+        }
+        if tx.send(Msg::Kept { theme: job.theme.clone(), keys }).is_err() {
+            return;
+        }
         for (key, src) in job.sources {
-            if !loaded.insert(key.clone()) {
+            if past.contains(&key) || !loaded.insert(key.clone()) {
                 continue;
             }
             let data = load(&src, &check);

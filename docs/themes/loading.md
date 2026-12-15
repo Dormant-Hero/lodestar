@@ -149,6 +149,7 @@ are.
 | `[desktop]` `background_image_layers`, `background_image_masks` | at most 16 each |
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
 | one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
+| font files of a theme | at most 40 MB each, 60 files and 100 MB together, counted in the order `regular`, `bold`, `title`, then the other names (the rest draw in the theme's `regular` font, or the default font for a path) |
 
 A repeated box lays out at most 500 copies, and a desktop part at most 5,000 elements with the copies counted;
 past them, the rest isn't laid out. A part takes out the pictures whose stand-in got no room, and is laid out

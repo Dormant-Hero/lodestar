@@ -5,6 +5,7 @@
 //! opened as egui opens it, registered with egui alone and a line of text laid out in it, and
 //! every glyph is outlined. Fonts compiled into Lodestar or found on the system are trusted.
 
+use super::{MAX_FONT_BYTES, MAX_THEME_FONT_BYTES, MAX_THEME_FONT_FILES};
 use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
@@ -12,7 +13,9 @@ use skrifa::outline::pen::{ControlBoundsPen, NullPen};
 use skrifa::outline::{DrawSettings, HintingInstance};
 use skrifa::raw::TableProvider;
 use skrifa::{GlyphId, MetadataProvider};
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -118,6 +121,45 @@ fn outline_every_glyph(font: &skrifa::FontRef) -> Result<(u32, u32), Refused> {
         }
     }
     Ok((glyphs, errors))
+}
+
+/// Whether a theme loads one of its font files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    Kept,
+    /// Past the theme's limits: not loaded.
+    Past,
+    /// Missing or bigger than `MAX_FONT_BYTES`: not loaded, as always, and not counted.
+    Refused,
+}
+
+/// Which of a theme's font files it loads, the files given in the order the theme names them.
+/// The first `MAX_THEME_FONT_FILES` files that keep the total within `MAX_THEME_FONT_BYTES` are
+/// kept; `size` (None: missing) is asked only until that many are kept. A file named twice
+/// counts once and gets one verdict.
+pub(super) fn caps<K: Eq + Hash>(files: &[K], mut size: impl FnMut(&K) -> Option<u64>) -> Vec<Fit> {
+    let mut seen: HashMap<&K, Fit> = HashMap::new();
+    let (mut count, mut total) = (0, 0);
+    let mut verdicts = Vec::with_capacity(files.len());
+    for file in files {
+        let fit = match seen.get(file) {
+            Some(fit) => *fit,
+            None if count == MAX_THEME_FONT_FILES => Fit::Past,
+            None => match size(file) {
+                Some(n) if n > MAX_FONT_BYTES => Fit::Refused,
+                Some(n) if total + n > MAX_THEME_FONT_BYTES => Fit::Past,
+                Some(n) => {
+                    count += 1;
+                    total += n;
+                    Fit::Kept
+                }
+                None => Fit::Refused,
+            },
+        };
+        seen.insert(file, fit);
+        verdicts.push(fit);
+    }
+    verdicts
 }
 
 #[cfg(test)]

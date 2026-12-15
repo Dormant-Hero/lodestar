@@ -2,7 +2,7 @@
 //! `ensure`, then text drawn in `family` in an egui `Context`.
 
 use super::super::*;
-use super::Refused;
+use super::{Fit, Refused, caps};
 use crate::theme::ThemeFile;
 use crate::theme::paths::ThemeFolder;
 use skrifa::MetadataProvider;
@@ -350,4 +350,213 @@ fn a_font_file_named_again_later_is_checked_once() {
     settle(&mut reg, &ctx, &[&a, &b], &[None]);
     assert_eq!(reg.family(&b, None), FontFamily::Name("B:regular".into()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+const MB_40: u64 = 41_943_040;
+
+#[test]
+fn font_limits_are_40_mb_60_files_100_mb() {
+    assert_eq!(MAX_FONT_BYTES, 41_943_040);
+    assert_eq!(MAX_THEME_FONT_FILES, 60);
+    assert_eq!(MAX_THEME_FONT_BYTES, 104_857_600);
+}
+
+#[test]
+fn caps_keep_sixty_files() {
+    let files: Vec<u32> = (0..61).collect();
+    let mut asked = 0;
+    let fits = caps(&files, |_| {
+        asked += 1;
+        Some(1024)
+    });
+    assert_eq!(fits[..60], [Fit::Kept; 60]);
+    assert_eq!(fits[60], Fit::Past);
+    assert_eq!(asked, 60, "no file is looked at once sixty are kept");
+}
+
+#[test]
+fn caps_keep_100_mb() {
+    assert_eq!(caps(&[1, 2, 3], |_| Some(MB_40)), [Fit::Kept, Fit::Kept, Fit::Past]);
+    // A smaller file after one past the total still fits.
+    assert_eq!(
+        caps(&[1, 2, 3, 4], |f| Some(if *f == 4 { 1024 } else { MB_40 })),
+        [Fit::Kept, Fit::Kept, Fit::Past, Fit::Kept]
+    );
+}
+
+#[test]
+fn caps_refuse_one_file_over_40_mb() {
+    let sizes = [Some(MB_40), Some(MB_40 + 1), None, Some(1024)];
+    assert_eq!(caps(&[0, 1, 2, 3], |f| sizes[*f]), [Fit::Kept, Fit::Refused, Fit::Refused, Fit::Kept]);
+    // Refused files don't count: sixty more are kept after one.
+    let files: Vec<u64> = (0..61).collect();
+    let fits = caps(&files, |f| Some(if *f == 0 { MB_40 + 1 } else { 1024 }));
+    assert_eq!(fits[0], Fit::Refused);
+    assert_eq!(fits[1..], [Fit::Kept; 60]);
+}
+
+#[test]
+fn caps_count_a_file_once() {
+    let mut asked = 0;
+    let fits = caps(&["a", "a", "b", "c"], |f| {
+        asked += 1;
+        Some(if *f == "c" { 10 * 1024 * 1024 } else { MB_40 })
+    });
+    assert_eq!(fits, [Fit::Kept; 4]);
+    assert_eq!(asked, 3);
+    let files: Vec<String> = (0..60).map(|i| format!("f{i}")).chain(["f0".into(), "f60".into()]).collect();
+    let fits = caps(&files, |_| Some(1024));
+    assert_eq!(fits[60], Fit::Kept, "named again");
+    assert_eq!(fits[61], Fit::Past);
+}
+
+/// A theme with its folder at `dir`, its `[fonts]` naming `fonts` (name, file).
+fn theme_naming(key: &str, dir: &Path, fonts: &[(&str, String)]) -> Theme {
+    let mut f = ThemeFile::default();
+    for (name, file) in fonts {
+        match *name {
+            "regular" => f.fonts.regular = Some(file.clone()),
+            "bold" => f.fonts.bold = Some(file.clone()),
+            "title" => f.fonts.title = Some(file.clone()),
+            _ => {
+                f.fonts.extra.insert(name.to_string(), file.clone());
+            }
+        }
+    }
+    theme(key, f, dir)
+}
+
+fn named(fam: &str) -> FontFamily {
+    FontFamily::Name(fam.into())
+}
+
+#[test]
+fn sixty_one_font_files_load_sixty() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fonts = vec![("regular".to_string(), "f00.ttf".to_string())];
+    for i in 0..61 {
+        std::fs::write(dir.path().join(format!("f{i:02}.ttf")), egui_font()).unwrap();
+        if i > 0 {
+            fonts.push((format!("x{i:02}"), format!("f{i:02}.ttf")));
+        }
+    }
+    let fonts: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let t = theme_naming("T", dir.path(), &fonts);
+    let refs: Vec<Option<&str>> = fonts.iter().map(|(n, _)| Some(*n)).collect();
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &refs);
+    assert_eq!(reg.family(&t, None), named("T:regular"));
+    for i in 1..60 {
+        assert_eq!(reg.family(&t, Some(&format!("x{i:02}"))), named(&format!("T:x{i:02}")));
+    }
+    assert_eq!(reg.family(&t, Some("x60")), named("T:regular"), "the 61st file falls back");
+    assert_eq!(reg.active["T"].len(), 60);
+}
+
+#[test]
+fn three_40_mb_fonts_load_two() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["r.ttf", "b.ttf", "t.ttf"] {
+        let mut file = std::fs::File::create(dir.path().join(name)).unwrap();
+        std::io::Write::write_all(&mut file, &egui_font()).unwrap();
+        file.set_len(MB_40).unwrap();
+    }
+    let t = theme_naming(
+        "T",
+        dir.path(),
+        &[("regular", "r.ttf".into()), ("bold", "b.ttf".into()), ("title", "t.ttf".into())],
+    );
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &[None, Some("bold"), Some("title")]);
+    assert_eq!(reg.family(&t, None), named("T:regular"));
+    assert_eq!(reg.family(&t, Some("bold")), named("T:bold"));
+    assert_eq!(reg.family(&t, Some("title")), named("T:regular"), "past 100 MB: the theme's regular face");
+    assert!(!reg.ready.contains_key(&FontSource::File(dir.path().join("t.ttf")).key()), "never read");
+}
+
+#[test]
+fn regular_bold_title_count_first() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("r.ttf"), egui_font()).unwrap();
+    let mut fonts = vec![("regular".to_string(), "r.ttf".to_string())];
+    for i in 0..60 {
+        std::fs::write(dir.path().join(format!("a{i:02}.ttf")), egui_font()).unwrap();
+        fonts.push((format!("a{i:02}"), format!("a{i:02}.ttf")));
+    }
+    let fonts: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let t = theme_naming("T", dir.path(), &fonts);
+    let refs: Vec<Option<&str>> = fonts.iter().map(|(n, _)| Some(*n)).collect();
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &refs);
+    assert_eq!(reg.family(&t, None), named("T:regular"));
+    assert_eq!(reg.family(&t, Some("a58")), named("T:a58"));
+    assert_eq!(reg.family(&t, Some("a59")), named("T:regular"), "the last name is the one past the limit");
+}
+
+#[test]
+fn a_theme_under_the_caps_loads_every_font() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["r.ttf", "b.ttf", "t.ttf", "x.ttf", "e.ttf"] {
+        std::fs::write(dir.path().join(name), egui_font()).unwrap();
+    }
+    let file = ThemeFile::parse(
+        r#"
+[fonts]
+regular = "r.ttf"
+bold = "b.ttf"
+title = "t.ttf"
+x = "x.ttf"
+[[games.elements]]
+type = "text"
+text = "y"
+style = { font = "e.ttf" }
+"#,
+    )
+    .unwrap();
+    let t = theme("T", file, dir.path());
+    let refs = [None, Some("bold"), Some("title"), Some("x"), Some("e.ttf")];
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &refs);
+    for (r, fam) in refs.iter().zip(["T:regular", "T:bold", "T:title", "T:x", "T:e.ttf"]) {
+        assert_eq!(reg.family(&t, *r), named(fam));
+    }
+}
+
+#[test]
+fn a_font_past_one_themes_cap_stays_off_there() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("F.ttf"), egui_font()).unwrap();
+    let mut fonts = vec![("regular".to_string(), "f00.ttf".to_string())];
+    for i in 0..60 {
+        std::fs::write(dir.path().join(format!("f{i:02}.ttf")), egui_font()).unwrap();
+        if i > 0 {
+            fonts.push((format!("x{i:02}"), format!("f{i:02}.ttf")));
+        }
+    }
+    fonts.push(("z".into(), "F.ttf".into()));
+    let fonts: Vec<(&str, String)> = fonts.iter().map(|(n, f)| (n.as_str(), f.clone())).collect();
+    let a = theme_naming("A", dir.path(), &[("regular", "F.ttf".into())]);
+    let b = theme_naming("B", dir.path(), &fonts);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&a], &[None]);
+    assert_eq!(reg.family(&a, None), named("A:regular"));
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        frame(&mut reg, &ctx, &[&a, &b], &[None, Some("z")]);
+        assert_ne!(reg.family(&b, Some("z")), named("B:z"), "past B's limit in every frame");
+        if reg.settled() {
+            break;
+        }
+        assert!(Instant::now() < end, "the fonts never arrived");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    frame(&mut reg, &ctx, &[&a, &b], &[None, Some("z")]);
+    assert_eq!(reg.family(&a, None), named("A:regular"));
+    assert_eq!(reg.family(&b, Some("z")), named("B:regular"));
+    assert_eq!(reg.family(&b, Some("x59")), named("B:x59"));
 }
