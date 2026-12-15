@@ -1219,6 +1219,26 @@ fn toasts_with(st: &crate::app::AppState, words: &str) -> usize {
     st.toasts.iter().filter(|t| t.text.contains(words)).count()
 }
 
+/// Dismiss under the keys a keyring that isn't running didn't give back: Settings still says the
+/// keyring isn't running (not that the desktop has none) and offers to try it again.
+#[test]
+fn after_dismiss_settings_still_says_the_keyring_isnt_running() {
+    let Some(bus) = PrivateBus::start() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    st.config.wallet_program = Some("kde".into());
+    st.config.keys_in_keyring = names(&["steam-web-api-key"]);
+    st.secrets.watch_for = Some(Duration::ZERO);
+    st.start_secrets(Some(Bus::Address(bus.address.clone())), false);
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_some()));
+    st.dismiss_keyring_missing();
+    assert!(st.poll_until(Duration::from_secs(20), |st| st.keyring_missing_text().is_none()));
+    assert!(st.config.keys_in_keyring.is_empty());
+    let (line, button) = st.keys_place_text();
+    assert!(line.starts_with("Your desktop's keyring isn't running"), "{line}");
+    assert_eq!(button, Some("Try the keyring again"));
+}
+
 /// The tester's login through the app: Settings says it waits for the keyring, and when the
 /// keyring comes up its keys fill the settings, with nothing said about missing keys.
 #[test]

@@ -430,8 +430,9 @@ impl AppState {
         if s.waiting {
             return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
-        // Lodestar kept keys in it before: it is missing, not absent from this desktop.
-        let had_keyring = !self.config.keys_in_keyring.is_empty();
+        // Lodestar kept keys in it before (or knows its name, which stays after Dismiss): it is
+        // missing, not absent from this desktop.
+        let had_keyring = !self.config.keys_in_keyring.is_empty() || self.config.wallet_program.is_some();
         let (place, button) = match &s.place {
             Some(Place::File(_)) if s.watching && had_keyring => (
                 "Waiting for your desktop's keyring to start. Meanwhile, keys you change are kept in a private file \
