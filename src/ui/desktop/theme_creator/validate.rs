@@ -45,17 +45,17 @@ fn label(e: &Element) -> String {
     if n.is_empty() { format!("a {}", super::ops::kind_word(e).to_lowercase()) } else { format!("“{n}”") }
 }
 
-/// Every text of an element that may hold bindings, with what it is.
 /// `{game.backdrop}` anywhere but as a whole entry of a picture's `path`, where it is put in.
 fn misplaced_backdrop(e: &Element) -> bool {
-    const B: &str = "{game.backdrop}";
+    use crate::theme::model::backdrop::BACKDROP;
     let whole = match e {
-        Element::Image { path, .. } => path.0.iter().filter(|p| p.as_str() == B).count(),
+        Element::Image { path, .. } => path.0.iter().filter(|p| p.as_str() == BACKDROP).count(),
         _ => 0,
     };
-    texts(e).iter().map(|t| t.matches(B).count()).sum::<usize>() > whole
+    texts(e).iter().map(|t| t.matches(BACKDROP).count()).sum::<usize>() > whole
 }
 
+/// Every text of an element that may hold bindings, with what it is.
 fn texts(e: &Element) -> Vec<&str> {
     let c = e.common();
     let mut v: Vec<&str> = vec![];
@@ -777,7 +777,7 @@ fn check_with<'a>(
                     add(
                         Level::Warning,
                         format!(
-                            "{} ({vname}) uses {{game.backdrop}} where it shows nothing: it works as a picture's whole value only",
+                            "{} ({vname}) uses the game's background ({{game.backdrop}}) where it shows nothing: it works only as a picture's whole value",
                             label(e)
                         ),
                         at.clone(),

@@ -63,7 +63,7 @@ Ctrl+Shift+Z) go back as far as you like while the creator is open.
 ![Inserting a value](screenshots/theme-creator-values.png)
 
 Text and pictures can show values of the selected game or collection: `{game.name}`,
-`{art.cover}`, `{collection.countlabel}`, `{game.achievements}` … **＋ Value** lists them all in
+`{art.cover}`, `{collection.countlabel}`, `{game.achievements}` … **＋ Value** lists them in
 plain words, with what each one shows right now in the preview, so you never have to remember
 a name. Under a text field, *Now:* shows the text as it will read.
 
