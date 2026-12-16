@@ -110,7 +110,13 @@ pub struct Session {
     pub class: Option<String>,
     /// The screen (connector) its new windows are sent to.
     pub output: Option<String>,
+    /// Lodestar's covers are up while playing (covers.rs): hide them whenever neither the game
+    /// nor Lodestar is in front.
+    pub covers: bool,
 }
+
+/// The title of Lodestar's covers (ui/screen_windows.rs); the session script knows them by it.
+pub const COVER_TITLE: &str = "Lodestar screen cover";
 
 /// The session script: every window KWin adds from now on that belongs to the game (its pid is
 /// one of the game's, or its class is the game's Steam class) is sent to the session's screen.
@@ -150,12 +156,49 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
          \x20   if (newPids.includes(w.pid)) {{\n\
          \x20       place(w);\n\
          \x20   }}\n\
-         }}\n",
+         }}\n\
+         {covers}",
         me = s.me,
         pids = list(&s.pids),
         new = list(new_pids),
         class = js_str(s.class.as_deref().unwrap_or("")),
         target = js_str(s.output.as_deref().unwrap_or("")),
+        covers = if s.covers { cover_rules() } else { String::new() },
+    )
+}
+
+/// The covers' rules: out of the task switcher, taskbar and pager; hidden (minimised) whenever
+/// the window in front is neither Lodestar's nor the game's, or is on the cover's screen.
+fn cover_rules() -> String {
+    format!(
+        "const coverTitle = {title};\n\
+         function isCover(w) {{\n\
+         \x20   return w.pid === me && w.caption.startsWith(coverTitle);\n\
+         }}\n\
+         function sameScreen(a, b) {{\n\
+         \x20   return a.output !== null && b.output !== null && a.output.name === b.output.name;\n\
+         }}\n\
+         function coverRules() {{\n\
+         \x20   const a = workspace.activeWindow;\n\
+         \x20   const keep = a !== null && (a.pid === me || isGame(a));\n\
+         \x20   for (const w of workspace.windowList()) {{\n\
+         \x20       if (!isCover(w)) {{\n\
+         \x20           continue;\n\
+         \x20       }}\n\
+         \x20       w.skipTaskbar = true;\n\
+         \x20       w.skipSwitcher = true;\n\
+         \x20       w.skipPager = true;\n\
+         \x20       const hide = !keep || (a !== w && sameScreen(a, w));\n\
+         \x20       if (w.minimized !== hide) {{\n\
+         \x20           w.minimized = hide;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         }}\n\
+         workspace.windowActivated.connect(coverRules);\n\
+         workspace.windowAdded.connect(coverRules);\n\
+         workspace.windowRemoved.connect(coverRules);\n\
+         coverRules();\n",
+        title = js_str(COVER_TITLE),
     )
 }
 
@@ -188,6 +231,7 @@ mod tests {
             pids: vec![200, 201],
             class: Some("steam_app_570".into()),
             output: Some("HDMI-A-1".into()),
+            covers: false,
         };
         let t = session_script(&s, &[201]);
         assert!(t.contains("const me = 10;"), "{t}");
@@ -202,6 +246,22 @@ mod tests {
         let none = session_script(&Session { me: 10, ..Default::default() }, &[]);
         assert!(none.contains("const gameClass = \"\";") && none.contains("const target = \"\";"), "{none}");
         assert!(none.contains("const gamePids = [];") && none.contains("const newPids = [];"), "{none}");
+        assert!(!t.contains("coverRules") && !none.contains("coverRules"), "no covers, no rules");
+    }
+
+    #[test]
+    fn with_covers_the_script_hides_them_when_others_are_in_front() {
+        let s = Session { me: 10, pids: vec![200], covers: true, ..Default::default() };
+        let t = session_script(&s, &[]);
+        assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
+        assert!(t.contains("const keep = a !== null && (a.pid === me || isGame(a));"), "{t}");
+        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w));"), "{t}");
+        for signal in ["windowActivated", "windowAdded", "windowRemoved"] {
+            assert!(t.contains(&format!("workspace.{signal}.connect(coverRules);")), "{signal}");
+        }
+        assert!(t.contains("w.skipSwitcher = true;"), "never in Alt+Tab");
+        assert!(t.trim_end().ends_with("coverRules();"), "applied at once too");
+        assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
     }
 
     #[test]

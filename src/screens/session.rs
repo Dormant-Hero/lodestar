@@ -4,10 +4,15 @@
 //! Dropping the worker, or `finish`, unloads whatever is loaded.
 
 use crossbeam_channel::{Receiver, Sender};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub struct Worker {
-    tx: Option<Sender<Option<String>>>,
+    tx: Option<Sender<(u64, Option<String>)>>,
+    /// The number of the last `set`, and of the script loaded now (0: none).
+    asked: u64,
+    loaded: Arc<AtomicU64>,
     done: Receiver<()>,
 }
 
@@ -24,8 +29,10 @@ impl Worker {
         unload: impl Fn(&str) + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Option<Worker> {
-        let (tx, rx) = crossbeam_channel::unbounded::<Option<String>>();
+        let (tx, rx) = crossbeam_channel::unbounded::<(u64, Option<String>)>();
         let (done_tx, done) = crossbeam_channel::bounded(1);
+        let loaded = Arc::new(AtomicU64::new(0));
+        let flag = loaded.clone();
         std::thread::Builder::new()
             .name("kwin-session".into())
             .spawn(move || {
@@ -34,6 +41,7 @@ impl Worker {
                     while let Ok(next) = rx.try_recv() {
                         want = next;
                     }
+                    let (n, want) = want;
                     let next = want.and_then(|script| {
                         let name = load(&script);
                         if name.is_none() {
@@ -44,23 +52,34 @@ impl Worker {
                     if let Some(old) = current.take() {
                         unload(&old);
                     }
+                    flag.store(if next.is_some() { n } else { 0 }, Ordering::SeqCst);
                     current = next;
                     wake();
                 }
+                flag.store(0, Ordering::SeqCst);
                 if let Some(old) = current {
                     unload(&old);
                 }
                 let _ = done_tx.send(());
             })
             .ok()?;
-        Some(Worker { tx: Some(tx), done })
+        Some(Worker { tx: Some(tx), asked: 0, loaded, done })
     }
 
-    /// Load `script` in place of the current one (None: unload it).
-    pub fn set(&self, script: Option<String>) {
+    /// Load `script` in place of the current one (None: unload it). Its number, for
+    /// [`Worker::loaded`].
+    pub fn set(&mut self, script: Option<String>) -> u64 {
+        self.asked += 1;
         if let Some(tx) = &self.tx {
-            let _ = tx.send(script);
+            let _ = tx.send((self.asked, script));
         }
+        self.asked
+    }
+
+    /// The number of the script loaded now (0: none: not yet, refused, or unloaded). A script
+    /// asked for later replaces it only once loaded, so its rules never lapse in between.
+    pub fn loaded(&self) -> u64 {
+        self.loaded.load(Ordering::SeqCst)
     }
 
     /// Unload what is loaded and wait for it, at most `wait` (quitting).
@@ -81,8 +100,6 @@ impl Drop for Worker {
 mod tests {
     use super::*;
     use parking_lot::Mutex;
-    use std::sync::Arc;
-    use std::sync::atomic::Ordering;
 
     fn recorder() -> (Arc<Mutex<Vec<String>>>, Worker) {
         let log = Arc::new(Mutex::new(vec![]));
@@ -113,33 +130,38 @@ mod tests {
 
     #[test]
     fn a_new_script_loads_before_the_old_one_goes_and_quitting_unloads() {
-        let (log, w) = recorder();
+        let (log, mut w) = recorder();
+        assert_eq!(w.loaded(), 0);
         w.set(Some("a".into()));
         wait_for(&log, 1);
-        w.set(Some("b".into()));
+        let b = w.set(Some("b".into()));
         wait_for(&log, 3);
         assert_eq!(*log.lock(), ["load s0 a", "load s1 b", "unload s0"]);
+        assert_eq!(w.loaded(), b);
         w.finish(Duration::from_secs(10));
         assert_eq!(log.lock().last().map(String::as_str), Some("unload s1"));
     }
 
     #[test]
     fn none_or_a_refused_script_leaves_nothing_loaded() {
-        let (log, w) = recorder();
+        let (log, mut w) = recorder();
         w.set(Some("a".into()));
         wait_for(&log, 1);
         w.set(None);
         wait_for(&log, 2);
         assert_eq!(*log.lock(), ["load s0 a", "unload s0"]);
+        assert_eq!(w.loaded(), 0);
         w.set(Some("refused".into()));
         w.set(Some("refused".into()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(w.loaded(), 0, "refused");
         w.finish(Duration::from_secs(10));
         assert_eq!(log.lock().len(), 2, "nothing more was loaded or unloaded: {:?}", log.lock());
     }
 
     #[test]
     fn dropping_the_worker_unloads_too() {
-        let (log, w) = recorder();
+        let (log, mut w) = recorder();
         w.set(Some("a".into()));
         wait_for(&log, 1);
         drop(w);

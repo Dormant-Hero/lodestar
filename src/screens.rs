@@ -6,8 +6,9 @@
 //!
 //! * `list.rs`: the connected screens, named and numbered the way KDE's Display Configuration
 //!   does (EDID model, connector, KDE's priority), joined with winit's monitors.
-//! * `kwin.rs`: the KWin scripts that move windows to a screen; `session.rs` keeps the
-//!   long-lived one loaded on a thread of its own.
+//! * `covers.rs`: when the other screens are blacked out, and which.
+//! * `kwin.rs`: the KWin scripts that move windows to a screen and hide the covers when another
+//!   program is in front; `session.rs` keeps the long-lived one loaded on a thread of its own.
 //!
 //! Where Lodestar's own window goes ([`placement`]): fullscreen controller mode asks for
 //! fullscreen on the chosen monitor (`ViewportCommand::SetMonitor`, which on Wayland is the
@@ -21,6 +22,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod covers;
 pub mod kwin;
 pub mod list;
 pub mod session;
@@ -46,6 +48,12 @@ pub struct ScreensConfig {
     /// Controller mode's window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub controller: Option<ScreenRef>,
+    /// Black out the other screens in controller mode (covers.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blackout_controller: bool,
+    /// Black out the other screens while a game Lodestar started is in front.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blackout_playing: bool,
 }
 
 impl ScreensConfig {

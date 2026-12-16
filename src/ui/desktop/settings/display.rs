@@ -1,5 +1,6 @@
 //! Settings → Display: which screen Lodestar opens on in desktop and controller mode, and games
-//! (the Screen game option for every game) (KDE Plasma only; greyed out with one line elsewhere).
+//! (the Screen game option for every game), and blacking out the other screens (KDE Plasma
+//! only; greyed out with one line elsewhere).
 
 use super::*;
 use crate::game_options::GameScreen;
@@ -23,9 +24,25 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         ch |= games_row(ui, &mut st.config.game_options.screen, &list, on, pal);
     });
     if on {
+        hint_text(ui, "Automatic leaves it to KDE Plasma, as without these settings.", pal);
         hint_text(
             ui,
-            "Automatic leaves it to KDE Plasma, as without these settings. Libraries and games can choose their own screen in their game options. Some games pick their own screen when they start; with Gamescope they stay where Lodestar puts them.",
+            "Libraries and games can choose their own screen in their game options. Some games pick their own \
+             screen when they start; with Gamescope they stay where Lodestar puts them.",
+            pal,
+        );
+    }
+    ui.add_space(8.0);
+    ui.add_enabled_ui(on, |ui| {
+        let c = &mut st.config.screens;
+        ch |= ui.checkbox(&mut c.blackout_controller, "Black out the other screens in controller mode").changed();
+        ch |= ui.checkbox(&mut c.blackout_playing, "Black out the other screens while playing").changed();
+    });
+    if on {
+        hint_text(
+            ui,
+            "The black screens go away as soon as another program is in front (Alt+Tab, the panel), when the \
+             game ends and when you leave controller mode.",
             pal,
         );
     }

@@ -61,7 +61,25 @@ pub struct ScreensState {
     /// The session script: its worker, and what it was last told.
     worker: Option<screens::session::Worker>,
     sent: Option<kwin::Session>,
+    /// The first script with the covers' rules for this game (its number, `Worker::set`).
+    rules_from: Option<u64>,
+    /// The covers (ui/screen_windows.rs): which screens are covered now; a new number makes new
+    /// windows (each game starts with fresh ones, never ones the script left minimised).
+    pub covers: Vec<String>,
+    pub cover_round: u64,
+    /// One of the covers had the focus last pass.
+    pub cover_focused: bool,
+    /// Lodestar left the front at this time (a moment's grace: focus moving between its own
+    /// windows passes through "none").
+    unfocused_since: Option<Instant>,
+    /// `LODESTAR_COVER_TEST` (screenshot runs only): covers on every made-up screen but the
+    /// first, all on monitor 0, to check they go with the process.
+    pub cover_test: bool,
 }
+
+/// How long Lodestar may be out of the front before the covers close (focus passing between its
+/// windows).
+pub const FOCUS_GRACE: Duration = Duration::from_millis(300);
 
 /// A game Lodestar started, for the session script.
 struct GameRun {
@@ -77,10 +95,36 @@ impl ScreensState {
     /// screen list.
     pub fn new(compositor: crate::launch::winhide_wayland::Compositor, scripted: bool) -> ScreensState {
         let fake = scripted.then(|| std::env::var("LODESTAR_FAKE_SCREENS").ok()).flatten().map(|v| fake_screens(&v));
+        let cover_test = scripted && std::env::var_os("LODESTAR_COVER_TEST").is_some();
         ScreensState {
             available: screens::available(compositor),
             fake,
             place_at: Some(Instant::now()),
+            cover_test,
+            ..Default::default()
+        }
+    }
+
+    /// Whether Lodestar counts as in front for the covers (`now`: any of its windows is
+    /// focused), with a moment's grace.
+    pub fn in_front(&mut self, now: bool, at: Instant) -> bool {
+        if now {
+            self.unfocused_since = None;
+            return true;
+        }
+        let since = *self.unfocused_since.get_or_insert(at);
+        at.saturating_duration_since(since) < FOCUS_GRACE
+    }
+
+    /// The covers' situation this pass (covers.rs), but Lodestar's focus.
+    pub fn cover_situation(&self, quitting: bool) -> screens::covers::Situation<'_> {
+        let rules = self.rules_from.is_some_and(|n| self.worker.as_ref().is_some_and(|w| w.loaded() >= n));
+        screens::covers::Situation {
+            on: self.available,
+            quitting,
+            screens: &self.list,
+            here: self.here.as_deref(),
+            game: self.game.as_ref().map(|g| screens::covers::Game { output: g.output.as_deref(), rules }),
             ..Default::default()
         }
     }
@@ -95,15 +139,15 @@ impl ScreensState {
 }
 
 /// What the session script should know: nothing without a game whose windows have a screen to
-/// go to (Automatic or not connected: KWin does as it always does), or before any of its
-/// windows can be told apart.
-fn wanted_session(game: Option<&GameRun>, pids: &[u32], me: u32) -> Option<kwin::Session> {
-    let g = game.filter(|g| g.output.is_some())?;
+/// go to (Automatic or not connected: KWin does as it always does) or covers to look after, nor
+/// before any of its windows can be told apart (covers wait: Lodestar is the only "keep" then).
+fn wanted_session(game: Option<&GameRun>, pids: &[u32], me: u32, covers: bool) -> Option<kwin::Session> {
+    let g = game.filter(|g| g.output.is_some() || covers)?;
     let class = g.steam_appid.map(|a| format!("steam_app_{a}"));
-    if pids.is_empty() && class.is_none() {
+    if pids.is_empty() && class.is_none() && !covers {
         return None;
     }
-    Some(kwin::Session { me, pids: pids.to_vec(), class, output: g.output.clone() })
+    Some(kwin::Session { me, pids: pids.to_vec(), class, output: g.output.clone(), covers })
 }
 
 /// Look up the game's processes every [`PIDS_EVERY`] (reading every process' environment takes
@@ -206,22 +250,25 @@ impl AppState {
         self.screens.game = Some(GameRun { id, steam_appid, output });
         self.screens.pids.clear();
         self.screens.pids_at = None;
+        self.screens.cover_round += 1;
     }
 
     /// Keep the session script in step with the running game (each pass).
     fn manage_session(&mut self, ctx: &egui::Context) {
         let running = self.launcher.running();
+        let covers = self.config.screens.blackout_playing && self.screens.list.len() > 1;
         let s = &mut self.screens;
         if s.game.as_ref().is_some_and(|g| running != Some(g.id)) {
             s.game = None;
             s.pids.clear();
             s.pid_job = None;
+            s.cover_round += 1;
         }
-        let lookup = s.game.as_ref().filter(|g| g.output.is_some()).map(|g| (g.id, g.steam_appid));
+        let lookup = s.game.as_ref().filter(|g| g.output.is_some() || covers).map(|g| (g.id, g.steam_appid));
         if let Some((id, appid)) = lookup {
             poll_pids(s, id, appid, ctx);
         }
-        let want = wanted_session(s.game.as_ref(), &s.pids, std::process::id());
+        let want = wanted_session(s.game.as_ref(), &s.pids, std::process::id(), covers);
         if want == s.sent {
             return;
         }
@@ -230,13 +277,18 @@ impl AppState {
             let new: Vec<u32> = w.pids.iter().copied().filter(|p| !known.contains(p)).collect();
             kwin::session_script(w, &new)
         });
+        let had_rules = s.sent.as_ref().is_some_and(|x| x.covers);
+        let has_rules = want.as_ref().is_some_and(|x| x.covers);
         s.sent = want;
         if s.worker.is_none() && script.is_some() && kwin::allowed() {
             let c = ctx.clone();
             s.worker = screens::session::Worker::start(move || c.request_repaint());
         }
-        if let Some(w) = &s.worker {
-            w.set(script);
+        let n = s.worker.as_mut().map(|w| w.set(script));
+        if !has_rules {
+            s.rules_from = None;
+        } else if !had_rules {
+            s.rules_from = n;
         }
     }
 
@@ -310,13 +362,29 @@ mod tests {
     #[test]
     fn a_game_on_automatic_loads_no_script() {
         let run = |output: Option<&str>, appid| GameRun { id: 7, steam_appid: appid, output: output.map(Into::into) };
-        assert_eq!(wanted_session(None, &[5], 1), None);
-        assert_eq!(wanted_session(Some(&run(None, Some(570))), &[5], 1), None, "Automatic");
-        assert_eq!(wanted_session(Some(&run(Some("DP-3"), None)), &[], 1), None, "no process found yet");
-        let s = wanted_session(Some(&run(Some("DP-3"), Some(570))), &[], 1).unwrap();
+        assert_eq!(wanted_session(None, &[5], 1, false), None);
+        assert_eq!(wanted_session(Some(&run(None, Some(570))), &[5], 1, false), None, "Automatic");
+        assert_eq!(wanted_session(Some(&run(Some("DP-3"), None)), &[], 1, false), None, "no process found yet");
+        let s = wanted_session(Some(&run(Some("DP-3"), Some(570))), &[], 1, false).unwrap();
         assert_eq!((s.class.as_deref(), s.output.as_deref()), (Some("steam_app_570"), Some("DP-3")));
-        let s = wanted_session(Some(&run(Some("DP-3"), None)), &[5, 6], 1).unwrap();
-        assert_eq!((s.me, s.pids), (1, vec![5, 6]));
+        let s = wanted_session(Some(&run(Some("DP-3"), None)), &[5, 6], 1, false).unwrap();
+        assert_eq!((s.me, s.pids, s.covers), (1, vec![5, 6], false));
+        // Covers while playing: the script with their rules, even on Automatic.
+        let s = wanted_session(Some(&run(None, None)), &[], 1, true).unwrap();
+        assert!(s.covers && s.output.is_none());
+        assert_eq!(wanted_session(None, &[], 1, true), None, "no game, no script");
+    }
+
+    #[test]
+    fn lodestar_out_of_the_front_closes_covers_after_a_moment() {
+        let mut s = ScreensState::default();
+        let t = Instant::now();
+        assert!(s.in_front(true, t));
+        assert!(s.in_front(false, t + Duration::from_millis(100)), "focus moving between its windows");
+        assert!(s.in_front(false, t + Duration::from_millis(350)));
+        assert!(!s.in_front(false, t + Duration::from_millis(450)));
+        assert!(s.in_front(true, t + Duration::from_millis(500)), "back in front");
+        assert!(s.in_front(false, t + Duration::from_millis(600)), "a new grace");
     }
 
     #[test]

@@ -207,7 +207,11 @@ fn the_window_goes_to_the_chosen_screen() {
     ];
     let s = join(&owners_sys()[..2], &live, None);
     let tv = ScreenRef { output: "HDMI-A-1".into(), name: "HDMI".into(), id: None };
-    let cfg = ScreensConfig { desktop: Some(ScreenRef::of(&s[1])), controller: Some(ScreenRef::of(&s[0])) };
+    let cfg = ScreensConfig {
+        desktop: Some(ScreenRef::of(&s[1])),
+        controller: Some(ScreenRef::of(&s[0])),
+        ..Default::default()
+    };
     assert_eq!(s[1].output, "DP-2");
     // Desktop mode: a KWin script sends the window.
     assert_eq!(placement(&cfg, false, false, &s, Some("DP-3")), Placement::Send("DP-2".into()));
@@ -222,7 +226,7 @@ fn the_window_goes_to_the_chosen_screen() {
     unlisted[0].index = None;
     assert_eq!(placement(&cfg, true, true, &unlisted, None), Placement::Send("DP-3".into()));
     // Not connected now: Automatic.
-    let away = ScreensConfig { desktop: Some(tv.clone()), controller: Some(tv) };
+    let away = ScreensConfig { desktop: Some(tv.clone()), controller: Some(tv), ..Default::default() };
     assert_eq!(placement(&away, false, false, &s, None), Placement::Stay);
     assert_eq!(placement(&away, true, true, &s, None), Placement::Stay);
 }
