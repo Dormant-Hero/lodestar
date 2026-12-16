@@ -131,7 +131,8 @@ impl DesktopUi {
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
             }
-            if ui.button("Switch to controller mode").clicked() {
+            let switch = egui::Button::new("Switch to controller mode").shortcut_text(crate::input::MODE_KEY.name());
+            if ui.add(switch).clicked() {
                 st.switch_mode(Mode::Controller);
             }
             ui.separator();
