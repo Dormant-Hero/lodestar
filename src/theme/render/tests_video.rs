@@ -314,7 +314,18 @@ fn the_blurred_background_makes_way_for_the_games_video_and_comes_back() {
     // Once the video shows, the blurred background fades out (over a third of a second)…
     assert!(h.until(0, true).is_some());
     assert!(frames_until(&mut h, 0, |d| d.video.is_some() && d.picture == 0), "gone under the video");
-    // … and comes back once the video has played its one time.
+    // … and comes back once the video has played its one time, asking for the frames that
+    // takes itself (the video asks for none after its last).
+    let start = Instant::now();
+    let d = loop {
+        let d = h.frame(Some(0));
+        if d.video.is_none() || start.elapsed() > BACKSTOP {
+            break d;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(d.video.is_none() && d.picture < 200, "the first frame without the video");
+    assert!(d.repaint <= 0.1, "it asks for the frames that bring the picture back ({} s)", d.repaint);
     assert!(frames_until(&mut h, 0, |d| d.video.is_none() && d.picture > 200), "back after the video");
 }
 
@@ -362,4 +373,35 @@ fn the_blurred_background_makes_way_also_at_full_strength() {
     h.r.opts.darken_background = false;
     assert!(frames_until(&mut h, 1, |d| d.picture > 200), "at full strength");
     assert!(frames_until(&mut h, 0, |d| d.video.is_some() && d.picture == 0), "gone under the video");
+}
+
+#[test]
+fn the_themes_video_standing_in_for_the_games_leaves_the_blurred_background() {
+    let (d, a, _) = own_videos();
+    // The second game has no video of its own: the theme's plays in its place.
+    let keys = VIDEO_OVER_BLUR
+        .replace("\"video:{art.video}\"", "[\"video:{art.video}\", \"video:videos/default.mp4\"]")
+        .replace("video_delay = 0.6\nvideo_plays = 1\n", "");
+    let mut h = Harness::new(&keys, games_with_a_picture(d.path(), &a));
+    assert!(frames_until(&mut h, 1, |d| d.video.is_some() && d.picture > 200), "the theme's video plays");
+    for _ in 0..40 {
+        assert!(h.frame(Some(1)).picture > 200, "the blurred picture stays");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The first game's own video does make it fade.
+    assert!(frames_until(&mut h, 0, |d| d.video.is_some() && d.picture == 0), "gone under the game's video");
+}
+
+#[test]
+fn only_a_blurred_picture_of_the_games_background_makes_way() {
+    let (d, a, _) = own_videos();
+    // Blurred, but the hero named by itself, not as the game's background.
+    let keys =
+        VIDEO_OVER_BLUR.replace("{game.backdrop}", "{art.hero}").replace("video_delay = 0.6\nvideo_plays = 1\n", "");
+    let mut h = Harness::new(&keys, games_with_a_picture(d.path(), &a));
+    assert!(frames_until(&mut h, 0, |d| d.video.is_some() && d.picture > 200));
+    for _ in 0..40 {
+        assert!(h.frame(Some(0)).picture > 200, "left as it is");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

@@ -519,6 +519,7 @@ impl Renderer {
             self.prepared.clear();
             self.item_sizes.clear();
             self.states.clear();
+            self.game_video = None;
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
@@ -551,6 +552,7 @@ impl Renderer {
         self.states.retain(|(k, _), _| *k != kind);
         self.row_states.retain(|(k, _, _), _| *k != kind);
         self.fx_states.retain(|(k, _), _| *k != kind);
+        self.game_video = self.game_video.filter(|s| s.kind != kind);
     }
 
     fn exists(&mut self, p: &Path) -> bool {
@@ -798,17 +800,18 @@ impl Renderer {
         if self.hides(common) {
             return;
         }
+        let own_path = path;
         let path = &*self.backdrop(f.theme, f.base.game, path, common.blur.get() > 0.0);
         let play = video::Play { delay: *video_delay, fade: *video_fade, plays: *video_plays };
         let video = if path.video().is_some() { self.video_frame(f, idx, common, path, play) } else { None };
-        if let Some((_, amount)) = &video {
-            self.video_shown(f, path, *amount);
+        if let Some((_, amount, games)) = &video {
+            self.video_shown(f, *games, *amount);
         }
         // A blurred picture of the game's background makes way for its video.
-        let shows = self.under_video(f, idx, common, path);
+        let shows = self.under_video(f, idx, common, own_path);
         let radius = common.radius().unwrap_or(0.0);
         let video_tint = tint.as_ref().map(Brush::first);
-        if let Some((tex, 1.0)) = &video {
+        if let Some((tex, 1.0, _)) = &video {
             self.paint_video(f, common, tex, 1.0, *fit, video_tint, radius);
             return;
         }
@@ -827,7 +830,7 @@ impl Renderer {
             ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref(), shows },
         );
         // A video fading in, over its still.
-        if let Some((tex, amount)) = video {
+        if let Some((tex, amount, _)) = video {
             self.paint_video(f, common, &tex, amount, *fit, video_tint, radius);
         }
     }
