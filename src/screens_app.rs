@@ -448,6 +448,33 @@ mod tests {
     }
 
     #[test]
+    fn only_play_gets_the_games_screen_and_covers() {
+        use crate::model::{ActionKind, GameAction};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.screens.available = true;
+        let id = st.add_game(crate::edit_app::NewGame { name: "Acts".into(), ..Default::default() }).unwrap();
+        let sh = |name: &str, play| GameAction {
+            name: name.into(),
+            kind: ActionKind::Command,
+            path: "sh".into(),
+            args: "-c 'sleep 0.2'".into(),
+            play,
+            ..Default::default()
+        };
+        let mut e = st.library.get(id).unwrap().edits.clone();
+        e.actions = vec![sh("Settings", false), sh("Play", true)];
+        st.set_edits(id, e);
+        let exited = |st: &mut AppState| st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none());
+        st.launch_action(id, 0);
+        assert!(st.screens.game.is_none(), "a game's settings tool isn't sent to the game's screen");
+        assert!(exited(&mut st));
+        st.launch(id);
+        assert_eq!(st.screens.game.as_ref().map(|g| g.id), Some(id), "Play is");
+        assert!(exited(&mut st));
+    }
+
+    #[test]
     fn identify_closes_after_a_few_seconds() {
         let t = Instant::now();
         let id = Identify { since: t, screens: vec![] };

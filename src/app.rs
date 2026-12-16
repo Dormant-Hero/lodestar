@@ -474,7 +474,11 @@ impl AppState {
         let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
-                self.screens_game_launched(id, picks_screen);
+                // The game's screen and the covers while playing: Play only, not a game's
+                // other actions (a settings tool, a mod manager).
+                if play {
+                    self.screens_game_launched(id, picks_screen);
+                }
                 if !play {
                     self.non_play_sessions.insert(id);
                     self.launch_undo.remove(&id);
