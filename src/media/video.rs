@@ -353,6 +353,7 @@ fn pump_frames(mut src: Box<dyn Source>, sh: &Shared, fps: u32, ends: bool, on_f
 /// A video's helper thread: start its decoder (with its sound when `sound`), pump its frames
 /// and its sound. Started with its sound, a video that gives no picture may just have no sound
 /// track: it is started again without, and remembered as silent.
+#[allow(clippy::too_many_arguments)] // the helper thread's whole state, handed over once
 fn play(
     start: &Starter,
     file: &Path,

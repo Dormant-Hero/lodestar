@@ -76,7 +76,7 @@ impl SoundSource for FakeSound {
         if n == 0 {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        for (i, f) in buf.chunks_exact_mut(4).take(n).enumerate() {
+        for (i, f) in buf.as_chunks_mut::<4>().0.iter_mut().take(n).enumerate() {
             let s = Self::sample(self.made + i).to_le_bytes();
             f.copy_from_slice(&[s[0], s[1], s[0], s[1]]);
         }
@@ -113,7 +113,7 @@ pub(super) fn pump(mut src: Box<dyn SoundSource>, sh: &Shared, fps: u32, sink: &
             }
         }
         let whole = carry.len() / 4 * 4;
-        ahead.extend(carry[..whole].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0));
+        ahead.extend(carry[..whole].as_chunks::<2>().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0));
         carry.drain(..whole);
         let max = MAX_AHEAD_SECS * RATE as usize * 2;
         if ahead.len() > max {
@@ -184,8 +184,11 @@ mod tests {
     use super::*;
     use parking_lot::Mutex;
 
+    /// How often a test sink was opened, and every sample it was handed.
+    type Kept = Arc<Mutex<(usize, Vec<f32>)>>;
+
     /// A sink keeping every block it was handed, and how often it was opened.
-    fn keeping() -> (Sink, Arc<Mutex<(usize, Vec<f32>)>>) {
+    fn keeping() -> (Sink, Kept) {
         let got = Arc::new(Mutex::new((0, Vec::new())));
         let g = got.clone();
         let sink: Sink = Arc::new(move |rx: Receiver<Vec<f32>>| {
