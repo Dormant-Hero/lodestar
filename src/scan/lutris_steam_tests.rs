@@ -229,6 +229,24 @@ fn while_steams_scan_fails_desktop_doesnt_say_its_games_are_under_lutris() {
     assert_eq!((desktop.found, desktop.elsewhere.clone()), (0, vec![]));
 }
 
+/// The user hid Hades, then switched Lutris off for a while: Lutris's menu shortcut into its
+/// Hades is listed as a Desktop game meanwhile, hidden, and the game stays hidden once Lutris is
+/// back on.
+#[test]
+fn a_hidden_game_stays_hidden_while_lutris_is_off() {
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    let steam = game(&db, Source::Steam, "100").id;
+    db.set_hidden(steam, true).unwrap();
+
+    scan_db(&mut db, tmp.path(), &[Source::Lutris]);
+    assert!(game(&db, Source::Desktop, "net.lutris.hades-8.desktop").hidden);
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(!row_keys(&db).contains(&key(Source::Desktop, "net.lutris.hades-8.desktop")), "{:?}", row_keys(&db));
+    assert!(game(&db, Source::Steam, "100").hidden);
+}
+
 /// Steam switched off: Lutris's copy is the game, and Lutris's shortcut into it starts it.
 #[test]
 fn without_the_steam_library_lutris_lists_the_game() {
