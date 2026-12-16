@@ -95,6 +95,32 @@ fn adoption_plan() {
     assert_eq!(rest.iter().map(|a| a.id).collect::<Vec<_>>(), vec![14, 12]);
 }
 
+/// Another Lodestar with another library (another `LODESTAR_HOME`, a portable copy, the Flatpak
+/// next to the AppImage, a `cargo test` run) launches its own game 31: not this library's game
+/// 31, which is never adopted for it. A launch from this library is, by today's tag and by the
+/// tag of a Lodestar from before the update (no library in it).
+#[test]
+fn only_this_librarys_launches_are_adopted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let games = vec![game(31, Source::Manual, "a", sh()), game(32, Source::Manual, "b", sh())];
+    let other = format!("{}={}-31-1700000000000000000-0123abcd", track::TAG_VAR, FAKE + 1);
+    fake::boot(&root, 1_700_000_000);
+    fake::add(&root, P::new(FAKE + 1, 5, &["/elsewhere/lodestar"]));
+    fake::add(&root, P::new(FAKE + 10, 300, &["/usr/bin/sleep", "1"]).env(&[&other]));
+    assert!(plan(&root, &games, |_, _| false).is_empty(), "another library's game isn't this one's");
+    let ours = format!("{}={}", track::TAG_VAR, track::new_tag(31));
+    let older = tag(FAKE + 2, 32);
+    fake::add(&root, P::new(FAKE + 11, 400, &["/g31/run"]).env(&[&ours]));
+    fake::add(&root, P::new(FAKE + 12, 500, &["/g32/run"]).env(&[&older]));
+    let all = plan(&root, &games, |_, _| false);
+    assert_eq!(
+        all.iter().map(|a| (a.id, a.msg.tag.as_str())).collect::<Vec<_>>(),
+        [(31, &ours[track::TAG_VAR.len() + 1..]), (32, &older[track::TAG_VAR.len() + 1..])]
+    );
+    assert_eq!(all[0].msg.known, [(FAKE + 11, 400)].into_iter().collect(), "only this library's processes");
+}
+
 #[test]
 fn store_client_launch_counts_only_while_its_game_runs() {
     let dir = tempfile::tempdir().unwrap();

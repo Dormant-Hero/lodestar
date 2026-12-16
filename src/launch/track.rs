@@ -980,6 +980,15 @@ pub struct Tag<'a> {
     pub library: Option<&'a str>,
 }
 
+impl Tag<'_> {
+    /// Launched from this Lodestar's library, so `id` means the same game here. A tag without a
+    /// library counts: only an older Lodestar makes those (a game it launched before an update
+    /// is still picked up after it).
+    pub fn is_this_library(&self) -> bool {
+        self.library.is_none_or(|l| l == library_id())
+    }
+}
+
 /// The tag every process of a launch of game `id` by this Lodestar carries (`TAG_VAR`).
 /// The library is part of it: another Lodestar with another library (another `LODESTAR_HOME`, a
 /// portable copy, the Flatpak next to the AppImage, a test run) has games under the same ids.
@@ -999,6 +1008,11 @@ pub fn parse_tag(tag: &str) -> Option<Tag<'_>> {
         Some(_) => return None,
     };
     Some(Tag { lodestar, id, library })
+}
+
+/// A launch tag of this library ([`Tag::is_this_library`]); None for anything else.
+pub fn parse_own_tag(tag: &str) -> Option<Tag<'_>> {
+    parse_tag(tag).filter(Tag::is_this_library)
 }
 
 /// This Lodestar's library in launch tags: a short hash of its data folder (resolved, so a
@@ -1072,7 +1086,8 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
 }
 
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
-/// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
+/// earlier (or another) Lodestar run with this library ([`Tag::is_this_library`]: another
+/// library's game ids aren't this one's), and Steam reapers. `procs` must come with command lines.
 /// Tags of `me` are skipped (this run follows its own launches, or already saw them end), and so
 /// is Steam's game wrapper when it runs `me` ([`parent_pids`]).
 /// Reads each process' environment once (a few ms for a desktop's few hundred processes).
@@ -1089,7 +1104,7 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
-            && parse_tag(&tag).is_some_and(|t| t.lodestar != me)
+            && parse_own_tag(&tag).is_some_and(|t| t.lodestar != me)
         {
             tagged.entry(tag).or_default().push((p.pid, p.start));
         }
@@ -1704,6 +1719,9 @@ mod tests {
             ),
         );
         fake::add(root, P::new(FAKE + 21, 801, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"]));
+        // Another library's Lodestar launched its own game 14 (a test run, another home).
+        let tag_other = format!("{TAG_VAR}={live}-14-1700000000000000003-0123abcd");
+        fake::add(root, P::new(FAKE + 14, 710, &["/elsewhere/run"]).env(&[&tag_other]));
         // Unrelated: no tag, a garbage tag, a game whose arguments look like Steam's.
         fake::add(root, P::new(FAKE + 30, 900, &["/usr/bin/firefox"]).env(&["HOME=/home/u"]));
         let garbage = format!("{TAG_VAR}=nonsense");
@@ -1750,10 +1768,13 @@ mod tests {
         assert_eq!(parse_tag("1234-56-1-"), None);
         assert_eq!(parse_tag("1234-56-1-ab-cd"), None);
         assert_eq!(parse_tag(""), None);
-        // This Lodestar's own tags name its library.
+        // This Lodestar's own tags name its library; another library's don't count as its own.
         let own = new_tag(56);
         let t = parse_tag(&own).unwrap();
         assert_eq!((t.lodestar, t.id, t.library), (std::process::id() as i32, 56, Some(library_id())));
+        assert!(t.is_this_library() && old.is_this_library());
+        assert_eq!(parse_own_tag("1234-56-1700000000123456789"), Some(old));
+        assert_eq!(parse_own_tag("1234-56-1700000000123456789-0123abcd"), None);
         // A real library is 8 hex digits of its folder, never the test binary's.
         let dir = tempfile::tempdir().unwrap();
         let id = library_id_of(dir.path());
