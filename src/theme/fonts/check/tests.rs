@@ -644,13 +644,61 @@ fn sixty_one_font_files_load_sixty() {
     assert_eq!(reg.active["T"].len(), 60);
 }
 
+/// egui's font padded with zeros to `len` bytes (sparse: takes no room on disk).
+fn padded_font(path: &Path, len: u64) {
+    let mut file = std::fs::File::create(path).unwrap();
+    std::io::Write::write_all(&mut file, &egui_font()).unwrap();
+    file.set_len(len).unwrap();
+}
+
+#[test]
+fn a_font_file_over_40_mb_draws_in_the_regular_font() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("r.ttf"), egui_font()).unwrap();
+    padded_font(&dir.path().join("b.ttf"), MB_40 + 1);
+    let t = theme_naming("T", dir.path(), &[("regular", "r.ttf".into()), ("bold", "b.ttf".into())]);
+    let ctx = egui::Context::default();
+    let mut reg = FontRegistry::new();
+    settle(&mut reg, &ctx, &[&t], &[None, Some("bold")]);
+    assert_eq!(reg.family(&t, Some("bold")), named("T:regular"));
+    assert!(matches!(reg.ready.get(&FontSource::File(dir.path().join("b.ttf")).key()), Some(None)));
+}
+
+#[test]
+fn a_theme_font_file_over_40_mb_is_not_read_whatever_size_was_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.ttf");
+    padded_font(&path, MB_40 + 1);
+    let check: Checker = Arc::new(super::font);
+    assert!(load(&FontSource::File(path), Some(MB_40 + 1), &check).is_none());
+}
+
+#[test]
+fn the_limits_send_the_sizes_of_the_files_they_keep_only() {
+    let dir = tempfile::tempdir().unwrap();
+    padded_font(&dir.path().join("o.ttf"), MB_40 + 1);
+    for name in ["a.ttf", "b.ttf", "c.ttf"] {
+        padded_font(&dir.path().join(name), MB_40);
+    }
+    let file = |name: &str| {
+        let src = FontSource::File(dir.path().join(name));
+        (src.key(), src)
+    };
+    let sources = ["o.ttf", "a.ttf", "b.ttf", "c.ttf"].map(file);
+    let job = Job { theme: "T".into(), folder: None, serial: 1, sources: sources.clone().into() };
+    let (tx, rx) = unbounded();
+    let (job, sizes) = answer(job, &mut HashSet::new(), &tx).unwrap();
+    let kept = HashMap::from([(sources[1].0.clone(), MB_40), (sources[2].0.clone(), MB_40)]);
+    assert_eq!(sizes, kept, "o.ttf is over 40 MB, c.ttf past 100 MB");
+    assert!(matches!(rx.try_recv(), Ok(Msg::Kept { sizes, .. }) if sizes == kept));
+    assert_eq!(job.sources.len(), 3, "c.ttf is left out");
+}
+
 #[test]
 fn three_40_mb_fonts_load_two() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["r.ttf", "b.ttf", "t.ttf"] {
-        let mut file = std::fs::File::create(dir.path().join(name)).unwrap();
-        std::io::Write::write_all(&mut file, &egui_font()).unwrap();
-        file.set_len(MB_40).unwrap();
+        padded_font(&dir.path().join(name), MB_40);
     }
     let t = theme_naming(
         "T",

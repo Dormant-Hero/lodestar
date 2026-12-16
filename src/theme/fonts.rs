@@ -724,12 +724,13 @@ fn past_lines(
 }
 
 /// Load a font. A file from a theme's folder is read only when the font limits kept it, and at
-/// most the `size` they counted, and it must also pass `check` before egui gets it.
+/// most the `size` they counted (never past `MAX_FONT_BYTES`), and it must also pass `check`
+/// before egui gets it.
 fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<FontData>> {
     let FontSource::File(p) = src else {
         return load_source(src).map(Arc::new);
     };
-    let Some(bytes) = size.and_then(|n| read_font_within(p, n)) else {
+    let Some(bytes) = size.and_then(|n| read_font_within(p, n.min(MAX_FONT_BYTES))) else {
         log::info!("font {} unavailable; using the built-in font", src.key());
         return None;
     };
