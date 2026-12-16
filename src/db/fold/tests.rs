@@ -274,3 +274,21 @@ fn a_crop_moves_only_with_its_picture() {
     assert_eq!((e.background_placement, e.logo_placement, e.logo_hidden), (Some(crop), Some(place), true));
     assert_eq!(e.notes, "mine");
 }
+
+/// Where both copies have their own name, rating or launch settings, the copy that stays keeps
+/// its own and the log names those settings, never their values.
+#[test]
+fn settings_both_copies_set_are_named() {
+    let (db, steam, lutris) = two_copies();
+    db.conn
+        .execute_batch(&format!(
+            "UPDATE games SET user_name = 'Hades (Steam)', user_rating = 90, controller_override = 'pad' WHERE id = {steam};
+             UPDATE games SET user_name = 'Hades (Lutris)', user_rating = 90, controller_override = 'kbd',
+                 launch_override_json = '{{}}' WHERE id = {lutris};"
+        ))
+        .unwrap();
+    let kept = kept_settings(&read(&db.conn, steam).unwrap(), &read(&db.conn, lutris).unwrap());
+    assert_eq!(kept, ["user_name", "controller_override"]);
+    fold_into(&db.conn, lutris, steam).unwrap();
+    assert_eq!(db.get(steam).unwrap().unwrap().user_name.as_deref(), Some("Hades (Steam)"));
+}

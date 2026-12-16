@@ -139,6 +139,22 @@ impl UserData {
     }
 }
 
+/// The settings both rows set, each to its own value: the row that stays keeps its own.
+fn kept_settings(mine: &UserData, theirs: &UserData) -> Vec<&'static str> {
+    fn both_set<T: PartialEq>(mine: &Option<T>, theirs: &Option<T>) -> bool {
+        mine.is_some() && theirs.is_some() && mine != theirs
+    }
+    [
+        ("user_name", both_set(&mine.user_name, &theirs.user_name)),
+        ("user_rating", both_set(&mine.user_rating, &theirs.user_rating)),
+        ("launch_override", both_set(&mine.launch_override, &theirs.launch_override)),
+        ("controller_override", both_set(&mine.controller_override, &theirs.controller_override)),
+    ]
+    .into_iter()
+    .filter_map(|(name, conflict)| conflict.then_some(name))
+    .collect()
+}
+
 fn empty_json(s: &str) -> bool {
     matches!(s.trim(), "" | "{}" | "null")
 }
@@ -178,6 +194,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: H
         (Some(x), Some(y)) => Some(x.max(y)),
         (x, y) => x.or(y),
     };
+    log_kept(from, to, "settings", &kept_settings(&b, &a));
     let renamed = b.user_name.is_none() && a.user_name.is_some();
     b.user_name = b.user_name.or(a.user_name);
     b.user_rating = b.user_rating.or(a.user_rating);
