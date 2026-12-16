@@ -3,9 +3,9 @@
 //!
 //! What the user gave the row that goes moves to the row that stays: favourite, playtime and
 //! play count (added up; playtime the larger of the two where both rows count the same hours),
-//! last played (the later one), tags (both sets), custom name, rating,
-//! own artwork, launch / controller overrides and edits (each only where the row that stays has
-//! none of its own), and its places in the user's collections. Hidden is not carried over: hiding
+//! last played (the later one), tags (both sets), custom name, rating, launch / controller
+//! overrides (each only where the row that stays has none of its own), own artwork and edits
+//! (field by field, [`merge`]), and its places in the user's collections. Hidden is not carried over: hiding
 //! the extra copy was the way to tidy the list, and it must not hide the game that stays. The
 //! other way round, a row that goes while in view brings the game that stays back into view: the
 //! user may have tidied the two copies by hiding the one that stays. Only a hide set before the
@@ -13,7 +13,7 @@
 //! choice of the user's).
 //! Fetched artwork / metadata move only when the row that stays has none.
 
-use crate::model::sort_key;
+use crate::model::{Art, sort_key};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -106,6 +106,16 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
     )?)
 }
 
+/// Log what the row that goes had set where the row that stays has its own (names only).
+fn log_kept(from: i64, to: i64, what: &str, kept: &[&str]) {
+    if !kept.is_empty() {
+        log::info!(
+            "library: game {to} kept its own {what} ({}) over those of game {from}, folded into it",
+            kept.join(", ")
+        );
+    }
+}
+
 fn empty_json(s: &str) -> bool {
     matches!(s.trim(), "" | "{}" | "null")
 }
@@ -153,13 +163,23 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
             b.tags.push(t);
         }
     }
-    if empty_json(&b.user_art) && !empty_json(&a.user_art) {
+    if empty_json(&b.user_art) {
         b.user_art = a.user_art;
+    } else if !empty_json(&a.user_art) {
+        let mut art: Art = super::json_or_default(&b.user_art);
+        let kept = merge::art(&mut art, &super::json_or_default(&a.user_art));
+        log_kept(from, to, "pictures", &kept);
+        b.user_art = serde_json::to_string(&art)?;
     }
     b.launch_override = b.launch_override.or(a.launch_override);
     b.controller_override = b.controller_override.or(a.controller_override);
-    if empty_json(&b.edits) && !empty_json(&a.edits) {
+    if empty_json(&b.edits) {
         b.edits = a.edits;
+    } else if !empty_json(&a.edits) {
+        let mut edits = super::edits_from_json(&b.edits, to);
+        let kept = merge::edits(&mut edits, super::edits_from_json(&a.edits, from));
+        log_kept(from, to, "edits", &kept);
+        b.edits = serde_json::to_string(&edits)?;
     }
     if b.fetched_at.is_none() && a.fetched_at.is_some() {
         b.fetched_at = a.fetched_at;
@@ -200,5 +220,6 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
     Ok(())
 }
 
+mod merge;
 #[cfg(test)]
 mod tests;

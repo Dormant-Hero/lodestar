@@ -67,3 +67,91 @@ fn a_row_that_came_back_after_the_hide_leaves_the_game_hidden() {
     fold_claimed(&db.conn, lutris, steam).unwrap();
     assert!(hidden(&db, steam));
 }
+
+fn link(name: &str) -> crate::model::GameLink {
+    crate::model::GameLink { name: name.into(), url: format!("https://example.com/{name}") }
+}
+
+/// Both copies were edited: each field the copy that stays left empty is filled from the other,
+/// the copy that stays keeps its own value where both set one, notes are joined and links,
+/// actions and game options take both copies' entries.
+#[test]
+fn edits_on_both_rows_merge_field_by_field() {
+    use crate::game_options::Tri;
+    use crate::model::{CompletionStatus, GameAction, UserEdits};
+    let (db, steam, lutris) = two_copies();
+    let mut mine = UserEdits {
+        completion: Some(CompletionStatus::Playing),
+        developer: Some("Supergiant Games".into()),
+        notes: "Beat Hades once.".into(),
+        links: vec![link("wiki")],
+        ..Default::default()
+    };
+    mine.game_options.mangohud = Tri::On;
+    mine.game_options.layers.insert("vkBasalt".into(), Tri::Off);
+    db.set_edits(steam, &mine).unwrap();
+    let mut theirs = UserEdits {
+        developer: Some("Supergiant".into()),
+        publisher: Some("Supergiant Games".into()),
+        notes: "Heat 8 build: Stygian Blade.".into(),
+        links: vec![link("wiki"), link("guide")],
+        actions: vec![GameAction { name: "Mods".into(), path: "/opt/hades-mods".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    theirs.game_options.gamemode = Tri::On;
+    theirs.game_options.mangohud = Tri::Off;
+    theirs.game_options.layers.insert("lsfg".into(), Tri::On);
+    theirs.scripts.before_start = "mod-loader --sync".into();
+    db.set_edits(lutris, &theirs).unwrap();
+
+    fold_same_hours(&db.conn, lutris, steam).unwrap();
+    let e = db.get(steam).unwrap().unwrap().edits;
+    assert_eq!(e.completion, Some(CompletionStatus::Playing));
+    assert_eq!(e.developer.as_deref(), Some("Supergiant Games"), "the copy that stays keeps its own");
+    assert_eq!(e.publisher.as_deref(), Some("Supergiant Games"));
+    assert_eq!(e.notes, "Beat Hades once.\n\nHeat 8 build: Stygian Blade.");
+    assert_eq!(e.links, [link("wiki"), link("guide")]);
+    assert_eq!(e.actions.len(), 1);
+    assert_eq!((e.game_options.mangohud, e.game_options.gamemode), (Tri::On, Tri::On));
+    assert_eq!(e.game_options.layers.get("vkBasalt"), Some(&Tri::Off));
+    assert_eq!(e.game_options.layers.get("lsfg"), Some(&Tri::On));
+    assert_eq!(e.scripts.before_start, "mod-loader --sync");
+}
+
+/// The same note on both copies (or one holding the other) is kept once.
+#[test]
+fn notes_are_kept_once() {
+    use crate::model::UserEdits;
+    let notes = |a: &str, b: &str| {
+        let (db, steam, lutris) = two_copies();
+        db.set_edits(steam, &UserEdits { notes: a.into(), ..Default::default() }).unwrap();
+        db.set_edits(lutris, &UserEdits { notes: b.into(), ..Default::default() }).unwrap();
+        fold_into(&db.conn, lutris, steam).unwrap();
+        db.get(steam).unwrap().unwrap().edits.notes
+    };
+    assert_eq!(notes("Heat 8.", "Heat 8."), "Heat 8.");
+    assert_eq!(notes("Heat 8.", "Heat 8. Next: Heat 10."), "Heat 8. Next: Heat 10.");
+    assert_eq!(notes("Heat 8. Next: Heat 10.", "Heat 8."), "Heat 8. Next: Heat 10.");
+}
+
+/// Own pictures on both copies: the copy that stays keeps its own and gets the other's for the
+/// slots it has none in.
+#[test]
+fn own_pictures_fill_the_empty_slots() {
+    use crate::model::Art;
+    let (db, steam, lutris) = two_copies();
+    db.set_user_art(steam, &Art { cover: Some("/art/user/1/cover.png".into()), ..Default::default() }).unwrap();
+    db.set_user_art(
+        lutris,
+        &Art {
+            cover: Some("/art/user/2/cover.png".into()),
+            hero: Some("/art/user/2/hero.png".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    fold_into(&db.conn, lutris, steam).unwrap();
+    let art = db.user_art(steam).unwrap();
+    assert_eq!(art.cover.as_deref(), Some(std::path::Path::new("/art/user/1/cover.png")));
+    assert_eq!(art.hero.as_deref(), Some(std::path::Path::new("/art/user/2/hero.png")));
+}
