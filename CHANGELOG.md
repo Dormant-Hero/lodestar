@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.15 — 16 December 2026
 
 ### Game videos
 - **Add videos** finds the videos you already have in ES-DE's media folder and offers them: "Found 14 videos for
