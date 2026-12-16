@@ -219,15 +219,23 @@ pub(crate) fn unload_kwin_script(name: &str) {
 /// Unload the scripts an earlier Lodestar left loaded when it ended without unloading them (a
 /// crash): those whose files are still in the cache and whose process is gone.
 pub(crate) fn unload_stale_kwin_scripts() {
-    let Ok(rd) = std::fs::read_dir(kwin_dir()) else { return };
-    for e in rd.flatten() {
-        let file = e.file_name().to_string_lossy().into_owned();
-        let Some(name) = file.strip_suffix(".js") else { continue };
-        if script_pid(name).is_some_and(|pid| !std::path::Path::new("/proc").join(pid.to_string()).exists()) {
-            log::info!("unloading the KWin script {name} a Lodestar that ended left behind");
-            unload_kwin_script(name);
-        }
+    for name in stale_kwin_scripts(&kwin_dir(), std::path::Path::new("/proc")) {
+        log::info!("unloading the KWin script {name} a Lodestar that ended left behind");
+        unload_kwin_script(&name);
     }
+}
+
+/// The names of the scripts in `dir` (Lodestar's own, `lodestar-<tag>-<pid>-<n>.js`) whose
+/// Lodestar is gone from `proc`, sorted. Other files and scripts of a running Lodestar are left.
+fn stale_kwin_scripts(dir: &std::path::Path, proc: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".js").map(str::to_string))
+        .filter(|name| script_pid(name).is_some_and(|pid| !proc.join(pid.to_string()).exists()))
+        .collect();
+    out.sort();
+    out
 }
 
 /// The pid in a script name `lodestar-<tag>-<pid>-<n>` (the tag may hold dashes).
@@ -307,6 +315,26 @@ mod tests {
         assert_eq!(parse_id("12\n"), Some(12));
         assert_eq!(parse_id("i -1"), Some(-1));
         assert_eq!(parse_id(""), None);
+    }
+
+    #[test]
+    fn a_crashed_lodestars_scripts_are_found_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kwin, proc) = (dir.path().join("kwin"), dir.path().join("proc"));
+        std::fs::create_dir_all(proc.join("4321")).unwrap(); // a Lodestar still running
+        std::fs::create_dir_all(&kwin).unwrap();
+        for f in [
+            "lodestar-screens-999999-3.js",       // its Lodestar crashed
+            "lodestar-arrive-hidden-999999-0.js", // a one-off it never got to unload
+            "lodestar-screens-4321-7.js",         // a running Lodestar's
+            "lodestar-screens-x-1.js",            // not a name Lodestar gives
+            "someone-elses-999999-1.js",
+            "lodestar-screens-999999-4.txt",
+        ] {
+            std::fs::write(kwin.join(f), "").unwrap();
+        }
+        assert_eq!(stale_kwin_scripts(&kwin, &proc), ["lodestar-arrive-hidden-999999-0", "lodestar-screens-999999-3"]);
+        assert!(stale_kwin_scripts(&dir.path().join("none"), &proc).is_empty(), "no folder: nothing");
     }
 
     #[test]
