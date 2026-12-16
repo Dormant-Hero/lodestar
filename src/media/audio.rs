@@ -5,6 +5,10 @@
 //! button press. A helper thread exists only while sounds or music are on: it decodes the
 //! sounds once, mixes, and feeds one long-running player process (player.rs). While Lodestar
 //! isn't in front, or a game runs, music fades out and the player is closed.
+//!
+//! The selected game's video can be heard too (`video_sound`, off by default): its decoder
+//! hands its sound over (`Audio::video_sound`) and the mixer plays it, the music stepping down
+//! under it. Nothing is opened for a video that is never heard or has no sound.
 
 use super::decode::{self, RATE};
 use super::mixer::{Mixer, Music, gain_for};
@@ -74,11 +78,15 @@ pub struct Wanted {
     pub sound_files: Vec<(Sound, PathBuf)>,
     /// Music files and folders (folders are searched).
     pub music_from: Vec<PathBuf>,
+    /// The selected game's video is heard (Settings → "Game video sound").
+    pub video_sound: bool,
+    /// Its volume, 0..=100.
+    pub video_volume: u8,
 }
 
 impl Wanted {
     pub fn any(&self) -> bool {
-        self.sounds || self.music
+        self.sounds || self.music || self.video_sound
     }
 
     /// From the controller settings and the theme. Music folder: the one chosen, else the
@@ -96,6 +104,8 @@ impl Wanted {
             volume: c.volume.min(100),
             sound_files,
             music_from,
+            video_sound: c.video_sound,
+            video_volume: c.video_volume.min(100),
         }
     }
 }
@@ -161,6 +171,8 @@ pub struct Status {
 
 enum Cmd {
     Play(Sound),
+    /// A game video's sound to play (instead of the last one's).
+    Video(Receiver<Vec<f32>>),
     Wanted(Wanted),
     Active(bool),
     Quit,
@@ -183,13 +195,18 @@ pub struct Audio {
 pub fn sync_app(st: &crate::app::AppState, active: bool) {
     let c = &st.config.controller;
     let a = global();
-    if !c.sounds_enabled(&st.controller_theme.file) && !c.music_enabled(&st.controller_theme.file) {
+    if !c.sounds_enabled(&st.controller_theme.file) && !c.music_enabled(&st.controller_theme.file) && !c.video_sound {
         if a.running() {
             a.sync(&Wanted::default(), active);
         }
         return;
     }
     a.sync(&Wanted::from(c, &st.controller_theme, &st.paths.home), active);
+}
+
+/// Where game videos' sounds go: the app's mixer.
+pub fn video_sink() -> super::video::sound::Sink {
+    Arc::new(|rx| global().video_sound(rx))
 }
 
 /// The app's audio.
@@ -257,6 +274,17 @@ impl Audio {
             && let Some(tx) = &g.tx
         {
             let _ = tx.send(Cmd::Play(s));
+        }
+    }
+
+    /// A game video's sound, handed over by its decoder (`video::sound`) once it is to be
+    /// heard. Dropped (and so never heard) unless "Game video sound" is on.
+    pub fn video_sound(&self, rx: Receiver<Vec<f32>>) {
+        let g = self.inner.lock();
+        if g.wanted.video_sound
+            && let Some(tx) = &g.tx
+        {
+            let _ = tx.send(Cmd::Video(rx));
         }
     }
 
@@ -341,6 +369,11 @@ impl Worker {
     fn apply(&mut self, c: Cmd) -> bool {
         match c {
             Cmd::Quit => return false,
+            Cmd::Video(rx) => {
+                if self.wanted.video_sound {
+                    self.mixer.video = Some(Music::new(rx));
+                }
+            }
             Cmd::Play(s) => {
                 if self.active && self.wanted.sounds {
                     self.mixer.play(s);
@@ -365,6 +398,10 @@ impl Worker {
                     self.last_sound = super::clock();
                 }
                 self.mixer.volume = gain_for(w.volume);
+                self.mixer.video_volume = gain_for(w.video_volume);
+                if !w.video_sound {
+                    self.mixer.video = None;
+                }
                 if w.music_from != self.wanted.music_from {
                     self.mixer.music = None;
                 }
@@ -430,11 +467,15 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
         } else if wk.mixer.music_silent() {
             wk.mixer.music = None;
         }
+        // A game video's sound only while Lodestar is in front (it fades out at once otherwise).
+        wk.mixer.video_on = wk.active && wk.wanted.video_sound;
         let recent = super::clock() - wk.last_sound < IDLE_CLOSE_SECS;
         let need = wk.mixer.busy() || wk.active && (music_on && !songs.is_empty() || wk.wanted.sounds && recent);
         if !need {
             out = None;
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            // A game video's sound may start any moment: looked for more often.
+            let wait = if wk.mixer.video.is_some() && wk.mixer.video_on { 20 } else { 250 };
+            match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(c) => {
                     if !wk.apply(c) {
                         return;
@@ -559,6 +600,68 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(OPENED.load(std::sync::atomic::Ordering::Relaxed), 1, "presses don't start processes");
         // Off again: the thread ends.
+        a.sync(&Wanted::default(), true);
+        assert!(!a.running());
+    }
+
+    /// A player of its own for the video sound test (the other test's counts run alongside).
+    static V_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    static V_OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct VFake;
+    impl Output for VFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            V_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct VFakeOpener;
+    impl Opener for VFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            V_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Box::new(VFake))
+        }
+    }
+
+    #[test]
+    fn a_game_videos_sound_opens_the_player_only_when_on_and_heard() {
+        let opened = || V_OPENED.load(std::sync::atomic::Ordering::Relaxed);
+        let a = Audio::with_opener(|| Box::new(VFakeOpener));
+        let stream = |blocks: usize| {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            for _ in 0..blocks {
+                tx.send(vec![0.5; 960]).unwrap();
+            }
+            (tx, rx)
+        };
+        // Off: handed-over sound goes nowhere, nothing runs.
+        a.sync(&Wanted::default(), true);
+        let (_t, rx) = stream(5);
+        a.video_sound(rx);
+        assert!(!a.running());
+        // On: the helper runs, but with nothing to hear no player is opened.
+        let w = Wanted { video_sound: true, video_volume: 100, ..Default::default() };
+        a.sync(&w, true);
+        assert!(a.running());
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(opened(), 0, "no player for a video not heard (or without sound)");
+        // A video's sound handed over: the player opens and plays it.
+        let (tx, rx) = stream(10);
+        a.video_sound(rx);
+        assert!(wait(|| V_WRITTEN.lock().iter().any(|s| *s > 8000)), "the video's sound reached the player");
+        assert_eq!(opened(), 1);
+        // Lodestar not in front (a game launched, another window): nothing more of it is heard.
+        a.sync(&w, false);
+        std::thread::sleep(Duration::from_millis(250));
+        V_WRITTEN.lock().clear();
+        for _ in 0..10 {
+            tx.send(vec![0.5; 960]).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(V_WRITTEN.lock().iter().all(|s| s.unsigned_abs() < 100), "silent while not in front");
         a.sync(&Wanted::default(), true);
         assert!(!a.running());
     }

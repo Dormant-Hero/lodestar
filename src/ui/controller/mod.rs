@@ -29,6 +29,7 @@ mod random;
 pub(crate) mod settings;
 mod sounds;
 mod update;
+mod video_sound;
 mod viewer;
 mod welcome;
 
@@ -144,6 +145,8 @@ pub struct ControllerUi {
     sys: ingame::SysState,
     /// The first start's welcome step (welcome.rs).
     welcome: welcome::Card,
+    /// When the selected game's video is heard (video_sound.rs).
+    hearing: video_sound::Hearing,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -270,6 +273,7 @@ impl ControllerUi {
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
+            hearing: Default::default(),
         }
     }
 
@@ -905,6 +909,9 @@ impl ControllerUi {
                     Some(Act::Setting(menu::Setting::Volume(_))) if nav == Nav::Left => {
                         Some(Act::Setting(menu::Setting::Volume(-1)))
                     }
+                    Some(Act::Setting(menu::Setting::VideoVolume(_))) if nav == Nav::Left => {
+                        Some(Act::Setting(menu::Setting::VideoVolume(-1)))
+                    }
                     Some(Act::ThemeOption(i, _)) if nav == Nav::Left => Some(Act::ThemeOption(i, -1)),
                     a => a,
                 };
@@ -1160,7 +1167,10 @@ impl ControllerUi {
     /// Bring this frame's state up to date before input is handled: view options, the lists,
     /// the home page, the running game, the pointer.
     fn frame_start(&mut self, ui: &egui::Ui, st: &mut AppState, has_input: bool, now: f64) {
+        let (focused, events) = ui.input(|i| (i.viewport().focused.unwrap_or(true), !i.events.is_empty()));
+        self.note_hearing(focused, has_input || events, now);
         self.renderer.opts = self.view_opts(st);
+        self.renderer.opts.video_sound = self.video_sound(st, now);
         log::trace!("controller frame");
         if self.categories != st.config.controller.categories {
             self.categories.clone_from(&st.config.controller.categories);

@@ -381,6 +381,18 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     if c.theme_videos && !crate::media::videos_available() {
         hint_text(ui, &crate::media::deps::message(crate::media::deps::Need::Video), pal);
     }
+    if c.theme_videos {
+        ch |= ui
+            .checkbox(&mut c.video_sound, crate::ui::controller::settings::GAME_VIDEO_SOUND)
+            .on_hover_text("Hear the selected game's own video while it plays (not a theme's background videos)")
+            .changed();
+    }
+    if c.theme_videos && c.video_sound {
+        ui.horizontal(|ui| {
+            ui.label(crate::ui::controller::settings::GAME_VIDEO_VOLUME);
+            ch |= ui.add(egui::Slider::new(&mut c.video_volume, 0..=100).suffix(" %")).changed();
+        });
+    }
     let mut audio = |ui: &mut Ui, id: &str, label: &str, mode: &mut AudioMode, theme_has: bool| {
         ui.horizontal(|ui| {
             ui.label(label);

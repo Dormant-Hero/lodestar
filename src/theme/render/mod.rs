@@ -215,6 +215,8 @@ pub struct Renderer {
     videos: crate::media::video::Videos,
     /// The selected game's own video as last drawn, for the blurred pictures under it.
     game_video: Option<video::Shown>,
+    /// The game's video heard, and the frame it was last drawn in (video.rs).
+    heard: Option<video::Heard>,
     /// Gradient meshes (gradient.rs), reused while their element doesn't change.
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
@@ -256,6 +258,20 @@ pub struct ViewOpts {
     pub reduce_motion: bool,
     /// The player's "Game background" for the theme drawn (`{game.backdrop}`, backdrop.rs).
     pub game_background: crate::config::GameBackground,
+    /// Whether the selected game's own video is heard (controller mode sets it each frame).
+    pub video_sound: VideoSound,
+}
+
+/// "Game video sound": whether the selected game's own video is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoSound {
+    /// Its sound isn't decoded (the setting is off; the desktop's views).
+    #[default]
+    Off,
+    /// Decoded but not heard just now (a menu is open, Lodestar isn't in front): it keeps to the
+    /// picture, so it comes back in step.
+    Quiet,
+    Heard,
 }
 
 impl Default for ViewOpts {
@@ -271,6 +287,7 @@ impl Default for ViewOpts {
             videos: true,
             reduce_motion: false,
             game_background: crate::config::GameBackground::Theme,
+            video_sound: VideoSound::Off,
         }
     }
 }
@@ -296,6 +313,8 @@ impl ViewOpts {
             reduce_motion: c.reduce_motion.unwrap_or_else(desktop_reduces_motion),
             // Per theme: the caller sets it for the theme it draws.
             game_background: crate::config::GameBackground::Theme,
+            // Controller mode sets it for what is on screen.
+            video_sound: VideoSound::Off,
         }
     }
 }
@@ -503,6 +522,7 @@ impl Renderer {
             aspect_key: None,
             videos: Default::default(),
             game_video: None,
+            heard: None,
             gradients: Default::default(),
             fx_states: HashMap::new(),
             steps: Vec::new(),
@@ -520,6 +540,7 @@ impl Renderer {
             self.item_sizes.clear();
             self.states.clear();
             self.game_video = None;
+            self.heard = None;
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
@@ -608,6 +629,7 @@ impl Renderer {
         // a tile per game), so what one draw used this frame is still there for the next.
         if self.upkept != Some(self.frame_nr) {
             let last = self.upkept.replace(self.frame_nr);
+            self.hush_unseen_video();
             self.gradients.next_frame();
             self.sweep_states();
             self.trim_arrangements(last);
