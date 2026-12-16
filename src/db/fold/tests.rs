@@ -41,12 +41,17 @@ fn a_row_in_view_brings_the_hidden_game_back_into_view() {
 fn hidden_rows_fold_as_the_user_left_them() {
     let (db, steam, lutris) = two_copies();
     db.set_hidden(lutris, true).unwrap();
-    fold_into(&db.conn, lutris, steam).unwrap();
+    fold_shortcut(&db.conn, lutris, steam).unwrap();
     assert!(!hidden(&db, steam));
 
     let (db, steam, lutris) = two_copies();
+    db.set_hidden(steam, true).unwrap();
+    fold_shortcut(&db.conn, lutris, steam).unwrap();
+    assert!(!hidden(&db, steam), "the user kept the game in view through the shortcut");
+
+    let (db, steam, lutris) = two_copies();
     db.set_hidden_many(&[steam, lutris], true).unwrap();
-    fold_into(&db.conn, lutris, steam).unwrap();
+    fold_shortcut(&db.conn, lutris, steam).unwrap();
     assert!(hidden(&db, steam));
 }
 
@@ -83,6 +88,45 @@ fn a_game_taking_a_hidden_rows_place_stays_hidden() {
     };
     assert!(place(true));
     assert!(!place(false));
+}
+
+/// The user hid an emulated game that RomM also has. While its ROM is deleted, RomM's entry is
+/// listed as a game of its own; once the ROM is downloaded again, the game is still hidden.
+#[test]
+fn a_hidden_game_stays_hidden_after_a_romm_download() {
+    let mut db = Db::open_memory().unwrap();
+    let ok = [Source::Emulator, Source::Romm];
+    let other = ScannedGame::new(Source::Emulator, "other", "Other");
+    let mut rom = ScannedGame::new(Source::Emulator, "rom1", "Hades");
+    rom.absorbs = vec![(Source::Romm, "7".into())];
+    db.merge_scan(&[rom.clone(), other.clone()], &ok).unwrap();
+    let id = |db: &Db, s: Source| db.load_all().unwrap().iter().find(|g| g.source == s).map(|g| g.id);
+    let emu = id(&db, Source::Emulator).unwrap();
+    db.set_hidden(emu, true).unwrap();
+
+    db.merge_scan(&[ScannedGame::new(Source::Romm, "7", "Hades"), other.clone()], &ok).unwrap();
+    assert!(id(&db, Source::Romm).is_some(), "RomM's entry is listed while the ROM is gone");
+    db.merge_scan(&[rom, other], &ok).unwrap();
+    assert_eq!(id(&db, Source::Romm), None, "RomM's row folded into the emulated game");
+    assert!(hidden(&db, emu));
+}
+
+/// A game the user hid starts claiming a game in view (an add-on's first claim): it stays hidden,
+/// and the game it claims goes with it.
+#[test]
+fn a_hidden_addon_game_stays_hidden_when_it_claims_a_game() {
+    let mut db = Db::open_memory().unwrap();
+    let ok = [Source::Addon, Source::Steam];
+    let mut addon = ScannedGame::new(Source::Addon, "a:x", "Hades");
+    db.merge_scan(&[addon.clone(), ScannedGame::new(Source::Steam, "100", "Hades")], &ok).unwrap();
+    let all = db.load_all().unwrap();
+    let id = all.iter().find(|g| g.source == Source::Addon).unwrap().id;
+    db.set_hidden(id, true).unwrap();
+    addon.absorbs = vec![(Source::Steam, "100".into())];
+    db.merge_scan(&[addon], &ok).unwrap();
+    let all = db.load_all().unwrap();
+    assert_eq!(all.iter().map(|g| g.id).collect::<Vec<_>>(), [id], "{all:?}");
+    assert!(hidden(&db, id));
 }
 
 fn link(name: &str) -> crate::model::GameLink {

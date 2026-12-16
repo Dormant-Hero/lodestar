@@ -7,12 +7,15 @@
 //! overrides (each only where the row that stays has none of its own), own artwork and edits
 //! (field by field, [`merge`]), and its places in the user's collections.
 //!
-//! The game that stays is hidden only when both rows were: hiding the extra copy was the way to
-//! tidy the list, and so was hiding the one that stays while keeping the other in view. A row a
-//! scan lists again later (Steam left the game out once, Steam was switched off for a while)
-//! starts out hidden when the game it is a copy of is hidden (`Db::merge_scan`), so folding it
-//! back keeps the game hidden. A game an add-on claims again keeps its own "hidden"
-//! ([`fold_claimed`]): the row that came back was listed again on its own.
+//! Whether the game that stays is hidden depends on the fold. A shortcut or a Lutris copy of
+//! another library's game ([`fold_shortcut`], [`fold_same_hours`]) leaves the game hidden only
+//! when both rows were: hiding the extra copy was the way to tidy the list, and so was hiding the
+//! one that stays while keeping the other in view. A row a scan lists again later (Steam left the
+//! game out once, Steam was switched off for a while) starts out hidden when the game it is a copy
+//! of is hidden (`Db::merge_scan`), so folding it back keeps the game hidden. Every other fold (a
+//! RomM game now on disk, a second copy of a ROM, a game an add-on claims) leaves the game that
+//! stays hidden or in view as it was: the row that goes was in view because a scan listed it, not
+//! because the user put it there.
 //! Fetched artwork / metadata move only when the row that stays has none.
 
 use crate::model::{Art, UserEdits, sort_key};
@@ -21,15 +24,19 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Move what the user gave row `from` to row `to`, then delete `from`.
 pub(super) fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    fold_rows(conn, from, to, Count::Add, Hidden::Kept)
+}
+
+/// [`fold_into`] for a shortcut into another library's game: the game stays hidden only when
+/// both rows were (see the module docs).
+pub(super) fn fold_shortcut(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Add, Hidden::Both)
 }
 
 /// [`fold_into`] for a game an add-on claims again (`scan::claims`): its row came back while
 /// the add-on stopped claiming it, with the hours its library counts, which already moved to
 /// the add-on game the first time. Playtime is the larger of the two instead of added up; play
-/// counts (Lodestar's own launches of each row) still add up. The add-on game stays hidden or in
-/// view as it was: the row that came back was in view because the scan listed it again, not
-/// because the user put it there.
+/// counts (Lodestar's own launches of each row) still add up.
 pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Larger, Hidden::Kept)
 }
@@ -39,7 +46,7 @@ pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> 
 /// Steam counts every hour of a game started through it, so the row's hours are among the Steam
 /// game's own. Playtime is the larger of the two instead of added up, so folding the row again
 /// after it came back (Steam left the game out for a scan) adds nothing; play counts (Lodestar's
-/// own launches of each row) still add up.
+/// own launches of each row) still add up. The game stays hidden only when both rows were.
 pub(super) fn fold_same_hours(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Larger, Hidden::Both)
 }
@@ -56,7 +63,7 @@ enum Count {
 enum Hidden {
     /// Only when both rows were.
     Both,
-    /// As it was (the row that goes came back on its own).
+    /// As it was (the row that goes was in view because a scan listed it).
     Kept,
 }
 

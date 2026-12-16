@@ -1198,12 +1198,14 @@ fn upsert_scanned(
 }
 
 /// Whether the new row of scanned game `g` starts out hidden: it is another copy of a game the
-/// library holds and the user hid that game. That is an entry naming another library's game
-/// (`duplicate_of`: a Steam game Lutris lists, listed on its own while Steam leaves the game out
-/// or is switched off), or a game taking the place of rows the library holds (`absorbs`: a RomM
-/// game now on disk, a game an add-on claims), when all of those are hidden. The rows fold into
-/// one later, hidden only when both are ([`fold`]): a new row in view would otherwise bring a
-/// game the user hid back into view, first next to it and then for good.
+/// library holds and the user hid that game.
+/// - An entry naming another library's game (`duplicate_of`: a Steam game Lutris lists, listed on
+///   its own while Steam leaves the game out or is switched off) takes that game's flag. The rows
+///   fold into one later, hidden only when both are ([`fold::fold_shortcut`]): a new row in view
+///   would otherwise bring a game the user hid back into view, first next to it and then for good.
+/// - A game taking the place of rows the library holds (`absorbs`: a RomM game now on disk, a game
+///   an add-on claims) starts hidden when all of those are. Those folds leave the new row's flag
+///   as it is ([`fold::fold_into`]).
 fn starts_hidden(conn: &Connection, g: &ScannedGame, seen: &HashSet<(Source, String)>) -> Result<bool> {
     let mut hidden_of = conn.prepare_cached("SELECT hidden FROM games WHERE source = ?1 AND source_id = ?2")?;
     let mut hidden_of = |src: Source, sid: &str| -> Result<Option<bool>> {
@@ -1313,7 +1315,7 @@ fn fold_shortcuts(
             // Started through Steam, which counted these hours as well.
             fold::fold_same_hours(conn, from, to)?;
         } else {
-            fold::fold_into(conn, from, to)?;
+            fold::fold_shortcut(conn, from, to)?;
         }
         log::info!("library: {} {sid} was a shortcut to game {to}; folded into it", src.key());
         folded += 1;
