@@ -501,13 +501,44 @@ impl PlaceSongs {
         self.everywhere.is_some() || !self.categories.is_empty() || !self.games.is_empty()
     }
 
-    /// Choose `song` for the place in `map` (None: no song of its own).
-    pub fn set(map: &mut BTreeMap<String, String>, key: &str, song: Option<String>) {
-        match song {
-            Some(s) => map.insert(key.to_string(), s),
-            None => map.remove(key),
-        };
+    /// The song chosen for `place`.
+    pub fn get(&self, place: &SongFor) -> Option<&str> {
+        match place {
+            SongFor::Everywhere => self.everywhere.as_deref(),
+            SongFor::Category(k) => self.categories.get(k).map(String::as_str),
+            SongFor::Game(k) => self.games.get(k).map(String::as_str),
+        }
     }
+
+    /// Choose `song` for `place` (None: no song of its own; left out of the settings file).
+    pub fn choose(&mut self, place: &SongFor, song: Option<String>) {
+        let (map, key) = match place {
+            SongFor::Everywhere => {
+                self.everywhere = song;
+                return;
+            }
+            SongFor::Category(k) => (&mut self.categories, k),
+            SongFor::Game(k) => (&mut self.games, k),
+        };
+        match song {
+            Some(s) => {
+                map.insert(key.clone(), s);
+            }
+            None => {
+                map.remove(key);
+            }
+        }
+    }
+}
+
+/// A place a song can be chosen for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SongFor {
+    Everywhere,
+    /// `Collection::key`.
+    Category(String),
+    /// `music::game_key`.
+    Game(String),
 }
 
 /// When a game, its category and everywhere all have a song: which one plays.
@@ -522,8 +553,25 @@ pub enum SongPriority {
 }
 
 impl SongPriority {
+    pub const ALL: [SongPriority; 2] = [SongPriority::Specific, SongPriority::Everywhere];
+
     fn is_default(&self) -> bool {
         *self == SongPriority::Specific
+    }
+
+    /// "When songs overlap".
+    pub fn label(self) -> &'static str {
+        match self {
+            SongPriority::Specific => "The game's or category's song",
+            SongPriority::Everywhere => "The song for everywhere",
+        }
+    }
+
+    pub fn next(self) -> SongPriority {
+        match self {
+            SongPriority::Specific => SongPriority::Everywhere,
+            SongPriority::Everywhere => SongPriority::Specific,
+        }
     }
 }
 

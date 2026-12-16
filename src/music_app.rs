@@ -3,7 +3,7 @@
 //! removing songs, and the preview.
 
 use crate::app::AppState;
-use crate::config::ThemeMusic;
+use crate::config::{SongFor, ThemeMusic};
 use crate::media::music;
 use std::path::{Path, PathBuf};
 
@@ -23,9 +23,19 @@ impl AppState {
     /// Background music plays in controller mode (Automatic: the theme's music, added songs
     /// or a song chosen for a place).
     pub fn music_enabled(&self) -> bool {
-        let yours =
-            self.own_songs_play() || music::any_place_song(&self.config.controller.place_songs, &self.own_music);
+        let yours = self.own_songs_play() || self.place_songs_play();
         self.config.controller.music_enabled(&self.controller_theme.file, yours)
+    }
+
+    /// A song chosen for a game, a category or everywhere is in the music folder.
+    pub fn place_songs_play(&self) -> bool {
+        music::any_place_song(&self.config.controller.place_songs, &self.own_music)
+    }
+
+    /// Choose `song` (its name in the music folder) for `place`, or none, and save it.
+    pub fn choose_song(&mut self, place: &SongFor, song: Option<String>) {
+        self.config.controller.place_songs.choose(place, song);
+        self.save_config();
     }
 
     /// Play `song` once now (Add music's preview), or stop the preview (None).

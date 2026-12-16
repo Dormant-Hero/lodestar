@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{AudioMode, ControllerConfig, PlaceSongs, SongPriority, ThemeMusic, YourSongs};
+use crate::config::{AudioMode, ControllerConfig, PlaceSongs, SongFor, SongPriority, ThemeMusic, YourSongs};
 use crate::test_support::write_file;
 
 fn names(m: &OwnMusic) -> Vec<String> {
@@ -171,8 +171,8 @@ fn a_place_plays_its_own_song_the_most_specific_first() {
     assert!(!s.any() && !any_place_song(&s, &m));
     assert_eq!(place_song(&s, &m, &ps2_game), None);
     s.everywhere = Some("all.mp3".into());
-    PlaceSongs::set(&mut s.categories, "platform:sony_playstation2", Some("ps2.mp3".into()));
-    PlaceSongs::set(&mut s.games, "steam:10", Some("game.mp3".into()));
+    s.choose(&SongFor::Category("platform:sony_playstation2".into()), Some("ps2.mp3".into()));
+    s.choose(&SongFor::Game("steam:10".into()), Some("game.mp3".into()));
     assert!(any_place_song(&s, &m));
     let song = |p: &Place| place_song(&s, &m, p).map(|p| m.name(&p));
     assert_eq!(song(&ps2_game).as_deref(), Some("game.mp3"), "the game's own song");
@@ -193,7 +193,7 @@ fn a_place_plays_its_own_song_the_most_specific_first() {
     remove(&m.dir, &m.dir.join("game.mp3")).unwrap();
     m.refresh();
     assert_eq!(place_song(&s, &m, &ps2_game).map(|p| m.name(&p)).as_deref(), Some("ps2.mp3"));
-    PlaceSongs::set(&mut s.categories, "platform:sony_playstation2", None);
+    s.choose(&SongFor::Category("platform:sony_playstation2".into()), None);
     assert!(s.categories.is_empty(), "no song of its own: left out");
     assert!(!any_place_song(&s, &m), "only a song no longer there is left");
 }
@@ -204,7 +204,7 @@ fn songs_per_place_are_left_out_until_chosen_and_read_back() {
     assert!(!saved.contains("place_songs"), "untouched settings stay as they were");
     let mut c = ControllerConfig::default();
     c.place_songs.everywhere = Some("all.mp3".into());
-    PlaceSongs::set(&mut c.place_songs.games, "gog:12", Some("Album/x.ogg".into()));
+    c.place_songs.choose(&SongFor::Game("gog:12".into()), Some("Album/x.ogg".into()));
     c.place_songs.priority = SongPriority::Everywhere;
     let back: ControllerConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
     assert_eq!(back.place_songs, c.place_songs);
