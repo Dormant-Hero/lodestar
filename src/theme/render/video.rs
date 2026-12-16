@@ -104,13 +104,16 @@ impl Renderer {
         let ctx = f.painter.ctx().clone();
         // While it waits, it starts and stays at its first frame, so it begins there at once.
         let left = f64::from(play.delay) - (f.now - since);
-        // The selected game's own video can be heard; a theme's own never is. A second one of
-        // the game's drawn in the same frame (a theme showing it twice) plays silently.
+        // The selected game's own video has its sound decoded; a theme's own never has. Only
+        // the first of the game's drawn in a frame is heard (a theme showing it twice, two
+        // views drawn during a transition): the others stay quiet but keep their sound
+        // decoding, so they don't start over when they are the one heard.
+        let sound = games && self.opts.video_sound != VideoSound::Off;
         let frame = self.frame_nr;
         let taken = self.heard.as_ref().is_some_and(|h| h.frame == frame && (h.file != file || h.plays != play.plays));
-        let sound = games && self.opts.video_sound != VideoSound::Off && !taken;
-        if sound {
-            // Taken for this frame; one heard before (another game's) stops now.
+        let claim = sound && !taken;
+        if claim {
+            // Heard this frame; one heard before (another game's) stops now.
             if let Some(h) = self.heard.take_if(|h| h.file != file || h.plays != play.plays) {
                 self.videos.hear(&h.file, h.plays, false);
             }
@@ -125,7 +128,7 @@ impl Renderer {
         // Heard while it shows: once it waits, ends, leaves the screen or a menu opens, it
         // fades out.
         if sound {
-            self.videos.hear(&file, play.plays, self.opts.video_sound == VideoSound::Heard);
+            self.videos.hear(&file, play.plays, claim && self.opts.video_sound == VideoSound::Heard);
         }
         let clock = self.state(f.scene.kind, idx).video.as_mut()?;
         let shown = *clock.shown.get_or_insert(f.now);

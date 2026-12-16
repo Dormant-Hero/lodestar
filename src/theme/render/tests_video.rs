@@ -576,7 +576,5 @@ fn a_theme_showing_the_games_video_twice_is_heard_once() {
     assert!(until_heard(&mut h, &heard, 0));
     assert!(h.heard_over(&heard, Some(0), 1.0) > SOME);
     assert_eq!(heard.lock().0, 1, "one way to the mixer, not two taking turns");
-    let mut asked = asked.lock().clone();
-    asked.sort();
-    assert_eq!(asked, [false, true], "the second one plays without its sound");
+    assert_eq!(*asked.lock(), [true, true], "both keep their sound decoding: neither starts over");
 }
