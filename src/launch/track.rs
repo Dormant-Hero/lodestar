@@ -968,13 +968,63 @@ pub enum FoundKind {
     Steam { appid: u32 },
 }
 
-/// A launch tag `<lodestar pid>-<game id>-<nanos>` → (lodestar pid, game id).
-pub fn parse_tag(tag: &str) -> Option<(i32, GameId)> {
-    let mut it = tag.splitn(3, '-');
-    let pid = it.next()?.parse().ok()?;
+/// A launch tag, as [`new_tag`] makes it: `<lodestar pid>-<game id>-<nanos>-<library>`.
+/// Lodestar 0.18.15 and older made it without `-<library>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tag<'a> {
+    /// The Lodestar process that launched the game.
+    pub lodestar: i32,
+    /// The game's id in that Lodestar's library.
+    pub id: GameId,
+    /// [`library_id`] of that Lodestar; None: a tag of an older Lodestar.
+    pub library: Option<&'a str>,
+}
+
+/// The tag every process of a launch of game `id` by this Lodestar carries (`TAG_VAR`).
+/// The library is part of it: another Lodestar with another library (another `LODESTAR_HOME`, a
+/// portable copy, the Flatpak next to the AppImage, a test run) has games under the same ids.
+pub fn new_tag(id: GameId) -> String {
+    format!("{}-{id}-{}-{}", std::process::id(), super::spawn::now_unix_nanos(), library_id())
+}
+
+/// A launch tag, new or old ([`Tag`]); None: not one.
+pub fn parse_tag(tag: &str) -> Option<Tag<'_>> {
+    let mut it = tag.splitn(4, '-');
+    let lodestar = it.next()?.parse().ok()?;
     let id = it.next()?.parse().ok()?;
     it.next()?.parse::<u128>().ok()?;
-    Some((pid, id))
+    let library = match it.next() {
+        None => None,
+        Some(l) if !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric()) => Some(l),
+        Some(_) => return None,
+    };
+    Some(Tag { lodestar, id, library })
+}
+
+/// This Lodestar's library in launch tags: a short hash of its data folder (resolved, so a
+/// symlinked folder is the same library). The test binary has one of its own that no real
+/// library has (no hex digits only): its stand-in games are never taken for a real Lodestar's,
+/// whatever home the tests run with.
+pub fn library_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        if cfg!(test) {
+            format!("test{:x}", std::process::id())
+        } else {
+            library_id_of(&crate::config::Paths::detect().data_dir)
+        }
+    })
+}
+
+/// [`library_id`] of the data folder `data_dir`: 8 hex digits (FNV-1a, stable across runs).
+fn library_id_of(data_dir: &Path) -> String {
+    let dir = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in dir.as_os_str().as_encoded_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{:08x}", (h ^ (h >> 32)) as u32)
 }
 
 /// The AppId of Steam's reaper command line (`… SteamLaunch AppId=<id> -- …`, as
@@ -1039,7 +1089,7 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
-            && parse_tag(&tag).is_some_and(|(lpid, _)| lpid != me)
+            && parse_tag(&tag).is_some_and(|t| t.lodestar != me)
         {
             tagged.entry(tag).or_default().push((p.pid, p.start));
         }
@@ -1051,8 +1101,8 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
     };
     let mut out: Vec<Found> = steam.into_iter().map(|(appid, v)| found(FoundKind::Steam { appid }, v)).collect();
     for (tag, v) in tagged {
-        let Some((lpid, id)) = parse_tag(&tag) else { continue };
-        let foreign = is_lodestar(procs, proc_root, lpid);
+        let Some(Tag { lodestar, id, .. }) = parse_tag(&tag) else { continue };
+        let foreign = is_lodestar(procs, proc_root, lodestar);
         out.push(found(FoundKind::Tagged { id, tag, foreign }, v));
     }
     out
@@ -1691,10 +1741,29 @@ mod tests {
 
     #[test]
     fn tags_and_start_times() {
-        assert_eq!(parse_tag("1234-56-1700000000123456789"), Some((1234, 56)));
+        // An older Lodestar's tag (no library) and today's.
+        let old = Tag { lodestar: 1234, id: 56, library: None };
+        assert_eq!(parse_tag("1234-56-1700000000123456789"), Some(old));
+        assert_eq!(parse_tag("1234-56-1700000000123456789-0123abcd"), Some(Tag { library: Some("0123abcd"), ..old }));
         assert_eq!(parse_tag("1234-56"), None);
         assert_eq!(parse_tag("x-56-1"), None);
+        assert_eq!(parse_tag("1234-56-1-"), None);
+        assert_eq!(parse_tag("1234-56-1-ab-cd"), None);
         assert_eq!(parse_tag(""), None);
+        // This Lodestar's own tags name its library.
+        let own = new_tag(56);
+        let t = parse_tag(&own).unwrap();
+        assert_eq!((t.lodestar, t.id, t.library), (std::process::id() as i32, 56, Some(library_id())));
+        // A real library is 8 hex digits of its folder, never the test binary's.
+        let dir = tempfile::tempdir().unwrap();
+        let id = library_id_of(dir.path());
+        assert!(id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        assert_eq!(id, library_id_of(dir.path()), "stable");
+        assert_ne!(id, library_id_of(&dir.path().join("other")));
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert_eq!(library_id_of(&link), id, "a symlinked folder is the same library");
+        assert!(library_id().starts_with("test"));
         let dir = tempfile::tempdir().unwrap();
         fake::boot(dir.path(), 1_700_000_000);
         assert_eq!(boot_time(dir.path()), Some(1_700_000_000));

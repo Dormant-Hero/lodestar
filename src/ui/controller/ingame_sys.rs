@@ -25,8 +25,7 @@ pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<
             steam_appid.is_some() && p.cmdline.as_deref().and_then(crate::launch::track::reaper_appid) == steam_appid;
         let tagged = procfs::read_environ(proc_root, p.pid).is_some_and(|env| {
             procfs::env_entries(&env).any(|(k, v)| {
-                k == tag_key
-                    && crate::launch::track::parse_tag(&String::from_utf8_lossy(v)).is_some_and(|(_, g)| g == id)
+                k == tag_key && crate::launch::track::parse_tag(&String::from_utf8_lossy(v)).is_some_and(|t| t.id == id)
             })
         });
         if steam || tagged {
