@@ -159,11 +159,11 @@ impl PreBlur {
         Some(PreBlur { sigma: thousandths(sigma)?, frame: BlurBox::Natural { px } })
     }
 
-    /// The box-blur radius across and down for a picture of `iw` × `ih` pixels. Three box passes
-    /// of radius r spread a point by sqrt(r (r + 1)), so r is chosen to give `sigma`.
-    pub fn radii(self, iw: usize, ih: usize) -> (usize, usize) {
+    /// The box blur across and down, (radius, passes) each, for a picture of `iw` × `ih`
+    /// pixels (`box_for`).
+    pub fn boxes(self, iw: usize, ih: usize) -> [(usize, usize); 2] {
         if iw == 0 || ih == 0 {
-            return (0, 0);
+            return [(0, 0); 2];
         }
         // How much of the screen (in thousandths of its height) one pixel of the picture covers.
         let per_px = |side: u16, len: usize| f32::from(side) / len as f32;
@@ -180,12 +180,37 @@ impl PreBlur {
             BlurBox::Height(h) => (per_px(h, ih), per_px(h, ih)),
             BlurBox::Natural { px } => (1000.0 / f32::from(px), 1000.0 / f32::from(px)),
         };
-        let radius = |scale: f32| {
-            let s = f32::from(self.sigma) / scale;
-            (((1.0 + 4.0 * s * s).sqrt() - 1.0) / 2.0).round() as usize
-        };
-        (radius(sx), radius(sy))
+        [box_for(f32::from(self.sigma) / sx), box_for(f32::from(self.sigma) / sy)]
     }
+}
+
+/// The (radius, passes) of a box blur that spreads a point by about `s` pixels: n passes of
+/// radius r spread it by sqrt(n r (r + 1) / 3). Three passes are closest to a gaussian, but
+/// their whole radii are coarse for small blurs (radius 1 already spreads 1.41), so when three
+/// passes miss by more than a fifth, two passes or one come closer (more passes first when
+/// they come as close). A blur that would spread twice as far as asked (under about 0.4
+/// pixels) is left out.
+fn box_for(s: f32) -> (usize, usize) {
+    if !(s.is_finite() && s > 0.0) {
+        return (0, 0);
+    }
+    let miss = |(r, n): (usize, usize)| (((n * r * (r + 1)) as f32 / 3.0).sqrt() - s).abs() / s;
+    // The radii around the one that solves n r (r + 1) / 3 = s².
+    let best = |n: usize| {
+        let r = (((1.0 + 12.0 * s * s / n as f32).sqrt() - 1.0) / 2.0).max(1.0);
+        [(r.floor() as usize, n), (r.ceil() as usize, n)].into_iter().min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+    };
+    let three = best(3).unwrap_or((1, 3));
+    let pick = if miss(three) <= 0.2 {
+        three
+    } else {
+        [Some(three), best(2), best(1)]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+            .unwrap_or(three)
+    };
+    if miss(pick) > 1.0 { (0, 0) } else { pick }
 }
 
 /// `v` in thousandths; None for nothing (0 or less, under half a thousandth, not a number).
@@ -233,8 +258,8 @@ impl Adjust {
         }
         self.apply_colour(img);
         if let Some(b) = self.blur {
-            let (rx, ry) = b.radii(img.size[0], img.size[1]);
-            box_blur_xy(img, rx, ry, 3);
+            let [across, down] = b.boxes(img.size[0], img.size[1]);
+            box_blur_xy(img, across, down);
         }
     }
 
@@ -811,17 +836,19 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, ctx: egui::Context, dir: PathBu
 /// In-place separable box blur (`passes` passes approximate a gaussian). Works on premultiplied
 /// colours, which is the correct space for blurring. Cheap at Backdrop sizes (<= 160 px).
 pub fn box_blur(img: &mut egui::ColorImage, radius: usize, passes: usize) {
-    box_blur_xy(img, radius, radius, passes)
+    box_blur_xy(img, (radius, passes), (radius, passes))
 }
 
-/// `box_blur` with its own radius across (`rx`) and down (`ry`); 0 leaves that direction be.
-pub fn box_blur_xy(img: &mut egui::ColorImage, rx: usize, ry: usize, passes: usize) {
+/// `box_blur` with its own (radius, passes) across and down; a radius of 0 leaves that
+/// direction be.
+pub fn box_blur_xy(img: &mut egui::ColorImage, (rx, nx): (usize, usize), (ry, ny): (usize, usize)) {
     let [w, h] = img.size;
-    if w == 0 || h == 0 || (rx == 0 && ry == 0) {
+    let (nx, ny) = (if rx == 0 { 0 } else { nx }, if ry == 0 { 0 } else { ny });
+    if w == 0 || h == 0 || (nx == 0 && ny == 0) {
         return;
     }
     let mut buf = vec![[0u32; 4]; w.max(h)];
-    let px = &mut img.pixels;
+    let pixels = &mut img.pixels;
     let mut blur_line = |get: &dyn Fn(usize) -> usize, len: usize, radius: usize, px: &mut Vec<egui::Color32>| {
         if radius == 0 {
             return;
@@ -849,12 +876,16 @@ pub fn box_blur_xy(img: &mut egui::ColorImage, rx: usize, ry: usize, passes: usi
             }
         }
     };
-    for _ in 0..passes {
-        for y in 0..h {
-            blur_line(&|x| y * w + x, w, rx, px);
+    for pass in 0..nx.max(ny) {
+        if pass < nx {
+            for y in 0..h {
+                blur_line(&|x| y * w + x, w, rx, pixels);
+            }
         }
-        for x in 0..w {
-            blur_line(&|y| y * w + x, h, ry, px);
+        if pass < ny {
+            for x in 0..w {
+                blur_line(&|y| y * w + x, h, ry, pixels);
+            }
         }
     }
 }
