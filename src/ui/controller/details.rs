@@ -1,7 +1,7 @@
 //! Built-in game details screen (used when the theme has no `details` view), drawn with the
 //! theme's palette and fonts: hero, logo/title, a big Play button, stats, description, cover.
 
-use super::look::Look;
+use super::look::{BlurredBackdrop, Look};
 use crate::achievements::State;
 use crate::images::{ImageCache, ImgSize};
 use crate::model::*;
@@ -121,12 +121,21 @@ fn tex(images: &mut ImageCache, p: &Option<std::path::PathBuf>, size: ImgSize) -
     p.as_deref().and_then(|p| images.get(p, size))
 }
 
-/// Load the pictures `draw` shows for `game` ahead (the game A or PageDown opens next); not
-/// the blurred one when the player hid blurred backgrounds.
-pub fn prefetch(images: &mut ImageCache, game: &Game, hide_blurred: bool) {
+/// How the game page blurs the game's picture behind itself.
+pub const BLURRED: BlurredBackdrop = BlurredBackdrop { blur: 0.025, alpha: 0.45 };
+
+/// The picture the game page (and its achievements) blur behind themselves.
+pub fn blurred_source(game: &Game) -> Option<&std::path::Path> {
     let a = &game.art;
-    if !hide_blurred && let Some(p) = a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()) {
-        images.prefetch(p, ImgSize::Thumb);
+    a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref())
+}
+
+/// Load the pictures `draw` shows for `game` on `screen` ahead (the game A or PageDown opens
+/// next); not the blurred one when the player hid blurred backgrounds.
+pub fn prefetch(images: &mut ImageCache, game: &Game, hide_blurred: bool, screen: Rect) {
+    let a = &game.art;
+    if !hide_blurred && let Some(p) = blurred_source(game) {
+        BLURRED.prefetch(images, p, screen, game.edits.background_placement);
     }
     for (p, size) in [(&a.hero, ImgSize::Full), (&a.logo, ImgSize::Medium), (&a.cover, ImgSize::Medium)] {
         if let Some(p) = p {
@@ -222,13 +231,13 @@ pub fn draw(
 /// Backdrop: blurred hero over the whole screen, crisp hero on top fading into the background.
 fn paint_backdrop(page: &Page, images: &mut ImageCache, game: &Game) {
     let Page { p, look, screen, sw, sh } = *page;
-    let hero_src = game.art.hero.clone().or_else(|| game.art.banner.clone()).or_else(|| game.art.cover.clone());
+    let hero_src = blurred_source(game);
     // The user's background placement (Arrange mode) crops every layer of it.
     let crop = game.edits.background_placement;
     if !look.hide_blurred
-        && let Some(t) = tex(images, &hero_src, ImgSize::Thumb)
+        && let Some(src) = hero_src
     {
-        paint_blurred(p, screen, &t, Fit::Cover, fade(Color32::WHITE, 0.45), look.h(0.025), crop);
+        BLURRED.paint(p, images, src, screen, crop);
     }
     let hero_rect = Rect::from_min_size(screen.min, vec2(sw, 0.72 * sh));
     if hero_src.is_none() {
@@ -797,8 +806,8 @@ mod tests {
             let page = Page { p, look, screen, sw: look.sw, sh: look.sh };
             paint_backdrop(&page, images, game);
         };
-        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
-        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, BLURRED, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, BLURRED, paint));
         // Nor is it loaded ahead for the next game.
         let ahead = |hide: bool| {
             let dir = tempfile::tempdir().unwrap();
@@ -807,11 +816,24 @@ mod tests {
             let mut game = Game::blank("Portal 2");
             game.art.hero = Some(hero.clone());
             let mut images = ImageCache::new(&egui::Context::default(), dir.path().join("cache"));
-            prefetch(&mut images, &game, hide);
-            images.is_loading(&hero, ImgSize::Thumb) || images.get(&hero, ImgSize::Thumb).is_some()
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0));
+            prefetch(&mut images, &game, hide, screen);
+            let adjust = BLURRED.adjust(screen, None);
+            images.is_loading_adjusted(&hero, ImgSize::Thumb, adjust)
+                || images.get_adjusted(&hero, ImgSize::Thumb, adjust).is_some()
         };
         assert!(ahead(false));
         assert!(!ahead(true));
+    }
+
+    #[test]
+    fn the_game_page_draws_its_blurred_picture_once() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game| {
+            let page = Page { p, look, screen, sw: look.sw, sh: look.sh };
+            paint_backdrop(&page, images, game);
+        };
+        // Blurred when it was decoded and drawn as one picture, not as copies of the plain one.
+        assert_eq!(crate::ui::controller::look::blurred_picture_draws(BLURRED, paint), (1, 0));
     }
 
     #[test]

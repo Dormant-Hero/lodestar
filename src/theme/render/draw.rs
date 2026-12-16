@@ -1,6 +1,6 @@
 //! Drawing primitives shared by the theme renderer and the controller UI's built-in screens.
 
-use crate::images::ImgSize;
+use crate::images::{Adjust, BlurFit, ImgSize, PreBlur};
 use crate::theme::model::limits;
 use crate::theme::{Align, Fit, TextStyle, VAlign};
 use egui::epaint::{Mesh, RectShape, Shadow, TextShape};
@@ -324,6 +324,34 @@ pub fn blur_coverage(alpha: f32) -> f32 {
     1.0 - (1..=BLUR_TAPS).map(|i| 1.0 - a / i as f32).product::<f32>()
 }
 
+/// A picture blurred when it was decoded (`images::PreBlur`), drawn once into `rect` at `tint`
+/// faded by `alpha`, as opaque as `paint_blurred`'s taps would have made it.
+pub fn paint_pre_blurred(
+    painter: &Painter,
+    rect: Rect,
+    tex: &TextureHandle,
+    fit: Fit,
+    tint: Color32,
+    alpha: f32,
+    crop: Option<Crop>,
+) {
+    let [r, g, b, _] = tint.to_srgba_unmultiplied();
+    let cover = blur_coverage(f32::from(tint.a()) / 255.0 * alpha);
+    let tint = Color32::from_rgba_unmultiplied(r, g, b, (cover * 255.0).round() as u8);
+    paint_image_aligned(painter, rect, tex, fit, tint, 0.0, 0.0, vec2(0.5, 0.5), crop);
+}
+
+/// The change a picture is loaded with when it is blurred by `blur` × `sh` (as `paint_blurred`
+/// takes it) over all of a `w` × `h` box with `Fit::Cover`: the blur, made once when it is
+/// decoded. A placement's zoom magnifies the picture further, so less of the blur is needed.
+pub fn cover_blur(blur: f32, w: f32, h: f32, sh: f32, crop: Option<Crop>) -> Adjust {
+    if sh.is_nan() || sh <= 0.0 {
+        return Adjust::NONE;
+    }
+    let zoom = crop.map_or(1.0, |c| c.clamped().zoom);
+    Adjust::NONE.with_blur(PreBlur::new(blur * BLUR_SPREAD, w / sh * zoom, h / sh * zoom, BlurFit::Cover))
+}
+
 /// Cheap blur: the texture (usually a small thumbnail) drawn several times with offsets,
 /// blended so every tap has equal weight. Clipped to `rect`.
 pub fn paint_blurred(
@@ -637,5 +665,17 @@ mod tests {
             assert!(c > last && c >= i as f32 / 20.0 - 1e-6, "{i}: {c}");
             last = c;
         }
+    }
+
+    #[test]
+    fn a_zoomed_in_background_is_blurred_as_a_bigger_picture() {
+        let at = |zoom| Some(Crop { x: 0.3, y: 0.6, zoom });
+        // Zoomed in twice, the picture covers a box twice as big: its pixels need half the blur.
+        assert_eq!(cover_blur(0.025, 1280.0, 720.0, 720.0, at(2.0)), cover_blur(0.025, 2560.0, 1440.0, 720.0, None));
+        // Not zoomed: where it is placed doesn't change the blur.
+        assert_eq!(cover_blur(0.025, 1280.0, 720.0, 720.0, at(1.0)), cover_blur(0.025, 1280.0, 720.0, 720.0, None));
+        assert!(cover_blur(0.025, 1280.0, 720.0, 720.0, None).pre_blurred());
+        assert!(!cover_blur(0.025, 1280.0, 720.0, 0.0, None).pre_blurred());
+        assert!(!cover_blur(0.0, 1280.0, 720.0, 720.0, None).pre_blurred());
     }
 }

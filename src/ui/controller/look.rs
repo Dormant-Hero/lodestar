@@ -2,9 +2,11 @@
 //! built-in (non-theme) parts of controller mode: menus, keyboard, details fallback.
 
 use crate::app::AppState;
-use crate::theme::Align;
-use crate::theme::render::draw::{Hint, fade, paint_hints};
+use crate::images::{Adjust, ImageCache, ImgSize};
+use crate::theme::render::draw::{Crop, Hint, cover_blur, fade, paint_hints, paint_pre_blurred};
+use crate::theme::{Align, Fit};
 use egui::{Color32, FontFamily, FontId, Rect};
+use std::path::Path;
 
 pub struct Look {
     pub bg: Color32,
@@ -96,14 +98,46 @@ impl Look {
     }
 }
 
-/// Does `paint` start loading the game's blurred picture, with "Blurred backgrounds: Hidden"
-/// chosen or not? Hidden is tried both as chosen today and as an older settings file has it
-/// (only "Blur the background" off); either one loading counts. For the tests of the built-in
-/// pages that blur one behind themselves.
+/// How one of Lodestar's own full-screen pages (a game's page, its achievements, Now playing)
+/// blurs the game's picture behind itself. As on the theme screens, the picture is blurred once
+/// when it is decoded and drawn as one picture, not as `paint_blurred`'s copies.
+#[derive(Clone, Copy, Debug)]
+pub struct BlurredBackdrop {
+    /// How far it is blurred, as a share of the screen height (`paint_blurred`'s `blur_px`).
+    pub blur: f32,
+    /// How strongly it shows, as `paint_blurred`'s tint took it.
+    pub alpha: f32,
+}
+
+impl BlurredBackdrop {
+    /// The change the picture is loaded with to cover `screen` (with the game's background
+    /// placement `crop`).
+    pub fn adjust(self, screen: Rect, crop: Option<Crop>) -> Adjust {
+        cover_blur(self.blur, screen.width(), screen.height(), screen.height(), crop)
+    }
+
+    /// `path` blurred over all of `screen`; nothing while it loads.
+    pub fn paint(self, p: &egui::Painter, images: &mut ImageCache, path: &Path, screen: Rect, crop: Option<Crop>) {
+        if let Some(t) = images.get_adjusted(path, ImgSize::Thumb, self.adjust(screen, crop)) {
+            paint_pre_blurred(p, screen, &t, Fit::Cover, Color32::WHITE, self.alpha, crop);
+        }
+    }
+
+    /// Load it ahead, for a page about to open.
+    pub fn prefetch(self, images: &mut ImageCache, path: &Path, screen: Rect, crop: Option<Crop>) {
+        images.prefetch_adjusted(path, ImgSize::Thumb, self.adjust(screen, crop));
+    }
+}
+
+/// Does `paint` start loading the game's picture blurred as `blurred`, with "Blurred
+/// backgrounds: Hidden" chosen or not? Hidden is tried both as chosen today and as an older
+/// settings file has it (only "Blur the background" off); either one loading counts. For the
+/// tests of the built-in pages that blur one behind themselves.
 #[cfg(test)]
 pub(super) fn loads_blurred_picture(
     hidden: bool,
-    paint: impl Fn(&egui::Painter, Rect, &Look, &mut crate::images::ImageCache, &crate::model::Game),
+    blurred: BlurredBackdrop,
+    paint: impl Fn(&egui::Painter, Rect, &Look, &mut ImageCache, &crate::model::Game),
 ) -> bool {
     use crate::config::{BlurredBackgrounds, ControllerConfig};
     let configs: &[fn(&mut ControllerConfig)] = if hidden {
@@ -111,13 +145,14 @@ pub(super) fn loads_blurred_picture(
     } else {
         &[|c| c.set_blurred_backgrounds(BlurredBackgrounds::Blurred)]
     };
-    configs.iter().any(|set| loads_blurred_picture_with(*set, &paint))
+    configs.iter().any(|set| loads_blurred_picture_with(*set, blurred, &paint))
 }
 
 #[cfg(test)]
 fn loads_blurred_picture_with(
     set: fn(&mut crate::config::ControllerConfig),
-    paint: &impl Fn(&egui::Painter, Rect, &Look, &mut crate::images::ImageCache, &crate::model::Game),
+    blurred: BlurredBackdrop,
+    paint: &impl Fn(&egui::Painter, Rect, &Look, &mut ImageCache, &crate::model::Game),
 ) -> bool {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
@@ -127,10 +162,45 @@ fn loads_blurred_picture_with(
     let mut game = crate::model::Game::blank("Portal 2");
     game.art.hero = Some(hero.clone());
     let ctx = egui::Context::default();
-    let mut images = crate::images::ImageCache::new(&ctx, dir.path().join("cache"));
+    let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
     let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
     let look = Look::new(&st, screen);
     let _ = ctx.run_ui(egui::RawInput::default(), |ui| paint(ui.painter(), screen, &look, &mut images, &game));
-    let size = crate::images::ImgSize::Thumb;
-    images.is_loading(&hero, size) || images.get(&hero, size).is_some()
+    let adjust = blurred.adjust(screen, None);
+    images.is_loading_adjusted(&hero, ImgSize::Thumb, adjust)
+        || images.get_adjusted(&hero, ImgSize::Thumb, adjust).is_some()
+}
+
+/// How often each texture `paint` draws once every picture it asks for has loaded, and the
+/// texture of the game's picture blurred as `blurred`. For the tests of the built-in pages that
+/// blur one behind themselves: it is drawn once, not as copies.
+#[cfg(test)]
+pub(super) fn blurred_picture_draws(
+    blurred: BlurredBackdrop,
+    paint: impl Fn(&egui::Painter, Rect, &Look, &mut ImageCache, &crate::model::Game),
+) -> (usize, usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let st = AppState::for_test(dir.path());
+    let hero = dir.path().join("hero.png");
+    image::RgbImage::from_fn(64, 32, |x, y| image::Rgb([(x * 4) as u8, (y * 8) as u8, 90])).save(&hero).unwrap();
+    let mut game = crate::model::Game::blank("Portal 2");
+    game.art.hero = Some(hero.clone());
+    let ctx = egui::Context::default();
+    let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    let look = Look::new(&st, screen);
+    let adjust = blurred.adjust(screen, None);
+    let t0 = std::time::Instant::now();
+    loop {
+        images.begin_frame();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| paint(ui.painter(), screen, &look, &mut images, &game));
+        let blurred_tex = images.get_adjusted(&hero, ImgSize::Thumb, adjust);
+        if let Some(t) = blurred_tex.filter(|_| images.waiting() == 0) {
+            let draws = |id| out.shapes.iter().filter(|s| s.shape.texture_id() == id).count();
+            let plain = images.get(&hero, ImgSize::Thumb).map_or(0, |p| draws(p.id()));
+            return (draws(t.id()), plain);
+        }
+        assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }

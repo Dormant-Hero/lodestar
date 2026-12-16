@@ -161,10 +161,7 @@ impl Renderer {
             }
             if common.blur.get() > 0.0 && adjust.pre_blurred() {
                 // Blurred when it was decoded: one picture, as opaque as the taps made it.
-                let [r, g, b, _] = tint.to_srgba_unmultiplied();
-                let cover = blur_coverage(f32::from(tint.a()) / 255.0 * a);
-                let tint = Color32::from_rgba_unmultiplied(r, g, b, (cover * 255.0).round() as u8);
-                paint_image_aligned(&f.painter, rect, tex, fit, tint, 0.0, 0.0, vec2(0.5, 0.5), crop);
+                paint_pre_blurred(&f.painter, rect, tex, fit, tint, a, crop);
                 return rect;
             }
             let tint = fade(tint, a);
