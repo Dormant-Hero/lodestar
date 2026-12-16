@@ -6,7 +6,11 @@
 //! last played (the later one), tags (both sets), custom name, rating,
 //! own artwork, launch / controller overrides and edits (each only where the row that stays has
 //! none of its own), and its places in the user's collections. Hidden is not carried over: hiding
-//! the extra copy was the way to tidy the list, and it must not hide the game that stays.
+//! the extra copy was the way to tidy the list, and it must not hide the game that stays. The
+//! other way round, a row that goes while in view brings the game that stays back into view: the
+//! user may have tidied the two copies by hiding the one that stays. Only a hide set before the
+//! row that goes was there stays (that row came back for a scan, and its being in view was no
+//! choice of the user's).
 //! Fetched artwork / metadata move only when the row that stays has none.
 
 use crate::model::sort_key;
@@ -67,13 +71,16 @@ struct UserData {
     fetched_art: String,
     fetched_meta: String,
     added: Option<i64>,
+    hidden: bool,
+    /// When the user last changed the row (the `games_modified` trigger).
+    modified: Option<i64>,
 }
 
 fn read(conn: &Connection, id: i64) -> Result<UserData> {
     Ok(conn.query_row(
         "SELECT favorite, playtime_secs, play_count, last_played, user_name, user_rating, tags_json, user_art_json, \
-         launch_override_json, controller_override, edits_json, fetched_at, fetched_art_json, fetched_meta_json, added \
-         FROM games WHERE id = ?1",
+         launch_override_json, controller_override, edits_json, fetched_at, fetched_art_json, fetched_meta_json, added, \
+         hidden, modified FROM games WHERE id = ?1",
         [id],
         |r| {
             Ok(UserData {
@@ -92,6 +99,8 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
                 fetched_art: r.get(12)?,
                 fetched_meta: r.get(13)?,
                 added: r.get(14)?,
+                hidden: r.get::<_, i64>(15)? != 0,
+                modified: r.get(16)?,
             })
         },
     )?)
@@ -123,6 +132,10 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
     let a = read(conn, from)?;
     let mut b = read(conn, to)?;
     b.favorite |= a.favorite;
+    let hidden_before_from = matches!((b.modified, a.added), (Some(hid), Some(came)) if hid < came);
+    if b.hidden && !a.hidden && !hidden_before_from {
+        b.hidden = false;
+    }
     b.playtime = match count {
         Count::Add => b.playtime.max(0).saturating_add(a.playtime.max(0)),
         Count::Larger => b.playtime.max(a.playtime).max(0),
@@ -160,7 +173,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
     conn.execute(
         "UPDATE games SET favorite=?2, playtime_secs=?3, play_count=?4, last_played=?5, user_name=?6, user_rating=?7, \
          tags_json=?8, user_art_json=?9, launch_override_json=?10, controller_override=?11, edits_json=?12, \
-         fetched_at=?13, fetched_art_json=?14, fetched_meta_json=?15, added=COALESCE(?16, added) WHERE id=?1",
+         fetched_at=?13, fetched_art_json=?14, fetched_meta_json=?15, added=COALESCE(?16, added), hidden=?17 WHERE id=?1",
         params![
             to,
             b.favorite as i64,
@@ -178,6 +191,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
             b.fetched_art,
             b.fetched_meta,
             b.added,
+            b.hidden as i64,
         ],
     )?;
     if renamed && let Some(n) = &b.user_name {
@@ -185,3 +199,6 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
