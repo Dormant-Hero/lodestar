@@ -238,8 +238,16 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 /// activation on Wayland nor hand the focus back there (winit's `focus_window` does nothing on
 /// Wayland). So the script does it: when a cover becomes the active window it activates the
 /// window that was in front before (`last`), else a game window, else one of Lodestar's own,
-/// none of them minimised (activating a minimised window would un-minimise it). With none,
-/// the cover is left as it is.
+/// none of them minimised or closing (activating a minimised window would un-minimise it, and
+/// KWin ignores a closing one), trying the next when one doesn't take the focus. With none, the
+/// cover is left as it is.
+///
+/// And they go as soon as the game has no window on screen any more: once one of its windows was
+/// shown, none shown (closed or minimised) hides them all, at once rather than when Lodestar counts
+/// the game as over (Steam's games: up to half a minute later). A window of the game shown again
+/// brings them back. KWin closes a window in this order: it is marked deleted, the next window in
+/// the focus chain (often a cover) is activated while the closing one is still listed, then it
+/// is removed; `shown` leaves out a deleted window.
 ///
 /// And they never outlast a stuck Lodestar: only Lodestar's UI thread takes them away, so the
 /// script watches their titles ([`cover_title`]) and hides them all once none changed for
@@ -260,8 +268,14 @@ fn cover_rules() -> String {
          \x20   return a.output !== null && b.output !== null && a.output.name === b.output.name;\n\
          }}\n\
          function shown(w) {{\n\
-         \x20   return w.normalWindow && !w.minimized;\n\
+         \x20   return !w.deleted && w.normalWindow && !w.minimized;\n\
          }}\n\
+         function gameShown() {{\n\
+         \x20   return workspace.windowList().some(function (g) {{\n\
+         \x20       return isGame(g) && shown(g);\n\
+         \x20   }});\n\
+         }}\n\
+         let gameSeen = gameShown();\n\
          function gameOn(c) {{\n\
          \x20   for (const g of workspace.windowList()) {{\n\
          \x20       if (isGame(g) && shown(g) && sameScreen(g, c)) {{\n\
@@ -272,7 +286,9 @@ fn cover_rules() -> String {
          }}\n\
          function coverRules() {{\n\
          \x20   const a = workspace.activeWindow;\n\
-         \x20   const keep = !stale && a !== null && (a.pid === me || isGame(a));\n\
+         \x20   const playing = gameShown();\n\
+         \x20   gameSeen = gameSeen || playing;\n\
+         \x20   const keep = !stale && !(gameSeen && !playing) && a !== null && (a.pid === me || isGame(a));\n\
          \x20   for (const w of workspace.windowList()) {{\n\
          \x20       if (!isCover(w)) {{\n\
          \x20           continue;\n\
@@ -287,33 +303,40 @@ fn cover_rules() -> String {
          \x20   }}\n\
          }}\n\
          let last = workspace.activeWindow !== null && !isCover(workspace.activeWindow) ? workspace.activeWindow : null;\n\
-         function backTo() {{\n\
+         function candidates() {{\n\
          \x20   const list = workspace.windowList();\n\
+         \x20   const out = [];\n\
          \x20   if (last !== null && list.includes(last) && shown(last)) {{\n\
-         \x20       return last;\n\
+         \x20       out.push(last);\n\
          \x20   }}\n\
          \x20   for (const w of list) {{\n\
-         \x20       if (isGame(w) && shown(w)) {{\n\
-         \x20           return w;\n\
+         \x20       if (isGame(w) && shown(w) && !out.includes(w)) {{\n\
+         \x20           out.push(w);\n\
          \x20       }}\n\
          \x20   }}\n\
          \x20   for (const w of list) {{\n\
-         \x20       if (w.pid === me && !isCover(w) && shown(w)) {{\n\
-         \x20           return w;\n\
+         \x20       if (w.pid === me && !isCover(w) && shown(w) && !out.includes(w)) {{\n\
+         \x20           out.push(w);\n\
          \x20       }}\n\
          \x20   }}\n\
-         \x20   return null;\n\
+         \x20   return out;\n\
          }}\n\
          let bouncing = false;\n\
          function onActivated() {{\n\
          \x20   const a = workspace.activeWindow;\n\
          \x20   if (a !== null && isCover(a)) {{\n\
-         \x20       const b = bouncing ? null : backTo();\n\
-         \x20       if (b !== null) {{\n\
+         \x20       if (!bouncing) {{\n\
          \x20           bouncing = true;\n\
-         \x20           workspace.activeWindow = b;\n\
+         \x20           for (const b of candidates()) {{\n\
+         \x20               workspace.activeWindow = b;\n\
+         \x20               if (workspace.activeWindow === b) {{\n\
+         \x20                   break;\n\
+         \x20               }}\n\
+         \x20           }}\n\
          \x20           bouncing = false;\n\
-         \x20           return;\n\
+         \x20           if (workspace.activeWindow !== a) {{\n\
+         \x20               return;\n\
+         \x20           }}\n\
          \x20       }}\n\
          \x20   }} else if (a !== null) {{\n\
          \x20       last = a;\n\
@@ -421,7 +444,10 @@ mod tests {
         let s = Session { me: 10, pids: vec![200], covers: true, ..Default::default() };
         let t = session_script(&s, &[]);
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
-        assert!(t.contains("const keep = !stale && a !== null && (a.pid === me || isGame(a));"), "{t}");
+        assert!(
+            t.contains("const keep = !stale && !(gameSeen && !playing) && a !== null && (a.pid === me || isGame(a));"),
+            "{t}"
+        );
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
@@ -443,6 +469,18 @@ mod tests {
         // A cover KWin moved off an unplugged screen too.
         assert!(t.contains("w.captionChanged.connect(beat);\n        w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(watch);"), "{t}");
+    }
+
+    #[test]
+    fn the_covers_go_as_soon_as_the_game_has_no_window_on_screen() {
+        let t = session_script(&Session { me: 10, pids: vec![200], covers: true, ..Default::default() }, &[]);
+        assert!(t.contains("let gameSeen = gameShown();"), "{t}");
+        assert!(t.contains("gameSeen = gameSeen || playing;"), "{t}");
+        assert!(t.contains("!(gameSeen && !playing)"), "{t}");
+        // Looked at again when a game window closes (and the focus moves on as it does).
+        assert!(t.contains("workspace.windowRemoved.connect(onRemoved);"), "{t}");
+        assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
+        assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
     }
 
     #[test]
@@ -468,9 +506,13 @@ mod tests {
         // Activated as it maps or by a click: the window in front before gets it back at once.
         assert!(t.contains("if (a !== null && isCover(a)) {"), "{t}");
         assert!(t.contains("workspace.activeWindow = b;"), "{t}");
-        // Never a minimised window (activating it would un-minimise it), never a loop.
+        // Never a minimised or closing window (activating it would un-minimise it; KWin ignores
+        // a closing one), never a loop; the next one when a window doesn't take the focus.
         assert!(t.contains("if (last !== null && list.includes(last) && shown(last))"), "{t}");
-        assert!(t.contains("const b = bouncing ? null : backTo();"), "{t}");
+        assert!(t.contains("return !w.deleted && w.normalWindow && !w.minimized;"), "{t}");
+        assert!(t.contains("if (!bouncing) {"), "{t}");
+        assert!(t.contains("for (const b of candidates()) {"), "{t}");
+        assert!(t.contains("if (workspace.activeWindow === b) {\n                    break;"), "{t}");
         // Lodestar's covers only.
         assert!(t.contains("return w.pid === me && w.caption.startsWith(coverTitle);"), "{t}");
     }
