@@ -276,3 +276,57 @@ fn a_steam_shortcuts_row_brings_no_extra_hours() {
     assert_eq!(g.playtime_secs, 7_200);
     assert!(g.favorite);
 }
+
+/// Lutris's own desktop shortcut (`lutris:rungameid/8`) into a Steam game Lutris lists starts the
+/// Steam game. A row it has from an earlier scan folds into the Steam game, also when the scan
+/// names the Lutris game as its target and the Lutris game's row is gone already.
+#[test]
+fn a_lutris_shortcut_into_a_steam_game_folds_into_the_steam_game() {
+    let ok = [Source::Steam, Source::Lutris, Source::Desktop];
+    let lutris_shortcut = || shortcut("net.lutris.hades-8.desktop", "Hades", (Source::Lutris, "8"));
+    let mut db = Db::open_memory().unwrap();
+    db.merge_scan(
+        &[steam_game("100", "Hades", 7_200), sg(Source::Desktop, "net.lutris.hades-8.desktop", "Hades")],
+        &ok,
+    )
+    .unwrap();
+    let all = db.load_all().unwrap();
+    let (game, dup) = (
+        row(&all, Source::Steam, "100").unwrap().id,
+        row(&all, Source::Desktop, "net.lutris.hades-8.desktop").unwrap().id,
+    );
+    db.set_favorite(dup, true).unwrap();
+
+    let s = merge(
+        &mut db,
+        vec![steam_game("100", "Hades", 7_200), lutris_steam_game("8", "100", "Hades", 0), lutris_shortcut()],
+        &ok,
+    );
+    assert_eq!((s.removed, s.missing), (1, 0), "{s:?}");
+    assert!(db.get(dup).unwrap().is_none());
+    assert!(db.get(game).unwrap().unwrap().favorite);
+
+    // The same through the Lutris game's own dropped entry (the shortcut's target as such).
+    let mut db = Db::open_memory().unwrap();
+    db.merge_scan(
+        &[steam_game("100", "Hades", 7_200), sg(Source::Desktop, "net.lutris.hades-8.desktop", "Hades")],
+        &ok,
+    )
+    .unwrap();
+    let all = db.load_all().unwrap();
+    let (game, dup) = (
+        row(&all, Source::Steam, "100").unwrap().id,
+        row(&all, Source::Desktop, "net.lutris.hades-8.desktop").unwrap().id,
+    );
+    db.set_favorite(dup, true).unwrap();
+    let dropped = [
+        DroppedShortcut {
+            shortcut: (Source::Desktop, "net.lutris.hades-8.desktop".into()),
+            target: (Source::Lutris, "8".into()),
+        },
+        DroppedShortcut { shortcut: (Source::Lutris, "8".into()), target: (Source::Steam, "100".into()) },
+    ];
+    db.merge_scan_with_shortcuts(&[steam_game("100", "Hades", 7_200)], &ok, &dropped).unwrap();
+    assert!(db.get(dup).unwrap().is_none());
+    assert!(db.get(game).unwrap().unwrap().favorite);
+}

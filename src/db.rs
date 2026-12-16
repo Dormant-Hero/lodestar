@@ -1226,6 +1226,10 @@ fn fold_shortcuts(
     let mut id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
         Ok(id_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?)
     };
+    // A shortcut into an entry that was itself left out as another library's game (a Lutris
+    // desktop shortcut into a Steam game Lutris lists) goes on to that game.
+    let next: HashMap<&(Source, String), &(Source, String)> =
+        dropped.iter().map(|d| (&d.shortcut, &d.target)).collect();
     let mut folded = 0;
     for d in dropped {
         let (src, sid) = &d.shortcut;
@@ -1233,20 +1237,28 @@ fn fold_shortcuts(
             continue; // listed as a game of its own after all
         }
         let Some(from) = id_of(*src, sid)? else { continue };
-        // Heroic shortcuts name the app, not the store it is stored under now.
-        let stores: &[Source] = match d.target.0 {
-            Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
-            _ => std::slice::from_ref(&d.target.0),
-        };
+        // The last game along the way that has a row in a library that scanned fine.
         let mut to = None;
-        for store in stores.iter().filter(|s| ok.contains(s)) {
-            to = id_of(*store, &d.target.1)?.map(|id| (id, *store));
-            if to.is_some() {
-                break;
+        let mut target = &d.target;
+        for _ in 0..=dropped.len() {
+            // Heroic shortcuts name the app, not the store it is stored under now.
+            let stores: &[Source] = match target.0 {
+                Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
+                _ => std::slice::from_ref(&target.0),
+            };
+            for store in stores.iter().filter(|s| ok.contains(s)) {
+                if let Some(id) = id_of(*store, &target.1)? {
+                    to = Some((id, *store, target));
+                    break;
+                }
+            }
+            match next.get(target) {
+                Some(t) => target = t,
+                None => break,
             }
         }
-        let Some((to, store)) = to.filter(|(t, _)| *t != from) else { continue };
-        if store == Source::Steam && store.owned_entry(&d.target.1) {
+        let Some((to, store, target)) = to.filter(|(t, ..)| *t != from) else { continue };
+        if store == Source::Steam && store.owned_entry(&target.1) {
             // Started through Steam, which counted these hours as well.
             fold::fold_same_hours(conn, from, to)?;
         } else {

@@ -318,41 +318,59 @@ pub fn shortcut_may_be_in(target: Source, library: Source) -> bool {
     target == library || (target == Source::Heroic && matches!(library, Source::Epic | Source::Gog | Source::Amazon))
 }
 
-/// Drop desktop entries that duplicate a game from a real source (lending their art to it if it
-/// lacks some). Returns what was dropped, each with the game it was matched to.
+/// Drop entries that duplicate a game from a real source (desktop shortcuts, Lutris's Steam
+/// games), lending their art to it if it lacks some. Returns what was dropped, each with the
+/// game it was matched to.
 pub fn dedupe(games: &mut Vec<ScannedGame>) -> Vec<DroppedShortcut> {
-    let index: HashMap<(Source, String), usize> = games
-        .iter()
-        .enumerate()
-        .filter(|(_, g)| g.duplicate_of.is_none())
-        .map(|(i, g)| ((g.source, g.source_id.clone()), i))
-        .collect();
+    // Every entry by its key: a game of its own wins over a shortcut with the same key.
+    let mut index: HashMap<(Source, String), usize> = HashMap::new();
+    for (i, g) in games.iter().enumerate().filter(|(_, g)| g.duplicate_of.is_some()) {
+        index.entry((g.source, g.source_id.clone())).or_insert(i);
+    }
+    for (i, g) in games.iter().enumerate().filter(|(_, g)| g.duplicate_of.is_none()) {
+        index.insert((g.source, g.source_id.clone()), i);
+    }
+    let named = |key: &(Source, String)| {
+        index.get(key).copied().or_else(|| {
+            // Heroic shortcuts name the app, not the store: it may be an Epic, GOG or Amazon game now.
+            (key.0 == Source::Heroic).then(|| {
+                [Source::Epic, Source::Gog, Source::Amazon]
+                    .into_iter()
+                    .find_map(|s| index.get(&(s, key.1.clone())).copied())
+            })?
+        })
+    };
+    // The game entry `i` starts. When the entry it names is itself another library's game, it is
+    // that game (a Lutris desktop shortcut into a Steam game Lutris lists starts the Steam game).
+    // An entry that names nothing listed stays, and so does a circle of entries naming each other.
+    let target_of = |i: usize| -> Option<usize> {
+        let mut path = vec![i];
+        let mut at = named(games[i].duplicate_of.as_ref()?)?;
+        while let Some(next) = games[at].duplicate_of.as_ref().and_then(named) {
+            if path.contains(&at) {
+                return None;
+            }
+            path.push(at);
+            at = next;
+        }
+        Some(at)
+    };
     let mut donations: Vec<(usize, Art)> = vec![];
     let mut dropped = vec![];
     let mut drop = vec![false; games.len()];
     for (i, g) in games.iter().enumerate() {
-        if let Some(key) = &g.duplicate_of {
-            // Heroic shortcuts name the app, not the store: it may be an Epic, GOG or Amazon game now.
-            let target = index.get(key).copied().or_else(|| {
-                (key.0 == Source::Heroic).then(|| {
-                    [Source::Epic, Source::Gog, Source::Amazon]
-                        .into_iter()
-                        .find_map(|s| index.get(&(s, key.1.clone())).copied())
-                })?
-            });
-            if let Some(target) = target {
-                let mut art = g.art.clone();
-                // A desktop entry's "cover" is just its (square) icon; don't pass it off as box art.
-                if art.cover.is_some() && art.cover == art.icon {
-                    art.cover = None;
-                }
-                donations.push((target, art));
-                dropped.push(DroppedShortcut {
-                    shortcut: (g.source, g.source_id.clone()),
-                    target: (games[target].source, games[target].source_id.clone()),
-                });
-                drop[i] = true;
+        if let Some(target) = target_of(i) {
+            let mut art = g.art.clone();
+            // A desktop entry's "cover" is just its (square) icon; don't pass it off as box art.
+            if art.cover.is_some() && art.cover == art.icon {
+                art.cover = None;
             }
+            donations.push((target, art));
+            dropped.push(DroppedShortcut {
+                shortcut: (g.source, g.source_id.clone()),
+                target: (games[target].source, games[target].source_id.clone()),
+            });
+            drop[i] = true;
         }
     }
     for (target, art) in donations {
@@ -454,6 +472,46 @@ mod tests {
         );
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].art.icon.as_deref(), Some(std::path::Path::new("/icons/g.png")));
+    }
+
+    /// Lutris's own desktop shortcut (`lutris:rungameid/8`) into a Steam game Lutris lists starts
+    /// the Steam game when Steam lists it, and the Lutris game when Steam doesn't.
+    #[test]
+    fn a_shortcut_into_a_game_that_is_another_librarys_game_follows_it() {
+        let steam = ScannedGame::new(Source::Steam, "100", "Hades");
+        let mut lutris = ScannedGame::new(Source::Lutris, "8", "Hades");
+        lutris.duplicate_of = Some((Source::Steam, "100".into()));
+        let mut desktop = ScannedGame::new(Source::Desktop, "net.lutris.hades-8.desktop", "Hades");
+        desktop.duplicate_of = Some((Source::Lutris, "8".into()));
+        desktop.art.icon = Some("/icons/hades.png".into());
+        let key = |g: &ScannedGame| (g.source, g.source_id.clone());
+        let into = |shortcut: &ScannedGame, target: &ScannedGame| DroppedShortcut {
+            shortcut: key(shortcut),
+            target: key(target),
+        };
+
+        let mut v = vec![desktop.clone(), lutris.clone(), steam.clone()];
+        let dropped = dedupe(&mut v);
+        assert_eq!(v.iter().map(key).collect::<Vec<_>>(), [key(&steam)]);
+        assert_eq!(dropped, [into(&desktop, &steam), into(&lutris, &steam)]);
+        assert_eq!(v[0].art.icon.as_deref(), Some(std::path::Path::new("/icons/hades.png")));
+
+        let mut v = vec![desktop.clone(), lutris.clone()];
+        let dropped = dedupe(&mut v);
+        assert_eq!(v.iter().map(key).collect::<Vec<_>>(), [key(&lutris)]);
+        assert_eq!(dropped, [into(&desktop, &lutris)]);
+    }
+
+    /// Entries naming each other start no game: both stay.
+    #[test]
+    fn shortcuts_naming_each_other_both_stay() {
+        let mut a = ScannedGame::new(Source::Desktop, "a.desktop", "A");
+        a.duplicate_of = Some((Source::Lutris, "1".into()));
+        let mut b = ScannedGame::new(Source::Lutris, "1", "A");
+        b.duplicate_of = Some((Source::Desktop, "a.desktop".into()));
+        let mut v = vec![a, b];
+        assert_eq!(dedupe(&mut v), []);
+        assert_eq!(v.len(), 2);
     }
 
     #[test]
