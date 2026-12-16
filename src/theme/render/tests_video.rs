@@ -349,3 +349,17 @@ fn a_themes_own_video_leaves_the_blurred_background() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn the_blurred_background_makes_way_also_at_full_strength() {
+    let (d, a, _) = own_videos();
+    // "Darken the background" off: the full-screen blurred picture is drawn at full strength,
+    // its theme's opacity aside; it still makes way for the video.
+    let keys = VIDEO_OVER_BLUR
+        .replace("video_delay = 0.6\nvideo_plays = 1\n", "")
+        .replace("blur = 0.02", "blur = 0.02\nopacity = 0.5");
+    let mut h = Harness::new(&keys, games_with_a_picture(d.path(), &a));
+    h.r.opts.darken_background = false;
+    assert!(frames_until(&mut h, 1, |d| d.picture > 200), "at full strength");
+    assert!(frames_until(&mut h, 0, |d| d.video.is_some() && d.picture == 0), "gone under the video");
+}

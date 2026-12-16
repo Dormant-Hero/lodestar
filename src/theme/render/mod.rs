@@ -417,10 +417,13 @@ impl<'a, 'b> Frame<'a, 'b> {
 /// Item drawing parameters shared by carousel and grid.
 /// Image extras (`Element::Image`): a tint that changes across the picture and the text drawn
 /// when no picture exists.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) struct ImageExtra<'e> {
     pub fallback_text: Option<&'e str>,
     pub fallback_style: Option<&'e TextStyle>,
+    /// How much of the picture shows over its own opacity (1 = all): a blurred picture of the
+    /// game's background making way for its video (`Renderer::under_video`).
+    pub shows: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -803,15 +806,6 @@ impl Renderer {
         }
         // A blurred picture of the game's background makes way for its video.
         let shows = self.under_video(f, idx, common, path);
-        let veiled;
-        let common = if shows < 1.0 {
-            let mut c = common.clone();
-            c.opacity.set(c.opacity.get() * shows);
-            veiled = c;
-            &veiled
-        } else {
-            common
-        };
         let radius = common.radius().unwrap_or(0.0);
         let video_tint = tint.as_ref().map(Brush::first);
         if let Some((tex, 1.0)) = &video {
@@ -830,7 +824,7 @@ impl Renderer {
             tile.is_some(),
             common.radius().unwrap_or(0.0),
             overlay.as_ref(),
-            ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref() },
+            ImageExtra { fallback_text: fallback_text.as_deref(), fallback_style: fallback_style.as_ref(), shows },
         );
         // A video fading in, over its still.
         if let Some((tex, amount)) = video {
