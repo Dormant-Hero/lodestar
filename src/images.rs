@@ -217,6 +217,14 @@ impl Adjust {
         self.blur.is_some()
     }
 
+    /// Both blur the picture as strongly, with the same colour change, for boxes that may
+    /// differ (the window changed shape): one can stand in for the other while it loads.
+    fn blurred_alike(self, other: Adjust) -> bool {
+        self.brightness == other.brightness
+            && self.saturation == other.saturation
+            && matches!((self.blur, other.blur), (Some(a), Some(b)) if a.sigma == b.sigma)
+    }
+
     /// Apply to premultiplied pixels: brightness on the un-premultiplied colour, then the mix
     /// towards grey, then the blur.
     pub fn apply(self, img: &mut ColorImage) {
@@ -446,6 +454,38 @@ impl ImageCache {
                 }
                 None
             }
+        }
+    }
+
+    /// `get_adjusted` for a picture blurred when it is decoded. While that copy loads (its box
+    /// changed with the window's shape), a ready copy of the same picture blurred as strongly
+    /// for another box stands in, so the picture doesn't blink out until the new one is made.
+    pub fn get_blurred(&mut self, path: &Path, size: ImgSize, adjust: Adjust) -> Option<TextureHandle> {
+        if let Some(t) = self.get_adjusted(path, size, adjust) {
+            return Some(t);
+        }
+        if !adjust.pre_blurred() || self.is_failed_adjusted(path, size, adjust) {
+            return None;
+        }
+        let hash = path_hash(path);
+        let near = self
+            .entries
+            .iter()
+            .filter(|((h, s, a), e)| {
+                *h == hash
+                    && *s == size
+                    && a.blurred_alike(adjust)
+                    && e.path == path
+                    && matches!(e.state, State::Ready(_))
+            })
+            .max_by_key(|(_, e)| e.last_used)
+            .map(|(k, _)| *k)?;
+        let frame = self.frame;
+        let e = self.entries.get_mut(&near)?;
+        e.last_used = frame;
+        match &e.state {
+            State::Ready(t) => Some(t.clone()),
+            _ => None,
         }
     }
 

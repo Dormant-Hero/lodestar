@@ -249,6 +249,67 @@ pub(super) fn image_size(common: &Common, sw: f32, sh: f32, ppp: f32) -> ImgSize
 mod tests {
     use super::*;
 
+    /// One frame of `theme`'s games view over `game` on `screen`, drawn by `r` the app's way
+    /// (`Renderer::draw`) into `images`: the shapes it drew.
+    fn draw_games(
+        r: &mut Renderer,
+        theme: &Theme,
+        game: &Game,
+        screen: Rect,
+        ctx: &egui::Context,
+        images: &mut ImageCache,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let coll = CollectionItem {
+            collection: Collection { kind: crate::library::CollectionKind::All, name: "All".into() },
+            name: "All".into(),
+            count: 1,
+            art: Default::default(),
+        };
+        let games = std::slice::from_ref(game);
+        let p = r.prepare(theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
+        let fonts = FontRegistry::new();
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let scene = Scene {
+                kind: ViewKind::Games,
+                game: games.first(),
+                collection: Some(&coll),
+                items: Items::Games { games, indices: &[0] },
+                selected: 0,
+                list_id: 1,
+                hints: &[],
+                prompts: Default::default(),
+                opacity: 1.0,
+                interactive: false,
+                extra: Default::default(),
+            };
+            r.draw(ui, ui.max_rect(), theme, &p, &fonts, images, &scene);
+        })
+        .shapes
+    }
+
+    /// Did a frame drawn over `game` on `screen` (on a cache of its own) ask for `path` at
+    /// `size` with `adjust`? For comparing what the prefetch loads with what drawing asks for.
+    fn drawing_asks(theme: &Theme, game: &Game, screen: Rect, path: &Path, size: ImgSize, adjust: Adjust) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        draw_games(&mut Renderer::new(), theme, game, screen, &ctx, &mut images);
+        images.is_loading_adjusted(path, size, adjust) || images.is_failed_adjusted(path, size, adjust)
+    }
+
+    /// What `prefetch_view` loads ahead for `path` on `screen`, at what size and with what change.
+    fn ahead_of(theme: &Theme, game: &Game, screen: Rect, path: &Path) -> (ImgSize, Adjust) {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        r.prefetch_view(theme, ViewKind::Games, None, Some(game), &[], None, &mut images, screen, 1.0, 0.0);
+        let (_, list) = r.ahead.take().unwrap();
+        let (_, size, adjust) = list.into_iter().find(|(p, _, _)| p == path).expect("loaded ahead");
+        (size, adjust)
+    }
+
     #[test]
     fn neighbours_wrap_in_carousels_and_stop_at_list_ends() {
         assert_eq!(neighbour(0, -1, 5, true), Some(4));
@@ -317,13 +378,8 @@ mod tests {
         game.art.hero = Some(hero.clone());
         let ahead = |text: &str| {
             let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
-            let ctx = egui::Context::default();
-            let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
-            let mut r = Renderer::new();
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
-            r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
-            let (_, list) = r.ahead.take().unwrap();
-            let (_, size, adjust) = list.into_iter().find(|(p, _, _)| *p == hero).unwrap();
+            let (size, adjust) = ahead_of(&theme, &game, screen, &hero);
             // The prefetch asks for what drawing asks for.
             let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
             assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
@@ -358,41 +414,38 @@ mod tests {
         assert_eq!(zoomed, image_adjust(&bigger, *fit, 1280.0, 720.0, 1.0, None));
         assert_ne!(zoomed, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
 
+        let (size, ahead) = ahead_of(&theme, &game, screen, &hero);
+        assert_eq!(ahead, zoomed);
+        // Drawn: the picture is asked for with the same blur.
+        assert!(drawing_asks(&theme, &game, screen, &hero, size, zoomed));
+    }
+
+    #[test]
+    fn a_blurred_picture_stays_on_screen_while_the_window_changes_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
         let ctx = egui::Context::default();
         let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
         let mut r = Renderer::new();
-        r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
-        let (_, ahead) = r.ahead.take().unwrap();
-        assert!(ahead.iter().any(|(p, _, a)| *p == hero && *a == zoomed), "{ahead:?}");
-
-        // Drawn: the picture is asked for with the same blur.
-        let size = image_size(common, 1280.0, 720.0, 1.0);
-        let coll = CollectionItem {
-            collection: Collection { kind: crate::library::CollectionKind::All, name: "All".into() },
-            name: "All".into(),
-            count: 1,
-            art: Default::default(),
+        let pictures = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().filter(|s| s.shape.texture_id() != egui::TextureId::default()).count()
         };
-        let games = vec![game];
-        let p = r.prepare(&theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
-        let fonts = FontRegistry::new();
-        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
-            let scene = Scene {
-                kind: ViewKind::Games,
-                game: games.first(),
-                collection: Some(&coll),
-                items: Items::Games { games: &games, indices: &[0] },
-                selected: 0,
-                list_id: 1,
-                hints: &[],
-                prompts: Default::default(),
-                opacity: 1.0,
-                interactive: false,
-                extra: Default::default(),
-            };
-            r.draw(ui, ui.max_rect(), &theme, &p, &fonts, &mut images, &scene);
-        });
-        assert!(images.is_loading_adjusted(&hero, size, zoomed) || images.get_adjusted(&hero, size, zoomed).is_some());
+        let at = |w: f32| Rect::from_min_size(Pos2::ZERO, vec2(w, 720.0));
+        let t0 = std::time::Instant::now();
+        while pictures(&draw_games(&mut r, &theme, &game, at(1280.0), &ctx, &mut images)) == 0 {
+            assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            images.begin_frame();
+        }
+        // Dragging the window's edge: every frame a new shape, its blurred copy still loading.
+        for w in [1284.0, 1290.0, 1300.0, 1320.0] {
+            images.begin_frame();
+            assert_eq!(pictures(&draw_games(&mut r, &theme, &game, at(w), &ctx, &mut images)), 1, "at {w}");
+        }
     }
 }

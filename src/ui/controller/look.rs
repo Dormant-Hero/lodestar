@@ -118,7 +118,7 @@ impl BlurredBackdrop {
 
     /// `path` blurred over all of `screen`; nothing while it loads.
     pub fn paint(self, p: &egui::Painter, images: &mut ImageCache, path: &Path, screen: Rect, crop: Option<Crop>) {
-        if let Some(t) = images.get_adjusted(path, ImgSize::Thumb, self.adjust(screen, crop)) {
+        if let Some(t) = images.get_blurred(path, ImgSize::Thumb, self.adjust(screen, crop)) {
             paint_pre_blurred(p, screen, &t, Fit::Cover, Color32::WHITE, self.alpha, crop);
         }
     }
@@ -202,5 +202,36 @@ pub(super) fn blurred_picture_draws(
         }
         assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
         std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pages_blurred_picture_stays_on_screen_while_the_window_changes_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let blurred = BlurredBackdrop { blur: 0.1, alpha: 0.45 };
+        let mut draw = |w: f32| {
+            images.begin_frame();
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 720.0));
+            let out = ctx
+                .run_ui(egui::RawInput::default(), |ui| blurred.paint(ui.painter(), &mut images, &hero, screen, None));
+            out.shapes.iter().filter(|s| s.shape.texture_id() != egui::TextureId::default()).count()
+        };
+        let t0 = std::time::Instant::now();
+        while draw(1280.0) == 0 {
+            assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // Dragging the window's edge: every frame a new shape, its blurred copy still loading.
+        for w in [1284.0, 1290.0, 1300.0, 1320.0] {
+            assert_eq!(draw(w), 1, "at {w}");
+        }
     }
 }

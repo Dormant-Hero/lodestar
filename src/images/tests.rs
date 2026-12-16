@@ -568,3 +568,42 @@ fn a_pre_blurred_picture_is_blurred_once_it_is_decoded() {
     Adjust::NONE.apply(&mut same);
     assert_eq!(same.pixels, plain.pixels);
 }
+
+#[test]
+fn a_blurred_picture_stands_in_for_its_copy_for_another_box_while_that_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut cache = ImageCache::new(&ctx, tmp.path().join("thumbs"));
+    let src = tmp.path().join("c.png");
+    write_png(&src, 600, 300, false);
+    let blurred = |w: f32| Adjust::NONE.with_blur(PreBlur::new(0.06, w, 1.0, BlurFit::Cover));
+    let (wide, wider) = (blurred(1.778), blurred(1.8));
+    let t0 = Instant::now();
+    let first = loop {
+        cache.begin_frame();
+        if let Some(t) = cache.get_blurred(&src, ImgSize::Thumb, wide) {
+            break t;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "never loaded");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    // The window changed shape: the copy for the new box is asked for, the old one shows.
+    let shown = cache.get_blurred(&src, ImgSize::Thumb, wider).expect("the ready copy stands in");
+    assert_eq!(shown.id(), first.id());
+    assert!(cache.is_loading_adjusted(&src, ImgSize::Thumb, wider));
+    // Not for a sharp picture, nor for one blurred by another amount.
+    assert!(cache.get_blurred(&src, ImgSize::Thumb, Adjust::NONE).is_none());
+    let other = Adjust::NONE.with_blur(PreBlur::new(0.02, 1.8, 1.0, BlurFit::Cover));
+    assert!(cache.get_blurred(&src, ImgSize::Thumb, other).is_none());
+    // Once the new copy is ready, it is the one drawn.
+    let t0 = Instant::now();
+    loop {
+        cache.begin_frame();
+        let t = cache.get_blurred(&src, ImgSize::Thumb, wider).unwrap();
+        if t.id() != first.id() {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "the new copy never came");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}

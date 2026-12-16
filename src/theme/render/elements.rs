@@ -153,9 +153,9 @@ impl Renderer {
             std::iter::once(path).chain(fallbacks.iter().map(String::as_str)).any(|p| super::expr::template(p).bound());
         let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
-        let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));
+        let tex = chosen.as_deref().and_then(|p| f.images.get_blurred(p, size, adjust));
         let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
-        let prev_tex = prev_tex.and_then(|p| f.images.get_adjusted(&p, size, adjust_of(&p)));
+        let prev_tex = prev_tex.and_then(|p| f.images.get_blurred(&p, size, adjust_of(&p)));
         // While the new picture is still decoding nothing moves (the image cache repaints
         // when it is ready); once it is, the cross-fade animates.
         if prev_tex.is_some() && t < 1.0 && ready {
