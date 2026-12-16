@@ -5,76 +5,42 @@
 //!
 //! Never when egui would draw them inside the main window instead (`embed_viewports`).
 
-use crate::app::{AppState, Mode};
+use crate::app::AppState;
 use std::time::Instant;
 
 /// Once per pass, after the UI.
 pub(crate) fn show(ctx: &egui::Context, st: &mut AppState) {
     if ctx.embed_viewports() {
         st.screens.identify = None;
-        st.screens.covers.clear();
         return;
     }
     covers(ctx, st);
     identify(ctx, st);
 }
 
-/// The covers: plain black. Shown only while `covers::wanted` says so: not shown in a pass, they
-/// close. The session KWin script keeps them out of the taskbar and Alt+Tab and hands the focus
-/// straight back when KWin gives it to one (as it maps, or on a click): Lodestar can't do either
-/// itself on Wayland (`with_taskbar` only works on Windows, `ViewportCommand::Focus` does nothing
-/// on Wayland and would raise Lodestar's window over the game on X11).
+/// The covers: plain black, on the screens `AppState::decide_covers` chose (in `logic`); a cover
+/// not drawn in a pass closes. The session KWin script keeps them out of the taskbar and Alt+Tab
+/// and hands the focus straight back when KWin gives it to one (as it maps, or on a click):
+/// Lodestar can't do either itself on Wayland (`with_taskbar` only works on Windows,
+/// `ViewportCommand::Focus` does nothing on Wayland and would raise Lodestar's window over the
+/// game on X11).
 fn covers(ctx: &egui::Context, st: &mut AppState) {
-    if !st.screens.available && !st.screens.cover_test {
-        st.screens.covers.clear();
-        return;
-    }
-    let now = Instant::now();
-    let focused = st.screens.cover_focused
-        || ctx.input(|i| {
-            i.viewport().focused == Some(true)
-                || i.raw.viewports.iter().any(|(id, v)| *id != egui::ViewportId::ROOT && v.focused == Some(true))
-        });
-    let in_front = st.screens.in_front(focused, now) && !st.shell.hidden;
-    if in_front && !focused && !st.screens.covers.is_empty() {
-        // Within the grace: look again once it's over.
-        ctx.request_repaint_after(crate::screens_app::FOCUS_GRACE);
-    }
-    let wanted = if st.screens.cover_test {
-        st.screens.list.iter().skip(1).map(|s| s.output.clone()).collect()
-    } else {
-        let mut sit = st.screens.cover_situation(st.quitting());
-        sit.controller = st.mode == Mode::Controller;
-        sit.focused = in_front;
-        crate::screens::covers::wanted(&st.config.screens, &sit)
-    };
-    if wanted != st.screens.covers {
-        log::info!("screens: covering {wanted:?}");
-        st.screens.covers = wanted;
-    }
     let mut cover_focused = false;
-    let round = st.screens.cover_round;
-    for output in st.screens.covers.clone() {
-        let monitor = st.screens.list.iter().find(|s| s.output == output).and_then(|s| s.index);
+    for c in st.screens.covers.clone() {
+        let monitor = st.screens.list.iter().find(|s| s.output == c.output).and_then(|s| s.index);
         let Some(monitor) = monitor.or(st.screens.cover_test.then_some(0)) else { continue };
         // The title changes every second from `AppState::cover_heartbeat`, not here.
         let builder = egui::ViewportBuilder::default()
-            .with_title(crate::screens::kwin::cover_title(&output, None))
+            .with_title(crate::screens::kwin::cover_title(&c.output, None))
             .with_decorations(false)
             .with_taskbar(false)
             .with_monitor(monitor);
-        let vid = cover_id(&output, round);
-        ctx.show_viewport_immediate(vid, builder, |ui, _class| {
+        ctx.show_viewport_immediate(c.id, builder, |ui, _class| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);
             cover_focused |= ui.input(|i| i.viewport().focused == Some(true));
         });
     }
     st.screens.cover_focused = cover_focused;
-}
-
-/// The viewport of the cover on `output` in cover round `round` (a new round, new windows).
-pub(crate) fn cover_id(output: &str, round: u64) -> egui::ViewportId {
-    egui::ViewportId::from_hash_of(("ls_cover", output, round))
 }
 
 fn identify(ctx: &egui::Context, st: &mut AppState) {

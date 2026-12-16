@@ -81,10 +81,14 @@ pub struct ScreensState {
     sent_at: Option<Instant>,
     /// The first script with the covers' rules for this game (its number, `Worker::set`).
     rules_from: Option<u64>,
-    /// The covers (ui/screen_windows.rs): which screens are covered now; a new number makes new
-    /// windows (each game starts with fresh ones, never ones the script left minimised).
-    pub covers: Vec<String>,
-    pub cover_round: u64,
+    /// The covers (ui/screen_windows.rs draws them): the screens covered now, each with its window.
+    /// Decided in `logic` (`decide_covers`), which also runs while Lodestar's window is hidden.
+    pub covers: Vec<Cover>,
+    /// Numbers the covers' windows: a cover made again gets a new window.
+    cover_serial: u64,
+    /// The next decision makes every cover anew (each game starts with fresh ones, never ones the
+    /// script left minimised).
+    renew_covers: bool,
     /// One of the covers had the focus last pass.
     pub cover_focused: bool,
     /// The covers' last sign of life (`cover_heartbeat`): its number and time.
@@ -96,6 +100,13 @@ pub struct ScreensState {
     /// `LODESTAR_COVER_TEST` (screenshot runs only): covers on every made-up screen but the
     /// first, all on monitor 0, to check they go with the process.
     pub cover_test: bool,
+}
+
+/// A cover: the screen (connector) it blacks out, and its window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cover {
+    pub output: String,
+    pub id: egui::ViewportId,
 }
 
 /// How long Lodestar may be out of the front before the covers close (focus passing between its
@@ -134,6 +145,28 @@ impl GameRun {
 }
 
 impl ScreensState {
+    /// Cover the screens `wanted` (connectors): covers that stay keep their windows, new ones get
+    /// new windows, and those that go (all of them when renewing) are minimised now.
+    fn set_covers(&mut self, ctx: &egui::Context, wanted: &[String]) {
+        let renew = std::mem::take(&mut self.renew_covers);
+        if !renew && self.covers.iter().map(|c| &c.output).eq(wanted) {
+            return;
+        }
+        log::info!("screens: covering {wanted:?}");
+        let mut old = std::mem::take(&mut self.covers);
+        for output in wanted {
+            let kept = old.iter().position(|c| !renew && c.output == *output).map(|i| old.remove(i));
+            let cover = kept.unwrap_or_else(|| {
+                self.cover_serial += 1;
+                Cover { output: output.clone(), id: cover_id(output, self.cover_serial) }
+            });
+            self.covers.push(cover);
+        }
+        for gone in old {
+            ctx.send_viewport_cmd_to(gone.id, egui::ViewportCommand::Minimized(true));
+        }
+    }
+
     /// At start: whether the settings work in this session, and (screenshot runs only) a made-up
     /// screen list.
     pub fn new(compositor: crate::launch::winhide_wayland::Compositor, scripted: bool) -> ScreensState {
@@ -270,6 +303,11 @@ fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, every: Durati
     ctx.request_repaint_after(every);
 }
 
+/// The window of the cover on `output` numbered `n`.
+fn cover_id(output: &str, n: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("ls_cover", output, n))
+}
+
 /// `DP-2:ASUS XG27AQDMG:2560x1440,HDMI-A-1:LG TV:3840x2160` → screens numbered in that order.
 fn fake_screens(spec: &str) -> Vec<Screen> {
     spec.split(',')
@@ -293,13 +331,16 @@ impl AppState {
     /// are read again when they changed), and put the main window on its screen when that is
     /// due. Nothing at all off KDE Plasma.
     pub(crate) fn poll_screens(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.screens.available {
+            self.look_at_screens(frame);
+            self.manage_session(ctx);
+        }
+        self.decide_covers(ctx);
         self.cover_heartbeat(ctx);
         if !self.screens.available {
             self.screens.place_at = None;
             return;
         }
-        self.look_at_screens(frame);
-        self.manage_session(ctx);
         if let Some(t) = self.screens.place_at {
             let now = Instant::now();
             if now < t {
@@ -309,6 +350,39 @@ impl AppState {
                 self.place_main_window(ctx);
             }
         }
+    }
+
+    /// Which screens are covered now (`covers::wanted`). From `logic`, which eframe runs even while
+    /// Lodestar's window gets no frames (minimised or hidden to the tray on Wayland: then it runs
+    /// no `ui`, which draws the covers). A cover that goes is minimised at once, so it is gone
+    /// even when no `ui` pass comes to close its window; the next pass that draws closes it.
+    pub(crate) fn decide_covers(&mut self, ctx: &egui::Context) {
+        let s = &self.screens;
+        let wanted: Vec<String> = if ctx.embed_viewports() || !(s.available || s.cover_test) {
+            vec![]
+        } else if s.cover_test {
+            s.list.iter().skip(1).map(|x| x.output.clone()).collect()
+        } else {
+            let focused = s.cover_focused
+                || ctx.input(|i| {
+                    i.viewport().focused == Some(true)
+                        || i.raw
+                            .viewports
+                            .iter()
+                            .any(|(id, v)| *id != egui::ViewportId::ROOT && v.focused == Some(true))
+                });
+            let hidden = self.shell.hidden;
+            let in_front = self.screens.in_front(focused, Instant::now()) && !hidden;
+            if in_front && !focused && !self.screens.covers.is_empty() {
+                // Within the grace: look again once it's over.
+                ctx.request_repaint_after(FOCUS_GRACE);
+            }
+            let mut sit = self.screens.cover_situation(self.quitting());
+            sit.controller = self.mode == Mode::Controller;
+            sit.focused = in_front;
+            screens::covers::wanted(&self.config.screens, &sit)
+        };
+        self.screens.set_covers(ctx, &wanted);
     }
 
     /// While covers are up, rename them every [`BEAT_EVERY`]: the session script hides them when
@@ -327,12 +401,8 @@ impl AppState {
         }
         s.beat_at = Some(now);
         s.beat += 1;
-        for output in &s.covers {
-            let title = kwin::cover_title(output, Some(s.beat));
-            ctx.send_viewport_cmd_to(
-                crate::ui::screen_windows::cover_id(output, s.cover_round),
-                egui::ViewportCommand::Title(title),
-            );
+        for c in &s.covers {
+            ctx.send_viewport_cmd_to(c.id, egui::ViewportCommand::Title(kwin::cover_title(&c.output, Some(s.beat))));
         }
         ctx.request_repaint_after(BEAT_EVERY);
     }
@@ -372,7 +442,7 @@ impl AppState {
         self.screens.pids_at = None;
         // Lodestar's screen read afresh on the next pass ("Same screen as Lodestar").
         self.screens.looked = None;
-        self.screens.cover_round += 1;
+        self.screens.renew_covers = true;
     }
 
     /// Keep the session script in step with the running game (each pass).
@@ -384,7 +454,7 @@ impl AppState {
             s.game = None;
             s.pids.clear();
             s.pid_job = None;
-            s.cover_round += 1;
+            s.renew_covers = true;
         }
         let covers = screens::covers::rules_needed(
             &self.config.screens,
@@ -635,6 +705,107 @@ mod tests {
         st.launch(id);
         assert_eq!(st.screens.game.as_ref().map(|g| g.id), Some(id), "Play is");
         assert!(exited(&mut st));
+    }
+
+    /// Lodestar playing a game on HDMI-A-1 with "…while playing", its rules loaded (a stand-in
+    /// worker), three screens.
+    fn playing(dir: &std::path::Path) -> AppState {
+        let mut st = AppState::for_test(dir);
+        st.screens.available = true;
+        st.screens.list = ["DP-2", "DP-3", "HDMI-A-1"]
+            .iter()
+            .enumerate()
+            .map(|(i, o)| Screen { output: o.to_string(), number: i as u32 + 1, index: Some(i), ..Default::default() })
+            .collect();
+        st.screens.here = Some("DP-2".into());
+        st.config.screens.blackout_playing = true;
+        let s = &mut st.screens;
+        s.game = Some(GameRun {
+            id: 7,
+            steam_appid: None,
+            output: Some("HDMI-A-1".into()),
+            here_pending: false,
+            started: Instant::now(),
+        });
+        s.worker = screens::session::Worker::start_with(|_| Some("s".into()), |_| {}, || {});
+        let n = s.worker.as_mut().unwrap().set(Some("rules".into()));
+        s.rules_from = Some(n);
+        let t = Instant::now();
+        while s.worker.as_ref().unwrap().loaded() < n && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        st
+    }
+
+    #[test]
+    fn covers_go_after_the_game_while_lodestar_is_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = playing(dir.path());
+        // Hidden to the tray (or minimised): on Wayland eframe then runs only `logic`, no `ui`.
+        st.shell.hidden = true;
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let logic_only = |st: &mut AppState| {
+            ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                st.decide_covers(ctx);
+                st.cover_heartbeat(ctx);
+            })
+        };
+        let out = logic_only(&mut st);
+        let covers = st.screens.covers.clone();
+        assert_eq!(covers.iter().map(|c| c.output.as_str()).collect::<Vec<_>>(), ["DP-2", "DP-3"]);
+        let titled = |out: &egui::LogicOutput, c: &Cover| {
+            out.viewport_commands
+                .get(&c.id)
+                .is_some_and(|v| v.iter().any(|x| matches!(x, egui::ViewportCommand::Title(_))))
+        };
+        assert!(covers.iter().all(|c| titled(&out, c)), "a sign of life for KWin's script");
+        // The game ends, Lodestar still hidden: the covers are minimised by that same kind of pass.
+        st.screens.game = None;
+        let out = logic_only(&mut st);
+        assert!(st.screens.covers.is_empty());
+        for c in &covers {
+            let cmds = out.viewport_commands.get(&c.id).cloned().unwrap_or_default();
+            assert!(cmds.contains(&egui::ViewportCommand::Minimized(true)), "{c:?}: {cmds:?}");
+            assert!(!titled(&out, c), "no more renaming");
+        }
+        // Nothing more for them after that.
+        let out = logic_only(&mut st);
+        assert!(covers.iter().all(|c| !out.viewport_commands.contains_key(&c.id)));
+    }
+
+    #[test]
+    fn covers_that_stay_keep_their_windows_and_a_new_game_gets_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = playing(dir.path());
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let pass = |st: &mut AppState| ctx.run_logic(&egui::RawInput::default(), |ctx| st.decide_covers(ctx));
+        pass(&mut st);
+        let first = st.screens.covers.clone();
+        // Lodestar's window moves to DP-3: DP-2's cover stays, DP-3's goes, nothing else changes.
+        st.screens.game.as_mut().unwrap().output = None;
+        st.screens.here = Some("DP-3".into());
+        let out = pass(&mut st);
+        assert_eq!(st.screens.covers[0], first[0], "the same window");
+        assert_eq!(st.screens.covers[1].output, "HDMI-A-1");
+        assert_ne!(st.screens.covers[1].id, first[1].id);
+        assert!(
+            out.viewport_commands
+                .get(&first[1].id)
+                .is_some_and(|v| v.contains(&egui::ViewportCommand::Minimized(true)))
+        );
+        assert!(!out.viewport_commands.contains_key(&first[0].id));
+        // Each game starts with fresh windows, never ones KWin's script left minimised.
+        let before = st.screens.covers.clone();
+        st.screens.renew_covers = true;
+        pass(&mut st);
+        let after = &st.screens.covers;
+        assert_eq!(
+            after.iter().map(|c| &c.output).collect::<Vec<_>>(),
+            before.iter().map(|c| &c.output).collect::<Vec<_>>()
+        );
+        assert!(after.iter().zip(&before).all(|(a, b)| a.id != b.id));
     }
 
     #[test]
