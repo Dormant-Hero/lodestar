@@ -40,6 +40,8 @@ pub(crate) struct AddMusicDlg {
     /// Unfold "Songs for games and categories" on the next frame.
     open_places: Option<bool>,
     place_names: places::Names,
+    /// "Songs for games and categories" was open last frame (the song list leaves it room).
+    places_open: bool,
 }
 
 /// What the screen wants after this frame.
@@ -155,12 +157,14 @@ pub(crate) fn add_music_dialog(
         drop_area(ui, st, d, pal);
         ui.add_space(10.0);
         let body_h = (body_height(ui, in_main) - 8.0).max(160.0);
-        let share = if places::shown(st) { 0.45 } else { 0.62 };
-        songs_list(ui, st, d, body_h * share, pal);
+        let top = ui.cursor().top();
+        songs_list(ui, st, d, body_h * if d.places_open { 0.4 } else { 0.62 }, pal);
         ui.add_space(8.0);
         theme_choice(ui, st, pal);
         ui.add_space(4.0);
-        places::places(ui, st, d, body_h * 0.3, pal);
+        // Songs per place get what is left of the body (less their heading); they scroll.
+        let left = top + body_h - ui.cursor().top() - 30.0;
+        places::places(ui, st, d, left.max(90.0), pal);
         let n = st.own_music.songs.len();
         // Done waits for an open file picker, so the songs chosen there aren't lost.
         let clicked = footer(ui, pal, Buttons::primary("Done", d.picker.is_none()), |ui| {

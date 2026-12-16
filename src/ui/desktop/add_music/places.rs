@@ -30,6 +30,7 @@ pub(super) fn shown(st: &AppState) -> bool {
 /// The section, folded until a song is chosen for a place or a game's Song… opened the screen;
 /// at most `max_h` tall (it scrolls past that).
 pub(super) fn places(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, max_h: f32, pal: &Pal) {
+    d.places_open = false;
     if !shown(st) {
         // Song… of a game with no songs added yet: say what comes first.
         if let Some(name) = d.pending.iter().find_map(|p| match p {
@@ -41,7 +42,7 @@ pub(super) fn places(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, max_h:
         return;
     }
     let open = st.config.controller.place_songs.any() || !d.pending.is_empty();
-    egui::CollapsingHeader::new(RichText::new("Songs for games and categories").strong().color(pal.text))
+    let r = egui::CollapsingHeader::new(RichText::new("Songs for games and categories").strong().color(pal.text))
         .id_salt("ls_add_music_places")
         .open(d.open_places.take())
         .default_open(open)
@@ -52,6 +53,7 @@ pub(super) fn places(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, max_h:
                 .auto_shrink([false, true])
                 .show(ui, |ui| section(ui, st, d, pal));
         });
+    d.places_open = r.openness > 0.0;
 }
 
 fn section(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, pal: &Pal) {
