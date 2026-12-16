@@ -240,6 +240,8 @@ pub struct AppState {
     pub music_preview: Option<(u64, PathBuf)>,
     /// Songs being copied into the music folder (`add_songs`), and what the last batch did.
     pub(crate) music_copy: Option<crossbeam_channel::Receiver<crate::media::music::Added>>,
+    /// Songs chosen while a batch was being copied: copied next.
+    pub(crate) music_queue: Vec<PathBuf>,
     pub music_note: Option<String>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
@@ -363,6 +365,7 @@ impl AppState {
             own_music,
             music_preview: None,
             music_copy: None,
+            music_queue: Vec::new(),
             music_note: None,
             switch: Default::default(),
             game_opts: Default::default(),

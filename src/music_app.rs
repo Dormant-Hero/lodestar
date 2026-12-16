@@ -40,15 +40,14 @@ impl AppState {
         self.music_preview.as_ref().map(|(_, p)| p.as_path())
     }
 
-    /// Copy the songs among `paths` into Lodestar's music folder on a background thread (one
-    /// batch at a time). False when a batch is still being copied.
-    pub fn add_songs(&mut self, paths: Vec<PathBuf>) -> bool {
-        if self.music_copy.is_some() {
-            return false;
+    /// Copy the songs among `paths` into Lodestar's music folder on a background thread, one
+    /// batch at a time: songs chosen while one is copying follow it.
+    pub fn add_songs(&mut self, paths: Vec<PathBuf>) {
+        self.music_queue.extend(paths);
+        if self.music_copy.is_some() || self.music_queue.is_empty() {
+            return;
         }
-        if paths.is_empty() {
-            return true;
-        }
+        let paths = std::mem::take(&mut self.music_queue);
         let (tx, rx) = crossbeam_channel::bounded(1);
         let dir = self.own_music.dir.clone();
         let started = std::thread::Builder::new().name("music-add".into()).spawn(move || {
@@ -58,12 +57,11 @@ impl AppState {
             self.music_copy = Some(rx);
             self.music_note = None;
         }
-        true
     }
 
-    /// Songs are being copied in.
+    /// Songs are being copied in (or wait for it).
     pub fn adding_songs(&self) -> bool {
-        self.music_copy.is_some()
+        self.music_copy.is_some() || !self.music_queue.is_empty()
     }
 
     /// Per pass: a batch of songs copied in. The folder is read again, and when only some
@@ -76,6 +74,7 @@ impl AppState {
             Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 self.music_copy = None;
                 self.own_music.refresh();
+                self.add_songs(vec![]);
                 return;
             }
         };
@@ -86,11 +85,16 @@ impl AppState {
         if let Some(names) = &mut m.songs
             && !added.added.is_empty()
         {
-            names.extend(added.added.iter().map(|p| self.own_music.name(p)));
+            for n in added.added.iter().map(|p| self.own_music.name(p)) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
             self.config.controller.set_theme_music(&key, m);
             self.save_config();
         }
         self.music_note = Some(added_text(&added));
+        self.add_songs(vec![]); // the next batch, if any
     }
 
     /// Remove an added song (the copy in Lodestar's music folder; never the original). The

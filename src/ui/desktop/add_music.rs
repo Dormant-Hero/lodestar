@@ -25,8 +25,6 @@ type Lengths = Vec<(PathBuf, Option<f64>)>;
 pub(crate) struct AddMusicDlg {
     /// The file or folder picker's answer.
     picker: Option<Receiver<Vec<PathBuf>>>,
-    /// Songs chosen while another batch was still being copied: copied after it.
-    waiting: Vec<PathBuf>,
     /// Lengths read so far (None: the song doesn't say), and the ones being read.
     lengths: HashMap<PathBuf, Option<f64>>,
     reading: Option<Receiver<Lengths>>,
@@ -45,12 +43,8 @@ pub(crate) enum Outcome {
 impl AddMusicDlg {
     /// Copy the songs among `paths` into the music folder (in the background).
     pub fn add_paths(&mut self, st: &mut AppState, paths: Vec<PathBuf>) {
-        self.waiting.extend(paths);
-        if st.add_songs(std::mem::take(&mut self.waiting)) {
-            self.note = None;
-        } else {
-            // Still copying the last batch: these follow it.
-        }
+        self.note = None;
+        st.add_songs(paths);
     }
 
     /// Answers from the background: picked files, lengths read.
@@ -59,15 +53,11 @@ impl AddMusicDlg {
             match rx.try_recv() {
                 Ok(paths) => {
                     self.picker = None;
-                    self.waiting.extend(paths);
+                    self.add_paths(st, paths);
                 }
                 Err(TryRecvError::Disconnected) => self.picker = None,
                 Err(TryRecvError::Empty) => {}
             }
-        }
-        if !self.waiting.is_empty() && !st.adding_songs() {
-            let paths = std::mem::take(&mut self.waiting);
-            self.add_paths(st, paths);
         }
         if let Some(rx) = &self.reading {
             match rx.try_recv() {
@@ -136,7 +126,7 @@ pub(crate) fn add_music_dialog(
     if !dropped.is_empty() {
         d.add_paths(st, dropped);
     }
-    if st.adding_songs() || !d.waiting.is_empty() || d.reading.is_some() || st.music_preview.is_some() {
+    if st.adding_songs() || d.reading.is_some() || st.music_preview.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
     let screen = ctx.content_rect();
@@ -196,7 +186,7 @@ fn drop_area(ui: &mut Ui, st: &AppState, d: &mut AddMusicDlg, pal: &Pal) {
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
             paint_icon(ui.painter(), r, Icon::Download, pal.dim);
             ui.label(RichText::new("Drop songs or a folder here").size(14.0).color(pal.text));
-            if st.adding_songs() || !d.waiting.is_empty() {
+            if st.adding_songs() {
                 lazy_spinner(ui, 12.0, pal.accent);
                 ui.label(RichText::new("Copying the songs…").size(12.0).color(pal.dim));
             } else if let Some(n) = d.note.as_ref().or(st.music_note.as_ref()) {
@@ -343,8 +333,11 @@ fn theme_choice(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
 
 impl DesktopUi {
     /// Open Add music (on top of whatever was open; already open, it stays as it is).
-    pub(super) fn open_add_music(&mut self) {
-        self.dlg.add_music.get_or_insert_with(AddMusicDlg::default);
+    pub(super) fn open_add_music(&mut self, st: &mut AppState) {
+        if self.dlg.add_music.is_none() {
+            st.music_note = None; // an earlier visit's
+            self.dlg.add_music = Some(AddMusicDlg::default());
+        }
     }
 }
 

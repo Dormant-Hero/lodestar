@@ -91,6 +91,20 @@ fn songs_copied_after_the_screen_closed_still_arrive_and_join_a_themes_picks() {
 }
 
 #[test]
+fn songs_chosen_while_others_copy_follow_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    write_file(&dir.path().join("One/a.mp3"), b"a");
+    write_file(&dir.path().join("Two/b.mp3"), b"b");
+    let mut d = AddMusicDlg::default();
+    d.add_paths(&mut st, vec![dir.path().join("One")]);
+    d.add_paths(&mut st, vec![dir.path().join("Two")]); // dropped while the first copies
+    assert!(st.adding_songs());
+    copied(&mut st);
+    assert_eq!(st.own_music.songs.len(), 2, "neither batch lost");
+}
+
+#[test]
 fn the_note_says_what_adding_did() {
     use crate::music_app::added_text;
     let a = music::Added { added: vec!["a".into(), "b".into()], already: 1, failed: vec![] };
