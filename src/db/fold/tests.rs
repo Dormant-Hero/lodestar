@@ -50,22 +50,39 @@ fn hidden_rows_fold_as_the_user_left_them() {
     assert!(hidden(&db, steam));
 }
 
-/// The user hid the game, and later a row of it came back for a scan (Steam left the game out
-/// once, so Lutris's copy was listed again): that row being in view was no choice of the user's,
-/// so the game stays hidden. The same for a game an add-on claims again.
+/// A game an add-on claims again: the row that came back while the add-on didn't claim it was in
+/// view because the scan listed it again, so the add-on game stays as the user left it.
 #[test]
-fn a_row_that_came_back_after_the_hide_leaves_the_game_hidden() {
-    let (db, steam, lutris) = two_copies();
-    db.set_hidden(steam, true).unwrap();
-    db.conn.execute("UPDATE games SET modified = added - 3600 WHERE id = ?1", [steam]).unwrap();
-    fold_same_hours(&db.conn, lutris, steam).unwrap();
-    assert!(hidden(&db, steam));
+fn a_game_claimed_again_stays_hidden_or_in_view() {
+    let (db, addon, back) = two_copies();
+    db.set_hidden(addon, true).unwrap();
+    fold_claimed(&db.conn, back, addon).unwrap();
+    assert!(hidden(&db, addon), "the user hid the add-on game");
 
-    let (db, steam, lutris) = two_copies();
-    db.set_hidden(steam, true).unwrap();
-    db.conn.execute("UPDATE games SET modified = added - 3600 WHERE id = ?1", [steam]).unwrap();
-    fold_claimed(&db.conn, lutris, steam).unwrap();
-    assert!(hidden(&db, steam));
+    let (db, addon, back) = two_copies();
+    db.set_hidden(back, true).unwrap();
+    fold_claimed(&db.conn, back, addon).unwrap();
+    assert!(!hidden(&db, addon), "hiding the row that came back tidied the list");
+}
+
+/// A game that takes the place of a row the user hid (a RomM game downloaded, a game an add-on
+/// claims) starts out hidden, so the game stays hidden; one in view stays in view.
+#[test]
+fn a_game_taking_a_hidden_rows_place_stays_hidden() {
+    let place = |hide: bool| {
+        let mut db = Db::open_memory().unwrap();
+        db.merge_scan(&[ScannedGame::new(Source::Romm, "7", "Hades")], &[Source::Romm]).unwrap();
+        let romm = db.load_all().unwrap()[0].id;
+        db.set_hidden(romm, hide).unwrap();
+        let mut on_disk = ScannedGame::new(Source::Addon, "files/hades", "Hades");
+        on_disk.absorbs = vec![(Source::Romm, "7".into())];
+        db.merge_scan(&[on_disk], &[Source::Addon]).unwrap();
+        let all = db.load_all().unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        all[0].hidden
+    };
+    assert!(place(true));
+    assert!(!place(false));
 }
 
 fn link(name: &str) -> crate::model::GameLink {

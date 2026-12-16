@@ -5,12 +5,14 @@
 //! play count (added up; playtime the larger of the two where both rows count the same hours),
 //! last played (the later one), tags (both sets), custom name, rating, launch / controller
 //! overrides (each only where the row that stays has none of its own), own artwork and edits
-//! (field by field, [`merge`]), and its places in the user's collections. Hidden is not carried over: hiding
-//! the extra copy was the way to tidy the list, and it must not hide the game that stays. The
-//! other way round, a row that goes while in view brings the game that stays back into view: the
-//! user may have tidied the two copies by hiding the one that stays. Only a hide set before the
-//! row that goes was there stays (that row came back for a scan, and its being in view was no
-//! choice of the user's).
+//! (field by field, [`merge`]), and its places in the user's collections.
+//!
+//! The game that stays is hidden only when both rows were: hiding the extra copy was the way to
+//! tidy the list, and so was hiding the one that stays while keeping the other in view. A row a
+//! scan lists again later (Steam left the game out once, Steam was switched off for a while)
+//! starts out hidden when the game it is a copy of is hidden (`Db::merge_scan`), so folding it
+//! back keeps the game hidden. A game an add-on claims again keeps its own "hidden"
+//! ([`fold_claimed`]): the row that came back was listed again on its own.
 //! Fetched artwork / metadata move only when the row that stays has none.
 
 use crate::model::{Art, sort_key};
@@ -19,15 +21,17 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Move what the user gave row `from` to row `to`, then delete `from`.
 pub(super) fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
-    fold_rows(conn, from, to, Count::Add)
+    fold_rows(conn, from, to, Count::Add, Hidden::Both)
 }
 
 /// [`fold_into`] for a game an add-on claims again (`scan::claims`): its row came back while
 /// the add-on stopped claiming it, with the hours its library counts, which already moved to
 /// the add-on game the first time. Playtime is the larger of the two instead of added up; play
-/// counts (Lodestar's own launches of each row) still add up.
+/// counts (Lodestar's own launches of each row) still add up. The add-on game stays hidden or in
+/// view as it was: the row that came back was in view because the scan listed it again, not
+/// because the user put it there.
 pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> {
-    fold_rows(conn, from, to, Count::Larger)
+    fold_rows(conn, from, to, Count::Larger, Hidden::Kept)
 }
 
 /// [`fold_into`] for a row whose hours the game that stays counts too: a Steam game Lutris lists
@@ -37,7 +41,7 @@ pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> 
 /// after it came back (Steam left the game out for a scan) adds nothing; play counts (Lodestar's
 /// own launches of each row) still add up.
 pub(super) fn fold_same_hours(conn: &Connection, from: i64, to: i64) -> Result<()> {
-    fold_rows(conn, from, to, Count::Larger)
+    fold_rows(conn, from, to, Count::Larger, Hidden::Both)
 }
 
 /// How the playtime of two rows combines.
@@ -47,8 +51,17 @@ enum Count {
     Larger,
 }
 
-fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count) -> Result<()> {
-    move_user_data(conn, from, to, count)?;
+/// Whether the game that stays is hidden.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hidden {
+    /// Only when both rows were.
+    Both,
+    /// As it was (the row that goes came back on its own).
+    Kept,
+}
+
+fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden) -> Result<()> {
+    move_user_data(conn, from, to, count, hidden)?;
     replace_in_collections(conn, from, Some(to))?;
     conn.execute("DELETE FROM games WHERE id = ?1", [from])?;
     Ok(())
@@ -72,15 +85,13 @@ struct UserData {
     fetched_meta: String,
     added: Option<i64>,
     hidden: bool,
-    /// When the user last changed the row (the `games_modified` trigger).
-    modified: Option<i64>,
 }
 
 fn read(conn: &Connection, id: i64) -> Result<UserData> {
     Ok(conn.query_row(
         "SELECT favorite, playtime_secs, play_count, last_played, user_name, user_rating, tags_json, user_art_json, \
          launch_override_json, controller_override, edits_json, fetched_at, fetched_art_json, fetched_meta_json, added, \
-         hidden, modified FROM games WHERE id = ?1",
+         hidden FROM games WHERE id = ?1",
         [id],
         |r| {
             Ok(UserData {
@@ -100,7 +111,6 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
                 fetched_meta: r.get(13)?,
                 added: r.get(14)?,
                 hidden: r.get::<_, i64>(15)? != 0,
-                modified: r.get(16)?,
             })
         },
     )?)
@@ -138,13 +148,12 @@ pub(super) fn replace_in_collections(conn: &Connection, old: i64, new: Option<i6
 }
 
 /// Move what the user gave row `from` onto row `to` (see the module docs).
-fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count) -> Result<()> {
+fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden) -> Result<()> {
     let a = read(conn, from)?;
     let mut b = read(conn, to)?;
     b.favorite |= a.favorite;
-    let hidden_before_from = matches!((b.modified, a.added), (Some(hid), Some(came)) if hid < came);
-    if b.hidden && !a.hidden && !hidden_before_from {
-        b.hidden = false;
+    if hidden == Hidden::Both {
+        b.hidden &= a.hidden;
     }
     b.playtime = match count {
         Count::Add => b.playtime.max(0).saturating_add(a.playtime.max(0)),

@@ -60,6 +60,12 @@ impl Db {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// Run `sql` on the library: tests setting up what an older version (or time) left.
+    #[cfg(test)]
+    pub(crate) fn exec_for_test(&self, sql: &str) -> Result<()> {
+        Ok(self.conn.execute_batch(sql)?)
+    }
+
     fn init(conn: Connection) -> Result<Db> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
@@ -411,7 +417,7 @@ impl Db {
         kept.extend(dropped.iter().map(|d| d.shortcut.clone()));
         let mut renames = Renames { vanished: vanished_rows(&tx, &ok, &kept)?, new_names: new_names(&tx, &games)? };
         for g in &games {
-            upsert_scanned(&tx, g, &ok, &mut renames, now, &mut stats)?;
+            upsert_scanned(&tx, g, &ok, &seen, &mut renames, now, &mut stats)?;
         }
         absorb_replaced(&tx, &games, &seen)?;
         stats.removed += fold_shortcuts(&tx, dropped, &ok, &seen)?;
@@ -1104,11 +1110,12 @@ fn held_rows(conn: &Connection, parts: &[crate::scan::Part]) -> Result<HashSet<(
 }
 
 /// Update the row of scanned game `g` (keeping the larger playtime and the later last-played)
-/// or insert it.
+/// or insert it ([`starts_hidden`]).
 fn upsert_scanned(
     conn: &Connection,
     g: &ScannedGame,
     ok: &HashSet<Source>,
+    seen: &HashSet<(Source, String)>,
     renames: &mut Renames,
     now: i64,
     stats: &mut MergeStats,
@@ -1155,11 +1162,12 @@ fn upsert_scanned(
             stats.updated += 1;
         }
         None => {
+            let hidden = starts_hidden(conn, g, seen)?;
             conn.prepare_cached(&format!(
                 "INSERT INTO games (id, source, source_id, name, sort_name, installed, install_dir, launch_json, \
                  art_json, meta_json, playtime_secs, last_played, added, size_bytes, platform, source_launch_options, \
-                 emu_json, installs_json, source_label) \
-                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+                 emu_json, installs_json, source_label, hidden) \
+                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
                 Db::NEXT_GAME_ID
             ))?
             .execute(params![
@@ -1181,11 +1189,48 @@ fn upsert_scanned(
                 emu,
                 installs,
                 g.source_label,
+                hidden as i64,
             ])?;
             stats.added += 1;
         }
     }
     Ok(())
+}
+
+/// Whether the new row of scanned game `g` starts out hidden: it is another copy of a game the
+/// library holds and the user hid that game. That is an entry naming another library's game
+/// (`duplicate_of`: a Steam game Lutris lists, listed on its own while Steam leaves the game out
+/// or is switched off), or a game taking the place of rows the library holds (`absorbs`: a RomM
+/// game now on disk, a game an add-on claims), when all of those are hidden. The rows fold into
+/// one later, hidden only when both are ([`fold`]): a new row in view would otherwise bring a
+/// game the user hid back into view, first next to it and then for good.
+fn starts_hidden(conn: &Connection, g: &ScannedGame, seen: &HashSet<(Source, String)>) -> Result<bool> {
+    let mut hidden_of = conn.prepare_cached("SELECT hidden FROM games WHERE source = ?1 AND source_id = ?2")?;
+    let mut hidden_of = |src: Source, sid: &str| -> Result<Option<bool>> {
+        Ok(hidden_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?.map(|h| h != 0))
+    };
+    if let Some((target, sid)) = &g.duplicate_of {
+        for store in stores_of(target) {
+            if let Some(hidden) = hidden_of(*store, sid)? {
+                return Ok(hidden);
+            }
+        }
+    }
+    // The rows `absorb_replaced` folds into this one (one still listed on its own stays).
+    let mut absorbed = vec![];
+    for (src, sid) in g.absorbs.iter().filter(|k| !seen.contains(*k)) {
+        absorbed.extend(hidden_of(*src, sid)?);
+    }
+    Ok(!absorbed.is_empty() && absorbed.iter().all(|h| *h))
+}
+
+/// The libraries a game of `library` named by an entry may be stored under: Heroic shortcuts
+/// name the app, not the store it is stored under now.
+fn stores_of(library: &Source) -> &[Source] {
+    match library {
+        Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
+        _ => std::slice::from_ref(library),
+    }
 }
 
 /// Entries another game took the place of (a RomM game downloaded: the ROM on disk is the
@@ -1252,12 +1297,7 @@ fn fold_shortcuts(
         let mut to = None;
         let mut target = &d.target;
         for _ in 0..=dropped.len() {
-            // Heroic shortcuts name the app, not the store it is stored under now.
-            let stores: &[Source] = match target.0 {
-                Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
-                _ => std::slice::from_ref(&target.0),
-            };
-            for store in stores.iter().filter(|s| ok.contains(s)) {
+            for store in stores_of(&target.0).iter().filter(|s| ok.contains(s)) {
                 if let Some(id) = id_of(*store, &target.1)? {
                     to = Some((id, *store, target));
                     break;

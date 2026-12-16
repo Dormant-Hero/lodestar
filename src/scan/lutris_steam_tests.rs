@@ -241,6 +241,93 @@ fn hiding_the_steam_copy_doesnt_hide_the_game() {
     assert!(db.get(lutris).unwrap().is_none());
 }
 
+/// Steam's Hades and Lutris's copy, both hidden by a version before "modified" was kept
+/// (`modified` empty): the fold keeps the game hidden. When Steam leaves the game out of a scan,
+/// Lutris's copy is listed again, hidden as the game is, and folding it back on the next good
+/// scan keeps the game hidden.
+#[test]
+fn a_hidden_game_stays_hidden_when_steam_leaves_it_out_once() {
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    let (steam, lutris) = listed_twice(&mut db);
+    db.set_hidden_many(&[steam, lutris], true).unwrap();
+    db.exec_for_test("UPDATE games SET modified = NULL").unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(game(&db, Source::Steam, "100").hidden, "the fold keeps the game hidden");
+
+    std::fs::remove_file(steamapps(tmp.path()).join("appmanifest_100.acf")).unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(game(&db, Source::Lutris, "8").hidden, "the copy listed again doesn't show the game");
+
+    steam_ok(tmp.path());
+    scan_db(&mut db, tmp.path(), &[]);
+    assert_eq!(row_keys(&db), [key(Source::Lutris, "9"), key(Source::Steam, "100")]);
+    assert!(game(&db, Source::Steam, "100").hidden);
+}
+
+/// The same with the game hidden a day ago, and Lodestar's background ProtonDB refresh writing
+/// the Steam row in between: what Lodestar fetches on its own changes nothing about it.
+#[test]
+fn a_hidden_game_stays_hidden_after_a_protondb_refresh() {
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    let (steam, lutris) = listed_twice(&mut db);
+    db.set_hidden_many(&[steam, lutris], true).unwrap();
+    db.exec_for_test("UPDATE games SET modified = modified - 86400, added = added - 864000").unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(game(&db, Source::Steam, "100").hidden);
+
+    std::fs::remove_file(steamapps(tmp.path()).join("appmanifest_100.acf")).unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    let back = game(&db, Source::Lutris, "8");
+    assert!(back.hidden);
+    db.exec_for_test(&format!("UPDATE games SET added = added - 60 WHERE id = {}", back.id)).unwrap();
+    let g = db.get(steam).unwrap().unwrap();
+    let mut meta = g.meta.clone();
+    meta.protondb = Some("gold".into());
+    db.set_fetched(steam, &g.art, &meta).unwrap();
+
+    steam_ok(tmp.path());
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(db.get(back.id).unwrap().is_none());
+    assert!(game(&db, Source::Steam, "100").hidden);
+}
+
+/// The user hid the Steam game long ago, and later played Lutris's copy and made it a favourite:
+/// the game they had in view stays in view, a favourite.
+#[test]
+fn a_game_kept_in_view_through_lutris_stays_in_view() {
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    let (steam, lutris) = listed_twice(&mut db);
+    db.set_hidden(steam, true).unwrap();
+    db.set_favorite(lutris, true).unwrap();
+    db.exec_for_test(&format!(
+        "UPDATE games SET added = added - 864000, modified = modified - 800000 WHERE id = {steam};
+         UPDATE games SET added = added - 400000 WHERE id = {lutris};"
+    ))
+    .unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    let g = game(&db, Source::Steam, "100");
+    assert!(!g.hidden && g.favorite, "{g:?}");
+}
+
+/// Steam switched off while the game is hidden: Lutris's copy is listed, hidden as well, and the
+/// game is still hidden once Steam is back on.
+#[test]
+fn a_hidden_game_stays_hidden_while_steam_is_off() {
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    let steam = game(&db, Source::Steam, "100").id;
+    db.set_hidden(steam, true).unwrap();
+    scan_db(&mut db, tmp.path(), &[Source::Steam]);
+    assert!(game(&db, Source::Lutris, "8").hidden);
+    assert!(!game(&db, Source::Lutris, "9").hidden, "another game isn't hidden");
+    scan_db(&mut db, tmp.path(), &[]);
+    assert!(game(&db, Source::Steam, "100").hidden);
+}
+
 /// A first scan while Steam's scan fails shows Lutris's Steam games nowhere; the first good one
 /// shows them as Steam games.
 #[test]
