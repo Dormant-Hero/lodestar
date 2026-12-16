@@ -436,6 +436,28 @@ pub struct ThemeMusic {
     pub songs: Option<Vec<String>>,
 }
 
+impl YourSongs {
+    pub const ALL: [YourSongs; 3] = [YourSongs::No, YourSongs::Instead, YourSongs::AsWell];
+
+    /// "Music for this theme" (a theme with its own music).
+    pub fn label(self) -> &'static str {
+        match self {
+            YourSongs::No => "Its own music",
+            YourSongs::Instead => "Your songs instead",
+            YourSongs::AsWell => "Its music and your songs",
+        }
+    }
+
+    /// Settings: its own → yours instead → both → its own.
+    pub fn next(self) -> YourSongs {
+        match self {
+            YourSongs::No => YourSongs::Instead,
+            YourSongs::Instead => YourSongs::AsWell,
+            YourSongs::AsWell => YourSongs::No,
+        }
+    }
+}
+
 fn is_default_yours(y: &YourSongs) -> bool {
     *y == YourSongs::No
 }

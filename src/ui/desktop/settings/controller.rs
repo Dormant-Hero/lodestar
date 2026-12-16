@@ -372,7 +372,9 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let mut ch = false;
     heading(ui, "Videos and sounds", pal);
     let theme = &st.controller_theme.file;
-    let (sounds_theme, music_theme) = (!theme.sounds.is_empty(), !theme.music.is_empty());
+    let (sounds_theme, music_theme) = (!theme.sounds.is_empty(), !theme.music.is_empty() || st.own_songs_play());
+    let songs = st.own_music.songs.len();
+    let mut add_music = false;
     let c = &mut st.config.controller;
     ch |= ui
         .checkbox(&mut c.theme_videos, "Theme videos")
@@ -408,13 +410,27 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     };
     audio(ui, "ls_ctl_nav_sounds", "Navigation sounds", &mut c.nav_sounds, sounds_theme);
     audio(ui, "ls_ctl_music", "Background music", &mut c.music, music_theme);
+    ui.horizontal(|ui| {
+        let words = match songs {
+            0 => "No songs added yet.".to_string(),
+            1 => "1 song added.".to_string(),
+            n => format!("{n} songs added."),
+        };
+        ui.label(RichText::new(words).size(12.0).color(pal.dim));
+        if ui.link("Add music…").clicked() {
+            add_music = true;
+        }
+    });
     hint_text(
         ui,
-        "Automatic plays them when the controller theme brings its own. \
-         They play only in controller mode, never while a game runs. Volume and the music folder are \
-         in controller mode: Settings → Audio.",
+        "Automatic plays them when the controller theme brings its own, and music once you've added \
+         songs. They play only in controller mode, never while a game runs. Volume and the music \
+         folder are in controller mode: Settings → Audio.",
         pal,
     );
+    if add_music {
+        st.desktop_open = Some(crate::app::DesktopOpen::AddMusic); // opens over Settings
+    }
     ch
 }
 

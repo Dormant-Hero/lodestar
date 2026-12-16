@@ -88,6 +88,8 @@ pub(crate) enum Action {
     EditVideo(GameId),
     /// Open "Add videos", reading these files / folders.
     AddVideos(Vec<std::path::PathBuf>),
+    /// Add music (menu → Add music…, Settings → Controller).
+    AddMusic,
     /// Ctrl+click: add / remove a game from the multi-selection.
     SelectToggle(GameId),
     /// Shift+click: select the range from the anchor to this game.
@@ -184,6 +186,7 @@ impl DesktopUi {
                 let d = self.dlg.add_videos.get_or_insert_with(|| add_videos::AddVideosDlg::new(st));
                 d.add_paths(st, paths);
             }
+            Action::AddMusic => self.open_add_music(st),
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),

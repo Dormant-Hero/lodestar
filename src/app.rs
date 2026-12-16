@@ -136,6 +136,8 @@ pub enum DesktopOpen {
     AddVideos,
     /// Add videos, with ES-DE's videos already listed.
     ReviewFoundVideos,
+    /// Add music.
+    AddMusic,
 }
 
 pub struct AppState {
