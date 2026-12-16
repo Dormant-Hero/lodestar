@@ -800,15 +800,15 @@ fn read_font(p: &Path) -> Option<Vec<u8>> {
     read_font_within(p, MAX_FONT_BYTES)
 }
 
-/// Read a font file of at most `max` bytes. A file that grows past `max` while it is read is
-/// refused, not read in full.
+/// Read a font file of at most `max` bytes. A longer file is refused by what was read, not by
+/// the size it had before, so one that grows while it is read is refused too, not read in full.
 fn read_font_within(p: &Path, max: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     let meta = std::fs::metadata(p).ok()?;
-    if !meta.is_file() || meta.len() > max {
+    if !meta.is_file() {
         return None;
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity(meta.len().min(max + 1) as usize);
     std::fs::File::open(p).ok()?.take(max + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > max {
         return None;
