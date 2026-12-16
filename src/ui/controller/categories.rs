@@ -46,6 +46,11 @@ pub(crate) fn checklist(lib: &Library) -> Vec<(&'static str, Vec<(Category, Stri
         .collect()
 }
 
+/// A category's name as controller mode shows it (desktop Add music lists them too).
+pub(crate) fn name_of(c: &Collection) -> String {
+    card_name(c)
+}
+
 impl ControllerUi {
     /// The category under the focus, when the player can hide it: a card of the collections
     /// screen, or the focused row of a home page.

@@ -90,6 +90,8 @@ pub(crate) enum Action {
     AddVideos(Vec<std::path::PathBuf>),
     /// Add music (menu → Add music…, Settings → Controller).
     AddMusic,
+    /// A game's right-click menu → Song…: Add music, ready to choose the game's song.
+    GameSong(GameId),
     /// Ctrl+click: add / remove a game from the multi-selection.
     SelectToggle(GameId),
     /// Shift+click: select the range from the anchor to this game.
@@ -187,6 +189,7 @@ impl DesktopUi {
                 d.add_paths(st, paths);
             }
             Action::AddMusic => self.open_add_music(st),
+            Action::GameSong(id) => self.open_game_song(st, id),
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
