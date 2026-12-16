@@ -332,6 +332,22 @@ fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
         uncount(&mut report.per_source, g.source);
     }
     report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
+    // A shortcut into one of those entries (a Lutris desktop shortcut into a Steam game Lutris
+    // lists) starts a game this scan lists nowhere: left alone as well, not counted as listed
+    // under the entry's library.
+    loop {
+        let (into, rest): (Vec<DroppedShortcut>, Vec<DroppedShortcut>) = std::mem::take(&mut report.dropped_shortcuts)
+            .into_iter()
+            .partition(|d| report.left_alone.contains(&d.target));
+        report.dropped_shortcuts = rest;
+        if into.is_empty() {
+            break;
+        }
+        for d in into {
+            uncount(&mut report.per_source, d.shortcut.0);
+            report.left_alone.push(d.shortcut);
+        }
+    }
     dropped.len()
 }
 

@@ -184,7 +184,7 @@ fn while_steams_scan_fails_its_games_lutris_lists_are_left_out() {
     let r = run_all(&scan_ctx(tmp.path(), &[]));
     assert!(r.per_source.iter().any(|(s, x)| *s == Source::Steam && x.error.is_some()), "{:?}", r.per_source);
     assert_eq!(keys(&r.games), [key(Source::Lutris, "9")]);
-    assert_eq!(left_alone(&r), ["desktop:hades-steam.desktop", "lutris:8"]);
+    assert_eq!(left_alone(&r), ["desktop:hades-steam.desktop", "desktop:net.lutris.hades-8.desktop", "lutris:8"]);
     assert_eq!((found(&r, Source::Lutris), found(&r, Source::Desktop)), (1, 0));
 }
 
@@ -214,6 +214,19 @@ fn while_steams_scan_fails_lutris_doesnt_say_its_games_are_under_steam() {
     assert!(row_keys(&db).is_empty());
     let l = lutris(&r);
     assert_eq!((l.found, l.elsewhere), (0, vec![]));
+}
+
+/// Lutris's menu shortcut into Hades starts the Steam game, which a fresh library lists nowhere
+/// while Steam's scan fails: Desktop doesn't say it is listed under Lutris.
+#[test]
+fn while_steams_scan_fails_desktop_doesnt_say_its_games_are_under_lutris() {
+    let (tmp, _r) = home();
+    steam_failing(tmp.path());
+    let mut db = Db::open_memory().unwrap();
+    let r = scan_db(&mut db, tmp.path(), &[]);
+    assert_eq!(row_keys(&db), [key(Source::Lutris, "9")]);
+    let desktop = &r.per_source.iter().find(|(s, _)| *s == Source::Desktop).unwrap().1;
+    assert_eq!((desktop.found, desktop.elsewhere.clone()), (0, vec![]));
 }
 
 /// Steam switched off: Lutris's copy is the game, and Lutris's shortcut into it starts it.
