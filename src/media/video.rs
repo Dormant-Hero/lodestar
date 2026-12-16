@@ -79,7 +79,8 @@ pub fn ffmpeg_args(path: &Path, size: [u32; 2], fps: u32, plays: u32, sound: boo
         size[0], size[1]
     );
     if sound {
-        v.extend(["-map", "0:v:0"].map(OsString::from));
+        // The first video stream that isn't an attached cover picture, as ffmpeg picks alone.
+        v.extend(["-map", "0:V:0"].map(OsString::from));
     }
     for a in ["-an", "-sn", "-dn", "-vf", &vf, "-f", "image2pipe", "-c:v", "ppm", "-"] {
         v.push(a.into());
@@ -639,7 +640,7 @@ mod tests {
         let w = ffmpeg_args(Path::new("/v.mp4"), [640, 368], 24, 0, true);
         let w: Vec<String> = w.iter().map(|x| x.to_string_lossy().into_owned()).collect();
         let at = |k: &str| w.iter().position(|x| x == k).unwrap();
-        assert_eq!(w[at("-map") + 1], "0:v:0");
+        assert_eq!(w[at("-map") + 1], "0:V:0", "the video, not a cover picture");
         assert!(
             w.windows(2).any(|p| p[0] == "-map" && p[1] == "0:a:0"),
             "no '?': no sound track fails, played again without"
