@@ -129,7 +129,10 @@ pub(super) fn pump(mut src: Box<dyn SoundSource>, sh: &Shared, fps: u32, sink: &
             let mut block: Vec<f32> = ahead.drain(..BLOCK * 2).collect();
             used += BLOCK as u64;
             if gain == 0.0 && target == 0.0 {
-                continue; // not to be heard: dropped, keeping the place
+                // Not to be heard: dropped, keeping the place. The mixer may take another
+                // video's sound meanwhile, so the next heard stretch opens a new way.
+                way = None;
+                continue;
             }
             for f in block.as_chunks_mut::<2>().0 {
                 gain = if target > gain { (gain + step).min(target) } else { (gain - step).max(target) };
@@ -138,7 +141,7 @@ pub(super) fn pump(mut src: Box<dyn SoundSource>, sh: &Shared, fps: u32, sink: &
             }
             send(&mut way, block, sink);
         }
-        if ended && (ahead.len() < BLOCK * 2 || sh.done.load(Ordering::Acquire)) {
+        if ended && ahead.len() < BLOCK * 2 {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -245,9 +248,10 @@ mod tests {
         let (sink, got) = keeping();
         let quit = Arc::new(AtomicBool::new(false));
         let (s2, q2) = (sh.clone(), quit.clone());
-        let t = std::thread::spawn(move || pump(Box::new(tone(5.0)), &s2, 24, &sink, &q2));
-        // Heard, but no picture yet: only the lead is handed on.
+        // Heard (said again while waiting, as the renderer does every frame), but no picture
+        // yet: only the lead is handed on.
         sh.hear(true);
+        let t = std::thread::spawn(move || pump(Box::new(tone(5.0)), &s2, 24, &sink, &q2));
         assert!(wait(|| got.lock().1.len() >= (LEAD_SECS * f64::from(RATE)) as usize * 2 - BLOCK * 2));
         std::thread::sleep(Duration::from_millis(50));
         let lead = got.lock().1.len() / 2;
@@ -255,7 +259,15 @@ mod tests {
         assert_eq!(got.lock().0, 1, "one way to the mixer");
         // A second of pictures: a second more of sound.
         sh.frames.store(24, Ordering::Release);
-        assert!(wait(|| got.lock().1.len() / 2 >= RATE as usize + lead - BLOCK));
+        assert!(
+            wait(|| {
+                sh.hear(true);
+                got.lock().1.len() / 2 >= RATE as usize + lead - BLOCK
+            }),
+            "{} {lead} ways {}",
+            got.lock().1.len() / 2,
+            got.lock().0
+        );
         let samples = got.lock().1.clone();
         assert!(samples[0].abs() < 0.01, "fades in from silence");
         let peak = samples[RATE as usize..].iter().fold(0f32, |m, s| m.max(s.abs()));

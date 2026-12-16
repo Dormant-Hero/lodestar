@@ -215,6 +215,8 @@ pub struct Renderer {
     videos: crate::media::video::Videos,
     /// The selected game's own video as last drawn, for the blurred pictures under it.
     game_video: Option<video::Shown>,
+    /// The game's video heard, and the frame it was last drawn in (video.rs).
+    heard: Option<video::Heard>,
     /// Gradient meshes (gradient.rs), reused while their element doesn't change.
     gradients: gradient::GradientCache,
     /// Appear / disappear transitions per element (motion.rs).
@@ -520,6 +522,7 @@ impl Renderer {
             aspect_key: None,
             videos: Default::default(),
             game_video: None,
+            heard: None,
             gradients: Default::default(),
             fx_states: HashMap::new(),
             steps: Vec::new(),
@@ -537,6 +540,7 @@ impl Renderer {
             self.item_sizes.clear();
             self.states.clear();
             self.game_video = None;
+            self.heard = None;
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
@@ -625,6 +629,7 @@ impl Renderer {
         // a tile per game), so what one draw used this frame is still there for the next.
         if self.upkept != Some(self.frame_nr) {
             let last = self.upkept.replace(self.frame_nr);
+            self.hush_unseen_video();
             self.gradients.next_frame();
             self.sweep_states();
             self.trim_arrangements(last);

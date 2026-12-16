@@ -120,9 +120,10 @@ struct Shared {
     silent: AtomicBool,
 }
 
-/// A video's sound may be heard this long after the renderer last said so: a few frames, so
-/// it fades out soon after the video leaves the screen (another game, desktop mode).
-const HEAR_SECS: f64 = 0.2;
+/// A video's sound may be heard this long after the renderer last said so, so it fades out soon
+/// after nothing draws it (desktop mode, a hidden window) yet a slow frame doesn't interrupt it.
+/// Another game selected stops it at once (the renderer says so).
+const HEAR_SECS: f64 = 0.4;
 
 impl Shared {
     fn want(&self) {

@@ -42,6 +42,15 @@ pub(super) struct Shown {
     amount: f32,
 }
 
+/// The game's video heard: its file and plays (its decoder), and the frame it was last drawn
+/// in. Only one is heard at a time, the first drawn in a frame.
+#[derive(Clone, Debug)]
+pub(super) struct Heard {
+    file: PathBuf,
+    plays: u32,
+    frame: u64,
+}
+
 /// How long a blurred picture of the game's background takes to fade out once the game's
 /// video shows, and to come back after it.
 pub(super) const UNDER_VIDEO_SECS: f32 = 0.35;
@@ -95,8 +104,18 @@ impl Renderer {
         let ctx = f.painter.ctx().clone();
         // While it waits, it starts and stays at its first frame, so it begins there at once.
         let left = f64::from(play.delay) - (f.now - since);
-        // The selected game's own video can be heard; a theme's own never is.
-        let sound = games && self.opts.video_sound != VideoSound::Off;
+        // The selected game's own video can be heard; a theme's own never is. A second one of
+        // the game's drawn in the same frame (a theme showing it twice) plays silently.
+        let frame = self.frame_nr;
+        let taken = self.heard.as_ref().is_some_and(|h| h.frame == frame && (h.file != file || h.plays != play.plays));
+        let sound = games && self.opts.video_sound != VideoSound::Off && !taken;
+        if sound {
+            // Taken for this frame; one heard before (another game's) stops now.
+            if let Some(h) = self.heard.take_if(|h| h.file != file || h.plays != play.plays) {
+                self.videos.hear(&h.file, h.plays, false);
+            }
+            self.heard = Some(Heard { file: file.clone(), plays: play.plays, frame });
+        }
         let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0, sound);
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(f64::from(limits::VIDEO_DELAY.max))));
@@ -157,6 +176,15 @@ impl Renderer {
             f.painter.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         1.0 - st.under_video
+    }
+
+    /// Once per egui frame: the game's video heard wasn't drawn in the last one (another game
+    /// selected, it ended or waits again): its sound stops now, not when it runs out.
+    pub(super) fn hush_unseen_video(&mut self) {
+        let frame = self.frame_nr;
+        if let Some(h) = self.heard.take_if(|h| h.frame + 1 < frame) {
+            self.videos.hear(&h.file, h.plays, false);
+        }
     }
 
     /// Paint a video frame in the element's box, `amount` faded in.

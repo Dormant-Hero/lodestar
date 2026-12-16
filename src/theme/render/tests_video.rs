@@ -414,16 +414,25 @@ type Heard = std::sync::Arc<parking_lot::Mutex<(usize, usize)>>;
 type Asked = std::sync::Arc<parking_lot::Mutex<Vec<bool>>>;
 
 impl Harness {
-    /// Its videos' sounds go to a test mixer; "Game video sound" as `sound`.
+    /// Its videos' sounds go to a test mixer which, like the app's, plays the latest handed to
+    /// it and lets the one before go; "Game video sound" as `sound`.
     fn listen(&mut self, sound: VideoSound) -> (Heard, Asked) {
         let heard: Heard = Default::default();
         let h = heard.clone();
         self.r.videos.sink = Some(std::sync::Arc::new(move |rx: crossbeam_channel::Receiver<Vec<f32>>| {
-            h.lock().0 += 1;
+            let way = {
+                let mut g = h.lock();
+                g.0 += 1;
+                g.0
+            };
             let h = h.clone();
             std::thread::spawn(move || {
-                for b in rx {
-                    h.lock().1 += b.len() / 2;
+                while let Ok(b) = rx.recv() {
+                    let mut g = h.lock();
+                    if g.0 != way {
+                        return; // another one handed over since
+                    }
+                    g.1 += b.len() / 2;
                 }
             });
         }));
@@ -543,4 +552,31 @@ fn a_themes_own_video_is_never_heard_and_off_decodes_no_sound() {
     assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0);
     assert_eq!(heard.lock().0, 0, "no way to the mixer opened");
     assert_eq!(*asked.lock(), [false]);
+}
+
+#[test]
+fn back_on_a_game_its_sound_is_heard_again_at_once() {
+    let (_d, a, b) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]", vec![game(1, Some(&a)), game(2, Some(&b))]);
+    let (heard, _) = h.listen(VideoSound::Heard);
+    assert!(until_heard(&mut h, &heard, 0));
+    assert!(h.heard_over(&heard, Some(1), 1.0) > SOME, "the next game's");
+    // Back on the first (its video carries on where it was): heard again within moments.
+    h.frame(Some(0));
+    assert!(h.heard_over(&heard, Some(0), 0.4) > SOME / 2, "not held up by the way the mixer let go");
+}
+
+#[test]
+fn a_theme_showing_the_games_video_twice_is_heard_once() {
+    let (_d, a, _) = own_videos();
+    let twice = "path = [\"video:{art.video}\", \"x.png\"]\n\n[[games.elements]]\ntype = \"image\"\nid = \"w\"\n\
+        size = [0.2, 0.2]\npath = [\"video:{art.video}\", \"x.png\"]\nvideo_plays = 3";
+    let mut h = Harness::new(twice, vec![game(1, Some(&a))]);
+    let (heard, asked) = h.listen(VideoSound::Heard);
+    assert!(until_heard(&mut h, &heard, 0));
+    assert!(h.heard_over(&heard, Some(0), 1.0) > SOME);
+    assert_eq!(heard.lock().0, 1, "one way to the mixer, not two taking turns");
+    let mut asked = asked.lock().clone();
+    asked.sort();
+    assert_eq!(asked, [false, true], "the second one plays without its sound");
 }
