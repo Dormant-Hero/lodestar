@@ -132,11 +132,27 @@ pub fn cover_title(output: &str, beat: Option<u64>) -> String {
 /// stuck and hides them (until a title changes again).
 pub const STALE_AFTER_MS: u64 = 5000;
 
+/// How long after a game window is placed a move of its own to another screen is undone, and how
+/// often at most (`session_script`).
+pub const SETTLE_MS: u64 = 10_000;
+pub const SETTLE_TRIES: u32 = 2;
+
 /// The session script: every window KWin adds from now on that belongs to the game (its pid is
 /// one of the game's, or its class is the game's Steam class) is sent to the session's screen.
 /// Windows already there are left where they are, except those of `new_pids` (processes the last
 /// script didn't know yet), so a window the player moved isn't moved back when the script is
 /// loaded again.
+///
+/// The screen is the session's, fixed when the game was started: never the screen in front or
+/// under the mouse when the window opens. Sending a window there doesn't activate it (KWin's
+/// `Window::sendToOutput` only moves it; an active window takes the active screen with it).
+/// A fullscreen window is fullscreen on its new screen, and one that goes fullscreen later stays
+/// there (KWin fullscreens a window on its own screen unless the game names another).
+///
+/// A game that puts itself on another screen right after (an SDL display index, a remembered
+/// position) is sent back, at most [`SETTLE_TRIES`] times within [`SETTLE_MS`] of being placed:
+/// enough for a game that moves once as it starts, never a tug of war, and a window the player
+/// moves later stays where they put it.
 pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
     let list = |p: &[u32]| p.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
     format!(
@@ -156,16 +172,44 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
          \x20   }}\n\
          \x20   return null;\n\
          }}\n\
-         function place(w) {{\n\
-         \x20   if (target === \"\" || !w.normalWindow || !isGame(w)) {{\n\
-         \x20       return;\n\
-         \x20   }}\n\
+         function send(w) {{\n\
          \x20   const o = screenNamed(target);\n\
          \x20   if (o !== null && (w.output === null || w.output.name !== target)) {{\n\
          \x20       workspace.sendClientToScreen(w, o);\n\
          \x20   }}\n\
          }}\n\
+         const settleMs = {settle_ms};\n\
+         const settling = new Map();\n\
+         function settle(w) {{\n\
+         \x20   const s = settling.get(w);\n\
+         \x20   if (s === undefined) {{\n\
+         \x20       return;\n\
+         \x20   }}\n\
+         \x20   if (Date.now() - s.at > settleMs || s.tries >= {settle_tries}) {{\n\
+         \x20       settling.delete(w);\n\
+         \x20       return;\n\
+         \x20   }}\n\
+         \x20   if (w.output !== null && w.output.name !== target) {{\n\
+         \x20       s.tries += 1;\n\
+         \x20       send(w);\n\
+         \x20   }}\n\
+         }}\n\
+         function place(w) {{\n\
+         \x20   if (target === \"\" || !w.normalWindow || !isGame(w)) {{\n\
+         \x20       return;\n\
+         \x20   }}\n\
+         \x20   send(w);\n\
+         \x20   if (!settling.has(w)) {{\n\
+         \x20       settling.set(w, {{ at: Date.now(), tries: 0 }});\n\
+         \x20       w.outputChanged.connect(function () {{\n\
+         \x20           settle(w);\n\
+         \x20       }});\n\
+         \x20   }}\n\
+         }}\n\
          workspace.windowAdded.connect(place);\n\
+         workspace.windowRemoved.connect(function (w) {{\n\
+         \x20   settling.delete(w);\n\
+         }});\n\
          for (const w of workspace.windowList()) {{\n\
          \x20   if (newPids.includes(w.pid)) {{\n\
          \x20       place(w);\n\
@@ -177,6 +221,8 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
         new = list(new_pids),
         class = js_str(s.class.as_deref().unwrap_or("")),
         target = js_str(s.output.as_deref().unwrap_or("")),
+        settle_ms = SETTLE_MS,
+        settle_tries = SETTLE_TRIES,
         covers = if s.covers { cover_rules() } else { String::new() },
     )
 }
@@ -357,6 +403,10 @@ mod tests {
         assert!(t.contains("const gameClass = \"steam_app_570\";"), "{t}");
         assert!(t.contains("const target = \"HDMI-A-1\";"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(place);"), "{t}");
+        // A game moving itself off the screen as it starts is sent back, a few times at most.
+        assert!(t.contains("const settleMs = 10000;"), "{t}");
+        assert!(t.contains("if (Date.now() - s.at > settleMs || s.tries >= 2)"), "{t}");
+        assert!(t.contains("settling.set(w, { at: Date.now(), tries: 0 });"), "{t}");
         assert!(t.contains("if (newPids.includes(w.pid))"), "only new processes' windows already there");
         assert!(t.contains("w.pid !== me &&"), "never Lodestar's own windows");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
