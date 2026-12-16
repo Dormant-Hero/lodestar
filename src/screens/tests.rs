@@ -187,3 +187,55 @@ fn screen_settings_are_written_only_once_set() {
     assert_eq!(back.screens.controller, c.screens.controller);
     assert!(!back.tray_icon);
 }
+
+#[test]
+fn automatic_leaves_the_window_where_it_is() {
+    let s = join(&owners_sys(), &[], Some(KWIN_CONFIG.as_bytes()));
+    let cfg = ScreensConfig::default();
+    for (controller, fullscreen) in [(false, false), (false, true), (true, false), (true, true)] {
+        for here in [None, Some("DP-3")] {
+            assert_eq!(placement(&cfg, controller, fullscreen, &s, here), Placement::Stay);
+        }
+    }
+}
+
+#[test]
+fn the_window_goes_to_the_chosen_screen() {
+    let live = vec![
+        Live { index: 0, name: Some("DP-3".into()), size: (2560, 1440), position: (0, 0) },
+        Live { index: 1, name: Some("DP-2".into()), size: (2560, 1440), position: (2560, 0) },
+    ];
+    let s = join(&owners_sys()[..2], &live, None);
+    let tv = ScreenRef { output: "HDMI-A-1".into(), name: "HDMI".into(), id: None };
+    let cfg = ScreensConfig { desktop: Some(ScreenRef::of(&s[1])), controller: Some(ScreenRef::of(&s[0])) };
+    assert_eq!(s[1].output, "DP-2");
+    // Desktop mode: a KWin script sends the window.
+    assert_eq!(placement(&cfg, false, false, &s, Some("DP-3")), Placement::Send("DP-2".into()));
+    assert_eq!(placement(&cfg, false, false, &s, None), Placement::Send("DP-2".into()));
+    // Already there: nothing.
+    assert_eq!(placement(&cfg, false, false, &s, Some("DP-2")), Placement::Stay);
+    // Controller mode, fullscreen: fullscreen on winit's monitor; not fullscreen: the script.
+    assert_eq!(placement(&cfg, true, true, &s, Some("DP-2")), Placement::Fullscreen(0));
+    assert_eq!(placement(&cfg, true, false, &s, Some("DP-2")), Placement::Send("DP-3".into()));
+    // A monitor winit doesn't list is sent by the script even when fullscreen.
+    let mut unlisted = s.clone();
+    unlisted[0].index = None;
+    assert_eq!(placement(&cfg, true, true, &unlisted, None), Placement::Send("DP-3".into()));
+    // Not connected now: Automatic.
+    let away = ScreensConfig { desktop: Some(tv.clone()), controller: Some(tv) };
+    assert_eq!(placement(&away, false, false, &s, None), Placement::Stay);
+    assert_eq!(placement(&away, true, true, &s, None), Placement::Stay);
+}
+
+#[test]
+fn the_remembered_place_is_skipped_only_for_a_chosen_screen_on_kde() {
+    use crate::launch::winhide_wayland::Compositor;
+    let chosen = ScreensConfig {
+        desktop: Some(ScreenRef { output: "DP-2".into(), ..Default::default() }),
+        ..Default::default()
+    };
+    assert!(places_desktop_window(&chosen, Compositor::Kwin, false));
+    assert!(!places_desktop_window(&chosen, Compositor::Kwin, true), "controller mode starts fullscreen");
+    assert!(!places_desktop_window(&chosen, Compositor::Other, false));
+    assert!(!places_desktop_window(&ScreensConfig::default(), Compositor::Kwin, false));
+}

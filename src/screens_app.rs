@@ -1,8 +1,9 @@
 //! `AppState`'s side of the screen settings (screens.rs): the connected screens, kept up to date
-//! from winit's monitors, and which one Lodestar's window is on.
+//! from winit's monitors, which one Lodestar's window is on, and putting the window on the chosen
+//! screen at start and after a mode change.
 
-use crate::app::AppState;
-use crate::screens::{self, Screen};
+use crate::app::{AppState, Mode};
+use crate::screens::{self, Placement, Screen};
 use std::time::{Duration, Instant};
 
 /// How often winit's monitor list is looked at (a cheap call; the files are read only when it
@@ -22,6 +23,8 @@ pub struct ScreensState {
     looked: Option<Instant>,
     /// `LODESTAR_FAKE_SCREENS` (screenshot runs): this list instead of the real one.
     fake: Option<Vec<Screen>>,
+    /// The main window is to be put on its screen at this time (start, a mode change).
+    place_at: Option<Instant>,
 }
 
 impl ScreensState {
@@ -29,7 +32,20 @@ impl ScreensState {
     /// screen list.
     pub fn new(compositor: crate::launch::winhide_wayland::Compositor, scripted: bool) -> ScreensState {
         let fake = scripted.then(|| std::env::var("LODESTAR_FAKE_SCREENS").ok()).flatten().map(|v| fake_screens(&v));
-        ScreensState { available: screens::available(compositor), fake, ..Default::default() }
+        ScreensState {
+            available: screens::available(compositor),
+            fake,
+            place_at: Some(Instant::now()),
+            ..Default::default()
+        }
+    }
+
+    /// Put the main window on its screen in `after` (a mode change: once the compositor has
+    /// applied it).
+    pub fn place_after(&mut self, after: Duration) {
+        self.place_at = Some(Instant::now() + after);
+        // Where the window is now, read again first.
+        self.looked = None;
     }
 }
 
@@ -52,11 +68,54 @@ fn fake_screens(spec: &str) -> Vec<Screen> {
 }
 
 impl AppState {
-    /// Once per pass (`App::logic`): look at winit's monitors now and then; read the screens'
-    /// names again when they changed. Nothing at all off KDE Plasma.
-    pub(crate) fn poll_screens(&mut self, frame: &eframe::Frame) {
+    /// Once per pass (`App::logic`): look at winit's monitors now and then (the screens' names
+    /// are read again when they changed), and put the main window on its screen when that is
+    /// due. Nothing at all off KDE Plasma.
+    pub(crate) fn poll_screens(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if !self.screens.available {
+            self.screens.place_at = None;
+            return;
+        }
+        self.look_at_screens(frame);
+        if let Some(t) = self.screens.place_at {
+            let now = Instant::now();
+            if now < t {
+                ctx.request_repaint_after(t - now);
+            } else if self.screens.looked.is_some() {
+                self.screens.place_at = None;
+                self.place_main_window(ctx);
+            }
+        }
+    }
+
+    /// The main window goes on its chosen screen (nothing when it is Automatic or not connected).
+    fn place_main_window(&mut self, ctx: &egui::Context) {
+        let controller = self.mode == Mode::Controller;
+        let s = &self.screens;
+        let p =
+            screens::placement(&self.config.screens, controller, self.wants_fullscreen(), &s.list, s.here.as_deref());
+        log::info!("screens: the main window {p:?}");
+        match p {
+            Placement::Stay => {}
+            Placement::Fullscreen(i) => ctx.send_viewport_cmd(egui::ViewportCommand::SetMonitor(i)),
+            Placement::Send(output) => {
+                screens::kwin::run_soon("place", screens::kwin::place_script(std::process::id(), &output));
+            }
+        }
+    }
+
+    /// Controller mode going fullscreen: on its chosen screen when there is one.
+    pub(crate) fn controller_fullscreen(&self) -> egui::ViewportCommand {
+        let s = &self.screens;
+        match screens::placement(&self.config.screens, true, true, &s.list, None) {
+            Placement::Fullscreen(i) if s.available => egui::ViewportCommand::SetMonitor(i),
+            _ => egui::ViewportCommand::Fullscreen(true),
+        }
+    }
+
+    fn look_at_screens(&mut self, frame: &eframe::Frame) {
         let s = &mut self.screens;
-        if !s.available || s.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+        if s.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
             return;
         }
         s.looked = Some(Instant::now());

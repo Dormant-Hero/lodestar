@@ -118,6 +118,9 @@ impl App {
         st.no_launch = scripted;
         st.window_restorable = !is_wayland(|k| std::env::var_os(k));
         st.screens = crate::screens_app::ScreensState::new(crate::launch::winhide_wayland::detect(), scripted);
+        if scripted {
+            crate::screens::kwin::set_off();
+        }
         let had_games = !games.is_empty();
         st.set_games(games);
         // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
@@ -189,7 +192,14 @@ impl App {
             }
             self.st.mode = m;
             let fs = m == Mode::Controller && self.st.wants_fullscreen();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fs));
+            ctx.send_viewport_cmd(if fs {
+                self.st.controller_fullscreen()
+            } else {
+                egui::ViewportCommand::Fullscreen(false)
+            });
+            // Checked again once the compositor has applied the change (a window that isn't
+            // fullscreen is moved then).
+            self.st.screens.place_after(std::time::Duration::from_millis(400));
             self.st.style_generation += 1;
         }
     }
@@ -659,7 +669,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.st.poll_background();
-        self.st.poll_screens(frame);
+        self.st.poll_screens(ctx, frame);
         self.st.poll_game_options(ctx);
         self.st.run_due_rescan();
         self.st.expire_toasts();

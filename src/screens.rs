@@ -6,13 +6,21 @@
 //!
 //! * `list.rs`: the connected screens, named and numbered the way KDE's Display Configuration
 //!   does (EDID model, connector, KDE's priority), joined with winit's monitors.
+//! * `kwin.rs`: the KWin scripts that move windows to a screen.
+//!
+//! Where Lodestar's own window goes ([`placement`]): fullscreen controller mode asks for
+//! fullscreen on the chosen monitor (`ViewportCommand::SetMonitor`, which on Wayland is the
+//! protocol's own `xdg_toplevel.set_fullscreen(output)`); a normal window is sent there by a
+//! KWin script.
 //!
 //! CONTRACT: `available(compositor)` says whether the settings work in this session;
 //! `ScreenRef::resolve(screens)` finds a chosen screen among the connected ones (None: not
-//! connected now, so Automatic); `Screen::label()` is the picker's text.
+//! connected now, so Automatic); `Screen::label()` is the picker's text; `placement(..)` is
+//! pure.
 
 use serde::{Deserialize, Serialize};
 
+pub mod kwin;
 pub mod list;
 
 pub use list::Screen;
@@ -42,6 +50,48 @@ impl ScreensConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// What to do with Lodestar's main window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Leave it where it is (Automatic, the screen isn't connected, or it is there already).
+    Stay,
+    /// Fullscreen on winit's monitor with this index.
+    Fullscreen(usize),
+    /// Send it to this screen (connector) with a KWin script.
+    Send(String),
+}
+
+/// Where Lodestar's main window should go: `controller` mode or desktop mode, fullscreen or
+/// not; `here` is the screen it is on now, when known.
+pub fn placement(
+    cfg: &ScreensConfig,
+    controller: bool,
+    fullscreen: bool,
+    list: &[Screen],
+    here: Option<&str>,
+) -> Placement {
+    let chosen = if controller { &cfg.controller } else { &cfg.desktop };
+    let Some(s) = chosen.as_ref().and_then(|r| r.resolve(list)) else { return Placement::Stay };
+    if here == Some(s.output.as_str()) {
+        return Placement::Stay;
+    }
+    match (controller && fullscreen, s.index) {
+        (true, Some(i)) => Placement::Fullscreen(i),
+        // winit doesn't list it: a fullscreen window is moved by KWin like any other.
+        _ => Placement::Send(s.output.clone()),
+    }
+}
+
+/// A screen is chosen for desktop mode's window and this session can place it there: the place
+/// it was left in isn't restored at start (X11), the chosen screen decides.
+pub fn places_desktop_window(
+    cfg: &ScreensConfig,
+    compositor: crate::launch::winhide_wayland::Compositor,
+    controller_start: bool,
+) -> bool {
+    cfg.desktop.is_some() && available(compositor) && !controller_start
 }
 
 /// A chosen screen, as kept in the config.
