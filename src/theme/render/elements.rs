@@ -90,6 +90,21 @@ impl Renderer {
         size: ImgSize,
         adjust: Adjust,
     ) -> Option<PathBuf> {
+        self.pick_image_by(theme, images, b, tpl, fallbacks, size, &|_| adjust)
+    }
+
+    /// `pick_image_adjusted` with the change each candidate would be loaded with.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pick_image_by(
+        &mut self,
+        theme: &Theme,
+        images: &mut ImageCache,
+        b: &Binder,
+        tpl: &str,
+        fallbacks: &[String],
+        size: ImgSize,
+        adjust: &dyn Fn(&Path) -> Adjust,
+    ) -> Option<PathBuf> {
         let mut cands = std::mem::take(&mut self.candidates);
         let mut found = None;
         for entry in std::iter::once(tpl).chain(fallbacks.iter().map(String::as_str)) {
@@ -99,7 +114,7 @@ impl Renderer {
             found = cands
                 .iter()
                 .filter_map(|c| self.candidate_path(theme, t.stored(), c))
-                .find(|p| !images.is_failed_adjusted(p, size, adjust));
+                .find(|p| !images.is_failed_adjusted(p, size, adjust(p)));
             if found.is_some() {
                 break;
             }
@@ -126,23 +141,31 @@ impl Renderer {
         let common = &*self.look_switches(common);
         let sh = f.sh();
         let size = super::prefetch::image_size(common, f.sw(), sh, f.ppp);
-        let adjust = picture_adjust(common);
         let b = f.base;
-        let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
+        // A game's background placement for elements bound to its background (Arrange mode).
+        let crop_of = |c: &Path| b.image_crop(path, fallbacks, c);
+        let (sw, ppp) = (f.sw(), f.ppp);
+        let adjust_of = |c: &Path| super::prefetch::image_adjust(common, fit, sw, sh, ppp, crop_of(c));
+        let chosen = self.pick_image_by(f.theme, f.images, &b, path, fallbacks, size, &adjust_of);
+        let crop = chosen.as_deref().and_then(crop_of);
+        let adjust = super::prefetch::image_adjust(common, fit, sw, sh, ppp, crop);
         let bound =
             std::iter::once(path).chain(fallbacks.iter().map(String::as_str)).any(|p| super::expr::template(p).bound());
         let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
-        let tex = chosen.as_deref().and_then(|p| f.images.get_adjusted(p, size, adjust));
-        let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
-        let prev_tex = prev_tex.and_then(|p| f.images.get_adjusted(&p, size, adjust));
+        let tex = chosen.as_deref().and_then(|p| f.images.get_blurred(p, size, adjust));
+        let (prev, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, crop, tex.is_some(), now, fade_secs);
+        // The picture fading out is drawn as it was shown: with its own game's placement and the
+        // blur made for it.
+        let prev_crop = prev.as_ref().and_then(|(_, c)| *c);
+        let prev_tex = prev.and_then(|(p, c)| {
+            f.images.get_blurred(&p, size, super::prefetch::image_adjust(common, fit, sw, sh, ppp, c))
+        });
         // While the new picture is still decoding nothing moves (the image cache repaints
         // when it is ready); once it is, the cross-fade animates.
         if prev_tex.is_some() && t < 1.0 && ready {
             f.out.animating = true;
         }
-        // A game's background placement for elements bound to its background (Arrange mode).
-        let crop = chosen.as_deref().and_then(|c| b.image_crop(path, fallbacks, c));
         let opaque = common.blur.get() > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
         let alpha = common.opacity.get();
         // A tint changing across the picture (two colours along an axis); else its first colour.
@@ -157,6 +180,11 @@ impl Renderer {
             if tile && (common.size[0] <= 0.0 || common.size[1] <= 0.0) {
                 // A tiled picture fills its box: without one (a theme that sizes it only in
                 // some layouts) there is nothing to fill.
+                return rect;
+            }
+            if common.blur.get() > 0.0 && adjust.pre_blurred() {
+                // Blurred when it was decoded: one picture, as opaque as the taps made it.
+                paint_pre_blurred(&f.painter, rect, tex, fit, tint, a, crop);
                 return rect;
             }
             let tint = fade(tint, a);
@@ -212,7 +240,7 @@ impl Renderer {
             && t < 1.0
         {
             let a = if opaque { alpha } else { alpha * (1.0 - te) };
-            last_rect = Some(paint(f, pt, a, None));
+            last_rect = Some(paint(f, pt, a, prev_crop));
             drew_any = true;
         }
         if let Some(tx) = &tex {

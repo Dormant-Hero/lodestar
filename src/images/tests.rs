@@ -524,3 +524,104 @@ fn a_drawing_is_made_no_bigger_than_the_most() {
     let (w, h, _) = raster_size(1.0, 1.0, RASTER_SIDE);
     assert!(w <= RASTER_SIDE && (w as usize * h as usize * 4) <= RASTER_BYTES, "{w}x{h}");
 }
+
+#[test]
+fn a_pre_blur_spreads_by_its_sigma_once_the_picture_is_drawn() {
+    // A 0.05 blur over a box one screen high: a 100 px tall picture drawn there is magnified
+    // 10 times, so 5 px of it spread 0.05; three passes of radius 5 spread sqrt(5 * 6) ≈ 5.5.
+    let b = |fit| PreBlur::new(0.05, 1.0, 1.0, fit).unwrap();
+    assert_eq!(b(BlurFit::Cover).boxes(100, 100), [(5, 3); 2]);
+    // A wide picture: covering takes the taller scale, containing the wider one, stretching each.
+    assert_eq!(b(BlurFit::Cover).boxes(200, 100), [(5, 3); 2]);
+    assert_eq!(b(BlurFit::Contain).boxes(200, 100), [(10, 3); 2]);
+    assert_eq!(b(BlurFit::Stretch).boxes(200, 100), [(10, 3), (5, 3)]);
+    assert_eq!(b(BlurFit::Cover).boxes(0, 100), [(0, 0); 2]);
+    // A box with one side follows the picture's shape on the other: scaled by the side it has.
+    assert_eq!(PreBlur::new(0.05, 0.0, 1.0, BlurFit::Cover).unwrap().boxes(200, 100), [(5, 3); 2]);
+    assert_eq!(PreBlur::new(0.05, 2.0, 0.0, BlurFit::Contain).unwrap().boxes(200, 100), [(5, 3); 2]);
+    // No box: drawn a pixel to a pixel, on a screen 200 px high the blur spreads 10 of them.
+    assert_eq!(PreBlur::natural(0.05, 200.0).unwrap().boxes(30, 400), [(10, 3); 2]);
+    assert_ne!(PreBlur::natural(0.05, 200.0), PreBlur::natural(0.05, 400.0));
+    // No box from `new`, or nothing to blur: no pre-blur.
+    assert!(PreBlur::new(0.05, 0.0, 0.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::new(0.0, 1.0, 1.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::new(f32::NAN, 1.0, 1.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::natural(0.05, 0.0).is_none());
+    assert!(PreBlur::natural(0.0, 200.0).is_none());
+}
+
+#[test]
+fn a_pre_blurred_picture_is_blurred_once_it_is_decoded() {
+    let mut img = egui::ColorImage::filled([21, 21], egui::Color32::BLACK);
+    img.pixels[10 * 21 + 10] = egui::Color32::WHITE;
+    let plain = img.clone();
+    let adjust = Adjust::NONE.with_blur(PreBlur::new(0.1, 1.0, 1.0, BlurFit::Cover));
+    assert!(adjust.pre_blurred() && !adjust.is_none());
+    adjust.apply(&mut img);
+    let at = |i: &egui::ColorImage, x: usize, y: usize| i.pixels[y * 21 + x].r();
+    assert!(at(&img, 10, 10) < 255 && at(&img, 10, 10) > 0);
+    // Spread evenly across and down (the passes round down in turn, so to a step).
+    let (across, down) = (at(&img, 12, 10), at(&img, 10, 12));
+    assert!(across > 0 && across.abs_diff(down) <= 1, "{across} {down}");
+    // The colour change alone leaves the picture be.
+    let mut same = plain.clone();
+    Adjust::NONE.apply(&mut same);
+    assert_eq!(same.pixels, plain.pixels);
+}
+
+#[test]
+fn a_blurred_picture_stands_in_for_its_copy_for_another_box_while_that_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut cache = ImageCache::new(&ctx, tmp.path().join("thumbs"));
+    let src = tmp.path().join("c.png");
+    write_png(&src, 600, 300, false);
+    let blurred = |w: f32| Adjust::NONE.with_blur(PreBlur::new(0.06, w, 1.0, BlurFit::Cover));
+    let (wide, wider) = (blurred(1.778), blurred(1.8));
+    let t0 = Instant::now();
+    let first = loop {
+        cache.begin_frame();
+        if let Some(t) = cache.get_blurred(&src, ImgSize::Thumb, wide) {
+            break t;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "never loaded");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    // The window changed shape: the copy for the new box is asked for, the old one shows.
+    let shown = cache.get_blurred(&src, ImgSize::Thumb, wider).expect("the ready copy stands in");
+    assert_eq!(shown.id(), first.id());
+    assert!(cache.is_loading_adjusted(&src, ImgSize::Thumb, wider));
+    // Not for a sharp picture, nor for one blurred by another amount.
+    assert!(cache.get_blurred(&src, ImgSize::Thumb, Adjust::NONE).is_none());
+    let other = Adjust::NONE.with_blur(PreBlur::new(0.02, 1.8, 1.0, BlurFit::Cover));
+    assert!(cache.get_blurred(&src, ImgSize::Thumb, other).is_none());
+    // Once the new copy is ready, it is the one drawn.
+    let t0 = Instant::now();
+    loop {
+        cache.begin_frame();
+        let t = cache.get_blurred(&src, ImgSize::Thumb, wider).unwrap();
+        if t.id() != first.id() {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "the new copy never came");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_small_blur_spreads_about_as_far_as_asked() {
+    // n passes of radius r spread a point by sqrt(n r (r + 1) / 3).
+    let spread = |(r, n): (usize, usize)| ((n * r * (r + 1)) as f32 / 3.0).sqrt();
+    for tenths in 7..=40 {
+        let s = tenths as f32 / 10.0;
+        let got = spread(box_for(s));
+        assert!((got - s).abs() / s < 0.25, "asked {s}, spreads {got} with {:?}", box_for(s));
+    }
+    // Too little to see: nothing. Past 1.5 pixels: three passes, as close to a gaussian.
+    assert_eq!(box_for(0.4), (0, 0));
+    assert_eq!(box_for(0.0), (0, 0));
+    assert_eq!(box_for(f32::NAN), (0, 0));
+    assert_eq!(box_for(5.0), (5, 3));
+    // Two passes rather than one box when both come as close.
+    assert_eq!(box_for(2.0), (2, 2));
+}

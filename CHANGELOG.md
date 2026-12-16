@@ -28,6 +28,12 @@
 - When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it
   for up to a minute and reads your keys from it, instead of showing them as empty until its next start.
 - Clearing a key while your desktop's keyring isn't running no longer says that the keyring didn't respond.
+- Blurred backgrounds in controller mode (themes, imported ones too, and a game's page, its achievements and Now
+  playing) are a smooth blur now instead of several faint copies of the picture laid around its shapes.
+- The Lodestar and Lodestar Ambient themes blur the picture behind the shelf further, so it reads as a soft wash
+  instead of a second, bigger copy of the picture beside the sharp one.
+- A game's page in controller mode, its achievements and Now playing blur the picture behind them further too, into
+  the same soft wash.
 
 ## 0.18.14 — 15 December 2026
 

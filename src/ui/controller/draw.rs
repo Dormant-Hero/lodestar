@@ -66,14 +66,25 @@ impl ControllerUi {
                         now,
                     );
                 } else {
-                    details::prefetch(&mut st.images, game, st.config.controller.hides_blurred());
+                    details::prefetch(&mut st.images, game, st.config.controller.hides_blurred(), screen);
                 }
             }
-            // Themed pages: the renderer loads the neighbours' pictures itself.
-            Screen::Details if !themed_details => {
-                for i in [self.game_sel + 1, self.game_sel.wrapping_sub(1)] {
-                    if let Some(g) = self.list_ids.get(i).and_then(|&id| st.library.get(id)) {
-                        details::prefetch(&mut st.images, g, st.config.controller.hides_blurred());
+            Screen::Details => {
+                let hide = st.config.controller.hides_blurred();
+                // Now playing, which Play opens, blurs the hero (the page may blur a banner or cover
+                // instead, or blur differently).
+                if !hide
+                    && let Some(g) = self.details.as_ref().and_then(|d| st.library.get(d.game))
+                    && let Some(hero) = g.art.hero.as_deref()
+                {
+                    PLAYING_BLURRED.prefetch(&mut st.images, hero, screen, g.edits.background_placement);
+                }
+                // Themed pages: the renderer loads the neighbours' pictures itself.
+                if !themed_details {
+                    for i in [self.game_sel + 1, self.game_sel.wrapping_sub(1)] {
+                        if let Some(g) = self.list_ids.get(i).and_then(|&id| st.library.get(id)) {
+                            details::prefetch(&mut st.images, g, hide, screen);
+                        }
                     }
                 }
             }
@@ -438,6 +449,9 @@ impl ControllerUi {
     }
 }
 
+/// How Now playing blurs the game's picture behind itself: as far as the game page does.
+pub(super) const PLAYING_BLURRED: look::BlurredBackdrop = look::BlurredBackdrop { alpha: 0.25, ..details::BLURRED };
+
 /// The dimmed, blurred background and the cover. Returns where the text starts.
 fn playing_backdrop(
     p: &egui::Painter,
@@ -448,17 +462,9 @@ fn playing_backdrop(
 ) -> f32 {
     p.rect_filled(screen, 0.0, fade(look.bg, 0.93));
     if !look.hide_blurred
-        && let Some(t) = game.art.hero.as_deref().and_then(|h| images.get(h, crate::images::ImgSize::Thumb))
+        && let Some(hero) = game.art.hero.as_deref()
     {
-        rd::paint_blurred(
-            p,
-            screen,
-            &t,
-            crate::theme::Fit::Cover,
-            fade(Color32::WHITE, 0.25),
-            look.h(0.03),
-            game.edits.background_placement,
-        );
+        PLAYING_BLURRED.paint(p, images, hero, screen, game.edits.background_placement);
     }
     let c = screen.center();
     let mut y = c.y - look.h(0.2);
@@ -538,7 +544,9 @@ mod tests {
         let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut _, game: &Game| {
             playing_backdrop(p, images, game, screen, look);
         };
-        assert!(crate::ui::controller::look::loads_blurred_picture(false, paint));
-        assert!(!crate::ui::controller::look::loads_blurred_picture(true, paint));
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, PLAYING_BLURRED, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, PLAYING_BLURRED, paint));
+        // Blurred when it was decoded and drawn as one picture, not as copies of the plain one.
+        assert_eq!(crate::ui::controller::look::blurred_picture_draws(PLAYING_BLURRED, paint), (1, 0));
     }
 }

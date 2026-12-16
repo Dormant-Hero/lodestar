@@ -106,27 +106,36 @@ pub struct FocusInfo {
 struct FadeState {
     cur: Option<PathBuf>,
     prev: Option<PathBuf>,
+    /// The game's background placement each was drawn with (Arrange mode).
+    cur_crop: Option<Crop>,
+    prev_crop: Option<Crop>,
     /// When `cur` became drawable (fade start).
     ready_at: Option<f64>,
 }
 
 impl FadeState {
-    /// Cross-fade bookkeeping for a frame that shows `chosen` (`loaded`: its texture is
-    /// ready): the picture fading out, how far the fade is (0..1), and whether the new
-    /// picture is ready (until then nothing moves; the image cache repaints when it is).
+    /// Cross-fade bookkeeping for a frame that shows `chosen` with the placement `crop`
+    /// (`loaded`: its texture is ready): the picture fading out with the placement it was drawn
+    /// with, how far the fade is (0..1), and whether the new picture is ready (until then
+    /// nothing moves; the image cache repaints when it is).
     fn step(
         &mut self,
         chosen: &Option<PathBuf>,
+        crop: Option<Crop>,
         loaded: bool,
         now: f64,
         fade_secs: f64,
-    ) -> (Option<PathBuf>, f32, bool) {
+    ) -> (Option<(PathBuf, Option<Crop>)>, f32, bool) {
         if self.cur != *chosen {
             // Keep the old picture only if it was fully shown or fading in.
-            self.prev = if self.ready_at.is_some() { self.cur.take() } else { self.prev.take() };
+            if self.ready_at.is_some() {
+                self.prev = self.cur.take();
+                self.prev_crop = self.cur_crop;
+            }
             self.cur.clone_from(chosen);
             self.ready_at = None;
         }
+        self.cur_crop = crop;
         if self.ready_at.is_none() && (loaded || chosen.is_none()) {
             self.ready_at = Some(now);
         }
@@ -138,7 +147,7 @@ impl FadeState {
         if t >= 1.0 {
             self.prev = None;
         }
-        (self.prev.clone(), t, self.ready_at.is_some())
+        (self.prev.clone().map(|p| (p, self.prev_crop)), t, self.ready_at.is_some())
     }
 }
 
@@ -189,9 +198,9 @@ pub struct Renderer {
     scroll_acc: f32,
     candidates: Vec<String>,
     /// Pictures of the items next to the selection (prefetch.rs), resolved once per selection.
-    neighbours: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
+    neighbours: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
     /// … and of the screen A opens next (`prefetch_view`).
-    ahead: Option<(prefetch::NeighbourKey, Vec<(PathBuf, ImgSize)>)>,
+    ahead: Option<(prefetch::NeighbourKey, prefetch::Ahead)>,
     /// Size class a carousel / grid loaded its items at when last drawn, per (view, element).
     item_sizes: HashMap<(ViewKind, usize), ImgSize>,
     /// The user's controller "Look" switches (Settings → Visuals), applied over every theme.
