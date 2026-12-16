@@ -42,7 +42,7 @@ pub(super) enum Refused {
     TooBig(f32),
     /// Checking it crashed.
     Panicked,
-    /// Checking it took longer than `MAX_CHECK_TIME`.
+    /// Checking it took longer than its `Budget`.
     TooSlow,
 }
 
@@ -64,33 +64,44 @@ const SIZE: f32 = 16.0;
 /// under it (wide Arabic ligatures reach about 12).
 const MAX_GLYPH_SIZE: f32 = 64.0;
 
-/// The most processor time the check of one font may take. The biggest fonts on a desktop
-/// (19 MB of Chinese, Japanese and Korean) take about a third of a second. A font that takes
-/// longer is as slow for egui to draw, and the theme fonts after it wait for it.
-const MAX_CHECK_TIME: Duration = Duration::from_secs(3);
+/// The processor time the check of a font may take besides its glyphs (opening the font,
+/// setting up its hinting, laying out a line of text),
+const CHECK_TIME: Duration = Duration::from_millis(500);
+/// and per glyph it has outlined. The slowest real fonts (Chinese fonts of 65,535 glyphs, 0.6 s
+/// in all on a fast computer) use under a tenth of that at every point of their check, so a
+/// computer ten times slower still checks them. A font slower than that is as slow for egui to
+/// draw, and the theme fonts after it wait for it. A font has at most 65,535 glyphs, so no
+/// check takes much more than 7 seconds.
+const GLYPH_TIME: Duration = Duration::from_micros(100);
 
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
 /// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
 /// draws it.
 pub(super) fn font(data: &FontData) -> Result<Checked, Refused> {
-    within(data, MAX_CHECK_TIME)
+    within(data, CHECK_TIME, GLYPH_TIME)
 }
 
-/// `font`, refusing the font once its check has taken `time`.
-fn within(data: &FontData, time: Duration) -> Result<Checked, Refused> {
-    let deadline = Deadline(thread_time() + time);
+/// `font`, refusing the font once its check has taken `time` plus `per_glyph` for each glyph
+/// outlined so far.
+fn within(data: &FontData, time: Duration, per_glyph: Duration) -> Result<Checked, Refused> {
+    let budget = Budget { start: thread_time(), time, per_glyph };
     let font = skrifa::FontRef::from_index(data.bytes(), data.index).map_err(|e| Refused::Unreadable(e.to_string()))?;
-    let (glyphs, outline_errors) = outline_every_glyph(&font, &deadline)?;
-    let laid_out = lay_out_sample(data, &font, &deadline)?;
+    let (glyphs, outline_errors) = outline_every_glyph(&font, &budget)?;
+    let laid_out = lay_out_sample(data, &font, &budget, glyphs)?;
     Ok(Checked { laid_out, glyphs, outline_errors })
 }
 
-/// The `thread_time` a check has to end by.
-struct Deadline(Duration);
+/// The processor time a check may take: `time`, plus `per_glyph` for each glyph outlined.
+struct Budget {
+    start: Duration,
+    time: Duration,
+    per_glyph: Duration,
+}
 
-impl Deadline {
-    fn check(&self) -> Result<(), Refused> {
-        if thread_time() > self.0 { Err(Refused::TooSlow) } else { Ok(()) }
+impl Budget {
+    /// Refuse the font if the check has taken more than its time for `glyphs` glyphs.
+    fn check(&self, glyphs: u32) -> Result<(), Refused> {
+        if thread_time() - self.start > self.time + self.per_glyph * glyphs { Err(Refused::TooSlow) } else { Ok(()) }
     }
 }
 
@@ -114,8 +125,8 @@ pub(super) fn guarded(
 /// Register the font with egui as the only font and lay out a line of text in it: egui opens
 /// the face, builds its hinting and shaping data, shapes the line and draws each glyph of it.
 /// Returns how many glyphs the line has. The line is laid out in pieces, so a font slow to
-/// shape is stopped within a piece of `deadline`.
-fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, deadline: &Deadline) -> Result<usize, Refused> {
+/// shape is stopped within a piece once the check has used its `budget` for the font's `glyphs`.
+fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, budget: &Budget, glyphs: u32) -> Result<usize, Refused> {
     const NAME: &str = "checked";
     let mut defs = FontDefinitions::empty();
     defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
@@ -123,20 +134,20 @@ fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, deadline: &Deadline) 
     let mut fonts = Fonts::new(TextOptions::default(), defs);
     let mapped = font.charmap().mappings().filter_map(|(c, _)| char::from_u32(c)).filter(|c| !c.is_control());
     let sample: Vec<char> = (' '..='~').chain(mapped.take(256)).collect();
-    let mut glyphs = 0;
+    let mut laid_out = 0;
     for piece in sample.chunks(32) {
         let text = piece.iter().collect();
         let line = fonts.with_pixels_per_point(1.0).layout_no_wrap(text, FontId::proportional(SIZE), Color32::WHITE);
-        glyphs += line.rows.iter().map(|r| r.glyphs.len()).sum::<usize>();
-        deadline.check()?;
+        laid_out += line.rows.iter().map(|r| r.glyphs.len()).sum::<usize>();
+        budget.check(glyphs)?;
     }
-    Ok(glyphs)
+    Ok(laid_out)
 }
 
 /// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws
 /// (Lodestar never turns hinting off) and draws them unhinted only when the font's hinting
 /// can't be set up. Returns (glyphs outlined, glyphs that couldn't be).
-fn outline_every_glyph(font: &skrifa::FontRef, deadline: &Deadline) -> Result<(u32, u32), Refused> {
+fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, u32), Refused> {
     let outlines = font.outline_glyphs();
     let (size, location) = (Size::new(SIZE), LocationRef::default());
     let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
@@ -148,7 +159,7 @@ fn outline_every_glyph(font: &skrifa::FontRef, deadline: &Deadline) -> Result<(u
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
-        deadline.check()?;
+        budget.check(glyphs)?;
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         let mut bounds = ControlBoundsPen::default();

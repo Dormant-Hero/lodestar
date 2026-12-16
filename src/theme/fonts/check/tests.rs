@@ -304,8 +304,8 @@ fn symbols_with_no_em() -> Vec<u8> {
 fn egui_lays_out_only_a_font_whose_outlines_passed() {
     let data = FontData::from_owned(symbols_with_no_em());
     let egui_alone = |d: &FontData| {
-        let deadline = super::Deadline(super::thread_time() + super::MAX_CHECK_TIME);
-        let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap(), &deadline)?;
+        let budget = super::Budget { start: super::thread_time(), time: super::CHECK_TIME, per_glyph: Duration::ZERO };
+        let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap(), &budget, 0)?;
         Ok(super::Checked { laid_out, glyphs: 0, outline_errors: 0 })
     };
     assert!(matches!(super::guarded(&data, egui_alone), Err(Refused::Panicked)));
@@ -385,8 +385,8 @@ fn a_font_slow_to_draw_is_refused() {
     let limit = Duration::from_millis(200);
     let slow = FontData::from_owned(slow_to_hint(500));
     assert!(sfnt_looks_valid(slow.bytes()));
-    assert!(matches!(super::within(&slow, limit), Err(Refused::TooSlow)));
-    assert!(super::within(&FontData::from_owned(egui_font()), limit).is_ok());
+    assert!(matches!(super::within(&slow, limit, Duration::ZERO), Err(Refused::TooSlow)));
+    assert!(super::within(&FontData::from_owned(egui_font()), limit, Duration::ZERO).is_ok());
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("slow.ttf"), slow.bytes()).unwrap();
@@ -395,20 +395,50 @@ fn a_font_slow_to_draw_is_refused() {
     let b = theme_naming("B", dir.path(), &[("regular", "b.ttf".into())]);
     let ctx = egui::Context::default();
     let mut reg = FontRegistry::new();
-    reg.check = Arc::new(move |d: &FontData| super::within(d, limit));
+    reg.check = Arc::new(move |d: &FontData| super::within(d, limit, Duration::ZERO));
     settle(&mut reg, &ctx, &[&a, &b], &[None]);
     assert_eq!(reg.family(&a, None), FontFamily::Proportional);
     assert_eq!(reg.family(&b, None), named("B:regular"));
 }
 
 #[test]
+fn a_font_slow_for_its_number_of_glyphs_is_refused() {
+    // 100 glyphs that take about 10 ms each to hint, a second in all: egui takes up to a second
+    // to draw one line in it.
+    assert!(matches!(super::font(&FontData::from_owned(slow_to_hint(100))), Err(Refused::TooSlow)));
+}
+
+#[test]
+fn a_check_has_time_for_each_glyph_it_outlines() {
+    // 40 glyphs of about 10 ms each: far over 100 ms, far under 100 ms a glyph.
+    let ms = Duration::from_millis(1);
+    assert!(super::within(&FontData::from_owned(slow_to_hint(40)), 100 * ms, 100 * ms).is_ok());
+}
+
+/// The processor time this thread had when it started `time` of work.
+fn busy_for(time: Duration) -> Duration {
+    let start = super::thread_time();
+    while super::thread_time() - start < time {}
+    start
+}
+
+#[test]
+fn the_time_a_check_may_take_grows_with_its_glyphs() {
+    assert_eq!((super::CHECK_TIME, super::GLYPH_TIME), (Duration::from_millis(500), Duration::from_micros(100)));
+    let ms = Duration::from_millis(1);
+    let budget = super::Budget { start: busy_for(2 * ms), time: ms, per_glyph: ms };
+    assert!(matches!(budget.check(0), Err(Refused::TooSlow)));
+    assert!(budget.check(100).is_ok(), "101 ms for 100 glyphs");
+}
+
+#[test]
 fn each_step_of_the_check_keeps_to_the_time_limit() {
-    assert_eq!(super::MAX_CHECK_TIME, Duration::from_secs(3));
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
     let font = skrifa::FontRef::new(titillium).unwrap();
-    let spent = super::Deadline(Duration::ZERO);
+    let start = busy_for(Duration::from_millis(1));
+    let spent = super::Budget { start, time: Duration::ZERO, per_glyph: Duration::ZERO };
     assert!(matches!(super::outline_every_glyph(&font, &spent), Err(Refused::TooSlow)));
-    let laid_out = super::lay_out_sample(&FontData::from_static(titillium), &font, &spent);
+    let laid_out = super::lay_out_sample(&FontData::from_static(titillium), &font, &spent, 0);
     assert!(matches!(laid_out, Err(Refused::TooSlow)));
 }
 
