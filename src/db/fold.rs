@@ -2,7 +2,8 @@
 //! a RomM game now on disk, a shortcut into another library's game).
 //!
 //! What the user gave the row that goes moves to the row that stays: favourite, playtime and
-//! play count (added up), last played (the later one), tags (both sets), custom name, rating,
+//! play count (added up; playtime the larger of the two where both rows count the same hours),
+//! last played (the later one), tags (both sets), custom name, rating,
 //! own artwork, launch / controller overrides and edits (each only where the row that stays has
 //! none of its own), and its places in the user's collections. Hidden is not carried over: hiding
 //! the extra copy was the way to tidy the list, and it must not hide the game that stays.
@@ -22,6 +23,16 @@ pub(super) fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
 /// the add-on game the first time. Playtime is the larger of the two instead of added up; play
 /// counts (Lodestar's own launches of each row) still add up.
 pub(super) fn fold_claimed(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    fold_rows(conn, from, to, Count::Larger)
+}
+
+/// [`fold_into`] for a row whose hours the game that stays counts too: a Steam game Lutris lists
+/// (its Steam runner starts the game through Steam), or a shortcut that starts a Steam game.
+/// Steam counts every hour of a game started through it, so the row's hours are among the Steam
+/// game's own. Playtime is the larger of the two instead of added up, so folding the row again
+/// after it came back (Steam left the game out for a scan) adds nothing; play counts (Lodestar's
+/// own launches of each row) still add up.
+pub(super) fn fold_same_hours(conn: &Connection, from: i64, to: i64) -> Result<()> {
     fold_rows(conn, from, to, Count::Larger)
 }
 

@@ -1240,13 +1240,18 @@ fn fold_shortcuts(
         };
         let mut to = None;
         for store in stores.iter().filter(|s| ok.contains(s)) {
-            to = id_of(*store, &d.target.1)?;
+            to = id_of(*store, &d.target.1)?.map(|id| (id, *store));
             if to.is_some() {
                 break;
             }
         }
-        let Some(to) = to.filter(|t| *t != from) else { continue };
-        fold::fold_into(conn, from, to)?;
+        let Some((to, store)) = to.filter(|(t, _)| *t != from) else { continue };
+        if store == Source::Steam && store.owned_entry(&d.target.1) {
+            // Started through Steam, which counted these hours as well.
+            fold::fold_same_hours(conn, from, to)?;
+        } else {
+            fold::fold_into(conn, from, to)?;
+        }
         log::info!("library: {} {sid} was a shortcut to game {to}; folded into it", src.key());
         folded += 1;
     }

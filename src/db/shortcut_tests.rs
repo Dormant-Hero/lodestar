@@ -199,3 +199,80 @@ fn shortcut_into_an_uninstalled_game_folds_into_its_row() {
     assert_eq!(g.playtime_secs, 90);
     assert!(!g.installed && g.missing.is_none());
 }
+
+fn steam_game(appid: &str, name: &str, playtime: u64) -> ScannedGame {
+    let mut g = sg(Source::Steam, appid, name);
+    g.playtime_secs = Some(playtime);
+    g
+}
+
+/// A Steam game Lutris lists (its Steam source): Lutris starts it through Steam.
+fn lutris_steam_game(id: &str, appid: &str, name: &str, playtime: u64) -> ScannedGame {
+    let mut g = sg(Source::Lutris, id, name);
+    g.duplicate_of = Some((Source::Steam, appid.into()));
+    g.playtime_secs = Some(playtime);
+    g
+}
+
+/// Older versions listed a Steam game Lutris lists twice. The next scan folds the Lutris row into
+/// the Steam game: what the user set moves, and the hours aren't counted twice (Lutris started
+/// the game through Steam, which counted them too), not even when Steam leaves the game out for a
+/// scan, its Lutris row comes back, and the following scan folds it again.
+#[test]
+fn a_lutris_row_of_a_steam_game_folds_into_it_with_its_hours_once() {
+    let ok = [Source::Steam, Source::Lutris, Source::Desktop];
+    let mut db = Db::open_memory().unwrap();
+    let mut listed_twice = lutris_steam_game("8", "100", "Hades", 36_000);
+    listed_twice.duplicate_of = None;
+    db.merge_scan(&[steam_game("100", "Hades", 36_000), listed_twice], &ok).unwrap();
+    let all = db.load_all().unwrap();
+    let (game, dup) = (row(&all, Source::Steam, "100").unwrap().id, row(&all, Source::Lutris, "8").unwrap().id);
+    db.set_play_stats(dup, 36_000, 3, Some(1_700_500_000)).unwrap();
+    db.set_favorite(dup, true).unwrap();
+    db.set_tags(dup, &["roguelike".into()]).unwrap();
+    db.set_rating(dup, Some(5)).unwrap();
+    user::save(&db, &[UserCollection { id: 1, name: "Evenings".into(), games: vec![dup], rule: None }]);
+
+    let both = || vec![steam_game("100", "Hades", 36_000), lutris_steam_game("8", "100", "Hades", 18_000)];
+    let s = merge(&mut db, both(), &ok);
+    assert_eq!((s.removed, s.missing), (1, 0), "{s:?}");
+    assert!(db.get(dup).unwrap().is_none());
+    let g = db.get(game).unwrap().unwrap();
+    assert_eq!((g.playtime_secs, g.play_count, g.last_played), (36_000, 3, Some(1_700_500_000)));
+    assert!(g.favorite);
+    assert_eq!(g.tags, ["roguelike"]);
+    assert_eq!(g.user_rating, Some(5));
+    assert_eq!(user::load(&db)[0].games, [game], "the collection follows");
+
+    for _ in 0..2 {
+        // Steam's library drive isn't mounted for a scan: Lutris's entry stays for that scan.
+        merge(&mut db, vec![lutris_steam_game("8", "100", "Hades", 18_000)], &ok);
+        assert!(db.load_all().unwrap().iter().any(|g| g.source == Source::Lutris));
+        merge(&mut db, both(), &ok);
+        assert_eq!(db.load_all().unwrap().len(), 1);
+        assert_eq!(db.get(game).unwrap().unwrap().playtime_secs, 36_000);
+    }
+}
+
+/// A `.desktop` file that starts a Steam game starts it through Steam: the hours Lodestar
+/// counted on the shortcut's row are among Steam's own.
+#[test]
+fn a_steam_shortcuts_row_brings_no_extra_hours() {
+    let ok = [Source::Steam, Source::Desktop];
+    let mut db = Db::open_memory().unwrap();
+    db.merge_scan(&[steam_game("100", "Hades", 7_200), sg(Source::Desktop, "hades.desktop", "Hades")], &ok).unwrap();
+    let all = db.load_all().unwrap();
+    let (game, dup) =
+        (row(&all, Source::Steam, "100").unwrap().id, row(&all, Source::Desktop, "hades.desktop").unwrap().id);
+    db.add_playtime(dup, 3_600).unwrap();
+    db.set_favorite(dup, true).unwrap();
+    merge(
+        &mut db,
+        vec![steam_game("100", "Hades", 7_200), shortcut("hades.desktop", "Hades", (Source::Steam, "100"))],
+        &ok,
+    );
+    assert!(db.get(dup).unwrap().is_none());
+    let g = db.get(game).unwrap().unwrap();
+    assert_eq!(g.playtime_secs, 7_200);
+    assert!(g.favorite);
+}
