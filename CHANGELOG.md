@@ -14,7 +14,8 @@
   Display Configuration numbers them. **Identify screens** shows each screen's number on it for a few seconds.
 - **Black out the other screens**, in controller mode and while playing (both off until you turn them on). The
   black screens go away as soon as another program is in front, when the game ends, when you leave controller mode
-  and when Lodestar closes.
+  and when Lodestar closes. They never take the keyboard from Lodestar or the game, a screen showing the game is
+  never blacked out, and if Lodestar stops responding they go away by themselves after a few seconds.
 - A screen you chose that isn't connected is skipped (Automatic is used) until it is back. Some games pick their
   own screen when they start; with Gamescope they stay where Lodestar puts them. If you give Gamescope a screen
   yourself, that choice is kept.
