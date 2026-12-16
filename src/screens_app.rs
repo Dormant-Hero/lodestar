@@ -11,8 +11,13 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How often the running game's processes are looked up while the session script needs them.
+/// How often the running game's processes are looked up while the session script needs them:
+/// every [`PIDS_EVERY_STARTING`] while the game is starting ([`STARTING_FOR`], when launchers,
+/// splash screens and the game's own window open), so a window of a process that just started
+/// is sent to the game's screen within a moment; every [`PIDS_EVERY`] after.
 const PIDS_EVERY: Duration = Duration::from_secs(2);
+const PIDS_EVERY_STARTING: Duration = Duration::from_millis(500);
+const STARTING_FOR: Duration = Duration::from_secs(60);
 
 /// How soon the session script may be loaded again for new processes of the game: launchers and
 /// Wine start several in a row, and each load is a few D-Bus calls and a fresh script in KWin.
@@ -100,8 +105,30 @@ struct GameRun {
     id: GameId,
     steam_appid: Option<u32>,
     /// The screen its windows go to (None: Automatic, not connected, or the user's own
-    /// gamescope picks it).
+    /// gamescope picks it). Fixed when Play is pressed, never taken from the screen in front or
+    /// under the mouse later.
     output: Option<String>,
+    /// "Same screen as Lodestar": the screen Lodestar's window is on is read once more on the
+    /// next pass after Play (the one remembered may be up to a look old), then never again.
+    here_pending: bool,
+    /// When it was started.
+    started: Instant,
+}
+
+impl GameRun {
+    fn starting(&self) -> bool {
+        self.started.elapsed() < STARTING_FOR
+    }
+
+    /// Lodestar's screen read again right after Play (`here`): taken for "Same screen as
+    /// Lodestar" once; unknown now (a minimised window may name none) keeps the one from Play.
+    fn take_launch_screen(&mut self, here: Option<&str>) {
+        if std::mem::take(&mut self.here_pending)
+            && let Some(h) = here
+        {
+            self.output = Some(h.to_string());
+        }
+    }
 }
 
 impl ScreensState {
@@ -183,9 +210,15 @@ enum Reload {
 }
 
 /// At once when anything but the game's processes changed, or the loaded script knew none of
-/// them yet; for new processes at most every [`RELOAD_GAP`]; never for processes that only
-/// ended (no window of theirs comes any more; the next load leaves them out).
-fn reload(sent: Option<&kwin::Session>, want: Option<&kwin::Session>, since: Option<Duration>) -> Reload {
+/// them yet; for new processes at once while the game is `starting` (its windows open then),
+/// after that at most every [`RELOAD_GAP`]; never for processes that only ended (no window of
+/// theirs comes any more; the next load leaves them out).
+fn reload(
+    sent: Option<&kwin::Session>,
+    want: Option<&kwin::Session>,
+    since: Option<Duration>,
+    starting: bool,
+) -> Reload {
     if sent == want {
         return Reload::Keep;
     }
@@ -196,15 +229,18 @@ fn reload(sent: Option<&kwin::Session>, want: Option<&kwin::Session>, since: Opt
     if b.pids.iter().all(|p| a.pids.contains(p)) {
         return Reload::Keep;
     }
+    if starting {
+        return Reload::Now;
+    }
     match since {
         Some(t) if t < RELOAD_GAP => Reload::In(RELOAD_GAP - t),
         _ => Reload::Now,
     }
 }
 
-/// Look up the game's processes every [`PIDS_EVERY`] (reading every process' environment takes
-/// a moment: on a thread); a finished lookup replaces `s.pids`.
-fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, ctx: &egui::Context) {
+/// Look up the game's processes every `every` (reading every process' environment takes a
+/// moment: on a thread); a finished lookup replaces `s.pids`.
+fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, every: Duration, ctx: &egui::Context) {
     if let Some(job) = &s.pid_job {
         let Some(mut pids) = job.lock().take() else { return };
         pids.sort_unstable();
@@ -212,8 +248,8 @@ fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, ctx: &egui::C
         s.pids = pids;
         s.pid_job = None;
     }
-    if s.pids_at.is_some_and(|t| t.elapsed() < PIDS_EVERY) {
-        ctx.request_repaint_after(PIDS_EVERY);
+    if s.pids_at.is_some_and(|t| t.elapsed() < every) {
+        ctx.request_repaint_after(every);
         return;
     }
     s.pids_at = Some(Instant::now());
@@ -227,7 +263,7 @@ fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, ctx: &egui::C
     if spawned.is_ok() {
         s.pid_job = Some(slot);
     }
-    ctx.request_repaint_after(PIDS_EVERY);
+    ctx.request_repaint_after(every);
 }
 
 /// `DP-2:ASUS XG27AQDMG:2560x1440,HDMI-A-1:LG TV:3840x2160` → screens numbered in that order.
@@ -326,9 +362,12 @@ impl AppState {
         let output = (!user_output).then(|| screens::game_output(&eff.screen, &s.list, s.here.as_deref())).flatten();
         let steam_appid = (g.source == crate::model::Source::Steam).then(|| g.source_id.parse().ok()).flatten();
         log::info!("screens: game {id} opens on {}", output.as_deref().unwrap_or("its own choice of screen"));
-        self.screens.game = Some(GameRun { id, steam_appid, output });
+        let here_pending = output.is_some() && eff.screen == crate::game_options::GameScreen::Lodestar;
+        self.screens.game = Some(GameRun { id, steam_appid, output, here_pending, started: Instant::now() });
         self.screens.pids.clear();
         self.screens.pids_at = None;
+        // Lodestar's screen read afresh on the next pass ("Same screen as Lodestar").
+        self.screens.looked = None;
         self.screens.cover_round += 1;
     }
 
@@ -350,12 +389,14 @@ impl AppState {
             controller,
             s.game.is_some(),
         );
-        let lookup = s.game.as_ref().filter(|g| g.output.is_some() || covers).map(|g| (g.id, g.steam_appid));
-        if let Some((id, appid)) = lookup {
-            poll_pids(s, id, appid, ctx);
+        let lookup = s.game.as_ref().filter(|g| g.output.is_some() || covers);
+        let lookup = lookup.map(|g| (g.id, g.steam_appid, if g.starting() { PIDS_EVERY_STARTING } else { PIDS_EVERY }));
+        if let Some((id, appid, every)) = lookup {
+            poll_pids(s, id, appid, every, ctx);
         }
+        let starting = s.game.as_ref().is_some_and(GameRun::starting);
         let want = wanted_session(s.game.as_ref(), &s.pids, std::process::id(), covers);
-        match reload(s.sent.as_ref(), want.as_ref(), s.sent_at.map(|t| t.elapsed())) {
+        match reload(s.sent.as_ref(), want.as_ref(), s.sent_at.map(|t| t.elapsed()), starting) {
             Reload::Keep => return,
             Reload::In(after) => {
                 ctx.request_repaint_after(after);
@@ -428,6 +469,9 @@ impl AppState {
             })
             .collect();
         s.here = window.current_monitor().and_then(|m| m.name());
+        if let Some(g) = &mut s.game {
+            g.take_launch_screen(s.here.as_deref());
+        }
         if let Some(fake) = &s.fake {
             s.list = fake.clone();
             return;
@@ -454,7 +498,13 @@ mod tests {
 
     #[test]
     fn a_game_on_automatic_loads_no_script() {
-        let run = |output: Option<&str>, appid| GameRun { id: 7, steam_appid: appid, output: output.map(Into::into) };
+        let run = |output: Option<&str>, appid| GameRun {
+            id: 7,
+            steam_appid: appid,
+            output: output.map(Into::into),
+            here_pending: false,
+            started: Instant::now(),
+        };
         assert_eq!(wanted_session(None, &[5], 1, false), None);
         assert_eq!(wanted_session(Some(&run(None, Some(570))), &[5], 1, false), None, "Automatic");
         assert_eq!(wanted_session(Some(&run(Some("DP-3"), None)), &[], 1, false), None, "no process found yet");
@@ -491,22 +541,57 @@ mod tests {
         let (a, ab, b) = (session(&[5, 6]), session(&[5, 6, 7]), session(&[6]));
         let soon = Some(Duration::from_secs(1));
         let later = Some(RELOAD_GAP);
-        assert_eq!(reload(Some(&a), Some(&a), soon), Reload::Keep);
+        let r = |a, b, since| reload(a, b, since, false);
+        assert_eq!(r(Some(&a), Some(&a), soon), Reload::Keep);
         // A process of the game ended: nothing to do, however often.
-        assert_eq!(reload(Some(&a), Some(&b), soon), Reload::Keep);
-        assert_eq!(reload(Some(&a), Some(&b), later), Reload::Keep);
+        assert_eq!(r(Some(&a), Some(&b), soon), Reload::Keep);
+        assert_eq!(r(Some(&a), Some(&b), later), Reload::Keep);
+        assert_eq!(reload(Some(&a), Some(&b), soon, true), Reload::Keep, "also while it starts");
         // A new one: at once, unless the last load was a moment ago.
-        assert_eq!(reload(Some(&a), Some(&ab), later), Reload::Now);
-        assert_eq!(reload(Some(&a), Some(&ab), soon), Reload::In(RELOAD_GAP - Duration::from_secs(1)));
+        assert_eq!(r(Some(&a), Some(&ab), later), Reload::Now);
+        assert_eq!(r(Some(&a), Some(&ab), soon), Reload::In(RELOAD_GAP - Duration::from_secs(1)));
+        // While the game starts its windows open: a new process at once, so its window goes to
+        // the game's screen within a moment.
+        assert_eq!(reload(Some(&a), Some(&ab), soon, true), Reload::Now);
         // The first processes found, or anything else changed: at once.
-        assert_eq!(reload(Some(&session(&[])), Some(&a), soon), Reload::Now);
+        let none_yet = session(&[]);
+        assert_eq!(r(Some(&none_yet), Some(&a), soon), Reload::Now);
         let elsewhere = kwin::Session { output: Some("DP-2".into()), ..b.clone() };
-        assert_eq!(reload(Some(&a), Some(&elsewhere), soon), Reload::Now);
+        assert_eq!(r(Some(&a), Some(&elsewhere), soon), Reload::Now);
         let no_covers = kwin::Session { covers: false, ..a.clone() };
-        assert_eq!(reload(Some(&a), Some(&no_covers), soon), Reload::Now);
-        assert_eq!(reload(None, Some(&a), soon), Reload::Now);
-        assert_eq!(reload(Some(&a), None, soon), Reload::Now, "the game ended: unloaded at once");
-        assert_eq!(reload(None, None, None), Reload::Keep);
+        assert_eq!(r(Some(&a), Some(&no_covers), soon), Reload::Now);
+        assert_eq!(r(None, Some(&a), soon), Reload::Now);
+        assert_eq!(r(Some(&a), None, soon), Reload::Now, "the game ended: unloaded at once");
+        assert_eq!(r(None, None, None), Reload::Keep);
+    }
+
+    #[test]
+    fn same_screen_as_lodestar_is_the_screen_at_play() {
+        let mut g = GameRun {
+            id: 7,
+            steam_appid: None,
+            output: Some("DP-2".into()),
+            here_pending: true,
+            started: Instant::now(),
+        };
+        // Read again on the pass after Play: Lodestar's window is on DP-3 now.
+        g.take_launch_screen(Some("DP-3"));
+        assert_eq!(g.output.as_deref(), Some("DP-3"));
+        // Never again: Lodestar's window moving later (or the player clicking another screen,
+        // which Lodestar doesn't even look at) doesn't move where the game's windows go.
+        g.take_launch_screen(Some("HDMI-A-1"));
+        assert_eq!(g.output.as_deref(), Some("DP-3"));
+        // Lodestar's screen unknown on that pass (a minimised window may name none): the one
+        // from Play stays.
+        let mut g = GameRun { here_pending: true, ..g };
+        g.take_launch_screen(None);
+        assert_eq!(g.output.as_deref(), Some("DP-3"));
+        assert!(!g.here_pending);
+        // A chosen screen is never replaced by Lodestar's.
+        let mut chosen = GameRun { here_pending: false, output: Some("HDMI-A-1".into()), ..g };
+        chosen.take_launch_screen(Some("DP-2"));
+        assert_eq!(chosen.output.as_deref(), Some("HDMI-A-1"));
+        assert!(chosen.starting(), "a game is starting for its first minute");
     }
 
     #[test]
