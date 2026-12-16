@@ -78,15 +78,16 @@ fn yours_play(theme: &crate::theme::Theme, choice: &ThemeMusic) -> bool {
 
 /// Where Automatic finds music for `theme`: its own songs (unless yours play instead), the
 /// added songs it plays, and `~/ES-DE/music` (songs kept there keep playing, unless only some
-/// songs were picked for the theme).
+/// of the added songs were picked to play with the theme).
 pub fn sources(c: &ControllerConfig, theme: &crate::theme::Theme, home: &Path, own: &OwnMusic) -> Vec<PathBuf> {
     let choice = c.theme_music(&theme.key);
     let mut v =
         if choice.yours == YourSongs::Instead && !theme.file.music.is_empty() { vec![] } else { theme_songs(theme) };
-    if yours_play(theme, &choice) {
+    let yours = yours_play(theme, &choice);
+    if yours {
         v.extend(own.picked(&choice));
     }
-    if choice.songs.is_none() {
+    if !(yours && choice.songs.is_some()) {
         v.push(home.join("ES-DE/music"));
     }
     v

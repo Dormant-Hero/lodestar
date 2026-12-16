@@ -104,10 +104,13 @@ fn automatic_plays_the_added_songs_and_still_the_es_de_ones() {
     c.set_theme_music("musical", ThemeMusic { yours: YourSongs::Instead, songs: None });
     assert_eq!(sources(&c, &musical, &home, &m), [x.clone(), y.clone(), esde.clone()]);
     c.set_theme_music("musical", ThemeMusic { yours: YourSongs::AsWell, songs: None });
-    assert_eq!(sources(&c, &musical, &home, &m), [theme_song, x.clone(), y.clone(), esde]);
+    assert_eq!(sources(&c, &musical, &home, &m), [theme_song, x.clone(), y.clone(), esde.clone()]);
     // Only some songs picked for a theme: just those (and not the other folders' songs).
     c.set_theme_music("plain", ThemeMusic { yours: YourSongs::No, songs: Some(vec!["y.mp3".into()]) });
     assert_eq!(sources(&c, &plain, &home, &m), [y]);
+    // Songs picked once for a theme with music, then back to its own music: ES-DE's stay.
+    c.set_theme_music("musical", ThemeMusic { yours: YourSongs::No, songs: Some(vec!["y.mp3".into()]) });
+    assert_eq!(sources(&c, &musical, &home, &m).last(), Some(&esde));
     // None picked: nothing of yours plays with it.
     c.set_theme_music("plain", ThemeMusic { yours: YourSongs::No, songs: Some(vec![]) });
     assert!(!m.play_with(&plain, &c.theme_music("plain")));
