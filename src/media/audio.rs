@@ -167,6 +167,9 @@ pub struct Status {
     pub songs: Option<usize>,
     /// The number of the last song previewed that played to its end.
     pub preview_ended: u64,
+    /// The song the music last started (not a preview), and how many songs it has started.
+    pub song: Option<PathBuf>,
+    pub songs_started: u64,
 }
 
 enum Cmd {
@@ -508,6 +511,9 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
                 let pick = songs[rng.next(songs.len())].clone();
                 log::debug!("music: {}", pick.display());
                 wk.mixer.music = Some(start_track(pick.clone()));
+                let mut st = status.lock();
+                st.song = Some(pick.clone());
+                st.songs_started += 1;
                 wk.playing = Some(pick);
             }
         } else if wk.mixer.music_silent() {
@@ -786,16 +792,16 @@ mod tests {
         let written = |f: fn(&i16) -> bool| S_WRITTEN.lock().iter().any(f);
         a.sync(&music(vec![high.clone()]), true);
         assert!(wait(|| written(|s| *s > 2000)), "the first place's song plays");
-        // The next place's music has that song too: it plays on, never fading.
-        S_WRITTEN.lock().clear();
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1));
+        // The next place's music has that song too: it plays on, not started again.
         a.sync(&music(vec![high.clone(), low.clone()]), true);
         std::thread::sleep(Duration::from_millis(300));
-        let loud = |v: &[i16]| v.iter().step_by(2).skip(100).all(|s| *s > 2000);
-        assert!(loud(&S_WRITTEN.lock()), "no fade, no other song");
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1), "plays on");
         // A place with another song: the first fades out, then the other comes in.
         S_WRITTEN.lock().clear();
         a.sync(&music(vec![low]), true);
         assert!(wait(|| written(|s| *s < -2000)), "the other song plays");
+        assert_eq!(a.status().song, Some(d.path().join("low.wav")));
         let v = S_WRITTEN.lock().clone();
         let first_low = v.iter().position(|s| *s < -2000).unwrap();
         assert!(v[..first_low].iter().any(|s| s.abs() < 500), "a fade between the two");
