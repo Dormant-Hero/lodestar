@@ -630,16 +630,8 @@ fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
     let mut told = HashSet::new();
     let mut turns = VecDeque::new();
     loop {
-        if turns.is_empty() {
-            let Ok(job) = jobs.recv() else {
-                return;
-            };
-            let Some(turn) = answer(job, &mut told, &tx) else {
-                return;
-            };
-            turns.push_back(turn);
-        }
-        let Some((mut job, sizes)) = turns.pop_front() else {
+        // With no turn left, wait for a job.
+        let Some((mut job, sizes)) = turns.pop_front().or_else(|| answer(jobs.recv().ok()?, &mut told, &tx)) else {
             return;
         };
         if let Some((key, src)) = job.sources.pop_front()
