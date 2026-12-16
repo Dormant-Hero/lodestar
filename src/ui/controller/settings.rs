@@ -309,18 +309,23 @@ impl ControllerUi {
     fn audio_items(st: &AppState, v: &mut Vec<Item>) {
         let c = &st.config.controller;
         let theme = &st.controller_theme.file;
-        let (sounds_on, music_on) = (c.sounds_enabled(theme), c.music_enabled(theme));
+        let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
+        let yours = st.own_songs_play();
         if !sounds_on && !music_on {
             v.push(Item::info(
                 "Sounds and music are off",
-                "Automatic plays them when the controller theme brings its own; \
-                 this one has none. Choose On to hear Lodestar's soft clicks and your music folder. They \
+                "Automatic plays them when the controller theme brings its own, and music once you've \
+                 added songs; this one has none. Choose On to hear Lodestar's soft clicks. They \
                  play only in controller mode, and never while a game runs.",
             ));
         }
         let themed = !theme.sounds.is_empty();
         v.push(Item::value("Navigation sounds", c.nav_sounds.label(themed), Act::Setting(Setting::NavSounds)));
-        v.push(Item::value("Background music", c.music.label(!theme.music.is_empty()), Act::Setting(Setting::Music)));
+        v.push(Item::value(
+            "Background music",
+            c.music.label(!theme.music.is_empty() || yours),
+            Act::Setting(Setting::Music),
+        ));
         v.push(Item::value("Volume", format!("{} %", c.volume.min(100)), Act::Setting(Setting::Volume(1))));
         let folder = c.music_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         v.push(Item::value(

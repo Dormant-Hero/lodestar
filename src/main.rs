@@ -37,6 +37,7 @@ mod media;
 mod metadata;
 mod missing_app;
 mod model;
+mod music_app;
 mod names;
 mod procfs;
 mod romm;

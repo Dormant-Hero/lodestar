@@ -232,6 +232,10 @@ pub struct AppState {
     pub switch_prompt: Option<(GameId, GameId)>,
     /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
     pub desktop_open: Option<DesktopOpen>,
+    /// The songs added in Add music (Lodestar's own music folder).
+    pub own_music: crate::media::music::OwnMusic,
+    /// The song Add music is playing, numbered (`media::audio::Wanted::preview`).
+    pub music_preview: Option<(u64, PathBuf)>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -287,6 +291,7 @@ impl AppState {
         };
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
+        let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
         let mut st = AppState {
             addons,
@@ -350,6 +355,8 @@ impl AppState {
             steam_names: Default::default(),
             switch_prompt: None,
             desktop_open: None,
+            own_music,
+            music_preview: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
