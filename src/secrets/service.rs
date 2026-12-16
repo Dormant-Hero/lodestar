@@ -28,7 +28,7 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// that runs out of time puts the keyring aside for the run (worker.rs), so a start waits for
 /// this once at most.
 #[cfg(not(test))]
-const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// The stand-in keyring answers at once; one that hangs on purpose holds a test up only briefly.
 #[cfg(test)]
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -79,16 +79,63 @@ pub struct Keyring {
 /// Connect to `bus`. Ok(None) when nothing there provides a keyring (no Secret Service running
 /// and none that the bus can start).
 pub fn connect(bus: &Bus) -> Result<Option<Connection>> {
+    let conn = connection(bus)?;
+    let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+    let running = dbus.name_has_owner(bus_name()?)?;
+    let startable = || -> Result<bool> { Ok(dbus.list_activatable_names()?.iter().any(|n| n.as_str() == BUS_NAME)) };
+    Ok((running || startable()?).then_some(conn))
+}
+
+fn connection(bus: &Bus) -> Result<Connection> {
     let builder = match bus {
         Bus::Session => session_builder()?,
         Bus::Address(a) => zbus::blocking::connection::Builder::address(a.as_str())?,
     };
-    let conn = builder.method_timeout(CALL_TIMEOUT).build().context("connecting to the session bus")?;
+    builder.method_timeout(CALL_TIMEOUT).build().context("connecting to the session bus")
+}
+
+fn bus_name() -> Result<zbus::names::BusName<'static>> {
+    Ok(zbus::names::BusName::try_from(BUS_NAME)?)
+}
+
+/// Waits for a keyring to start on `bus`: a keyring that starts a moment after Lodestar (both
+/// started at login, where the bus can't start the keyring itself). The keyring's name gets an
+/// owner (`NameOwnerChanged`). It stops listening when dropped.
+pub struct Watch {
+    conn: Connection,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Listen on `bus` for a keyring to start: `appeared` hears once when it does, or at once when
+/// one is running already (it may have started between the last look and this one).
+pub fn watch(bus: &Bus, appeared: crossbeam_channel::Sender<()>) -> Result<Watch> {
+    let conn = connection(bus)?;
     let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
-    let name = zbus::names::BusName::try_from(BUS_NAME)?;
-    let running = dbus.name_has_owner(name.clone())?;
-    let startable = || -> Result<bool> { Ok(dbus.list_activatable_names()?.iter().any(|n| n.as_str() == BUS_NAME)) };
-    Ok((running || startable()?).then_some(conn))
+    // Listening before looking, so a keyring that starts in between isn't missed.
+    let changes = dbus.receive_name_owner_changed_with_args(&[(0, BUS_NAME)])?;
+    let running = dbus.name_has_owner(bus_name()?)?;
+    let thread = std::thread::Builder::new().name("keyring-watch".into()).spawn(move || {
+        let started = running
+            || changes
+                .into_iter()
+                .any(|c| c.args().is_ok_and(|a| a.name.as_str() == BUS_NAME && a.new_owner.is_some()));
+        if started {
+            let _ = appeared.send(());
+        }
+    })?;
+    Ok(Watch { conn, thread: Some(thread) })
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Closing the connection ends the signals, and with them the thread.
+        if let Err(e) = self.conn.clone().close() {
+            log::debug!("keyring watch: closing its bus connection: {e}");
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 #[cfg(not(test))]
@@ -347,13 +394,24 @@ fn provider_name(conn: &Connection) -> Option<String> {
 /// "KDE Wallet" for kwalletd6 … (None: unknown).
 pub fn provider_for(program: &str) -> Option<&'static str> {
     let p = program.to_ascii_lowercase();
-    Some(if p.starts_with("kwalletd") || p.starts_with("ksecretd") {
-        "KDE Wallet"
-    } else if p.starts_with("gnome-keyring") {
-        "GNOME Keyring"
-    } else if p.starts_with("keepassxc") {
-        "KeePassXC"
-    } else {
-        return None;
-    })
+    PROVIDERS.iter().find(|(starts, ..)| starts.iter().any(|s| p.starts_with(s))).map(|&(_, _, name)| name)
+}
+
+/// The keyring programs Lodestar can name: how their program names start, a plain word for
+/// config.toml (`Config::wallet_program`; the everyday name may have a credential word in it,
+/// which would make a broken config.toml look like it held a key), and the everyday name.
+const PROVIDERS: &[(&[&str], &str, &str)] = &[
+    (&["kwalletd", "ksecretd"], "kde", "KDE Wallet"),
+    (&["gnome-keyring"], "gnome", "GNOME Keyring"),
+    (&["keepassxc"], "keepassxc", "KeePassXC"),
+];
+
+/// The plain word config.toml keeps for the keyring `name` ([`provider_for`]'s).
+pub fn provider_word(name: &str) -> Option<&'static str> {
+    PROVIDERS.iter().find(|&&(_, _, n)| n == name).map(|&(_, word, _)| word)
+}
+
+/// The everyday name of the keyring config.toml calls `word`.
+pub fn provider_named(word: &str) -> Option<&'static str> {
+    PROVIDERS.iter().find(|&&(_, w, _)| w == word).map(|&(_, _, name)| name)
 }

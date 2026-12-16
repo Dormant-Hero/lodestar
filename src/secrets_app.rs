@@ -2,14 +2,18 @@
 //! in what it reads, handing it the settings when they are saved, and the words Settings uses
 //! for where the keys are.
 
-use crate::app::AppState;
-use crate::secrets::{self, Bus, Fallback, Keeper, Place, Report};
+use crate::app::{AppState, Mode};
+use crate::secrets::{self, Bus, Fallback, Keeper, MissingWhy, Place, Report};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 /// How long quitting waits for the secrets thread to store what it was handed.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
+
+/// How long to wait at start for a desktop keyring that isn't there yet, or turns Lodestar away
+/// while it starts (one started at login with Lodestar may come up a moment later).
+const KEYRING_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct SecretsState {
@@ -22,10 +26,20 @@ pub struct SecretsState {
     pub place: Option<Place>,
     /// The desktop is asking the user to unlock the keyring.
     waiting: bool,
+    /// Waiting for a keyring that wasn't there at start, or turned Lodestar away, to come up.
+    watching: bool,
+    /// No session bus could be asked for a keyring.
+    no_bus: bool,
+    /// Keys the keyring should hold that it didn't give back, as last reported.
+    pub(crate) missing: Option<secrets::Missing>,
+    /// The banner about them was shown (once a session).
+    missing_said: bool,
+    /// How long to wait for a keyring that isn't there at start (None: [`KEYRING_WAIT`]).
+    pub(crate) watch_for: Option<Duration>,
     /// The problems last reported (each is said once).
     problems: Vec<String>,
     /// What the store holds, as last reported.
-    held: BTreeMap<String, String>,
+    pub(crate) held: BTreeMap<String, String>,
     /// The scan on start waits for the first report.
     scan_when_ready: bool,
     /// Settings files that are links Lodestar can't keep private, in plain words.
@@ -47,6 +61,15 @@ fn application() -> String {
         Some(home) => format!("lodestar-test:{}", home.to_string_lossy()),
         None => "lodestar".into(),
     }
+}
+
+/// How long to wait for a keyring that isn't there at start. A test home may set it
+/// (`LODESTAR_KEYRING_WAIT_MS`), for headless pictures of what Settings says afterwards.
+fn keyring_wait() -> Duration {
+    let test_wait = std::env::var_os("LODESTAR_HOME")
+        .and_then(|_| std::env::var("LODESTAR_KEYRING_WAIT_MS").ok())
+        .and_then(|ms| ms.parse().ok());
+    test_wait.map_or(KEYRING_WAIT, Duration::from_millis)
 }
 
 impl AppState {
@@ -89,19 +112,28 @@ impl AppState {
             from_config: self.config.secrets_in_file.values().clone(),
             recorded: self.config.keys_in_keyring.clone(),
             cleared: self.config.keys_cleared.clone(),
+            dismissed: self.config.keys_dismissed.clone(),
+            watch_for: self.secrets.watch_for.unwrap_or_else(keyring_wait),
+            own_file: self.config.private_file_only,
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.secrets.scan_when_ready = scan;
     }
 
+    /// Reports the keeper sent that the app hasn't taken yet (tests).
+    #[cfg(test)]
+    pub(crate) fn secrets_reports_waiting(&self) -> usize {
+        self.secrets.keeper.as_ref().map_or(0, Keeper::reports_waiting)
+    }
+
     pub(crate) fn poll_secrets(&mut self) {
-        let reports = self.secrets.keeper.as_ref().map(Keeper::reports).unwrap_or_default();
-        for r in reports {
+        // One at a time (see `Keeper::next_report`).
+        while let Some(r) = self.secrets.keeper.as_ref().and_then(Keeper::next_report) {
             self.secrets_report(r);
         }
     }
 
-    fn secrets_report(&mut self, r: Report) {
+    pub(crate) fn secrets_report(&mut self, r: Report) {
         // Each said once (saving the settings again while it lasts says nothing new).
         let new: Vec<String> = r.problems.iter().filter(|p| !self.secrets.problems.contains(p)).cloned().collect();
         for p in new {
@@ -112,7 +144,11 @@ impl AppState {
         }
         let first = !self.secrets.ready;
         if first {
-            let waiting = if r.waiting { " (asking to unlock it)" } else { "" };
+            let waiting = match (r.waiting, r.watching) {
+                (true, _) => " (asking to unlock it)",
+                (_, true) => " (waiting for the desktop's keyring to come up)",
+                _ => "",
+            };
             match &r.place {
                 Some(Place::Keyring(name)) => {
                     log::info!(
@@ -122,13 +158,22 @@ impl AppState {
                 }
                 Some(Place::File(path)) => log::info!("keys are kept in {}", path.display()),
                 Some(Place::FileForNow { path, why }) => {
-                    log::info!("keys are kept in {} for now (the keyring: {why:?})", path.display())
+                    log::info!("keys are kept in {} for now (the keyring: {why:?}){waiting}", path.display())
                 }
+                Some(Place::OwnFile(path)) => log::info!("keys are kept in {}, as the user chose", path.display()),
                 None => log::info!("keys are used only until Lodestar closes"),
             }
         }
+        if r.missing != self.secrets.missing
+            && let Some(missing) = &r.missing
+        {
+            log::warn!("the desktop's keyring didn't give back {} key(s) ({:?})", missing.names.len(), missing.why);
+        }
         self.secrets.place = r.place;
         self.secrets.waiting = r.waiting;
+        self.secrets.watching = r.watching;
+        self.secrets.no_bus = r.no_bus;
+        self.secrets.missing = r.missing;
         self.secrets.problems = r.problems;
         self.secrets.ready = true;
         if let Some(held) = r.holds {
@@ -153,7 +198,17 @@ impl AppState {
         // Lost keys the store had after all aren't asked for.
         let found = r.loaded && self.forget_typed_lost_keys();
         let kept = self.note_keys_kept(&r.moved, r.in_keyring, r.cleared);
-        if kept || found {
+        // With the names it holds noted. A keyring that asks to be unlocked hasn't been read yet:
+        // it may not be the one the keys were saved in.
+        let place = self.secrets.place.clone();
+        let noted = self.note_place(place.as_ref(), self.secrets.missing.is_some() || self.secrets.waiting);
+        if !self.secrets.missing_said
+            && let Some(banner) = self.keyring_missing_banner()
+        {
+            self.secrets.missing_said = true;
+            self.notify_long(banner);
+        }
+        if kept || found || noted {
             let file = self.paths.config_file();
             match self.config.save(&file) {
                 Ok(()) => {
@@ -230,11 +285,56 @@ impl AppState {
             self.config.secrets_in_file.moved(name);
         }
         let mut changed = !moved.is_empty();
+        // A cleared key leaves the list once no copy is left in the keyring (not typed again):
+        // its record goes too, also when the report has none (the keyring stopped answering
+        // later in the same read), so it is never called missing.
+        let gone: Vec<String> = (cleared.iter())
+            .flat_map(|now| self.config.keys_cleared.iter().filter(move |n| !now.contains(*n)))
+            .filter(|n| !self.secrets.held.contains_key(*n))
+            .cloned()
+            .collect();
         for (now, kept) in [(in_keyring, &mut self.config.keys_in_keyring), (cleared, &mut self.config.keys_cleared)] {
             if let Some(n) = now.filter(|n| n != kept) {
                 *kept = n;
                 changed = true;
             }
+        }
+        for name in gone {
+            changed |= self.config.keys_in_keyring.remove(&name);
+        }
+        // A dismissed key is asked for again once it is back (typed, or given back) and then
+        // missing, and forgotten with its record.
+        let (dismissed, recorded, held) =
+            (&mut self.config.keys_dismissed, &self.config.keys_in_keyring, &self.secrets.held);
+        let before = dismissed.len();
+        dismissed.retain(|n| recorded.contains(n) && !held.contains_key(n));
+        changed | (dismissed.len() != before)
+    }
+
+    /// Note in the settings what the keeper says of the keyring: its everyday name while it
+    /// holds Lodestar's keys, to say it when it is gone, and whether the user keeps keys in the
+    /// keys file. True when the settings changed (to be saved). While keys saved in the keyring
+    /// are missing, or it wasn't read yet (`keep_name`), what is saved of the one they were saved
+    /// in stays as it is, no name too (another keyring program may answer now, without them).
+    pub(crate) fn note_place(&mut self, place: Option<&Place>, keep_name: bool) -> bool {
+        let mut changed = false;
+        if let Some(Place::Keyring(name)) = place
+            && !keep_name
+        {
+            // One Lodestar has no name for leaves none: the one used before isn't in use now.
+            // Nor does one that holds none of Lodestar's keys: nothing was kept there to miss.
+            let word =
+                name.as_deref().and_then(secrets::provider_word).filter(|_| !self.config.keys_in_keyring.is_empty());
+            if self.config.wallet_program.as_deref() != word {
+                self.config.wallet_program = word.map(String::from);
+                changed = true;
+            }
+        }
+        // From the keeper's answer, not the button: a keys file that couldn't take the keys
+        // leaves them in the keyring, and the choice unmade.
+        if let Some(p) = place {
+            let own = matches!(p, Place::OwnFile(_));
+            changed |= std::mem::replace(&mut self.config.private_file_only, own) != own;
         }
         changed
     }
@@ -255,18 +355,196 @@ impl AppState {
         }
     }
 
+    /// Settings' "Keep keys in Lodestar's own file": from now on keys go to the private keys
+    /// file (what the keyring gave back is copied there; its own copies stay).
+    pub(crate) fn keep_keys_in_file(&mut self) {
+        if let Some(k) = &self.secrets.keeper {
+            k.keep_in_file();
+        }
+    }
+
+    /// Settings' "Dismiss" under the keys the keyring didn't give back: stop asking for them.
+    /// They stay recorded: any copy in the keyring stays, is read again if the keyring gives it
+    /// back, and is removed if the user clears the key later.
+    pub(crate) fn dismiss_keyring_missing(&mut self) {
+        // The ones the notice names (a key typed again since isn't asked for anyway).
+        let Some((names, _)) = self.keys_not_given_back() else { return };
+        let names: BTreeSet<String> = names.into_iter().collect();
+        self.config.keys_dismissed.extend(names.iter().cloned());
+        self.secrets.missing = None;
+        if let Some(k) = &self.secrets.keeper {
+            k.forget_missing(names);
+        }
+        self.save_config();
+    }
+
+    /// The keyring the keys were saved in and the other one answering now, when both are known
+    /// by name and differ.
+    fn other_keyring(&self) -> Option<(&'static str, &str)> {
+        let Some(Place::Keyring(Some(now))) = &self.secrets.place else { return None };
+        let saved = self.config.wallet_program.as_deref()?;
+        let word = secrets::provider_word(now)?;
+        (word != saved).then_some((secrets::provider_named(saved)?, now.as_str()))
+    }
+
+    /// The keyring the keys were saved in, by name, when the one answering now has none Lodestar
+    /// knows (it may be the same program, or another).
+    fn saved_in_while_unnamed(&self) -> Option<&'static str> {
+        let Some(Place::Keyring(None)) = &self.secrets.place else { return None };
+        secrets::provider_named(self.config.wallet_program.as_deref()?)
+    }
+
+    /// The keys the keyring didn't give back that the settings still lack (one typed again
+    /// since isn't asked for), and what Lodestar saw.
+    fn keys_not_given_back(&self) -> Option<(Vec<String>, MissingWhy)> {
+        let missing = self.secrets.missing.as_ref()?;
+        let now = secrets::in_config(&self.config);
+        let names: Vec<String> = missing.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
+        (!names.is_empty()).then_some((names, missing.why))
+    }
+
+    /// "Your desktop's keyring (KDE Wallet)": by the name of the one in use, or, when none is,
+    /// of the one Lodestar used last.
+    fn keyring_named(&self) -> String {
+        let name = match &self.secrets.place {
+            Some(Place::Keyring(name)) => name.as_deref(),
+            _ => self.config.wallet_program.as_deref().and_then(secrets::provider_named),
+        };
+        match name {
+            Some(name) => format!("Your desktop's keyring ({name})"),
+            None => "Your desktop's keyring".into(),
+        }
+    }
+
+    /// Settings' notice about keys the keyring should hold that it didn't give back: that this
+    /// is the keyring's trouble, not Lodestar's, what Lodestar saw (never a guess at the cause),
+    /// and what the user can check.
+    pub(crate) fn keyring_missing_text(&self) -> Option<String> {
+        let (names, why) = self.keys_not_given_back()?;
+        let said: Vec<String> = names.iter().map(|n| format!("{} ({})", secrets::said(n), typed_where(n))).collect();
+        let (they, them) = if names.len() == 1 { ("It", "it") } else { ("They", "them") };
+        if why == MissingWhy::WithoutThem
+            && let Some((saved, now)) = self.other_keyring()
+        {
+            // Not this keyring's trouble: what Lodestar saw, and where the keys may be.
+            return Some(format!(
+                "Lodestar saved {} in {saved}, but the keyring running now is {now}, which doesn't have {them}. \
+                 {they} may still be in {saved}. You can start {saved} instead, or look for {them} there. If you \
+                 choose to keep keys in Lodestar's own file instead, you'll need to type {them} again.",
+                crate::emulation::bios::join_and(&said),
+            ));
+        }
+        if why == MissingWhy::WithoutThem
+            && let Some(saved) = self.saved_in_while_unnamed()
+        {
+            // Said as seen: whether the one answering is that program isn't known.
+            return Some(format!(
+                "Lodestar saved {} in {saved}. The keyring running now responded, but without {them}. This is a \
+                 problem with the keyring, not with Lodestar. {they} may still be in {saved}: you can look for {them} \
+                 in its own program. If you choose to keep keys in Lodestar's own file instead, you'll need to type \
+                 {them} again.",
+                crate::emulation::bios::join_and(&said),
+            ));
+        }
+        let mut text = vec![
+            format!(
+                "{} didn't give back {}, which Lodestar saved there",
+                self.keyring_named(),
+                crate::emulation::bios::join_and(&said)
+            ),
+            format!("This is a problem with the keyring, not with Lodestar. {they} may still be in the keyring"),
+        ];
+        match why {
+            MissingWhy::NeverCame => text.extend([
+                "No keyring was running when Lodestar started, and none started in the minute after".into(),
+                "You can check that the keyring program is running and is set to start when you log in".into(),
+            ]),
+            MissingWhy::NotThere => text.extend([
+                "No keyring was running when Lodestar looked for it".into(),
+                "You can check that the keyring program is running and is set to start when you log in".into(),
+            ]),
+            MissingWhy::NoAnswer => text.extend([
+                format!("The keyring didn't respond when Lodestar asked for {them}"),
+                "You can check that the keyring program is running and is set to start when you log in".into(),
+            ]),
+            MissingWhy::WithoutThem => text.extend([
+                format!("The keyring responded, but without {them}"),
+                format!("You can look for {them} in the keyring's own program"),
+            ]),
+        }
+        text.push(format!(
+            "If you choose to keep keys in Lodestar's own file instead, you'll need to type {them} again"
+        ));
+        Some(text.join(". ") + ".")
+    }
+
+    /// The banner shown once a session when the keyring didn't give keys back.
+    pub(crate) fn keyring_missing_banner(&self) -> Option<String> {
+        let (_, why) = self.keys_not_given_back()?;
+        // Controller mode has no such page.
+        let more = match self.mode {
+            Mode::Desktop => "Settings, Metadata says more",
+            Mode::Controller => "In desktop mode, Settings, Metadata says more",
+        };
+        if why == MissingWhy::WithoutThem
+            && let Some((saved, now)) = self.other_keyring()
+        {
+            return Some(format!(
+                "The keyring running now ({now}) doesn't have keys Lodestar saved in {saved}. {more}"
+            ));
+        }
+        if why == MissingWhy::WithoutThem
+            && let Some(saved) = self.saved_in_while_unnamed()
+        {
+            return Some(format!(
+                "The keyring running now responded without keys Lodestar saved in {saved}. This is a problem with the \
+                 keyring, not with Lodestar: they may still be in {saved}. {more}"
+            ));
+        }
+        Some(format!(
+            "{} didn't give back keys Lodestar saved there. This is a problem with the keyring, not with Lodestar: \
+             the keys may still be in it. {more}",
+            self.keyring_named()
+        ))
+    }
+
     /// Settings' line about where the keys are, and the button to offer with it.
     pub fn keys_place_text(&self) -> (String, Option<&'static str>) {
         let s = &self.secrets;
         if s.waiting {
             return ("Waiting for your answer in your desktop's keyring dialog…".into(), None);
         }
+        // Lodestar kept keys in it before (dismissed ones too): it is missing, not absent from
+        // this desktop. Not when no session bus could be asked: nothing would answer there.
+        let had_keyring = !self.config.keys_in_keyring.is_empty() && !s.no_bus;
         let (place, button) = match &s.place {
+            Some(Place::File(_)) if s.watching && had_keyring => (
+                "Waiting for your desktop's keyring to start. Meanwhile, keys you change are kept in a private file \
+                 only your account can read"
+                    .into(),
+                None,
+            ),
+            Some(Place::FileForNow { why: Fallback::Failed, .. }) if s.watching && had_keyring => (
+                "Waiting for your desktop's keyring to respond. Meanwhile, keys you change are kept in a private \
+                 file only your account can read"
+                    .into(),
+                None,
+            ),
             Some(Place::Keyring(Some(name))) => (format!("Kept in your desktop's keyring ({name})"), None),
             Some(Place::Keyring(None)) => ("Kept in your desktop's keyring".into(), None),
+            Some(Place::File(_)) if had_keyring => (
+                "Your desktop's keyring isn't running, so keys you change are kept for now in a private file only \
+                 your account can read"
+                    .into(),
+                Some("Try the keyring again"),
+            ),
             Some(Place::File(_)) => (
                 "Your desktop has no keyring, so the keys are kept in a private file only your account can read".into(),
                 None,
+            ),
+            Some(Place::OwnFile(_)) => (
+                "Kept in Lodestar's own private file, as you chose. Only your account can read it".into(),
+                Some("Use the desktop's keyring"),
             ),
             Some(Place::FileForNow { why: Fallback::Locked, .. }) => (
                 "Your keyring stayed locked: keys saved there can't be used until you unlock it, and new ones are \
@@ -289,6 +567,8 @@ impl AppState {
             None if s.keeper.is_none() || !s.ready => ("Reading your keys…".into(), None),
             None => ("Keys are used only until Lodestar closes".into(), None),
         };
+        // The notice about keys the keyring didn't give back has its own buttons.
+        let button = button.filter(|_| self.keys_not_given_back().is_none());
         let lost = self.keys_lost_text();
         match s.problems.iter().chain(&s.links).chain(&lost).map(String::as_str).collect::<Vec<_>>().as_slice() {
             [] => (place, button),
@@ -366,6 +646,10 @@ pub fn with_stored_keys(paths: &crate::config::Paths, config: &crate::config::Co
         from_config: Default::default(),
         recorded: config.keys_in_keyring.clone(),
         cleared: config.keys_cleared.clone(),
+        dismissed: config.keys_dismissed.clone(),
+        // A command-line run doesn't wait for a keyring to start.
+        watch_for: Duration::ZERO,
+        own_file: config.private_file_only,
         wake: Box::new(|| {}),
     });
     // A locked keyring asks first; the user's answer may take a while.

@@ -498,6 +498,9 @@ fn file_keeper(config_dir: &Path, from_config: BTreeMap<String, String>) -> Keep
         from_config,
         recorded: Default::default(),
         cleared: Default::default(),
+        dismissed: Default::default(),
+        watch_for: Duration::ZERO,
+        own_file: false,
         wake: Box::new(|| {}),
     })
 }
@@ -575,6 +578,9 @@ pub(super) fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
             if ["lodestar::secrets", "lodestar::app", "lodestar::config"].iter().any(|p| t.starts_with(p))
                 || line.contains(NEVER_LOGGED)
             {
+                if r.level() == log::Level::Warn {
+                    secrets_warnings().lock().push(line.clone());
+                }
                 secrets_log().lock().push(line);
             }
         }
@@ -586,6 +592,12 @@ pub(super) fn secrets_log() -> &'static parking_lot::Mutex<Vec<String>> {
         }
         parking_lot::Mutex::new(vec![])
     })
+}
+
+/// The lines of [`secrets_log`] logged as warnings.
+pub(super) fn secrets_warnings() -> &'static parking_lot::Mutex<Vec<String>> {
+    static LINES: std::sync::OnceLock<parking_lot::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    LINES.get_or_init(|| parking_lot::Mutex::new(vec![]))
 }
 
 #[test]
@@ -1376,6 +1388,7 @@ fn a_list_of_key_names_away_from_its_place_mentions_a_key() {
     let own = Config {
         keys_in_keyring: ["romm-password", "steam-web-api-key"].map(String::from).into(),
         keys_cleared: ["igdb-client-secret".to_string()].into(),
+        keys_dismissed: ["steam-web-api-key".to_string()].into(),
         keys_lost: KeysLost { no_copy: true, names: ["romm-token".to_string()].into(), ..Default::default() },
         ..Config::default()
     };
@@ -1383,7 +1396,7 @@ fn a_list_of_key_names_away_from_its_place_mentions_a_key() {
     assert_eq!(mentions(&format!("x = = 1\n{own}"), &names), Mentions::default(), "{own}");
     let mut r = Rng(0x6e32_6c69_7374_7321);
     for _ in 0..1000 {
-        let list = r.pick(&["keys_in_keyring", "keys_cleared", "keys_lost.names"]);
+        let list = r.pick(&["keys_in_keyring", "keys_cleared", "keys_dismissed", "keys_lost.names"]);
         let table = r.pick(&["[x.y]", "[keys_lost]", "[desktop]", "[[keys_lost]]", "[\"keys_lost\"]"]);
         let items = r.pick(&["\"v\"", "\"romm-token\", \"v\"", "\n    \"v\",\n"]);
         let at = r.below(2);
@@ -1434,6 +1447,14 @@ fn the_lists_of_key_names_lodestar_writes_mention_no_key() {
     let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
     let names: Vec<String> = KNOWN.iter().map(|k| k.name.to_string()).chain(["addon/bar/pin".to_string()]).collect();
     assert_eq!(mentions(&text, &names), Mentions::default(), "{text}");
+    // Nor what it says of the keyring: the one used last, and the choice of the keys file.
+    for program in ["kwalletd6", "gnome-keyring-daemon", "keepassxc"] {
+        let name = service::provider_for(program).unwrap();
+        let c = Config { wallet_program: provider_word(name).map(String::from), private_file_only: true, ..c.clone() };
+        assert_eq!(c.wallet_program.as_deref().and_then(provider_named), Some(name));
+        let text = format!("x = = 1\n{}", toml::to_string_pretty(&c).unwrap());
+        assert_eq!(mentions(&text, &names), Mentions::default(), "{text}");
+    }
 }
 
 /// `text` as a file saved in UTF-16 or UTF-32 (little or big endian, with or without a byte

@@ -7,6 +7,18 @@
   copy of the background over the screen; if you had Sharp, or had turned off the old **Blur the background**,
   blurred backgrounds are now hidden.
 
+### Keys
+- When your desktop's keyring doesn't give back keys Lodestar saved there (it isn't running, doesn't respond, or
+  answers without them), Settings now says so under the keys, naming the keyring (such as KDE Wallet) when Lodestar
+  knows it. This is a problem with the keyring, not with Lodestar, and the keys may still be in it: you can try the
+  keyring again, or keep keys in Lodestar's own private file instead (you then type again the ones the keyring
+  didn't give back).
+
+### Fixes
+- When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it
+  for up to a minute and reads your keys from it, instead of showing them as empty until its next start.
+- Clearing a key while your desktop's keyring isn't running no longer says that the keyring didn't respond.
+
 ## 0.18.14 — 15 December 2026
 
 ### Game videos
