@@ -355,15 +355,21 @@ impl ControllerUi {
             ));
         }
         if music_on {
-            let mut text = match folder {
-                Some(f) => format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order."),
-                None => music_text(!theme.music.is_empty(), &choice, yours, st.own_music.songs.is_empty()),
+            let text = match folder {
+                Some(f) => {
+                    let mut t = format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order.");
+                    match status.songs {
+                        Some(0) => t.push_str(" No songs found there yet."),
+                        Some(n) => t.push_str(&format!(" {n} song{} found.", if n == 1 { "" } else { "s" })),
+                        None => {}
+                    }
+                    t
+                }
+                None => {
+                    let added = !st.own_music.songs.is_empty();
+                    music_text(!theme.music.is_empty(), &choice, yours, added, status.songs)
+                }
             };
-            match status.songs {
-                Some(0) if folder.is_some() => text.push_str(" No songs found there yet."),
-                Some(n) if n > 0 => text.push_str(&format!(" {n} song{} in all.", if n == 1 { "" } else { "s" })),
-                _ => {}
-            }
             v.push(Item::info("Where the music comes from", text));
         }
         if (sounds_on || music_on) && status.no_player {
@@ -526,27 +532,43 @@ impl ControllerUi {
 }
 
 /// "Where the music comes from" with Automatic's music: the theme's own (unless your songs
-/// play instead), the songs added in Add music it plays. Songs in other apps' folders that
-/// Automatic also plays aren't named.
-pub(crate) fn music_text(theme_has: bool, choice: &crate::config::ThemeMusic, yours: bool, none_added: bool) -> String {
+/// play instead) and the songs added in Add music it plays, with the number of songs `found`.
+/// Songs in other apps' folders that Automatic also plays are counted but not named.
+pub(crate) fn music_text(
+    theme_has: bool,
+    choice: &crate::config::ThemeMusic,
+    yours: bool,
+    added: bool,
+    found: Option<usize>,
+) -> String {
     use crate::config::YourSongs;
     let its = theme_has && choice.yours != YourSongs::Instead;
-    let added = if choice.songs.is_some() { "the songs you picked for this theme" } else { "the songs you've added" };
+    let picked = if choice.songs.is_some() { "the songs you picked for this theme" } else { "the songs you've added" };
     let mut t = match (its, yours) {
-        (true, true) => format!("The theme's own music and {added}, in random order."),
+        (true, true) => format!("The theme's own music and {picked}, in random order."),
         (true, false) => "The theme's own music, in random order.".to_string(),
         (false, true) => {
-            let mut a = added.to_string();
+            let mut a = picked.to_string();
             a[..1].make_ascii_uppercase();
             format!("{a}, in random order.")
         }
+        (false, false) if added && choice.songs.is_some() => {
+            "No songs are picked for this theme yet: tick some in Add music in desktop mode.".to_string()
+        }
         (false, false) => String::new(),
     };
-    if none_added {
-        if !t.is_empty() {
-            t.push(' ');
-        }
-        t.push_str("No songs added yet. Add music in desktop mode.");
+    let n = found.unwrap_or(0);
+    if n > 0 {
+        let count = format!("{n} song{} in all.", if n == 1 { "" } else { "s" });
+        t = if t.is_empty() { count } else { format!("{t} {count}") };
+    }
+    if !added {
+        let tail = if t.is_empty() {
+            "No songs added yet. Add music in desktop mode."
+        } else {
+            "Add your own songs in desktop mode: Add music."
+        };
+        t = if t.is_empty() { tail.to_string() } else { format!("{t} {tail}") };
     }
     t
 }
@@ -922,12 +944,21 @@ text = "{system.battery}"
         assert!(text.starts_with("The songs you've added, in random order."), "{text}");
         assert!(!text.contains("ES-DE"), "{text}");
         // A theme with its own music: it keeps it, and offers your songs instead or as well.
-        assert_eq!(music_text(true, &Default::default(), false, false), "The theme's own music, in random order.");
+        assert_eq!(
+            music_text(true, &Default::default(), false, true, Some(3)),
+            "The theme's own music, in random order. 3 songs in all."
+        );
+        assert_eq!(
+            music_text(true, &Default::default(), false, false, Some(3)),
+            "The theme's own music, in random order. 3 songs in all. Add your own songs in desktop mode: Add music."
+        );
         let both = crate::config::ThemeMusic { yours: YourSongs::AsWell, songs: None };
         assert_eq!(
-            music_text(true, &both, true, false),
+            music_text(true, &both, true, true, None),
             "The theme's own music and the songs you've added, in random order."
         );
+        let none = crate::config::ThemeMusic { yours: YourSongs::No, songs: Some(vec![]) };
+        assert!(music_text(false, &none, false, true, Some(0)).starts_with("No songs are picked"), "never blank");
         let mut file = st.controller_theme.file.clone();
         file.music.push("music".into());
         st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new("musical", file, None));
