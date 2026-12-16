@@ -15,6 +15,17 @@
   switch to desktop mode or leave Lodestar, and goes quiet after ten minutes without a press. Clips without sound
   (such as Steam store clips) stay silent, and a theme's own background videos are never heard.
 
+### Music
+- **Add music** (menu → Add music…, Settings → Controller, or Settings → Audio in controller mode): give controller
+  mode your own background music. Choose songs or a folder (mp3, ogg, flac, wav), or drop them on the window;
+  Lodestar keeps its own copy, so your files stay where they are, and a song already there isn't added twice. The
+  list shows each song's length, lets you listen to one, and removes Lodestar's copy when you no longer want it.
+- With **Background music** on Automatic, a controller theme without music of its own now plays the songs you've
+  added. A theme with its own music keeps it; you can choose to hear your songs instead or as well, and for any
+  theme you can pick which of your songs it plays. Each theme keeps its own choice.
+- Settings → Audio in controller mode now says plainly where the music comes from: the theme's own music and the
+  songs you've added, or that no songs have been added yet.
+
 ## 0.18.15 — 16 December 2026
 
 ### Game videos
