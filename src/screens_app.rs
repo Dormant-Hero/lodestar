@@ -10,6 +10,23 @@ use std::time::{Duration, Instant};
 /// changed).
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+/// How long "Identify screens" shows the numbers.
+pub const IDENTIFY_FOR: Duration = Duration::from_secs(4);
+
+/// "Identify screens": each screen's number shown big on it, for a few seconds.
+#[derive(Clone, Debug)]
+pub struct Identify {
+    pub since: Instant,
+    pub screens: Vec<Screen>,
+}
+
+impl Identify {
+    /// Time left at `now` (None: over, the windows close).
+    pub fn left(&self, now: Instant) -> Option<Duration> {
+        IDENTIFY_FOR.checked_sub(now.saturating_duration_since(self.since)).filter(|d| !d.is_zero())
+    }
+}
+
 #[derive(Default)]
 pub struct ScreensState {
     /// KDE Plasma: the settings work here (else they are greyed out and nothing runs).
@@ -25,6 +42,8 @@ pub struct ScreensState {
     fake: Option<Vec<Screen>>,
     /// The main window is to be put on its screen at this time (start, a mode change).
     place_at: Option<Instant>,
+    /// "Identify screens" is showing (ui/screen_windows.rs draws it).
+    pub identify: Option<Identify>,
 }
 
 impl ScreensState {
@@ -104,6 +123,15 @@ impl AppState {
         }
     }
 
+    /// "Identify screens": every connected screen winit can open a window on shows its number.
+    pub(crate) fn identify_screens(&mut self) {
+        let s = &mut self.screens;
+        if s.available {
+            let screens: Vec<Screen> = s.list.iter().filter(|x| x.index.is_some()).cloned().collect();
+            s.identify = Some(Identify { since: Instant::now(), screens });
+        }
+    }
+
     /// Controller mode going fullscreen: on its chosen screen when there is one.
     pub(crate) fn controller_fullscreen(&self) -> egui::ViewportCommand {
         let s = &self.screens;
@@ -153,5 +181,15 @@ mod tests {
         let labels: Vec<String> = s.iter().map(Screen::label).collect();
         assert_eq!(labels, ["1 · ASUS XG27AQDMG (DP-2), 2560×1440", "2 · LG TV (HDMI-A-1), 3840×2160"]);
         assert_eq!(fake_screens("DP-1")[0].label(), "1 · DP-1");
+    }
+
+    #[test]
+    fn identify_closes_after_a_few_seconds() {
+        let t = Instant::now();
+        let id = Identify { since: t, screens: vec![] };
+        assert_eq!(id.left(t), Some(IDENTIFY_FOR));
+        assert_eq!(id.left(t + Duration::from_secs(3)), Some(Duration::from_secs(1)));
+        assert_eq!(id.left(t + IDENTIFY_FOR), None);
+        assert_eq!(id.left(t + Duration::from_secs(60)), None);
     }
 }

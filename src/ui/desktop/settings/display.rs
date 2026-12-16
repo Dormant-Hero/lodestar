@@ -23,6 +23,15 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     if on {
         hint_text(ui, "Automatic leaves it to KDE Plasma, as without these settings.", pal);
     }
+    ui.add_space(6.0);
+    let identify = egui::Button::new("Identify screens").min_size(vec2(140.0, 28.0));
+    if ui
+        .add_enabled(on && !list.is_empty(), identify)
+        .on_hover_text("Shows each screen's number on it for a few seconds.")
+        .clicked()
+    {
+        st.identify_screens();
+    }
     ch
 }
 

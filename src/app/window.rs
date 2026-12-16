@@ -776,6 +776,7 @@ impl App {
         // The dialog windows were drawn just now, with their up-to-date focus: a window that
         // lost the focus (to a game) narrows the gate at once, not a pass later.
         self.regate(&ctx);
+        crate::ui::screen_windows::show(&ctx, &mut self.st);
         self.draw_toasts(&ctx);
         self.handle_screenshot(&ctx);
     }
