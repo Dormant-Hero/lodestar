@@ -280,6 +280,10 @@ impl App {
             && !sit.game_up
             && self.st.launcher.running().is_none()
             && self.opts.screenshot.is_none();
+        // Add music's preview stops when desktop mode leaves the screen (controller mode, hidden).
+        if self.st.music_preview.is_some() && (self.st.mode != Mode::Desktop || sit.hidden) {
+            self.st.music_preview = None;
+        }
         crate::media::audio::sync_app(&self.st, audio_active);
         let pads = input::PadPass::of(self.st.input.drain());
         self.pad_pressed |= pads.pressed;
