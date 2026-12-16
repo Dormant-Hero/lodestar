@@ -14,6 +14,7 @@ pub mod audio;
 pub mod decode;
 pub mod deps;
 pub mod mixer;
+pub mod music;
 pub mod player;
 pub mod ppm;
 pub mod synth;

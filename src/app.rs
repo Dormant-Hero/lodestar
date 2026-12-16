@@ -136,6 +136,8 @@ pub enum DesktopOpen {
     AddVideos,
     /// Add videos, with ES-DE's videos already listed.
     ReviewFoundVideos,
+    /// Add music.
+    AddMusic,
 }
 
 pub struct AppState {
@@ -232,6 +234,15 @@ pub struct AppState {
     pub switch_prompt: Option<(GameId, GameId)>,
     /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
     pub desktop_open: Option<DesktopOpen>,
+    /// The songs added in Add music (Lodestar's own music folder).
+    pub own_music: crate::media::music::OwnMusic,
+    /// The song Add music is playing, numbered (`media::audio::Wanted::preview`).
+    pub music_preview: Option<(u64, PathBuf)>,
+    /// Songs being copied into the music folder (`add_songs`), and what the last batch did.
+    pub(crate) music_copy: Option<crossbeam_channel::Receiver<crate::media::music::Added>>,
+    /// Songs chosen while a batch was being copied: copied next.
+    pub(crate) music_queue: Vec<PathBuf>,
+    pub music_note: Option<String>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -287,6 +298,7 @@ impl AppState {
         };
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
+        let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
         let mut st = AppState {
             addons,
@@ -350,6 +362,11 @@ impl AppState {
             steam_names: Default::default(),
             switch_prompt: None,
             desktop_open: None,
+            own_music,
+            music_preview: None,
+            music_copy: None,
+            music_queue: Vec::new(),
+            music_note: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
@@ -961,6 +978,7 @@ impl AppState {
         self.sync_achievement_counts();
         self.poll_art();
         self.poll_videos();
+        self.poll_music();
         self.poll_addgame();
         self.poll_store();
         self.poll_romm();
