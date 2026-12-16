@@ -824,6 +824,27 @@ impl ControllerUi {
         }
     }
 
+    /// F11 (`input::MODE_KEY`): to desktop mode, as the quick menu's "Switch to desktop mode"
+    /// does. Whatever is open over the library is put away first, so coming back finds the
+    /// library: the on-screen keyboard closes as B closes it (a search keeps its text, the
+    /// welcome step's key goes to the step's field, which desktop mode shows too, launch
+    /// options half typed aren't saved), the menus close (a question in one is not answered),
+    /// and so do the artwork viewer, the achievements list and an armed "Quit game".
+    pub fn leave_for_desktop(&mut self, st: &mut AppState, now: f64) {
+        if let Some(o) = &self.osk
+            && o.purpose == Purpose::ApiKey
+        {
+            st.welcome.key = o.text.trim().to_string();
+        }
+        self.osk_result(st, OskResult::Cancel, now);
+        self.disarm_hide();
+        self.close_menus(st);
+        self.viewer = None;
+        self.achievements = None;
+        self.stop_armed = None;
+        st.switch_mode(Mode::Desktop);
+    }
+
     fn menu_nav(&mut self, st: &mut AppState, nav: Nav, now: f64) {
         if nav != Nav::Accept {
             // Moving away from (or closing) an armed "Hide game" cancels it.

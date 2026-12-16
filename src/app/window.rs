@@ -756,6 +756,11 @@ impl App {
             }
             Mode::Controller => self.controller.show(ui, &mut self.st, &navs),
         }
+        // After the UI, so the keys screenshot runs inject while it draws count too (nothing
+        // else reacts to F11).
+        if ctx.input_mut(input::take_mode_key) {
+            mode_key(&mut self.st, &mut self.controller, &ctx);
+        }
         // The dialog windows were drawn just now, with their up-to-date focus: a window that
         // lost the focus (to a game) narrows the gate at once, not a pass later.
         self.regate(&ctx);
@@ -775,6 +780,34 @@ impl App {
         self.was_focused = sit.focused;
         self.st.input.set_gate(input::gate::gate(&sit));
         ctx.request_repaint();
+    }
+}
+
+/// F11 was pressed (`input::take_mode_key`): the other mode, the way the desktop's "Switch to
+/// controller mode" and the controller quick menu's "Switch to desktop mode" go. Keys reach
+/// only a focused Lodestar, so a game in front gets its own F11.
+///
+/// It waits while something must be answered first: "Close <game>?" / "Quit Lodestar?" (both
+/// modes show them) and the in-game menu or the menu button screens (also browsing from the
+/// in-game menu). Controller mode puts away what is open over the library
+/// (`ControllerUi::leave_for_desktop`). From desktop mode, Settings closes with its changes
+/// saved and other dialogs wait for desktop mode, as when the menu button switches; a text
+/// field that had the keyboard lets it go (F11 types nothing). The first start's welcome step
+/// comes along to the other mode.
+pub(super) fn mode_key(st: &mut AppState, controller: &mut ControllerUi, ctx: &egui::Context) {
+    if crate::ui::launching::prompt(st).is_some() || controller.overlay_open() {
+        return;
+    }
+    match st.mode {
+        Mode::Controller => controller.leave_for_desktop(st, ctx.input(|i| i.time)),
+        Mode::Desktop => {
+            ctx.memory_mut(|m| {
+                if let Some(f) = m.focused() {
+                    m.surrender_focus(f);
+                }
+            });
+            st.switch_mode(Mode::Controller);
+        }
     }
 }
 

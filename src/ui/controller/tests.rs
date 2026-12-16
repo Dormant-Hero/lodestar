@@ -1587,3 +1587,47 @@ fn the_library_page_follows_changes() {
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Library));
     assert_eq!(value(&ui).as_deref(), Some("Off"));
 }
+
+/// F11 in controller mode: what is open over the library is put away the way B / the quick
+/// menu's switch put it away, then desktop mode follows.
+#[test]
+fn the_mode_key_puts_away_what_is_open_and_goes_to_desktop_mode() {
+    let (_d, mut st, mut ui) = tabs_setup("");
+    let theme = st.controller_theme.key.clone();
+    // The keyboard over a search: the search keeps its text, as B keeps it.
+    ui.open_search(1.0);
+    ui.osk.as_mut().unwrap().text = "alp ".into();
+    // Menus over it, the theme menu previewing another theme.
+    ui.open_quick_menu(&st, 1.0);
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    for _ in 0..3 {
+        ui.menu_nav(&mut st, Nav::Down, 1.0);
+    }
+    ui.open_achievements(1);
+    ui.stop_armed = Some(1.0);
+    ui.leave_for_desktop(&mut st, 2.0);
+    assert!(ui.osk.is_none() && ui.menus.is_empty() && ui.theme_preview.is_none());
+    assert!(ui.achievements.is_none() && ui.viewer.is_none() && ui.stop_armed.is_none());
+    assert_eq!(ui.search, "alp");
+    assert_eq!(st.controller_theme.key, theme, "the previewed theme isn't kept");
+    assert_eq!(st.pending_mode_for_test(), Some(Mode::Desktop));
+    assert_eq!(ui.screen, Screen::Games, "back in controller mode, the same page");
+
+    // Launch options half typed aren't saved.
+    let mut ui = ControllerUi::new();
+    ui.osk = Some(Osk::new(Purpose::LaunchOptions(1), "Launch options", String::new(), 0.0));
+    ui.osk.as_mut().unwrap().text = "MANGOHUD=1 %command%".into();
+    ui.leave_for_desktop(&mut st, 3.0);
+    assert!(ui.osk.is_none());
+    assert_eq!(st.library.get(1).unwrap().launch_override, None);
+
+    // The welcome step's key goes to the step's field, which desktop mode shows.
+    st.welcome.open = true;
+    let mut ui = ControllerUi::new();
+    ui.osk = Some(Osk::new(Purpose::ApiKey, "SteamGridDB API key", String::new(), 0.0));
+    ui.osk.as_mut().unwrap().text = " abc123 ".into();
+    ui.leave_for_desktop(&mut st, 4.0);
+    assert!(ui.osk.is_none());
+    assert_eq!(st.welcome.key, "abc123");
+    assert!(st.welcome.open, "the step itself stays until it is answered");
+}
