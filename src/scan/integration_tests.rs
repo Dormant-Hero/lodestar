@@ -125,6 +125,7 @@ fn every_store_in_one_home() {
     let desktop: Vec<&str> =
         report.games.iter().filter(|g| g.source == Source::Desktop).map(|g| g.name.as_str()).collect();
     assert_eq!(desktop, vec!["Tux Racer"], "store shortcuts must be deduped");
+    assert_eq!(found(Source::Desktop), 1, "the shortcuts count for their stores only");
     assert!(report.duplicates_dropped >= 2);
 
     // Launch specs: Heroic games through heroic://, CLI-only through the CLI, prefix stores

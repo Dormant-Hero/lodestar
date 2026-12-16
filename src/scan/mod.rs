@@ -295,6 +295,13 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
                 .filter_map(|g| Some(DroppedShortcut { target: g.duplicate_of?, shortcut: (g.source, g.source_id) })),
         );
     }
+    // A library's count is of the games it lists as its own: an entry that is another library's
+    // game (a desktop shortcut, a Steam game Lutris lists) counts for that library only.
+    for d in &report.dropped_shortcuts {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == d.shortcut.0) {
+            r.found = r.found.saturating_sub(1);
+        }
+    }
     report.elapsed = t0.elapsed();
     report.steam_needs = ctx.steam_names.needs.lock().clone();
     report
