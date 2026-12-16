@@ -5,6 +5,11 @@
 ### Desktop and controller mode
 - Press **F11** to switch between desktop mode and controller mode.
 
+### Game videos
+- While a game's video plays in a controller theme, the blurred background behind it fades out, so a blurred
+  still picture no longer sits under the moving one. It fades back when the video stops or you move to another
+  game.
+
 ## 0.18.15 — 16 December 2026
 
 ### Game videos
