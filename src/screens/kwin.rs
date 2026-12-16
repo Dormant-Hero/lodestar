@@ -168,7 +168,10 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 }
 
 /// The covers' rules: out of the task switcher, taskbar and pager; hidden (minimised) whenever
-/// the window in front is neither Lodestar's nor the game's, or is on the cover's screen.
+/// the window in front is neither Lodestar's nor the game's, or is on the cover's screen, and
+/// whenever one of the game's windows is on the cover's screen, in front or not: the game picks
+/// its own screen on Automatic, or another than the one it was sent to, and it may open
+/// without being activated. A game window moving or being minimised looks again.
 ///
 /// They never keep the focus. KWin activates every window as it maps (at the default
 /// focus-stealing prevention) and on a click, and the toolkit can't open a window without
@@ -189,6 +192,14 @@ fn cover_rules() -> String {
          function shown(w) {{\n\
          \x20   return w.normalWindow && !w.minimized;\n\
          }}\n\
+         function gameOn(c) {{\n\
+         \x20   for (const g of workspace.windowList()) {{\n\
+         \x20       if (isGame(g) && shown(g) && sameScreen(g, c)) {{\n\
+         \x20           return true;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   return false;\n\
+         }}\n\
          function coverRules() {{\n\
          \x20   const a = workspace.activeWindow;\n\
          \x20   const keep = a !== null && (a.pid === me || isGame(a));\n\
@@ -199,7 +210,7 @@ fn cover_rules() -> String {
          \x20       w.skipTaskbar = true;\n\
          \x20       w.skipSwitcher = true;\n\
          \x20       w.skipPager = true;\n\
-         \x20       const hide = !keep || (a !== w && sameScreen(a, w));\n\
+         \x20       const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);\n\
          \x20       if (w.minimized !== hide) {{\n\
          \x20           w.minimized = hide;\n\
          \x20       }}\n\
@@ -245,7 +256,17 @@ fn cover_rules() -> String {
          \x20   }}\n\
          \x20   coverRules();\n\
          }}\n\
+         function watch(w) {{\n\
+         \x20   if (isGame(w)) {{\n\
+         \x20       w.outputChanged.connect(coverRules);\n\
+         \x20       w.minimizedChanged.connect(coverRules);\n\
+         \x20   }}\n\
+         }}\n\
+         for (const w of workspace.windowList()) {{\n\
+         \x20   watch(w);\n\
+         }}\n\
          workspace.windowActivated.connect(onActivated);\n\
+         workspace.windowAdded.connect(watch);\n\
          workspace.windowAdded.connect(coverRules);\n\
          workspace.windowRemoved.connect(onRemoved);\n\
          coverRules();\n",
@@ -306,13 +327,25 @@ mod tests {
         let t = session_script(&s, &[]);
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
         assert!(t.contains("const keep = a !== null && (a.pid === me || isGame(a));"), "{t}");
-        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w));"), "{t}");
+        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowRemoved.connect(onRemoved);"), "{t}");
         assert!(t.contains("w.skipSwitcher = true;"), "never in Alt+Tab");
         assert!(t.trim_end().ends_with("coverRules();"), "applied at once too");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
+    }
+
+    #[test]
+    fn a_screen_with_a_game_window_is_never_covered() {
+        let t = session_script(&Session { me: 10, pids: vec![200], covers: true, ..Default::default() }, &[]);
+        // Any shown window of the game on the cover's screen, in front or not.
+        assert!(t.contains("if (isGame(g) && shown(g) && sameScreen(g, c))"), "{t}");
+        assert!(t.contains("|| gameOn(w);"), "{t}");
+        // Looked at again when a game window moves to another screen or is minimised.
+        assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
+        assert!(t.contains("w.minimizedChanged.connect(coverRules);"), "{t}");
+        assert!(t.contains("workspace.windowAdded.connect(watch);"), "{t}");
     }
 
     #[test]
