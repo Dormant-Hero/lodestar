@@ -129,6 +129,15 @@ pub struct LaunchOptions {
     pub in_tray: bool,
 }
 
+/// A screen controller mode asks desktop mode to open (`AppState::desktop_open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopOpen {
+    /// Add videos.
+    AddVideos,
+    /// Add videos, with ES-DE's videos already listed.
+    ReviewFoundVideos,
+}
+
 pub struct AppState {
     pub paths: Paths,
     pub config: Config,
@@ -159,6 +168,8 @@ pub struct AppState {
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
     /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
     pub title_backfill: crate::metadata::backfill::Backfill<()>,
+    /// Steam games asked for their store clip (store clips on, video_app.rs).
+    pub clip_backfill: crate::metadata::backfill::Backfill<()>,
     /// Rich descriptions asked for this session and arrived (`AppState::rich_description`).
     pub rich: crate::metadata::RichDescriptions,
     /// Lookups the user asked for (Download metadata…) and their answers (metadata/lookup_app.rs).
@@ -219,6 +230,8 @@ pub struct AppState {
     /// "<A> is running. Close it and start <B>?" waiting for an answer: (running, new). The UIs
     /// show it as a dialog and answer with `confirm_switch()` / `cancel_switch()` (launch/switch.rs).
     pub switch_prompt: Option<(GameId, GameId)>,
+    /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
+    pub desktop_open: Option<DesktopOpen>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -300,6 +313,8 @@ impl AppState {
                 "Wikipedia",
             ),
             title_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::TITLE_BACKFILL_KV, "Steam title"),
+            clip_backfill: crate::metadata::backfill::Backfill::new(crate::metadata::CLIP_BACKFILL_KV, "Store clips")
+                .for_every_game(),
             rich: Default::default(),
             lookups: Default::default(),
             import_state: Default::default(),
@@ -334,6 +349,7 @@ impl AppState {
             edit_bg: Default::default(),
             steam_names: Default::default(),
             switch_prompt: None,
+            desktop_open: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
@@ -688,6 +704,8 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
+        self.store_clips_switched();
+        self.queue_store_clips();
         if !self.config.art.auto_fill {
             self.stop_auto_art();
         }
@@ -1172,6 +1190,10 @@ impl AppState {
                     self.rich_answered(r.id, r.rich.as_deref());
                     continue;
                 }
+                Some(crate::metadata::OnlySource::StoreClip) => {
+                    self.store_clip_arrived(r.id, r.art.video);
+                    continue;
+                }
                 Some(crate::metadata::OnlySource::Wikipedia) | None => {}
             }
             if r.wiki_backfill {
@@ -1234,6 +1256,9 @@ impl AppState {
         self.queue_igdb_backfill();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
+        // A clip that arrived after store clips were switched off goes now.
+        self.store_clips_switched();
+        self.queue_store_clips();
     }
 
     /// IGDB was set up (or its credentials changed) after games were looked up: give every game

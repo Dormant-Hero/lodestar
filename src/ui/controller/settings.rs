@@ -63,6 +63,13 @@ pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodesta
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
 /// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
+/// Settings → Visuals: the games' own videos are added in desktop mode.
+pub(crate) const ADD_VIDEOS: &str = "Add videos (opens desktop mode)";
+pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens desktop mode)";
+/// Steam store clips as the games' videos (also desktop Settings → Metadata).
+pub(crate) const STORE_CLIPS: &str = "Steam store clips as game videos";
+pub(crate) const STORE_CLIPS_NOW: &str = "Download store clips now";
+pub(crate) const STORE_CLIP_PREFER: &str = "Preferred store clip";
 /// Button prompts → keyboard keys, the same in both Settings.
 pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
@@ -92,6 +99,23 @@ impl ControllerUi {
             .with_subtitle("Controller mode")
             .with_tabs(TABS.iter().map(|t| t.to_string()).collect(), 0);
         self.menus.push(m);
+    }
+
+    /// Settings → Visuals: adding the games' own videos, which happens in desktop mode.
+    fn video_items(st: &AppState, v: &mut Vec<Item>) {
+        v.push(Item::action(ADD_VIDEOS, Act::AddVideosInDesktop(false)));
+        if !crate::art::video::esde_video_dirs(&st.paths.home).is_empty() {
+            v.push(Item::action(REVIEW_ESDE_VIDEOS, Act::AddVideosInDesktop(true)));
+        }
+        let m = &st.config.metadata;
+        if m.steam_store {
+            v.push(Item::value(STORE_CLIPS, on(m.store_clips), Act::Setting(Setting::StoreClips)));
+        }
+        if m.steam_store && m.store_clips {
+            v.push(Item::value(STORE_CLIP_PREFER, m.store_clip_prefer.label(), Act::Setting(Setting::StoreClipPrefer)));
+            let n = st.store_clip_count();
+            v.push(Item::value(STORE_CLIPS_NOW, format!("{n} so far"), Act::DownloadStoreClips));
+        }
     }
 
     pub(super) fn settings_items(st: &AppState, tab: usize) -> Vec<Item> {
@@ -176,6 +200,7 @@ impl ControllerUi {
                 if c.theme_videos && !crate::media::videos_available() {
                     Self::missing_items(&mut v, crate::media::deps::Need::Video);
                 }
+                Self::video_items(st, &mut v);
                 v.push(Item::value("Button prompts", Self::button_prompts_value(st), Act::CycleButtonPrompts));
                 v.push(Item::value(
                     KEYBOARD_PROMPTS,
@@ -485,6 +510,8 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
             }
         }
         Setting::Blur => c.set_blurred_backgrounds(c.blurred_backgrounds().next()),
+        Setting::StoreClips => cfg.metadata.store_clips = !cfg.metadata.store_clips,
+        Setting::StoreClipPrefer => cfg.metadata.store_clip_prefer = cfg.metadata.store_clip_prefer.next(),
         Setting::Darken => c.darken_background = !c.darken_background,
         Setting::Titles => c.show_titles = !c.show_titles,
         Setting::DarkenNotInstalled => c.darken_not_installed = !c.darken_not_installed,
@@ -665,6 +692,8 @@ text = "{system.battery}"
             Setting::MinimiseOnLaunch,
             Setting::StartMode,
             Setting::Blur,
+            Setting::StoreClips,
+            Setting::StoreClipPrefer,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,
@@ -795,6 +824,20 @@ text = "{system.battery}"
         apply(&mut st.config, Setting::MusicAuto);
         assert_eq!(st.config.controller.music_folder, None);
         assert_eq!(st.config.controller.music, crate::config::AudioMode::Auto, "unchanged by the folder");
+    }
+
+    /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.
+    #[test]
+    fn add_videos_opens_in_desktop_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let items = ControllerUi::settings_items(&st, 1);
+        let row = items.iter().find(|i| i.label == ADD_VIDEOS).expect("listed");
+        assert_eq!(row.act, Some(Act::AddVideosInDesktop(false)));
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::AddVideosInDesktop(true), 0.0);
+        assert_eq!(st.desktop_open, Some(crate::app::DesktopOpen::ReviewFoundVideos));
+        assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Desktop));
     }
 
     /// "Game background" is listed for a theme that names the game's background, and each

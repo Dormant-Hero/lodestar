@@ -15,6 +15,11 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     SwitchDesktop,
+    /// Switch to desktop mode onto Add videos (Settings → Visuals); true: with ES-DE's videos
+    /// listed.
+    AddVideosInDesktop(bool),
+    /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
+    DownloadStoreClips,
     Rescan,
     ThemeMenu,
     SetTheme(String),
@@ -186,6 +191,10 @@ pub enum Setting {
     Videos,
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
+    /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
+    StoreClips,
+    /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).
+    StoreClipPrefer,
     /// Settings → Audio.
     NavSounds,
     Music,

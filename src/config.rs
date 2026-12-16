@@ -200,6 +200,37 @@ impl Default for ScanConfig {
 }
 
 /// `Debug` never shows the keys (`set_or_none`).
+/// The store clip tried first (`MetadataConfig::store_clip_prefer`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreClipPrefer {
+    /// The short looping clip of the store description, else a part of the trailer.
+    #[default]
+    Loop,
+    /// A part of the trailer, else the short loop.
+    Trailer,
+}
+
+impl StoreClipPrefer {
+    fn is_default(&self) -> bool {
+        *self == StoreClipPrefer::Loop
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StoreClipPrefer::Loop => "Short loop",
+            StoreClipPrefer::Trailer => "Trailer",
+        }
+    }
+
+    pub fn next(self) -> StoreClipPrefer {
+        match self {
+            StoreClipPrefer::Loop => StoreClipPrefer::Trailer,
+            StoreClipPrefer::Trailer => StoreClipPrefer::Loop,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataConfig {
@@ -228,6 +259,14 @@ pub struct MetadataConfig {
     /// else shows). Off by default: it asks the store again and downloads pictures for every
     /// game page opened.
     pub rich_descriptions: bool,
+    /// Steam games get a short silent clip from their store page as their video, for themes
+    /// that play the game's video (`{art.video}`); the user's own video always wins. Off by
+    /// default: it downloads a few MB per game.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub store_clips: bool,
+    /// Which store clip is tried first (the other when the game has none of that kind).
+    #[serde(skip_serializing_if = "StoreClipPrefer::is_default")]
+    pub store_clip_prefer: StoreClipPrefer,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -271,6 +310,8 @@ impl Default for MetadataConfig {
             meta_sources_off: vec![],
             match_by_title: false,
             rich_descriptions: false,
+            store_clips: false,
+            store_clip_prefer: StoreClipPrefer::Loop,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -294,6 +335,8 @@ impl std::fmt::Debug for MetadataConfig {
             .field("meta_sources_off", &self.meta_sources_off)
             .field("match_by_title", &self.match_by_title)
             .field("rich_descriptions", &self.rich_descriptions)
+            .field("store_clips", &self.store_clips)
+            .field("store_clip_prefer", &self.store_clip_prefer)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)
@@ -1443,6 +1486,19 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         let (bad, problems) = Config::parse_lenient("[controller]\ndesktop_navigation = \"maybe\"\nswap_ab = true\n");
         assert!(bad.controller.desktop_navigation && bad.controller.swap_ab);
         assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn store_clips_are_off_and_unwritten_until_switched_on() {
+        assert!(!Config::default().metadata.store_clips);
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("store_clips"));
+        let on: Config = toml::from_str("[metadata]\nstore_clips = true\n").unwrap();
+        assert!(on.metadata.store_clips);
+        assert!(toml::to_string_pretty(&on).unwrap().contains("store_clips = true"));
+        assert!(!toml::to_string_pretty(&on).unwrap().contains("store_clip_prefer"), "the default isn't written");
+        let t: Config = toml::from_str("[metadata]\nstore_clip_prefer = \"trailer\"\n").unwrap();
+        assert_eq!(t.metadata.store_clip_prefer, StoreClipPrefer::Trailer);
+        assert!(toml::to_string_pretty(&t).unwrap().contains("store_clip_prefer = \"trailer\""));
     }
 
     #[test]

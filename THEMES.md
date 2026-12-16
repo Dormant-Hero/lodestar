@@ -137,7 +137,9 @@ pictures shown while it waits or starts, after it has played its times, or inste
 
 - `"video:videos/intro.mp4"` plays a file of the theme's folder.
 - `"video:{art.video}"` plays the game's own clip or trailer, which players add in Lodestar (Edit Game
-  Details → Media → Video, or menu → Add videos…). A game without one shows the pictures after it, so
+  Details → Media → Video, or menu → Add videos…), or a short clip from its Steam store page when the
+  player turned on store clips (Settings → Metadata; their own video always comes first). A game
+  without one shows the pictures after it, so
   `path = ["video:{art.video}", "{art.hero}", "{art.cover}"]` looks as before for every game without a
   video. It plays for the selected game only: in a list's item pictures it never starts one per tile.
 - Other values are filled in too, but then still name a file of the theme's folder:

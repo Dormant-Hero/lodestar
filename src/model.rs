@@ -255,8 +255,9 @@ pub struct Art {
     /// Wide capsule/header (~460x215), e.g. Steam `header.jpg`.
     pub banner: Option<PathBuf>,
     /// The game's own clip or trailer, which themes can play in place of a picture
-    /// (`{art.video}`). Only ever the user's: no scanner or online source sets it. Left out of
-    /// the stored text while empty, so a library without videos is written as before.
+    /// (`{art.video}`): the user's, else a store clip downloaded for it when that is switched on
+    /// (`art::video::is_store_clip`); no scanner sets it. Left out of the stored text while
+    /// empty, so a library without videos is written as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<PathBuf>,
 }

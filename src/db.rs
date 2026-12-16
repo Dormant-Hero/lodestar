@@ -691,6 +691,34 @@ impl Db {
         Ok(art)
     }
 
+    /// Set (or with None clear) the fetched art's video alone: a store clip, which says nothing
+    /// about when the game was looked up.
+    pub fn set_fetched_video(&self, id: GameId, video: Option<&Path>) -> Result<()> {
+        let a: String = self.conn.query_row("SELECT fetched_art_json FROM games WHERE id = ?1", [id], |r| r.get(0))?;
+        let mut art = json_or_default::<Art>(&a);
+        art.video = video.map(Path::to_path_buf);
+        self.conn.execute(
+            "UPDATE games SET fetched_art_json = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(&art)?],
+        )?;
+        Ok(())
+    }
+
+    /// Every game whose fetched art has a video, with it.
+    pub fn fetched_videos(&self) -> Result<Vec<(GameId, PathBuf)>> {
+        let mut st =
+            self.conn.prepare("SELECT id, fetched_art_json FROM games WHERE fetched_art_json LIKE '%\"video\"%'")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, GameId>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = vec![];
+        for row in rows {
+            let (id, a) = row?;
+            if let Some(v) = json_or_default::<Art>(&a).video {
+                out.push((id, v));
+            }
+        }
+        Ok(out)
+    }
+
     /// Store art/metadata fetched online (merged into what was fetched before).
     pub fn set_fetched(&self, id: GameId, art: &Art, meta: &Metadata) -> Result<()> {
         let (a, m): (String, String) =

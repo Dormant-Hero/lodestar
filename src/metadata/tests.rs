@@ -2106,3 +2106,115 @@ fn rich_description_pictures_go_when_switched_off() {
     st.rich_prune();
     assert!(!desc.exists(), "nothing there: nothing to do");
 }
+
+/// A store clip of a game without a short loop is the init segment and 30 s of chunks of the
+/// trailer's ~720p variant after its opening, joined into one file in the clips folder; asked
+/// once, and never from another host.
+#[test]
+fn a_store_clip_is_a_part_of_the_trailer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = "https://video.akamai.steamstatic.com/store_trailers/1/2/abc/3";
+    let master = format!("{base}/hls_264_master.m3u8?t=9");
+    let body = serde_json::json!({ "1": { "success": true, "data": { "movies": [
+        { "id": 5, "highlight": true, "hls_h264": master }
+    ] } } })
+    .to_string();
+    let master_text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5800000,RESOLUTION=1920x1080\nhls_264_0_video.m3u8\n\
+                       #EXT-X-STREAM-INF:BANDWIDTH=2600000,RESOLUTION=1280x720\nhls_264_1_video.m3u8\n";
+    let mut media = "#EXTM3U\n#EXT-X-MAP:URI=\"dash_h264/init.m4s\"\n".to_string();
+    for i in 1..=12 {
+        media.push_str(&format!("#EXTINF:3,\ndash_h264/c{i}.m4s\n"));
+    }
+    media.push_str("#EXT-X-ENDLIST\n");
+    let init = b"\0\0\0\x18ftypiso6\0\0\0\0iso6mp41";
+    let mut http = FakeHttp::default()
+        .ok(&appdetails_route(1), body.as_bytes())
+        .ok(&master, master_text.as_bytes())
+        .ok(&format!("{base}/hls_264_1_video.m3u8"), media.as_bytes())
+        .ok(&format!("{base}/dash_h264/init.m4s"), init);
+    for i in 1..=12 {
+        http = http.ok(&format!("{base}/dash_h264/c{i}.m4s"), format!("<chunk {i}>").as_bytes());
+    }
+    let mut w = worker(http, tmp.path());
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let job = Job::store_clip(&g).unwrap();
+    let on = MetadataConfig { store_clips: true, ..cfg(true, None) };
+    let got = w.process(&job, &on).unwrap().art.video.expect("a clip");
+    assert_eq!(got, crate::art::video::clips_dir(tmp.path()).join("steam-1.mp4"));
+    let mut want = init.to_vec();
+    for i in 4..=12 {
+        want.extend_from_slice(format!("<chunk {i}>").as_bytes());
+    }
+    assert_eq!(std::fs::read(&got).unwrap(), want, "the init segment and the chunks after the first 9 s");
+    assert!(!w.http.calls.iter().any(|c| c.0.contains("hls_264_0") || c.0.ends_with("/c1.m4s")));
+    // Asked again: the copy on disk, no download.
+    let asked = w.http.calls.len();
+    assert_eq!(w.process(&job, &on).unwrap().art.video, Some(got));
+    assert_eq!(w.http.calls.len(), asked);
+}
+
+/// A game without a trailer, or one whose playlist points off the store's hosts, gets no clip
+/// and isn't asked again for a while.
+#[test]
+fn no_store_clip_without_a_trailer_from_the_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let job = Job::store_clip(&g).unwrap();
+    let on = MetadataConfig { store_clips: true, ..cfg(true, None) };
+    let none = serde_json::json!({ "1": { "success": true, "data": { "name": "Game" } } }).to_string();
+    let mut w = worker(FakeHttp::default().ok(&appdetails_route(1), none.as_bytes()), tmp.path());
+    assert_eq!(w.process(&job, &on).unwrap().art.video, None);
+    assert_eq!(w.process(&job, &on).unwrap().art.video, None);
+    assert_eq!(w.http.calls.len(), 1, "remembered");
+    let away = serde_json::json!({ "2": { "success": true, "data": { "movies": [
+        { "hls_h264": "https://example.com/hls_264_master.m3u8" }
+    ] } } })
+    .to_string();
+    let g2 = Game { id: 2, source: Source::Steam, source_id: "2".into(), ..Game::blank("Other") };
+    let mut w = worker(FakeHttp::default().ok(&appdetails_route(2), away.as_bytes()), tmp.path());
+    assert_eq!(w.process(&Job::store_clip(&g2).unwrap(), &on).unwrap().art.video, None);
+    assert!(!w.http.calls.iter().any(|c| c.0.contains("example.com")));
+}
+
+/// The store's short loop is taken first by default, as it is; preferring the trailer (and
+/// asking again) replaces it with a part of the trailer.
+#[test]
+fn the_short_loop_comes_first_unless_the_trailer_is_preferred() {
+    use crate::config::StoreClipPrefer;
+    let tmp = tempfile::tempdir().unwrap();
+    let cdn = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/extras";
+    let base = "https://video.akamai.steamstatic.com/store_trailers/1/2/abc/3";
+    let master = format!("{base}/hls_264_master.m3u8");
+    let html = format!(r#"<p>Hi</p><video><source src="{cdn}/loop.webm?t=1" type="video/webm"></video>"#);
+    let body = serde_json::json!({ "1": { "success": true, "data": {
+        "detailed_description": html, "movies": [ { "hls_h264": master } ] } } })
+    .to_string();
+    let webm = b"\x1a\x45\xdf\xa3 a loop";
+    let media = "#EXTM3U\n#EXT-X-MAP:URI=\"init.m4s\"\n#EXTINF:3,\nc1.m4s\n#EXT-X-ENDLIST\n";
+    let init = b"\0\0\0\x18ftypiso6\0\0\0\0iso6mp41";
+    let http = FakeHttp::default()
+        .ok(&appdetails_route(1), body.as_bytes())
+        .ok(&format!("{cdn}/loop.webm?t=1"), webm)
+        .ok(&master, b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2600000\nv.m3u8\n")
+        .ok(&format!("{base}/v.m3u8"), media.as_bytes())
+        .ok(&format!("{base}/init.m4s"), init)
+        .ok(&format!("{base}/c1.m4s"), b"<chunk>");
+    let mut w = worker(http, tmp.path());
+    let g = Game { id: 1, source: Source::Steam, source_id: "1".into(), ..Game::blank("Game") };
+    let job = Job::store_clip(&g).unwrap();
+    let on = MetadataConfig { store_clips: true, ..cfg(true, None) };
+    let clips = crate::art::video::clips_dir(tmp.path());
+    let looped = w.process(&job, &on).unwrap().art.video.expect("the loop");
+    assert_eq!(looped, clips.join("steam-1-loop.webm"));
+    assert_eq!(std::fs::read(&looped).unwrap(), webm);
+    assert!(!w.http.calls.iter().any(|c| c.0.contains("m3u8")), "the trailer isn't asked");
+    // The trailer preferred: the loop on disk is kept until the trailer is in.
+    let trailer = MetadataConfig { store_clip_prefer: StoreClipPrefer::Trailer, ..on.clone() };
+    let got = w.process(&job, &trailer).unwrap().art.video.expect("the trailer");
+    assert_eq!(got, clips.join("steam-1.mp4"));
+    assert!(!looped.exists(), "the loop it replaces is gone");
+    // The loop preferred again with the trailer on disk and the loop failing: the trailer stays.
+    let mut w = worker(FakeHttp::default().net_err(&appdetails_route(1)), tmp.path());
+    assert!(w.process(&job, &on).is_err(), "the store out of reach is tried again later");
+    assert!(got.exists());
+}
