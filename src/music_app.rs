@@ -1,5 +1,6 @@
 //! The songs added in Add music, as the app uses them: whether music plays with the controller
-//! theme, adding and removing songs on a background thread, and the preview.
+//! theme, adding (on a background thread, finished even when the screen closed meanwhile) and
+//! removing songs, and the preview.
 
 use crate::app::AppState;
 use crate::config::ThemeMusic;
@@ -12,9 +13,11 @@ impl AppState {
         self.config.controller.theme_music(&self.controller_theme.key)
     }
 
-    /// The added songs play with the controller theme in use.
+    /// The added songs play with the controller theme in use (a music folder chosen in
+    /// Settings → Audio plays instead of them).
     pub fn own_songs_play(&self) -> bool {
-        self.own_music.play_with(&self.controller_theme, &self.theme_music())
+        self.config.controller.chosen_music_folder().is_none()
+            && self.own_music.play_with(&self.controller_theme, &self.theme_music())
     }
 
     /// Background music plays in controller mode (Automatic: the theme's music or added songs).
@@ -37,6 +40,59 @@ impl AppState {
         self.music_preview.as_ref().map(|(_, p)| p.as_path())
     }
 
+    /// Copy the songs among `paths` into Lodestar's music folder on a background thread (one
+    /// batch at a time). False when a batch is still being copied.
+    pub fn add_songs(&mut self, paths: Vec<PathBuf>) -> bool {
+        if self.music_copy.is_some() {
+            return false;
+        }
+        if paths.is_empty() {
+            return true;
+        }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let dir = self.own_music.dir.clone();
+        let started = std::thread::Builder::new().name("music-add".into()).spawn(move || {
+            let _ = tx.send(music::add(&dir, &paths));
+        });
+        if started.is_ok() {
+            self.music_copy = Some(rx);
+            self.music_note = None;
+        }
+        true
+    }
+
+    /// Songs are being copied in.
+    pub fn adding_songs(&self) -> bool {
+        self.music_copy.is_some()
+    }
+
+    /// Per pass: a batch of songs copied in. The folder is read again, and when only some
+    /// songs play with the controller theme in use, the new ones are ticked for it.
+    pub(crate) fn poll_music(&mut self) {
+        let Some(rx) = &self.music_copy else { return };
+        let added = match rx.try_recv() {
+            Ok(a) => a,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                self.music_copy = None;
+                self.own_music.refresh();
+                return;
+            }
+        };
+        self.music_copy = None;
+        self.own_music.refresh();
+        let key = self.controller_theme.key.clone();
+        let mut m = self.config.controller.theme_music(&key);
+        if let Some(names) = &mut m.songs
+            && !added.added.is_empty()
+        {
+            names.extend(added.added.iter().map(|p| self.own_music.name(p)));
+            self.config.controller.set_theme_music(&key, m);
+            self.save_config();
+        }
+        self.music_note = Some(added_text(&added));
+    }
+
     /// Remove an added song (the copy in Lodestar's music folder; never the original). The
     /// theme choices naming it keep their other songs.
     pub fn remove_song(&mut self, song: &Path) -> std::io::Result<()> {
@@ -48,24 +104,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Songs were added (`music::add` on a background thread): read the folder again.
-    pub fn songs_added(&mut self, added: &music::Added) {
-        self.own_music.refresh();
-        let n = added.added.len();
-        let mut text = match n {
-            0 => "No new songs were added".to_string(),
-            1 => "Added 1 song".to_string(),
-            n => format!("Added {n} songs"),
-        };
-        if added.already > 0 {
-            text.push_str(&format!(" ({} already there)", added.already));
-        }
-        if !added.failed.is_empty() {
-            text.push_str(&format!("; {} couldn't be copied", added.failed.len()));
-        }
-        self.notify(text);
-    }
-
     /// Choose which added songs the controller theme `key` plays (None: all).
     pub fn pick_songs(&mut self, key: &str, songs: Option<Vec<PathBuf>>) {
         let mut m = self.config.controller.theme_music(key);
@@ -73,4 +111,21 @@ impl AppState {
         self.config.controller.set_theme_music(key, m);
         self.save_config();
     }
+}
+
+/// "Added 3 songs (1 already there)".
+pub(crate) fn added_text(a: &music::Added) -> String {
+    let mut t = match a.added.len() {
+        0 if a.already > 0 || !a.failed.is_empty() => "No new songs".to_string(),
+        0 => "No songs (mp3, ogg, flac, wav) found there".to_string(),
+        1 => "Added 1 song".to_string(),
+        n => format!("Added {n} songs"),
+    };
+    if a.already > 0 {
+        t.push_str(&format!(" ({} already there)", a.already));
+    }
+    if !a.failed.is_empty() {
+        t.push_str(&format!("; {} couldn't be copied", a.failed.len()));
+    }
+    t
 }

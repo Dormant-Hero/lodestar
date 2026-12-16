@@ -13,23 +13,26 @@ use crate::media::music;
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, with_alpha};
 use crossbeam_channel::{Receiver, TryRecvError};
 use egui::{RichText, Sense, Stroke, Ui, vec2};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Songs and their lengths, read in the background.
 type Lengths = Vec<(PathBuf, Option<f64>)>;
 
-/// The screen's state while it is open.
+/// The screen's state while it is open. The copying itself is the app's (`AppState::add_songs`),
+/// so songs copied after the screen closed still show and play.
 #[derive(Default)]
 pub(crate) struct AddMusicDlg {
     /// The file or folder picker's answer.
     picker: Option<Receiver<Vec<PathBuf>>>,
-    /// Songs being copied in.
-    copying: Option<Receiver<music::Added>>,
+    /// Songs chosen while another batch was still being copied: copied after it.
+    waiting: Vec<PathBuf>,
     /// Lengths read so far (None: the song doesn't say), and the ones being read.
     lengths: HashMap<PathBuf, Option<f64>>,
     reading: Option<Receiver<Lengths>>,
-    /// What the last action did ("Added 3 songs").
+    /// The music folder's read (`OwnMusic::generation`) whose lengths were asked for.
+    lengths_for: u64,
+    /// What removing a song did.
     note: Option<String>,
 }
 
@@ -41,43 +44,30 @@ pub(crate) enum Outcome {
 
 impl AddMusicDlg {
     /// Copy the songs among `paths` into the music folder (in the background).
-    pub fn add_paths(&mut self, st: &AppState, paths: Vec<PathBuf>) {
-        if paths.is_empty() || self.copying.is_some() {
-            return;
-        }
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        let dir = st.own_music.dir.clone();
-        let started = std::thread::Builder::new().name("music-add".into()).spawn(move || {
-            let _ = tx.send(music::add(&dir, &paths));
-        });
-        if started.is_ok() {
-            self.copying = Some(rx);
+    pub fn add_paths(&mut self, st: &mut AppState, paths: Vec<PathBuf>) {
+        self.waiting.extend(paths);
+        if st.add_songs(std::mem::take(&mut self.waiting)) {
             self.note = None;
+        } else {
+            // Still copying the last batch: these follow it.
         }
     }
 
-    /// Answers from the background: picked files, copies made, lengths read.
+    /// Answers from the background: picked files, lengths read.
     fn poll(&mut self, st: &mut AppState) {
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
                 Ok(paths) => {
                     self.picker = None;
-                    self.add_paths(st, paths);
+                    self.waiting.extend(paths);
                 }
                 Err(TryRecvError::Disconnected) => self.picker = None,
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(rx) = &self.copying {
-            match rx.try_recv() {
-                Ok(added) => {
-                    self.copying = None;
-                    self.note = Some(added_text(&added));
-                    st.songs_added(&added);
-                }
-                Err(TryRecvError::Disconnected) => self.copying = None,
-                Err(TryRecvError::Empty) => {}
-            }
+        if !self.waiting.is_empty() && !st.adding_songs() {
+            let paths = std::mem::take(&mut self.waiting);
+            self.add_paths(st, paths);
         }
         if let Some(rx) = &self.reading {
             match rx.try_recv() {
@@ -89,12 +79,18 @@ impl AddMusicDlg {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let unknown: Vec<PathBuf> =
-            st.own_music.songs.iter().filter(|s| !self.lengths.contains_key(*s)).cloned().collect();
-        if self.reading.is_none() && !unknown.is_empty() {
+        if self.reading.is_none() && self.lengths_for != st.own_music.generation {
+            self.lengths_for = st.own_music.generation;
+            let unknown: Vec<PathBuf> =
+                st.own_music.songs.iter().filter(|s| !self.lengths.contains_key(*s)).cloned().collect();
+            if unknown.is_empty() {
+                return;
+            }
             let (tx, rx) = crossbeam_channel::bounded(1);
             let started = std::thread::Builder::new().name("music-lengths".into()).spawn(move || {
-                let _ = tx.send(unknown.into_iter().map(|s| (s.clone(), music::length(&s))).collect::<Vec<_>>());
+                let _ = tx.send(
+                    unknown.into_iter().map(|s| (s.clone(), crate::media::decode::length(&s))).collect::<Lengths>(),
+                );
             });
             if started.is_ok() {
                 self.reading = Some(rx);
@@ -125,23 +121,6 @@ impl AddMusicDlg {
     }
 }
 
-/// "Added 3 songs (1 already there)".
-pub(crate) fn added_text(a: &music::Added) -> String {
-    let mut t = match a.added.len() {
-        0 if a.already > 0 || !a.failed.is_empty() => "No new songs".to_string(),
-        0 => "No songs (mp3, ogg, flac, wav) found there".to_string(),
-        1 => "Added 1 song".to_string(),
-        n => format!("Added {n} songs"),
-    };
-    if a.already > 0 {
-        t.push_str(&format!(" ({} already there)", a.already));
-    }
-    if !a.failed.is_empty() {
-        t.push_str(&format!("; {} couldn't be copied", a.failed.len()));
-    }
-    t
-}
-
 /// Draw the screen.
 pub(crate) fn add_music_dialog(
     ctx: &egui::Context,
@@ -157,7 +136,7 @@ pub(crate) fn add_music_dialog(
     if !dropped.is_empty() {
         d.add_paths(st, dropped);
     }
-    if d.copying.is_some() || d.reading.is_some() || st.music_preview.is_some() {
+    if st.adding_songs() || !d.waiting.is_empty() || d.reading.is_some() || st.music_preview.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
     let screen = ctx.content_rect();
@@ -175,14 +154,15 @@ pub(crate) fn add_music_dialog(
             pal,
             fam,
         );
-        drop_area(ui, d, pal);
+        drop_area(ui, st, d, pal);
         ui.add_space(10.0);
         let body_h = (body_height(ui, in_main) - 8.0).max(160.0);
         songs_list(ui, st, d, body_h * 0.62, pal);
         ui.add_space(8.0);
         theme_choice(ui, st, pal);
         let n = st.own_music.songs.len();
-        let clicked = footer(ui, pal, Buttons::primary("Done", true), |ui| {
+        // Done waits for an open file picker, so the songs chosen there aren't lost.
+        let clicked = footer(ui, pal, Buttons::primary("Done", d.picker.is_none()), |ui| {
             let words = match n {
                 0 => "No songs added yet".to_string(),
                 1 => "1 song".to_string(),
@@ -204,7 +184,7 @@ pub(crate) fn add_music_dialog(
 }
 
 /// The dashed area: drop here, or choose files / a folder.
-fn drop_area(ui: &mut Ui, d: &mut AddMusicDlg, pal: &Pal) {
+fn drop_area(ui: &mut Ui, st: &AppState, d: &mut AddMusicDlg, pal: &Pal) {
     let frame = egui::Frame::new()
         .fill(mix(pal.surface_alt, pal.bg, 0.4))
         .corner_radius(6)
@@ -216,14 +196,14 @@ fn drop_area(ui: &mut Ui, d: &mut AddMusicDlg, pal: &Pal) {
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
             paint_icon(ui.painter(), r, Icon::Download, pal.dim);
             ui.label(RichText::new("Drop songs or a folder here").size(14.0).color(pal.text));
-            if d.copying.is_some() {
+            if st.adding_songs() || !d.waiting.is_empty() {
                 lazy_spinner(ui, 12.0, pal.accent);
                 ui.label(RichText::new("Copying the songs…").size(12.0).color(pal.dim));
-            } else if let Some(n) = &d.note {
+            } else if let Some(n) = d.note.as_ref().or(st.music_note.as_ref()) {
                 ui.label(RichText::new(n).size(12.0).color(pal.dim));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let busy = d.picker.is_some() || d.copying.is_some();
+                let busy = d.picker.is_some();
                 if ui.add_enabled(!busy, egui::Button::new("Choose folder…").min_size(vec2(0.0, 28.0))).clicked() {
                     d.pick(ui.ctx(), true);
                 }
@@ -253,30 +233,34 @@ fn songs_list(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, h: f32, pal: 
     let picking = yours && choice.songs.is_some();
     let mut play = None;
     let mut remove = None;
-    let mut ticks: Option<Vec<PathBuf>> = picking.then(|| st.own_music.picked(&choice));
+    let mut ticks: Option<HashSet<PathBuf>> = picking.then(|| st.own_music.picked(&choice).into_iter().collect());
     let mut ticked_changed = false;
-    egui::ScrollArea::vertical().id_salt("ls_add_music_songs").max_height(h).auto_shrink([false, true]).show(
+    let row_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    let songs = &st.own_music.songs;
+    egui::ScrollArea::vertical().id_salt("ls_add_music_songs").max_height(h).auto_shrink([false, true]).show_rows(
         ui,
-        |ui| {
-            for song in st.own_music.songs.clone() {
+        row_h,
+        songs.len(),
+        |ui, rows| {
+            for song in &songs[rows] {
                 ui.horizontal(|ui| {
                     if let Some(t) = ticks.as_mut() {
-                        let mut on = t.contains(&song);
+                        let mut on = t.contains(song);
                         if ui.checkbox(&mut on, "").on_hover_text("This theme plays it").changed() {
                             if on {
-                                t.push(song.clone());
+                                t.insert(song.clone());
                             } else {
-                                t.retain(|s| *s != song);
+                                t.remove(song);
                             }
                             ticked_changed = true;
                         }
                     }
-                    let is_playing = playing.as_ref() == Some(&song);
+                    let is_playing = playing.as_ref() == Some(song);
                     let (label, tip) = if is_playing { ("Stop", "Stop listening") } else { ("Play", "Listen to it") };
                     if ui.add(egui::Button::new(label).min_size(vec2(52.0, 0.0))).on_hover_text(tip).clicked() {
                         play = Some((!is_playing).then(|| song.clone()));
                     }
-                    let name = st.own_music.name(&song);
+                    let name = st.own_music.name(song);
                     ui.label(RichText::new(&name).size(13.5).color(pal.text));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -286,7 +270,7 @@ fn songs_list(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, h: f32, pal: 
                         {
                             remove = Some(song.clone());
                         }
-                        let len = match d.lengths.get(&song) {
+                        let len = match d.lengths.get(song) {
                             Some(Some(s)) => music::length_text(*s),
                             Some(None) => "–".into(),
                             None => String::new(),
@@ -307,7 +291,7 @@ fn songs_list(ui: &mut Ui, st: &mut AppState, d: &mut AddMusicDlg, h: f32, pal: 
         }
     }
     if ticked_changed && let Some(t) = ticks {
-        st.pick_songs(&key, Some(t));
+        st.pick_songs(&key, Some(t.into_iter().collect()));
     }
 }
 
@@ -327,7 +311,7 @@ fn theme_choice(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
             }
         });
     }
-    if !has_own || m.yours != YourSongs::No {
+    if (!has_own || m.yours != YourSongs::No) && !st.own_music.songs.is_empty() {
         ui.horizontal(|ui| {
             let mut some = m.songs.is_some();
             ui.radio_value(&mut some, false, "All your songs");
@@ -347,11 +331,19 @@ fn theme_choice(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
          Each theme keeps its own choice.",
         pal,
     );
+    if st.config.controller.chosen_music_folder().is_some() {
+        hint_text(
+            ui,
+            "A music folder is chosen in controller mode's Settings → Audio, so it plays that folder \
+             instead. Choose \"Use the automatic music folder\" there to hear these songs.",
+            pal,
+        );
+    }
 }
 
 impl DesktopUi {
     /// Open Add music (on top of whatever was open; already open, it stays as it is).
-    pub(super) fn open_add_music(&mut self, _st: &AppState) {
+    pub(super) fn open_add_music(&mut self) {
         self.dlg.add_music.get_or_insert_with(AddMusicDlg::default);
     }
 }

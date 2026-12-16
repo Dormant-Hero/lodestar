@@ -396,6 +396,11 @@ impl ControllerConfig {
         self.music.enabled(!theme.music.is_empty() || yours)
     }
 
+    /// The music folder chosen in Settings → Audio, if one is.
+    pub fn chosen_music_folder(&self) -> Option<&str> {
+        self.music_folder.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
     /// The music chosen for the controller theme `key` (the default when none was).
     pub fn theme_music(&self, key: &str) -> ThemeMusic {
         self.theme_music.get(key).cloned().unwrap_or_default()

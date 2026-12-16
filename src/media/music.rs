@@ -6,6 +6,7 @@
 //! that has when chosen (Add music → "Music for the theme", `ThemeMusic`).
 
 use crate::config::{ControllerConfig, ThemeMusic, YourSongs};
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,8 @@ pub const EXTS: [&str; 4] = ["mp3", "ogg", "flac", "wav"];
 /// The most files one folder brings in, and how deep it is read.
 const MAX_FILES: usize = 5_000;
 const MAX_DEPTH: usize = 6;
+/// The most songs of a theme's own music listed.
+const MAX_THEME_SONGS: usize = 5_000;
 
 /// The songs in Lodestar's music folder.
 #[derive(Clone, Debug, Default)]
@@ -25,6 +28,11 @@ pub struct OwnMusic {
     pub dir: PathBuf,
     /// Sorted.
     pub songs: Vec<PathBuf>,
+    /// Their names (`name`), for the choices kept per theme.
+    names: HashSet<String>,
+    /// Counts the times the folder was read (a screen showing the songs reads their lengths
+    /// again when it changes).
+    pub generation: u64,
 }
 
 /// What adding songs did.
@@ -41,7 +49,7 @@ pub struct Added {
 impl OwnMusic {
     /// The folder in `data_dir`, read now (it may not exist yet: no songs).
     pub fn at(data_dir: &Path) -> OwnMusic {
-        let mut m = OwnMusic { dir: data_dir.join(DIR), songs: vec![] };
+        let mut m = OwnMusic { dir: data_dir.join(DIR), ..Default::default() };
         m.refresh();
         m
     }
@@ -49,6 +57,8 @@ impl OwnMusic {
     /// Read the folder again (after songs were added or removed).
     pub fn refresh(&mut self) {
         self.songs = super::audio::find_music(std::slice::from_ref(&self.dir));
+        self.names = self.songs.iter().map(|s| self.name(s)).collect();
+        self.generation += 1;
     }
 
     /// A song's name for lists and the settings file: its path in the folder.
@@ -60,13 +70,21 @@ impl OwnMusic {
     pub fn picked(&self, choice: &ThemeMusic) -> Vec<PathBuf> {
         match &choice.songs {
             None => self.songs.clone(),
-            Some(names) => self.songs.iter().filter(|s| names.contains(&self.name(s))).cloned().collect(),
+            Some(names) => {
+                let names: HashSet<&str> = names.iter().map(String::as_str).collect();
+                self.songs.iter().filter(|s| names.contains(self.name(s).as_str())).cloned().collect()
+            }
         }
     }
 
-    /// The added songs play with this theme (Automatic then plays music).
+    /// The added songs play with this theme (Automatic then plays music). Cheap: asked on
+    /// every logic pass.
     pub fn play_with(&self, theme: &crate::theme::Theme, choice: &ThemeMusic) -> bool {
-        yours_play(theme, choice) && !self.picked(choice).is_empty()
+        yours_play(theme, choice)
+            && match &choice.songs {
+                None => !self.songs.is_empty(),
+                Some(names) => names.iter().any(|n| self.names.contains(n)),
+            }
     }
 }
 
@@ -103,7 +121,7 @@ fn theme_songs(theme: &crate::theme::Theme) -> Vec<PathBuf> {
         .iter()
         .flat_map(|p| theme.resolve_all(p))
         .filter(|p| super::ext_in(&p.to_string_lossy(), &super::AUDIO_EXTS))
-        .take(5000)
+        .take(MAX_THEME_SONGS)
         .collect()
 }
 
@@ -159,20 +177,35 @@ pub fn add(dir: &Path, paths: &[PathBuf]) -> Added {
         r.failed = songs.into_iter().map(|s| (s, e.to_string())).collect();
         return r;
     }
-    let mut there = super::audio::find_music(&[dir.to_path_buf()]);
+    // Copies a crash left half-made.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().ends_with(".part") && e.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    // The songs there by size: only songs of the same size are compared.
+    let mut there: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+    for p in super::audio::find_music(&[dir.to_path_buf()]) {
+        if let Ok(m) = std::fs::metadata(&p) {
+            there.entry(m.len()).or_default().push(p);
+        }
+    }
     let real_dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     for song in songs {
         if song.canonicalize().is_ok_and(|p| p.starts_with(&real_dir)) {
             r.already += 1; // a song of this folder itself
             continue;
         }
-        if there.iter().any(|t| same_file(t, &song).unwrap_or(false)) {
+        let size = std::fs::metadata(&song).map(|m| m.len()).unwrap_or(0);
+        if there.get(&size).is_some_and(|v| v.iter().any(|t| same_file(t, &song).unwrap_or(false))) {
             r.already += 1;
             continue;
         }
         match copy_in(dir, &song) {
             Ok(p) => {
-                there.push(p.clone());
+                there.entry(size).or_default().push(p.clone());
                 r.added.push(p);
             }
             Err(e) => r.failed.push((song, e.to_string())),
@@ -238,11 +271,6 @@ pub fn remove(dir: &Path, song: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "not in Lodestar's music folder"));
     }
     std::fs::remove_file(song)
-}
-
-/// A song's length in seconds, from its header (None when it doesn't say).
-pub fn length(song: &Path) -> Option<f64> {
-    super::decode::length(song)
 }
 
 /// "3:07".

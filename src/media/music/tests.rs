@@ -53,6 +53,11 @@ fn removing_touches_only_lodestars_folder() {
     std::os::unix::fs::symlink(&mine, m.dir.join("link.mp3")).unwrap();
     remove(&m.dir, &m.dir.join("link.mp3")).unwrap();
     assert!(mine.exists());
+    // A song reached through a linked folder in it: refused, the song stays.
+    std::os::unix::fs::symlink(mine.parent().unwrap(), m.dir.join("linked")).unwrap();
+    assert!(remove(&m.dir, &m.dir.join("linked/a.mp3")).is_err());
+    assert!(mine.exists());
+    std::fs::remove_file(m.dir.join("linked")).unwrap();
     // The copy.
     remove(&m.dir, &m.songs[0]).unwrap();
     m.refresh();
@@ -141,7 +146,11 @@ fn lengths_read_as_minutes_and_seconds() {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().join("a.wav");
     crate::media::decode::write_wav(&p, 48_000, 2, &[0; 48_000 * 2 * 3]);
-    assert!(length(&p).is_some_and(|s| (s - 3.0).abs() < 0.01), "{:?}", length(&p));
+    assert!(
+        crate::media::decode::length(&p).is_some_and(|s| (s - 3.0).abs() < 0.01),
+        "{:?}",
+        crate::media::decode::length(&p)
+    );
     std::fs::write(t.path().join("bad.mp3"), b"not a song").unwrap();
-    assert_eq!(length(&t.path().join("bad.mp3")), None);
+    assert_eq!(crate::media::decode::length(&t.path().join("bad.mp3")), None);
 }

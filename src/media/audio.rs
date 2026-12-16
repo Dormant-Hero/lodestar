@@ -102,13 +102,15 @@ impl Wanted {
     ) -> Wanted {
         let sound_files =
             theme.file.sounds.iter().filter_map(|(k, p)| Some((Sound::from_key(k)?, theme.resolve(p)?))).collect();
-        let music_from = match c.music_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let folder = c.chosen_music_folder();
+        let music_from = match folder {
             Some(f) => vec![PathBuf::from(f)],
             None => super::music::sources(c, theme, home, own),
         };
+        let yours = folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
         Wanted {
             sounds: c.sounds_enabled(&theme.file),
-            music: c.music_enabled(&theme.file, own.play_with(theme, &c.theme_music(&theme.key))),
+            music: c.music_enabled(&theme.file, yours),
             volume: c.volume.min(100),
             sound_files,
             music_from,
@@ -714,12 +716,14 @@ mod tests {
         assert!(a.running());
         assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "the song reached the player");
         assert!(wait(|| a.status().preview_ended == 7), "it plays to its end, once");
-        // Played again (a new number) and let go before its end: it stops, and nothing runs.
+        // Played again (a new number): it starts over; let go before its end, it stops.
+        P_WRITTEN.lock().clear();
         let w = Wanted { volume: 100, preview: Some((8, song)), ..Default::default() };
         a.sync(&w, false);
-        assert!(wait(|| a.status().preview_ended != 8 && !P_WRITTEN.lock().is_empty()));
+        assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "played again");
         a.sync(&Wanted::default(), false);
         assert!(!a.running(), "the screen closed: the helper stops");
+        assert_ne!(a.status().preview_ended, 8, "stopped before its end");
     }
 
     #[test]

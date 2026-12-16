@@ -835,7 +835,7 @@ impl DesktopUi {
         let review = match open {
             DesktopOpen::AddVideos => false,
             DesktopOpen::ReviewFoundVideos => true,
-            DesktopOpen::AddMusic => return self.open_add_music(st),
+            DesktopOpen::AddMusic => return self.open_add_music(),
         };
         // Already open (left there by an earlier visit): it keeps its list.
         let d = self.dlg.add_videos.take().unwrap_or_else(|| AddVideosDlg::new(st));

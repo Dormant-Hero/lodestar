@@ -238,6 +238,9 @@ pub struct AppState {
     pub own_music: crate::media::music::OwnMusic,
     /// The song Add music is playing, numbered (`media::audio::Wanted::preview`).
     pub music_preview: Option<(u64, PathBuf)>,
+    /// Songs being copied into the music folder (`add_songs`), and what the last batch did.
+    pub(crate) music_copy: Option<crossbeam_channel::Receiver<crate::media::music::Added>>,
+    pub music_note: Option<String>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -359,6 +362,8 @@ impl AppState {
             desktop_open: None,
             own_music,
             music_preview: None,
+            music_copy: None,
+            music_note: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
@@ -970,6 +975,7 @@ impl AppState {
         self.sync_achievement_counts();
         self.poll_art();
         self.poll_videos();
+        self.poll_music();
         self.poll_addgame();
         self.poll_store();
         self.poll_romm();

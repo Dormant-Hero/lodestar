@@ -186,7 +186,7 @@ impl DesktopUi {
                 let d = self.dlg.add_videos.get_or_insert_with(|| add_videos::AddVideosDlg::new(st));
                 d.add_paths(st, paths);
             }
-            Action::AddMusic => self.open_add_music(st),
+            Action::AddMusic => self.open_add_music(),
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),

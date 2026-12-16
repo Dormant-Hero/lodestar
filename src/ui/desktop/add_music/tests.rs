@@ -35,6 +35,15 @@ fn controller_mode_opens_add_music() {
     assert_eq!(st.desktop_open, None, "taken");
 }
 
+/// Let the app finish copying.
+fn copied(st: &mut AppState) {
+    let t = std::time::Instant::now();
+    while st.adding_songs() && t.elapsed() < std::time::Duration::from_secs(10) {
+        st.poll_music();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn songs_are_copied_in_and_the_preview_stops_when_the_screen_closes() {
     let dir = tempfile::tempdir().unwrap();
@@ -42,14 +51,10 @@ fn songs_are_copied_in_and_the_preview_stops_when_the_screen_closes() {
     let song = dir.path().join("Music/tune.ogg");
     write_file(&song, b"x");
     let mut d = AddMusicDlg::default();
-    d.add_paths(&st, vec![song.clone()]);
-    let t = std::time::Instant::now();
-    while d.copying.is_some() && t.elapsed() < std::time::Duration::from_secs(10) {
-        d.poll(&mut st);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    d.add_paths(&mut st, vec![song.clone()]);
+    copied(&mut st);
     assert_eq!(st.own_music.songs, [st.own_music.dir.join("tune.ogg")]);
-    assert_eq!(d.note.as_deref(), Some("Added 1 song"));
+    assert_eq!(st.music_note.as_deref(), Some("Added 1 song"));
     assert!(song.exists(), "copied, not moved");
     // Listening to it, then the screen closes (Esc): the preview stops.
     let copy = st.own_music.songs[0].clone();
@@ -68,7 +73,26 @@ fn songs_are_copied_in_and_the_preview_stops_when_the_screen_closes() {
 }
 
 #[test]
+fn songs_copied_after_the_screen_closed_still_arrive_and_join_a_themes_picks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    write_file(&dir.path().join("Music/a.mp3"), b"a");
+    write_file(&dir.path().join("Music/b.mp3"), b"b");
+    // Only some songs play with the theme in use: none so far.
+    let key = st.controller_theme.key.clone();
+    st.pick_songs(&key, Some(vec![]));
+    let mut d = AddMusicDlg::default();
+    d.add_paths(&mut st, vec![dir.path().join("Music")]);
+    drop(d); // the screen closed while copying
+    copied(&mut st);
+    assert_eq!(st.own_music.songs.len(), 2, "listed without the screen");
+    assert_eq!(st.theme_music().songs.map(|v| v.len()), Some(2), "the new songs are ticked for the theme");
+    assert!(st.own_songs_play());
+}
+
+#[test]
 fn the_note_says_what_adding_did() {
+    use crate::music_app::added_text;
     let a = music::Added { added: vec!["a".into(), "b".into()], already: 1, failed: vec![] };
     assert_eq!(added_text(&a), "Added 2 songs (1 already there)");
     let a = music::Added { already: 2, ..Default::default() };
