@@ -1182,13 +1182,17 @@ impl ControllerUi {
     }
 
     /// The hints switched between the pad's buttons and the keys: the theme menu's line naming
-    /// them follows, so it never names the other one.
+    /// them and the quick menu's F11 follow, so they never name the other one.
     fn follow_prompts(&mut self, st: &AppState) {
         let prompts = st.prompts();
-        if self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts)
-            && let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes)
-        {
+        if !self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts) {
+            return;
+        }
+        if let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes) {
             m.subtitle = Some(Self::theme_menu_subtitle(st));
+        }
+        if self.menus.iter().any(|m| m.kind == MenuKind::Quick) {
+            self.refresh_quick(st);
         }
     }
 

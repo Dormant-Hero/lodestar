@@ -19,7 +19,13 @@ impl ControllerUi {
         v.push(Item::action("Library", Act::LibraryMenu));
         v.push(Self::update_item(st));
         v.push(Item::action("Settings", Act::SettingsMenu));
-        v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        // While the hints show the keyboard's keys, the row names its key too (with the pad's
+        // buttons it doesn't: one device at a time).
+        v.push(if st.prompts().style.is_keyboard() {
+            Item::value("Switch to desktop mode", crate::input::MODE_KEY.name(), Act::SwitchDesktop)
+        } else {
+            Item::action("Switch to desktop mode", Act::SwitchDesktop)
+        });
         if !super::power::menu_items(&c.power, super::power::has_tool).is_empty() {
             v.push(Item::action("Power", Act::PowerMenu));
         }

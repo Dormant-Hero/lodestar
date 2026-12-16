@@ -1631,3 +1631,26 @@ fn the_mode_key_puts_away_what_is_open_and_goes_to_desktop_mode() {
     assert_eq!(st.welcome.key, "abc123");
     assert!(st.welcome.open, "the step itself stays until it is answered");
 }
+
+/// The quick menu's "Switch to desktop mode" names F11 while the hints show the keyboard's
+/// keys, never next to the pad's buttons; an open quick menu follows a switch of device.
+#[test]
+fn the_quick_menu_names_f11_only_with_keyboard_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let row = |ui: &ControllerUi| {
+        let m = ui.menus.iter().find(|m| m.kind == MenuKind::Quick).unwrap();
+        m.items.iter().find(|i| i.act == Some(Act::SwitchDesktop)).unwrap().value.clone()
+    };
+    let mut ui = ControllerUi::new();
+    ui.follow_prompts(&st);
+    ui.open_quick_menu(&st, 0.0);
+    assert_eq!(row(&ui), None, "the pad's buttons: no key named");
+    st.config.controller.prompts_follow_input = true;
+    st.last_device = crate::input::device::LastDevice::starting(Some("keyboard"));
+    ui.follow_prompts(&st);
+    assert_eq!(row(&ui).as_deref(), Some("F11"));
+    st.last_device = crate::input::device::LastDevice::starting(None);
+    ui.follow_prompts(&st);
+    assert_eq!(row(&ui), None, "back to the pad");
+}
