@@ -316,7 +316,9 @@ impl ControllerUi {
         let theme = &st.controller_theme.file;
         let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
         let yours = st.own_songs_play() || st.place_song_here();
-        if !sounds_on && !music_on {
+        // Songs chosen for other places play there, even when none plays here.
+        let places_note = places_text(&c.place_songs, &st.own_music);
+        if !sounds_on && !music_on && places_note.is_none() {
             v.push(Item::info(
                 "Sounds and music are off",
                 "Automatic plays them when the controller theme brings its own, and music once you've \
@@ -369,6 +371,9 @@ impl ControllerUi {
                 },
             ));
         }
+        if !music_on && let Some(p) = &places_note {
+            v.push(Item::info("Where the music comes from", p.clone()));
+        }
         if music_on {
             let text = match folder {
                 Some(f) => {
@@ -385,7 +390,7 @@ impl ControllerUi {
                     music_text(!theme.music.is_empty(), &choice, st.own_songs_play(), added, status.songs)
                 }
             };
-            let text = match places_text(places, &st.own_music) {
+            let text = match places_note {
                 Some(p) if places.everywhere.as_ref().is_some_and(|s| st.own_music.song(s).is_some()) => p,
                 Some(p) => format!("{text} {p}"),
                 None => text,

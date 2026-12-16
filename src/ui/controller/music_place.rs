@@ -225,4 +225,25 @@ mod tests {
         st.remove_song(&st.own_music.dir.join("b.mp3")).unwrap();
         assert_eq!(places_text(&st.config.controller.place_songs, &st.own_music), None, "none of them there now");
     }
+
+    #[test]
+    fn settings_mention_other_places_songs_where_none_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        crate::test_support::write_file(&st.own_music.dir.join("a.mp3"), b"a");
+        st.own_music.refresh();
+        // A music folder chosen and none of the added songs picked for the theme: silent here.
+        st.config.controller.music_folder = Some("/srv/music".into());
+        let key = st.controller_theme.key.clone();
+        st.pick_songs(&key, Some(vec![]));
+        st.choose_song(&SongFor::Game("steam:1".into()), Some("a.mp3".into()));
+        assert!(!st.music_enabled(), "no song for this place");
+        let mut ui = ControllerUi::new();
+        ui.open_settings(&st, 0.0);
+        ui.settings_tab(&st, 4);
+        let items = &ui.menus.last().unwrap().items;
+        let info = items.iter().find(|i| i.label == "Where the music comes from").and_then(|i| i.value.clone());
+        assert_eq!(info.as_deref(), Some("Songs of their own for 1 game play there."));
+        assert!(!items.iter().any(|i| i.label == "Sounds and music are off"));
+    }
 }
