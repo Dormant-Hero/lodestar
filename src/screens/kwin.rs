@@ -169,6 +169,14 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 
 /// The covers' rules: out of the task switcher, taskbar and pager; hidden (minimised) whenever
 /// the window in front is neither Lodestar's nor the game's, or is on the cover's screen.
+///
+/// They never keep the focus. KWin activates every window as it maps (at the default
+/// focus-stealing prevention) and on a click, and the toolkit can't open a window without
+/// activation on Wayland nor hand the focus back there (winit's `focus_window` does nothing on
+/// Wayland). So the script does it: when a cover becomes the active window it activates the
+/// window that was in front before (`last`), else a game window, else one of Lodestar's own,
+/// none of them minimised (activating a minimised window would un-minimise it). With none,
+/// the cover is left as it is.
 fn cover_rules() -> String {
     format!(
         "const coverTitle = {title};\n\
@@ -177,6 +185,9 @@ fn cover_rules() -> String {
          }}\n\
          function sameScreen(a, b) {{\n\
          \x20   return a.output !== null && b.output !== null && a.output.name === b.output.name;\n\
+         }}\n\
+         function shown(w) {{\n\
+         \x20   return w.normalWindow && !w.minimized;\n\
          }}\n\
          function coverRules() {{\n\
          \x20   const a = workspace.activeWindow;\n\
@@ -194,9 +205,49 @@ fn cover_rules() -> String {
          \x20       }}\n\
          \x20   }}\n\
          }}\n\
-         workspace.windowActivated.connect(coverRules);\n\
+         let last = workspace.activeWindow !== null && !isCover(workspace.activeWindow) ? workspace.activeWindow : null;\n\
+         function backTo() {{\n\
+         \x20   const list = workspace.windowList();\n\
+         \x20   if (last !== null && list.includes(last) && shown(last)) {{\n\
+         \x20       return last;\n\
+         \x20   }}\n\
+         \x20   for (const w of list) {{\n\
+         \x20       if (isGame(w) && shown(w)) {{\n\
+         \x20           return w;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   for (const w of list) {{\n\
+         \x20       if (w.pid === me && !isCover(w) && shown(w)) {{\n\
+         \x20           return w;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   return null;\n\
+         }}\n\
+         let bouncing = false;\n\
+         function onActivated() {{\n\
+         \x20   const a = workspace.activeWindow;\n\
+         \x20   if (a !== null && isCover(a)) {{\n\
+         \x20       const b = bouncing ? null : backTo();\n\
+         \x20       if (b !== null) {{\n\
+         \x20           bouncing = true;\n\
+         \x20           workspace.activeWindow = b;\n\
+         \x20           bouncing = false;\n\
+         \x20           return;\n\
+         \x20       }}\n\
+         \x20   }} else if (a !== null) {{\n\
+         \x20       last = a;\n\
+         \x20   }}\n\
+         \x20   coverRules();\n\
+         }}\n\
+         function onRemoved(w) {{\n\
+         \x20   if (w === last) {{\n\
+         \x20       last = null;\n\
+         \x20   }}\n\
+         \x20   coverRules();\n\
+         }}\n\
+         workspace.windowActivated.connect(onActivated);\n\
          workspace.windowAdded.connect(coverRules);\n\
-         workspace.windowRemoved.connect(coverRules);\n\
+         workspace.windowRemoved.connect(onRemoved);\n\
          coverRules();\n",
         title = js_str(COVER_TITLE),
     )
@@ -256,12 +307,25 @@ mod tests {
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
         assert!(t.contains("const keep = a !== null && (a.pid === me || isGame(a));"), "{t}");
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w));"), "{t}");
-        for signal in ["windowActivated", "windowAdded", "windowRemoved"] {
-            assert!(t.contains(&format!("workspace.{signal}.connect(coverRules);")), "{signal}");
-        }
+        assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
+        assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
+        assert!(t.contains("workspace.windowRemoved.connect(onRemoved);"), "{t}");
         assert!(t.contains("w.skipSwitcher = true;"), "never in Alt+Tab");
         assert!(t.trim_end().ends_with("coverRules();"), "applied at once too");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
+    }
+
+    #[test]
+    fn a_cover_made_active_hands_the_focus_back() {
+        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &[]);
+        // Activated as it maps or by a click: the window in front before gets it back at once.
+        assert!(t.contains("if (a !== null && isCover(a)) {"), "{t}");
+        assert!(t.contains("workspace.activeWindow = b;"), "{t}");
+        // Never a minimised window (activating it would un-minimise it), never a loop.
+        assert!(t.contains("if (last !== null && list.includes(last) && shown(last))"), "{t}");
+        assert!(t.contains("const b = bouncing ? null : backTo();"), "{t}");
+        // Lodestar's covers only.
+        assert!(t.contains("return w.pid === me && w.caption.startsWith(coverTitle);"), "{t}");
     }
 
     #[test]

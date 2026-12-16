@@ -19,8 +19,11 @@ pub(crate) fn show(ctx: &egui::Context, st: &mut AppState) {
     identify(ctx, st);
 }
 
-/// The covers: plain black, out of the taskbar; a click or a key hands the focus back to the main
-/// window. Shown only while `covers::wanted` says so: not shown in a pass, they close.
+/// The covers: plain black. Shown only while `covers::wanted` says so: not shown in a pass, they
+/// close. The session KWin script keeps them out of the taskbar and Alt+Tab and hands the focus
+/// straight back when KWin gives it to one (as it maps, or on a click): Lodestar can't do either
+/// itself on Wayland (`with_taskbar` only works on Windows, `ViewportCommand::Focus` does nothing
+/// on Wayland and would raise Lodestar's window over the game on X11).
 fn covers(ctx: &egui::Context, st: &mut AppState) {
     if !st.screens.available && !st.screens.cover_test {
         st.screens.covers.clear();
@@ -49,7 +52,6 @@ fn covers(ctx: &egui::Context, st: &mut AppState) {
         log::info!("screens: covering {wanted:?}");
         st.screens.covers = wanted;
     }
-    let mut back = false;
     let mut cover_focused = false;
     let round = st.screens.cover_round;
     for output in st.screens.covers.clone() {
@@ -63,18 +65,10 @@ fn covers(ctx: &egui::Context, st: &mut AppState) {
         let vid = egui::ViewportId::from_hash_of(("ls_cover", &output, round));
         ctx.show_viewport_immediate(vid, builder, |ui, _class| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);
-            let (clicked, focus) = ui.input(|i| {
-                let key = i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }));
-                (i.pointer.any_click() || key, i.viewport().focused == Some(true))
-            });
-            back |= clicked;
-            cover_focused |= focus;
+            cover_focused |= ui.input(|i| i.viewport().focused == Some(true));
         });
     }
     st.screens.cover_focused = cover_focused;
-    if back {
-        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
-    }
 }
 
 fn identify(ctx: &egui::Context, st: &mut AppState) {
