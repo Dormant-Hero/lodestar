@@ -268,3 +268,21 @@ fn a_games_screen_resolves_to_a_connector() {
     let gone = ScreenRef { output: "DP-9".into(), ..Default::default() };
     assert_eq!(game_output(&GameScreen::Screen(gone), &s, None), None);
 }
+
+#[test]
+fn a_controller_row_steps_through_the_screens() {
+    let s = join(&owners_sys(), &[], Some(KWIN_CONFIG.as_bytes()));
+    let outputs: Vec<&str> = s.iter().map(|x| x.output.as_str()).collect();
+    let mut cur = None;
+    let mut seen = vec![];
+    for _ in 0..4 {
+        cur = next_choice(&cur, &s);
+        seen.push(cur.as_ref().map_or("Automatic".to_string(), |r| r.output.clone()));
+    }
+    assert_eq!(seen, [outputs[0], outputs[1], outputs[2], "Automatic"]);
+    let gone = Some(ScreenRef { output: "DP-9".into(), name: "Old".into(), id: None });
+    assert_eq!(choice_label(&gone, &s), "Old (DP-9) (not connected)");
+    assert_eq!(next_choice(&gone, &s).map(|r| r.output), Some(outputs[0].to_string()));
+    assert_eq!(choice_label(&None, &s), "Automatic");
+    assert_eq!(next_choice(&None, &[]), None, "no screens: Automatic stays");
+}

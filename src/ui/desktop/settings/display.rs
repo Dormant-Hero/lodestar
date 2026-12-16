@@ -133,10 +133,7 @@ fn picker_row(
 /// "Automatic", then every connected screen by number. A chosen screen that isn't connected
 /// stays chosen (and listed) until another is picked.
 pub(crate) fn screen_picker(ui: &mut Ui, salt: &str, v: &mut Option<ScreenRef>, list: &[Screen]) -> bool {
-    let shown = match v {
-        None => "Automatic".to_string(),
-        Some(r) => r.resolve(list).map_or_else(|| format!("{} (not connected)", r.short_name()), Screen::label),
-    };
+    let shown = crate::screens::choice_label(v, list);
     let mut changed = false;
     egui::ComboBox::from_id_salt(("ls_screen", salt)).width(300.0).selected_text(shown).show_ui(ui, |ui| {
         if ui.selectable_label(v.is_none(), "Automatic").clicked() && v.is_some() {

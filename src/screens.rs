@@ -104,6 +104,27 @@ pub fn places_desktop_window(
     cfg.desktop.is_some() && available(compositor) && !controller_start
 }
 
+/// The next choice after `cur` when a controller row steps through them: Automatic, then each
+/// connected screen in number order, then Automatic again. A chosen screen that isn't connected
+/// steps on to the first one.
+pub fn next_choice(cur: &Option<ScreenRef>, list: &[Screen]) -> Option<ScreenRef> {
+    let at = cur.as_ref().map(|r| r.resolve(list).and_then(|s| list.iter().position(|x| x.output == s.output)));
+    let next = match at {
+        None => 0,
+        Some(None) => 0,
+        Some(Some(i)) => i + 1,
+    };
+    list.get(next).map(ScreenRef::of)
+}
+
+/// What a screen choice reads as: "Automatic", the screen's label, or "<name> (not connected)".
+pub fn choice_label(cur: &Option<ScreenRef>, list: &[Screen]) -> String {
+    match cur {
+        None => "Automatic".to_string(),
+        Some(r) => r.resolve(list).map_or_else(|| format!("{} (not connected)", r.short_name()), Screen::label),
+    }
+}
+
 /// The command runs the user's own gamescope with an output of their choosing (`-O`,
 /// `--prefer-output`, `--display-index`): their choice wins, Lodestar doesn't move its window.
 pub fn user_picks_output(program: &str, args: &[String]) -> bool {

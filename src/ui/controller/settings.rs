@@ -131,6 +131,7 @@ impl ControllerUi {
                     Act::Setting(Setting::MinimiseOnLaunch),
                 ));
                 v.push(Item::value("Fullscreen", on(st.wants_fullscreen()), Act::ToggleFullscreen));
+                Self::screen_items(st, &mut v);
                 v.push(Item::value(
                     "Start Lodestar in",
                     match st.config.start_mode {
@@ -251,6 +252,45 @@ impl ControllerUi {
             }
         }
         v
+    }
+
+    /// Settings → General: the screen settings (KDE Plasma; elsewhere one line saying so), as in
+    /// desktop Settings → Display.
+    fn screen_items(st: &AppState, v: &mut Vec<Item>) {
+        const TITLE: &str = "Screens (KDE Plasma)";
+        if !st.screens.available {
+            v.push(Item::info(TITLE, crate::screens::NOT_KDE));
+            return;
+        }
+        let (c, list) = (&st.config.screens, &st.screens.list);
+        v.push(Item::heading(TITLE));
+        v.push(
+            Item::value(
+                "Controller mode opens on",
+                crate::screens::choice_label(&c.controller, list),
+                Act::Setting(Setting::ControllerScreen),
+            )
+            .with_help("Automatic leaves it to KDE Plasma, as without this setting."),
+        );
+        v.push(
+            Item::value(
+                "Black out the other screens",
+                on(c.blackout_controller),
+                Act::Setting(Setting::BlackoutController),
+            )
+            .with_help("They go away as soon as another program is in front, and when you leave controller mode."),
+        );
+        v.push(
+            Item::value(
+                "Black out the other screens while playing",
+                on(c.blackout_playing),
+                Act::Setting(Setting::BlackoutPlaying),
+            )
+            .with_help("They go away as soon as another program is in front, and when the game ends."),
+        );
+        if !list.is_empty() {
+            v.push(Item::action("Identify screens", Act::Setting(Setting::IdentifyScreens)));
+        }
     }
 
     /// Settings → General: start at login, and how Lodestar opens then (autostart.rs), as in
@@ -479,6 +519,22 @@ impl ControllerUi {
             }
             return;
         }
+        match s {
+            Setting::IdentifyScreens => {
+                st.identify_screens();
+                return;
+            }
+            Setting::ControllerScreen => {
+                let next = crate::screens::next_choice(&st.config.screens.controller, &st.screens.list);
+                st.config.screens.controller = next;
+                // Controller mode is on the screen now: there at once.
+                st.screens.place_after(std::time::Duration::ZERO);
+                st.save_config();
+                self.refresh_settings(st);
+                return;
+            }
+            _ => {}
+        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -537,8 +593,10 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
-        // Per theme: `apply_setting` sets it.
-        Setting::GameBackground => {}
+        Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
+        Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
+        // Per theme / with the screen list: `apply_setting` does them.
+        Setting::GameBackground | Setting::ControllerScreen | Setting::IdentifyScreens => {}
     }
 }
 
