@@ -167,6 +167,9 @@ pub struct SourceReport {
     pub found: usize,
     pub error: Option<String>,
     pub elapsed: Duration,
+    /// The libraries whose games this one listed and the scan left out as theirs (Lutris's
+    /// Steam games), so a library with none of its own can say where its games are.
+    pub elsewhere: Vec<Source>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -262,7 +265,7 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
                 games.retain(|g| wanted.contains(&g.source) && !g.name.trim().is_empty() && !g.source_id.is_empty());
                 for src in &wanted {
                     let found = games.iter().filter(|g| g.source == *src).count();
-                    report.per_source.push((*src, SourceReport { found, error: None, elapsed }));
+                    report.per_source.push((*src, SourceReport { found, elapsed, ..Default::default() }));
                     report.ok_sources.push(*src);
                 }
                 report.games.extend(games);
@@ -270,7 +273,8 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
             Err(e) => {
                 log::warn!("scan {}: {e:#}", d.name);
                 for src in &wanted {
-                    report.per_source.push((*src, SourceReport { found: 0, error: Some(format!("{e:#}")), elapsed }));
+                    let error = Some(format!("{e:#}"));
+                    report.per_source.push((*src, SourceReport { error, elapsed, ..Default::default() }));
                 }
             }
         }
@@ -298,7 +302,7 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
     // A library's count is of the games it lists as its own: an entry that is another library's
     // game (a desktop shortcut, a Steam game Lutris lists) counts for that library only.
     for d in &report.dropped_shortcuts {
-        count_elsewhere(&mut report.per_source, d.shortcut.0);
+        count_elsewhere(&mut report.per_source, d.shortcut.0, d.target.0);
     }
     report.elapsed = t0.elapsed();
     report.steam_needs = ctx.steam_names.needs.lock().clone();
@@ -321,16 +325,21 @@ fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
         .partition(|g| g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
     report.games = games;
     for g in &dropped {
-        count_elsewhere(&mut report.per_source, g.source);
+        if let Some((target, _)) = &g.duplicate_of {
+            count_elsewhere(&mut report.per_source, g.source, *target);
+        }
     }
     report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
     dropped.len()
 }
 
-/// An entry of `library` left out as another library's game: it doesn't count as `library`'s.
-fn count_elsewhere(per_source: &mut [(Source, SourceReport)], library: Source) {
+/// An entry of `library` left out as a game of `target`'s: it doesn't count as `library`'s.
+fn count_elsewhere(per_source: &mut [(Source, SourceReport)], library: Source, target: Source) {
     if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library) {
         r.found = r.found.saturating_sub(1);
+        if !r.elsewhere.contains(&target) {
+            r.elsewhere.push(target);
+        }
     }
 }
 

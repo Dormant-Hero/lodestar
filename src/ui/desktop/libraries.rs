@@ -147,6 +147,8 @@ pub(crate) enum Status {
     Scanning,
     Found(usize),
     NotFound,
+    /// No games of its own: the ones it lists are these libraries' games (Lutris's Steam games).
+    ListedElsewhere(Vec<Source>),
     Error(String),
     /// Scanned, but a part of it failed (Epic's own launcher): what was found, and why.
     PartFailed(usize, String),
@@ -191,6 +193,26 @@ pub(crate) fn with_part_errors(status: Status, s: Source, parts: &[crate::scan::
         Status::NotFound => Status::PartFailed(0, format!("{}: {}", e.part.name(), e.error)),
         other => other,
     }
+}
+
+/// `status`, telling a library that found no games of its own because its games are other
+/// libraries' (`ScanSummary::elsewhere`) from one that found none at all.
+pub(crate) fn with_elsewhere(status: Status, s: Source, elsewhere: &[(Source, Vec<Source>)]) -> Status {
+    match (status, elsewhere.iter().find(|(src, _)| *src == s)) {
+        (Status::NotFound, Some((_, libs))) => Status::ListedElsewhere(libs.clone()),
+        (status, _) => status,
+    }
+}
+
+/// The tooltip of a library whose games are listed under `libs`: "Its games are listed under Steam."
+pub(crate) fn listed_under(libs: &[Source]) -> String {
+    let names: Vec<&str> = libs.iter().map(|s| s.display()).collect();
+    let list = match names.as_slice() {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("Its games are listed under {list}.")
 }
 
 fn games(n: usize) -> String {
@@ -374,6 +396,8 @@ fn library_group(
                 let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
                 let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
                 let status = with_part_errors(status, r.source, parts);
+                let elsewhere = st.scan.last.as_ref().map_or(&[][..], |l| &l.elsewhere[..]);
+                let status = with_elsewhere(status, r.source, elsewhere);
                 let expandable = r.extra != Extra::None;
                 let expanded = expandable && d.expanded.contains(&r.source);
                 let out = source_row(ui, r, enabled, &status, expandable, expanded, pal);
@@ -628,7 +652,7 @@ fn source_row(
         Status::Off => ("Off".to_string(), mix(pal.dim, pal.bg, 0.25), None),
         Status::Scanning => ("Scanning…".to_string(), pal.dim, None),
         Status::Found(n) => (games(*n), mix(pal.text, pal.dim, 0.2), None),
-        Status::NotFound => ("No games".to_string(), pal.dim, None),
+        Status::NotFound | Status::ListedElsewhere(_) => ("No games".to_string(), pal.dim, None),
         Status::Error(_) => ("Error".to_string(), pal.danger, Some(Icon::Warning)),
         Status::PartFailed(0, _) => ("No games".to_string(), pal.danger, Some(Icon::Warning)),
         Status::PartFailed(n, _) => (games(*n), pal.danger, Some(Icon::Warning)),
@@ -686,6 +710,8 @@ fn source_row(
         ui.interact(status_rect, id.with("nf"), Sense::hover()).on_hover_text(
             "The last scan found no games here: the launcher isn't installed, or has no games installed yet.",
         );
+    } else if let Status::ListedElsewhere(libs) = status {
+        ui.interact(status_rect, id.with("nf"), Sense::hover()).on_hover_text(listed_under(libs));
     }
     out
 }
