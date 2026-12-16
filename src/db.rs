@@ -346,17 +346,19 @@ impl Db {
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
     ) -> Result<MergeStats> {
-        self.merge(scanned, scanned_sources, dropped, &[])
+        self.merge(scanned, scanned_sources, dropped, &[], &[])
     }
 
     /// A whole scan ([`Db::merge_scan_with_shortcuts`]). When part of a scanner failed while the
     /// rest of it worked (`ScanReport::part_errors`: Epic's own launcher inside the Heroic
     /// scanner), the games that part had a hand in keep their rows as they are, and the
     /// scanner's other games update. A shortcut into one of those games is left out (the scan
-    /// couldn't match it to the game); shortcuts into anything else are listed as usual.
+    /// couldn't match it to the game); shortcuts into anything else are listed as usual. Rows of
+    /// entries left out because their game's library failed to scan (`ScanReport::left_alone`)
+    /// stay as they are as well.
     pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
         let parts: Vec<crate::scan::Part> = report.part_errors.iter().map(|e| e.part).collect();
-        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts)
+        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts, &report.left_alone)
     }
 
     fn merge(
@@ -365,6 +367,7 @@ impl Db {
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
         failed_parts: &[crate::scan::Part],
+        left_alone: &[(Source, String)],
     ) -> Result<MergeStats> {
         let now = now_unix();
         // IMMEDIATE: take the write lock before reading. With a deferred transaction, a UI write
@@ -394,6 +397,9 @@ impl Db {
         stats.held_shortcuts = shortcuts.iter().map(|g| (g.source, g.source_id.clone())).collect();
         let games: Vec<&ScannedGame> =
             scanned.into_iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
+        // Entries left out because the library whose game they are failed to scan: their rows
+        // stay as they are, neither updated nor retired.
+        seen.extend(left_alone.iter().cloned());
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.
         emu_dupes::fold(&tx, &games, &ok)?;
         // Files the user added to another game as one of its ROMs aren't games of their own.

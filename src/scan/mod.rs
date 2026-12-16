@@ -182,6 +182,9 @@ pub struct ScanReport {
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
     /// Never lists shortcuts into a library that failed to scan.
     pub dropped_shortcuts: Vec<DroppedShortcut>,
+    /// Entries left out because the library whose game they are failed to scan: the rows an
+    /// earlier scan gave them stay as they are (pass to `Db::merge_report`).
+    pub left_alone: Vec<(Source, String)>,
     /// Games a failed part kept that this scan didn't list (`app::scan_into_library` sets it):
     /// they are in the library, so [`ScanReport::total`] counts them.
     pub held: usize,
@@ -298,18 +301,22 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
 }
 
 /// Drop shortcuts into a library whose scan failed. They can't be matched to its games, and the
-/// library keeps that source's games from before, so keeping them would list a game twice. (A
-/// failed part of a library keeps only some of its games: `Db::merge_report` leaves out the
-/// shortcuts into those.)
+/// library keeps that source's games from before, so keeping them would list a game twice. Rows
+/// they have from earlier scans are left alone too (`ScanReport::left_alone`): a Lutris row of a
+/// Steam game stays as it was while Steam's scan fails. (A failed part of a library keeps only
+/// some of its games: `Db::merge_report` leaves out the shortcuts into those.)
 fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
     let failed: Vec<Source> = report.per_source.iter().filter(|(_, r)| r.error.is_some()).map(|(s, _)| *s).collect();
     if failed.is_empty() {
         return 0;
     }
     let into_failed = |s: Source| failed.iter().any(|l| shortcut_may_be_in(s, *l));
-    let before = report.games.len();
-    report.games.retain(|g| !g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
-    before - report.games.len()
+    let (dropped, games): (Vec<ScannedGame>, Vec<ScannedGame>) = std::mem::take(&mut report.games)
+        .into_iter()
+        .partition(|g| g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
+    report.games = games;
+    report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
+    dropped.len()
 }
 
 /// Whether a shortcut into `target` may start a game of `library`. Heroic shortcuts name the
@@ -538,5 +545,9 @@ mod tests {
         assert_eq!(drop_shortcuts_into_failed(&mut report), 2);
         let left: Vec<&str> = report.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(left, ["osu", "RuneLite"], "Lutris scanned fine: its shortcut is still matched (or kept) by dedupe");
+        assert_eq!(
+            report.left_alone,
+            [(Source::Desktop, "fl-2026.desktop".into()), (Source::Desktop, "hades.desktop".into())]
+        );
     }
 }

@@ -330,3 +330,40 @@ fn a_lutris_shortcut_into_a_steam_game_folds_into_the_steam_game() {
     assert!(db.get(dup).unwrap().is_none());
     assert!(db.get(game).unwrap().unwrap().favorite);
 }
+
+/// Steam's scan fails: the Steam games Lutris lists can't be matched, so the scan leaves them out,
+/// and the rows older versions gave them stay as they were (not marked missing, not deleted)
+/// until a scan can fold them into the Steam game.
+#[test]
+fn a_lutris_row_of_a_steam_game_stays_while_steams_scan_fails() {
+    let mut db = Db::open_memory().unwrap();
+    let all_ok = [Source::Steam, Source::Lutris];
+    let listed_twice = |id: &str, name: &str| sg(Source::Lutris, id, name);
+    db.merge_scan(
+        &[
+            steam_game("100", "Hades", 0),
+            listed_twice("8", "Hades"),
+            listed_twice("9", "Celeste"),
+            listed_twice("10", "Osu"),
+        ],
+        &all_ok,
+    )
+    .unwrap();
+    let all = db.load_all().unwrap();
+    let (fav, plain) = (row(&all, Source::Lutris, "8").unwrap().id, row(&all, Source::Lutris, "9").unwrap().id);
+    db.set_favorite(fav, true).unwrap();
+
+    let report = crate::scan::ScanReport {
+        games: vec![sg(Source::Lutris, "10", "Osu")],
+        ok_sources: vec![Source::Lutris],
+        left_alone: vec![(Source::Lutris, "8".into()), (Source::Lutris, "9".into())],
+        ..Default::default()
+    };
+    let s = db.merge_report(&report).unwrap();
+    assert_eq!((s.removed, s.missing, s.uninstalled), (0, 0, 0), "{s:?}");
+    for id in [fav, plain] {
+        let g = db.get(id).unwrap().unwrap();
+        assert!(g.installed && g.missing.is_none(), "{g:?}");
+    }
+    assert!(db.get(fav).unwrap().unwrap().favorite);
+}
