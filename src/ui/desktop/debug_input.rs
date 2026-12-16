@@ -145,6 +145,7 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         "esc" => Key::Escape,
         "f2" => Key::F2,
         "f3" => Key::F3,
+        "f11" => Key::F11,
         "insert" => Key::Insert,
         "delete" => Key::Delete,
         "pagedown" => Key::PageDown,
