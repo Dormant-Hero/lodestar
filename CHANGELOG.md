@@ -5,6 +5,22 @@
 ### Desktop and controller mode
 - Press **F11** to switch between desktop mode and controller mode.
 
+### Screens (KDE Plasma)
+- A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and
+  controller mode, and the screen games open on. Libraries and games can choose their own screen in their game
+  options, including "Same screen as Lodestar". Everything stays on Automatic until you choose, which leaves it to
+  your desktop as before.
+- Screens are listed by number, model and port, such as "1 · Dell U2723QE (DP-2), 2560×1440", numbered the way KDE's
+  Display Configuration numbers them. **Identify screens** shows each screen's number on it for a few seconds.
+- **Black out the other screens**, in controller mode and while playing (both off until you turn them on). The
+  black screens go away as soon as another program is in front, when the game ends, when you leave controller mode
+  and when Lodestar closes.
+- A screen you chose that isn't connected is skipped (Automatic is used) until it is back. Some games pick their
+  own screen when they start; with Gamescope they stay where Lodestar puts them. If you give Gamescope a screen
+  yourself, that choice is kept.
+- These settings only work on KDE Plasma. On GNOME and other desktops they are shown greyed out; set your primary
+  display in your desktop's display settings instead.
+
 ## 0.18.15 — 16 December 2026
 
 ### Game videos
