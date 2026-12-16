@@ -1403,6 +1403,15 @@ pub(crate) fn scan_into_library(
             r.found += n;
         }
     }
+    // So are the rows of entries left alone while the library whose game they are failed to scan
+    // (Lutris's copy of a Steam game): they show as their own library's games meanwhile.
+    for (src, id) in &report.left_alone {
+        if db.has_game(*src, id)
+            && let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src)
+        {
+            r.found += 1;
+        }
+    }
     if addons_on {
         built_in_done(&report);
         let mut addon_ctx = scan_ctx.clone();

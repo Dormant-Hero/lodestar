@@ -326,10 +326,10 @@ fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
         .into_iter()
         .partition(|g| g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
     report.games = games;
+    // Not listed under the failed library either: its rows from before, if any, show as they
+    // were (`app::scan_into_library` counts those).
     for g in &dropped {
-        if let Some((target, _)) = &g.duplicate_of {
-            count_elsewhere(&mut report.per_source, g.source, *target);
-        }
+        uncount(&mut report.per_source, g.source);
     }
     report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
     dropped.len()
@@ -337,11 +337,18 @@ fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
 
 /// An entry of `library` left out as a game of `target`'s: it doesn't count as `library`'s.
 fn count_elsewhere(per_source: &mut [(Source, SourceReport)], library: Source, target: Source) {
+    uncount(per_source, library);
+    if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library)
+        && !r.elsewhere.contains(&target)
+    {
+        r.elsewhere.push(target);
+    }
+}
+
+/// An entry of `library` the scan left out: it doesn't count as `library`'s.
+fn uncount(per_source: &mut [(Source, SourceReport)], library: Source) {
     if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library) {
         r.found = r.found.saturating_sub(1);
-        if !r.elsewhere.contains(&target) {
-            r.elsewhere.push(target);
-        }
     }
 }
 

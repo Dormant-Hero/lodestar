@@ -188,6 +188,34 @@ fn while_steams_scan_fails_its_games_lutris_lists_are_left_out() {
     assert_eq!((found(&r, Source::Lutris), found(&r, Source::Desktop)), (1, 0));
 }
 
+/// Lutris holds only Steam's Hades and Steam's scan fails. Its row from before shows as a Lutris
+/// game meanwhile, and Lutris counts it; with no row (a first scan) the game shows nowhere yet.
+/// Either way Lutris doesn't say its games are listed under Steam.
+#[test]
+fn while_steams_scan_fails_lutris_doesnt_say_its_games_are_under_steam() {
+    let (tmp, _r) = home();
+    pga(
+        tmp.path(),
+        "INSERT INTO games (id, name, slug, platform, runner, installed, service, service_id, playtime)
+         VALUES (8, 'Hades', 'hades', 'Linux', 'steam', 1, 'steam', '100', 2.0);",
+    );
+    steam_failing(tmp.path());
+    let lutris = |r: &ScanReport| r.per_source.iter().find(|(s, _)| *s == Source::Lutris).unwrap().1.clone();
+
+    let mut db = Db::open_memory().unwrap();
+    listed_twice(&mut db);
+    let r = scan_db(&mut db, tmp.path(), &[]);
+    assert!(row_keys(&db).contains(&key(Source::Lutris, "8")));
+    let l = lutris(&r);
+    assert_eq!((l.found, l.elsewhere), (1, vec![]));
+
+    let mut db = Db::open_memory().unwrap();
+    let r = scan_db(&mut db, tmp.path(), &[]);
+    assert!(row_keys(&db).is_empty());
+    let l = lutris(&r);
+    assert_eq!((l.found, l.elsewhere), (0, vec![]));
+}
+
 /// Steam switched off: Lutris's copy is the game, and Lutris's shortcut into it starts it.
 #[test]
 fn without_the_steam_library_lutris_lists_the_game() {
@@ -214,7 +242,7 @@ fn a_lutris_row_waits_for_a_good_steam_scan() {
 
     steam_failing(tmp.path());
     let r = scan_db(&mut db, tmp.path(), &[]);
-    assert_eq!(found(&r, Source::Lutris), 1);
+    assert_eq!(found(&r, Source::Lutris), 2, "the row left as it was shows as a Lutris game meanwhile");
     let g = game(&db, Source::Lutris, "8");
     assert!(g.favorite && g.installed && g.missing.is_none(), "{g:?}");
 
