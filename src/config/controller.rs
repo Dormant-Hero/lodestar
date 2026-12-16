@@ -84,6 +84,10 @@ pub struct ControllerConfig {
     /// without plays all the added songs.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub theme_music: std::collections::BTreeMap<String, ThemeMusic>,
+    /// Songs chosen for places in controller mode: everywhere, a category, a game (Add music →
+    /// "Where songs play"). Nothing chosen: the music above plays as before.
+    #[serde(skip_serializing_if = "PlaceSongs::is_empty")]
+    pub place_songs: PlaceSongs,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).
     pub theme_videos: bool,
     /// Settings → Visuals: the selected game's own video is heard while it plays (controller
@@ -467,6 +471,62 @@ fn is_default_yours(y: &YourSongs) -> bool {
     *y == YourSongs::No
 }
 
+/// Songs from Lodestar's music folder chosen for places in controller mode, each by its name in
+/// the folder (`OwnMusic::name`). A song no longer in the folder is passed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceSongs {
+    /// Plays everywhere a game or category has no song of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub everywhere: Option<String>,
+    /// By category (`Collection::key`: "installed", "steam", "platform:sony_playstation2", …).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub categories: BTreeMap<String, String>,
+    /// By game (`music::game_key`: its store and the store's id for it, which stay the same
+    /// across scans).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub games: BTreeMap<String, String>,
+    /// Which song plays when more than one fits.
+    #[serde(skip_serializing_if = "SongPriority::is_default")]
+    pub priority: SongPriority,
+}
+
+impl PlaceSongs {
+    pub fn is_empty(&self) -> bool {
+        *self == PlaceSongs::default()
+    }
+
+    /// Any song chosen for a place (the priority alone isn't one).
+    pub fn any(&self) -> bool {
+        self.everywhere.is_some() || !self.categories.is_empty() || !self.games.is_empty()
+    }
+
+    /// Choose `song` for the place in `map` (None: no song of its own).
+    pub fn set(map: &mut BTreeMap<String, String>, key: &str, song: Option<String>) {
+        match song {
+            Some(s) => map.insert(key.to_string(), s),
+            None => map.remove(key),
+        };
+    }
+}
+
+/// When a game, its category and everywhere all have a song: which one plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SongPriority {
+    /// The game's, else the category's, else the one for everywhere.
+    #[default]
+    Specific,
+    /// The one for everywhere, whatever the game or category.
+    Everywhere,
+}
+
+impl SongPriority {
+    fn is_default(&self) -> bool {
+        *self == SongPriority::Specific
+    }
+}
+
 /// "Game video volume" until changed.
 pub const DEFAULT_VIDEO_VOLUME: u8 = 70;
 
@@ -509,6 +569,7 @@ impl Default for ControllerConfig {
             volume: 70,
             music_folder: None,
             theme_music: Default::default(),
+            place_songs: Default::default(),
             theme_videos: true,
             video_sound: false,
             video_volume: DEFAULT_VIDEO_VOLUME,

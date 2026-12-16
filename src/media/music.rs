@@ -3,9 +3,10 @@
 //! skipped, and removing deletes only the copy in this folder.
 //!
 //! Automatic plays them with every controller theme that has no music of its own, and with one
-//! that has when chosen (Add music → "Music for the theme", `ThemeMusic`).
+//! that has when chosen (Add music → "Music for the theme", `ThemeMusic`). A song can also be
+//! chosen for a place: everywhere, a category or a game (`PlaceSongs`, `place_song`).
 
-use crate::config::{ControllerConfig, ThemeMusic, YourSongs};
+use crate::config::{ControllerConfig, PlaceSongs, SongPriority, ThemeMusic, YourSongs};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -86,6 +87,49 @@ impl OwnMusic {
                 Some(names) => names.iter().any(|n| self.names.contains(n)),
             }
     }
+
+    /// The song named `name` in the folder, while it is there.
+    pub fn song(&self, name: &str) -> Option<PathBuf> {
+        self.names.contains(name).then(|| self.dir.join(name))
+    }
+}
+
+/// Where controller mode is, for the songs chosen per place: the category shown or focused and
+/// the game whose page is open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// `Collection::key`.
+    pub category: Option<String>,
+    /// `game_key`.
+    pub game: Option<String>,
+}
+
+/// A game's key for its song: its store and the store's id for it.
+pub fn game_key(g: &crate::model::Game) -> String {
+    format!("{}:{}", g.source.key(), g.source_id)
+}
+
+/// The song chosen for `place`, if one is (and still in the folder): the game's, else the
+/// category's, else the one for everywhere; or that one first when it is preferred.
+pub fn place_song(songs: &PlaceSongs, own: &OwnMusic, place: &Place) -> Option<PathBuf> {
+    if !songs.any() {
+        return None;
+    }
+    let everywhere = || songs.everywhere.as_deref().and_then(|n| own.song(n));
+    let of = |map: &std::collections::BTreeMap<String, String>, key: &Option<String>| {
+        key.as_ref().and_then(|k| map.get(k)).and_then(|n| own.song(n))
+    };
+    let specific = || of(&songs.games, &place.game).or_else(|| of(&songs.categories, &place.category));
+    match songs.priority {
+        SongPriority::Specific => specific().or_else(everywhere),
+        SongPriority::Everywhere => everywhere().or_else(specific),
+    }
+}
+
+/// A song chosen for some place is in the folder (Automatic then plays music). Cheap: asked on
+/// every logic pass.
+pub fn any_place_song(songs: &PlaceSongs, own: &OwnMusic) -> bool {
+    songs.everywhere.iter().chain(songs.categories.values()).chain(songs.games.values()).any(|n| own.names.contains(n))
 }
 
 /// The added songs play with `theme`: it has no music of its own, or they were chosen to play

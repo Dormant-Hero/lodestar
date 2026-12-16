@@ -233,8 +233,7 @@ mod tests {
 
     fn wait(cond: impl Fn() -> bool) -> bool {
         let t0 = std::time::Instant::now();
-        // Generous: the whole suite runs in parallel, often on a busy machine.
-        while t0.elapsed() < Duration::from_secs(30) {
+        while t0.elapsed() < Duration::from_secs(5) {
             if cond() {
                 return true;
             }
@@ -249,49 +248,31 @@ mod tests {
         let (sink, got) = keeping();
         let quit = Arc::new(AtomicBool::new(false));
         let (s2, q2) = (sh.clone(), quit.clone());
-        // Heard (said again and again, as the renderer does every frame, on a thread of its
-        // own so a busy machine can't let it lapse between the steps below), but no picture
+        // Heard (said again while waiting, as the renderer does every frame), but no picture
         // yet: only the lead is handed on.
-        let drawing = Arc::new(AtomicBool::new(true));
-        let renderer = {
-            let (sh, drawing, quit) = (sh.clone(), drawing.clone(), quit.clone());
-            std::thread::spawn(move || {
-                while !quit.load(Ordering::Relaxed) {
-                    if drawing.load(Ordering::Relaxed) {
-                        sh.hear(true);
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            })
-        };
+        sh.hear(true);
         let t = std::thread::spawn(move || pump(Box::new(tone(5.0)), &s2, 24, &sink, &q2));
         assert!(wait(|| got.lock().1.len() >= (LEAD_SECS * f64::from(RATE)) as usize * 2 - BLOCK * 2));
         std::thread::sleep(Duration::from_millis(50));
         let lead = got.lock().1.len() / 2;
         assert!(lead <= (LEAD_SECS * f64::from(RATE)) as usize, "no further than the picture allows: {lead}");
         assert_eq!(got.lock().0, 1, "one way to the mixer");
-        // A second of pictures, one at a time as a player shows them: a second more of sound.
-        // (All at once would hand the sink more blocks than its queue keeps, and a starved
-        // sink thread on a busy machine would see only the newest.)
-        for f in 1..=24 {
-            sh.frames.store(f, Ordering::Release);
-            std::thread::sleep(Duration::from_millis(1000 / 24));
-        }
-        let reached = wait(|| got.lock().1.len() / 2 >= RATE as usize + lead - BLOCK);
-        // One lock at a time: a second lock in the same message would wait on the first.
-        let (heard, ways) = {
-            let g = got.lock();
-            (g.1.len() / 2, g.0)
-        };
-        assert!(reached, "{heard} {lead} ways {ways}");
+        // A second of pictures: a second more of sound.
+        sh.frames.store(24, Ordering::Release);
+        assert!(
+            wait(|| {
+                sh.hear(true);
+                got.lock().1.len() / 2 >= RATE as usize + lead - BLOCK
+            }),
+            "{} {lead} ways {}",
+            got.lock().1.len() / 2,
+            got.lock().0
+        );
         let samples = got.lock().1.clone();
         assert!(samples[0].abs() < 0.01, "fades in from silence");
         let peak = samples[RATE as usize..].iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.2, "then at full strength: {peak}");
         // Not to be heard: fades out, then nothing more is handed on.
-        drawing.store(false, Ordering::Relaxed);
-        // Past the renderer thread's last "heard" before saying otherwise.
-        std::thread::sleep(Duration::from_millis(50));
         sh.hear(false);
         sh.frames.store(48, Ordering::Release);
         std::thread::sleep(Duration::from_millis(100));
@@ -299,12 +280,10 @@ mod tests {
         sh.frames.store(72, Ordering::Release);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(got.lock().1.len(), after, "silent while not heard");
-        // Copied out: a borrow would keep the lock (and the sink thread waiting) until the end.
-        let faded: Vec<f32> = got.lock().1[after - 2..].to_vec();
+        let faded = &got.lock().1[after - 2..];
         assert!(faded.iter().all(|s| s.abs() < 0.01), "faded out: {faded:?}");
         quit.store(true, Ordering::Relaxed);
         t.join().unwrap();
-        renderer.join().unwrap();
     }
 
     #[test]

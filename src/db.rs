@@ -60,12 +60,6 @@ impl Db {
         Self::init(Connection::open_in_memory()?)
     }
 
-    /// Run `sql` on the library: tests setting up what an older version (or time) left.
-    #[cfg(test)]
-    pub(crate) fn exec_for_test(&self, sql: &str) -> Result<()> {
-        Ok(self.conn.execute_batch(sql)?)
-    }
-
     fn init(conn: Connection) -> Result<Db> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
@@ -352,19 +346,17 @@ impl Db {
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
     ) -> Result<MergeStats> {
-        self.merge(scanned, scanned_sources, dropped, &[], &[])
+        self.merge(scanned, scanned_sources, dropped, &[])
     }
 
     /// A whole scan ([`Db::merge_scan_with_shortcuts`]). When part of a scanner failed while the
     /// rest of it worked (`ScanReport::part_errors`: Epic's own launcher inside the Heroic
     /// scanner), the games that part had a hand in keep their rows as they are, and the
     /// scanner's other games update. A shortcut into one of those games is left out (the scan
-    /// couldn't match it to the game); shortcuts into anything else are listed as usual. Rows of
-    /// entries left out because their game's library failed to scan (`ScanReport::left_alone`)
-    /// stay as they are as well.
+    /// couldn't match it to the game); shortcuts into anything else are listed as usual.
     pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
         let parts: Vec<crate::scan::Part> = report.part_errors.iter().map(|e| e.part).collect();
-        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts, &report.left_alone)
+        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts)
     }
 
     fn merge(
@@ -373,7 +365,6 @@ impl Db {
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
         failed_parts: &[crate::scan::Part],
-        left_alone: &[(Source, String)],
     ) -> Result<MergeStats> {
         let now = now_unix();
         // IMMEDIATE: take the write lock before reading. With a deferred transaction, a UI write
@@ -403,22 +394,13 @@ impl Db {
         stats.held_shortcuts = shortcuts.iter().map(|g| (g.source, g.source_id.clone())).collect();
         let games: Vec<&ScannedGame> =
             scanned.into_iter().filter(|g| seen.insert((g.source, g.source_id.clone()))).collect();
-        // Entries left out because the library whose game they are failed to scan: their rows
-        // stay as they are, neither updated nor retired.
-        seen.extend(left_alone.iter().cloned());
         // Emulated games an older scan listed twice: fold the extra rows into the copy that stays.
         emu_dupes::fold(&tx, &games, &ok)?;
         // Files the user added to another game as one of its ROMs aren't games of their own.
         let games = if ok.contains(&Source::Emulator) { emu_roms::drop_claimed(&tx, games)? } else { games };
-        // Rows of entries this scan left out as another library's game haven't vanished: they
-        // fold into that game below, so a new entry with the same name (a second install of the
-        // game in Lutris) mustn't take them over first. (Rows left alone are in `seen` already.)
-        let mut kept = seen.clone();
-        kept.extend(dropped.iter().map(|d| d.shortcut.clone()));
-        let mut renames = Renames { vanished: vanished_rows(&tx, &ok, &kept)?, new_names: new_names(&tx, &games)? };
-        let copies = Copies { seen: &seen, named: entries_naming(&tx, dropped, &ok, left_alone)? };
+        let mut renames = Renames { vanished: vanished_rows(&tx, &ok, &seen)?, new_names: new_names(&tx, &games)? };
         for g in &games {
-            upsert_scanned(&tx, g, &ok, &copies, &mut renames, now, &mut stats)?;
+            upsert_scanned(&tx, g, &ok, &mut renames, now, &mut stats)?;
         }
         absorb_replaced(&tx, &games, &seen)?;
         stats.removed += fold_shortcuts(&tx, dropped, &ok, &seen)?;
@@ -1111,12 +1093,11 @@ fn held_rows(conn: &Connection, parts: &[crate::scan::Part]) -> Result<HashSet<(
 }
 
 /// Update the row of scanned game `g` (keeping the larger playtime and the later last-played)
-/// or insert it ([`starts_hidden`]).
+/// or insert it.
 fn upsert_scanned(
     conn: &Connection,
     g: &ScannedGame,
     ok: &HashSet<Source>,
-    copies: &Copies,
     renames: &mut Renames,
     now: i64,
     stats: &mut MergeStats,
@@ -1163,12 +1144,11 @@ fn upsert_scanned(
             stats.updated += 1;
         }
         None => {
-            let hidden = starts_hidden(conn, g, copies)?;
             conn.prepare_cached(&format!(
                 "INSERT INTO games (id, source, source_id, name, sort_name, installed, install_dir, launch_json, \
                  art_json, meta_json, playtime_secs, last_played, added, size_bytes, platform, source_launch_options, \
-                 emu_json, installs_json, source_label, hidden) \
-                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                 emu_json, installs_json, source_label) \
+                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 Db::NEXT_GAME_ID
             ))?
             .execute(params![
@@ -1190,105 +1170,11 @@ fn upsert_scanned(
                 emu,
                 installs,
                 g.source_label,
-                hidden as i64,
             ])?;
             stats.added += 1;
         }
     }
     Ok(())
-}
-
-/// Whether the new row of scanned game `g` starts out hidden: it is another copy of a game the
-/// library holds and the user hid that game.
-/// - An entry naming another library's game (`duplicate_of`: a Steam game Lutris lists, listed on
-///   its own while Steam leaves the game out or is switched off) takes that game's flag. An entry
-///   with no row of its own (left out as yet another library's game) passes on to the game it
-///   names ([`entries_naming`]). The rows fold into one later, hidden only when both are
-///   ([`fold::fold_shortcut`]): a new row in view would otherwise bring a game the user hid back
-///   into view, first next to it and then for good.
-/// - A game taking the place of rows the library holds (`absorbs`: a RomM game now on disk, a game
-///   an add-on claims) starts hidden when all of those are. Those folds leave the new row's flag
-///   as it is ([`fold::fold_into`]).
-fn starts_hidden(conn: &Connection, g: &ScannedGame, copies: &Copies) -> Result<bool> {
-    let mut hidden_of = conn.prepare_cached("SELECT hidden FROM games WHERE source = ?1 AND source_id = ?2")?;
-    let mut hidden_of = |src: Source, sid: &str| -> Result<Option<bool>> {
-        Ok(hidden_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?.map(|h| h != 0))
-    };
-    // The entry named may have no row of its own: it was left out as another library's game (a
-    // Lutris entry of a Steam game, named by Lutris's menu shortcut while Lutris is off). The
-    // game it names is the one.
-    let mut named = g.duplicate_of.as_ref();
-    for _ in 0..=copies.named.len() {
-        let Some((target, sid)) = named else { break };
-        for store in stores_of(target) {
-            if let Some(hidden) = hidden_of(*store, sid)? {
-                return Ok(hidden);
-            }
-        }
-        named = stores_of(target).iter().find_map(|s| copies.named.get(&(*s, sid.clone())));
-    }
-    // The rows `absorb_replaced` folds into this one (one still listed on its own stays).
-    let mut absorbed = vec![];
-    for (src, sid) in g.absorbs.iter().filter(|k| !copies.seen.contains(*k)) {
-        absorbed.extend(hidden_of(*src, sid)?);
-    }
-    Ok(!absorbed.is_empty() && absorbed.iter().all(|h| *h))
-}
-
-/// What a new row's "hidden" is decided from ([`starts_hidden`]).
-struct Copies<'a> {
-    /// Entries this scan listed or left as they were.
-    seen: &'a HashSet<(Source, String)>,
-    /// Entries left out as another library's game, with the game each names ([`entries_naming`]).
-    named: HashMap<(Source, String), (Source, String)>,
-}
-
-/// Library key-value entry holding the entries scans left out as another library's game, with the
-/// game each names (`DroppedShortcut`): `[[library, id], [library, id]]` pairs.
-const NAMING_KV: &str = "library.entries_naming";
-
-/// The entries left out as another library's game, with the game each names: this scan's, and
-/// those of libraries this scan didn't list (switched off, failed) from the scans before. Kept in
-/// the library ([`NAMING_KV`]), so an entry naming one of them while its library is off can
-/// still be told which game it is.
-fn entries_naming(
-    conn: &Connection,
-    dropped: &[DroppedShortcut],
-    ok: &HashSet<Source>,
-    left_alone: &[(Source, String)],
-) -> Result<HashMap<(Source, String), (Source, String)>> {
-    type Key = (String, String);
-    let before: Vec<(Key, Key)> = conn
-        .query_row("SELECT value FROM kv WHERE key = ?1", [NAMING_KV], |r| r.get::<_, String>(0))
-        .optional()?
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let parse = |(src, id): Key| Some((Source::from_key(&src)?, id));
-    let mut named: HashMap<(Source, String), (Source, String)> = before
-        .into_iter()
-        .filter_map(|(a, b)| Some((parse(a)?, parse(b)?)))
-        .filter(|(entry, _)| !ok.contains(&entry.0) || left_alone.contains(entry))
-        .collect();
-    named.extend(dropped.iter().map(|d| (d.shortcut.clone(), d.target.clone())));
-    let mut all: Vec<(Key, Key)> = named
-        .iter()
-        .map(|((a, x), (b, y))| ((a.key().to_string(), x.clone()), (b.key().to_string(), y.clone())))
-        .collect();
-    all.sort();
-    conn.execute(
-        "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![NAMING_KV, serde_json::to_string(&all)?],
-    )?;
-    Ok(named)
-}
-
-/// The libraries a game of `library` named by an entry may be stored under: Heroic shortcuts
-/// name the app, not the store it is stored under now.
-fn stores_of(library: &Source) -> &[Source] {
-    match library {
-        Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
-        _ => std::slice::from_ref(library),
-    }
 }
 
 /// Entries another game took the place of (a RomM game downloaded: the ROM on disk is the
@@ -1340,10 +1226,6 @@ fn fold_shortcuts(
     let mut id_of = |src: Source, sid: &str| -> Result<Option<i64>> {
         Ok(id_of.query_row(params![src.key(), sid], |r| r.get::<_, i64>(0)).optional()?)
     };
-    // A shortcut into an entry that was itself left out as another library's game (a Lutris
-    // desktop shortcut into a Steam game Lutris lists) goes on to that game.
-    let next: HashMap<&(Source, String), &(Source, String)> =
-        dropped.iter().map(|d| (&d.shortcut, &d.target)).collect();
     let mut folded = 0;
     for d in dropped {
         let (src, sid) = &d.shortcut;
@@ -1351,28 +1233,20 @@ fn fold_shortcuts(
             continue; // listed as a game of its own after all
         }
         let Some(from) = id_of(*src, sid)? else { continue };
-        // The last game along the way that has a row in a library that scanned fine.
+        // Heroic shortcuts name the app, not the store it is stored under now.
+        let stores: &[Source] = match d.target.0 {
+            Source::Heroic => &[Source::Heroic, Source::Epic, Source::Gog, Source::Amazon],
+            _ => std::slice::from_ref(&d.target.0),
+        };
         let mut to = None;
-        let mut target = &d.target;
-        for _ in 0..=dropped.len() {
-            for store in stores_of(&target.0).iter().filter(|s| ok.contains(s)) {
-                if let Some(id) = id_of(*store, &target.1)? {
-                    to = Some((id, *store, target));
-                    break;
-                }
-            }
-            match next.get(target) {
-                Some(t) => target = t,
-                None => break,
+        for store in stores.iter().filter(|s| ok.contains(s)) {
+            to = id_of(*store, &d.target.1)?;
+            if to.is_some() {
+                break;
             }
         }
-        let Some((to, store, target)) = to.filter(|(t, ..)| *t != from) else { continue };
-        if store == Source::Steam && store.owned_entry(&target.1) {
-            // Started through Steam, which counted these hours as well.
-            fold::fold_same_hours(conn, from, to)?;
-        } else {
-            fold::fold_shortcut(conn, from, to)?;
-        }
+        let Some(to) = to.filter(|t| *t != from) else { continue };
+        fold::fold_into(conn, from, to)?;
         log::info!("library: {} {sid} was a shortcut to game {to}; folded into it", src.key());
         folded += 1;
     }

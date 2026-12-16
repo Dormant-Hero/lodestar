@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## 0.18.16 — 17 December 2026
+## Unreleased
 
 ### Desktop and controller mode
 - Press **F11** to switch between desktop mode and controller mode.
@@ -25,15 +25,6 @@
   theme you can pick which of your songs it plays. Each theme keeps its own choice.
 - Settings → Audio in controller mode now says plainly where the music comes from: the theme's own music and the
   songs you've added, or that no songs have been added yet.
-
-### Fixes
-- Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. What you
-  set on the Lutris copy moves to the Steam game. Where both copies have their own (a custom name, a picture, a
-  setting), the Steam game keeps its own; notes, tags and links from both are kept. A game you hid stays hidden; if
-  you had hidden only one of its two copies, the game stays in view.
-- Lodestar no longer shows "Now playing" for a game it didn't start. This happened when another copy of Lodestar
-  with a different library (a portable copy, the Flatpak next to the AppImage) started one of its own games; each
-  Lodestar now only picks up games started from its own library.
 
 ## 0.18.15 — 16 December 2026
 

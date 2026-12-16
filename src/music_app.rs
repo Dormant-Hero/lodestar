@@ -20,9 +20,12 @@ impl AppState {
             && self.own_music.play_with(&self.controller_theme, &self.theme_music())
     }
 
-    /// Background music plays in controller mode (Automatic: the theme's music or added songs).
+    /// Background music plays in controller mode (Automatic: the theme's music, added songs
+    /// or a song chosen for a place).
     pub fn music_enabled(&self) -> bool {
-        self.config.controller.music_enabled(&self.controller_theme.file, self.own_songs_play())
+        let yours =
+            self.own_songs_play() || music::any_place_song(&self.config.controller.place_songs, &self.own_music);
+        self.config.controller.music_enabled(&self.controller_theme.file, yours)
     }
 
     /// Play `song` once now (Add music's preview), or stop the preview (None).
