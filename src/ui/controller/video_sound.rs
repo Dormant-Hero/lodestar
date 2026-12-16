@@ -10,26 +10,33 @@ use crate::theme::render::VideoSound;
 /// No press for this long: the video's sound goes quiet until the next one.
 pub(super) const QUIET_AFTER_SECS: f64 = 600.0;
 
-/// What the controller noticed for it: whether Lodestar is in front, and the last press.
+/// What the controller noticed for it: whether Lodestar is in front, the last press and the
+/// last frame drawn.
 #[derive(Debug)]
 pub(super) struct Hearing {
     pub focused: bool,
     pub last_input: f64,
+    pub last_frame: f64,
 }
 
 impl Default for Hearing {
     fn default() -> Self {
-        Hearing { focused: true, last_input: 0.0 }
+        Hearing { focused: true, last_input: 0.0, last_frame: 0.0 }
     }
 }
+
+/// Controller mode not drawn for this long (desktop mode, a hidden window): coming back counts
+/// as a press.
+const AWAY_SECS: f64 = 1.0;
 
 impl ControllerUi {
     /// Note this frame's focus and presses (`frame_start`).
     pub(super) fn note_hearing(&mut self, focused: bool, has_input: bool, now: f64) {
         self.hearing.focused = focused;
-        if has_input {
+        if has_input || now - self.hearing.last_frame > AWAY_SECS {
             self.hearing.last_input = now;
         }
+        self.hearing.last_frame = now;
     }
 
     /// Whether the selected game's video is heard this frame.
@@ -77,11 +84,20 @@ mod tests {
         assert_eq!(ui.video_sound(&st, 3.0), VideoSound::Quiet);
         ui.note_hearing(true, false, 3.0);
         assert_eq!(ui.video_sound(&st, 3.0), VideoSound::Heard);
-        // Ten minutes without a press: quiet until the next.
-        assert_eq!(ui.video_sound(&st, 1.0 + QUIET_AFTER_SECS - 1.0), VideoSound::Heard);
-        assert_eq!(ui.video_sound(&st, 2.0 + QUIET_AFTER_SECS), VideoSound::Quiet);
-        ui.note_hearing(true, true, 2.0 + QUIET_AFTER_SECS);
-        assert_eq!(ui.video_sound(&st, 2.0 + QUIET_AFTER_SECS), VideoSound::Heard);
+        // Ten minutes without a press (frames drawn all along): quiet until the next.
+        // (Not drawn for two seconds just before: that counted as a press at 3.)
+        let mut t = 3.5;
+        while t <= 3.5 + QUIET_AFTER_SECS {
+            ui.note_hearing(true, false, t);
+            let left = if t <= 3.0 + QUIET_AFTER_SECS { VideoSound::Heard } else { VideoSound::Quiet };
+            assert_eq!(ui.video_sound(&st, t), left, "at {t}");
+            t += 0.5;
+        }
+        ui.note_hearing(true, true, 4.0 + QUIET_AFTER_SECS);
+        assert_eq!(ui.video_sound(&st, 4.0 + QUIET_AFTER_SECS), VideoSound::Heard);
+        // Back from a long while in desktop mode (no controller frames meanwhile): not idle.
+        ui.note_hearing(true, false, 3.0 * QUIET_AFTER_SECS);
+        assert_eq!(ui.video_sound(&st, 3.0 * QUIET_AFTER_SECS), VideoSound::Heard);
         // A game starting or running: the videos rest, and their sound with them.
         ui.running = Some((1, crate::awake::Since::now(), 2.0));
         assert_eq!(ui.video_sound(&st, 3.0), VideoSound::Off);
