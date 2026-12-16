@@ -170,7 +170,9 @@ impl Renderer {
                     }
                     let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
-                    let (sw, sh) = (screen.width(), screen.height());
+                    // A `viewbox` view is laid out on its letterboxed frame, as drawing does.
+                    let frame = view_frame(&view.view, screen);
+                    let (sw, sh) = (frame.width(), frame.height());
                     let size = image_size(common, sw, sh, ppp);
                     let adjust_of =
                         |c: &Path| image_adjust(common, *fit, sw, sh, ppp, b.image_crop(path, fallbacks, c));
@@ -381,9 +383,7 @@ mod tests {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
             let (size, adjust) = ahead_of(&theme, &game, screen, &hero);
             // The prefetch asks for what drawing asks for.
-            let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
-            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
-            assert_eq!(size, image_size(common, 1280.0, 720.0, 1.0));
+            assert!(drawing_asks(&theme, &game, screen, &hero, size, adjust), "{size:?} {adjust:?}");
             adjust
         };
         assert!(ahead(&el("blur = 0.05\n", "size = [1.0, 1.0]\n")).pre_blurred());
@@ -418,6 +418,26 @@ mod tests {
         assert_eq!(ahead, zoomed);
         // Drawn: the picture is asked for with the same blur.
         assert!(drawing_asks(&theme, &game, screen, &hero, size, zoomed));
+    }
+
+    #[test]
+    fn a_viewbox_theme_loads_ahead_the_blurred_copy_it_draws_on_any_screen() {
+        // Imported Playnite themes are laid out on a 1920 x 1080 box, letterboxed on a 16:10
+        // screen: their blurred background is made for the box, ahead as when drawn.
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[games]\nviewbox = [1920.0, 1080.0]\n\n[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\n\
+                    fit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        for (w, h) in [(1280.0, 800.0), (1280.0, 720.0), (800.0, 1280.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let (size, adjust) = ahead_of(&theme, &game, screen, &hero);
+            assert!(adjust.pre_blurred());
+            assert!(drawing_asks(&theme, &game, screen, &hero, size, adjust), "{w}x{h}: {adjust:?}");
+        }
     }
 
     #[test]
