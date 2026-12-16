@@ -238,10 +238,18 @@ fn the_remembered_place_is_skipped_only_for_a_chosen_screen_on_kde() {
         desktop: Some(ScreenRef { output: "DP-2".into(), ..Default::default() }),
         ..Default::default()
     };
-    assert!(places_desktop_window(&chosen, Compositor::Kwin, false));
-    assert!(!places_desktop_window(&chosen, Compositor::Kwin, true), "controller mode starts fullscreen");
-    assert!(!places_desktop_window(&chosen, Compositor::Other, false));
-    assert!(!places_desktop_window(&ScreensConfig::default(), Compositor::Kwin, false));
+    let s = join(&owners_sys(), &[], None);
+    assert!(places_desktop_window(&chosen, Compositor::Kwin, false, &s));
+    assert!(!places_desktop_window(&chosen, Compositor::Kwin, true, &s), "controller mode starts fullscreen");
+    assert!(!places_desktop_window(&chosen, Compositor::Other, false, &s));
+    assert!(!places_desktop_window(&ScreensConfig::default(), Compositor::Kwin, false, &s));
+    // The chosen screen isn't connected: nothing places the window, so the remembered place stays.
+    let away = ScreensConfig {
+        desktop: Some(ScreenRef { output: "DP-9".into(), name: "LG TV".into(), ..Default::default() }),
+        ..Default::default()
+    };
+    assert!(!places_desktop_window(&away, Compositor::Kwin, false, &s));
+    assert!(!places_desktop_window(&chosen, Compositor::Kwin, false, &[]), "no screens found");
 }
 
 #[test]

@@ -94,14 +94,16 @@ pub fn placement(
     }
 }
 
-/// A screen is chosen for desktop mode's window and this session can place it there: the place
-/// it was left in isn't restored at start (X11), the chosen screen decides.
+/// A screen is chosen for desktop mode's window, it is connected (`list`), and this session can
+/// place it there: the place it was left in isn't restored at start (X11), the chosen screen
+/// decides. A chosen screen that isn't connected places nothing, so the remembered place stays.
 pub fn places_desktop_window(
     cfg: &ScreensConfig,
     compositor: crate::launch::winhide_wayland::Compositor,
     controller_start: bool,
+    list: &[Screen],
 ) -> bool {
-    cfg.desktop.is_some() && available(compositor) && !controller_start
+    available(compositor) && !controller_start && cfg.desktop.as_ref().is_some_and(|r| r.resolve(list).is_some())
 }
 
 /// The next choice after `cur` when a controller row steps through them: Automatic, then each
