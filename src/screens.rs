@@ -15,7 +15,7 @@
 //! protocol's own `xdg_toplevel.set_fullscreen(output)`); a normal window is sent there by a
 //! KWin script.
 //!
-//! CONTRACT: `available(compositor)` says whether the settings work in this session;
+//! CONTRACT: `Support::detect(compositor)` says whether the settings work in this session;
 //! `ScreenRef::resolve(screens)` finds a chosen screen among the connected ones (None: not
 //! connected now, so Automatic); `Screen::label()` is the picker's text; `placement(..)` is
 //! pure.
@@ -29,14 +29,57 @@ pub mod session;
 
 pub use list::Screen;
 
-/// The settings work in this session: KDE Plasma (KWin), on Wayland or X11.
-pub fn available(compositor: crate::launch::winhide_wayland::Compositor) -> bool {
-    compositor == crate::launch::winhide_wayland::Compositor::Kwin
+/// Whether the settings work in this session: KDE Plasma 6 or newer (KWin), on Wayland or X11.
+/// The KWin scripts use KWin 6's names (`windowList`, `windowAdded`, `activeWindow`): in Plasma
+/// 5's KWin the session script throws as it starts, so the settings stay greyed out there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Support {
+    #[default]
+    NotKde,
+    Plasma5,
+    Yes,
+}
+
+impl Support {
+    /// `kde_session_version`: `KDE_SESSION_VERSION`, which Plasma's session sets (5, 6). A KWin
+    /// session without it counts as Plasma 6: Lodestar checks that each script really loaded
+    /// (`winhide_wayland::load_kwin_script`), so an older KWin still gets no covers.
+    pub fn of(compositor: crate::launch::winhide_wayland::Compositor, kde_session_version: Option<&str>) -> Support {
+        if compositor != crate::launch::winhide_wayland::Compositor::Kwin {
+            return Support::NotKde;
+        }
+        match kde_session_version.and_then(|v| v.trim().parse::<u32>().ok()) {
+            Some(v) if v < 6 => Support::Plasma5,
+            _ => Support::Yes,
+        }
+    }
+
+    /// This session's.
+    pub fn detect(compositor: crate::launch::winhide_wayland::Compositor) -> Support {
+        Support::of(compositor, std::env::var("KDE_SESSION_VERSION").ok().as_deref())
+    }
+
+    pub fn works(self) -> bool {
+        self == Support::Yes
+    }
+
+    /// The line Settings shows in place of the greyed-out settings.
+    pub fn why_not(self) -> &'static str {
+        match self {
+            Support::Plasma5 => NEEDS_PLASMA_6,
+            _ => NOT_KDE,
+        }
+    }
 }
 
 /// What the settings say off KDE Plasma (desktop and controller Settings alike).
 pub const NOT_KDE: &str = "These only work on KDE Plasma, not on GNOME or other desktops. To choose a \
                            screen there, set your primary display in your desktop's display settings.";
+
+/// What they say on Plasma 5.
+pub const NEEDS_PLASMA_6: &str = "These only work on KDE Plasma 6 or newer, not on Plasma 5, GNOME or other \
+                                  desktops. To choose a screen there, set your primary display in your \
+                                  desktop's display settings.";
 
 /// `[screens]` in config.toml. None = Automatic (the desktop picks, as without these settings).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -97,13 +140,8 @@ pub fn placement(
 /// A screen is chosen for desktop mode's window, it is connected (`list`), and this session can
 /// place it there: the place it was left in isn't restored at start (X11), the chosen screen
 /// decides. A chosen screen that isn't connected places nothing, so the remembered place stays.
-pub fn places_desktop_window(
-    cfg: &ScreensConfig,
-    compositor: crate::launch::winhide_wayland::Compositor,
-    controller_start: bool,
-    list: &[Screen],
-) -> bool {
-    available(compositor) && !controller_start && cfg.desktop.as_ref().is_some_and(|r| r.resolve(list).is_some())
+pub fn places_desktop_window(cfg: &ScreensConfig, support: Support, controller_start: bool, list: &[Screen]) -> bool {
+    support.works() && !controller_start && cfg.desktop.as_ref().is_some_and(|r| r.resolve(list).is_some())
 }
 
 /// The next choice after `cur` when a controller row steps through them: Automatic, then each

@@ -170,7 +170,8 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
         // one. Only X11 restores a place, so the screens are read only there.
         let placed = !wayland && config.screens.desktop.is_some() && {
             let list = screens::list::screens(&game_options::caps::ProbeRoots::real(), &[]);
-            screens::places_desktop_window(&config.screens, launch::winhide_wayland::detect(), controller_start, &list)
+            let support = screens::Support::detect(launch::winhide_wayland::detect());
+            screens::places_desktop_window(&config.screens, support, controller_start, &list)
         };
         viewport = main_window::restore(viewport, saved, wayland || placed, &monitors);
         main_window::set_monitors(monitors);

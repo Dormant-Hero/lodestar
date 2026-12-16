@@ -200,7 +200,7 @@ pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
 /// Load `script` into KWin and run it, and leave it loaded (its signal handlers keep working)
 /// until [`unload_kwin_script`] with the name returned. Its file stays in Lodestar's cache
 /// meanwhile, which is how [`unload_stale_kwin_scripts`] finds it after a crash. None when KWin
-/// refused it (nothing is left loaded then).
+/// refused it or it threw as it started (nothing is left loaded then).
 pub(crate) fn load_kwin_script(tag: &str, script: &str) -> Option<String> {
     let (name, ran) = load(tag, script)?;
     if !ran {
@@ -273,7 +273,29 @@ fn load(tag: &str, script: &str) -> Option<(String, bool)> {
     // KWin 6 names script objects /Scripting/Script<id>; KWin 5 /<id>.
     let ran = dbus_call("org.kde.KWin", &format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run", &[]).is_some()
         || dbus_call("org.kde.KWin", &format!("/{id}"), "org.kde.kwin.Script", "run", &[]).is_some();
-    Some((name, ran))
+    // `run` answers success even when the script threw as it started (an older KWin without a
+    // name it uses): KWin then deletes the script, so it is no longer loaded.
+    let loaded = ran
+        .then(|| dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "isScriptLoaded", &[("s", &name)]))
+        .flatten()
+        .and_then(|reply| parse_bool(&reply));
+    Some((name, still_loaded(ran, loaded)))
+}
+
+/// Whether a script that was `ran` is still loaded, by `isScriptLoaded`'s answer (None: no
+/// answer, as from a KWin without the call: taken as loaded).
+fn still_loaded(ran: bool, is_loaded: Option<bool>) -> bool {
+    ran && is_loaded != Some(false)
+}
+
+/// A boolean D-Bus reply: busctl `b true`, gdbus `(true,)`, qdbus `true`.
+fn parse_bool(reply: &str) -> Option<bool> {
+    let words: Vec<&str> = reply.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+    match words.last() {
+        Some(&"true") => Some(true),
+        Some(&"false") => Some(false),
+        _ => None,
+    }
 }
 
 fn hyprland(pids: &[u32]) -> bool {
@@ -315,6 +337,22 @@ mod tests {
         assert_eq!(parse_id("12\n"), Some(12));
         assert_eq!(parse_id("i -1"), Some(-1));
         assert_eq!(parse_id(""), None);
+    }
+
+    #[test]
+    fn a_script_that_threw_as_it_started_counts_as_refused() {
+        // KWin answers `run` with success after a script threw at its start (on Plasma 5 the
+        // screens script does: no `workspace.windowList` there) and deletes it.
+        assert_eq!(parse_bool("b true\n"), Some(true));
+        assert_eq!(parse_bool("b false\n"), Some(false));
+        assert_eq!(parse_bool("(false,)\n"), Some(false));
+        assert_eq!(parse_bool("true\n"), Some(true));
+        assert_eq!(parse_bool(""), None);
+        assert!(still_loaded(true, Some(true)));
+        assert!(!still_loaded(true, Some(false)), "threw: gone");
+        assert!(still_loaded(true, None), "no answer: as before");
+        assert!(!still_loaded(false, None));
+        assert!(!still_loaded(false, Some(true)));
     }
 
     #[test]

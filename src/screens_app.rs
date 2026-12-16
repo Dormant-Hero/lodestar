@@ -51,8 +51,10 @@ impl Identify {
 
 #[derive(Default)]
 pub struct ScreensState {
-    /// KDE Plasma: the settings work here (else they are greyed out and nothing runs).
+    /// KDE Plasma 6: the settings work here (else they are greyed out and nothing runs).
     pub available: bool,
+    /// Why not, when they don't (`why_not` is the line Settings shows).
+    pub support: screens::Support,
     /// The connected screens, in KDE's number order.
     pub list: Vec<Screen>,
     /// The screen Lodestar's main window is on (connector name), when winit knows.
@@ -137,8 +139,10 @@ impl ScreensState {
     pub fn new(compositor: crate::launch::winhide_wayland::Compositor, scripted: bool) -> ScreensState {
         let fake = scripted.then(|| std::env::var("LODESTAR_FAKE_SCREENS").ok()).flatten().map(|v| fake_screens(&v));
         let cover_test = scripted && std::env::var_os("LODESTAR_COVER_TEST").is_some();
+        let support = screens::Support::detect(compositor);
         ScreensState {
-            available: screens::available(compositor),
+            available: support.works(),
+            support,
             fake,
             place_at: Some(Instant::now()),
             cover_test,

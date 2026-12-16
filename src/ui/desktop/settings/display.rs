@@ -14,7 +14,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let list = st.screens.list.clone();
     heading(ui, "Screens (KDE Plasma)", pal);
     if !on {
-        hint_text(ui, crate::screens::NOT_KDE, pal);
+        hint_text(ui, st.screens.support.why_not(), pal);
         ui.add_space(6.0);
     }
     ui.add_enabled_ui(on, |ui| {

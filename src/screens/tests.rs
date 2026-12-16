@@ -159,12 +159,23 @@ fn a_chosen_screen_is_found_by_its_monitor_then_its_port() {
 }
 
 #[test]
-fn only_kde_plasma_offers_the_settings() {
+fn only_kde_plasma_6_offers_the_settings() {
     use crate::launch::winhide_wayland::Compositor;
-    assert!(available(Compositor::Kwin));
+    assert_eq!(Support::of(Compositor::Kwin, Some("6")), Support::Yes);
+    assert_eq!(Support::of(Compositor::Kwin, Some("7")), Support::Yes);
+    // Plasma 5's KWin names things differently (`clientList`, `activeClient`): the session
+    // script would throw there, so the settings are greyed out with their own line.
+    assert_eq!(Support::of(Compositor::Kwin, Some("5")), Support::Plasma5);
+    assert!(!Support::Plasma5.works());
+    assert!(Support::Plasma5.why_not().contains("Plasma 6"), "{}", Support::Plasma5.why_not());
+    // Unset: taken as Plasma 6 (each script is checked for having loaded).
+    assert_eq!(Support::of(Compositor::Kwin, None), Support::Yes);
+    assert_eq!(Support::of(Compositor::Kwin, Some("")), Support::Yes);
     for c in [Compositor::Hyprland, Compositor::Sway, Compositor::Other] {
-        assert!(!available(c), "{c:?}");
+        assert_eq!(Support::of(c, Some("6")), Support::NotKde, "{c:?}");
     }
+    assert_eq!(Support::NotKde.why_not(), NOT_KDE);
+    assert_eq!(Support::default(), Support::NotKde);
 }
 
 #[test]
@@ -233,23 +244,23 @@ fn the_window_goes_to_the_chosen_screen() {
 
 #[test]
 fn the_remembered_place_is_skipped_only_for_a_chosen_screen_on_kde() {
-    use crate::launch::winhide_wayland::Compositor;
     let chosen = ScreensConfig {
         desktop: Some(ScreenRef { output: "DP-2".into(), ..Default::default() }),
         ..Default::default()
     };
     let s = join(&owners_sys(), &[], None);
-    assert!(places_desktop_window(&chosen, Compositor::Kwin, false, &s));
-    assert!(!places_desktop_window(&chosen, Compositor::Kwin, true, &s), "controller mode starts fullscreen");
-    assert!(!places_desktop_window(&chosen, Compositor::Other, false, &s));
-    assert!(!places_desktop_window(&ScreensConfig::default(), Compositor::Kwin, false, &s));
+    assert!(places_desktop_window(&chosen, Support::Yes, false, &s));
+    assert!(!places_desktop_window(&chosen, Support::Yes, true, &s), "controller mode starts fullscreen");
+    assert!(!places_desktop_window(&chosen, Support::NotKde, false, &s));
+    assert!(!places_desktop_window(&chosen, Support::Plasma5, false, &s));
+    assert!(!places_desktop_window(&ScreensConfig::default(), Support::Yes, false, &s));
     // The chosen screen isn't connected: nothing places the window, so the remembered place stays.
     let away = ScreensConfig {
         desktop: Some(ScreenRef { output: "DP-9".into(), name: "LG TV".into(), ..Default::default() }),
         ..Default::default()
     };
-    assert!(!places_desktop_window(&away, Compositor::Kwin, false, &s));
-    assert!(!places_desktop_window(&chosen, Compositor::Kwin, false, &[]), "no screens found");
+    assert!(!places_desktop_window(&away, Support::Yes, false, &s));
+    assert!(!places_desktop_window(&chosen, Support::Yes, false, &[]), "no screens found");
 }
 
 #[test]

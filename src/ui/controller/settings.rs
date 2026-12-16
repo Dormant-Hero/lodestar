@@ -259,7 +259,7 @@ impl ControllerUi {
     fn screen_items(st: &AppState, v: &mut Vec<Item>) {
         const TITLE: &str = "Screens (KDE Plasma)";
         if !st.screens.available {
-            v.push(Item::info(TITLE, crate::screens::NOT_KDE));
+            v.push(Item::info(TITLE, st.screens.support.why_not()));
             return;
         }
         let (c, list) = (&st.config.screens, &st.screens.list);
