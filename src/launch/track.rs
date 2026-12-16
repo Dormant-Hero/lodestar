@@ -1033,11 +1033,7 @@ pub fn library_id() -> &'static str {
 /// [`library_id`] of the data folder `data_dir`: 8 hex digits (FNV-1a, stable across runs).
 fn library_id_of(data_dir: &Path) -> String {
     let dir = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in dir.as_os_str().as_encoded_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    let h = crate::db::fnv1a(dir.as_os_str().as_encoded_bytes());
     format!("{:08x}", (h ^ (h >> 32)) as u32)
 }
 
