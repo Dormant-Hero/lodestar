@@ -1346,16 +1346,16 @@ impl AppState {
 
 mod probe;
 
-/// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
-/// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
-/// to its timeout) must not hold back the built-in libraries' games, which are in the library
-/// when `built_in_done` is called. A part of a library that failed keeps its games as an
-/// earlier scan found them (`Db::merge_report`).
 /// [`ScanSummary::elsewhere`] of a scan.
 fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {
     report.per_source.iter().filter(|(_, r)| !r.elsewhere.is_empty()).map(|(s, r)| (*s, r.elsewhere.clone())).collect()
 }
 
+/// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
+/// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
+/// to its timeout) must not hold back the built-in libraries' games, which are in the library
+/// when `built_in_done` is called. A part of a library that failed keeps its games as an
+/// earlier scan found them (`Db::merge_report`).
 pub(crate) fn scan_into_library(
     db: &mut Db,
     scan_ctx: &ScanContext,
