@@ -1,5 +1,11 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. Anything
+  you set on the second copy moves to the Steam game.
+
 ## 0.18.15 — 16 December 2026
 
 ### Game videos
