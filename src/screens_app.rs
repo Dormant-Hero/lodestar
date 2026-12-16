@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 /// How often the running game's processes are looked up while the session script needs them.
 const PIDS_EVERY: Duration = Duration::from_secs(2);
 
+/// How soon the session script may be loaded again for new processes of the game: launchers and
+/// Wine start several in a row, and each load is a few D-Bus calls and a fresh script in KWin.
+const RELOAD_GAP: Duration = Duration::from_secs(5);
+
 /// How often winit's monitor list is looked at (a cheap call; the files are read only when it
 /// changed).
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -65,6 +69,8 @@ pub struct ScreensState {
     /// The session script: its worker, and what it was last told.
     worker: Option<screens::session::Worker>,
     sent: Option<kwin::Session>,
+    /// When it was last asked for.
+    sent_at: Option<Instant>,
     /// The first script with the covers' rules for this game (its number, `Worker::set`).
     rules_from: Option<u64>,
     /// The covers (ui/screen_windows.rs): which screens are covered now; a new number makes new
@@ -163,6 +169,36 @@ fn wanted_session(game: Option<&GameRun>, pids: &[u32], me: u32, covers: bool) -
         return None;
     }
     Some(kwin::Session { me, pids: pids.to_vec(), class, output: g.output.clone(), covers })
+}
+
+/// Whether to replace the session script that knows `sent` (asked for `since` ago) by one that
+/// knows `want`.
+#[derive(Debug, PartialEq)]
+enum Reload {
+    Keep,
+    Now,
+    /// New processes of the game came, but the last load was only a moment ago: look again then.
+    In(Duration),
+}
+
+/// At once when anything but the game's processes changed, or the loaded script knew none of
+/// them yet; for new processes at most every [`RELOAD_GAP`]; never for processes that only
+/// ended (no window of theirs comes any more; the next load leaves them out).
+fn reload(sent: Option<&kwin::Session>, want: Option<&kwin::Session>, since: Option<Duration>) -> Reload {
+    if sent == want {
+        return Reload::Keep;
+    }
+    let (Some(a), Some(b)) = (sent, want) else { return Reload::Now };
+    if (a.me, &a.class, &a.output, a.covers) != (b.me, &b.class, &b.output, b.covers) || a.pids.is_empty() {
+        return Reload::Now;
+    }
+    if b.pids.iter().all(|p| a.pids.contains(p)) {
+        return Reload::Keep;
+    }
+    match since {
+        Some(t) if t < RELOAD_GAP => Reload::In(RELOAD_GAP - t),
+        _ => Reload::Now,
+    }
 }
 
 /// Look up the game's processes every [`PIDS_EVERY`] (reading every process' environment takes
@@ -318,8 +354,13 @@ impl AppState {
             poll_pids(s, id, appid, ctx);
         }
         let want = wanted_session(s.game.as_ref(), &s.pids, std::process::id(), covers);
-        if want == s.sent {
-            return;
+        match reload(s.sent.as_ref(), want.as_ref(), s.sent_at.map(|t| t.elapsed())) {
+            Reload::Keep => return,
+            Reload::In(after) => {
+                ctx.request_repaint_after(after);
+                return;
+            }
+            Reload::Now => {}
         }
         let known: &[u32] = s.sent.as_ref().map_or(&[], |x| &x.pids);
         let script = want.as_ref().map(|w| {
@@ -329,6 +370,7 @@ impl AppState {
         let had_rules = s.sent.as_ref().is_some_and(|x| x.covers);
         let has_rules = want.as_ref().is_some_and(|x| x.covers);
         s.sent = want;
+        s.sent_at = Some(Instant::now());
         if s.worker.is_none() && script.is_some() && kwin::allowed() {
             let c = ctx.clone();
             s.worker = screens::session::Worker::start(move || c.request_repaint());
@@ -433,6 +475,36 @@ mod tests {
         assert!(script.contains("w.skipTaskbar = true;") && script.contains("w.skipSwitcher = true;"), "{script}");
         assert!(script.contains("w.skipPager = true;"), "{script}");
         assert_eq!(wanted_session(None, &[], 1, false), None, "no covers, no game: no script");
+    }
+
+    #[test]
+    fn the_session_script_is_loaded_again_only_when_it_matters() {
+        let session = |pids: &[u32]| kwin::Session {
+            me: 1,
+            pids: pids.to_vec(),
+            output: Some("DP-3".into()),
+            covers: true,
+            ..Default::default()
+        };
+        let (a, ab, b) = (session(&[5, 6]), session(&[5, 6, 7]), session(&[6]));
+        let soon = Some(Duration::from_secs(1));
+        let later = Some(RELOAD_GAP);
+        assert_eq!(reload(Some(&a), Some(&a), soon), Reload::Keep);
+        // A process of the game ended: nothing to do, however often.
+        assert_eq!(reload(Some(&a), Some(&b), soon), Reload::Keep);
+        assert_eq!(reload(Some(&a), Some(&b), later), Reload::Keep);
+        // A new one: at once, unless the last load was a moment ago.
+        assert_eq!(reload(Some(&a), Some(&ab), later), Reload::Now);
+        assert_eq!(reload(Some(&a), Some(&ab), soon), Reload::In(RELOAD_GAP - Duration::from_secs(1)));
+        // The first processes found, or anything else changed: at once.
+        assert_eq!(reload(Some(&session(&[])), Some(&a), soon), Reload::Now);
+        let elsewhere = kwin::Session { output: Some("DP-2".into()), ..b.clone() };
+        assert_eq!(reload(Some(&a), Some(&elsewhere), soon), Reload::Now);
+        let no_covers = kwin::Session { covers: false, ..a.clone() };
+        assert_eq!(reload(Some(&a), Some(&no_covers), soon), Reload::Now);
+        assert_eq!(reload(None, Some(&a), soon), Reload::Now);
+        assert_eq!(reload(Some(&a), None, soon), Reload::Now, "the game ended: unloaded at once");
+        assert_eq!(reload(None, None, None), Reload::Keep);
     }
 
     #[test]
