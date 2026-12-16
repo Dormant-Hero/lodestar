@@ -367,3 +367,36 @@ fn a_lutris_row_of_a_steam_game_stays_while_steams_scan_fails() {
     }
     assert!(db.get(fav).unwrap().unwrap().favorite);
 }
+
+/// The scan folds an older Lutris row of a Steam game into the Steam game. A new Lutris entry with
+/// the same name in that scan (a second install, through Wine) is another game: it gets a row of
+/// its own and none of the user's data, which goes to the Steam game.
+#[test]
+fn a_new_lutris_entry_with_the_same_name_doesnt_take_the_steam_games_lutris_row() {
+    let ok = [Source::Steam, Source::Lutris];
+    let mut db = Db::open_memory().unwrap();
+    let mut listed_twice = lutris_steam_game("8", "100", "Hades", 7_200);
+    listed_twice.duplicate_of = None;
+    db.merge_scan(&[steam_game("100", "Hades", 0), listed_twice], &ok).unwrap();
+    let all = db.load_all().unwrap();
+    let (game, dup) = (row(&all, Source::Steam, "100").unwrap().id, row(&all, Source::Lutris, "8").unwrap().id);
+    db.set_favorite(dup, true).unwrap();
+
+    let wine_install = sg(Source::Lutris, "12", "Hades");
+    let s = merge(
+        &mut db,
+        vec![steam_game("100", "Hades", 0), lutris_steam_game("8", "100", "Hades", 7_200), wine_install],
+        &ok,
+    );
+    assert_eq!((s.added, s.removed, s.missing), (1, 1, 0), "{s:?}");
+    assert!(db.get(dup).unwrap().is_none());
+    let all = db.load_all().unwrap();
+    let steam = row(&all, Source::Steam, "100").unwrap();
+    assert_eq!(steam.id, game);
+    assert!(steam.favorite);
+    assert_eq!(steam.playtime_secs, 7_200);
+    let wine = row(&all, Source::Lutris, "12").unwrap();
+    assert_ne!(wine.id, dup, "a new row, not the Steam game's old Lutris row");
+    assert!(!wine.favorite);
+    assert_eq!(wine.playtime_secs, 0);
+}

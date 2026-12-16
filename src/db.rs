@@ -404,7 +404,12 @@ impl Db {
         emu_dupes::fold(&tx, &games, &ok)?;
         // Files the user added to another game as one of its ROMs aren't games of their own.
         let games = if ok.contains(&Source::Emulator) { emu_roms::drop_claimed(&tx, games)? } else { games };
-        let mut renames = Renames { vanished: vanished_rows(&tx, &ok, &seen)?, new_names: new_names(&tx, &games)? };
+        // Rows of entries this scan left out as another library's game haven't vanished: they
+        // fold into that game below, so a new entry with the same name (a second install of the
+        // game in Lutris) mustn't take them over first. (Rows left alone are in `seen` already.)
+        let mut kept = seen.clone();
+        kept.extend(dropped.iter().map(|d| d.shortcut.clone()));
+        let mut renames = Renames { vanished: vanished_rows(&tx, &ok, &kept)?, new_names: new_names(&tx, &games)? };
         for g in &games {
             upsert_scanned(&tx, g, &ok, &mut renames, now, &mut stats)?;
         }
