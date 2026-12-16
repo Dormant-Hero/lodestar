@@ -1,0 +1,189 @@
+use super::list::{Live, edid_model, join};
+use super::*;
+use crate::game_options::caps::SysScreen;
+
+/// A 128-byte EDID: maker `pnp`, product, serial, week 20, year 2024, and a display name
+/// descriptor `name` (none when empty).
+pub(super) fn edid(pnp: &str, product: u16, serial: u32, name: &str) -> Vec<u8> {
+    let mut e = vec![0u8; 128];
+    e[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
+    let c: Vec<u16> = pnp.bytes().map(|b| u16::from(b - b'@')).collect();
+    e[8..10].copy_from_slice(&((c[0] << 10) | (c[1] << 5) | c[2]).to_be_bytes());
+    e[10..12].copy_from_slice(&product.to_le_bytes());
+    e[12..16].copy_from_slice(&serial.to_le_bytes());
+    e[16] = 20;
+    e[17] = 34;
+    if !name.is_empty() {
+        let d = &mut e[72..90];
+        d[3] = 0xfc;
+        let mut text = name.as_bytes().to_vec();
+        text.push(0x0a);
+        text.resize(13, b' ');
+        d[5..18].copy_from_slice(&text);
+    }
+    e
+}
+
+fn sys(name: &str, edid: Option<Vec<u8>>, mode: (u32, u32)) -> SysScreen {
+    SysScreen { name: name.into(), edid, mode: Some(mode) }
+}
+
+/// The owner's three screens as /sys/class/drm shows them.
+fn owners_sys() -> Vec<SysScreen> {
+    vec![
+        sys("DP-2", Some(edid("AUS", 10226, 0xffff_ffff, "XG27AQDMG")), (2560, 1440)),
+        sys("DP-3", Some(edid("AOC", 45862, 219, "Q27G3XMN")), (2560, 1440)),
+        sys("HDMI-A-1", Some(edid("JRY", 0, 0, "HDMI")), (1920, 1080)),
+    ]
+}
+
+/// `kwinoutputconfig.json` in KWin 6's shape: the outputs it knows and the saved setups (the
+/// owner's three-screen setup comes after a one-screen one and before one with a fourth screen).
+const KWIN_CONFIG: &str = r#"[
+  {"name": "outputs", "data": [
+    {"connectorName": "DP-3", "edidIdentifier": "AOC 45862 219 20 2024 0"},
+    {"connectorName": "DP-2", "edidIdentifier": "AUS 10226 4294967295 20 2024 0"},
+    {"connectorName": "HDMI-A-1", "edidIdentifier": "JRY 0 0 20 2024 0"},
+    {"connectorName": "DP-4", "edidIdentifier": "JRY 0 0 15 2025 0"}
+  ]},
+  {"name": "setups", "data": [
+    {"lidClosed": false, "outputs": [{"enabled": true, "outputIndex": 1, "priority": 0}]},
+    {"lidClosed": false, "outputs": [
+      {"enabled": true, "outputIndex": 0, "priority": 2},
+      {"enabled": true, "outputIndex": 1, "priority": 1},
+      {"enabled": true, "outputIndex": 2, "priority": 3}
+    ]},
+    {"lidClosed": false, "outputs": [
+      {"enabled": true, "outputIndex": 1, "priority": 1},
+      {"enabled": true, "outputIndex": 0, "priority": 2},
+      {"enabled": true, "outputIndex": 3, "priority": 3}
+    ]}
+  ]}
+]"#;
+
+fn labels(s: &[Screen]) -> Vec<String> {
+    s.iter().map(Screen::label).collect()
+}
+
+#[test]
+fn edid_names_the_maker_and_model() {
+    assert_eq!(edid_model(&edid("AUS", 10226, 1, "XG27AQDMG")), "ASUS XG27AQDMG");
+    assert_eq!(edid_model(&edid("DEL", 1, 1, "DELL U2723QE")), "DELL U2723QE", "the maker isn't said twice");
+    assert_eq!(edid_model(&edid("JRY", 0, 0, "HDMI")), "HDMI", "an unknown maker is left out");
+    assert_eq!(edid_model(&edid("GSM", 1, 1, "")), "", "no name descriptor: no name");
+    assert_eq!(edid_model(&[0u8; 20]), "");
+}
+
+#[test]
+fn screens_are_numbered_like_kdes_display_configuration() {
+    let s = join(&owners_sys(), &[], Some(KWIN_CONFIG.as_bytes()));
+    assert_eq!(
+        labels(&s),
+        [
+            "1 · ASUS XG27AQDMG (DP-2), 2560×1440",
+            "2 · AOC Q27G3XMN (DP-3), 2560×1440",
+            "3 · HDMI (HDMI-A-1), 1920×1080"
+        ]
+    );
+    assert_eq!(s[0].id.as_deref(), Some("AUS 10226 4294967295 20 2024"));
+}
+
+#[test]
+fn without_a_matching_kde_setup_screens_count_in_reading_order() {
+    let live = vec![
+        Live { index: 0, name: Some("HDMI-A-1".into()), size: (2608, 720), position: (2512, 1440) },
+        Live { index: 1, name: Some("DP-3".into()), size: (2560, 1440), position: (0, 0) },
+        Live { index: 2, name: Some("DP-2".into()), size: (2560, 1440), position: (2560, 0) },
+    ];
+    for config in [None, Some(&b"not json"[..]), Some(&br#"[{"name": "setups", "data": []}]"#[..])] {
+        let s = join(&owners_sys(), &live, config);
+        assert_eq!(
+            labels(&s),
+            [
+                "1 · AOC Q27G3XMN (DP-3), 2560×1440",
+                "2 · ASUS XG27AQDMG (DP-2), 2560×1440",
+                "3 · HDMI (HDMI-A-1), 2608×720"
+            ],
+            "{config:?}"
+        );
+    }
+    // winit's index is kept with each screen, and its size wins over the preferred mode.
+    let s = join(&owners_sys(), &live, Some(KWIN_CONFIG.as_bytes()));
+    assert_eq!(s[0].output, "DP-2");
+    assert_eq!(s[0].index, Some(2));
+    assert_eq!(s[2].size, Some((2608, 720)));
+}
+
+#[test]
+fn a_kde_setup_for_another_monitor_on_the_same_port_doesnt_number() {
+    // A different monitor on HDMI-A-1 than the one KDE's setup saw: no setup fits.
+    let mut other = owners_sys();
+    other[2] = sys("HDMI-A-1", Some(edid("GSM", 7, 7, "LG TV")), (3840, 2160));
+    let s = join(&other, &[], Some(KWIN_CONFIG.as_bytes()));
+    assert_eq!(s.iter().map(|s| s.output.as_str()).collect::<Vec<_>>(), ["DP-2", "DP-3", "HDMI-A-1"]);
+    assert_eq!(s[2].label(), "3 · LG TV (HDMI-A-1), 3840×2160");
+}
+
+#[test]
+fn a_monitor_winit_names_but_sys_doesnt_still_lists() {
+    let live = vec![Live { index: 0, name: None, size: (1920, 1080), position: (0, 0) }];
+    let s = join(&[], &live, None);
+    assert_eq!(labels(&s), ["1 · Screen 1, 1920×1080"]);
+}
+
+#[test]
+fn a_chosen_screen_is_found_by_its_monitor_then_its_port() {
+    let s = join(&owners_sys(), &[], Some(KWIN_CONFIG.as_bytes()));
+    let asus = ScreenRef::of(&s[0]);
+    assert_eq!(asus, ScreenRef { output: "DP-2".into(), name: "ASUS XG27AQDMG".into(), id: s[0].id.clone() });
+    assert_eq!(asus.resolve(&s).map(|x| x.output.as_str()), Some("DP-2"));
+    // Plugged into another port: still found.
+    let mut moved = s.clone();
+    moved[0].output = "DP-1".into();
+    assert_eq!(asus.resolve(&moved).map(|x| x.output.as_str()), Some("DP-1"));
+    // Not connected: None, even with another monitor on its old port.
+    let mut gone = s.clone();
+    gone[0].id = Some("GSM 1 1 1 2020".into());
+    assert_eq!(asus.resolve(&gone), None);
+    assert_eq!(asus.missing_note(), "ASUS XG27AQDMG (DP-2) isn't connected, so Automatic is used until it is.");
+    // Two identical monitors (same identifier): the one on its port.
+    let mut twins = s.clone();
+    twins[1].id = twins[0].id.clone();
+    let on_dp3 = ScreenRef { output: "DP-3".into(), ..asus.clone() };
+    assert_eq!(on_dp3.resolve(&twins).map(|x| x.output.as_str()), Some("DP-3"));
+    // No EDID identifier remembered: by port.
+    let by_port = ScreenRef { output: "HDMI-A-1".into(), name: String::new(), id: None };
+    assert_eq!(by_port.resolve(&s).map(|x| x.number), Some(3));
+    assert_eq!(by_port.short_name(), "HDMI-A-1");
+    assert_eq!(ScreenRef { output: "DP-9".into(), ..by_port }.resolve(&s), None);
+}
+
+#[test]
+fn only_kde_plasma_offers_the_settings() {
+    use crate::launch::winhide_wayland::Compositor;
+    assert!(available(Compositor::Kwin));
+    for c in [Compositor::Hyprland, Compositor::Sway, Compositor::Other] {
+        assert!(!available(c), "{c:?}");
+    }
+}
+
+#[test]
+fn screen_settings_are_written_only_once_set() {
+    use crate::config::Config;
+    let text = toml::to_string(&Config::default()).unwrap();
+    assert!(!text.contains("screens"), "an unset choice changes nothing in config.toml");
+    let mut c = Config::default();
+    c.screens.controller = Some(ScreenRef { output: "HDMI-A-1".into(), name: "LG TV".into(), id: None });
+    let text = toml::to_string(&c).unwrap();
+    assert!(text.contains("[screens.controller]\noutput = \"HDMI-A-1\"\nname = \"LG TV\"\n"), "{text}");
+    let (back, problems) = Config::parse_lenient(&text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(back.screens, c.screens);
+    // A bad value drops only itself.
+    let bad = format!("tray_icon = false\n{}\n[screens]\ndesktop = 5\n", text.replace("tray_icon = true\n", ""));
+    let (back, problems) = Config::parse_lenient(&bad);
+    assert!(!problems.is_empty());
+    assert_eq!(back.screens.desktop, None);
+    assert_eq!(back.screens.controller, c.screens.controller);
+    assert!(!back.tray_icon);
+}

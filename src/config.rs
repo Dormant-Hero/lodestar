@@ -536,6 +536,9 @@ pub struct Config {
         deserialize_with = "crate::game_options::deserialize_lenient_map"
     )]
     pub game_options_by_source: std::collections::BTreeMap<String, crate::game_options::GameOptions>,
+    /// Which screen Lodestar and controller mode open on (Settings → Display; KDE Plasma only).
+    #[serde(skip_serializing_if = "crate::screens::ScreensConfig::is_default")]
+    pub screens: crate::screens::ScreensConfig,
     /// Emulation (Settings → Emulation).
     pub emulation: EmulationConfig,
     /// The user's RomM server (Settings → Libraries → RomM server).
@@ -928,6 +931,7 @@ impl Default for Config {
             exclude: ExcludeConfig::default(),
             game_options: Default::default(),
             game_options_by_source: Default::default(),
+            screens: Default::default(),
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
@@ -1237,22 +1241,6 @@ mod tests {
             MetadataConfig { igdb_client_id: None, igdb_client_secret: None, thegamesdb_key: None, ..m },
             back.metadata
         );
-    }
-
-    /// "Game video sound" is off and not written until changed, like its volume.
-    #[test]
-    fn game_video_sound_is_off_and_unwritten_until_changed() {
-        let c = Config::default();
-        assert!(!c.controller.video_sound);
-        assert_eq!(c.controller.video_volume, 70);
-        let text = toml::to_string_pretty(&c).unwrap();
-        assert!(!text.contains("video_sound") && !text.contains("video_volume"));
-        let (on, problems) = Config::parse_lenient("[controller]\nvideo_sound = true\nvideo_volume = 40\n");
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(on.controller.video_sound);
-        assert_eq!(on.controller.video_volume, 40);
-        let text = toml::to_string_pretty(&on).unwrap();
-        assert!(text.contains("video_sound = true") && text.contains("video_volume = 40"));
     }
 
     /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme

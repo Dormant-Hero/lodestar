@@ -65,11 +65,6 @@ impl ControllerUi {
                 st.desktop_open = Some(if review { DesktopOpen::ReviewFoundVideos } else { DesktopOpen::AddVideos });
                 st.switch_mode(Mode::Desktop);
             }
-            Act::AddMusicInDesktop => {
-                self.close_menus(st);
-                st.desktop_open = Some(crate::app::DesktopOpen::AddMusic);
-                st.switch_mode(Mode::Desktop);
-            }
             Act::Rescan => {
                 st.rescan();
                 st.notify("Rescanning library…");

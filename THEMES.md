@@ -182,11 +182,7 @@ and for one game (Edit Game Details → Media → Video: follow that choice, thi
 "Pictures only" also keeps a game's video out of a picture that names `video:{art.video}` itself. A picture
 can list more entries after `{game.backdrop}`; they are tried after it. A picture with a video in it plays it
 with the `video_delay`, `video_fade` and `video_plays` above. A video is never blurred, so a blurred picture
-(`blur` above 0) shows the game's background as pictures only, whatever the player picks. While the game's own
-video shows (after its wait, until it has played its times), blurred pictures naming `{game.backdrop}` fade
-out, so the blurred still doesn't sit under the moving picture; they fade back when it stops or another game is
-selected. A theme's own video (the same file for every game, also standing in for a game without one) leaves
-them. Players can also
+(`blur` above 0) shows the game's background as pictures only, whatever the player picks. Players can also
 hide every blurred picture (controller Settings → Visuals → Blurred backgrounds), so a theme should still look
 right without them.
 

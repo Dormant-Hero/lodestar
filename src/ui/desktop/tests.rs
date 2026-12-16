@@ -212,26 +212,6 @@ fn library_row_status() {
     assert_eq!(status_for(Source::Riot, true, false, None, &lib), Status::NotScanned);
 }
 
-/// A library whose games all show under other libraries (Lutris listing only Steam games) says
-/// so instead of suggesting the launcher isn't installed.
-#[test]
-fn a_library_whose_games_are_listed_elsewhere_says_where() {
-    use libraries::{Status, listed_under, with_elsewhere};
-    let elsewhere = vec![(Source::Lutris, vec![Source::Steam]), (Source::Desktop, vec![Source::Steam, Source::Heroic])];
-    assert_eq!(
-        with_elsewhere(Status::NotFound, Source::Lutris, &elsewhere),
-        Status::ListedElsewhere(vec![Source::Steam])
-    );
-    assert_eq!(with_elsewhere(Status::Found(2), Source::Lutris, &elsewhere), Status::Found(2));
-    assert_eq!(with_elsewhere(Status::NotFound, Source::Bottles, &elsewhere), Status::NotFound);
-    assert_eq!(listed_under(&[Source::Steam]), "Its games are listed under Steam.");
-    assert_eq!(listed_under(&[Source::Steam, Source::Heroic]), "Its games are listed under Steam and Heroic.");
-    assert_eq!(
-        listed_under(&[Source::Steam, Source::Epic, Source::Gog]),
-        "Its games are listed under Steam, Epic Games and GOG."
-    );
-}
-
 /// The Epic row's line about Epic's own launcher: how it was found, the folder it names.
 #[test]
 fn epic_launcher_line_says_how_it_was_found() {

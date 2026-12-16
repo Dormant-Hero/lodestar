@@ -167,9 +167,7 @@ impl Renderer {
             f.out.animating = true;
         }
         let opaque = common.blur.get() > 0.0 || fit == Fit::Cover || fit == Fit::Stretch;
-        // After the look switches: "Darken the background" off brings a full-screen picture to
-        // full strength, not back from under the game's video.
-        let alpha = common.opacity.get() * extra.shows;
+        let alpha = common.opacity.get();
         // A tint changing across the picture (two colours along an axis); else its first colour.
         let changing = tint.and_then(Brush::gradient).and_then(Gradient::two_colours);
         let tint = tint.map_or(Color32::WHITE, |b| b.first().to_egui());

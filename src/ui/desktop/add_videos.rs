@@ -827,19 +827,17 @@ fn drop_note(ctx: &egui::Context, pal: &Pal) {
 }
 
 impl DesktopUi {
-    /// Controller mode asked for Add videos or Add music (`AppState::desktop_open`): it opens
-    /// on top of whatever was open, ES-DE's videos listed when asked to review them.
+    /// Controller mode asked for Add videos (`AppState::desktop_open`): it opens on top of
+    /// whatever was open, ES-DE's videos listed when asked to review them.
     pub(super) fn opened_from_controller(&mut self, st: &mut AppState) {
         use crate::app::DesktopOpen;
         let Some(open) = st.desktop_open.take() else { return };
-        let review = match open {
-            DesktopOpen::AddVideos => false,
-            DesktopOpen::ReviewFoundVideos => true,
-            DesktopOpen::AddMusic => return self.open_add_music(st),
-        };
         // Already open (left there by an earlier visit): it keeps its list.
         let d = self.dlg.add_videos.take().unwrap_or_else(|| AddVideosDlg::new(st));
-        let mut d = if review { d.reviewing_found() } else { d };
+        let mut d = match open {
+            DesktopOpen::AddVideos => d,
+            DesktopOpen::ReviewFoundVideos => d.reviewing_found(),
+        };
         if d.review_found && d.looking.is_none() && !d.offer.is_empty() {
             d.review(st); // the offer came in while the screen was open
         }

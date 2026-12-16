@@ -1,5 +1,5 @@
-//! Settings dialog (General, Games, Libraries, Emulation, Appearance, Controller, Metadata,
-//! Achievements). The
+//! Settings dialog (General, Games, Libraries, Emulation, Appearance, Display, Controller,
+//! Metadata, Achievements). The
 //! Emulation page lives in `emulation_ui.rs`. Edits `st.config` in place
 //! and saves (debounced) through `st.save_config()`.
 
@@ -14,6 +14,7 @@ use std::path::PathBuf;
 mod achievements;
 mod appearance;
 mod controller;
+mod display;
 mod games;
 mod general;
 mod metadata;
@@ -32,18 +33,20 @@ pub(crate) enum Tab {
     Library,
     Emulation,
     Appearance,
+    Display,
     Controller,
     Metadata,
     Achievements,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 9] = [
         Tab::General,
         Tab::Games,
         Tab::Library,
         Tab::Emulation,
         Tab::Appearance,
+        Tab::Display,
         Tab::Controller,
         Tab::Metadata,
         Tab::Achievements,
@@ -55,6 +58,7 @@ impl Tab {
             Tab::Library => "Libraries",
             Tab::Emulation => "Emulation",
             Tab::Appearance => "Appearance",
+            Tab::Display => "Display",
             Tab::Controller => "Controller",
             Tab::Metadata => "Metadata",
             Tab::Achievements => "Achievements",
@@ -189,6 +193,7 @@ impl DesktopUi {
                                 }
                                 Tab::Emulation => super::emulation_ui::emulation(ui, st, d, &pal),
                                 Tab::Appearance => appearance::page(ui, st, d, &pal, self),
+                                Tab::Display => display::page(ui, st, &pal),
                                 Tab::Controller => controller::page(ui, st, d, &pal),
                                 Tab::Metadata => metadata::page(ui, st, d, &pal),
                                 Tab::Achievements => achievements::page(ui, st, d, &pal),

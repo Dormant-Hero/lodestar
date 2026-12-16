@@ -117,6 +117,7 @@ impl App {
         st.no_minimize = opts.no_minimize;
         st.no_launch = scripted;
         st.window_restorable = !is_wayland(|k| std::env::var_os(k));
+        st.screens = crate::screens_app::ScreensState::new(crate::launch::winhide_wayland::detect(), scripted);
         let had_games = !games.is_empty();
         st.set_games(games);
         // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
@@ -280,10 +281,6 @@ impl App {
             && !sit.game_up
             && self.st.launcher.running().is_none()
             && self.opts.screenshot.is_none();
-        // Add music's preview stops when desktop mode leaves the screen (controller mode, hidden).
-        if self.st.music_preview.is_some() && (self.st.mode != Mode::Desktop || sit.hidden) {
-            self.st.music_preview = None;
-        }
         crate::media::audio::sync_app(&self.st, audio_active);
         let pads = input::PadPass::of(self.st.input.drain());
         self.pad_pressed |= pads.pressed;
@@ -660,8 +657,9 @@ impl eframe::App for App {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.st.poll_background();
+        self.st.poll_screens(frame);
         self.st.poll_game_options(ctx);
         self.st.run_due_rescan();
         self.st.expire_toasts();

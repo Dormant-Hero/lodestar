@@ -65,16 +65,11 @@ pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to con
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
 /// Settings → Visuals: the games' own videos are added in desktop mode.
 pub(crate) const ADD_VIDEOS: &str = "Add videos (opens desktop mode)";
-pub(crate) const ADD_MUSIC: &str = "Add music (opens desktop mode)";
-pub(crate) const THEME_MUSIC: &str = "Music for this theme";
 pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens desktop mode)";
 /// Steam store clips as the games' videos (also desktop Settings → Metadata).
 pub(crate) const STORE_CLIPS: &str = "Steam store clips as game videos";
 pub(crate) const STORE_CLIPS_NOW: &str = "Download store clips now";
 pub(crate) const STORE_CLIP_PREFER: &str = "Preferred store clip";
-/// Settings → Visuals: the selected game's own video is heard (also desktop Settings → Controller).
-pub(crate) const GAME_VIDEO_SOUND: &str = "Game video sound";
-pub(crate) const GAME_VIDEO_VOLUME: &str = "Game video volume";
 /// Button prompts → keyboard keys, the same in both Settings.
 pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
@@ -205,13 +200,6 @@ impl ControllerUi {
                 if c.theme_videos && !crate::media::videos_available() {
                     Self::missing_items(&mut v, crate::media::deps::Need::Video);
                 }
-                if c.theme_videos {
-                    v.push(Item::value(GAME_VIDEO_SOUND, on(c.video_sound), Act::Setting(Setting::VideoSound)));
-                }
-                if c.theme_videos && c.video_sound {
-                    let vol = format!("{} %", c.video_volume.min(100));
-                    v.push(Item::value(GAME_VIDEO_VOLUME, vol, Act::Setting(Setting::VideoVolume(1))));
-                }
                 Self::video_items(st, &mut v);
                 v.push(Item::value("Button prompts", Self::button_prompts_value(st), Act::CycleButtonPrompts));
                 v.push(Item::value(
@@ -311,23 +299,18 @@ impl ControllerUi {
     fn audio_items(st: &AppState, v: &mut Vec<Item>) {
         let c = &st.config.controller;
         let theme = &st.controller_theme.file;
-        let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
-        let yours = st.own_songs_play();
+        let (sounds_on, music_on) = (c.sounds_enabled(theme), c.music_enabled(theme));
         if !sounds_on && !music_on {
             v.push(Item::info(
                 "Sounds and music are off",
-                "Automatic plays them when the controller theme brings its own, and music once you've \
-                 added songs; this one has none. Choose On to hear Lodestar's soft clicks. They \
+                "Automatic plays them when the controller theme brings its own; \
+                 this one has none. Choose On to hear Lodestar's soft clicks and your music folder. They \
                  play only in controller mode, and never while a game runs.",
             ));
         }
         let themed = !theme.sounds.is_empty();
         v.push(Item::value("Navigation sounds", c.nav_sounds.label(themed), Act::Setting(Setting::NavSounds)));
-        v.push(Item::value(
-            "Background music",
-            c.music.label(!theme.music.is_empty() || yours),
-            Act::Setting(Setting::Music),
-        ));
+        v.push(Item::value("Background music", c.music.label(!theme.music.is_empty()), Act::Setting(Setting::Music)));
         v.push(Item::value("Volume", format!("{} %", c.volume.min(100)), Act::Setting(Setting::Volume(1))));
         let folder = c.music_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         v.push(Item::value(
@@ -338,11 +321,6 @@ impl ControllerUi {
         if folder.is_some() {
             v.push(Item::action("Use the automatic music folder", Act::Setting(Setting::MusicAuto)));
         }
-        let choice = st.theme_music();
-        if folder.is_none() && !theme.music.is_empty() && !st.own_music.songs.is_empty() {
-            v.push(Item::value(THEME_MUSIC, choice.yours.label(), Act::Setting(Setting::ThemeMusic)));
-        }
-        v.push(Item::action(ADD_MUSIC, Act::AddMusicInDesktop));
         let status = crate::media::audio::global().status();
         if sounds_on {
             v.push(Item::info(
@@ -355,21 +333,17 @@ impl ControllerUi {
             ));
         }
         if music_on {
-            let text = match folder {
-                Some(f) => {
-                    let mut t = format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order.");
-                    match status.songs {
-                        Some(0) => t.push_str(" No songs found there yet."),
-                        Some(n) => t.push_str(&format!(" {n} song{} found.", if n == 1 { "" } else { "s" })),
-                        None => {}
-                    }
-                    t
-                }
-                None => {
-                    let added = !st.own_music.songs.is_empty();
-                    music_text(!theme.music.is_empty(), &choice, yours, added, status.songs)
-                }
+            let mut text = match folder {
+                Some(f) => format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order."),
+                None => "The theme's own music, and songs (mp3, ogg, flac, wav) in ~/ES-DE/music — \
+                         ES-DE's music folder — in random order. Choose Music folder to use another one."
+                    .to_string(),
             };
+            match status.songs {
+                Some(0) => text.push_str(" No songs found there yet."),
+                Some(n) => text.push_str(&format!(" {n} song{} found.", if n == 1 { "" } else { "s" })),
+                None => {}
+            }
             v.push(Item::info("Where the music comes from", text));
         }
         if (sounds_on || music_on) && status.no_player {
@@ -505,15 +479,6 @@ impl ControllerUi {
             }
             return;
         }
-        if s == Setting::ThemeMusic {
-            let key = st.controller_theme.key.clone();
-            let mut m = st.config.controller.theme_music(&key);
-            m.yours = m.yours.next();
-            st.config.controller.set_theme_music(&key, m);
-            st.save_config();
-            self.refresh_settings(st);
-            return;
-        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -529,48 +494,6 @@ impl ControllerUi {
         self.refresh_settings(st);
         self.refresh_quick(st);
     }
-}
-
-/// "Where the music comes from" with Automatic's music: the theme's own (unless your songs
-/// play instead) and the songs added in Add music it plays, with the number of songs `found`.
-/// Songs in other apps' folders that Automatic also plays are counted but not named.
-pub(crate) fn music_text(
-    theme_has: bool,
-    choice: &crate::config::ThemeMusic,
-    yours: bool,
-    added: bool,
-    found: Option<usize>,
-) -> String {
-    use crate::config::YourSongs;
-    let its = theme_has && choice.yours != YourSongs::Instead;
-    let picked = if choice.songs.is_some() { "the songs you picked for this theme" } else { "the songs you've added" };
-    let mut t = match (its, yours) {
-        (true, true) => format!("The theme's own music and {picked}, in random order."),
-        (true, false) => "The theme's own music, in random order.".to_string(),
-        (false, true) => {
-            let mut a = picked.to_string();
-            a[..1].make_ascii_uppercase();
-            format!("{a}, in random order.")
-        }
-        (false, false) if added && choice.songs.is_some() => {
-            "No songs are picked for this theme yet: tick some in Add music in desktop mode.".to_string()
-        }
-        (false, false) => String::new(),
-    };
-    let n = found.unwrap_or(0);
-    if n > 0 {
-        let count = format!("{n} song{} in all.", if n == 1 { "" } else { "s" });
-        t = if t.is_empty() { count } else { format!("{t} {count}") };
-    }
-    if !added {
-        let tail = if t.is_empty() {
-            "No songs added yet. Add music in desktop mode."
-        } else {
-            "Add your own songs in desktop mode: Add music."
-        };
-        t = if t.is_empty() { tail.to_string() } else { format!("{t} {tail}") };
-    }
-    t
 }
 
 /// Change one setting in the config (pure; saved by the caller).
@@ -606,15 +529,9 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Volume(d) => {
             c.volume = (c.volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
         }
-        Setting::VideoSound => c.video_sound = !c.video_sound,
-        Setting::VideoVolume(d) => {
-            c.video_volume = (c.video_volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
-        }
         // The picker runs in `apply_setting`.
         Setting::MusicFolder => {}
         Setting::MusicAuto => c.music_folder = None,
-        // Per theme: `apply_setting` sets it.
-        Setting::ThemeMusic => {}
         // Chosen here: "Which button opens Lodestar's menu?" has nothing left to ask.
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
@@ -907,117 +824,6 @@ text = "{system.battery}"
         apply(&mut st.config, Setting::MusicAuto);
         assert_eq!(st.config.controller.music_folder, None);
         assert_eq!(st.config.controller.music, crate::config::AudioMode::Auto, "unchanged by the folder");
-    }
-
-    /// Settings → Audio with songs added in Add music: Automatic plays them, "Where the music
-    /// comes from" says so without naming another app's folder, and a theme with music of its
-    /// own offers them instead or as well.
-    #[test]
-    fn audio_tab_with_songs_added() {
-        use crate::config::YourSongs;
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let mut ui = ControllerUi::new();
-        let open = |ui: &mut ControllerUi, st: &AppState| {
-            ui.open_settings(st, 0.0);
-            ui.settings_tab(st, 4);
-        };
-        let info = |ui: &ControllerUi, l: &str| {
-            ui.menus.last().unwrap().items.iter().find(|i| i.label == l).and_then(|i| i.value.clone())
-        };
-        let has = |ui: &ControllerUi, l: &str| ui.menus.last().unwrap().items.iter().any(|i| i.label == l);
-        // Nothing added and music on: it says how to add some.
-        st.config.controller.music = crate::config::AudioMode::On;
-        open(&mut ui, &st);
-        let text = info(&ui, "Where the music comes from").unwrap();
-        assert_eq!(text, "No songs added yet. Add music in desktop mode.");
-        let row = ui.menus.last().unwrap().items.iter().find(|i| i.label == ADD_MUSIC).expect("listed");
-        assert_eq!(row.act, Some(Act::AddMusicInDesktop));
-        assert!(!has(&ui, THEME_MUSIC), "the theme has no music of its own: nothing to choose");
-        // Songs added: Automatic plays them with a theme without music.
-        st.config.controller.music = crate::config::AudioMode::Auto;
-        crate::test_support::write_file(&st.own_music.dir.join("a.mp3"), b"x");
-        st.own_music.refresh();
-        open(&mut ui, &st);
-        assert_eq!(info(&ui, "Background music").as_deref(), Some("Automatic (on)"));
-        let text = info(&ui, "Where the music comes from").unwrap();
-        assert!(text.starts_with("The songs you've added, in random order."), "{text}");
-        assert!(!text.contains("ES-DE"), "{text}");
-        // A theme with its own music: it keeps it, and offers your songs instead or as well.
-        assert_eq!(
-            music_text(true, &Default::default(), false, true, Some(3)),
-            "The theme's own music, in random order. 3 songs in all."
-        );
-        assert_eq!(
-            music_text(true, &Default::default(), false, false, Some(3)),
-            "The theme's own music, in random order. 3 songs in all. Add your own songs in desktop mode: Add music."
-        );
-        let both = crate::config::ThemeMusic { yours: YourSongs::AsWell, songs: None };
-        assert_eq!(
-            music_text(true, &both, true, true, None),
-            "The theme's own music and the songs you've added, in random order."
-        );
-        let none = crate::config::ThemeMusic { yours: YourSongs::No, songs: Some(vec![]) };
-        assert!(music_text(false, &none, false, true, Some(0)).starts_with("No songs are picked"), "never blank");
-        let mut file = st.controller_theme.file.clone();
-        file.music.push("music".into());
-        st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new("musical", file, None));
-        open(&mut ui, &st);
-        assert_eq!(info(&ui, THEME_MUSIC).as_deref(), Some("Its own music"));
-        let row = ui.menus.last().unwrap().items.iter().position(|i| i.label == THEME_MUSIC).unwrap();
-        ui.menus.last_mut().unwrap().sel = row;
-        ui.menu_nav(&mut st, Nav::Right, 0.0);
-        assert_eq!(st.config.controller.theme_music("musical").yours, YourSongs::Instead);
-        assert_eq!(info(&ui, THEME_MUSIC).as_deref(), Some("Your songs instead"));
-        assert_eq!(
-            st.config.controller.theme_music(&crate::config::ControllerConfig::default().theme).yours,
-            YourSongs::No,
-            "kept per theme"
-        );
-        // The shortcut opens Add music in desktop mode.
-        ui.menu_act(&mut st, Act::AddMusicInDesktop, 0.0);
-        assert_eq!(st.desktop_open, Some(crate::app::DesktopOpen::AddMusic));
-    }
-
-    /// Settings → Visuals: "Game video sound" is off, its volume shows once on and goes up and
-    /// down a step with → / ←; with theme videos off there is nothing to hear and no row.
-    #[test]
-    fn game_video_sound_in_visuals() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let mut ui = ControllerUi::new();
-        ui.open_settings(&st, 0.0);
-        ui.settings_tab(&st, 1);
-        let labels =
-            |ui: &ControllerUi| ui.menus.last().unwrap().items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
-        let value = |ui: &ControllerUi, l: &str| {
-            ui.menus.last().unwrap().items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap()
-        };
-        let l = labels(&ui);
-        let at = |l: &[String], s: &str| l.iter().position(|x| x == s).unwrap();
-        let sound = at(&l, GAME_VIDEO_SOUND);
-        assert!(at(&l, "Theme videos") < sound && sound < at(&l, ADD_VIDEOS), "with the other video rows: {l:?}");
-        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "Off");
-        assert!(!l.contains(&GAME_VIDEO_VOLUME.to_string()), "no volume while off");
-        let row = at(&l, GAME_VIDEO_SOUND);
-        ui.menus.last_mut().unwrap().sel = row;
-        ui.menu_nav(&mut st, Nav::Accept, 0.0);
-        assert!(st.config.controller.video_sound);
-        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "On");
-        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "70 %");
-        ui.menus.last_mut().unwrap().sel = at(&labels(&ui), GAME_VIDEO_VOLUME);
-        ui.menu_nav(&mut st, Nav::Right, 0.0);
-        assert_eq!(st.config.controller.video_volume, 80);
-        ui.menu_nav(&mut st, Nav::Left, 0.0);
-        ui.menu_nav(&mut st, Nav::Left, 0.0);
-        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "60 %");
-        assert_eq!(st.config.controller.volume, 70, "the sounds' volume stays");
-        let saved = crate::config::Config::load(&st.paths);
-        assert!(saved.controller.video_sound && saved.controller.video_volume == 60, "saved");
-        st.config.controller.theme_videos = false;
-        ui.refresh_settings(&st);
-        let l = labels(&ui);
-        assert!(!l.contains(&GAME_VIDEO_SOUND.to_string()) && !l.contains(&GAME_VIDEO_VOLUME.to_string()));
     }
 
     /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.

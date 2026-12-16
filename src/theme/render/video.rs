@@ -33,43 +33,8 @@ pub(super) struct Clock {
     pub file: PathBuf,
 }
 
-/// The selected game's own video, as drawn in a frame: how far it had faded in.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Shown {
-    pub kind: ViewKind,
-    game: i64,
-    frame: u64,
-    amount: f32,
-}
-
-/// The game's video heard: its file and plays (its decoder), and the frame it was last drawn
-/// in. Only one is heard at a time, the first drawn in a frame.
-#[derive(Clone, Debug)]
-pub(super) struct Heard {
-    file: PathBuf,
-    plays: u32,
-    frame: u64,
-}
-
-/// How long a blurred picture of the game's background takes to fade out once the game's
-/// video shows, and to come back after it.
-pub(super) const UNDER_VIDEO_SECS: f32 = 0.35;
-
-/// A picture of the game's background as the theme names it (`{game.backdrop}` in the
-/// element's own path, before it is put in its place).
-fn games_background(chain: &Chain) -> bool {
-    chain.0.iter().any(|e| e == crate::theme::model::backdrop::BACKDROP)
-}
-
-/// A video entry that plays something of the game's own, not the theme's same file for every
-/// game.
-fn games_video(entry: &str) -> bool {
-    entry.contains("{art.") || entry.contains("{game.")
-}
-
 impl Renderer {
-    /// The frame to show, how far it has faded in (1 = fully) and whether it is the selected
-    /// game's own video (not the theme's), or None: the still shows.
+    /// The frame to show and how far it has faded in (1 = fully), or None: the still shows.
     pub(super) fn video_frame(
         &mut self,
         f: &mut Frame,
@@ -77,7 +42,7 @@ impl Renderer {
         common: &Common,
         path: &Chain,
         play: Play,
-    ) -> Option<(TextureHandle, f32, bool)> {
+    ) -> Option<(TextureHandle, f32)> {
         if !self.opts.videos || !self.videos.available() {
             return None;
         }
@@ -89,10 +54,8 @@ impl Renderer {
         }
         // The first that exists and hasn't failed to play: a broken file of the game's own
         // gives way to the theme's.
-        let (file, games) = path.videos().find_map(|v| {
-            let file = self.pick_video(f.theme, &f.base, v).filter(|p| !self.videos.gave_up(p))?;
-            Some((file, games_video(v) && f.base.game.map(|g| g.id) == f.scene.game.map(|g| g.id)))
-        })?;
+        let file =
+            path.videos().find_map(|v| self.pick_video(f.theme, &f.base, v).filter(|p| !self.videos.gave_up(p)))?;
         let game = f.scene.game.map(|g| g.id);
         let since = self.video_clock(f.scene.kind, idx, &file, game, f.now, play);
         let (sw, sh) = (f.sw(), f.sh());
@@ -104,90 +67,19 @@ impl Renderer {
         let ctx = f.painter.ctx().clone();
         // While it waits, it starts and stays at its first frame, so it begins there at once.
         let left = f64::from(play.delay) - (f.now - since);
-        // The selected game's own video has its sound decoded; a theme's own never has. Only
-        // the first of the game's drawn in a frame is heard (a theme showing it twice, two
-        // views drawn during a transition): the others stay quiet but keep their sound
-        // decoding, so they don't start over when they are the one heard.
-        let sound = games && self.opts.video_sound != VideoSound::Off;
-        let frame = self.frame_nr;
-        let taken = self.heard.as_ref().is_some_and(|h| h.frame == frame && (h.file != file || h.plays != play.plays));
-        let claim = sound && !taken;
-        if claim {
-            // Heard this frame; one heard before (another game's) stops now.
-            if let Some(h) = self.heard.take_if(|h| h.file != file || h.plays != play.plays) {
-                self.videos.hear(&h.file, h.plays, false);
-            }
-            self.heard = Some(Heard { file: file.clone(), plays: play.plays, frame });
-        }
-        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0, sound);
+        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0);
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(f64::from(limits::VIDEO_DELAY.max))));
             return None;
         }
         let tex = tex?;
-        // Heard while it shows: once it waits, ends, leaves the screen or a menu opens, it
-        // fades out.
-        if sound {
-            self.videos.hear(&file, play.plays, claim && self.opts.video_sound == VideoSound::Heard);
-        }
         let clock = self.state(f.scene.kind, idx).video.as_mut()?;
         let shown = *clock.shown.get_or_insert(f.now);
         let amount = faded_in(f.now - shown, play.fade);
         if amount < 1.0 {
             ctx.request_repaint();
         }
-        Some((tex, amount, games))
-    }
-
-    /// A video showed, `amount` faded in: when it is the selected game's own (`games`:
-    /// `{art.video}`, `videos/{game.name}.mp4`), the blurred pictures of its background make way
-    /// (`under_video`). A theme's own video, the same for every game, doesn't count.
-    pub(super) fn video_shown(&mut self, f: &Frame, games: bool, amount: f32) {
-        let Some(game) = f.scene.game.map(|g| g.id).filter(|_| games) else { return };
-        self.game_video = Some(Shown { kind: f.scene.kind, game, frame: self.frame_nr, amount });
-    }
-
-    /// How much of a picture still shows under the selected game's video (1 = all of it): a
-    /// blurred picture of the game's background (`path`, the element's own) fades out while the video shows (after
-    /// its wait, while it plays, until it gives way to the still picture again) and comes back
-    /// when it stops or another game is selected. Every other picture shows as it is.
-    /// The video is drawn later in the frame than the blurred picture under it, so the frame
-    /// before tells: one frame late, which no one sees.
-    pub(super) fn under_video(&mut self, f: &mut Frame, idx: usize, common: &Common, path: &Chain) -> f32 {
-        let game = f.scene.game.map(|g| g.id);
-        if common.blur.get() <= 0.0 || game.is_none() || f.base.game.map(|g| g.id) != game || !games_background(path) {
-            return 1.0;
-        }
-        let (kind, frame, now) = (f.scene.kind, self.frame_nr, f.now);
-        let target = self
-            .game_video
-            .filter(|s| s.kind == kind && Some(s.game) == game && s.frame + 1 >= frame)
-            .map_or(0.0, |s| s.amount);
-        let st = self.state(kind, idx);
-        let step = ((now - st.under_at).clamp(0.0, 0.05) as f32) / UNDER_VIDEO_SECS;
-        st.under_at = now;
-        st.under_video = if target > st.under_video {
-            (st.under_video + step).min(target)
-        } else {
-            (st.under_video - step).max(target)
-        };
-        if st.under_video != target {
-            f.out.animating = true;
-        } else if st.under_video > 0.0 {
-            // The video asks for its frames, but not for one after its last: this does, so the
-            // picture comes back without waiting for something else to repaint.
-            f.painter.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        1.0 - st.under_video
-    }
-
-    /// Once per egui frame: the game's video heard wasn't drawn in the last one (another game
-    /// selected, it ended or waits again): its sound stops now, not when it runs out.
-    pub(super) fn hush_unseen_video(&mut self) {
-        let frame = self.frame_nr;
-        if let Some(h) = self.heard.take_if(|h| h.frame + 1 < frame) {
-            self.videos.hear(&h.file, h.plays, false);
-        }
+        Some((tex, amount))
     }
 
     /// Paint a video frame in the element's box, `amount` faded in.
